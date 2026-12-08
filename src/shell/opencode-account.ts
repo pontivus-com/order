@@ -1,18 +1,32 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import {
+  IsoDateTimeSchema,
+  type OpenCodeAccount,
+  type OpenCodeAccountId,
+  OpenCodeAccountIdSchema,
+  type OpenCodeModelRef,
+  OpenCodeModelRefSchema,
+} from "../core/contracts.ts";
 
-import { OpenCode, type OpenCodeClient, type PermissionRule, type SessionInfo, type SessionMessageInfo } from "@opencode/client";
-import { IsoDateTimeSchema, OpenCodeAccountIdSchema, OpenCodeAccountSchema, OpenCodeModelRefSchema, ModelSelectionOriginSchema, type ModelSelectionOrigin, ProviderDiagnosticRecordSchema, ProviderTurnOutcomeSchema, type ArtifactRef, type ExecutionTask, type OpenCodeAccount, type OpenCodeAccountId, type OpenCodeModelRef, type ProviderDiagnosticRecord, type ProviderTurnOutcome, repositoryPathNamesAgentInstruction, RepositoryPatternSchema, type RepositoryPath, type RepositoryPattern, type Run, type RunEventId, type RunEventPayload, RunEventPayloadSchema, type RunEventPayloadTag, type RunRole } from "../core/contracts.ts";
-import { canonicalJson } from "../core/canonical.ts";
-
-import { enumerateAgentInstructions, readWorkingTreeFile } from "./repository.ts";
-import { processOutputLimitBytes, runProcess, runTerminalProcess, startManagedProcess, type ManagedProcess, type TerminalProcessResult } from "./process.ts";
-import { nowIsoDateTime, secureTokenHex, sha256, sha256TextHex } from "./runtime.ts";
-
-import { stopOpenCodeServer, usableActiveOpenCodeAccount, listOpenCodeAccounts, providerControlFetch, providerControlRequestHeaders, withDeadlineSignal, requireNonEmpty, requireAbsoluteStateRoot, type OpenCodeProviderProcess, startOpenCodeProviderProcess, sleep, awaitPluginReadiness, assertNoOpenCodeSystemConfig, resolveOpenCodeBinary, buildOpenCodeEnvironment, assertOpenCodeBinaryVersion, startupTimeoutMillis, type OpenCodeServer, openCodeAccountIntegrationId, accountStatus, waitForOpenCodeLocationIntegration } from "./opencode.ts";
-import { type RunEventPayloadJsonSchemaOptions } from "../core/provider-contract";
-import { providerEventJsonSchemaTextForRole, providerEventSchemaForRole, providerTagsForRole } from "../core/execution";
-import { proveWorkspaceEscapeConstraints, workspaceSymlinkPaths } from "./candidate-workspace";
+import {
+  assertNoOpenCodeSystemConfig,
+  assertOpenCodeBinaryVersion,
+  awaitPluginReadiness,
+  buildOpenCodeEnvironment,
+  listOpenCodeAccounts,
+  type OpenCodeProviderProcess,
+  openCodeAccountIntegrationId,
+  requireAbsoluteStateRoot,
+  requireNonEmpty,
+  resolveOpenCodeBinary,
+  sleep,
+  startOpenCodeProviderProcess,
+  startupTimeoutMillis,
+  waitForOpenCodeLocationIntegration,
+  withDeadlineSignal,
+} from "./opencode.ts";
+import { runTerminalProcess, type TerminalProcessResult } from "./process.ts";
 
 export const openCodeAccountMethodId = "device";
 
@@ -33,11 +47,7 @@ export type OpenCodeAccountOAuthStatus = Readonly<
 >;
 
 export const accountControlWorkspace = (stateRoot: string): string => {
-  const workspace = join(
-    requireAbsoluteStateRoot(stateRoot),
-    "opencode",
-    "account-control",
-  );
+  const workspace = join(requireAbsoluteStateRoot(stateRoot), "opencode", "account-control");
   mkdirSync(workspace, { recursive: true, mode: 0o700 });
   return workspace;
 };
@@ -46,11 +56,7 @@ export const startOpenCodeAccountControl = async (
   stateRoot: string,
   sourceEnvironment: NodeJS.ProcessEnv = process.env,
 ): Promise<OpenCodeProviderProcess> => {
-  const control = await startOpenCodeProviderProcess(
-    stateRoot,
-    accountControlWorkspace(stateRoot),
-    sourceEnvironment,
-  );
+  const control = await startOpenCodeProviderProcess(stateRoot, accountControlWorkspace(stateRoot), sourceEnvironment);
   try {
     await waitForOpenCodeLocationIntegration(control);
     return control;
@@ -58,18 +64,13 @@ export const startOpenCodeAccountControl = async (
     try {
       await control.process.terminate();
     } catch (settlement) {
-      throw new AggregateError(
-        [error, settlement],
-        "OpenCode account startup and process settlement failed",
-      );
+      throw new AggregateError([error, settlement], "OpenCode account startup and process settlement failed");
     }
     throw error;
   }
 };
 
-export const stopOpenCodeAccountControl = async (
-  control: OpenCodeProviderProcess,
-): Promise<void> => {
+export const stopOpenCodeAccountControl = async (control: OpenCodeProviderProcess): Promise<void> => {
   await control.process.terminate();
 };
 
@@ -77,15 +78,9 @@ export const observeSavedOpenCodeAccounts = async (
   stateRoot: string,
   sourceEnvironment: NodeJS.ProcessEnv = process.env,
 ): Promise<readonly OpenCodeAccount[]> => {
-  const control = await startOpenCodeAccountControl(
-    stateRoot,
-    sourceEnvironment,
-  );
+  const control = await startOpenCodeAccountControl(stateRoot, sourceEnvironment);
   try {
-    return await listOpenCodeAccounts(
-      control,
-      withDeadlineSignal(control.deadline, startupTimeoutMillis),
-    );
+    return await listOpenCodeAccounts(control, withDeadlineSignal(control.deadline, startupTimeoutMillis));
   } finally {
     await stopOpenCodeAccountControl(control);
   }
@@ -124,9 +119,7 @@ export const requireDefaultConsoleAuthorizationUrl = (value: string): string => 
   const candidate = new URL(value);
   const expected = new URL(openCodeConsoleDefaultEndpoint);
   if (candidate.protocol !== "https:" || candidate.origin !== expected.origin) {
-    throw new TypeError(
-      "OpenCode account authorization URL is not the pinned Console origin",
-    );
+    throw new TypeError("OpenCode account authorization URL is not the pinned Console origin");
   }
   return candidate.href;
 };
@@ -145,9 +138,7 @@ export const startOpenCodeAccountOAuth = async (
     providerAttemptId: result.data.attemptID,
     authorizationUrl: requireDefaultConsoleAuthorizationUrl(result.data.url),
     instructions: result.data.instructions,
-    expiresAt: IsoDateTimeSchema.parse(
-      new Date(result.data.time.expires).toISOString(),
-    ),
+    expiresAt: IsoDateTimeSchema.parse(new Date(result.data.time.expires).toISOString()),
   };
 };
 
@@ -188,16 +179,9 @@ export const listAvailableOpenCodeModels = async (
   sourceEnvironment: NodeJS.ProcessEnv = process.env,
 ): Promise<readonly OpenCodeModelRef[]> => {
   // Model discovery is installation-owned control, not productive project work.
-  const provider = await startOpenCodeAccountControl(
-    stateRoot,
-    sourceEnvironment,
-  );
+  const provider = await startOpenCodeAccountControl(stateRoot, sourceEnvironment);
   try {
-    await awaitPluginReadiness(
-      provider.client,
-      provider.workspace,
-      provider.deadline,
-    );
+    await awaitPluginReadiness(provider.client, provider.workspace, provider.deadline);
     // OpenCode 2.4.4 publishes the configured provider catalog after the
     // account-control server becomes location-ready. Keep exact availability
     // validation, but do not mistake that bounded startup window for an empty
@@ -207,10 +191,7 @@ export const listAvailableOpenCodeModels = async (
       const result = await provider.client.model.list(
         { location: { directory: provider.workspace } },
         {
-          signal: withDeadlineSignal(
-            provider.deadline,
-            Math.max(1, provider.deadline - Date.now()),
-          ),
+          signal: withDeadlineSignal(provider.deadline, Math.max(1, provider.deadline - Date.now())),
         },
       );
       const models = new Map<string, OpenCodeModelRef>();
@@ -220,13 +201,11 @@ export const listAvailableOpenCodeModels = async (
           providerID: candidate.providerID,
           id: candidate.id,
         });
-        models.set(model.providerID + "\0" + model.id, model);
+        models.set(`${model.providerID}\0${model.id}`, model);
       }
       if (models.size > 0 || Date.now() >= catalogDeadline) {
         return [...models.values()].sort((left, right) =>
-          (left.providerID + "/" + left.id).localeCompare(
-            right.providerID + "/" + right.id,
-          ),
+          `${left.providerID}/${left.id}`.localeCompare(`${right.providerID}/${right.id}`),
         );
       }
       await sleep(100);
@@ -246,12 +225,7 @@ export const loginOpenCodeProviderInteractive = async (
   const environment = buildOpenCodeEnvironment(stateRoot, sourceEnvironment);
   const cwd = accountControlWorkspace(stateRoot);
   await assertOpenCodeBinaryVersion(binary, cwd, environment);
-  return runTerminalProcess(
-    [binary, "--standalone", "auth", "login"],
-    cwd,
-    environment,
-    cancellationSignal,
-  );
+  return runTerminalProcess([binary, "--standalone", "auth", "login"], cwd, environment, cancellationSignal);
 };
 
 export const loginOpenCodeProvider = async (

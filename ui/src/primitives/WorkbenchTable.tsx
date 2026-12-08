@@ -31,7 +31,10 @@ export type WorkbenchTableRow = Readonly<{
 }>;
 
 export const WorkbenchTable = ({
-  label, columns, rows, selection,
+  label,
+  columns,
+  rows,
+  selection,
 }: Readonly<{
   label: string;
   columns: readonly WorkbenchTableColumn[];
@@ -49,11 +52,7 @@ export const WorkbenchTable = ({
     <TableHeader>
       <TableRow isHeaderRow>
         {columns.map((column) => (
-          <TableHeaderCell
-            key={column.key}
-            scope="col"
-            style={WORKBENCH_TABLE_HEADER_CELL_STYLE}
-          >
+          <TableHeaderCell key={column.key} scope="col" style={WORKBENCH_TABLE_HEADER_CELL_STYLE}>
             {column.label}
           </TableHeaderCell>
         ))}
@@ -70,11 +69,15 @@ export const WorkbenchTable = ({
             aria-disabled={row.disabled || undefined}
             tabIndex={onSelect === undefined ? undefined : 0}
             onClick={onSelect}
-            onKeyDown={onSelect === undefined ? undefined : (event) => {
-              if (event.key !== "Enter" && event.key !== " ") return;
-              event.preventDefault();
-              onSelect();
-            }}
+            onKeyDown={
+              onSelect === undefined
+                ? undefined
+                : (event) => {
+                    if (event.key !== "Enter" && event.key !== " ") return;
+                    event.preventDefault();
+                    onSelect();
+                  }
+            }
           >
             {columns.map((column) => (
               <TableCell key={column.key} style={WORKBENCH_TABLE_CELL_STYLE}>

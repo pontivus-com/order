@@ -1,35 +1,159 @@
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { extname, resolve, sep } from "node:path";
-
-import { orderVersion } from "../version.ts";
-import { AgentInstructionsPutSchema, AgentInstructionsStateSchema, ApprovalIdSchema, AuthorityRefSchema, QaResumeCommandSchema, ArtifactRefIdSchema, CommitWorkItemDocumentationSchema, ConnectRepositorySchema, UpdateRepositoryGitIdentitySchema, DisconnectRepositorySchema, MigrateWorkItemDocumentRootSchema, CreateWorkItemSourceSchema, ExpectedHashMarkdownWriteSchema, ExpectedHashWorkItemBodyWriteSchema, ExecutionTaskIdSchema, ExecutionTaskActionSchema, type ExecutionTaskAction, ActivateOpenCodeAccountSchema, OpenCodeAccountIdSchema, OpenCodeAccountLoginAttemptIdSchema, OrderHttpErrorSchema, ReconcileWorkItemAuthoritySchema, UpstreamReturnStageSchema, ReconcileWorkItemSourcesCommandSchema, RemoveOpenCodeAccountSchema, RenameOpenCodeAccountSchema, StartOpenCodeAccountLoginSchema, UpdateConfiguredModelSchema, UpdateReferenceRootsSchema, SetWorkItemArchivedSchema, UpdateWorkItemTitleSchema, RunEventIdSchema, RunIdSchema, ResumeWorkItemSchema, StageDecisionCommandSchema, Sha256Schema, WorkItemIdSchema, type WorkItemId, WorkItemSourceDiagnosticsSchema } from "../core/contracts.ts";
+import { fileURLToPath } from "node:url";
+import {
+  ActivateOpenCodeAccountSchema,
+  AgentInstructionsPutSchema,
+  AgentInstructionsStateSchema,
+  ApprovalIdSchema,
+  ArtifactRefIdSchema,
+  AuthorityRefSchema,
+  CommitWorkItemDocumentationSchema,
+  ConnectRepositorySchema,
+  CreateWorkItemSourceSchema,
+  DisconnectRepositorySchema,
+  type ExecutionTaskAction,
+  ExecutionTaskActionSchema,
+  ExecutionTaskIdSchema,
+  ExpectedHashMarkdownWriteSchema,
+  ExpectedHashWorkItemBodyWriteSchema,
+  MigrateWorkItemDocumentRootSchema,
+  OpenCodeAccountIdSchema,
+  OpenCodeAccountLoginAttemptIdSchema,
+  OrderHttpErrorSchema,
+  QaReanalysisCommandSchema,
+  QaResumeCommandSchema,
+  ReconcileWorkItemAuthoritySchema,
+  ReconcileWorkItemSourcesCommandSchema,
+  RemoveOpenCodeAccountSchema,
+  RenameOpenCodeAccountSchema,
+  ResumeWorkItemSchema,
+  RunEventIdSchema,
+  RunIdSchema,
+  SetWorkItemArchivedSchema,
+  Sha256Schema,
+  StageDecisionCommandSchema,
+  StartOpenCodeAccountLoginSchema,
+  UpdateConfiguredModelSchema,
+  UpdateReferenceRootsSchema,
+  UpdateRepositoryGitIdentitySchema,
+  UpdateWorkItemTitleSchema,
+  UpstreamReturnStageSchema,
+  type WorkItemId,
+  WorkItemIdSchema,
+  WorkItemSourceDiagnosticsSchema,
+} from "../core/contracts.ts";
 import { readOrderConfig } from "../shell/config.ts";
-import { claimDaemonStateRootCustody, isoDateTimeFromEpochMillis, loadOrCreateDaemonToken, resolveStateRoot, settleStateRootCustody, secureTokenHex } from "../shell/runtime.ts";
-import { closeOrderDatabase, openOrderDatabase } from "../shell/sqlite.ts";
-import { gitVersion } from "../shell/repository.ts";
 import { processSettlementUnproved } from "../shell/process.ts";
-import { retainUnprovedInfrastructureFailure, retainUnprovedProcessSettlement, requireRuntimeProcessSettlement, requireRepositorySourceAvailable, createCoordinatorRuntimeOwner, type CoordinatorRuntimeOwner } from "./runtime.ts";
-import { commitDocumentation, createCoordinatorRuntime, createWorkItem, getDocumentationGitStatus, getRun, getWorkItem, getWorkItemSource, getWorkItemSourceDiagnostics, listArtifacts, listCurrentLifecycleArtifacts, listProjects, listWorkItemSchemas, listRunEvents, listRuns, listWorkItems, readReferencedEvidence, recoverInterruptedRuns, reconcileSources, reconcileAcceptanceSource, resumeWorkItem, saveSource, saveSourceBody, resumeStageAfterSourceWrite, staleAuthorityOwnerForFailure, setArchived, pauseCoordinatorScheduler, stopCoordinatorScheduler, submitRunInput, updateTitle, requestCoalescedRefill, type CoordinatorRuntime } from "./coordinator.ts";
-import { activateSavedOpenCodeAccount, cancelSavedOpenCodeAccountLogin, openCodeAccountState, pollSavedOpenCodeAccountLogin, removeSavedOpenCodeAccount, renameSavedOpenCodeAccount, startSavedOpenCodeAccountLogin, stopSavedOpenCodeAccountControl } from "./opencode-account.ts";
-import { agentInstructionsModelReadiness, agentInstructionsState, saveAgentInstructionsExpected, connectRepository, updateRepositoryGitIdentity, disconnectRepository, migrateWorkItemDocumentRoot, orderConfigState, reconcileCoherentRepositorySources, reconcileExactRepositorySources, resumeSchedulerForReadiness, runReadyCoordinatorTick, updateConfiguredModel, updateReferenceRoots } from "./settings.ts";
-
+import { gitVersion } from "../shell/repository.ts";
+import {
+  claimDaemonStateRootCustody,
+  isoDateTimeFromEpochMillis,
+  loadOrCreateDaemonToken,
+  resolveStateRoot,
+  secureTokenHex,
+  settleStateRootCustody,
+} from "../shell/runtime.ts";
+import { closeOrderDatabase, openOrderDatabase } from "../shell/sqlite.ts";
+import { orderVersion } from "../version.ts";
+import {
+  listExecutionTasks,
+  observeApprovalArtifacts,
+  observeApprovalHistory,
+  observeCurrentApproval,
+  observeExecutionAuthorityCurrentness,
+  observeSignoffPackageArtifacts,
+  requireDurableCoordinatorOwnership,
+  signOffWorkItem,
+  signoffPackageForWorkItem,
+} from "./approval-authority.ts";
+import { readArtifactContent, saveArtifactContent } from "./artifact-commands";
+import { reconcileWorkItemAuthority } from "./authority-reconciliation.ts";
+import { acceptanceObservationCodeForFailure, observeCandidateReviewEvents } from "./candidate-proof.ts";
+import {
+  type CoordinatorRuntime,
+  commitDocumentation,
+  createCoordinatorRuntime,
+  createWorkItem,
+  getDocumentationGitStatus,
+  getRun,
+  getWorkItem,
+  getWorkItemSource,
+  getWorkItemSourceDiagnostics,
+  listArtifacts,
+  listCurrentLifecycleArtifacts,
+  listProjects,
+  listRunEvents,
+  listRuns,
+  listWorkItemSchemas,
+  listWorkItems,
+  pauseCoordinatorScheduler,
+  readReferencedEvidence,
+  reconcileAcceptanceSource,
+  reconcileSources,
+  recoverInterruptedRuns,
+  requestCoalescedRefill,
+  resumeStageAfterSourceWrite,
+  resumeWorkItem,
+  saveSource,
+  saveSourceBody,
+  setArchived,
+  staleAuthorityOwnerForFailure,
+  stopCoordinatorScheduler,
+  submitRunInput,
+  updateTitle,
+} from "./coordinator.ts";
+import { observeExecutionTaskActionEligibility, reconcileExecutionAuthority } from "./execution-actions";
+import { originalInstructionApprovalId, readRunModelSelection } from "./instruction-binding";
+import {
+  activateSavedOpenCodeAccount,
+  cancelSavedOpenCodeAccountLogin,
+  openCodeAccountState,
+  pollSavedOpenCodeAccountLogin,
+  removeSavedOpenCodeAccount,
+  renameSavedOpenCodeAccount,
+  startSavedOpenCodeAccountLogin,
+  stopSavedOpenCodeAccountControl,
+} from "./opencode-account.ts";
+import { observeProposalAdoptionEligibility, readArtifactProposalTarget } from "./proposal-publication.ts";
+import { requestAcceptanceReanalysis, resumeQaVerification } from "./qa-settlement";
+import { cancelRun } from "./run-control";
+import {
+  type CoordinatorRuntimeOwner,
+  createCoordinatorRuntimeOwner,
+  requireRepositorySourceAvailable,
+  requireRuntimeProcessSettlement,
+  retainUnprovedInfrastructureFailure,
+  retainUnprovedProcessSettlement,
+} from "./runtime.ts";
+import {
+  agentInstructionsModelReadiness,
+  agentInstructionsState,
+  connectRepository,
+  disconnectRepository,
+  migrateWorkItemDocumentRoot,
+  orderConfigState,
+  reconcileCoherentRepositorySources,
+  reconcileExactRepositorySources,
+  resumeSchedulerForReadiness,
+  runReadyCoordinatorTick,
+  saveAgentInstructionsExpected,
+  updateConfiguredModel,
+  updateReferenceRoots,
+  updateRepositoryGitIdentity,
+} from "./settings.ts";
+import {
+  availableOpenCodeModels,
+  inspectRepositoryCandidate,
+  installationReadiness,
+  readyRepositoryRoots,
+  requireExecutionReadiness,
+} from "./settings-readiness";
 import { connectedRepositoryStates } from "./settings-readiness.ts";
 import { sourceDiagnosticForFailure } from "./source-observation.ts";
-import { requireDurableCoordinatorOwnership } from "./approval-authority.ts";
-import { observeProposalAdoptionEligibility, readArtifactProposalTarget } from "./proposal-publication.ts";
-import { listExecutionTasks, observeApprovalArtifacts, observeApprovalHistory, observeCurrentApproval, observeExecutionAuthorityCurrentness, observeSignoffPackageArtifacts, signOffWorkItem, signoffPackageForWorkItem } from "./approval-authority.ts";
-import { acceptanceObservationCodeForFailure, observeCandidateReviewEvents } from "./candidate-proof.ts";
-import { reconcileWorkItemAuthority } from "./authority-reconciliation.ts";
-import { observeStageAuthorityCurrentness, reconcileStageAuthority } from "./stage-currentness.ts";
 import { submitStageDecision } from "./stage.ts";
-import { cancelRun } from "./run-control";
-import { resumeQaVerification } from "./qa-settlement";
-import { readArtifactContent, saveArtifactContent } from "./artifact-commands";
-import { reconcileExecutionAuthority, observeExecutionTaskActionEligibility } from "./execution-actions";
-import { availableOpenCodeModels, inspectRepositoryCandidate, installationReadiness, readyRepositoryRoots, requireExecutionReadiness } from "./settings-readiness";
-import { originalInstructionApprovalId, readRunModelSelection } from "./instruction-binding";
+import { observeStageAuthorityCurrentness, reconcileStageAuthority } from "./stage-currentness.ts";
 
 const connectTokenLifetimeMillis = 60_000;
 const tokenPattern = /^[0-9a-f]{64}$/;
@@ -40,13 +164,10 @@ type BindAddress = Readonly<{
   origin: string;
 }>;
 
-export const resolveDaemonBind = (
-  value = process.env.PONTIVUS_ORDER_BIND ?? "127.0.0.1:7347",
-): BindAddress => {
+export const resolveDaemonBind = (value = process.env.PONTIVUS_ORDER_BIND ?? "127.0.0.1:7347"): BindAddress => {
   const ipv4 = /^(127\.0\.0\.1):([0-9]+)$/.exec(value);
   const ipv6 = /^\[::1\]:([0-9]+)$/.exec(value);
-  const hostname: BindAddress["hostname"] | undefined =
-    ipv4 ? "127.0.0.1" : ipv6 ? "::1" : undefined;
+  const hostname: BindAddress["hostname"] | undefined = ipv4 ? "127.0.0.1" : ipv6 ? "::1" : undefined;
   const rawPort = ipv4?.[2] ?? ipv6?.[1];
   if (hostname === undefined || rawPort === undefined) {
     throw new TypeError("PONTIVUS_ORDER_BIND must be loopback 127.0.0.1:<port> or [::1]:<port>");
@@ -58,9 +179,7 @@ export const resolveDaemonBind = (
   return {
     hostname,
     port,
-    origin: hostname === "::1"
-      ? `http://[::1]:${port}`
-      : `http://127.0.0.1:${port}`,
+    origin: hostname === "::1" ? `http://[::1]:${port}` : `http://127.0.0.1:${port}`,
   };
 };
 
@@ -76,11 +195,7 @@ const commonHeaders = (): Headers => {
   return headers;
 };
 
-const jsonResponse = (
-  value: unknown,
-  status = 200,
-  extra?: HeadersInit,
-): Response => {
+const jsonResponse = (value: unknown, status = 200, extra?: HeadersInit): Response => {
   const headers = commonHeaders();
   headers.set("Content-Type", "application/json; charset=utf-8");
   if (extra) {
@@ -104,12 +219,15 @@ const errorResponse = (
   sourceDiagnostic: ReturnType<typeof sourceDiagnosticForFailure> = null,
   staleAuthorityOwner: ReturnType<typeof staleAuthorityOwnerForFailure> = null,
 ): Response =>
-  jsonResponse(OrderHttpErrorSchema.parse({
-    code,
-    message,
-    sourceDiagnostic,
-    staleAuthorityOwner,
-  }), status);
+  jsonResponse(
+    OrderHttpErrorSchema.parse({
+      code,
+      message,
+      sourceDiagnostic,
+      staleAuthorityOwner,
+    }),
+    status,
+  );
 
 type BadRequestFailure = TypeError & Readonly<{ orderHttpStatus: 400 }>;
 
@@ -117,14 +235,9 @@ const badRequest = (message: string): BadRequestFailure =>
   Object.assign(new TypeError(message), { orderHttpStatus: 400 as const });
 
 const isZodFailure = (error: unknown): boolean =>
-  typeof error === "object" &&
-  error !== null &&
-  "name" in error &&
-  (error as { name?: unknown }).name === "ZodError";
+  typeof error === "object" && error !== null && "name" in error && (error as { name?: unknown }).name === "ZodError";
 
-const parseRequest = async <T>(
-  parse: () => T | Promise<T>,
-): Promise<T> => {
+const parseRequest = async <T>(parse: () => T | Promise<T>): Promise<T> => {
   try {
     return await parse();
   } catch (error) {
@@ -167,10 +280,23 @@ export const classifyHttpFailure = (
   }
 
   if (error instanceof TypeError && "orderCode" in error && error.orderCode === "STAGE_CONTINUATION_REQUIRED")
-    return {status:409,code:"STAGE_CONTINUATION_REQUIRED",message:error.message,sourceDiagnostic:null,staleAuthorityOwner:null};
+    return {
+      status: 409,
+      code: "STAGE_CONTINUATION_REQUIRED",
+      message: error.message,
+      sourceDiagnostic: null,
+      staleAuthorityOwner: null,
+    };
 
   const acceptanceCode = acceptanceObservationCodeForFailure(error);
-  if (acceptanceCode !== null) return { status: 409, code: acceptanceCode, message: (error as Error).message, sourceDiagnostic: null, staleAuthorityOwner: null };
+  if (acceptanceCode !== null)
+    return {
+      status: 409,
+      code: acceptanceCode,
+      message: (error as Error).message,
+      sourceDiagnostic: null,
+      staleAuthorityOwner: null,
+    };
 
   if (
     error instanceof TypeError &&
@@ -188,7 +314,9 @@ export const classifyHttpFailure = (
 
   if (
     error instanceof TypeError &&
-    /(?:WorkItem|ArtifactRef|Approval|Run|RunEvent|execution task|OpenCode account(?: login attempt)?) does not exist/.test(error.message)
+    /(?:WorkItem|ArtifactRef|Approval|Run|RunEvent|execution task|OpenCode account(?: login attempt)?) does not exist/.test(
+      error.message,
+    )
   ) {
     return {
       status: 404,
@@ -231,35 +359,18 @@ const parseCookie = (request: Request, name: string): string | null => {
   return null;
 };
 
-const hasBrowserSession = (
-  request: Request,
-  sessions: LocalSessions,
-): boolean => {
+const hasBrowserSession = (request: Request, sessions: LocalSessions): boolean => {
   const session = parseCookie(request, "pontivus_order_session");
-  return session !== null &&
-    tokenPattern.test(session) &&
-    sessions.browserSessions.has(session);
+  return session !== null && tokenPattern.test(session) && sessions.browserSessions.has(session);
 };
 
-const hasDaemonBearer = (
-  request: Request,
-  sessions: LocalSessions,
-): boolean =>
+const hasDaemonBearer = (request: Request, sessions: LocalSessions): boolean =>
   request.headers.get("authorization") === `Bearer ${sessions.daemonToken}`;
 
-const requireBrowserQuery = (
-  request: Request,
-  sessions: LocalSessions,
-): Response | null =>
-  hasBrowserSession(request, sessions)
-    ? null
-    : errorResponse(401, "UNAUTHORIZED", "browser session required");
+const requireBrowserQuery = (request: Request, sessions: LocalSessions): Response | null =>
+  hasBrowserSession(request, sessions) ? null : errorResponse(401, "UNAUTHORIZED", "browser session required");
 
-const requireBrowserMutation = (
-  request: Request,
-  sessions: LocalSessions,
-  origin: string,
-): Response | null => {
+const requireBrowserMutation = (request: Request, sessions: LocalSessions, origin: string): Response | null => {
   if (!hasBrowserSession(request, sessions)) {
     return errorResponse(401, "UNAUTHORIZED", "browser session required");
   }
@@ -269,13 +380,8 @@ const requireBrowserMutation = (
   return null;
 };
 
-const requireCliBearer = (
-  request: Request,
-  sessions: LocalSessions,
-): Response | null =>
-  hasDaemonBearer(request, sessions)
-    ? null
-    : errorResponse(401, "UNAUTHORIZED", "daemon Bearer token required");
+const requireCliBearer = (request: Request, sessions: LocalSessions): Response | null =>
+  hasDaemonBearer(request, sessions) ? null : errorResponse(401, "UNAUTHORIZED", "daemon Bearer token required");
 
 const readJsonBody = async (request: Request): Promise<Record<string, unknown>> => {
   const contentType = request.headers.get("content-type") ?? "";
@@ -294,24 +400,15 @@ const readJsonBody = async (request: Request): Promise<Record<string, unknown>> 
   return value as Record<string, unknown>;
 };
 
-const requireKeys = (
-  value: Record<string, unknown>,
-  required: readonly string[],
-): void => {
+const requireKeys = (value: Record<string, unknown>, required: readonly string[]): void => {
   const actual = Object.keys(value).sort();
   const expected = [...required].sort();
-  if (
-    actual.length !== expected.length ||
-    actual.some((key, index) => key !== expected[index])
-  ) {
+  if (actual.length !== expected.length || actual.some((key, index) => key !== expected[index])) {
     throw badRequest(`request body must contain exactly: ${expected.join(", ")}`);
   }
 };
 
-const requireString = (
-  body: Record<string, unknown>,
-  key: string,
-): string => {
+const requireString = (body: Record<string, unknown>, key: string): string => {
   const value = body[key];
   if (typeof value !== "string") throw badRequest(`${key} must be a string`);
   return value;
@@ -323,11 +420,7 @@ const staticRoot = (): string => {
     throw new TypeError("production dist/ directory does not exist");
   }
   const index = resolve(root, "index.html");
-  if (
-    !existsSync(index) ||
-    !lstatSync(index).isFile() ||
-    lstatSync(index).isSymbolicLink()
-  ) {
+  if (!existsSync(index) || !lstatSync(index).isFile() || lstatSync(index).isSymbolicLink()) {
     throw new TypeError("dist/index.html must exist as a regular file");
   }
   return realpathSync(root);
@@ -335,21 +428,26 @@ const staticRoot = (): string => {
 
 const mimeType = (path: string): string => {
   switch (extname(path)) {
-    case ".html": return "text/html; charset=utf-8";
-    case ".js": return "text/javascript; charset=utf-8";
-    case ".css": return "text/css; charset=utf-8";
-    case ".json": return "application/json; charset=utf-8";
-    case ".svg": return "image/svg+xml";
-    case ".png": return "image/png";
-    case ".ico": return "image/x-icon";
-    default: return "application/octet-stream";
+    case ".html":
+      return "text/html; charset=utf-8";
+    case ".js":
+      return "text/javascript; charset=utf-8";
+    case ".css":
+      return "text/css; charset=utf-8";
+    case ".json":
+      return "application/json; charset=utf-8";
+    case ".svg":
+      return "image/svg+xml";
+    case ".png":
+      return "image/png";
+    case ".ico":
+      return "image/x-icon";
+    default:
+      return "application/octet-stream";
   }
 };
 
-const staticResponse = (
-  root: string,
-  pathname: string,
-): Response => {
+const staticResponse = (root: string, pathname: string): Response => {
   let decoded: string;
   try {
     decoded = decodeURIComponent(pathname);
@@ -360,12 +458,7 @@ const staticResponse = (
   const candidate = resolve(root, relative);
   const inside = candidate === root || candidate.startsWith(`${root}${sep}`);
   let target = inside ? candidate : resolve(root, "index.html");
-  if (
-    !inside ||
-    !existsSync(target) ||
-    !lstatSync(target).isFile() ||
-    lstatSync(target).isSymbolicLink()
-  ) {
+  if (!inside || !existsSync(target) || !lstatSync(target).isFile() || lstatSync(target).isSymbolicLink()) {
     target = resolve(root, "index.html");
   }
   const real = realpathSync(target);
@@ -377,18 +470,13 @@ const staticResponse = (
   return new Response(readFileSync(real), { status: 200, headers });
 };
 
-const purgeExpiredConnectTokens = (
-  sessions: LocalSessions,
-  now = Date.now(),
-): void => {
+const purgeExpiredConnectTokens = (sessions: LocalSessions, now = Date.now()): void => {
   for (const [token, expiresAt] of sessions.connectTokens) {
     if (expiresAt <= now) sessions.connectTokens.delete(token);
   }
 };
 
-const mintConnectToken = (
-  sessions: LocalSessions,
-): Readonly<{ token: string; expiresAt: string }> => {
+const mintConnectToken = (sessions: LocalSessions): Readonly<{ token: string; expiresAt: string }> => {
   purgeExpiredConnectTokens(sessions);
   const token = secureTokenHex();
   const expiresAtMillis = Date.now() + connectTokenLifetimeMillis;
@@ -399,10 +487,7 @@ const mintConnectToken = (
   };
 };
 
-const consumeConnectToken = (
-  sessions: LocalSessions,
-  token: string | null,
-): string | null => {
+const consumeConnectToken = (sessions: LocalSessions, token: string | null): string | null => {
   purgeExpiredConnectTokens(sessions);
   if (token === null || !tokenPattern.test(token)) return null;
   const expiresAt = sessions.connectTokens.get(token);
@@ -413,29 +498,16 @@ const consumeConnectToken = (
   return browserSession;
 };
 
-const apiPath = (url: URL): string[] =>
-  url.pathname.split("/").filter((part) => part.length > 0);
+const apiPath = (url: URL): string[] => url.pathname.split("/").filter((part) => part.length > 0);
 
-
-const requireOpenCodeAccountStableForRunStart = (
-  owner: CoordinatorRuntimeOwner,
-): void => {
+const requireOpenCodeAccountStableForRunStart = (owner: CoordinatorRuntimeOwner): void => {
   const runtime = owner.current;
-  if (
-    owner.settingsMutationActive ||
-    runtime.openCodeAccountMutationActive ||
-    runtime.openCodeAccountLogin !== null
-  ) {
-    throw new TypeError(
-      "Run start is blocked while installation/account configuration is changing",
-    );
+  if (owner.settingsMutationActive || runtime.openCodeAccountMutationActive || runtime.openCodeAccountLogin !== null) {
+    throw new TypeError("Run start is blocked while installation/account configuration is changing");
   }
 };
 
-const requireCurrentAccountRuntime = (
-  owner: CoordinatorRuntimeOwner,
-  runtime: CoordinatorRuntime,
-): void => {
+const requireCurrentAccountRuntime = (owner: CoordinatorRuntimeOwner, runtime: CoordinatorRuntime): void => {
   if (owner.current !== runtime) throw new TypeError("Order configuration changed during account operation");
 };
 
@@ -445,14 +517,10 @@ const pauseSchedulerForOpenCodeAccountMutation = (
 ): void => {
   requireCurrentAccountRuntime(owner, runtime);
   if (owner.settingsMutationActive) {
-    throw new TypeError(
-      "OpenCode account mutation is blocked while Settings configuration is changing",
-    );
+    throw new TypeError("OpenCode account mutation is blocked while Settings configuration is changing");
   }
   if (runtime.tickActive || runtime.operatorMutations.size !== 0) {
-    throw new TypeError(
-      "OpenCode account mutation is blocked while coordinator work is being admitted",
-    );
+    throw new TypeError("OpenCode account mutation is blocked while coordinator work is being admitted");
   }
   pauseCoordinatorScheduler(runtime);
 };
@@ -498,13 +566,15 @@ const parseProposalEligibilityQuery = (url: URL): number => {
 
 const parseActionEligibilityQuery = async (
   url: URL,
-): Promise<Readonly<{
-  action: ExecutionTaskAction;
-  executionTaskId: string;
-  expectedApprovalId: string;
-  expectedRunId: string;
-  expectedRunEventSequence: number;
-}>> => {
+): Promise<
+  Readonly<{
+    action: ExecutionTaskAction;
+    executionTaskId: string;
+    expectedApprovalId: string;
+    expectedRunId: string;
+    expectedRunEventSequence: number;
+  }>
+> => {
   const entries = [...url.searchParams.entries()];
   const expected = [
     "view",
@@ -515,9 +585,11 @@ const parseActionEligibilityQuery = async (
     "expectedRunEventSequence",
   ];
   const actual = entries.map(([key]) => key);
-  if (entries.length !== expected.length ||
-      new Set(actual).size !== expected.length ||
-      actual.some((key) => !expected.includes(key))) {
+  if (
+    entries.length !== expected.length ||
+    new Set(actual).size !== expected.length ||
+    actual.some((key) => !expected.includes(key))
+  ) {
     throw badRequest("action eligibility requires exactly the canonical query parameters");
   }
   const value = (key: string): string => {
@@ -527,7 +599,8 @@ const parseActionEligibilityQuery = async (
   };
   const action = await parseRequest(() => ExecutionTaskActionSchema.parse(value("action")));
   const rawSequence = value("expectedRunEventSequence");
-  if (!/^(0|[1-9]\d*)$/.test(rawSequence)) throw badRequest("expectedRunEventSequence must be a canonical nonnegative integer");
+  if (!/^(0|[1-9]\d*)$/.test(rawSequence))
+    throw badRequest("expectedRunEventSequence must be a canonical nonnegative integer");
   const expectedRunEventSequence = Number(rawSequence);
   if (!Number.isSafeInteger(expectedRunEventSequence)) {
     throw badRequest("expectedRunEventSequence must be a safe integer");
@@ -550,22 +623,25 @@ const actionEligibilityResponse = async (
   const query = await parseActionEligibilityQuery(url);
   const taskId = await parseRequest(() => ExecutionTaskIdSchema.parse(query.executionTaskId));
   const approvalId = await parseRequest(() => ApprovalIdSchema.parse(query.expectedApprovalId));
-  const runId = query.expectedRunId === "none" ? null : await parseRequest(() => RunIdSchema.parse(query.expectedRunId));
+  const runId =
+    query.expectedRunId === "none" ? null : await parseRequest(() => RunIdSchema.parse(query.expectedRunId));
   if (query.action === "START" || query.action === "RESUME" || query.action === "CONTINUE") {
     requireOpenCodeAccountStableForRunStart(owner);
     const roots = await requireExecutionReadiness(owner);
-    if (!roots.includes(getWorkItem(runtime,workItemId).repositoryRoot) || owner.current !== runtime)
+    if (!roots.includes(getWorkItem(runtime, workItemId).repositoryRoot) || owner.current !== runtime)
       throw new TypeError("execution owner readiness unavailable");
   }
-  return jsonResponse(await observeExecutionTaskActionEligibility(
-    runtime,
-    workItemId,
-    taskId,
-    query.action,
-    approvalId,
-    runId,
-    query.expectedRunEventSequence,
-  ));
+  return jsonResponse(
+    await observeExecutionTaskActionEligibility(
+      runtime,
+      workItemId,
+      taskId,
+      query.action,
+      approvalId,
+      runId,
+      query.expectedRunEventSequence,
+    ),
+  );
 };
 
 const resumeWorkItemResponse = async (
@@ -583,22 +659,23 @@ const resumeWorkItemResponse = async (
     return jsonResponse(await resumeQaVerification(runtime, workItemId, qaCommand, requestCoalescedRefill));
   }
   const command = await parseRequest(() => ResumeWorkItemSchema.parse(body));
-  if (!('executionTaskId' in command)) {
+  if (!("executionTaskId" in command)) {
     // Pre-signoff stage Resume keeps the exact empty-body command.
     return jsonResponse(await resumeWorkItem(runtime, workItemId));
   }
-  const executionTaskId = await parseRequest(() =>
-    ExecutionTaskIdSchema.parse(command.executionTaskId));
+  const executionTaskId = await parseRequest(() => ExecutionTaskIdSchema.parse(command.executionTaskId));
   const selected = getWorkItem(runtime, workItemId);
   if (selected.stage === "EXECUTION") {
     requireOpenCodeAccountStableForRunStart(owner);
     await requireExecutionReadiness(owner);
     if (owner.current !== runtime) throw new TypeError("Order configuration changed before Resume");
   }
-  return jsonResponse(await resumeWorkItem(runtime, workItemId, executionTaskId, {
-    approvalId: command.expectedApprovalId,
-    runId: command.expectedRunId,
-  }));
+  return jsonResponse(
+    await resumeWorkItem(runtime, workItemId, executionTaskId, {
+      approvalId: command.expectedApprovalId,
+      runId: command.expectedRunId,
+    }),
+  );
 };
 
 const routeApi = async (
@@ -613,10 +690,7 @@ const routeApi = async (
     return jsonResponse({ status: "ok", version: orderVersion });
   }
 
-  if (
-    request.method === "POST" &&
-    url.pathname === "/api/auth/connect-token"
-  ) {
+  if (request.method === "POST" && url.pathname === "/api/auth/connect-token") {
     const auth = requireCliBearer(request, sessions);
     if (auth) return auth;
     const body = await readJsonBody(request);
@@ -630,7 +704,11 @@ const routeApi = async (
     const body = await readJsonBody(request);
     requireKeys(body, []);
     if (runtime.infrastructureFault !== null)
-      return errorResponse(500, "INTERNAL_ERROR", "Coordinator infrastructure custody remains unproved; restart is required");
+      return errorResponse(
+        500,
+        "INTERNAL_ERROR",
+        "Coordinator infrastructure custody remains unproved; restart is required",
+      );
     try {
       requireOpenCodeAccountStableForRunStart(owner);
       await requireExecutionReadiness(owner);
@@ -643,22 +721,29 @@ const routeApi = async (
     }
   }
 
-  if (request.method === "GET" && url.pathname === "/api/settings/readiness" &&
-      hasDaemonBearer(request, sessions)) {
+  if (request.method === "GET" && url.pathname === "/api/settings/readiness" && hasDaemonBearer(request, sessions)) {
     if (runtime.infrastructureFault !== null)
-      return errorResponse(500, "INTERNAL_ERROR", "Coordinator infrastructure custody remains unproved; restart is required");
+      return errorResponse(
+        500,
+        "INTERNAL_ERROR",
+        "Coordinator infrastructure custody remains unproved; restart is required",
+      );
     if (owner.settingsMutationActive) throw new TypeError("Settings configuration is currently changing");
     return jsonResponse(await installationReadiness(owner));
   }
 
   const parts = apiPath(url);
-  const browserAuth = request.method === "GET"
-    ? requireBrowserQuery(request, sessions)
-    : requireBrowserMutation(request, sessions, bind.origin);
+  const browserAuth =
+    request.method === "GET"
+      ? requireBrowserQuery(request, sessions)
+      : requireBrowserMutation(request, sessions, bind.origin);
   if (browserAuth) return browserAuth;
-  if (runtime.infrastructureFault !== null &&
-      !(request.method === "GET" && url.pathname === "/api/settings/config")) {
-    return errorResponse(500, "INTERNAL_ERROR", "Coordinator infrastructure custody remains unproved; restart is required");
+  if (runtime.infrastructureFault !== null && !(request.method === "GET" && url.pathname === "/api/settings/config")) {
+    return errorResponse(
+      500,
+      "INTERNAL_ERROR",
+      "Coordinator infrastructure custody remains unproved; restart is required",
+    );
   }
 
   if (request.method === "GET" && url.pathname === "/api/settings/config") {
@@ -683,50 +768,32 @@ const routeApi = async (
     return jsonResponse(await availableOpenCodeModels(owner));
   }
   if (request.method === "POST" && url.pathname === "/api/settings/repositories/connect") {
-    const body = await parseRequest(async () =>
-      ConnectRepositorySchema.parse(await readJsonBody(request))
-    );
+    const body = await parseRequest(async () => ConnectRepositorySchema.parse(await readJsonBody(request)));
     return jsonResponse(await connectRepository(owner, body));
   }
   if (request.method === "PUT" && url.pathname === "/api/settings/repositories/git-identity") {
-    const body = await parseRequest(async () =>
-      UpdateRepositoryGitIdentitySchema.parse(await readJsonBody(request)));
+    const body = await parseRequest(async () => UpdateRepositoryGitIdentitySchema.parse(await readJsonBody(request)));
     return jsonResponse(await updateRepositoryGitIdentity(owner, body));
   }
   if (request.method === "POST" && url.pathname === "/api/settings/repositories/disconnect") {
-    const body = await parseRequest(async () =>
-      DisconnectRepositorySchema.parse(await readJsonBody(request))
-    );
+    const body = await parseRequest(async () => DisconnectRepositorySchema.parse(await readJsonBody(request)));
     return jsonResponse(await disconnectRepository(owner, body));
   }
-  if (
-    request.method === "PUT" &&
-    url.pathname === "/api/settings/repositories/document-root"
-  ) {
-    const body = await parseRequest(async () =>
-      MigrateWorkItemDocumentRootSchema.parse(await readJsonBody(request))
-    );
+  if (request.method === "PUT" && url.pathname === "/api/settings/repositories/document-root") {
+    const body = await parseRequest(async () => MigrateWorkItemDocumentRootSchema.parse(await readJsonBody(request)));
     return jsonResponse(await migrateWorkItemDocumentRoot(owner, body));
   }
   if (request.method === "PUT" && url.pathname === "/api/settings/model") {
-    const body = await parseRequest(async () =>
-      UpdateConfiguredModelSchema.parse(await readJsonBody(request))
-    );
+    const body = await parseRequest(async () => UpdateConfiguredModelSchema.parse(await readJsonBody(request)));
     return jsonResponse(await updateConfiguredModel(owner, body));
   }
   if (request.method === "PUT" && url.pathname === "/api/settings/reference-roots") {
-    const body = await parseRequest(async () =>
-      UpdateReferenceRootsSchema.parse(await readJsonBody(request))
-    );
+    const body = await parseRequest(async () => UpdateReferenceRootsSchema.parse(await readJsonBody(request)));
     return jsonResponse(await updateReferenceRoots(owner, body));
   }
   if (request.method === "PUT" && url.pathname === "/api/settings/agent-instructions") {
-    const body = await parseRequest(async () =>
-      AgentInstructionsPutSchema.parse(await readJsonBody(request))
-    );
-    return jsonResponse(AgentInstructionsStateSchema.parse(
-      await saveAgentInstructionsExpected(owner, body),
-    ));
+    const body = await parseRequest(async () => AgentInstructionsPutSchema.parse(await readJsonBody(request)));
+    return jsonResponse(AgentInstructionsStateSchema.parse(await saveAgentInstructionsExpected(owner, body)));
   }
 
   if (request.method === "GET" && url.pathname === "/api/opencode/accounts") {
@@ -738,9 +805,7 @@ const routeApi = async (
   }
 
   if (request.method === "POST" && url.pathname === "/api/opencode/accounts/login") {
-    const body = await parseRequest(async () =>
-      StartOpenCodeAccountLoginSchema.parse(await readJsonBody(request))
-    );
+    const body = await parseRequest(async () => StartOpenCodeAccountLoginSchema.parse(await readJsonBody(request)));
     pauseSchedulerForOpenCodeAccountMutation(owner, runtime);
     try {
       const attempt = await startSavedOpenCodeAccountLogin(runtime, body);
@@ -760,9 +825,7 @@ const routeApi = async (
     parts[4] &&
     parts.length === 5
   ) {
-    const attemptId = await parseRequest(() =>
-      OpenCodeAccountLoginAttemptIdSchema.parse(parts[4])
-    );
+    const attemptId = await parseRequest(() => OpenCodeAccountLoginAttemptIdSchema.parse(parts[4]));
     requireCurrentAccountRuntime(owner, runtime);
     if (owner.settingsMutationActive) throw new TypeError("Settings configuration is currently changing");
     if (request.method === "GET") {
@@ -781,47 +844,31 @@ const routeApi = async (
     }
   }
 
-  if (
-    parts[0] === "api" &&
-    parts[1] === "opencode" &&
-    parts[2] === "accounts" &&
-    parts[3] &&
-    parts[3] !== "login"
-  ) {
+  if (parts[0] === "api" && parts[1] === "opencode" && parts[2] === "accounts" && parts[3] && parts[3] !== "login") {
     const accountId = await parseRequest(() => OpenCodeAccountIdSchema.parse(parts[3]));
     if (parts.length === 4 && request.method === "DELETE") {
-      const body = await parseRequest(async () =>
-        RemoveOpenCodeAccountSchema.parse(await readJsonBody(request))
-      );
+      const body = await parseRequest(async () => RemoveOpenCodeAccountSchema.parse(await readJsonBody(request)));
       pauseSchedulerForOpenCodeAccountMutation(owner, runtime);
-      const state = await removeSavedOpenCodeAccount(runtime, accountId, body).finally(
-        () => resumeSchedulerAfterOpenCodeAccountMutation(owner, runtime),
+      const state = await removeSavedOpenCodeAccount(runtime, accountId, body).finally(() =>
+        resumeSchedulerAfterOpenCodeAccountMutation(owner, runtime),
       );
       requireCurrentAccountRuntime(owner, runtime);
       return jsonResponse(state);
     }
     if (parts.length === 4 && request.method === "PATCH") {
-      const body = await parseRequest(async () =>
-        RenameOpenCodeAccountSchema.parse(await readJsonBody(request))
-      );
+      const body = await parseRequest(async () => RenameOpenCodeAccountSchema.parse(await readJsonBody(request)));
       pauseSchedulerForOpenCodeAccountMutation(owner, runtime);
-      const state = await renameSavedOpenCodeAccount(runtime, accountId, body).finally(
-        () => resumeSchedulerAfterOpenCodeAccountMutation(owner, runtime),
+      const state = await renameSavedOpenCodeAccount(runtime, accountId, body).finally(() =>
+        resumeSchedulerAfterOpenCodeAccountMutation(owner, runtime),
       );
       requireCurrentAccountRuntime(owner, runtime);
       return jsonResponse(state);
     }
-    if (
-      parts.length === 5 &&
-      parts[4] === "activate" &&
-      request.method === "POST"
-    ) {
-      const body = await parseRequest(async () =>
-        ActivateOpenCodeAccountSchema.parse(await readJsonBody(request))
-      );
+    if (parts.length === 5 && parts[4] === "activate" && request.method === "POST") {
+      const body = await parseRequest(async () => ActivateOpenCodeAccountSchema.parse(await readJsonBody(request)));
       pauseSchedulerForOpenCodeAccountMutation(owner, runtime);
-      const state = await activateSavedOpenCodeAccount(runtime, accountId, body).finally(
-        () => resumeSchedulerAfterOpenCodeAccountMutation(owner, runtime),
+      const state = await activateSavedOpenCodeAccount(runtime, accountId, body).finally(() =>
+        resumeSchedulerAfterOpenCodeAccountMutation(owner, runtime),
       );
       requireCurrentAccountRuntime(owner, runtime);
       return jsonResponse(state);
@@ -848,33 +895,34 @@ const routeApi = async (
   }
 
   if (request.method === "GET" && url.pathname === "/api/work-item-sources/diagnostics") {
-    return jsonResponse(WorkItemSourceDiagnosticsSchema.parse(await getWorkItemSourceDiagnostics(
-      runtime,
-      await readyRepositoryRoots(runtime.config, runtime),
-    )));
+    return jsonResponse(
+      WorkItemSourceDiagnosticsSchema.parse(
+        await getWorkItemSourceDiagnostics(runtime, await readyRepositoryRoots(runtime.config, runtime)),
+      ),
+    );
   }
 
   if (request.method === "POST" && url.pathname === "/api/work-item-sources/reconcile") {
-    const body=await parseRequest(async()=>ReconcileWorkItemSourcesCommandSchema.parse(await readJsonBody(request)));
-    return jsonResponse("workItemId" in body
-      ? await reconcileAcceptanceSource(runtime,body.workItemId,body.expectedApprovalId,body.expectedReviewSequence)
-      : "repositoryRoot" in body
-        ? await reconcileExactRepositorySources(owner, body.repositoryRoot, body.expectedManifestSha256)
-        : await reconcileSources(runtime,await readyRepositoryRoots(runtime.config, runtime),true));
+    const body = await parseRequest(async () =>
+      ReconcileWorkItemSourcesCommandSchema.parse(await readJsonBody(request)),
+    );
+    return jsonResponse(
+      "workItemId" in body
+        ? await reconcileAcceptanceSource(
+            runtime,
+            body.workItemId,
+            body.expectedApprovalId,
+            body.expectedReviewSequence,
+          )
+        : "repositoryRoot" in body
+          ? await reconcileExactRepositorySources(owner, body.repositoryRoot, body.expectedManifestSha256)
+          : await reconcileSources(runtime, await readyRepositoryRoots(runtime.config, runtime), true),
+    );
   }
 
-  if (
-    request.method === "POST" &&
-    url.pathname === "/api/work-items"
-  ) {
-    const body = await parseRequest(async () =>
-      CreateWorkItemSourceSchema.parse(await readJsonBody(request))
-    );
-    return jsonResponse(await createWorkItem(
-      runtime,
-      body,
-      await readyRepositoryRoots(runtime.config, runtime),
-    ), 201);
+  if (request.method === "POST" && url.pathname === "/api/work-items") {
+    const body = await parseRequest(async () => CreateWorkItemSourceSchema.parse(await readJsonBody(request)));
+    return jsonResponse(await createWorkItem(runtime, body, await readyRepositoryRoots(runtime.config, runtime)), 201);
   }
 
   if (parts[0] === "api" && parts[1] === "work-items" && parts[2]) {
@@ -888,82 +936,68 @@ const routeApi = async (
       }
       const stage = url.searchParams.get("expectedStage");
       const identityKey = stage === "EXECUTION" ? "expectedApprovalId" : "expectedRunId";
-      if (url.searchParams.size !== 3 || url.searchParams.get("view") !== "authority-currentness" ||
-          ["view","expectedStage",identityKey].some(key => url.searchParams.getAll(key).length !== 1))
+      if (
+        url.searchParams.size !== 3 ||
+        url.searchParams.get("view") !== "authority-currentness" ||
+        ["view", "expectedStage", identityKey].some((key) => url.searchParams.getAll(key).length !== 1)
+      )
         throw badRequest("invalid authority currentness query");
       const identity = url.searchParams.get(identityKey);
       if (stage === "EXECUTION")
-        return jsonResponse(await observeExecutionAuthorityCurrentness(runtime,workItemId,
-          await parseRequest(() => ApprovalIdSchema.parse(identity))));
-      return jsonResponse(await observeStageAuthorityCurrentness(runtime,workItemId,
-        await parseRequest(() => UpstreamReturnStageSchema.parse(stage)),
-        identity === "none" ? null : await parseRequest(() => RunIdSchema.parse(identity))));
+        return jsonResponse(
+          await observeExecutionAuthorityCurrentness(
+            runtime,
+            workItemId,
+            await parseRequest(() => ApprovalIdSchema.parse(identity)),
+          ),
+        );
+      return jsonResponse(
+        await observeStageAuthorityCurrentness(
+          runtime,
+          workItemId,
+          await parseRequest(() => UpstreamReturnStageSchema.parse(stage)),
+          identity === "none" ? null : await parseRequest(() => RunIdSchema.parse(identity)),
+        ),
+      );
     }
     if (parts[3] === "artifacts" && parts.length === 4 && request.method === "GET") {
       return jsonResponse(listArtifacts(runtime, workItemId));
     }
-    if (
-      parts[3] === "lifecycle-artifacts" &&
-      parts.length === 4 &&
-      request.method === "GET"
-    ) {
+    if (parts[3] === "lifecycle-artifacts" && parts.length === 4 && request.method === "GET") {
       return jsonResponse(await listCurrentLifecycleArtifacts(runtime, workItemId));
     }
     if (parts[3] === "source" && parts.length === 4 && request.method === "GET") {
       return jsonResponse(await getWorkItemSource(runtime, workItemId));
     }
     if (parts[3] === "source" && parts.length === 4 && request.method === "PUT") {
-      const body = await parseRequest(async () =>
-        ExpectedHashMarkdownWriteSchema.parse(await readJsonBody(request))
-      );
+      const body = await parseRequest(async () => ExpectedHashMarkdownWriteSchema.parse(await readJsonBody(request)));
       return jsonResponse(await saveSource(runtime, workItemId, body));
     }
-    if (
-      parts[3] === "source" &&
-      parts[4] === "body" &&
-      parts.length === 5 &&
-      request.method === "PUT"
-    ) {
+    if (parts[3] === "source" && parts[4] === "body" && parts.length === 5 && request.method === "PUT") {
       const body = await parseRequest(async () =>
-        ExpectedHashWorkItemBodyWriteSchema.parse(await readJsonBody(request))
+        ExpectedHashWorkItemBodyWriteSchema.parse(await readJsonBody(request)),
       );
       const result = await saveSourceBody(runtime, workItemId, body);
       // CL-SD05: a confirmed fenced source write retires the authoring attempt
       // and internally resumes R1. Ordinary two-field writes keep old law.
       if (result.tag !== "STALE" && "expectedRunId" in body) {
-        await resumeStageAfterSourceWrite(
-          runtime, workItemId, RunIdSchema.parse(body.expectedRunId),
-        );
+        await resumeStageAfterSourceWrite(runtime, workItemId, RunIdSchema.parse(body.expectedRunId));
       }
       return jsonResponse(result);
     }
     if (parts[3] === "title" && parts.length === 4 && request.method === "PATCH") {
-      const body = await parseRequest(async () =>
-        UpdateWorkItemTitleSchema.parse(await readJsonBody(request))
-      );
+      const body = await parseRequest(async () => UpdateWorkItemTitleSchema.parse(await readJsonBody(request)));
       return jsonResponse(await updateTitle(runtime, workItemId, body));
     }
     if (parts[3] === "archive" && parts.length === 4 && request.method === "PATCH") {
-      const body = await parseRequest(async () =>
-        SetWorkItemArchivedSchema.parse(await readJsonBody(request))
-      );
+      const body = await parseRequest(async () => SetWorkItemArchivedSchema.parse(await readJsonBody(request)));
       return jsonResponse(await setArchived(runtime, workItemId, body));
     }
-    if (
-      parts[3] === "documentation-git-status" &&
-      parts.length === 4 &&
-      request.method === "GET"
-    ) {
+    if (parts[3] === "documentation-git-status" && parts.length === 4 && request.method === "GET") {
       return jsonResponse(await getDocumentationGitStatus(runtime, workItemId));
     }
-    if (
-      parts[3] === "documentation-commit" &&
-      parts.length === 4 &&
-      request.method === "POST"
-    ) {
-      const body = await parseRequest(async () =>
-        CommitWorkItemDocumentationSchema.parse(await readJsonBody(request))
-      );
+    if (parts[3] === "documentation-commit" && parts.length === 4 && request.method === "POST") {
+      const body = await parseRequest(async () => CommitWorkItemDocumentationSchema.parse(await readJsonBody(request)));
       return jsonResponse(await commitDocumentation(runtime, workItemId, body));
     }
     if (parts[3] === "current-approval" && parts.length === 4 && request.method === "GET") {
@@ -978,8 +1012,13 @@ const routeApi = async (
       if (entries.length === 0) return jsonResponse(await observeApprovalArtifacts(runtime, workItemId, approvalId));
       const taskIds = url.searchParams.getAll("taskId");
       const refs = url.searchParams.getAll("acceptanceRef");
-      if (entries.length !== 2 || taskIds.length !== 1 || refs.length !== 1 ||
-          refs[0]!.trim().length === 0 || refs[0]!.includes("\0")) {
+      if (
+        entries.length !== 2 ||
+        taskIds.length !== 1 ||
+        refs.length !== 1 ||
+        refs[0]?.trim().length === 0 ||
+        refs[0]?.includes("\0")
+      ) {
         throw badRequest("expected exactly one taskId and one acceptanceRef");
       }
       const taskId = await parseRequest(() => ExecutionTaskIdSchema.parse(taskIds[0]));
@@ -992,17 +1031,64 @@ const routeApi = async (
       let sequence: number | undefined;
       if (entries.length !== 0) {
         const entry = entries[0]!;
-        if (entries.length !== 1 || entry[0] !== "expectedReviewSequence" ||
-            !/^(0|[1-9][0-9]*)$/.test(entry[1]) || !Number.isSafeInteger(Number(entry[1]))) {
+        if (
+          entries.length !== 1 ||
+          entry[0] !== "expectedReviewSequence" ||
+          !/^(0|[1-9][0-9]*)$/.test(entry[1]) ||
+          !Number.isSafeInteger(Number(entry[1]))
+        ) {
           throw badRequest("expected exactly one canonical expectedReviewSequence");
         }
         sequence = Number(entry[1]);
       }
       return jsonResponse(await observeCandidateReviewEvents(runtime, workItemId, approvalId, sequence));
     }
-    // Ordinary human QA/report/submit/retest/accept and candidate-acceptance
-    // routes are retired. Exact QA Resume/Hold, read-only QA evidence and the
-    // coordinator-owned correction loop remain at their canonical owners.
+    // The only retained human QA action is genuine reanalysis (unavailable
+    // proof or an unresolved no-op set). Ordinary report/submit/retest/accept,
+    // candidate-acceptance and test-copy routes are retired. Exact QA
+    // Resume/Hold, read-only QA evidence and the coordinator-owned correction
+    // loop remain at their canonical owners.
+    if (
+      parts[3] === "approvals" &&
+      parts.length === 7 &&
+      parts[5] === "qa" &&
+      parts[6] === "reanalysis" &&
+      request.method === "POST"
+    ) {
+      const approvalId = await parseRequest(() => ApprovalIdSchema.parse(parts[4]));
+      const body = await readJsonBody(request);
+      const command = await parseRequest(() => QaReanalysisCommandSchema.parse(body));
+      const { actor, expectedReviewSequence, expectedCandidateHash } = command;
+      const payload =
+        command.reason === "NO_OP_CHALLENGE"
+          ? {
+              tag: "REANALYSIS_REQUESTED" as const,
+              reason: command.reason,
+              candidateHash: command.expectedCandidateHash,
+              findingIds: command.findingIds,
+              owner: command.owner,
+              rationale: command.rationale,
+            }
+          : {
+              tag: "REANALYSIS_REQUESTED" as const,
+              reason: command.reason,
+              candidateHash: null,
+              findingIds: command.findingIds,
+              owner: command.owner,
+              rationale: command.rationale,
+            };
+      return jsonResponse(
+        await requestAcceptanceReanalysis(
+          runtime,
+          workItemId,
+          approvalId,
+          expectedCandidateHash,
+          expectedReviewSequence,
+          actor,
+          payload,
+        ),
+      );
+    }
     if (parts[3] === "stage-decision" && parts.length === 4 && request.method === "POST") {
       const body = await readJsonBody(request);
       const command = await parseRequest(() => StageDecisionCommandSchema.parse(body));
@@ -1024,8 +1110,7 @@ const routeApi = async (
     // The routine browser task-scoped Start route is retired. Signed TODO
     // admission uses only the authenticated scheduler; stale clients get no
     // admission and no write.
-    if (parts[3] === "signoff-package" && parts.length === 5 &&
-        parts[4] === "artifacts" && request.method === "GET") {
+    if (parts[3] === "signoff-package" && parts.length === 5 && parts[4] === "artifacts" && request.method === "GET") {
       const expected = await parseRequest(() => {
         const values = url.searchParams.getAll("expectedPackageHash");
         return Sha256Schema.parse(values.length === 1 ? values[0] : undefined);
@@ -1044,44 +1129,28 @@ const routeApi = async (
     if (parts[3] === "resume" && parts.length === 4 && request.method === "POST") {
       return resumeWorkItemResponse(owner, runtime, workItemId, request);
     }
-    if (
-      parts[3] === "reconcile-authority" &&
-      parts.length === 4 &&
-      request.method === "POST"
-    ) {
-      const body = await parseRequest(async () =>
-        ReconcileWorkItemAuthoritySchema.parse(await readJsonBody(request))
-      );
-      if ("reason" in body)
-        return jsonResponse(await reconcileExecutionAuthority(runtime,workItemId,body));
-      if ('expectedReviewSequence' in body) {
-        return jsonResponse(await reconcileWorkItemAuthority(
-          runtime,
-          workItemId,
-          body.expectedOwner,
-          body,
-        ));
+    if (parts[3] === "reconcile-authority" && parts.length === 4 && request.method === "POST") {
+      const body = await parseRequest(async () => ReconcileWorkItemAuthoritySchema.parse(await readJsonBody(request)));
+      if ("reason" in body) return jsonResponse(await reconcileExecutionAuthority(runtime, workItemId, body));
+      if ("expectedReviewSequence" in body) {
+        return jsonResponse(await reconcileWorkItemAuthority(runtime, workItemId, body.expectedOwner, body));
       }
-      if ("expectedStage" in body)
-        return jsonResponse(await reconcileStageAuthority(runtime,workItemId,body));
+      if ("expectedStage" in body) return jsonResponse(await reconcileStageAuthority(runtime, workItemId, body));
       if ("expectedApprovalId" in body)
-        return jsonResponse(await reconcileExecutionAuthority(runtime,workItemId,body));
-      return jsonResponse(await reconcileWorkItemAuthority(
-        runtime,
-        workItemId,
-        body.expectedOwner,
-        undefined,
-      ));
+        return jsonResponse(await reconcileExecutionAuthority(runtime, workItemId, body));
+      return jsonResponse(await reconcileWorkItemAuthority(runtime, workItemId, body.expectedOwner, undefined));
     }
     if (parts[3] === "signoff" && parts.length === 4 && request.method === "POST") {
       const body = await readJsonBody(request);
       requireKeys(body, ["expectedPackageHash", "approvedBy"]);
-      return jsonResponse(await signOffWorkItem(
-        runtime,
-        workItemId,
-        await parseRequest(() => Sha256Schema.parse(body.expectedPackageHash)),
-        requireString(body, "approvedBy"),
-      ));
+      return jsonResponse(
+        await signOffWorkItem(
+          runtime,
+          workItemId,
+          await parseRequest(() => Sha256Schema.parse(body.expectedPackageHash)),
+          requireString(body, "approvedBy"),
+        ),
+      );
     }
   }
 
@@ -1108,15 +1177,8 @@ const routeApi = async (
       const body = await readJsonBody(request);
       requireKeys(body, ["text", "requestEventId"]);
       const rawEventId = body.requestEventId;
-      const requestEventId = rawEventId === null
-        ? null
-        : await parseRequest(() => RunEventIdSchema.parse(rawEventId));
-      return jsonResponse(await submitRunInput(
-        runtime,
-        runId,
-        requireString(body, "text"),
-        requestEventId,
-      ));
+      const requestEventId = rawEventId === null ? null : await parseRequest(() => RunEventIdSchema.parse(rawEventId));
+      return jsonResponse(await submitRunInput(runtime, runId, requireString(body, "text"), requestEventId));
     }
     if (parts[3] === "cancel" && parts.length === 4 && request.method === "POST") {
       const body = await readJsonBody(request);
@@ -1133,14 +1195,10 @@ const routeApi = async (
     parts.length === 4 &&
     request.method === "GET"
   ) {
-    const proposalEventId = await parseRequest(() =>
-      RunEventIdSchema.parse(parts[2])
-    );
+    const proposalEventId = await parseRequest(() => RunEventIdSchema.parse(parts[2]));
     if (url.searchParams.has("view")) {
       const sequence = parseProposalEligibilityQuery(url);
-      return jsonResponse(
-        await observeProposalAdoptionEligibility(runtime, proposalEventId, sequence),
-      );
+      return jsonResponse(await observeProposalAdoptionEligibility(runtime, proposalEventId, sequence));
     }
     if ([...url.searchParams.keys()].length !== 0) {
       throw badRequest("unsupported proposal-target query");
@@ -1156,10 +1214,9 @@ const routeApi = async (
     parts.length === 4 &&
     request.method === "GET"
   ) {
-    return rawResponse(await readArtifactContent(
-      runtime,
-      await parseRequest(() => ArtifactRefIdSchema.parse(parts[2])),
-    ));
+    return rawResponse(
+      await readArtifactContent(runtime, await parseRequest(() => ArtifactRefIdSchema.parse(parts[2]))),
+    );
   }
 
   if (
@@ -1170,14 +1227,10 @@ const routeApi = async (
     parts.length === 4 &&
     request.method === "PUT"
   ) {
-    const body = await parseRequest(async () =>
-        ExpectedHashMarkdownWriteSchema.parse(await readJsonBody(request))
-      );
-    return jsonResponse(await saveArtifactContent(
-      runtime,
-      await parseRequest(() => ArtifactRefIdSchema.parse(parts[2])),
-      body,
-    ));
+    const body = await parseRequest(async () => ExpectedHashMarkdownWriteSchema.parse(await readJsonBody(request)));
+    return jsonResponse(
+      await saveArtifactContent(runtime, await parseRequest(() => ArtifactRefIdSchema.parse(parts[2])), body),
+    );
   }
 
   return errorResponse(404, "NOT_FOUND", "API route not found");
@@ -1222,20 +1275,14 @@ export const startDaemonServer = (
       const url = new URL(request.url);
 
       if (request.method === "GET" && url.pathname === "/connect") {
-        const browserSession = consumeConnectToken(
-          sessions,
-          url.searchParams.get("token"),
-        );
+        const browserSession = consumeConnectToken(sessions, url.searchParams.get("token"));
         if (browserSession === null) {
           return errorResponse(401, "CONNECT_TOKEN_INVALID", "connect token is invalid or expired");
         }
         const headers = commonHeaders();
         headers.set("Location", "/");
         headers.set("Cache-Control", "no-store");
-        headers.set(
-          "Set-Cookie",
-          `pontivus_order_session=${browserSession}; Path=/; HttpOnly; SameSite=Strict`,
-        );
+        headers.set("Set-Cookie", `pontivus_order_session=${browserSession}; Path=/; HttpOnly; SameSite=Strict`);
         return new Response(null, { status: 303, headers });
       }
 
@@ -1247,7 +1294,11 @@ export const startDaemonServer = (
         } catch (error) {
           const infrastructureFailure = retainUnprovedInfrastructureFailure(owner.current, error);
           if (infrastructureFailure !== null || owner.current.infrastructureFault !== null)
-            return errorResponse(500, "INTERNAL_ERROR", "Coordinator infrastructure custody remains unproved; restart is required");
+            return errorResponse(
+              500,
+              "INTERNAL_ERROR",
+              "Coordinator infrastructure custody remains unproved; restart is required",
+            );
           const failure = classifyHttpFailure(error);
           return errorResponse(
             failure.status,
@@ -1308,9 +1359,7 @@ const cleanupFailedDaemonStart = async (
   await settleStateRootCustody(stateRoot);
 };
 
-export const startOrderDaemon = async (
-  environment: NodeJS.ProcessEnv = process.env,
-): Promise<RunningDaemon> => {
+export const startOrderDaemon = async (environment: NodeJS.ProcessEnv = process.env): Promise<RunningDaemon> => {
   if (Bun.version !== "1.4.4") {
     throw new TypeError(`Order requires Bun 1.4.4; found ${Bun.version}`);
   }
@@ -1355,7 +1404,7 @@ export const startOrderDaemon = async (
         if (stopped) return;
         if (stopping !== undefined) return stopping;
         stopping = (async () => {
-          await http!.stop();
+          await http?.stop();
           const current = owner!.current;
           await stopSavedOpenCodeAccountControl(current);
           await stopCoordinatorScheduler(current);

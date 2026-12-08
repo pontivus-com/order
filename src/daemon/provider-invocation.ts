@@ -1,25 +1,35 @@
-import { type AgentActivityCategory, type AgentInstructionsConfig, type ApprovalId, type CandidateReviewEvent, type ArtifactRef, EvidencePathSchema, evidenceRefsInPayload, type EvidenceRef, type ExecutionTaskId, type InstructionBinding, InstructionBindingSchema, type InstructionBindingReference, InstructionBindingReferenceSchema, type InstructionMethod, type InstructionStage, type InstructionModelOrigin, ModelSelectionOriginSchema, type ModelSelectionOrigin, OpenCodeModelRefSchema, type OpenCodeModelRef, ProviderDiagnosticRecordSchema, type ProviderDiagnosticRecord, ProviderPreparedRequestSchema, ProviderSubmissionSchema, type Sha256, StageProviderBatchAdmissionDiagnosticSchema, type StageProviderBatchRejectionCode, type Run, type RunEvent, type RunEventId, type RunEventPayload, RunEventPayloadSchema, RunEventSchema, type RunId, type RunRole, RunSchema, type WorkItem, type WorkItemId, type WorkItemKind, type WorkStage } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
-
-import { findBoundInstructionMethod, resolveEffectiveInstructionModel } from "../core/agent-instructions.ts";
-import { readArtifactBytes, verifyOrderAuthorityBytes } from "../shell/authority-bytes.ts";
-import { productiveInvocationFailure, productiveInvocationFailureClassification, stopOpenCodeServer } from "../shell/opencode.ts";
-import { formatRepairPrompt, formatRepairPromptId, openCodePromptId, productiveRequestText, providerFailureDetailText, type ProviderInvocationCapture, type ProviderOutputProjection, type ProviderTurnFailureDetail } from "../shell/opencode-turn.ts";import {
-  newRunEventId,
-  nowIsoDateTime,
-  observeRunEvidenceBytes,
-  sha256,
-  writeRunEvidenceBytes,
-} from "../shell/runtime.ts";
-import { loadRun, loadApprovalsForWorkItem, loadCandidateReviewEvents, loadTaskStatesForApproval, loadCurrentApprovalForWorkItem, loadRunningExecutionTaskLinks, loadRunsForExecutionTask, loadRunEvent, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItems, nextRunAttempt, nextRunEventSequence, storeRun, storeRunEvent, updateStoredRun, withTransaction } from "../shell/sqlite.ts";
-import { latchRuntimeInfrastructureFault, requireRuntimeInfrastructureSound, type CoordinatorRuntime } from "./runtime.ts";
-
-import { getRun, appendRunEvent, getRunEvent, listRunEvents, listRuns } from "./run.ts";
-import { writeRunEvidence, readEvidenceRef, parseStrictJson, providerCaptureAtPath, readRequiredTextEvidence, createAgentActivityRecorder, evidenceRefAtPath } from "./run-evidence.ts";
+import {
+  type ApprovalId,
+  type EvidenceRef,
+  OpenCodeModelRefSchema,
+  ProviderDiagnosticRecordSchema,
+  ProviderPreparedRequestSchema,
+  ProviderSubmissionSchema,
+  type Run,
+  type RunEventId,
+  type RunId,
+} from "../core/contracts.ts";
+import {
+  formatRepairPrompt,
+  formatRepairPromptId,
+  openCodePromptId,
+  type ProviderInvocationCapture,
+  type ProviderOutputProjection,
+  productiveRequestText,
+} from "../shell/opencode-turn.ts";
+import { assertCapturedModel, assertProviderBindingRoot, type RetainedModelSelection } from "./instruction-binding.ts";
+import { appendRunEvent, getRun, getRunEvent, listRunEvents } from "./run.ts";
+import {
+  evidenceRefAtPath,
+  parseStrictJson,
+  providerCaptureAtPath,
+  readEvidenceRef,
+  readRequiredTextEvidence,
+  writeRunEvidence,
+} from "./run-evidence.ts";
 import { admittedProviderTurnTrigger } from "./run-history.ts";
-import { resolveBoundInstructionMethod, readRunModelSelection, instructionBindingEvidenceForRun, readInstructionBindingRoot, type RetainedModelSelection, assertProviderBindingRoot, assertCapturedModel } from "./instruction-binding.ts";
-import { isDurableDecisionRequest } from "../core/stage-admission";
-import { linkedSubmission } from "../core/candidate-verification";
+import type { CoordinatorRuntime } from "./runtime.ts";
 
 /**
  * Capture the exact Order-submitted bytes at the transport boundary and link
@@ -47,9 +57,7 @@ export const createInvocationEvidenceSink = (
     current.role !== run.role ||
     current.stage !== run.stage
   ) {
-    throw new TypeError(
-      "provider evidence trigger or context is not owned by the Run",
-    );
+    throw new TypeError("provider evidence trigger or context is not owned by the Run");
   }
   const expectedProviderSessionId = current.providerSessionId;
   if (expectedProviderSessionId === null) {
@@ -57,30 +65,17 @@ export const createInvocationEvidenceSink = (
   }
   const productivePromptId = openCodePromptId(run, triggeringRunEventId);
   const repairPromptId = formatRepairPromptId(productivePromptId);
-  const assertCaptureBinding = (
-    event: Parameters<ProviderInvocationCapture>[0],
-  ): void => {
-    if (
-      event.phase === "PREPARED" &&
-      event.providerSessionId !== expectedProviderSessionId
-    ) {
+  const assertCaptureBinding = (event: Parameters<ProviderInvocationCapture>[0]): void => {
+    if (event.phase === "PREPARED" && event.providerSessionId !== expectedProviderSessionId) {
       throw new TypeError("provider evidence session is not owned by the Run");
     }
     if (event.phase === "PREPARED") {
-      const expectedPromptId =
-        event.kind === "PRODUCTIVE" ? productivePromptId : repairPromptId;
+      const expectedPromptId = event.kind === "PRODUCTIVE" ? productivePromptId : repairPromptId;
       if (event.promptId !== expectedPromptId) {
-        throw new TypeError(
-          "provider evidence prompt does not identify the exact Run turn",
-        );
+        throw new TypeError("provider evidence prompt does not identify the exact Run turn");
       }
-      if (
-        event.kind === "FORMAT_REPAIR" &&
-        submittedPrompts.get(productivePromptId) !== "CONFIRMED"
-      ) {
-        throw new TypeError(
-          "format repair has no confirmed productive request",
-        );
+      if (event.kind === "FORMAT_REPAIR" && submittedPrompts.get(productivePromptId) !== "CONFIRMED") {
+        throw new TypeError("format repair has no confirmed productive request");
       }
     }
     assertCapturedModel(event, selectedModel);
@@ -89,17 +84,13 @@ export const createInvocationEvidenceSink = (
       selectedModel !== null &&
       canonicalJson(event.admittedModel) !== canonicalJson(selectedModel.model)
     ) {
-      throw new TypeError(
-        "provider readback model does not match retained instruction binding",
-      );
+      throw new TypeError("provider readback model does not match retained instruction binding");
     }
   };
   // D06.3: the prepared record separates the retained selection from the
   // observed admission. Submission records link to its exact hash.
   const recordedSelection =
-    selectedModel === null
-      ? {}
-      : { model: selectedModel.model, modelOrigin: selectedModel.origin };
+    selectedModel === null ? {} : { model: selectedModel.model, modelOrigin: selectedModel.origin };
   return async (event) => {
     assertCaptureBinding(event);
     if (event.phase === "PREPARED") {
@@ -131,7 +122,7 @@ export const createInvocationEvidenceSink = (
         runtime,
         run.id,
         `${root}/prepared.json`,
-        new TextEncoder().encode(canonicalJson(prepared) + "\n"),
+        new TextEncoder().encode(`${canonicalJson(prepared)}\n`),
         "application/json",
       );
       preparedRefs.set(event.promptId, preparedRef);
@@ -143,20 +134,12 @@ export const createInvocationEvidenceSink = (
     }
     const preparedRef = preparedRefs.get(event.promptId);
     if (preparedRef === undefined) {
-      throw new TypeError(
-        "provider submission has no prepared request evidence: " +
-          event.promptId,
-      );
+      throw new TypeError(`provider submission has no prepared request evidence: ${event.promptId}`);
     }
     if (submittedPrompts.has(event.promptId)) {
-      throw new TypeError(
-        "provider request submission was recorded more than once",
-      );
+      throw new TypeError("provider request submission was recorded more than once");
     }
-    const prepared = parseStrictJson(
-      readEvidenceRef(runtime, run.id, preparedRef),
-      ProviderPreparedRequestSchema,
-    );
+    const prepared = parseStrictJson(readEvidenceRef(runtime, run.id, preparedRef), ProviderPreparedRequestSchema);
     readEvidenceRef(runtime, run.id, prepared.request);
     const submission = ProviderSubmissionSchema.parse({
       version: 2,
@@ -173,7 +156,7 @@ export const createInvocationEvidenceSink = (
       runtime,
       run.id,
       path,
-      new TextEncoder().encode(canonicalJson(submission) + "\n"),
+      new TextEncoder().encode(`${canonicalJson(submission)}\n`),
       "application/json",
     );
     appendRunEvent(runtime, run.id, {
@@ -204,9 +187,7 @@ export const readConfirmedProviderTurnEvidence = (
   // from its original captured bytes, hashes, submission, turn, session and
   // retained model, never by regenerating a request under current rules.
   if (prompt !== null && projection === undefined) {
-    throw new TypeError(
-      "current provider turn confirmation requires its exact contextual projection",
-    );
+    throw new TypeError("current provider turn confirmation requires its exact contextual projection");
   }
   const currentProjection = projection ?? null;
   assertProviderBindingRoot(runtime, run, approvalId, binding);
@@ -222,26 +203,20 @@ export const readConfirmedProviderTurnEvidence = (
     current.stage !== run.stage ||
     current.providerSessionId === null
   ) {
-    throw new TypeError(
-      "provider turn has no exact Run, trigger or admitted session",
-    );
+    throw new TypeError("provider turn has no exact Run, trigger or admitted session");
   }
   const sessionId = current.providerSessionId;
   const history = listRunEvents(runtime, run.id);
   const captured = (path: string) => {
     const match = providerCaptureAtPath(runtime, run, history, path, currentProjection !== null);
     if (match.event.sequence <= trigger.sequence) {
-      throw new TypeError(
-        "provider capture precedes its exact trigger: " + path,
-      );
+      throw new TypeError(`provider capture precedes its exact trigger: ${path}`);
     }
     return match;
   };
   const productiveId = openCodePromptId(run, triggeringRunEventId);
   const repairId = formatRepairPromptId(productiveId);
-  const diagnosticCapture = captured(
-    "provider/" + productiveId + "/diagnostic.json",
-  );
+  const diagnosticCapture = captured(`provider/${productiveId}/diagnostic.json`);
   const diagnostic = parseStrictJson(
     readEvidenceRef(runtime, run.id, diagnosticCapture.ref),
     ProviderDiagnosticRecordSchema,
@@ -252,24 +227,16 @@ export const readConfirmedProviderTurnEvidence = (
     diagnostic.outcome !== "SUCCEEDED" ||
     diagnostic.failurePhase !== null ||
     diagnostic.exceptionMessage !== null ||
-    diagnostic.formatRepairSucceeded !==
-      (diagnostic.formatRepairAttempted ? true : null)
+    diagnostic.formatRepairSucceeded !== (diagnostic.formatRepairAttempted ? true : null)
   ) {
-    throw new TypeError(
-      "provider diagnostic does not prove successful exact turn",
-    );
+    throw new TypeError("provider diagnostic does not prove successful exact turn");
   }
   const admittedModel = OpenCodeModelRefSchema.parse({
     providerID: diagnostic.providerId,
     id: diagnostic.modelId,
   });
-  if (
-    selectedModel !== null &&
-    canonicalJson(selectedModel.model) !== canonicalJson(admittedModel)
-  ) {
-    throw new TypeError(
-      "provider diagnostic model differs from retained selection",
-    );
+  if (selectedModel !== null && canonicalJson(selectedModel.model) !== canonicalJson(admittedModel)) {
+    throw new TypeError("provider diagnostic model differs from retained selection");
   }
   const confirmed = (
     promptId: string,
@@ -277,24 +244,18 @@ export const readConfirmedProviderTurnEvidence = (
     text: string | null,
     afterSequence: number,
   ) => {
-    const root = "provider/" + promptId;
-    const preparedCapture = captured(root + "/prepared.json");
-    const requestCapture = captured(root + "/request.txt");
-    const submittedCapture = captured(root + "/submitted.json");
+    const root = `provider/${promptId}`;
+    const preparedCapture = captured(`${root}/prepared.json`);
+    const requestCapture = captured(`${root}/request.txt`);
+    const submittedCapture = captured(`${root}/submitted.json`);
     if (
-      evidenceRefAtPath(
-        runtime,
-        run.id,
-        root + "/submission-unconfirmed.json",
-      ) !== null ||
+      evidenceRefAtPath(runtime, run.id, `${root}/submission-unconfirmed.json`) !== null ||
       preparedCapture.event.id !== requestCapture.event.id ||
       preparedCapture.event.sequence <= afterSequence ||
       submittedCapture.event.sequence <= preparedCapture.event.sequence ||
       submittedCapture.event.sequence >= diagnosticCapture.event.sequence
     ) {
-      throw new TypeError(
-        "provider capture has invalid submission order or competing marker",
-      );
+      throw new TypeError("provider capture has invalid submission order or competing marker");
     }
     const prepared = parseStrictJson(
       readEvidenceRef(runtime, run.id, preparedCapture.ref),
@@ -318,19 +279,15 @@ export const readConfirmedProviderTurnEvidence = (
       canonicalJson(prepared.admittedModel) !== canonicalJson(admittedModel) ||
       (selectedModel === null
         ? prepared.model !== undefined || prepared.modelOrigin !== undefined
-        : canonicalJson(prepared.model ?? null) !==
-            canonicalJson(selectedModel.model) ||
+        : canonicalJson(prepared.model ?? null) !== canonicalJson(selectedModel.model) ||
           prepared.modelOrigin !== selectedModel.origin) ||
       submission.runId !== run.id ||
       submission.promptId !== promptId ||
       submission.status !== "CONFIRMED" ||
       submission.preparedSha256 !== preparedCapture.ref.sha256 ||
-      (text !== null &&
-        readRequiredTextEvidence(runtime, run.id, requestCapture.ref) !== text)
+      (text !== null && readRequiredTextEvidence(runtime, run.id, requestCapture.ref) !== text)
     ) {
-      throw new TypeError(
-        "provider request/submission does not prove the exact admitted bytes and turn",
-      );
+      throw new TypeError("provider request/submission does not prove the exact admitted bytes and turn");
     }
     readRequiredTextEvidence(runtime, run.id, requestCapture.ref);
     return {
@@ -341,35 +298,21 @@ export const readConfirmedProviderTurnEvidence = (
   const productive = confirmed(
     productiveId,
     "PRODUCTIVE",
-    prompt === null || currentProjection === null
-      ? null
-      : productiveRequestText(currentProjection, prompt),
+    prompt === null || currentProjection === null ? null : productiveRequestText(currentProjection, prompt),
     trigger.sequence,
   );
   const repair = diagnostic.formatRepairAttempted
     ? confirmed(
         repairId,
         "FORMAT_REPAIR",
-        prompt === null || currentProjection === null
-          ? null
-          : formatRepairPrompt(currentProjection),
+        prompt === null || currentProjection === null ? null : formatRepairPrompt(currentProjection),
         productive.sequence,
       )
     : null;
   if (
     repair === null &&
-    [
-      "request.txt",
-      "prepared.json",
-      "submitted.json",
-      "submission-unconfirmed.json",
-    ].some(
-      (path) =>
-        evidenceRefAtPath(
-          runtime,
-          run.id,
-          "provider/" + repairId + "/" + path,
-        ) !== null,
+    ["request.txt", "prepared.json", "submitted.json", "submission-unconfirmed.json"].some(
+      (path) => evidenceRefAtPath(runtime, run.id, `provider/${repairId}/${path}`) !== null,
     )
   ) {
     throw new TypeError("unreported provider format repair capture");

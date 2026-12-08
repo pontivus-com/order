@@ -1,53 +1,120 @@
-import { type ArtifactRefId, type ArtifactRef, type EvidenceRef, type InstructionMethod, type Run, type RunEvent, type RunEventId, type RunEventPayload, type RunId, type RunMode, type StartWorkItemRun, RunSchema, type Sha256, type StageDecisionCommand, type WorkItem, type WorkItemId } from "../core/contracts.ts";
-
-import { canonicalJson } from "../core/canonical.ts";
-
-import { isPreSignoffStage, permanentAuthorityProposalIsAdmitted, type PreSignoffStage } from "../core/governance.ts";
-
-import { transitionWorkItem } from "../core/lifecycle.ts";
-
-import { workItemKindForSchema } from "../core/work-item-source.ts";
-
 import { resolveEffectiveInstructionModel, resolveInstructionMethod } from "../core/agent-instructions.ts";
-
-import { readAgentInstructionsState } from "../shell/agent-instructions-config.ts";
-
-import { loadValidatedProjectManifest } from "../shell/project.ts";
-
-import { resolveHeadCommit } from "../shell/repository.ts";
-
-import { captureCandidate, materializeStageInspectionWorkspace } from "../shell/candidate-workspace.ts";
-
-import { admitProductiveOpenCode, productiveInvocationFailure, productiveInvocationFailureClassification, readAdmittedSessionModel, stopOpenCodeServer } from "../shell/opencode.ts";
-
-import { newRunId, nowIsoDateTime, sha256Text, freshStageWorkspacePath } from "../shell/runtime.ts";
-
-import { updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
-
-import { type CoordinatorRuntime, latchRuntimeInfrastructureFault, rethrowUnprovedInfrastructureFailure, overlappingDurableAdoption, withWorkItemOperatorMutation } from "./runtime.ts";
-
-import { activeRunStatuses, appendRunEvent, getRun, getRunEvent, insertRun, listRunEvents, listRuns, nextAttempt, stopActiveProvider, updateRun } from "./run.ts";
-
-import { currentStageCompletionArtifacts, currentStageDraftArtifacts, getArtifact, getWorkItem, linkedR3OutputArtifact, resolveCurrentStageAuthority, resolveStageContextState, staleAuthorityFailure, type ResolvedContext } from "./authority.ts";
-
-import { stageContinuationFailure, stageMaterialIdentity, stageSessionMaterialIsCurrent, observeStageAuthorityCurrentness } from "./stage-currentness.ts";
-import { stageCompletionOutcomes, stagePrompt } from "./stage-prompt.ts";
-import { admittedProposalTuples, verifyStageProposalApplicability } from "./proposal-publication.ts";
-import { persistStageCompletionBatch, startAcceptedConformanceRunUnlocked, submitStageDecisionUnlocked } from "./stage-settlement.ts";
-import { type RunEventPayloadJsonSchemaOptions } from "../core/provider-contract";
-import { deriveProposalDecision, stageRunInputRefusal, stageStartOwnerIsAdmitted, ordinaryStageStartIsAdmitted, stagePredecessorInteractionIsAdmitted, stageProviderBatchRejectionCode, stageRunInteraction, validateStageProviderTurn } from "../core/stage-admission";
 import { latestCurrentStageRun } from "../core/canonical";
-import { providerOutputProjectionForRole, type ProviderOutputProjection, runOpenCodeTurn } from "../shell/opencode-turn";
-import { createAgentActivityRecorder, confirmProviderResultEvidence, offeredProviderEvidence, persistProviderEvents, recordProviderDiagnostics, recordStageProviderBatchAdmissionDiagnostic } from "./run-evidence";
+import { canonicalJson } from "../core/canonical.ts";
+import {
+  type ArtifactRef,
+  type ArtifactRefId,
+  type EvidenceRef,
+  type InstructionMethod,
+  type Run,
+  type RunEvent,
+  type RunEventId,
+  type RunEventPayload,
+  type RunId,
+  type RunMode,
+  RunSchema,
+  type Sha256,
+  type StageDecisionCommand,
+  type StartWorkItemRun,
+  type WorkItem,
+  type WorkItemId,
+} from "../core/contracts.ts";
+import { isPreSignoffStage, type PreSignoffStage, permanentAuthorityProposalIsAdmitted } from "../core/governance.ts";
+import { transitionWorkItem } from "../core/lifecycle.ts";
+import type { RunEventPayloadJsonSchemaOptions } from "../core/provider-contract";
+import {
+  deriveProposalDecision,
+  ordinaryStageStartIsAdmitted,
+  stagePredecessorInteractionIsAdmitted,
+  stageProviderBatchRejectionCode,
+  stageRunInputRefusal,
+  stageRunInteraction,
+  stageStartOwnerIsAdmitted,
+  validateStageProviderTurn,
+} from "../core/stage-admission";
+import { workItemKindForSchema } from "../core/work-item-source.ts";
+import { readAgentInstructionsState } from "../shell/agent-instructions-config.ts";
+import { captureCandidate, materializeStageInspectionWorkspace } from "../shell/candidate-workspace.ts";
+import {
+  admitProductiveOpenCode,
+  productiveInvocationFailure,
+  productiveInvocationFailureClassification,
+  readAdmittedSessionModel,
+  stopOpenCodeServer,
+} from "../shell/opencode.ts";
+import {
+  type ProviderOutputProjection,
+  providerOutputProjectionForRole,
+  runOpenCodeTurn,
+} from "../shell/opencode-turn";
+import { loadValidatedProjectManifest } from "../shell/project.ts";
+import { resolveHeadCommit } from "../shell/repository.ts";
+import { freshStageWorkspacePath, newRunId, nowIsoDateTime, sha256Text } from "../shell/runtime.ts";
+import { updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
+import {
+  currentStageCompletionArtifacts,
+  currentStageDraftArtifacts,
+  getArtifact,
+  getWorkItem,
+  linkedR3OutputArtifact,
+  type ResolvedContext,
+  resolveCurrentStageAuthority,
+  resolveStageContextState,
+  staleAuthorityFailure,
+} from "./authority.ts";
+import {
+  hasInstructionBinding,
+  instructionBindingEvidenceForRun,
+  readInstructionBindingRoot,
+  recordInstructionBinding,
+  resolveBoundInstructionMethod,
+  resolveRetainedModelForRun,
+} from "./instruction-binding";
+import { admittedProposalTuples, verifyStageProposalApplicability } from "./proposal-publication.ts";
 import { createInvocationEvidenceSink, readConfirmedProviderTurnEvidence } from "./provider-invocation";
+import {
+  activeRunStatuses,
+  appendRunEvent,
+  getRun,
+  getRunEvent,
+  insertRun,
+  listRunEvents,
+  listRuns,
+  nextAttempt,
+  stopActiveProvider,
+  updateRun,
+} from "./run.ts";
+import {
+  confirmProviderResultEvidence,
+  createAgentActivityRecorder,
+  offeredProviderEvidence,
+  persistProviderEvents,
+  recordProviderDiagnostics,
+  recordStageProviderBatchAdmissionDiagnostic,
+} from "./run-evidence";
 import { failRunForProductiveInvocation, failRunForProvider } from "./run-failure";
-import { hasInstructionBinding, instructionBindingEvidenceForRun, recordInstructionBinding, readInstructionBindingRoot, resolveBoundInstructionMethod, resolveRetainedModelForRun } from "./instruction-binding";
+import {
+  type CoordinatorRuntime,
+  latchRuntimeInfrastructureFault,
+  overlappingDurableAdoption,
+  rethrowUnprovedInfrastructureFailure,
+  withWorkItemOperatorMutation,
+} from "./runtime.ts";
+import {
+  observeStageAuthorityCurrentness,
+  stageContinuationFailure,
+  stageMaterialIdentity,
+  stageSessionMaterialIsCurrent,
+} from "./stage-currentness.ts";
 import { stageDecisionEvidence } from "./stage-feedback";
+import { stageCompletionOutcomes, stagePrompt } from "./stage-prompt.ts";
+import {
+  persistStageCompletionBatch,
+  startAcceptedConformanceRunUnlocked,
+  submitStageDecisionUnlocked,
+} from "./stage-settlement.ts";
 
-const cancelledStageRun = (
-  runtime: CoordinatorRuntime,
-  runId: RunId,
-): Run | null => {
+const cancelledStageRun = (runtime: CoordinatorRuntime, runId: RunId): Run | null => {
   const current = getRun(runtime, runId);
   if (current.status === "CANCELLED") return current;
   if (current.status !== "RUNNING") {
@@ -74,36 +141,20 @@ const persistAndReactStageBatch = async (
   }
   const currentStage = currentRun.stage;
   const currentWorkItem = getWorkItem(runtime, currentRun.workItemId);
-  const [, currentAuthority] = await resolveCurrentStageAuthority(
-    currentWorkItem,
-    currentStage,
-  );
-  const project = await loadValidatedProjectManifest(
-    currentWorkItem.repositoryRoot,
-  );
-  const tuples = await admittedProposalTuples(
-    currentWorkItem, currentStage, currentAuthority, project,
-  );
+  const [, currentAuthority] = await resolveCurrentStageAuthority(currentWorkItem, currentStage);
+  const project = await loadValidatedProjectManifest(currentWorkItem.repositoryRoot);
+  const tuples = await admittedProposalTuples(currentWorkItem, currentStage, currentAuthority, project);
   validateStageProviderTurn(
     currentRun,
     listRunEvents(runtime, currentRun.id),
     payloads,
-    (proposal) =>
-      permanentAuthorityProposalIsAdmitted(
-        currentStage,
-        proposal,
-        currentAuthority,
-      ),
+    (proposal) => permanentAuthorityProposalIsAdmitted(currentStage, proposal, currentAuthority),
     historicalDecisionEvidence,
     tuples,
   );
   const proposals = payloads.filter(
-    (
-      payload,
-    ): payload is Extract<
-      RunEventPayload,
-      { tag: "ARTIFACT_PROPOSAL_CREATED" }
-    > => payload.tag === "ARTIFACT_PROPOSAL_CREATED",
+    (payload): payload is Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }> =>
+      payload.tag === "ARTIFACT_PROPOSAL_CREATED",
   );
   if (proposals.length > 0) {
     for (const proposal of proposals) {
@@ -118,10 +169,7 @@ const persistAndReactStageBatch = async (
     }
   }
   const completion = payloads.find(
-    (payload): payload is Extract<
-      RunEventPayload,
-      { tag: "STAGE_COMPLETED" }
-    > => payload.tag === "STAGE_COMPLETED",
+    (payload): payload is Extract<RunEventPayload, { tag: "STAGE_COMPLETED" }> => payload.tag === "STAGE_COMPLETED",
   );
   if (completion !== undefined) {
     return persistStageCompletionBatch(
@@ -142,17 +190,13 @@ const persistAndReactStageBatch = async (
       return { run: recheckedRun, persisted: [] };
     }
     if (recheckedRun.status !== "RUNNING") {
-      throw new TypeError(
-        `STAGE Run cannot accept provider result from status ${recheckedRun.status}`,
-      );
+      throw new TypeError(`STAGE Run cannot accept provider result from status ${recheckedRun.status}`);
     }
 
     assertOwner();
     confirmTurn();
     const persisted = persistProviderEvents(runtime, recheckedRun, payloads);
-    const requested = persisted.findLast(
-      (event) => event.event.tag === "HUMAN_INPUT_REQUESTED",
-    );
+    const requested = persisted.findLast((event) => event.event.tag === "HUMAN_INPUT_REQUESTED");
     if (requested !== undefined) {
       return {
         persisted,
@@ -162,19 +206,13 @@ const persistAndReactStageBatch = async (
       };
     }
 
-    const blocked = persisted.findLast(
-      (event) => event.event.tag === "STAGE_BLOCKED",
-    );
+    const blocked = persisted.findLast((event) => event.event.tag === "STAGE_BLOCKED");
     if (blocked !== undefined) {
       const workItem = getWorkItem(runtime, recheckedRun.workItemId);
       const transition = transitionWorkItem(workItem, {
         tag: "BLOCK_CURRENT_OWNER",
       });
-      updateWorkItemLifecycle(
-        runtime.database,
-        recheckedRun.workItemId,
-        transition,
-      );
+      updateWorkItemLifecycle(runtime.database, recheckedRun.workItemId, transition);
       return {
         persisted,
         run: updateRun(runtime, recheckedRun.id, {
@@ -191,7 +229,7 @@ const persistAndReactStageBatch = async (
 const retainedStageModel = async (
   runtime: CoordinatorRuntime,
   run: Run,
-  key: Readonly<{kind: ReturnType<typeof workItemKindForSchema>; stage: PreSignoffStage; role: "STAGE"; qa: false}>,
+  key: Readonly<{ kind: ReturnType<typeof workItemKindForSchema>; stage: PreSignoffStage; role: "STAGE"; qa: false }>,
 ) => {
   if (!hasInstructionBinding(runtime, run)) return null;
   const method = resolveBoundInstructionMethod(runtime, run, null, key);
@@ -204,8 +242,11 @@ const retainedStageModel = async (
     throw new TypeError("legacy stage session no longer belongs to the Run");
   }
   const observed = await readAdmittedSessionModel(active.server, active.sessionId, active.cancellation.signal);
-  if (runtime.activeProviders.get(run.id) !== active || runtime.activeProviderDrains.has(run.id) ||
-      getRun(runtime, run.id).providerSessionId !== active.sessionId) {
+  if (
+    runtime.activeProviders.get(run.id) !== active ||
+    runtime.activeProviderDrains.has(run.id) ||
+    getRun(runtime, run.id).providerSessionId !== active.sessionId
+  ) {
     throw new TypeError("legacy stage session retired during readback");
   }
   return resolveRetainedModelForRun(runtime, run, null, key, observed);
@@ -228,19 +269,30 @@ export const runStageTurn = async (
   try {
     const workItem = getWorkItem(runtime, run.workItemId);
     let active = runtime.activeProviders.get(run.id);
-    const key = {kind:workItemKindForSchema(workItem.schemaId),stage:runStage,role:"STAGE" as const,qa:false as const};
+    const key = {
+      kind: workItemKindForSchema(workItem.schemaId),
+      stage: runStage,
+      role: "STAGE" as const,
+      qa: false as const,
+    };
     let retainedModel: Awaited<ReturnType<typeof retainedStageModel>>;
-    try { retainedModel = await retainedStageModel(runtime, run, key); }
-    catch (error) { throw productiveInvocationFailure("PRECONDITION_FAILED", error); }
+    try {
+      retainedModel = await retainedStageModel(runtime, run, key);
+    } catch (error) {
+      throw productiveInvocationFailure("PRECONDITION_FAILED", error);
+    }
     if (retainedModel === null) {
-      throw productiveInvocationFailure("PRECONDITION_FAILED", new TypeError("a proved retained model is required for productive stage work"));
+      throw productiveInvocationFailure(
+        "PRECONDITION_FAILED",
+        new TypeError("a proved retained model is required for productive stage work"),
+      );
     }
     if (active === undefined) {
       const configuredModel = retainedModel.model;
       let workspace: string;
       let currentProjectDeltaSha256: Sha256;
       try {
-        workspace = freshStageWorkspacePath(runtime.stateRoot,run.id);
+        workspace = freshStageWorkspacePath(runtime.stateRoot, run.id);
         currentProjectDeltaSha256 = await materializeStageInspectionWorkspace(
           workItem.repositoryRoot,
           workspace,
@@ -265,13 +317,24 @@ export const runStageTurn = async (
       );
       const current = getRun(runtime, run.id);
       const owner = getWorkItem(runtime, workItem.id);
-      if (runtime.schedulerStopped || current.status !== "RUNNING" || owner.stage !== runStage ||
-          owner.status !== "ACTIVE" || runtime.activeProviders.has(run.id) ||
-          runtime.activeProviderDrains.has(run.id)) {
-        try { await stopOpenCodeServer(admission.server); }
-        catch (error) { throw latchRuntimeInfrastructureFault(runtime, error); }
+      if (
+        runtime.schedulerStopped ||
+        current.status !== "RUNNING" ||
+        owner.stage !== runStage ||
+        owner.status !== "ACTIVE" ||
+        runtime.activeProviders.has(run.id) ||
+        runtime.activeProviderDrains.has(run.id)
+      ) {
+        try {
+          await stopOpenCodeServer(admission.server);
+        } catch (error) {
+          throw latchRuntimeInfrastructureFault(runtime, error);
+        }
         if (current.status === "CANCELLED") return current;
-        throw productiveInvocationFailure("PRECONDITION_FAILED", new TypeError("stage admission retired before session publication"));
+        throw productiveInvocationFailure(
+          "PRECONDITION_FAILED",
+          new TypeError("stage admission retired before session publication"),
+        );
       }
       active = {
         server: admission.server,
@@ -286,10 +349,10 @@ export const runStageTurn = async (
       let sourceHead: Run["baselineCommit"];
       let currentProjectDeltaSha256: Sha256;
       try {
-        sourceHead=await resolveHeadCommit(workItem.repositoryRoot);
-        currentProjectDeltaSha256=(await captureCandidate(workItem.repositoryRoot)).patchSha256;
-      } catch(error) {
-        throw productiveInvocationFailure("PRECONDITION_FAILED",error);
+        sourceHead = await resolveHeadCommit(workItem.repositoryRoot);
+        currentProjectDeltaSha256 = (await captureCandidate(workItem.repositoryRoot)).patchSha256;
+      } catch (error) {
+        throw productiveInvocationFailure("PRECONDITION_FAILED", error);
       }
       if (sourceHead !== run.baselineCommit) {
         await stopActiveProvider(runtime, run.id);
@@ -297,9 +360,7 @@ export const runStageTurn = async (
           runtime,
           run.id,
           "PRECONDITION_FAILED",
-          new TypeError(
-            "STAGE source HEAD no longer equals the Run baseline; retry after re-resolution",
-          ),
+          new TypeError("STAGE source HEAD no longer equals the Run baseline; retry after re-resolution"),
         );
       }
       const currentIdentity = stageMaterialIdentity(run, currentProjectDeltaSha256);
@@ -316,26 +377,36 @@ export const runStageTurn = async (
       }
     }
 
-    const latestContext=await resolveStageContextState(runtime,workItem,runStage,false);
-    if(latestContext.staleStage!==null||latestContext.context.contextHash!==run.contextHash||
-        canonicalJson(latestContext.context.upstreamConformance ?? []) !== canonicalJson(context.upstreamConformance ?? [])){
-      await stopActiveProvider(runtime,run.id);
-      return failRunForProductiveInvocation(runtime,run.id,"PRECONDITION_FAILED",
-        new TypeError("STAGE context changed before the productive prompt; retry after re-resolution"));
+    const latestContext = await resolveStageContextState(runtime, workItem, runStage, false);
+    if (
+      latestContext.staleStage !== null ||
+      latestContext.context.contextHash !== run.contextHash ||
+      canonicalJson(latestContext.context.upstreamConformance ?? []) !==
+        canonicalJson(context.upstreamConformance ?? [])
+    ) {
+      await stopActiveProvider(runtime, run.id);
+      return failRunForProductiveInvocation(
+        runtime,
+        run.id,
+        "PRECONDITION_FAILED",
+        new TypeError("STAGE context changed before the productive prompt; retry after re-resolution"),
+      );
     }
     const [causalFeedback, decisionEvidence] = stageDecisionEvidence(runtime, run, triggeringEventId);
     const adoptedDecisionArtifacts = causalFeedback.flatMap((event) => {
       const payload = event.event;
       return payload.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && payload.adoptedArtifactRefId !== null
-        ? [getArtifact(runtime, payload.adoptedArtifactRefId)] : [];
+        ? [getArtifact(runtime, payload.adoptedArtifactRefId)]
+        : [];
     });
     const drafts = await currentStageDraftArtifacts(runtime, workItem, run.stage);
     const offeredArtifacts = currentStageCompletionArtifacts(runtime, workItem, run.stage);
     const promptProject = await loadValidatedProjectManifest(workItem.repositoryRoot);
-    const promptTuples = await admittedProposalTuples(
-      workItem, runStage, context.authority, promptProject,
-      [...drafts, ...offeredArtifacts, ...context.artifacts],
-    );
+    const promptTuples = await admittedProposalTuples(workItem, runStage, context.authority, promptProject, [
+      ...drafts,
+      ...offeredArtifacts,
+      ...context.artifacts,
+    ]);
     const stageProjectionOptions: RunEventPayloadJsonSchemaOptions = {
       stageBlockedOwningStage: runStage,
       admittedProposalTuples: promptTuples,
@@ -352,13 +423,20 @@ export const runStageTurn = async (
     // One projection for the prompt contract, the productive/repair parser and
     // the confirmed-byte reconstruction. Lane A owns the canonical projection;
     // the daemon supplies the exact admitted tuples and stage owner.
-    const projection: ProviderOutputProjection = providerOutputProjectionForRole(
-      "STAGE", stageProjectionOptions,
-    );
+    const projection: ProviderOutputProjection = providerOutputProjectionForRole("STAGE", stageProjectionOptions);
     const prompt = await stagePrompt(
-      workItem, run.stage, context, drafts, runtime.config.referenceRoots,
-      causalFeedback, offeredArtifacts, decisionEvidence, adoptedDecisionArtifacts, runtime.stateRoot,
-      resolveBoundInstructionMethod(runtime, run, null, key), promptTuples,
+      workItem,
+      run.stage,
+      context,
+      drafts,
+      runtime.config.referenceRoots,
+      causalFeedback,
+      offeredArtifacts,
+      decisionEvidence,
+      adoptedDecisionArtifacts,
+      runtime.stateRoot,
+      resolveBoundInstructionMethod(runtime, run, null, key),
+      promptTuples,
     );
     const binding = instructionBindingEvidenceForRun(runtime, run);
     if (binding === null) throw new TypeError("productive stage requires exact instruction binding");
@@ -366,23 +444,38 @@ export const runStageTurn = async (
     const assertOwner = (): void => {
       const current = getRun(runtime, run.id);
       const owner = getWorkItem(runtime, workItem.id);
-      if (runtime.schedulerStopped || current.status !== "RUNNING" ||
-          owner.stage !== runStage || owner.status !== "ACTIVE" ||
-          current.providerSessionId !== activeOwner.sessionId ||
-          runtime.activeProviders.get(run.id) !== activeOwner || runtime.activeProviderDrains.has(run.id)) {
+      if (
+        runtime.schedulerStopped ||
+        current.status !== "RUNNING" ||
+        owner.stage !== runStage ||
+        owner.status !== "ACTIVE" ||
+        current.providerSessionId !== activeOwner.sessionId ||
+        runtime.activeProviders.get(run.id) !== activeOwner ||
+        runtime.activeProviderDrains.has(run.id)
+      ) {
         throw new TypeError("stage transport owner retired");
       }
     };
     const confirmTurn = (): readonly EvidenceRef[] => {
       assertOwner();
-      if (canonicalJson(stageDecisionEvidence(runtime, run, triggeringEventId)) !==
-          canonicalJson([causalFeedback, decisionEvidence])) {
+      if (
+        canonicalJson(stageDecisionEvidence(runtime, run, triggeringEventId)) !==
+        canonicalJson([causalFeedback, decisionEvidence])
+      ) {
         throw new TypeError("stage feedback changed after productive prompt assembly");
       }
-      return confirmProviderResultEvidence(runtime, run, events, () => readConfirmedProviderTurnEvidence(
-        runtime, run, null, triggeringEventId, binding, retainedModel, prompt,
-        projection,
-      ));
+      return confirmProviderResultEvidence(runtime, run, events, () =>
+        readConfirmedProviderTurnEvidence(
+          runtime,
+          run,
+          null,
+          triggeringEventId,
+          binding,
+          retainedModel,
+          prompt,
+          projection,
+        ),
+      );
     };
     const events = await runOpenCodeTurn(
       active.server,
@@ -395,12 +488,7 @@ export const runStageTurn = async (
       prompt,
       retainedModel,
       (record, stderr) => {
-        diagnosticEvidence = recordProviderDiagnostics(
-          runtime,
-          run.id,
-          record,
-          stderr,
-        );
+        diagnosticEvidence = recordProviderDiagnostics(runtime, run.id, record, stderr);
       },
       createAgentActivityRecorder(runtime, run.id),
       createInvocationEvidenceSink(runtime, run, null, triggeringEventId, binding, retainedModel),
@@ -411,27 +499,17 @@ export const runStageTurn = async (
     const cancelled = cancelledStageRun(runtime, run.id);
     if (cancelled !== null) return cancelled;
     assertOwner();
-    const [, currentAuthority] = await resolveCurrentStageAuthority(
-      workItem,
-      runStage,
-    );
+    const [, currentAuthority] = await resolveCurrentStageAuthority(workItem, runStage);
     const cancelledAfterAuthority = cancelledStageRun(runtime, run.id);
     if (cancelledAfterAuthority !== null) return cancelledAfterAuthority;
     assertOwner();
-    const admittedProject = await loadValidatedProjectManifest(
-      workItem.repositoryRoot,
-    );
-    const admittedTuples = await admittedProposalTuples(
-      workItem, runStage, currentAuthority, admittedProject,
-    );
+    const admittedProject = await loadValidatedProjectManifest(workItem.repositoryRoot);
+    const admittedTuples = await admittedProposalTuples(workItem, runStage, currentAuthority, admittedProject);
     const rejection = stageProviderBatchRejectionCode(
       getRun(runtime, run.id),
       listRunEvents(runtime, run.id),
       events,
-      (proposal) =>
-        permanentAuthorityProposalIsAdmitted(
-          runStage, proposal, currentAuthority,
-        ),
+      (proposal) => permanentAuthorityProposalIsAdmitted(runStage, proposal, currentAuthority),
       admittedTuples,
     );
     if (rejection !== null) {
@@ -443,12 +521,10 @@ export const runStageTurn = async (
         events,
       );
       await stopActiveProvider(runtime, run.id);
-      return failRunForProvider(
-        runtime,
-        run.id,
-        new TypeError("Agent result could not be accepted"),
-        [...diagnosticEvidence, ...admissionEvidence],
-      );
+      return failRunForProvider(runtime, run.id, new TypeError("Agent result could not be accepted"), [
+        ...diagnosticEvidence,
+        ...admissionEvidence,
+      ]);
     }
     confirmTurn();
     const reaction = await persistAndReactStageBatch(
@@ -471,13 +547,7 @@ export const runStageTurn = async (
     const classification = productiveInvocationFailureClassification(error);
     return classification === null
       ? failRunForProvider(runtime, run.id, error, diagnosticEvidence)
-      : failRunForProductiveInvocation(
-          runtime,
-          run.id,
-          classification,
-          error,
-          diagnosticEvidence,
-        );
+      : failRunForProductiveInvocation(runtime, run.id, classification, error, diagnosticEvidence);
   }
 };
 
@@ -519,11 +589,11 @@ type StageStartPredecessorContext = Readonly<{
   expectedAdoptedArtifactRefId: ArtifactRefId | null;
 }>;
 
-const assertLatestStagePredecessor = (
-  context: StageStartPredecessorContext,
-  candidate: Run,
-): void => {
-  const latestStageRun = latestCurrentStageRun({id: context.workItemId, stage: context.targetStage}, listRuns(context.runtime, context.workItemId));
+const assertLatestStagePredecessor = (context: StageStartPredecessorContext, candidate: Run): void => {
+  const latestStageRun = latestCurrentStageRun(
+    { id: context.workItemId, stage: context.targetStage },
+    listRuns(context.runtime, context.workItemId),
+  );
   if (
     candidate.workItemId !== context.workItemId ||
     candidate.role !== "STAGE" ||
@@ -534,10 +604,7 @@ const assertLatestStagePredecessor = (
   }
 };
 
-const assertPredecessorIsSettled = (
-  context: StageStartPredecessorContext,
-  candidate: Run,
-): void => {
+const assertPredecessorIsSettled = (context: StageStartPredecessorContext, candidate: Run): void => {
   if (
     context.runtime.stageTurnTasks.has(candidate.id) ||
     (context.runtime.activeProviders.has(candidate.id) &&
@@ -554,33 +621,33 @@ const assertPredecessorInteraction = (
   events: readonly RunEvent[],
 ): void => {
   if (!stagePredecessorInteractionIsAdmitted(candidate, stageRunInteraction(candidate, events), context.linked))
-    throw new TypeError(context.linked ? "stage Continue requires a settled OPEN or REQUIRED_INPUT predecessor"
-      : "terminal stage Start requires a settled terminal predecessor");
+    throw new TypeError(
+      context.linked
+        ? "stage Continue requires a settled OPEN or REQUIRED_INPUT predecessor"
+        : "terminal stage Start requires a settled terminal predecessor",
+    );
 };
 
-const assertPredecessorHasNoProposalAttention = (
-  context: StageStartPredecessorContext,
-): void => {
+const assertPredecessorHasNoProposalAttention = (context: StageStartPredecessorContext): void => {
   const runs = listRuns(context.runtime, context.workItemId);
-  if (deriveProposalDecision({
-    workItemId: context.workItemId, stage: context.targetStage, runs,
-    events: runs.flatMap(run => listRunEvents(context.runtime, run.id)),
-  }).tag !== "NONE") {
+  if (
+    deriveProposalDecision({
+      workItemId: context.workItemId,
+      stage: context.targetStage,
+      runs,
+      events: runs.flatMap((run) => listRunEvents(context.runtime, run.id)),
+    }).tag !== "NONE"
+  ) {
     throw new TypeError("stage Start predecessor retains unresolved proposal attention");
   }
 };
 
-const assertExpectedAdoptedArtifact = (
-  context: StageStartPredecessorContext,
-  events: readonly RunEvent[],
-): void => {
-  const adopted = [...events].reverse().find((event) =>
-    event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-    event.event.disposition === "ADOPTED"
-  );
-  const adoptedArtifactRefId = adopted?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
-    ? adopted.event.adoptedArtifactRefId
-    : null;
+const assertExpectedAdoptedArtifact = (context: StageStartPredecessorContext, events: readonly RunEvent[]): void => {
+  const adopted = [...events]
+    .reverse()
+    .find((event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && event.event.disposition === "ADOPTED");
+  const adoptedArtifactRefId =
+    adopted?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" ? adopted.event.adoptedArtifactRefId : null;
   if (adoptedArtifactRefId !== context.expectedAdoptedArtifactRefId) {
     throw new TypeError("stage Continue adopted artifact predecessor is stale");
   }
@@ -589,23 +656,28 @@ const assertExpectedAdoptedArtifact = (
     throw new TypeError("stage Continue adopted artifact disposition is malformed");
   }
   const artifact = getArtifact(context.runtime, adoptedArtifactRefId);
-  if (artifact.workItemId !== context.workItemId || artifact.role !== context.targetStage ||
-      artifact.authorityLayer !== null) {
+  if (
+    artifact.workItemId !== context.workItemId ||
+    artifact.role !== context.targetStage ||
+    artifact.authorityLayer !== null
+  ) {
     throw new TypeError("stage Continue adopted artifact has foreign or partial identity");
   }
   const { proposalEventId } = adopted.event;
   const proposal = events.find((event) => event.id === proposalEventId);
-  if (proposal === undefined || proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
-      proposal.runId !== adopted.runId || proposal.event.role !== context.targetStage ||
-      proposal.event.authorityLayer !== null || proposal.event.targetPath !== artifact.repositoryPath) {
+  if (
+    proposal === undefined ||
+    proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
+    proposal.runId !== adopted.runId ||
+    proposal.event.role !== context.targetStage ||
+    proposal.event.authorityLayer !== null ||
+    proposal.event.targetPath !== artifact.repositoryPath
+  ) {
     throw new TypeError("stage Continue adopted artifact does not bind its exact proposal");
   }
 };
 
-const assertPredecessor = (
-  context: StageStartPredecessorContext,
-  candidate: Run,
-): void => {
+const assertPredecessor = (context: StageStartPredecessorContext, candidate: Run): void => {
   assertLatestStagePredecessor(context, candidate);
   assertPredecessorIsSettled(context, candidate);
   const events = listRunEvents(context.runtime, candidate.id);
@@ -619,8 +691,9 @@ const assertNoConflictingActiveRun = (
   workItemId: WorkItemId,
   predecessorId: RunId | null,
 ): void => {
-  const competing = listRuns(runtime, workItemId).some(run =>
-    activeRunStatuses.has(run.status) && run.id !== predecessorId);
+  const competing = listRuns(runtime, workItemId).some(
+    (run) => activeRunStatuses.has(run.status) && run.id !== predecessorId,
+  );
   if (competing) {
     throw new TypeError("WorkItem already has a conflicting active Run");
   }
@@ -675,12 +748,15 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
     assertNoConflictingActiveRun(runtime, workItem.id, predecessor?.id ?? null);
     if (predecessor !== null) {
       const currentPredecessor = getRun(runtime, predecessor.id);
-      if (canonicalJson(currentPredecessor) !== canonicalJson(predecessor)) throw new TypeError("stage Start predecessor changed");
+      if (canonicalJson(currentPredecessor) !== canonicalJson(predecessor))
+        throw new TypeError("stage Start predecessor changed");
       assertPredecessor(predecessorContext, currentPredecessor);
       if (linked && activeRunStatuses.has(currentPredecessor.status)) {
         updateRun(runtime, currentPredecessor.id, {
-          status: "CANCELLED", terminalClassification: null,
-          endedAt: nowIsoDateTime(), providerSessionId: null,
+          status: "CANCELLED",
+          terminalClassification: null,
+          endedAt: nowIsoDateTime(),
+          providerSessionId: null,
         });
       }
     } else {
@@ -691,29 +767,29 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
         tag: "START_RESEARCH",
       });
       updateWorkItemLifecycle(runtime.database, workItem.id, transition);
-    } else if (
-      recheckedWorkItem.stage !== workItem.stage ||
-      recheckedWorkItem.status !== "ACTIVE"
-    ) {
+    } else if (recheckedWorkItem.stage !== workItem.stage || recheckedWorkItem.status !== "ACTIVE") {
       throw new TypeError("WorkItem lifecycle changed before Run creation");
     }
-    const value = insertRun(runtime, RunSchema.parse({
-      id: newRunId(),
-      workItemId: workItem.id,
-      executionTaskId: null,
-      stage: workItem.stage,
-      mode,
-      role: "STAGE",
-      triggerEventId: null,
-      status: "RUNNING",
-      attempt: nextAttempt(runtime, workItem.id, workItem.stage, null),
-      baselineCommit,
-      contextHash: context.contextHash,
-      providerSessionId: null,
-      terminalClassification: null,
-      startedAt: nowIsoDateTime(),
-      endedAt: null,
-    }));
+    const value = insertRun(
+      runtime,
+      RunSchema.parse({
+        id: newRunId(),
+        workItemId: workItem.id,
+        executionTaskId: null,
+        stage: workItem.stage,
+        mode,
+        role: "STAGE",
+        triggerEventId: null,
+        status: "RUNNING",
+        attempt: nextAttempt(runtime, workItem.id, workItem.stage, null),
+        baselineCommit,
+        contextHash: context.contextHash,
+        providerSessionId: null,
+        terminalClassification: null,
+        startedAt: nowIsoDateTime(),
+        endedAt: null,
+      }),
+    );
     const started = appendRunEvent(runtime, value.id, {
       tag: "STAGE_STARTED",
       stage: workItem.stage,
@@ -729,7 +805,7 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
       baselineCommit,
       configurationSha256,
       origin: "NEW_STAGE",
-      legacyPredecessorRunId: linked ? predecessor?.id ?? null : null,
+      legacyPredecessorRunId: linked ? (predecessor?.id ?? null) : null,
       legacyTriggerEventId: null,
       methods: [boundMethod],
     });
@@ -746,20 +822,19 @@ const startStageRunUnlocked = async (
   const mode: RunMode = start.mode;
   const storedWorkItem = getWorkItem(runtime, workItemId);
   const targetStage = storedWorkItem.stage === "IDEA" ? "R1" : storedWorkItem.stage;
-  const workItem = storedWorkItem.stage === "IDEA"
-    ? { ...storedWorkItem, stage: "R1" as const }
-    : storedWorkItem;
+  const workItem = storedWorkItem.stage === "IDEA" ? { ...storedWorkItem, stage: "R1" as const } : storedWorkItem;
   if (!isPreSignoffStage(targetStage) || !stageStartOwnerIsAdmitted(workItem)) {
     throw new TypeError("WorkItem cannot start a lifecycle Run in its current state");
   }
   if (overlappingDurableAdoption(runtime, workItem.repositoryRoot, ["."], null)) {
     throw new TypeError("repository has an unresolved artifact adoption intent");
   }
-  const predecessorId = "continueFromRunId" in start
-    ? start.continueFromRunId
-    : "expectedTerminalRunId" in start
-      ? start.expectedTerminalRunId
-      : null;
+  const predecessorId =
+    "continueFromRunId" in start
+      ? start.continueFromRunId
+      : "expectedTerminalRunId" in start
+        ? start.expectedTerminalRunId
+        : null;
   const linked = "continueFromRunId" in start;
   const predecessor = predecessorId === null ? null : getRun(runtime, predecessorId);
   const predecessorContext: StageStartPredecessorContext = {
@@ -772,20 +847,26 @@ const startStageRunUnlocked = async (
   assertNoConflictingActiveRun(runtime, workItem.id, predecessorId);
   if (predecessor !== null) assertPredecessor(predecessorContext, predecessor);
   else assertPlainStageStart(runtime, workItem.id, targetStage);
-  const retainedBinding = linked && predecessor !== null
-    ? readInstructionBindingRoot(runtime, predecessor, null)
-    : null;
+  const retainedBinding =
+    linked && predecessor !== null ? readInstructionBindingRoot(runtime, predecessor, null) : null;
 
-  const producingOutput = targetStage === "R3"
-    ? linked && predecessor !== null ? linkedR3OutputArtifact(runtime, workItem, predecessor) : null
-    : undefined;
-  const observation = await resolveStageContextState(runtime,workItem,targetStage,false,producingOutput);
+  const producingOutput =
+    targetStage === "R3"
+      ? linked && predecessor !== null
+        ? linkedR3OutputArtifact(runtime, workItem, predecessor)
+        : null
+      : undefined;
+  const observation = await resolveStageContextState(runtime, workItem, targetStage, false, producingOutput);
   if (observation.staleStage !== null)
-    throw staleAuthorityFailure(observation.staleStage,"current upstream conformance is missing or stale");
-  if (linked && predecessor !== null && activeRunStatuses.has(predecessor.status) &&
-      await stageSessionMaterialIsCurrent(runtime,workItem,predecessor,observation.context))
+    throw staleAuthorityFailure(observation.staleStage, "current upstream conformance is missing or stale");
+  if (
+    linked &&
+    predecessor !== null &&
+    activeRunStatuses.has(predecessor.status) &&
+    (await stageSessionMaterialIsCurrent(runtime, workItem, predecessor, observation.context))
+  )
     throw new TypeError("linked Continue requires invalid or unavailable session/material");
-  const contextState = await resolveStageContextState(runtime,workItem,targetStage,true,producingOutput);
+  const contextState = await resolveStageContextState(runtime, workItem, targetStage, true, producingOutput);
   if (contextState.staleStage !== null || contextState.context.contextHash !== observation.context.contextHash)
     throw new TypeError("stage authority changed during Start preparation");
   const context = contextState.context;
@@ -800,26 +881,38 @@ const startStageRunUnlocked = async (
   // D06.2: resolve the effective model exactly once at the D05.3 binding
   // point and retain it with the method evidence. resolveEffectiveInstructionModel
   // fails closed on missing/ambiguous selection before any Run is created.
-  const binding = retainedBinding !== null && predecessor !== null
-    ? await (async () => {
-        const method = resolveBoundInstructionMethod(runtime, predecessor, null, stageKey);
-        const model = await retainedStageModel(runtime, predecessor, stageKey);
-        if (model === null) throw new TypeError("linked stage predecessor has no proved retained model");
-        if (model.origin === "LEGACY_DEFAULT") throw new TypeError("linked STAGE cannot inherit a new legacy default");
-        return {configurationSha256:retainedBinding.configurationSha256,
-          boundMethod:{...method, model:model.model, modelOrigin:model.origin}};
-      })()
-    : (() => {
-        const instructions = readAgentInstructionsState(runtime.stateRoot);
-        const selected = resolveEffectiveInstructionModel(instructions.configuration,stageKey,runtime.config.model);
-        return {configurationSha256:instructions.sha256, boundMethod:{
-          ...resolveInstructionMethod({
-            config:instructions.configuration, ...stageKey, projectId:workItem.projectId,
-            concernIds:workItem.concernIds, sha256Text, configuredDefault:runtime.config.model,
-          }),
-          model:selected.model, modelOrigin:selected.origin,
-        }};
-      })();
+  const binding =
+    retainedBinding !== null && predecessor !== null
+      ? await (async () => {
+          const method = resolveBoundInstructionMethod(runtime, predecessor, null, stageKey);
+          const model = await retainedStageModel(runtime, predecessor, stageKey);
+          if (model === null) throw new TypeError("linked stage predecessor has no proved retained model");
+          if (model.origin === "LEGACY_DEFAULT")
+            throw new TypeError("linked STAGE cannot inherit a new legacy default");
+          return {
+            configurationSha256: retainedBinding.configurationSha256,
+            boundMethod: { ...method, model: model.model, modelOrigin: model.origin },
+          };
+        })()
+      : (() => {
+          const instructions = readAgentInstructionsState(runtime.stateRoot);
+          const selected = resolveEffectiveInstructionModel(instructions.configuration, stageKey, runtime.config.model);
+          return {
+            configurationSha256: instructions.sha256,
+            boundMethod: {
+              ...resolveInstructionMethod({
+                config: instructions.configuration,
+                ...stageKey,
+                projectId: workItem.projectId,
+                concernIds: workItem.concernIds,
+                sha256Text,
+                configuredDefault: runtime.config.model,
+              }),
+              model: selected.model,
+              modelOrigin: selected.origin,
+            },
+          };
+        })();
   const run = createStageRun({
     runtime,
     storedWorkItem,
@@ -832,15 +925,15 @@ const startStageRunUnlocked = async (
     predecessor,
     linked,
     expectedAdoptedArtifactRefId: linked ? start.expectedAdoptedArtifactRefId : null,
-    acceptedDecisionEventId: "acceptedDecisionEventId" in start
-      ? start.acceptedDecisionEventId ?? null : null,
+    acceptedDecisionEventId: "acceptedDecisionEventId" in start ? (start.acceptedDecisionEventId ?? null) : null,
   });
 
   if (linked && predecessor !== null) {
-    try { await stopActiveProvider(runtime,predecessor.id); }
-    catch (error) {
+    try {
+      await stopActiveProvider(runtime, predecessor.id);
+    } catch (error) {
       rethrowUnprovedInfrastructureFailure(runtime, error);
-      return failRunForProductiveInvocation(runtime,run.value.id,"PRECONDITION_FAILED",error);
+      return failRunForProductiveInvocation(runtime, run.value.id, "PRECONDITION_FAILED", error);
     }
   }
   scheduleStageTurn(runtime, run.value, run.started.id, context);
@@ -852,11 +945,7 @@ export const startStageRun = (
   workItemId: WorkItemId,
   command: RunMode | StartWorkItemRun,
 ): Promise<Run> =>
-  withWorkItemOperatorMutation(
-    runtime,
-    workItemId,
-    () => startStageRunUnlocked(runtime, workItemId, command),
-  );
+  withWorkItemOperatorMutation(runtime, workItemId, () => startStageRunUnlocked(runtime, workItemId, command));
 
 const submitRunInputUnlocked = async (
   runtime: CoordinatorRuntime,
@@ -874,12 +963,12 @@ const submitRunInputUnlocked = async (
   const workItem = getWorkItem(runtime, run.workItemId);
   if (workItem.stage !== run.stage || workItem.status !== "ACTIVE" || runtime.stageTurnTasks.has(run.id))
     throw new TypeError("stage input owner is not settled");
-  await observeStageAuthorityCurrentness(runtime,workItem.id,run.stage,run.id);
-  const contextState = await resolveStageContextState(runtime,workItem,run.stage);
+  await observeStageAuthorityCurrentness(runtime, workItem.id, run.stage, run.id);
+  const contextState = await resolveStageContextState(runtime, workItem, run.stage);
   if (contextState.staleStage !== null)
-    throw staleAuthorityFailure(contextState.staleStage,"current upstream authority is stale");
+    throw staleAuthorityFailure(contextState.staleStage, "current upstream authority is stale");
   const context = contextState.context;
-  if (!await stageSessionMaterialIsCurrent(runtime,workItem,run,context))
+  if (!(await stageSessionMaterialIsCurrent(runtime, workItem, run, context)))
     throw stageContinuationFailure("stage input requires a linked continuation");
 
   const received = withTransaction(runtime.database, () => {
@@ -888,10 +977,7 @@ const submitRunInputUnlocked = async (
     const refusal = stageRunInputRefusal(currentRun, currentEvents, requestEventId);
     if (refusal !== null) throw new TypeError(refusal);
     const currentWorkItem = getWorkItem(runtime, currentRun.workItemId);
-    if (
-      currentWorkItem.stage !== currentRun.stage ||
-      currentWorkItem.status !== "ACTIVE"
-    ) {
+    if (currentWorkItem.stage !== currentRun.stage || currentWorkItem.status !== "ACTIVE") {
       throw new TypeError("WorkItem lifecycle changed before human input commit");
     }
     if (currentRun.status === "WAITING_FOR_INPUT") {
@@ -904,12 +990,7 @@ const submitRunInputUnlocked = async (
     });
   });
 
-  scheduleStageTurn(
-    runtime,
-    getRun(runtime, run.id),
-    received.id,
-    context,
-  );
+  scheduleStageTurn(runtime, getRun(runtime, run.id), received.id, context);
   return received;
 };
 
@@ -920,23 +1001,19 @@ export const submitRunInput = (
   requestEventId: RunEventId | null,
 ): Promise<RunEvent> => {
   const run = getRun(runtime, runId);
-  return withWorkItemOperatorMutation(
-    runtime,
-    run.workItemId,
-    () => submitRunInputUnlocked(runtime, runId, text, requestEventId),
+  return withWorkItemOperatorMutation(runtime, run.workItemId, () =>
+    submitRunInputUnlocked(runtime, runId, text, requestEventId),
   );
 };
 
 /** The orchestration owner composes the exact scheduling wake that lower
  * stage-settlement invokes after a durable ACCEPT/publication. */
-export const startAcceptedConformanceRun = (
-  runtime: CoordinatorRuntime,
-  decisionEventId: RunEventId,
-): Promise<Run> => {
+export const startAcceptedConformanceRun = (runtime: CoordinatorRuntime, decisionEventId: RunEventId): Promise<Run> => {
   const decision = getRunEvent(runtime, decisionEventId);
   const workItemId = getRun(runtime, decision.runId).workItemId;
   return withWorkItemOperatorMutation(runtime, workItemId, () =>
-    startAcceptedConformanceRunUnlocked(runtime, decisionEventId, startStageRunUnlocked));
+    startAcceptedConformanceRunUnlocked(runtime, decisionEventId, startStageRunUnlocked),
+  );
 };
 
 export const submitStageDecision = (
@@ -944,10 +1021,8 @@ export const submitStageDecision = (
   workItemId: WorkItemId,
   command: StageDecisionCommand,
 ): Promise<RunEvent> =>
-  withWorkItemOperatorMutation(
-    runtime,
-    workItemId,
-    () => submitStageDecisionUnlocked(runtime, workItemId, command, startStageRunUnlocked),
+  withWorkItemOperatorMutation(runtime, workItemId, () =>
+    submitStageDecisionUnlocked(runtime, workItemId, command, startStageRunUnlocked),
   );
 
 export const resumeStageAfterSourceWrite = async (
@@ -964,8 +1039,10 @@ export const resumeStageAfterSourceWrite = async (
     if (run.role !== "STAGE" || !activeRunStatuses.has(run.status)) continue;
     await stopActiveProvider(runtime, run.id);
     updateRun(runtime, run.id, {
-      status: "CANCELLED", terminalClassification: null,
-      endedAt: nowIsoDateTime(), providerSessionId: null,
+      status: "CANCELLED",
+      terminalClassification: null,
+      endedAt: nowIsoDateTime(),
+      providerSessionId: null,
     });
   }
   return startStageRunUnlocked(runtime, workItemId, { mode: "INTERACTIVE" });

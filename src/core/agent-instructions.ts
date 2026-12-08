@@ -1,6 +1,19 @@
-import { AgentInstructionsConfigSchema, SkillLibrarySourceCatalogSchema, type AgentInstructionsConfig, type CuratedSkillSourceRecord, type InstructionAssignment, type InstructionMethod, type InstructionModelOrigin, type InstructionSkill, type InstructionSkillOrigin, type OpenCodeModelRef, type Sha256, type SkillLibrarySourceCatalog } from "./contracts.ts";
 import { canonicalJson } from "./canonical.ts";
-import type { ConcernId, ProjectId, WorkItemKind, InstructionStage, RunRole } from "./contracts.ts";
+import type { ConcernId, InstructionStage, ProjectId, RunRole, WorkItemKind } from "./contracts.ts";
+import {
+  type AgentInstructionsConfig,
+  AgentInstructionsConfigSchema,
+  type CuratedSkillSourceRecord,
+  type InstructionAssignment,
+  type InstructionMethod,
+  type InstructionModelOrigin,
+  type InstructionSkill,
+  type InstructionSkillOrigin,
+  type OpenCodeModelRef,
+  type Sha256,
+  type SkillLibrarySourceCatalog,
+  SkillLibrarySourceCatalogSchema,
+} from "./contracts.ts";
 
 /** Strict UTF-8 decode: malformed bytes fail closed rather than being replaced. */
 export const decodeAgentInstructionsBytes = (bytes: Uint8Array): string =>
@@ -15,23 +28,22 @@ export const parseAgentInstructionsConfig = (bytes: Uint8Array): AgentInstructio
 
 /** Deterministic serialization of a complete configuration document (one canonical JSON + LF). */
 export const serializeAgentInstructionsConfig = (config: AgentInstructionsConfig): string =>
-  canonicalJson(config) + "\n";
+  `${canonicalJson(config)}\n`;
 
 /** Parse the single immutable packaged source-record catalog (D05.7). */
 export const parseSkillLibrarySourceCatalog = (bytes: Uint8Array): SkillLibrarySourceCatalog =>
   SkillLibrarySourceCatalogSchema.parse(JSON.parse(decodeAgentInstructionsBytes(bytes)));
 
 /** Stable curated identity: provenance and effective bytes, never prose labels. */
-export const curatedSkillSourceIdentity = (
-  record: CuratedSkillSourceRecord,
-): string => canonicalJson({
-  sourceId: record.sourceId,
-  repository: record.repository,
-  commit: record.commit,
-  originalPath: record.originalPath,
-  originalBlob: record.originalBlob,
-  sha256: record.sha256,
-});
+export const curatedSkillSourceIdentity = (record: CuratedSkillSourceRecord): string =>
+  canonicalJson({
+    sourceId: record.sourceId,
+    repository: record.repository,
+    commit: record.commit,
+    originalPath: record.originalPath,
+    originalBlob: record.originalBlob,
+    sha256: record.sha256,
+  });
 
 /**
  * Validate every v2 skill origin against the immutable catalog. A CURATED
@@ -52,8 +64,12 @@ export const validateSkillSourceRecords = (
     if (record === undefined) {
       throw new TypeError(`curated skill origin ${skill.origin.sourceId} has no reviewed source record`);
     }
-    if (skill.id !== record.sourceId || skill.name !== record.name ||
-        skill.markdown !== record.markdown || sha256Text(skill.markdown) !== record.sha256) {
+    if (
+      skill.id !== record.sourceId ||
+      skill.name !== record.name ||
+      skill.markdown !== record.markdown ||
+      sha256Text(skill.markdown) !== record.sha256
+    ) {
       throw new TypeError(`curated skill ${skill.id} does not match its immutable source record`);
     }
   }
@@ -82,10 +98,10 @@ export const resolveEffectiveInstructionModel = (
   key: Readonly<{ kind: WorkItemKind; stage: InstructionStage; role: RunRole; qa: boolean }>,
   configuredDefault: OpenCodeModelRef | null,
 ): EffectiveInstructionModel => {
-  const matching = config.modelSelection?.assignmentModels.filter(
-    (entry) => entry.kind === key.kind && entry.stage === key.stage &&
-      entry.role === key.role && entry.qa === key.qa,
-  ) ?? [];
+  const matching =
+    config.modelSelection?.assignmentModels.filter(
+      (entry) => entry.kind === key.kind && entry.stage === key.stage && entry.role === key.role && entry.qa === key.qa,
+    ) ?? [];
   const label = `${key.kind}/${key.stage}/${key.role}/${key.qa ? "QA" : "ORDINARY"}`;
   if (matching.length > 1) {
     throw new Error(`ambiguous instruction model selection for ${label}`);
@@ -99,17 +115,19 @@ export const resolveEffectiveInstructionModel = (
   throw new Error(`missing instruction model selection for ${label}`);
 };
 
-export const resolveInstructionMethod = (input: Readonly<{
-  config: AgentInstructionsConfig;
-  kind: WorkItemKind;
-  stage: InstructionStage;
-  role: RunRole;
-  qa: boolean;
-  projectId: ProjectId;
-  concernIds: readonly ConcernId[];
-  configuredDefault: OpenCodeModelRef | null;
-  sha256Text: (text: string) => Sha256;
-}>): InstructionMethod => {
+export const resolveInstructionMethod = (
+  input: Readonly<{
+    config: AgentInstructionsConfig;
+    kind: WorkItemKind;
+    stage: InstructionStage;
+    role: RunRole;
+    qa: boolean;
+    projectId: ProjectId;
+    concernIds: readonly ConcernId[];
+    configuredDefault: OpenCodeModelRef | null;
+    sha256Text: (text: string) => Sha256;
+  }>,
+): InstructionMethod => {
   const { config, kind, stage, role, qa, projectId, concernIds, configuredDefault, sha256Text } = input;
   const selection = resolveEffectiveInstructionModel(config, { kind, stage, role, qa }, configuredDefault);
   const assignment = findAssignment(config, { kind, stage, role, qa });
@@ -126,11 +144,11 @@ export const resolveInstructionMethod = (input: Readonly<{
   };
   const concerns = new Set(concernIds);
   const originOf = (skill: InstructionSkill): { origin: InstructionSkillOrigin } | Record<string, never> =>
-    "origin" in skill && skill.origin !== undefined
-      ? { origin: skill.origin as InstructionSkillOrigin }
-      : {};
+    "origin" in skill && skill.origin !== undefined ? { origin: skill.origin as InstructionSkillOrigin } : {};
   const selected: {
-    id: string; sha256: Sha256; markdown: string;
+    id: string;
+    sha256: Sha256;
+    markdown: string;
     origin?: InstructionSkillOrigin;
     selection: "REQUIRED" | "CONDITIONAL";
     matches: readonly { projectId: ProjectId; concernId: ConcernId }[];
@@ -142,8 +160,12 @@ export const resolveInstructionMethod = (input: Readonly<{
     const skill = byId(id);
     seen.add(id);
     selected.push({
-      id: skill.id, markdown: skill.markdown, sha256: sha256Text(skill.markdown),
-      ...originOf(skill), selection: "REQUIRED", matches: [],
+      id: skill.id,
+      markdown: skill.markdown,
+      sha256: sha256Text(skill.markdown),
+      ...originOf(skill),
+      selection: "REQUIRED",
+      matches: [],
     });
   }
   const conditional = [...assignment.conditional].sort((a, b) =>
@@ -165,7 +187,10 @@ export const resolveInstructionMethod = (input: Readonly<{
   }
 
   return {
-    kind, stage, role, qa,
+    kind,
+    stage,
+    role,
+    qa,
     model: selection.model,
     modelOrigin: selection.origin,
     prompt: { id: prompt.id, markdown: prompt.markdown, sha256: sha256Text(prompt.markdown) },
@@ -183,50 +208,51 @@ export const TASK_INSTRUCTION_VARIANTS = [
 ] as const satisfies readonly { stage: InstructionStage; role: RunRole; qa: boolean }[];
 
 /** Effective model selection for all five task-chain role variants, in TASK_INSTRUCTION_VARIANTS order. */
-export type ModelSelectionForMethod = EffectiveInstructionModel & Readonly<{
-  kind: WorkItemKind;
-  stage: InstructionStage;
-  role: RunRole;
-  qa: boolean;
-}>;
+export type ModelSelectionForMethod = EffectiveInstructionModel &
+  Readonly<{
+    kind: WorkItemKind;
+    stage: InstructionStage;
+    role: RunRole;
+    qa: boolean;
+  }>;
 
-export const modelSelectionForMethods = (input: Readonly<{
-  config: AgentInstructionsConfig;
-  kind: WorkItemKind;
-  configuredDefault: OpenCodeModelRef | null;
-}>): readonly ModelSelectionForMethod[] =>
+export const modelSelectionForMethods = (
+  input: Readonly<{
+    config: AgentInstructionsConfig;
+    kind: WorkItemKind;
+    configuredDefault: OpenCodeModelRef | null;
+  }>,
+): readonly ModelSelectionForMethod[] =>
   TASK_INSTRUCTION_VARIANTS.map((variant) => ({
     kind: input.kind,
     stage: variant.stage,
     role: variant.role,
     qa: variant.qa,
-    ...resolveEffectiveInstructionModel(
-      input.config,
-      { kind: input.kind, ...variant },
-      input.configuredDefault,
-    ),
+    ...resolveEffectiveInstructionModel(input.config, { kind: input.kind, ...variant }, input.configuredDefault),
   }));
 
 /** Resolve the complete immutable method set for a task's first admitted Run. */
-export const resolveTaskInstructionMethods = (input: Readonly<{
-  config: AgentInstructionsConfig;
-  kind: WorkItemKind;
-  projectId: ProjectId;
-  concernIds: readonly ConcernId[];
-  configuredDefault: OpenCodeModelRef | null;
-  sha256Text: (text: string) => Sha256;
-}>): readonly InstructionMethod[] =>
-  TASK_INSTRUCTION_VARIANTS.map((variant) =>
-    resolveInstructionMethod({ ...input, ...variant }));
+export const resolveTaskInstructionMethods = (
+  input: Readonly<{
+    config: AgentInstructionsConfig;
+    kind: WorkItemKind;
+    projectId: ProjectId;
+    concernIds: readonly ConcernId[];
+    configuredDefault: OpenCodeModelRef | null;
+    sha256Text: (text: string) => Sha256;
+  }>,
+): readonly InstructionMethod[] =>
+  TASK_INSTRUCTION_VARIANTS.map((variant) => resolveInstructionMethod({ ...input, ...variant }));
 
 /** Select the exact method variant for one Run from a retained immutable binding. */
 export const findBoundInstructionMethod = (
   methods: readonly InstructionMethod[],
   key: Readonly<{ kind: WorkItemKind; stage: InstructionStage; role: RunRole; qa: boolean }>,
 ): InstructionMethod => {
-  const found = methods.find((method) =>
-    method.kind === key.kind && method.stage === key.stage &&
-    method.role === key.role && method.qa === key.qa);
+  const found = methods.find(
+    (method) =>
+      method.kind === key.kind && method.stage === key.stage && method.role === key.role && method.qa === key.qa,
+  );
   if (found === undefined) {
     throw new TypeError(
       `retained instruction binding has no method for ${key.kind}/${key.stage}/${key.role}/${key.qa ? "QA" : "ORDINARY"}`,
@@ -259,9 +285,8 @@ export const renderInstructionMethod = (method: InstructionMethod): string => {
     const reason = skill.selection === "REQUIRED" ? "required" : "conditional";
     lines.push(`Discipline skill [${skill.id}] (${reason}):`, skill.markdown.trimEnd());
   }
-  return lines.join("\n") + "\n";
+  return `${lines.join("\n")}\n`;
 };
 
 /** Canonical identity of the effective method selection, independent of authority/contextHash. */
-export const instructionMethodDigest = (method: InstructionMethod): string =>
-  canonicalJson(method);
+export const instructionMethodDigest = (method: InstructionMethod): string => canonicalJson(method);

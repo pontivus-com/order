@@ -1,9 +1,32 @@
-import { type GitCommit, GitCommitSchema, GitIdentityValueSchema, type RepositoryGitIdentity, RepositoryGitIdentitySchema, type RepositoryPath, RepositoryPathSchema, Sha256Schema, type WorkItemDocumentGitPathStatus, type WorkItemDocumentationExpectedPath, admittedGitIdentityValue, gitIdentityValueStatus } from "../core/contracts.ts";
-import { runProcess } from "./process.ts";
-import { resolve } from "node:path";
 import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import {
+  admittedGitIdentityValue,
+  type GitCommit,
+  GitCommitSchema,
+  GitIdentityValueSchema,
+  gitIdentityValueStatus,
+  type RepositoryGitIdentity,
+  RepositoryGitIdentitySchema,
+  type RepositoryPath,
+  RepositoryPathSchema,
+  Sha256Schema,
+  type WorkItemDocumentationExpectedPath,
+  type WorkItemDocumentGitPathStatus,
+} from "../core/contracts.ts";
+import { runProcess } from "./process.ts";
+import {
+  gitEnvironment,
+  gitText,
+  gitTimeoutSeconds,
+  proveRepositoryRoot,
+  readCommittedFile,
+  readWorkingTreeFile,
+  resolveHeadCommit,
+  runGit,
+  utf8,
+} from "./repository.ts";
 import { sha256 } from "./runtime.ts";
-import { gitEnvironment, gitText, gitTimeoutSeconds, proveRepositoryRoot, readCommittedFile, readWorkingTreeFile, resolveHeadCommit, runGit, utf8 } from "./repository.ts";
 
 type RepositoryDocumentationGitStatus = Readonly<{
   headCommit: GitCommit;
@@ -17,17 +40,8 @@ const gitProcess = async (
   cwd: string,
   args: readonly string[],
   extraEnvironment: Readonly<Record<string, string>> = {},
-) =>
-  runProcess(
-    ["git", ...args],
-    cwd,
-    { ...gitEnvironment(), ...extraEnvironment },
-    gitTimeoutSeconds,
-  );
-const optionalGitText = async (
-  cwd: string,
-  args: readonly string[],
-): Promise<string | null> => {
+) => runProcess(["git", ...args], cwd, { ...gitEnvironment(), ...extraEnvironment }, gitTimeoutSeconds);
+const optionalGitText = async (cwd: string, args: readonly string[]): Promise<string | null> => {
   const result = await gitProcess(cwd, args);
   if (result.timedOut || result.cancelled) {
     throw new TypeError(`git ${args[0] ?? ""} did not complete`);
@@ -35,26 +49,25 @@ const optionalGitText = async (
   if (result.exitCode === 1) return null;
   if (result.exitCode !== 0) {
     const detail = utf8.decode(result.stderr).trim();
-    throw new TypeError(
-      `git ${args[0] ?? ""} failed with exit ${result.exitCode}${detail ? `: ${detail}` : ""}`,
-    );
+    throw new TypeError(`git ${args[0] ?? ""} failed with exit ${result.exitCode}${detail ? `: ${detail}` : ""}`);
   }
   const value = utf8.decode(result.stdout).trim();
   return value.length === 0 ? null : value;
 };
 const directLocalGitValues = async (
-  repositoryRoot: string, key: "user.name" | "user.email",
+  repositoryRoot: string,
+  key: "user.name" | "user.email",
 ): Promise<readonly string[]> => {
   const result = await gitProcess(repositoryRoot, ["config", "--local", "--no-includes", "--null", "--get-all", key]);
   if (result.timedOut || result.cancelled) throw new TypeError("Git identity observation did not complete");
   if (result.exitCode === 1 && result.stdout.length === 0 && result.stderr.length === 0) return [];
-  if (result.exitCode !== 0) throw new TypeError("Git identity observation failed for " + key);
+  if (result.exitCode !== 0) throw new TypeError(`Git identity observation failed for ${key}`);
   const output = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(result.stdout);
   if (!output.endsWith("\0")) throw new TypeError("Git identity observation is not NUL terminated");
   return output.slice(0, -1).split("\0");
 };
 export const repositoryLocalIdentity = async (repositoryRoot: string): Promise<RepositoryGitIdentity> => {
-  if (await proveRepositoryRoot(repositoryRoot) !== repositoryRoot)
+  if ((await proveRepositoryRoot(repositoryRoot)) !== repositoryRoot)
     throw new TypeError("Git identity requires the exact canonical repository root");
   return RepositoryGitIdentitySchema.parse({
     authorNameValues: await directLocalGitValues(repositoryRoot, "user.name"),
@@ -76,24 +89,48 @@ export const restoreRepositoryLocalIdentity = async (
   written: RepositoryGitIdentity,
 ): Promise<void> => {
   let unresolved = false;
-  for (const [field,key] of [...gitIdentityFields].reverse()) {
-    if (sameIdentityValues(before[field],written[field])) continue;
+  for (const [field, key] of [...gitIdentityFields].reverse()) {
+    if (sameIdentityValues(before[field], written[field])) continue;
     try {
       const observed = await repositoryLocalIdentity(repositoryRoot);
-      if (!sameIdentityValues(observed[field],written[field]) ||
-          written[field].length !== 1 || before[field].length > 1) {
-        unresolved = true; continue;
+      if (
+        !sameIdentityValues(observed[field], written[field]) ||
+        written[field].length !== 1 ||
+        before[field].length > 1
+      ) {
+        unresolved = true;
+        continue;
       }
       const prior = before[field];
       if (prior.length === 0)
-        await runGit(repositoryRoot,["config","--local","--no-includes","--fixed-value","--unset",key,written[field][0]!]);
+        await runGit(repositoryRoot, [
+          "config",
+          "--local",
+          "--no-includes",
+          "--fixed-value",
+          "--unset",
+          key,
+          written[field][0]!,
+        ]);
       else
-        await runGit(repositoryRoot,["config","--local","--no-includes","--fixed-value",key,prior[0]!,written[field][0]!]);
-      if (!sameIdentityValues((await repositoryLocalIdentity(repositoryRoot))[field],prior))
-        unresolved = true;
-    } catch { unresolved = true; }
+        await runGit(repositoryRoot, [
+          "config",
+          "--local",
+          "--no-includes",
+          "--fixed-value",
+          key,
+          prior[0]!,
+          written[field][0]!,
+        ]);
+      if (!sameIdentityValues((await repositoryLocalIdentity(repositoryRoot))[field], prior)) unresolved = true;
+    } catch {
+      unresolved = true;
+    }
   }
-  if (unresolved) throw new TypeError("Git identity compensation could not safely restore invocation-owned values; inspect repository Settings");
+  if (unresolved)
+    throw new TypeError(
+      "Git identity compensation could not safely restore invocation-owned values; inspect repository Settings",
+    );
 };
 export const repairRepositoryLocalIdentity = async (
   repositoryRoot: string,
@@ -104,8 +141,11 @@ export const repairRepositoryLocalIdentity = async (
   const before = RepositoryGitIdentitySchema.parse(expected);
   const desiredName = GitIdentityValueSchema.parse(authorName);
   const desiredEmail = GitIdentityValueSchema.parse(authorEmail);
-  if ([before.authorNameValues, before.authorEmailValues].some(values =>
-    ["INVALID", "AMBIGUOUS"].includes(gitIdentityValueStatus(values))))
+  if (
+    [before.authorNameValues, before.authorEmailValues].some((values) =>
+      ["INVALID", "AMBIGUOUS"].includes(gitIdentityValueStatus(values)),
+    )
+  )
     throw new TypeError("ambiguous or invalid direct-local Git values require explicit repository repair");
   let anticipated = before;
   const requireExpected = async (): Promise<void> => {
@@ -124,9 +164,12 @@ export const repairRepositoryLocalIdentity = async (
       // A missing direct value must be appended, never replace a concurrent value.
       // For a singleton, constrain the write to the exact observed value. Git's
       // fixed-value operation is not compare-and-swap; readback remains mandatory.
-      await runGit(repositoryRoot, before[field].length === 0
-        ? ["config", "--local", "--no-includes", "--add", key, desired]
-        : ["config", "--local", "--no-includes", "--fixed-value", key, desired, before[field][0]!]);
+      await runGit(
+        repositoryRoot,
+        before[field].length === 0
+          ? ["config", "--local", "--no-includes", "--add", key, desired]
+          : ["config", "--local", "--no-includes", "--fixed-value", key, desired, before[field][0]!],
+      );
       anticipated = { ...anticipated, [field]: [desired] };
       await requireExpected();
     }
@@ -134,8 +177,11 @@ export const repairRepositoryLocalIdentity = async (
     if (!sameGitIdentity(observed, anticipated)) throw new TypeError("Git identity readback changed");
     return observed;
   } catch (error) {
-    try { await restoreRepositoryLocalIdentity(repositoryRoot,before,anticipated); }
-    catch (recovery) { throw new AggregateError([error,recovery],"Git identity repair recovery incomplete: "+String(recovery)); }
+    try {
+      await restoreRepositoryLocalIdentity(repositoryRoot, before, anticipated);
+    } catch (recovery) {
+      throw new AggregateError([error, recovery], `Git identity repair recovery incomplete: ${String(recovery)}`);
+    }
     throw error;
   }
 };
@@ -164,10 +210,7 @@ export const gitOperationActive = async (repositoryRoot: string): Promise<boolea
   }
   return false;
 };
-const pathIsIgnored = async (
-  repositoryRoot: string,
-  path: RepositoryPath,
-): Promise<boolean> => {
+const pathIsIgnored = async (repositoryRoot: string, path: RepositoryPath): Promise<boolean> => {
   const result = await gitProcess(repositoryRoot, ["check-ignore", "-q", "--", path]);
   if (result.timedOut || result.cancelled) {
     throw new TypeError("git check-ignore did not complete");
@@ -175,9 +218,7 @@ const pathIsIgnored = async (
   if (result.exitCode === 0) return true;
   if (result.exitCode === 1) return false;
   const detail = utf8.decode(result.stderr).trim();
-  throw new TypeError(
-    `git check-ignore failed with exit ${result.exitCode}${detail ? `: ${detail}` : ""}`,
-  );
+  throw new TypeError(`git check-ignore failed with exit ${result.exitCode}${detail ? `: ${detail}` : ""}`);
 };
 const currentPathStatus = async (
   repositoryRoot: string,
@@ -185,10 +226,7 @@ const currentPathStatus = async (
   path: RepositoryPath,
 ): Promise<WorkItemDocumentGitPathStatus> => {
   const canonicalPath = RepositoryPathSchema.parse(path);
-  const unmerged = (await runGit(
-    repositoryRoot,
-    ["ls-files", "-u", "-z", "--", canonicalPath],
-  )).byteLength !== 0;
+  const unmerged = (await runGit(repositoryRoot, ["ls-files", "-u", "-z", "--", canonicalPath])).byteLength !== 0;
 
   let workingTreeBytes: Uint8Array | null = null;
   try {
@@ -213,7 +251,9 @@ const currentPathStatus = async (
     : ignored && headBytes === null
       ? "IGNORED"
       : workingTreeBytes !== null && headBytes !== null
-        ? workingTreeSha256 === headSha256 ? "MATCHES_HEAD" : "MODIFIED"
+        ? workingTreeSha256 === headSha256
+          ? "MATCHES_HEAD"
+          : "MODIFIED"
         : workingTreeBytes !== null
           ? "UNTRACKED"
           : headBytes !== null
@@ -231,9 +271,7 @@ export const inspectDocumentationGit = async (
   repositoryRoot: string,
   repositoryPaths: readonly RepositoryPath[],
 ): Promise<RepositoryDocumentationGitStatus> => {
-  const paths = [...new Set(
-    repositoryPaths.map((path) => RepositoryPathSchema.parse(path)),
-  )].sort();
+  const paths = [...new Set(repositoryPaths.map((path) => RepositoryPathSchema.parse(path)))].sort();
   if (paths.length === 0) {
     throw new TypeError("documentation Git status requires at least one governed path");
   }
@@ -256,10 +294,7 @@ export const inspectDocumentationGit = async (
     paths: statuses,
   };
 };
-const localIdentityEnvironment = (
-  authorName: string,
-  authorEmail: string,
-): Readonly<Record<string, string>> => ({
+const localIdentityEnvironment = (authorName: string, authorEmail: string): Readonly<Record<string, string>> => ({
   GIT_AUTHOR_NAME: authorName,
   GIT_AUTHOR_EMAIL: authorEmail,
   GIT_COMMITTER_NAME: authorName,
@@ -279,10 +314,7 @@ export const commitDocumentationPaths = async (
     }))
     .sort((left, right) => left.repositoryPath.localeCompare(right.repositoryPath));
 
-  if (
-    paths.length === 0 ||
-    new Set(paths.map((entry) => entry.repositoryPath)).size !== paths.length
-  ) {
+  if (paths.length === 0 || new Set(paths.map((entry) => entry.repositoryPath)).size !== paths.length) {
     throw new TypeError("documentation commit requires unique expected paths");
   }
   if (message.length === 0 || message.includes("\n") || message.includes("\r")) {
@@ -306,9 +338,7 @@ export const commitDocumentationPaths = async (
     throw new TypeError("documentation commit requires repository-local Git identity");
   }
 
-  const statusByPath = new Map(
-    status.paths.map((entry) => [entry.repositoryPath, entry] as const),
-  );
+  const statusByPath = new Map(status.paths.map((entry) => [entry.repositoryPath, entry] as const));
   const untracked: RepositoryPath[] = [];
   for (const expected of paths) {
     const current = statusByPath.get(expected.repositoryPath);
@@ -316,19 +346,12 @@ export const commitDocumentationPaths = async (
       throw new TypeError("documentation commit path status is missing");
     }
     if (expected.sha256 === null) {
-      if (
-        current.state !== "DELETED" ||
-        current.workingTreeSha256 !== null ||
-        current.headSha256 === null
-      ) {
+      if (current.state !== "DELETED" || current.workingTreeSha256 !== null || current.headSha256 === null) {
         throw new TypeError("documentation deletion proof does not match current state");
       }
       continue;
     }
-    if (
-      current.state !== "MODIFIED" &&
-      current.state !== "UNTRACKED"
-    ) {
+    if (current.state !== "MODIFIED" && current.state !== "UNTRACKED") {
       throw new TypeError("documentation path is not a committable working-tree change");
     }
     if (current.workingTreeSha256 !== expected.sha256) {
@@ -356,16 +379,10 @@ export const commitDocumentationPaths = async (
       undefined,
       identity,
     );
-    await runGit(
-      repositoryRoot,
-      ["commit", "--only", "-m", message, "--", ...literalPaths],
-      undefined,
-      identity,
-    );
+    await runGit(repositoryRoot, ["commit", "--only", "-m", message, "--", ...literalPaths], undefined, identity);
   } catch (error) {
     for (const path of introducedIntent) {
-      await runGit(repositoryRoot, ["update-index", "--force-remove", "--", path])
-        .catch(() => undefined);
+      await runGit(repositoryRoot, ["update-index", "--force-remove", "--", path]).catch(() => undefined);
     }
     throw error;
   }
@@ -382,23 +399,16 @@ export const commitDocumentationPaths = async (
       } catch {
         continue;
       }
-      throw new TypeError(
-        "COMMIT_VERIFICATION_FAILED: deleted documentation path remains in commit",
-      );
+      throw new TypeError("COMMIT_VERIFICATION_FAILED: deleted documentation path remains in commit");
     }
     let bytes: Uint8Array;
     try {
       bytes = await readCommittedFile(repositoryRoot, committed, expected.repositoryPath);
     } catch (error) {
-      throw new TypeError(
-        "COMMIT_VERIFICATION_FAILED: committed documentation path is missing",
-        { cause: error },
-      );
+      throw new TypeError("COMMIT_VERIFICATION_FAILED: committed documentation path is missing", { cause: error });
     }
     if (sha256(bytes) !== expected.sha256) {
-      throw new TypeError(
-        "COMMIT_VERIFICATION_FAILED: committed documentation bytes differ from reviewed hash",
-      );
+      throw new TypeError("COMMIT_VERIFICATION_FAILED: committed documentation bytes differ from reviewed hash");
     }
   }
 

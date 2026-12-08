@@ -1,4 +1,23 @@
-import { EvidencePathSchema, IsoDateTimeSchema, RepositoryPathSchema, RepositoryPatternSchema, type ArtifactRef, type ExecutionTaskId, type Run, type RunEvent, type RunEventId, type ValidationStage, type EvidencePath, type GitCommit, type IsoDateTime, type RepositoryPath, type RepositoryPattern, type Sha256, type WorkItem, type WorkItemId } from "./contracts.ts";
+import {
+  type ArtifactRef,
+  type EvidencePath,
+  EvidencePathSchema,
+  type ExecutionTaskId,
+  type GitCommit,
+  type IsoDateTime,
+  IsoDateTimeSchema,
+  type RepositoryPath,
+  RepositoryPathSchema,
+  type RepositoryPattern,
+  RepositoryPatternSchema,
+  type Run,
+  type RunEvent,
+  type RunEventId,
+  type Sha256,
+  type ValidationStage,
+  type WorkItem,
+  type WorkItemId,
+} from "./contracts.ts";
 
 export type CanonicalJsonValue =
   | null
@@ -69,36 +88,25 @@ const canonicalJsonInner = (value: unknown, seen: WeakSet<object>): string => {
   }
 };
 
-export const canonicalJson = (value: unknown): string =>
-  canonicalJsonInner(value, new WeakSet<object>());
+export const canonicalJson = (value: unknown): string => canonicalJsonInner(value, new WeakSet<object>());
 
 const utf8Encoder = new TextEncoder();
 
-export const canonicalUtf8 = (value: unknown): Uint8Array =>
-  utf8Encoder.encode(canonicalJson(value));
+export const canonicalUtf8 = (value: unknown): Uint8Array => utf8Encoder.encode(canonicalJson(value));
 
-export const normalizeRepositoryPath = (value: string): RepositoryPath =>
-  RepositoryPathSchema.parse(value);
+export const normalizeRepositoryPath = (value: string): RepositoryPath => RepositoryPathSchema.parse(value);
 
-export const normalizeRepositoryPattern = (value: string): RepositoryPattern =>
-  RepositoryPatternSchema.parse(value);
+export const normalizeRepositoryPattern = (value: string): RepositoryPattern => RepositoryPatternSchema.parse(value);
 
-export const normalizeEvidencePath = (value: string): EvidencePath =>
-  EvidencePathSchema.parse(value);
+export const normalizeEvidencePath = (value: string): EvidencePath => EvidencePathSchema.parse(value);
 
-export const parseIsoDateTime = (value: string): IsoDateTime =>
-  IsoDateTimeSchema.parse(value);
+export const parseIsoDateTime = (value: string): IsoDateTime => IsoDateTimeSchema.parse(value);
 
-export const isIsoDateTime = (value: string): value is IsoDateTime =>
-  IsoDateTimeSchema.safeParse(value).success;
+export const isIsoDateTime = (value: string): value is IsoDateTime => IsoDateTimeSchema.safeParse(value).success;
 
-export const sortRepositoryPaths = (
-  values: readonly RepositoryPath[],
-): readonly RepositoryPath[] => [...values].sort();
+export const sortRepositoryPaths = (values: readonly RepositoryPath[]): readonly RepositoryPath[] => [...values].sort();
 
-export const uniqueSortedRepositoryPaths = (
-  values: readonly RepositoryPath[],
-): readonly RepositoryPath[] => {
+export const uniqueSortedRepositoryPaths = (values: readonly RepositoryPath[]): readonly RepositoryPath[] => {
   const sorted = [...values].sort();
   return sorted.filter((value, index) => index === 0 || sorted[index - 1] !== value);
 };
@@ -106,14 +114,14 @@ export const uniqueSortedRepositoryPaths = (
 type SemanticArtifact = Pick<ArtifactRef, "repositoryPath" | "role" | "authorityLayer" | "orderSource">;
 type MaterialArtifact = SemanticArtifact & Pick<ArtifactRef, "sha256">;
 
-export const compareArtifactSemanticIdentity = (
-  left: SemanticArtifact, right: SemanticArtifact,
-): number => {
-  const compare = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
+export const compareArtifactSemanticIdentity = (left: SemanticArtifact, right: SemanticArtifact): number => {
+  const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
   if ((left.orderSource === undefined) !== (right.orderSource === undefined))
     return left.orderSource === undefined ? -1 : 1;
-  const identity = compare(left.orderSource?.ref ?? left.repositoryPath,
-    right.orderSource?.ref ?? right.repositoryPath);
+  const identity = compare(
+    left.orderSource?.ref ?? left.repositoryPath,
+    right.orderSource?.ref ?? right.repositoryPath,
+  );
   if (identity !== 0) return identity;
   const role = compare(left.role, right.role);
   if (role !== 0) return role;
@@ -132,17 +140,21 @@ export const projectArtifactIdentity = (artifact: MaterialArtifact): ArtifactIde
 });
 
 export const currentArtifactIdentity = (artifact: MaterialArtifact) =>
-  artifact.orderSource === undefined ? projectArtifactIdentity(artifact) :
-    { ...projectArtifactIdentity(artifact), orderSource: artifact.orderSource };
+  artifact.orderSource === undefined
+    ? projectArtifactIdentity(artifact)
+    : { ...projectArtifactIdentity(artifact), orderSource: artifact.orderSource };
 
 export const signedArtifactIdentity = (artifact: ArtifactRef) =>
-  artifact.orderSource === undefined ? projectArtifactIdentity(artifact) :
-    { ...projectArtifactIdentity(artifact), orderSource: artifact.orderSource, gitCommit: artifact.gitCommit };
+  artifact.orderSource === undefined
+    ? projectArtifactIdentity(artifact)
+    : { ...projectArtifactIdentity(artifact), orderSource: artifact.orderSource, gitCommit: artifact.gitCommit };
 
 export const artifactSemanticIdentityKey = (artifact: SemanticArtifact): string =>
-  canonicalJson(artifact.orderSource === undefined ?
-    [artifact.repositoryPath, artifact.role, artifact.authorityLayer] :
-    ["ORDER", artifact.orderSource.ref, artifact.role, artifact.authorityLayer]);
+  canonicalJson(
+    artifact.orderSource === undefined
+      ? [artifact.repositoryPath, artifact.role, artifact.authorityLayer]
+      : ["ORDER", artifact.orderSource.ref, artifact.role, artifact.authorityLayer],
+  );
 
 export type ApprovalPackageProjection = Readonly<{
   workItemId: WorkItemId;
@@ -153,14 +165,16 @@ export type ApprovalPackageProjection = Readonly<{
   materialArtifacts: readonly ReturnType<typeof signedArtifactIdentity>[];
 }>;
 
-export const buildApprovalPackageProjection = (input: Readonly<{
-  workItemId: WorkItemId;
-  baselineCommit: GitCommit;
-  sourceSha256: Sha256;
-  plan: ArtifactRef;
-  r3: ArtifactRef;
-  materialArtifacts: readonly ArtifactRef[];
-}>): ApprovalPackageProjection => {
+export const buildApprovalPackageProjection = (
+  input: Readonly<{
+    workItemId: WorkItemId;
+    baselineCommit: GitCommit;
+    sourceSha256: Sha256;
+    plan: ArtifactRef;
+    r3: ArtifactRef;
+    materialArtifacts: readonly ArtifactRef[];
+  }>,
+): ApprovalPackageProjection => {
   if (input.plan.orderSource !== undefined || input.r3.orderSource !== undefined)
     throw new TypeError("PLAN and R3 must belong to the project execution baseline");
   const complete = [input.plan, input.r3, ...input.materialArtifacts];
@@ -183,15 +197,11 @@ export const buildApprovalPackageProjection = (input: Readonly<{
   };
 };
 
-export const canonicalApprovalPackageJson = (
-  input: Parameters<typeof buildApprovalPackageProjection>[0],
-): string => canonicalJson(buildApprovalPackageProjection(input));
+export const canonicalApprovalPackageJson = (input: Parameters<typeof buildApprovalPackageProjection>[0]): string =>
+  canonicalJson(buildApprovalPackageProjection(input));
 
 // Shared exact RunEvent ordering used by STAGE admission and candidate verification.
-export const orderedEvents = (
-  run: Pick<Run, "id">,
-  events: readonly RunEvent[],
-): readonly RunEvent[] => {
+export const orderedEvents = (run: Pick<Run, "id">, events: readonly RunEvent[]): readonly RunEvent[] => {
   let prior = 0;
   const ids = new Set<RunEventId>();
   for (const event of events) {
@@ -208,16 +218,9 @@ export const orderedEvents = (
 };
 
 // Shared deterministic Run selection used by stage admission and observation.
-export const latestCurrentStageRun = (
-  workItem: Pick<WorkItem, "id" | "stage">,
-  runs: readonly Run[],
-): Run | null =>
+export const latestCurrentStageRun = (workItem: Pick<WorkItem, "id" | "stage">, runs: readonly Run[]): Run | null =>
   [...runs]
-    .filter((run) =>
-      run.workItemId === workItem.id &&
-      run.role === "STAGE" &&
-      run.stage === workItem.stage,
-    )
+    .filter((run) => run.workItemId === workItem.id && run.role === "STAGE" && run.stage === workItem.stage)
     .sort(
       (left, right) =>
         right.attempt - left.attempt ||
@@ -227,14 +230,10 @@ export const latestCurrentStageRun = (
     .at(0) ?? null;
 
 // Shared deterministic task-Run selection used by candidate membership and observation.
-export const executionTaskRuns = (
-  taskId: ExecutionTaskId,
-  runs: readonly Run[],
-): readonly Run[] => [...runs]
-  .filter((run) => run.executionTaskId === taskId && run.stage === "EXECUTION" && run.role !== "STAGE")
-  .sort((left, right) => left.attempt - right.attempt || left.id.localeCompare(right.id));
+export const executionTaskRuns = (taskId: ExecutionTaskId, runs: readonly Run[]): readonly Run[] =>
+  [...runs]
+    .filter((run) => run.executionTaskId === taskId && run.stage === "EXECUTION" && run.role !== "STAGE")
+    .sort((left, right) => left.attempt - right.attempt || left.id.localeCompare(right.id));
 
 // Shared V0-V7 validation order, owned once for candidate proof and observation.
-export const validationOrder: readonly ValidationStage[] = [
-  "V0", "V1", "V2", "V3", "V4", "V5", "V6", "V7",
-];
+export const validationOrder: readonly ValidationStage[] = ["V0", "V1", "V2", "V3", "V4", "V5", "V6", "V7"];

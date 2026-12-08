@@ -1,22 +1,29 @@
-import { CommitWorkItemDocumentationSchema, WorkItemDocumentationCommitSchema, WorkItemDocumentationGitStatusSchema, type CommitWorkItemDocumentation, type RepositoryPath, type WorkItemDocumentationCommit, type WorkItemDocumentationExpectedPath, type WorkItemDocumentationGitBlocker, type WorkItemDocumentationGitStatus, type WorkItemId } from "../core/contracts.ts";
+import {
+  type CommitWorkItemDocumentation,
+  CommitWorkItemDocumentationSchema,
+  type RepositoryPath,
+  type WorkItemDocumentationCommit,
+  WorkItemDocumentationCommitSchema,
+  type WorkItemDocumentationExpectedPath,
+  type WorkItemDocumentationGitBlocker,
+  type WorkItemDocumentationGitStatus,
+  WorkItemDocumentationGitStatusSchema,
+  type WorkItemId,
+} from "../core/contracts.ts";
 import { workItemArchiveMarkerPath } from "../core/work-item-source.ts";
+import { commitDocumentationPaths, inspectDocumentationGit } from "../shell/documentation-git";
 import { resolveConfiguredProject } from "../shell/project.ts";
-
 import { loadRunsForWorkItem } from "../shell/sqlite.ts";
 import { currentLifecycleArtifacts, getWorkItem, requireSelectedRepositorySourcePaths } from "./authority.ts";
-import { requireRepositorySourceAvailable, withRepositoryMutation, withWorkItemOperatorMutation, type CoordinatorRuntime } from "./runtime.ts";
+import {
+  type CoordinatorRuntime,
+  requireRepositorySourceAvailable,
+  withRepositoryMutation,
+  withWorkItemOperatorMutation,
+} from "./runtime.ts";
 import { sourceSettlementFailure } from "./work-item-source.ts";
-import { commitDocumentationPaths, inspectDocumentationGit } from "../shell/documentation-git";
 
-const eligibleStages = new Set([
-  "IDEA",
-  "R1",
-  "R2",
-  "DESIGN",
-  "PLAN",
-  "R3",
-  "AWAITING_SIGNOFF",
-]);
+const eligibleStages = new Set(["IDEA", "R1", "R2", "DESIGN", "PLAN", "R3", "AWAITING_SIGNOFF"]);
 
 const uniqueSorted = <T extends string>(values: readonly T[]): readonly T[] =>
   [...new Set(values)].sort() as readonly T[];
@@ -24,28 +31,24 @@ const uniqueSorted = <T extends string>(values: readonly T[]): readonly T[] =>
 const governedDocumentationPaths = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
-): Promise<Readonly<{
-  repositoryRoot: string;
-  paths: readonly RepositoryPath[];
-  archiveMarkerPath: RepositoryPath;
-}>> => {
+): Promise<
+  Readonly<{
+    repositoryRoot: string;
+    paths: readonly RepositoryPath[];
+    archiveMarkerPath: RepositoryPath;
+  }>
+> => {
   const workItem = getWorkItem(runtime, workItemId);
   requireRepositorySourceAvailable(runtime, workItem.repositoryRoot);
   const selected = requireSelectedRepositorySourcePaths(runtime, workItem.repositoryRoot);
-  const project = await resolveConfiguredProject(
-    [workItem.repositoryRoot],
-    workItem.projectId,
-  );
+  const project = await resolveConfiguredProject([workItem.repositoryRoot], workItem.projectId);
   if (project.repositoryRoot !== workItem.repositoryRoot) {
     throw new TypeError("WorkItem repositoryRoot no longer matches configured project");
   }
   const lifecycle = await currentLifecycleArtifacts(runtime, workItemId);
   requireRepositorySourceAvailable(runtime, workItem.repositoryRoot);
   requireSelectedRepositorySourcePaths(runtime, workItem.repositoryRoot, selected.sha256);
-  const archiveMarkerPath = workItemArchiveMarkerPath(
-    project.manifest.workItems.root,
-    workItem.id,
-  );
+  const archiveMarkerPath = workItemArchiveMarkerPath(project.manifest.workItems.root, workItem.id);
   return {
     repositoryRoot: project.repositoryRoot,
     paths: uniqueSorted([
@@ -64,23 +67,18 @@ export const documentationGitStatus = async (
 ): Promise<WorkItemDocumentationGitStatus> => {
   const workItem = getWorkItem(runtime, workItemId);
   const governed = await governedDocumentationPaths(runtime, workItemId);
-  const candidatePaths = uniqueSorted([
-    ...governed.paths,
-    governed.archiveMarkerPath,
-  ]);
-  const inspected = await inspectDocumentationGit(
-    governed.repositoryRoot,
-    candidatePaths,
-  );
-  const paths = inspected.paths.filter((path) =>
-    path.repositoryPath !== governed.archiveMarkerPath || path.state !== "MISSING"
+  const candidatePaths = uniqueSorted([...governed.paths, governed.archiveMarkerPath]);
+  const inspected = await inspectDocumentationGit(governed.repositoryRoot, candidatePaths);
+  const paths = inspected.paths.filter(
+    (path) => path.repositoryPath !== governed.archiveMarkerPath || path.state !== "MISSING",
   );
 
   const blockers: WorkItemDocumentationGitBlocker[] = [];
   if (!eligibleStages.has(workItem.stage)) blockers.push("LIFECYCLE_INELIGIBLE");
   if (
-    loadRunsForWorkItem(runtime.database, workItem.id)
-      .some((run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT")
+    loadRunsForWorkItem(runtime.database, workItem.id).some(
+      (run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT",
+    )
   ) {
     blockers.push("ACTIVE_RUN");
   }
@@ -104,15 +102,9 @@ export const documentationGitStatus = async (
   });
 };
 
-const reviewedPaths = (
-  status: WorkItemDocumentationGitStatus,
-): readonly WorkItemDocumentationExpectedPath[] =>
+const reviewedPaths = (status: WorkItemDocumentationGitStatus): readonly WorkItemDocumentationExpectedPath[] =>
   status.paths
-    .filter((path) =>
-      path.state === "MODIFIED" ||
-      path.state === "UNTRACKED" ||
-      path.state === "DELETED"
-    )
+    .filter((path) => path.state === "MODIFIED" || path.state === "UNTRACKED" || path.state === "DELETED")
     .map((path) => ({
       repositoryPath: path.repositoryPath,
       sha256: path.state === "DELETED" ? null : path.workingTreeSha256,
@@ -126,15 +118,10 @@ const expectedPathsMatch = (
   current.length === expected.length &&
   current.every((path, index) => {
     const other = expected[index];
-    return other !== undefined &&
-      other.repositoryPath === path.repositoryPath &&
-      other.sha256 === path.sha256;
+    return other !== undefined && other.repositoryPath === path.repositoryPath && other.sha256 === path.sha256;
   });
 
-const readDocumentationAdmission = async (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-) => {
+const readDocumentationAdmission = async (runtime: CoordinatorRuntime, workItemId: WorkItemId) => {
   const workItem = getWorkItem(runtime, workItemId);
   const governed = await governedDocumentationPaths(runtime, workItemId);
   const lifecycle = await currentLifecycleArtifacts(runtime, workItemId);
@@ -177,9 +164,7 @@ const settlePublishedDocumentation = async (
       throw new TypeError("documentation commit postimage identity is not settled");
     }
 
-    const observedByPath = new Map(
-      status.paths.map((path) => [path.repositoryPath, path] as const),
-    );
+    const observedByPath = new Map(status.paths.map((path) => [path.repositoryPath, path] as const));
     for (const expected of expectedPaths) {
       const observed = observedByPath.get(expected.repositoryPath);
       if (expected.sha256 === null) {
@@ -197,9 +182,8 @@ const settlePublishedDocumentation = async (
     }
     return status.headCommit;
   } catch (error) {
-    const detail = cause instanceof Error && error instanceof Error
-      ? new TypeError(`${cause.message}; ${error.message}`)
-      : error;
+    const detail =
+      cause instanceof Error && error instanceof Error ? new TypeError(`${cause.message}; ${error.message}`) : error;
     throw sourceSettlementFailure(
       runtime,
       admitted.workItem.projectId,
@@ -258,47 +242,40 @@ export const commitWorkItemDocumentation = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   input: CommitWorkItemDocumentation,
-): Promise<WorkItemDocumentationCommit> => withWorkItemOperatorMutation(runtime, workItemId, () =>
-  withRepositoryMutation(runtime, getWorkItem(runtime, workItemId).repositoryRoot, ["."], async () => {
-  const command = CommitWorkItemDocumentationSchema.parse(input);
-  const admitted = await readDocumentationAdmission(runtime, workItemId);
-  const status = await documentationGitStatus(runtime, workItemId);
-  if (status.blockers.length !== 0) {
-    throw new TypeError(
-      "documentation commit is blocked: " + status.blockers.join(","),
-    );
-  }
-  if (status.headCommit !== command.expectedHeadCommit) {
-    throw new TypeError("documentation commit HEAD changed");
-  }
+): Promise<WorkItemDocumentationCommit> =>
+  withWorkItemOperatorMutation(runtime, workItemId, () =>
+    withRepositoryMutation(runtime, getWorkItem(runtime, workItemId).repositoryRoot, ["."], async () => {
+      const command = CommitWorkItemDocumentationSchema.parse(input);
+      const admitted = await readDocumentationAdmission(runtime, workItemId);
+      const status = await documentationGitStatus(runtime, workItemId);
+      if (status.blockers.length !== 0) {
+        throw new TypeError(`documentation commit is blocked: ${status.blockers.join(",")}`);
+      }
+      if (status.headCommit !== command.expectedHeadCommit) {
+        throw new TypeError("documentation commit HEAD changed");
+      }
 
-  const current = reviewedPaths(status);
-  const expected = [...command.expectedPaths]
-    .map((path) => ({ repositoryPath: path.repositoryPath, sha256: path.sha256 }))
-    .sort((left, right) => left.repositoryPath.localeCompare(right.repositoryPath));
+      const current = reviewedPaths(status);
+      const expected = [...command.expectedPaths]
+        .map((path) => ({ repositoryPath: path.repositoryPath, sha256: path.sha256 }))
+        .sort((left, right) => left.repositoryPath.localeCompare(right.repositoryPath));
 
-  if (!expectedPathsMatch(current, expected)) {
-    throw new TypeError("documentation commit reviewed path set changed");
-  }
-  if (current.length === 0) {
-    throw new TypeError("no governed documentation path requires a commit");
-  }
+      if (!expectedPathsMatch(current, expected)) {
+        throw new TypeError("documentation commit reviewed path set changed");
+      }
+      if (current.length === 0) {
+        throw new TypeError("no governed documentation path requires a commit");
+      }
 
-  if ((await readDocumentationAdmission(runtime, workItemId)).identity !== admitted.identity) {
-    throw new TypeError("documentation commit owner changed");
-  }
+      if ((await readDocumentationAdmission(runtime, workItemId)).identity !== admitted.identity) {
+        throw new TypeError("documentation commit owner changed");
+      }
 
-  const gitCommit = await commitAndSettleDocumentation(
-    runtime,
-    workItemId,
-    command,
-    expected,
-    admitted,
-    status,
+      const gitCommit = await commitAndSettleDocumentation(runtime, workItemId, command, expected, admitted, status);
+      return WorkItemDocumentationCommitSchema.parse({
+        workItemId: admitted.workItem.id,
+        gitCommit,
+        repositoryPaths: expected.map((path) => path.repositoryPath),
+      });
+    }),
   );
-  return WorkItemDocumentationCommitSchema.parse({
-    workItemId: admitted.workItem.id,
-    gitCommit,
-    repositoryPaths: expected.map((path) => path.repositoryPath),
-  });
-}));

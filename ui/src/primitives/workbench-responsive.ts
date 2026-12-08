@@ -13,8 +13,7 @@ const currentResponsiveClass = (): WorkbenchResponsiveClass => {
 };
 
 export const useWorkbenchResponsiveClass = (): WorkbenchResponsiveClass => {
-  const [responsiveClass, setResponsiveClass] =
-    useState<WorkbenchResponsiveClass>(currentResponsiveClass);
+  const [responsiveClass, setResponsiveClass] = useState<WorkbenchResponsiveClass>(currentResponsiveClass);
 
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;

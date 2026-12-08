@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
 
 export const WorkbenchSectionHeader = ({
-  title, description, action,
+  title,
+  description,
+  action,
 }: Readonly<{ title: string; description?: string; action?: ReactNode }>) => (
   <header className="order-workbench-section-header">
     <div>

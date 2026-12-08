@@ -1,28 +1,31 @@
-import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@astryxdesign/core/Link";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 
-import { OpenCodeAccountLabelSchema, type OpenCodeAccount, type OpenCodeAccountId, type OpenCodeAccountLoginAttemptId, type OpenCodeAccountMutationBlocker } from "../../src/core/contracts.ts";
+import {
+  type OpenCodeAccount,
+  type OpenCodeAccountId,
+  OpenCodeAccountLabelSchema,
+  type OpenCodeAccountLoginAttemptId,
+  type OpenCodeAccountMutationBlocker,
+} from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
-import { workbenchQueryKeys } from "./query-keys.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchConfirmation } from "./primitives/WorkbenchConfirmation.tsx";
+import { WorkbenchFacts } from "./primitives/WorkbenchFacts.tsx";
 import { WorkbenchForm } from "./primitives/WorkbenchForm.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
-import { WorkbenchSectionHeader } from "./primitives/WorkbenchSectionHeader.tsx";
 import { WorkbenchSection } from "./primitives/WorkbenchSection.tsx";
-import { WorkbenchFacts } from "./primitives/WorkbenchFacts.tsx";
+import { WorkbenchSectionHeader } from "./primitives/WorkbenchSectionHeader.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
 import { WorkbenchTable } from "./primitives/WorkbenchTable.tsx";
+import { workbenchQueryKeys } from "./query-keys.ts";
 
-const errorText = (value: unknown): string =>
-  value instanceof Error ? value.message : String(value);
+const errorText = (value: unknown): string => (value instanceof Error ? value.message : String(value));
 
-const blockerText = (
-  blocker: OpenCodeAccountMutationBlocker,
-): string => {
+const blockerText = (blocker: OpenCodeAccountMutationBlocker): string => {
   switch (blocker) {
     case "ACTIVE_RUN":
       return "Finish or cancel active agent work before changing the OpenCode account.";
@@ -42,14 +45,7 @@ const accountStatusText = (account: OpenCodeAccount): string =>
       ? "Active · needs sign-in"
       : "Needs sign-in";
 
-const loginStatusText = (
-  status:
-    | "PENDING"
-    | "COMPLETED"
-    | "FAILED"
-    | "EXPIRED"
-    | "CANCELLED",
-): string => {
+const loginStatusText = (status: "PENDING" | "COMPLETED" | "FAILED" | "EXPIRED" | "CANCELLED"): string => {
   switch (status) {
     case "PENDING":
       return "Waiting for sign-in";
@@ -68,13 +64,10 @@ export const OpenCodeAccountSettings = () => {
   const queryClient = useQueryClient();
   const [adding, setAdding] = useState(false);
   const [addLabel, setAddLabel] = useState("");
-  const [renameAccountId, setRenameAccountId] =
-    useState<OpenCodeAccountId | null>(null);
+  const [renameAccountId, setRenameAccountId] = useState<OpenCodeAccountId | null>(null);
   const [renameLabel, setRenameLabel] = useState("");
-  const [removeAccountId, setRemoveAccountId] =
-    useState<OpenCodeAccountId | null>(null);
-  const [loginAttemptId, setLoginAttemptId] =
-    useState<OpenCodeAccountLoginAttemptId | null>(null);
+  const [removeAccountId, setRemoveAccountId] = useState<OpenCodeAccountId | null>(null);
+  const [loginAttemptId, setLoginAttemptId] = useState<OpenCodeAccountLoginAttemptId | null>(null);
 
   const accountStateQuery = useQuery({
     queryKey: workbenchQueryKeys.openCodeAccountState,
@@ -85,25 +78,17 @@ export const OpenCodeAccountSettings = () => {
     queryKey: workbenchQueryKeys.openCodeAccountLogin(loginAttemptId),
     queryFn: () => {
       if (loginAttemptId === null) {
-        throw new TypeError(
-          "OpenCode login attempt is not selected",
-        );
+        throw new TypeError("OpenCode login attempt is not selected");
       }
       return api.getOpenCodeAccountLogin(loginAttemptId);
     },
     enabled: loginAttemptId !== null,
-    refetchInterval: (query) =>
-      query.state.data?.status === "PENDING" ? 1_000 : false,
+    refetchInterval: (query) => (query.state.data?.status === "PENDING" ? 1_000 : false),
   });
 
   useEffect(() => {
     const status = loginQuery.data?.status;
-    if (
-      status === "COMPLETED" ||
-      status === "FAILED" ||
-      status === "EXPIRED" ||
-      status === "CANCELLED"
-    ) {
+    if (status === "COMPLETED" || status === "FAILED" || status === "EXPIRED" || status === "CANCELLED") {
       void Promise.all([
         queryClient.invalidateQueries({
           queryKey: workbenchQueryKeys.openCodeAccountState,
@@ -118,15 +103,8 @@ export const OpenCodeAccountSettings = () => {
     }
   }, [loginQuery.data?.status, queryClient]);
 
-  const updateAccountState = async (
-    state: Awaited<
-      ReturnType<typeof api.getOpenCodeAccountState>
-    >,
-  ): Promise<void> => {
-    queryClient.setQueryData(
-      workbenchQueryKeys.openCodeAccountState,
-      state,
-    );
+  const updateAccountState = async (state: Awaited<ReturnType<typeof api.getOpenCodeAccountState>>): Promise<void> => {
+    queryClient.setQueryData(workbenchQueryKeys.openCodeAccountState, state);
     await Promise.all([
       queryClient.invalidateQueries({
         queryKey: workbenchQueryKeys.settingsReadiness,
@@ -141,9 +119,7 @@ export const OpenCodeAccountSettings = () => {
     mutationFn: (accountId: OpenCodeAccountId) => {
       const state = accountStateQuery.data;
       if (state === undefined) {
-        throw new TypeError(
-          "OpenCode account state is unavailable",
-        );
+        throw new TypeError("OpenCode account state is unavailable");
       }
       return api.activateOpenCodeAccount(accountId, {
         expectedActiveAccountId: state.activeAccountId,
@@ -174,9 +150,7 @@ export const OpenCodeAccountSettings = () => {
     mutationFn: (accountId: OpenCodeAccountId) => {
       const state = accountStateQuery.data;
       if (state === undefined) {
-        throw new TypeError(
-          "OpenCode account state is unavailable",
-        );
+        throw new TypeError("OpenCode account state is unavailable");
       }
       return api.removeOpenCodeAccount(accountId, {
         expectedActiveAccountId: state.activeAccountId,
@@ -194,18 +168,13 @@ export const OpenCodeAccountSettings = () => {
         label: OpenCodeAccountLabelSchema.parse(label),
       }),
     onSuccess: (attempt) => {
-      queryClient.setQueryData(
-        workbenchQueryKeys.openCodeAccountLogin(attempt.id),
-        attempt,
-      );
+      queryClient.setQueryData(workbenchQueryKeys.openCodeAccountLogin(attempt.id), attempt);
       setLoginAttemptId(attempt.id);
     },
   });
 
   const cancelLogin = useMutation({
-    mutationFn: async (
-      attemptId: OpenCodeAccountLoginAttemptId,
-    ) => {
+    mutationFn: async (attemptId: OpenCodeAccountLoginAttemptId) => {
       await api.cancelOpenCodeAccountLogin(attemptId);
     },
     onSuccess: async () => {
@@ -227,14 +196,8 @@ export const OpenCodeAccountSettings = () => {
   const blockers = state?.mutationBlockers ?? [];
   const mutationBlocked = blockers.length > 0;
   const loginAttempt = loginQuery.data;
-  const removing =
-    state?.accounts.find(
-      (account) => account.id === removeAccountId,
-    ) ?? null;
-  const renaming =
-    state?.accounts.find(
-      (account) => account.id === renameAccountId,
-    ) ?? null;
+  const removing = state?.accounts.find((account) => account.id === removeAccountId) ?? null;
+  const renaming = state?.accounts.find((account) => account.id === renameAccountId) ?? null;
 
   const resetAdd = (): void => {
     if (loginAttempt?.status === "PENDING") return;
@@ -245,66 +208,56 @@ export const OpenCodeAccountSettings = () => {
 
   if (renaming !== null) {
     return (
-      <section
-        className="order-settings-pane"
-        data-testid="settings-opencode"
-      >
+      <section className="order-settings-pane" data-testid="settings-opencode">
         <div className="order-settings-bounded-task" data-testid="rename-opencode-account">
-        <WorkbenchSectionHeader
-          title="Rename OpenCode account"
-          description={"Rename " + renaming.label + "."}
-        />
-        <WorkbenchSection content={<WorkbenchFacts items={[
-          { id: "account", label: "Current account", value: renaming.label, emphasis: "strong" },
-        ]} />} />
-        <WorkbenchForm
-          content={
-            <TextInput
-              label="Account label"
-              value={renameLabel}
-              onChange={setRenameLabel}
-              hasAutoFocus
-              width="100%"
-            />
-          }
-          actions={
-            <>
-              <WorkbenchAction
-                label="Save account label"
-                tone="primary"
-                loading={rename.isPending}
-                disabled={
-                  rename.isPending ||
-                  !OpenCodeAccountLabelSchema.safeParse(
-                    renameLabel,
-                  ).success
-                }
-                onClick={() =>
-                  rename.mutate({
-                    accountId: renaming.id,
-                    label: renameLabel,
-                  })}
+          <WorkbenchSectionHeader title="Rename OpenCode account" description={`Rename ${renaming.label}.`} />
+          <WorkbenchSection
+            content={
+              <WorkbenchFacts
+                items={[{ id: "account", label: "Current account", value: renaming.label, emphasis: "strong" }]}
               />
-              <WorkbenchAction
-                label="Cancel rename"
-                disabled={rename.isPending}
-                onClick={() => {
-                  setRenameAccountId(null);
-                  setRenameLabel("");
-                }}
+            }
+          />
+          <WorkbenchForm
+            content={
+              <TextInput
+                label="Account label"
+                value={renameLabel}
+                onChange={setRenameLabel}
+                hasAutoFocus
+                width="100%"
               />
-            </>
-          }
-          feedback={
-            rename.error ? (
-              <WorkbenchNotice
-                tone="danger"
-                title="Account rename failed"
-                description={errorText(rename.error)}
-              />
-            ) : undefined
-          }
-        />
+            }
+            actions={
+              <>
+                <WorkbenchAction
+                  label="Save account label"
+                  tone="primary"
+                  loading={rename.isPending}
+                  disabled={rename.isPending || !OpenCodeAccountLabelSchema.safeParse(renameLabel).success}
+                  onClick={() =>
+                    rename.mutate({
+                      accountId: renaming.id,
+                      label: renameLabel,
+                    })
+                  }
+                />
+                <WorkbenchAction
+                  label="Cancel rename"
+                  disabled={rename.isPending}
+                  onClick={() => {
+                    setRenameAccountId(null);
+                    setRenameLabel("");
+                  }}
+                />
+              </>
+            }
+            feedback={
+              rename.error ? (
+                <WorkbenchNotice tone="danger" title="Account rename failed" description={errorText(rename.error)} />
+              ) : undefined
+            }
+          />
         </div>
       </section>
     );
@@ -312,10 +265,7 @@ export const OpenCodeAccountSettings = () => {
 
   if (adding && loginAttemptId === null) {
     return (
-      <section
-        className="order-settings-pane"
-        data-testid="settings-opencode"
-      >
+      <section className="order-settings-pane" data-testid="settings-opencode">
         <div className="order-settings-bounded-task" data-testid="add-opencode-account">
           <WorkbenchSectionHeader
             title="Add OpenCode account"
@@ -339,20 +289,11 @@ export const OpenCodeAccountSettings = () => {
                   tone="primary"
                   loading={startLogin.isPending}
                   disabled={
-                    mutationBlocked ||
-                    startLogin.isPending ||
-                    !OpenCodeAccountLabelSchema.safeParse(
-                      addLabel,
-                    ).success
+                    mutationBlocked || startLogin.isPending || !OpenCodeAccountLabelSchema.safeParse(addLabel).success
                   }
-                  onClick={() =>
-                    startLogin.mutate(addLabel)}
+                  onClick={() => startLogin.mutate(addLabel)}
                 />
-                <WorkbenchAction
-                  label="Cancel add account"
-                  disabled={startLogin.isPending}
-                  onClick={resetAdd}
-                />
+                <WorkbenchAction label="Cancel add account" disabled={startLogin.isPending} onClick={resetAdd} />
               </>
             }
             feedback={
@@ -372,14 +313,8 @@ export const OpenCodeAccountSettings = () => {
 
   if (adding && loginAttemptId !== null) {
     return (
-      <section
-        className="order-settings-pane"
-        data-testid="settings-opencode"
-      >
-        <div
-          className="order-settings-login-task"
-          data-testid="opencode-login-attempt"
-        >
+      <section className="order-settings-pane" data-testid="settings-opencode">
+        <div className="order-settings-login-task" data-testid="opencode-login-attempt">
           <WorkbenchSectionHeader
             title="OpenCode sign-in"
             description="Complete the current saved-account authorization."
@@ -410,17 +345,22 @@ export const OpenCodeAccountSettings = () => {
                   : loginAttempt.status === "COMPLETED"
                     ? "OpenCode sign-in complete."
                     : loginAttempt.status === "FAILED"
-                      ? loginAttempt.message ??
-                        "OpenCode sign-in failed."
+                      ? (loginAttempt.message ?? "OpenCode sign-in failed.")
                       : loginAttempt.status === "EXPIRED"
                         ? "OpenCode sign-in expired."
                         : "OpenCode sign-in cancelled."}
               </p>
               {loginAttempt.status === "PENDING" ? (
                 <>
-                  <WorkbenchFacts items={[
-                    { id: "expiry", label: "Authorization expires", value: new Date(loginAttempt.expiresAt).toLocaleString() },
-                  ]} />
+                  <WorkbenchFacts
+                    items={[
+                      {
+                        id: "expiry",
+                        label: "Authorization expires",
+                        value: new Date(loginAttempt.expiresAt).toLocaleString(),
+                      },
+                    ]}
+                  />
                   <div className="order-inline-actions">
                     <WorkbenchAction
                       label="Cancel OpenCode sign-in"
@@ -432,29 +372,36 @@ export const OpenCodeAccountSettings = () => {
                 </>
               ) : (
                 <div className="order-inline-actions">
-                  <WorkbenchAction
-                    label="Done"
-                    tone="primary"
-                    onClick={resetAdd}
-                  />
-                  {loginAttempt.status !== "COMPLETED" ? <WorkbenchAction
-                    label="Try sign-in again" tone="secondary"
-                    disabled={startLogin.isPending || mutationBlocked || addLabel.trim().length === 0}
-                    loading={startLogin.isPending}
-                    onClick={() => startLogin.mutate(addLabel)} /> : null}
+                  <WorkbenchAction label="Done" tone="primary" onClick={resetAdd} />
+                  {loginAttempt.status !== "COMPLETED" ? (
+                    <WorkbenchAction
+                      label="Try sign-in again"
+                      tone="secondary"
+                      disabled={startLogin.isPending || mutationBlocked || addLabel.trim().length === 0}
+                      loading={startLogin.isPending}
+                      onClick={() => startLogin.mutate(addLabel)}
+                    />
+                  ) : null}
                 </div>
               )}
             </>
           ) : loginQuery.isPending ? (
-            <WorkbenchState
-              kind="loading"
-              title="Starting OpenCode sign-in…"
+            <WorkbenchState kind="loading" title="Starting OpenCode sign-in…" />
+          ) : null}
+          {startLogin.error ? (
+            <WorkbenchNotice
+              tone="danger"
+              title="OpenCode sign-in could not be started"
+              description={errorText(startLogin.error)}
             />
           ) : null}
-          {startLogin.error ? <WorkbenchNotice tone="danger" title="OpenCode sign-in could not be started"
-            description={errorText(startLogin.error)} /> : null}
-          {cancelLogin.error ? <WorkbenchNotice tone="danger" title="OpenCode sign-in could not be cancelled"
-            description={errorText(cancelLogin.error)} /> : null}
+          {cancelLogin.error ? (
+            <WorkbenchNotice
+              tone="danger"
+              title="OpenCode sign-in could not be cancelled"
+              description={errorText(cancelLogin.error)}
+            />
+          ) : null}
           {loginQuery.error ? (
             <>
               <WorkbenchNotice
@@ -463,8 +410,12 @@ export const OpenCodeAccountSettings = () => {
                 description={errorText(loginQuery.error)}
               />
               <div className="order-inline-actions">
-                <WorkbenchAction label="Retry sign-in status"
-                  onClick={() => { void loginQuery.refetch(); }} />
+                <WorkbenchAction
+                  label="Retry sign-in status"
+                  onClick={() => {
+                    void loginQuery.refetch();
+                  }}
+                />
               </div>
             </>
           ) : null}
@@ -474,10 +425,7 @@ export const OpenCodeAccountSettings = () => {
   }
 
   return (
-    <section
-      className="order-settings-pane"
-      data-testid="settings-opencode"
-    >
+    <section className="order-settings-pane" data-testid="settings-opencode">
       <WorkbenchSectionHeader
         title="OpenCode accounts"
         description="Manage the saved login identities available to this Order installation."
@@ -491,12 +439,7 @@ export const OpenCodeAccountSettings = () => {
         }
       />
 
-      {accountStateQuery.isPending ? (
-        <WorkbenchState
-          kind="loading"
-          title="Checking saved accounts…"
-        />
-      ) : null}
+      {accountStateQuery.isPending ? <WorkbenchState kind="loading" title="Checking saved accounts…" /> : null}
       {accountStateQuery.error ? (
         <WorkbenchNotice
           tone="danger"
@@ -516,10 +459,7 @@ export const OpenCodeAccountSettings = () => {
 
       {state ? (
         state.accounts.length === 0 ? (
-          <WorkbenchState
-            kind="empty"
-            title="No saved OpenCode accounts"
-          />
+          <WorkbenchState kind="empty" title="No saved OpenCode accounts" />
         ) : (
           <WorkbenchTable
             label="Saved OpenCode accounts"
@@ -535,13 +475,7 @@ export const OpenCodeAccountSettings = () => {
                 status: (
                   <div className="order-settings-account-status">
                     <WorkbenchStatus
-                      tone={
-                        account.status.status === "READY"
-                          ? account.active
-                            ? "success"
-                            : "neutral"
-                          : "warning"
-                      }
+                      tone={account.status.status === "READY" ? (account.active ? "success" : "neutral") : "warning"}
                       label={accountStatusText(account)}
                     />
                     {account.status.status === "NEEDS_AUTH" ? (
@@ -550,10 +484,7 @@ export const OpenCodeAccountSettings = () => {
                         {account.status.url ? (
                           <>
                             {" "}
-                            <Link
-                              href={account.status.url}
-                              isExternalLink
-                            >
+                            <Link href={account.status.url} isExternalLink>
                               Open OpenCode sign-in
                             </Link>
                           </>
@@ -566,37 +497,26 @@ export const OpenCodeAccountSettings = () => {
                   <div className="order-inline-actions">
                     {!account.active ? (
                       <WorkbenchAction
-                        label={"Switch to " + account.label}
-                        disabled={
-                          mutationBlocked || activate.isPending
-                        }
-                        loading={
-                          activate.isPending &&
-                          activate.variables === account.id
-                        }
-                        onClick={() =>
-                          activate.mutate(account.id)}
+                        label={`Switch to ${account.label}`}
+                        disabled={mutationBlocked || activate.isPending}
+                        loading={activate.isPending && activate.variables === account.id}
+                        onClick={() => activate.mutate(account.id)}
                       />
                     ) : null}
                     <WorkbenchAction
-                      label={"Rename " + account.label}
+                      label={`Rename ${account.label}`}
                       tone="ghost"
-                      disabled={
-                        mutationBlocked || rename.isPending
-                      }
+                      disabled={mutationBlocked || rename.isPending}
                       onClick={() => {
                         setRenameAccountId(account.id);
                         setRenameLabel(account.label);
                       }}
                     />
                     <WorkbenchAction
-                      label={"Remove " + account.label}
+                      label={`Remove ${account.label}`}
                       tone="ghost"
-                      disabled={
-                        mutationBlocked || remove.isPending
-                      }
-                      onClick={() =>
-                        setRemoveAccountId(account.id)}
+                      disabled={mutationBlocked || remove.isPending}
+                      onClick={() => setRemoveAccountId(account.id)}
                     />
                   </div>
                 ),
@@ -607,23 +527,15 @@ export const OpenCodeAccountSettings = () => {
       ) : null}
 
       {activate.error ? (
-        <WorkbenchNotice
-          tone="danger"
-          title="Account switch failed"
-          description={errorText(activate.error)}
-        />
+        <WorkbenchNotice tone="danger" title="Account switch failed" description={errorText(activate.error)} />
       ) : null}
       {remove.error ? (
-        <WorkbenchNotice
-          tone="danger"
-          title="Account removal failed"
-          description={errorText(remove.error)}
-        />
+        <WorkbenchNotice tone="danger" title="Account removal failed" description={errorText(remove.error)} />
       ) : null}
 
       <p className="order-settings-account-help">
-        Account changes affect login identity only. They do not change
-        repository selection or the configured provider/model.
+        Account changes affect login identity only. They do not change repository selection or the configured
+        provider/model.
       </p>
 
       <WorkbenchConfirmation

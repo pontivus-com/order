@@ -1,23 +1,61 @@
-import { type Approval, type CandidateReviewEvent, type ExecutionTask, type ExecutionTaskAction, type ExecutionTaskId, type ReconcileWorkItemAuthority, type Run, type RunEvent, type RunId, type WorkItem, type WorkItemId } from "../core/contracts.ts";
-import { canonicalJson } from "../core/canonical.ts";
-import { executionRecoveryBudgetIsExhausted, executionBlockerResolved, executionAggregateIsBlocked, executionResumeIsAllowed, executionTaskIsEligible, entitledExecutionContinuation, executionTaskActionIsAdmitted, isPostSignoffRole } from "../core/execution.ts";
 import { linkedSubmission } from "../core/candidate-verification.ts";
-import { nonExecutionResumeIsAdmitted } from "../core/stage-admission.ts";
+import { canonicalJson } from "../core/canonical.ts";
+import type {
+  Approval,
+  CandidateReviewEvent,
+  ExecutionTask,
+  ExecutionTaskAction,
+  ExecutionTaskId,
+  ReconcileWorkItemAuthority,
+  Run,
+  RunEvent,
+  RunId,
+  WorkItem,
+  WorkItemId,
+} from "../core/contracts.ts";
+import {
+  entitledExecutionContinuation,
+  executionAggregateIsBlocked,
+  executionBlockerResolved,
+  executionRecoveryBudgetIsExhausted,
+  executionResumeIsAllowed,
+  executionTaskActionIsAdmitted,
+  executionTaskIsEligible,
+  isPostSignoffRole,
+} from "../core/execution.ts";
 import { routeApprovalStale, transitionWorkItem } from "../core/lifecycle.ts";
+import { nonExecutionResumeIsAdmitted } from "../core/stage-admission.ts";
 import { workItemKindForSchema } from "../core/work-item-source.ts";
 import { newCandidateReviewEventId, nowIsoDateTime } from "../shell/runtime.ts";
-import { loadCandidateReviewEvents, loadTaskStatesForApproval, storeCandidateReviewEvent, updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
-import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
-import { listRunEvents, listRuns } from "./run.ts";
-import { readInstructionBindingRoot } from "./instruction-binding.ts";
-import { approvalContext, approvalFreshness, canonicalTasksForApproval, observeExecutionAuthorityCurrentness, signedPlanBytes } from "./approval-authority.ts";
-import { getWorkItem, staleAuthorityFailure, staleAuthorityOwnerForFailure } from "./authority.ts";
-import { executionAdmissionHasCapacity, latestRunForTask, priorSemanticRepairClassifications, runHistoryForTask } from "./execution-history.ts";
-import { blockOldApprovalAndReturn, markTaskState } from "./execution-settlement.ts";
-import { createExecutionRun } from "./execution.ts";
-import { revalidateWorkItemSource } from "./work-item-source.ts";
-import { currentApprovalForWorkItem } from "./authority";
+import {
+  loadCandidateReviewEvents,
+  loadTaskStatesForApproval,
+  storeCandidateReviewEvent,
+  updateWorkItemLifecycle,
+  withTransaction,
+} from "../shell/sqlite.ts";
 import { listExecutionTasks } from "./approval-authority";
+import {
+  approvalContext,
+  approvalFreshness,
+  canonicalTasksForApproval,
+  observeExecutionAuthorityCurrentness,
+  signedPlanBytes,
+} from "./approval-authority.ts";
+import { currentApprovalForWorkItem } from "./authority";
+import { getWorkItem, staleAuthorityFailure, staleAuthorityOwnerForFailure } from "./authority.ts";
+import { createExecutionRun } from "./execution.ts";
+import {
+  executionAdmissionHasCapacity,
+  latestRunForTask,
+  priorSemanticRepairClassifications,
+  runHistoryForTask,
+} from "./execution-history.ts";
+import { blockOldApprovalAndReturn, markTaskState } from "./execution-settlement.ts";
+import { readInstructionBindingRoot } from "./instruction-binding.ts";
+import { listRunEvents, listRuns } from "./run.ts";
+import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
+import { revalidateWorkItemSource } from "./work-item-source.ts";
 
 // trackExecutionDrive is supplied by the coordinator at the resume wrapper's
 // causal point; this owner only invokes the same existing guarded effect.
@@ -39,8 +77,7 @@ const activeRunForTask = (
 ): boolean =>
   listRuns(runtime, workItemId).some(
     (run) =>
-      run.executionTaskId === executionTaskId &&
-      (run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT"),
+      run.executionTaskId === executionTaskId && (run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT"),
   );
 
 const prepareExecutionResume = async (
@@ -59,9 +96,7 @@ const prepareExecutionResume = async (
     !executionTaskActionIsAdmitted(workItem, task, "RESUME", latestRun, false) ||
     latestRun.id !== history.at(-1)?.id ||
     !isPostSignoffRole(latestRun.role) ||
-    !["FAILED", "BLOCKED", "COMPLETED", "CANCELLED"].includes(
-      latestRun.status,
-    ) ||
+    !["FAILED", "BLOCKED", "COMPLETED", "CANCELLED"].includes(latestRun.status) ||
     runtime.executionDrives.has(task.id) ||
     history.some(
       (run) =>
@@ -73,26 +108,13 @@ const prepareExecutionResume = async (
     ) ||
     !executionTaskIsEligible({ ...task, state: "TODO" }, tasks)
   )
-    throw new TypeError(
-      "execution Resume predecessor or dependencies are not settled",
-    );
-  const failures = latestEvents.filter(
-    (event) => event.event.tag === "EXECUTION_CONTINUATION_FAILED",
-  );
-  if (failures.length > 1)
-    throw new TypeError("ambiguous unresolved continuation failure");
+    throw new TypeError("execution Resume predecessor or dependencies are not settled");
+  const failures = latestEvents.filter((event) => event.event.tag === "EXECUTION_CONTINUATION_FAILED");
+  if (failures.length > 1) throw new TypeError("ambiguous unresolved continuation failure");
   const failure = failures[0]?.event;
-  const submissionId =
-    review.length === 0
-      ? null
-      : linkedSubmission(latestRun, history, events, review);
+  const submissionId = review.length === 0 ? null : linkedSubmission(latestRun, history, events, review);
   const priorRepairs = priorSemanticRepairClassifications(runtime, task.id);
-  const exhausted = executionRecoveryBudgetIsExhausted(
-    latestRun,
-    history,
-    latestEvents,
-    priorRepairs,
-  );
+  const exhausted = executionRecoveryBudgetIsExhausted(latestRun, history, latestEvents, priorRepairs);
   if (
     exhausted ||
     !executionResumeIsAllowed({
@@ -101,8 +123,7 @@ const prepareExecutionResume = async (
       approvalCurrent: true,
       blockerResolved:
         failure?.tag === "EXECUTION_CONTINUATION_FAILED"
-          ? failure.classification === "PRECONDITION_FAILED" ||
-            failure.classification === "ENVIRONMENT_BLOCKED"
+          ? failure.classification === "PRECONDITION_FAILED" || failure.classification === "ENVIRONMENT_BLOCKED"
           : executionBlockerResolved({
               taskId: task.id,
               history,
@@ -112,12 +133,8 @@ const prepareExecutionResume = async (
   )
     throw new TypeError("execution Resume preconditions are not satisfied");
   await observeExecutionAuthorityCurrentness(runtime, workItem.id, approval.id);
-  if (
-    failure?.tag === "EXECUTION_CONTINUATION_FAILED" ||
-    submissionId !== null
-  ) {
-    if (!executionAdmissionHasCapacity(runtime))
-      throw new TypeError("execution Resume capacity unavailable");
+  if (failure?.tag === "EXECUTION_CONTINUATION_FAILED" || submissionId !== null) {
+    if (!executionAdmissionHasCapacity(runtime)) throw new TypeError("execution Resume capacity unavailable");
     const entitlement =
       failure?.tag === "EXECUTION_CONTINUATION_FAILED"
         ? entitledExecutionContinuation({
@@ -135,10 +152,8 @@ const prepareExecutionResume = async (
     if (
       entitlement === null ||
       (failure?.tag === "EXECUTION_CONTINUATION_FAILED" &&
-        (entitlement.role !== failure.nextRole ||
-          entitlement.triggerEventId !== failure.triggerEventId)) ||
-      (submissionId !== null &&
-        (entitlement.role === "BUILDER" || entitlement.triggerEventId === null))
+        (entitlement.role !== failure.nextRole || entitlement.triggerEventId !== failure.triggerEventId)) ||
+      (submissionId !== null && (entitlement.role === "BUILDER" || entitlement.triggerEventId === null))
     )
       throw new TypeError("execution Resume successor entitlement unavailable");
     const binding = readInstructionBindingRoot(runtime, latestRun, approval.id);
@@ -149,20 +164,14 @@ const prepareExecutionResume = async (
         method.role === entitlement.role &&
         method.qa === (submissionId !== null),
     );
-    if (
-      methods.length !== 1 ||
-      methods[0]?.model === undefined ||
-      methods[0]?.modelOrigin === undefined
-    )
+    if (methods.length !== 1 || methods[0]?.model === undefined || methods[0]?.modelOrigin === undefined)
       throw new TypeError("execution Resume retained method/model unavailable");
     const context = await approvalContext(
       runtime,
       approval,
       task,
       entitlement.role,
-      submissionId === null
-        ? undefined
-        : { submissionId, triggerEventId: entitlement.triggerEventId! },
+      submissionId === null ? undefined : { submissionId, triggerEventId: entitlement.triggerEventId! },
     );
     return { entitlement, context, submissionId, history, events, review };
   }
@@ -187,72 +196,47 @@ const resumeExecutionWorkItemUnlocked = async (
 ): Promise<WorkItem> => {
   // Execution recovery never infers a task from ordering: identity must be
   // exact, current and actually blocked. Siblings remain independently owned.
-  if (
-    activeRunForTask(runtime, workItem.id, executionTaskId) ||
-    runtime.executionDrives.has(executionTaskId)
-  ) {
+  if (activeRunForTask(runtime, workItem.id, executionTaskId) || runtime.executionDrives.has(executionTaskId)) {
     throw new TypeError("selected execution task has an active Run");
   }
   const approval = currentApprovalForWorkItem(runtime, workItem.id);
-  if (approval === null)
-    throw new TypeError("blocked execution has no Approval");
+  if (approval === null) throw new TypeError("blocked execution has no Approval");
   const tasks = await canonicalTasksForApproval(runtime, approval);
   const task = tasks.find((candidate) => candidate.id === executionTaskId);
   if (task === undefined) {
-    throw new TypeError(
-      "execution task does not belong to the current Approval",
-    );
+    throw new TypeError("execution task does not belong to the current Approval");
   }
   if (task.approvalId !== approval.id || approval.workItemId !== workItem.id) {
-    throw new TypeError(
-      "execution task identity is unresolved for this Approval",
-    );
+    throw new TypeError("execution task identity is unresolved for this Approval");
   }
   if (task.state !== "BLOCKED") {
     throw new TypeError("selected execution task is not blocked");
   }
   const latestRun = latestRunForTask(runtime, task.id);
-  if (
-    expected !== undefined &&
-    (approval.id !== expected.approvalId || latestRun?.id !== expected.runId)
-  ) {
+  if (expected !== undefined && (approval.id !== expected.approvalId || latestRun?.id !== expected.runId)) {
     throw new TypeError("execution Resume predecessor is stale");
   }
-  if (latestRun === null)
-    throw new TypeError("execution Resume predecessor missing");
+  if (latestRun === null) throw new TypeError("execution Resume predecessor missing");
   if (runtime.tickActive) throw new TypeError("TICK_ALREADY_ACTIVE");
   runtime.tickActive = true;
   try {
-    const prepared = await prepareExecutionResume(
-      runtime,
-      workItem,
-      approval,
-      task,
-      tasks,
-      latestRun,
-    );
-    const before = canonicalJson(
-      tasks.map((value) => [value.id, value.state]).sort(),
-    );
+    const prepared = await prepareExecutionResume(runtime, workItem, approval, task, tasks, latestRun);
+    const before = canonicalJson(tasks.map((value) => [value.id, value.state]).sort());
     const result = withTransaction(runtime.database, () => {
       const current = getWorkItem(runtime, workItem.id);
       const currentHistory = runHistoryForTask(runtime, task.id);
       if (
         canonicalJson(current) !== canonicalJson(workItem) ||
-        canonicalJson(currentApprovalForWorkItem(runtime, current.id)) !==
-          canonicalJson(approval) ||
+        canonicalJson(currentApprovalForWorkItem(runtime, current.id)) !== canonicalJson(approval) ||
         canonicalJson(
           loadTaskStatesForApproval(runtime.database, approval.id)
             .map((value) => [...value])
             .sort(),
         ) !== before ||
         canonicalJson(currentHistory) !== canonicalJson(prepared.history) ||
-        canonicalJson(
-          currentHistory.flatMap((run) => listRunEvents(runtime, run.id)),
-        ) !== canonicalJson(prepared.events) ||
-        canonicalJson(
-          loadCandidateReviewEvents(runtime.database, approval.id),
-        ) !== canonicalJson(prepared.review) ||
+        canonicalJson(currentHistory.flatMap((run) => listRunEvents(runtime, run.id))) !==
+          canonicalJson(prepared.events) ||
+        canonicalJson(loadCandidateReviewEvents(runtime.database, approval.id)) !== canonicalJson(prepared.review) ||
         runtime.executionDrives.has(task.id) ||
         currentHistory.some(
           (run) =>
@@ -264,8 +248,7 @@ const resumeExecutionWorkItemUnlocked = async (
         throw new TypeError("execution Resume owner changed before commit");
       let next: Run | null = null;
       if (prepared.entitlement !== null && prepared.context !== null) {
-        if (!executionAdmissionHasCapacity(runtime))
-          throw new TypeError("execution Resume capacity unavailable");
+        if (!executionAdmissionHasCapacity(runtime)) throw new TypeError("execution Resume capacity unavailable");
         next = createExecutionRun(
           runtime,
           current,
@@ -308,13 +291,7 @@ const resumeExecutionWorkItemUnlocked = async (
         );
       return { item: getWorkItem(runtime, current.id), next };
     });
-    if (result.next !== null)
-      trackDrive(
-        runtime,
-        task.id,
-        [workItem.repositoryRoot],
-        result.next,
-      );
+    if (result.next !== null) trackDrive(runtime, task.id, [workItem.repositoryRoot], result.next);
     return result.item;
   } finally {
     releaseDecision(runtime);
@@ -331,27 +308,18 @@ export const resumeWorkItemUnlocked = async (
 ): Promise<WorkItem> => {
   const stored = getWorkItem(runtime, workItemId);
   const workItem =
-    stored.stage === "EXECUTION"
-      ? stored
-      : (await revalidateWorkItemSource(runtime, workItemId)).workItem;
+    stored.stage === "EXECUTION" ? stored : (await revalidateWorkItemSource(runtime, workItemId)).workItem;
   if (workItem.stage !== "EXECUTION") {
-    if (workItem.status !== "BLOCKED")
-      throw new TypeError("WorkItem is not blocked");
+    if (workItem.status !== "BLOCKED") throw new TypeError("WorkItem is not blocked");
     if (executionTaskId !== undefined) {
-      throw new TypeError(
-        "non-execution Resume cannot select an execution task",
-      );
+      throw new TypeError("non-execution Resume cannot select an execution task");
     }
-    if (
-      !nonExecutionResumeIsAdmitted(workItem, listRuns(runtime, workItem.id))
-    ) {
+    if (!nonExecutionResumeIsAdmitted(workItem, listRuns(runtime, workItem.id))) {
       throw new TypeError("WorkItem cannot resume while a Run is active");
     }
     return withTransaction(runtime.database, () => {
       const current = getWorkItem(runtime, workItem.id);
-      if (
-        !nonExecutionResumeIsAdmitted(current, listRuns(runtime, current.id))
-      ) {
+      if (!nonExecutionResumeIsAdmitted(current, listRuns(runtime, current.id))) {
         throw new TypeError("a Run became active before Resume commit");
       }
       const transition = transitionWorkItem(current, {
@@ -363,18 +331,9 @@ export const resumeWorkItemUnlocked = async (
   }
 
   if (executionTaskId === undefined) {
-    throw new TypeError(
-      "execution Resume requires an exact execution task identity",
-    );
+    throw new TypeError("execution Resume requires an exact execution task identity");
   }
-  return resumeExecutionWorkItemUnlocked(
-    runtime,
-    workItem,
-    executionTaskId,
-    expected,
-    trackDrive,
-    releaseDecision,
-  );
+  return resumeExecutionWorkItemUnlocked(runtime, workItem, executionTaskId, expected, trackDrive, releaseDecision);
 };
 type ExecutionTaskActionContext = Readonly<{
   runtime: CoordinatorRuntime;
@@ -388,13 +347,8 @@ type ExecutionTaskActionContext = Readonly<{
   active: boolean;
 }>;
 
-const assertIdleApprovalEffects = (
-  runtime: CoordinatorRuntime,
-  approval: Approval,
-): void => {
-  const taskIds = new Set(
-    loadTaskStatesForApproval(runtime.database, approval.id).map(([id]) => id),
-  );
+const assertIdleApprovalEffects = (runtime: CoordinatorRuntime, approval: Approval): void => {
+  const taskIds = new Set(loadTaskStatesForApproval(runtime.database, approval.id).map(([id]) => id));
   if (
     [...taskIds].some((id) => runtime.executionDrives.has(id)) ||
     listRuns(runtime, approval.workItemId).some(
@@ -414,16 +368,7 @@ const assertExecutionTaskActionEligibility = async (
   context: ExecutionTaskActionContext,
   action: ExecutionTaskAction,
 ): Promise<void> => {
-  const {
-    runtime,
-    workItem,
-    approval,
-    tasks,
-    task,
-    latestRun,
-    latestRunEvents,
-    active,
-  } = context;
+  const { runtime, workItem, approval, tasks, task, latestRun, latestRunEvents, active } = context;
   switch (action) {
     // Signed task admission and ordinary successor continuation are owned by
     // the scheduler; there is no operator-facing START or manual Continue.
@@ -431,16 +376,13 @@ const assertExecutionTaskActionEligibility = async (
     case "CONTINUE":
       throw new TypeError("manual execution START/CONTINUE is retired");
     case "RESUME":
-      if (!executionTaskActionIsAdmitted(workItem, task, action, latestRun, active) || latestRun === null || runtime.tickActive)
+      if (
+        !executionTaskActionIsAdmitted(workItem, task, action, latestRun, active) ||
+        latestRun === null ||
+        runtime.tickActive
+      )
         throw new TypeError("execution RESUME is not currently admissible");
-      await prepareExecutionResume(
-        runtime,
-        workItem,
-        approval,
-        task,
-        tasks,
-        latestRun,
-      );
+      await prepareExecutionResume(runtime, workItem, approval, task, tasks, latestRun);
       break;
     case "CANCEL":
       if (
@@ -464,9 +406,7 @@ const assertExecutionTaskActionEligibility = async (
           priorSemanticRepairClassifications(runtime, task.id),
         )
       )
-        throw new TypeError(
-          "execution exhausted-budget return is not currently admissible",
-        );
+        throw new TypeError("execution exhausted-budget return is not currently admissible");
       break;
     }
   }
@@ -512,10 +452,7 @@ const recheckExecutionTaskActionObservation = async (
   const observedWorkItem = getWorkItem(runtime, workItemId);
   const observedApproval = currentApprovalForWorkItem(runtime, workItemId);
   const observedLatestRun = latestRunForTask(runtime, task.id);
-  const observedEvents =
-    observedLatestRun === null
-      ? []
-      : listRunEvents(runtime, observedLatestRun.id);
+  const observedEvents = observedLatestRun === null ? [] : listRunEvents(runtime, observedLatestRun.id);
   const finalTask = finalTasks.find((candidate) => candidate.id === task.id);
   if (
     observedWorkItem.stage !== workItem.stage ||
@@ -524,12 +461,9 @@ const recheckExecutionTaskActionObservation = async (
     canonicalJson(observedApproval) !== canonicalJson(approval) ||
     canonicalJson(observedLatestRun) !== canonicalJson(latestRun) ||
     canonicalJson(finalTasks) !== canonicalJson(tasks) ||
-    canonicalJson(loadCandidateReviewEvents(runtime.database, approval.id)) !==
-      canonicalJson(qaHistory) ||
+    canonicalJson(loadCandidateReviewEvents(runtime.database, approval.id)) !== canonicalJson(qaHistory) ||
     runtime.executionDrives.size !== driveOwners.size ||
-    [...driveOwners].some(
-      ([id, drive]) => runtime.executionDrives.get(id) !== drive,
-    ) ||
+    [...driveOwners].some(([id, drive]) => runtime.executionDrives.get(id) !== drive) ||
     (observedEvents.at(-1)?.sequence ?? 0) !== latestSequence ||
     canonicalJson(observedEvents) !== canonicalJson(latestRunEvents) ||
     finalTask === undefined ||
@@ -552,8 +486,7 @@ export const observeExecutionTaskActionEligibility = async (
 ): Promise<ExecutionTask> => {
   // Retired operator actions refuse before any observation or effect; only
   // genuine task-local Resume/Cancel/exhausted-return eligibility remains.
-  if (action === "START" || action === "CONTINUE")
-    throw new TypeError("manual execution START/CONTINUE is retired");
+  if (action === "START" || action === "CONTINUE") throw new TypeError("manual execution START/CONTINUE is retired");
   const workItem = getWorkItem(runtime, workItemId);
   if (workItem.stage !== "EXECUTION") {
     throw new TypeError("action eligibility requires an EXECUTION WorkItem");
@@ -568,13 +501,9 @@ export const observeExecutionTaskActionEligibility = async (
     throw new TypeError("action eligibility task is not current");
   }
   const latestRun = latestRunForTask(runtime, task.id);
-  const latestRunEvents =
-    latestRun === null ? [] : listRunEvents(runtime, latestRun.id);
+  const latestRunEvents = latestRun === null ? [] : listRunEvents(runtime, latestRun.id);
   const latestSequence = latestRunEvents.at(-1)?.sequence ?? 0;
-  if (
-    (latestRun?.id ?? null) !== expectedRunId ||
-    latestSequence !== expectedRunEventSequence
-  ) {
+  if ((latestRun?.id ?? null) !== expectedRunId || latestSequence !== expectedRunEventSequence) {
     throw new TypeError("action eligibility Run predecessor is stale");
   }
   const driveOwners = new Map(runtime.executionDrives);
@@ -588,10 +517,7 @@ export const observeExecutionTaskActionEligibility = async (
     );
 
   const history = runHistoryForTask(runtime, task.id);
-  const active =
-    latestRun !== null &&
-    (latestRun.status === "RUNNING" ||
-      latestRun.status === "WAITING_FOR_INPUT");
+  const active = latestRun !== null && (latestRun.status === "RUNNING" || latestRun.status === "WAITING_FOR_INPUT");
   await assertExecutionTaskActionEligibility(
     {
       runtime,
@@ -624,10 +550,7 @@ export const observeExecutionTaskActionEligibility = async (
 export const reconcileExecutionAuthority = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
-  command: Extract<
-    ReconcileWorkItemAuthority,
-    { expectedApprovalId: Approval["id"] }
-  >,
+  command: Extract<ReconcileWorkItemAuthority, { expectedApprovalId: Approval["id"] }>,
 ): Promise<WorkItem> =>
   withWorkItemOperatorMutation(runtime, workItemId, async () => {
     const item = getWorkItem(runtime, workItemId);
@@ -664,28 +587,16 @@ export const reconcileExecutionAuthority = (
       );
     } else {
       try {
-        await observeExecutionAuthorityCurrentness(
-          runtime,
-          workItemId,
-          approval.id,
-        );
+        await observeExecutionAuthorityCurrentness(runtime, workItemId, approval.id);
         throw new TypeError("execution authority is current");
       } catch (error) {
-        if (staleAuthorityOwnerForFailure(error) !== command.expectedOwner)
-          throw error;
+        if (staleAuthorityOwnerForFailure(error) !== command.expectedOwner) throw error;
       }
     }
     return withTransaction(runtime.database, () => {
       assertIdleApprovalEffects(runtime, approval);
-      if (snapshot() !== before)
-        throw new TypeError(
-          "execution reconciliation owner changed during proof",
-        );
-      blockOldApprovalAndReturn(
-        runtime,
-        approval,
-        "reason" in command ? "PLAN" : command.expectedOwner,
-      );
+      if (snapshot() !== before) throw new TypeError("execution reconciliation owner changed during proof");
+      blockOldApprovalAndReturn(runtime, approval, "reason" in command ? "PLAN" : command.expectedOwner);
       return getWorkItem(runtime, workItemId);
     });
   });

@@ -1,5 +1,11 @@
+import {
+  ChatLayout,
+  ChatMessage,
+  ChatMessageBubble,
+  ChatMessageList,
+  ChatMessageMetadata,
+} from "@astryxdesign/core/Chat";
 import type { ReactNode } from "react";
-import { ChatLayout, ChatMessage, ChatMessageBubble, ChatMessageList, ChatMessageMetadata } from "@astryxdesign/core/Chat";
 
 export const WorkbenchDialogueMessage = ({
   sender,
@@ -14,17 +20,13 @@ export const WorkbenchDialogueMessage = ({
 }>) => (
   <div className="order-workbench-dialogue-message" data-sender={sender}>
     <ChatMessage sender={sender} name={name}>
-      <ChatMessageBubble>
-        {children}
-      </ChatMessageBubble>
+      <ChatMessageBubble>{children}</ChatMessageBubble>
       <ChatMessageMetadata timestamp={timestamp} />
     </ChatMessage>
   </div>
 );
 
-export const WorkbenchDialogueMessages = ({
-  children,
-}: Readonly<{ children: ReactNode }>) => (
+export const WorkbenchDialogueMessages = ({ children }: Readonly<{ children: ReactNode }>) => (
   <ChatMessageList density="compact" gap={2} align="top">
     {children}
   </ChatMessageList>
@@ -43,9 +45,10 @@ export const WorkbenchDialogue = ({
   composer?: ReactNode;
   state?: ReactNode;
 }>) => {
-  const className = activity === undefined
-    ? "order-workbench-dialogue"
-    : "order-workbench-dialogue order-workbench-dialogue-has-activity";
+  const className =
+    activity === undefined
+      ? "order-workbench-dialogue"
+      : "order-workbench-dialogue order-workbench-dialogue-has-activity";
 
   return (
     <section className={className}>
@@ -57,14 +60,12 @@ export const WorkbenchDialogue = ({
           className="order-workbench-dialogue-chat"
           density="compact"
           composer={
-            composer === undefined && state === undefined
-              ? null
-              : <div className="order-workbench-dialogue-footer">
-                  {state === undefined ? null : (
-                    <div className="order-workbench-dialogue-state">{state}</div>
-                  )}
-                  {composer}
-                </div>
+            composer === undefined && state === undefined ? null : (
+              <div className="order-workbench-dialogue-footer">
+                {state === undefined ? null : <div className="order-workbench-dialogue-state">{state}</div>}
+                {composer}
+              </div>
+            )
           }
           scrollButton={null}
           emptyState={null}

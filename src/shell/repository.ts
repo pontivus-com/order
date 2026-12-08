@@ -2,7 +2,17 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "no
 
 import { dirname, join, relative, resolve, sep } from "node:path";
 
-import { GitCommitSchema, MarkdownTextSchema, RepositoryPathSchema, Sha256Schema, type ExpectedHashWriteResult, type GitCommit, type CommittedTreeEntry, type RepositoryPath, type Sha256 } from "../core/contracts.ts";
+import {
+  type CommittedTreeEntry,
+  type ExpectedHashWriteResult,
+  type GitCommit,
+  GitCommitSchema,
+  MarkdownTextSchema,
+  type RepositoryPath,
+  RepositoryPathSchema,
+  type Sha256,
+  Sha256Schema,
+} from "../core/contracts.ts";
 
 import { createRegularFileExclusive, replaceRegularFileExpectedHash } from "./file-write.ts";
 
@@ -61,35 +71,22 @@ export const gitText = async (
   extraEnvironment: Readonly<Record<string, string>> = {},
 ): Promise<string> => utf8.decode(await runGit(cwd, args, undefined, extraEnvironment)).trim();
 
-export const gitVersion = async (): Promise<string> =>
-  gitText(".", ["--version"]);
+export const gitVersion = async (): Promise<string> => gitText(".", ["--version"]);
 
 export const proveRepositoryRoot = async (repositoryRoot: string): Promise<string> => {
   const registeredRoot = realpathSync(repositoryRoot);
   const reported = await gitText(registeredRoot, ["rev-parse", "--show-toplevel"]);
   const reportedRoot = realpathSync(reported);
   if (registeredRoot !== reportedRoot) {
-    throw new TypeError(
-      `registered repository root ${registeredRoot} does not equal Git root ${reportedRoot}`,
-    );
+    throw new TypeError(`registered repository root ${registeredRoot} does not equal Git root ${reportedRoot}`);
   }
   return registeredRoot;
 };
 
 export const resolveHeadCommit = async (repositoryRoot: string): Promise<GitCommit> =>
-  GitCommitSchema.parse(
-    await gitText(repositoryRoot, [
-      "rev-parse",
-      "--verify",
-      "--end-of-options",
-      "HEAD^{commit}",
-    ]),
-  );
+  GitCommitSchema.parse(await gitText(repositoryRoot, ["rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"]));
 
-export const verifyCommit = async (
-  repositoryRoot: string,
-  commit: GitCommit,
-): Promise<GitCommit> =>
+export const verifyCommit = async (repositoryRoot: string, commit: GitCommit): Promise<GitCommit> =>
   GitCommitSchema.parse(
     await gitText(repositoryRoot, [
       "rev-parse",
@@ -111,14 +108,7 @@ export const createFreshCheckout = async (
   const source = await proveRepositoryRoot(sourceRepositoryRoot);
   const baseline = GitCommitSchema.parse(baselineCommit);
 
-  await runGit(parent, [
-    "clone",
-    "--no-local",
-    "--no-checkout",
-    "--",
-    source,
-    workspace,
-  ]);
+  await runGit(parent, ["clone", "--no-local", "--no-checkout", "--", source, workspace]);
   const resolved = await verifyCommit(workspace, baseline);
   if (resolved !== baseline) {
     throw new TypeError("fresh checkout could not prove the exact approval baseline");
@@ -127,13 +117,7 @@ export const createFreshCheckout = async (
 
   const head = await resolveHeadCommit(workspace);
   if (head !== baseline) throw new TypeError("fresh checkout HEAD does not equal approval baseline");
-  const status = await runGit(workspace, [
-    "status",
-    "--porcelain=v1",
-    "-z",
-    "--untracked-files=all",
-    "--no-renames",
-  ]);
+  const status = await runGit(workspace, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]);
   if (status.byteLength !== 0) {
     throw new TypeError("fresh execution checkout is not clean");
   }
@@ -166,7 +150,10 @@ const parseLsTreeRecord = (record: string): CommittedTreeEntry => {
 };
 
 const parseLsTree = (bytes: Uint8Array, expectedPath: RepositoryPath): string => {
-  const records = utf8.decode(bytes).split("\0").filter((record) => record.length > 0);
+  const records = utf8
+    .decode(bytes)
+    .split("\0")
+    .filter((record) => record.length > 0);
   if (records.length !== 1) throw new TypeError("committed path must resolve to exactly one Git tree entry");
   const entry = parseLsTreeRecord(records[0]!);
   if (
@@ -187,21 +174,16 @@ export const readCommittedFileIfPresent = async (
   const canonicalCommit = GitCommitSchema.parse(commit);
   const canonicalPath = RepositoryPathSchema.parse(path);
   await verifyCommit(repositoryRoot, canonicalCommit);
-  const entry = await runGit(repositoryRoot, [
-    "ls-tree",
-    "-z",
-    "--full-tree",
-    canonicalCommit,
-    "--",
-    canonicalPath,
-  ]);
+  const entry = await runGit(repositoryRoot, ["ls-tree", "-z", "--full-tree", canonicalCommit, "--", canonicalPath]);
   if (entry.byteLength === 0) return null;
   const objectId = parseLsTree(entry, canonicalPath);
   return runGit(repositoryRoot, ["cat-file", "blob", objectId]);
 };
 
 export const readCommittedFile = async (
-  repositoryRoot: string, commit: GitCommit, path: RepositoryPath,
+  repositoryRoot: string,
+  commit: GitCommit,
+  path: RepositoryPath,
 ): Promise<Uint8Array> => {
   const bytes = await readCommittedFileIfPresent(repositoryRoot, commit, path);
   if (bytes === null) throw new TypeError("committed path must resolve to exactly one Git tree entry");
@@ -214,22 +196,20 @@ export const enumerateCommittedTree = async (
 ): Promise<readonly CommittedTreeEntry[]> => {
   const canonicalCommit = GitCommitSchema.parse(commit);
   await verifyCommit(repositoryRoot, canonicalCommit);
-  const output = await runGit(repositoryRoot, [
-    "ls-tree",
-    "-r",
-    "-z",
-    "--full-tree",
-    canonicalCommit,
-    "--",
-  ]);
-  const records = utf8.decode(output).split("\0").filter((record) => record.length > 0);
+  const output = await runGit(repositoryRoot, ["ls-tree", "-r", "-z", "--full-tree", canonicalCommit, "--"]);
+  const records = utf8
+    .decode(output)
+    .split("\0")
+    .filter((record) => record.length > 0);
   const entries = records.map(parseLsTreeRecord);
   const paths = new Set<string>();
   for (const entry of entries) {
     if (paths.has(entry.repositoryPath)) throw new TypeError("committed tree contains a duplicate path");
     paths.add(entry.repositoryPath);
   }
-  entries.sort((left, right) => left.repositoryPath < right.repositoryPath ? -1 : left.repositoryPath > right.repositoryPath ? 1 : 0);
+  entries.sort((left, right) =>
+    left.repositoryPath < right.repositoryPath ? -1 : left.repositoryPath > right.repositoryPath ? 1 : 0,
+  );
   return Object.freeze(entries);
 };
 
@@ -255,20 +235,16 @@ export const createWorkingTreeFileExclusive = (
   return createRegularFileExclusive(target, bytes);
 };
 
-export const readWorkingTreeFile = (
-  repositoryRoot: string,
-  path: RepositoryPath,
-): Uint8Array => {
+export const readWorkingTreeFile = (repositoryRoot: string, path: RepositoryPath): Uint8Array => {
   const canonicalPath = RepositoryPathSchema.parse(path);
   const target = ensureInsideRoot(repositoryRoot, canonicalPath, false);
   return new Uint8Array(readFileSync(target));
 };
 
-export const readWorkingTreeFileIfPresent = (
-  repositoryRoot: string, path: RepositoryPath,
-): Uint8Array | null => {
-  try { return readWorkingTreeFile(repositoryRoot, path); }
-  catch (error) {
+export const readWorkingTreeFileIfPresent = (repositoryRoot: string, path: RepositoryPath): Uint8Array | null => {
+  try {
+    return readWorkingTreeFile(repositoryRoot, path);
+  } catch (error) {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") {
       // Absence of the repository itself is not absence of a draft.
       const root = realpathSync(repositoryRoot);
@@ -279,11 +255,7 @@ export const readWorkingTreeFileIfPresent = (
   }
 };
 
-export const ensureInsideRoot = (
-  repositoryRoot: string,
-  path: RepositoryPath,
-  allowMissingLeaf: boolean,
-): string => {
+export const ensureInsideRoot = (repositoryRoot: string, path: RepositoryPath, allowMissingLeaf: boolean): string => {
   const root = realpathSync(repositoryRoot);
   const canonicalPath = RepositoryPathSchema.parse(path);
   if (canonicalPath === ".") throw new TypeError("repository root is not a file target");
@@ -297,7 +269,9 @@ export const ensureInsideRoot = (
     const stat = lstatSync(current, { throwIfNoEntry: false });
     if (stat === undefined) {
       if (isLeaf && allowMissingLeaf) break;
-      throw Object.assign(new TypeError(`repository path component does not exist: ${segments[index]}`), { code: "ENOENT" as const });
+      throw Object.assign(new TypeError(`repository path component does not exist: ${segments[index]}`), {
+        code: "ENOENT" as const,
+      });
     }
     if (stat.isSymbolicLink()) throw new TypeError("repository target may not traverse a symlink");
     if (!isLeaf && !stat.isDirectory()) {
@@ -315,9 +289,7 @@ export const ensureInsideRoot = (
   return resolvedTarget;
 };
 
-export const enumerateAgentInstructions = async (
-  repositoryRoot: string,
-): Promise<readonly RepositoryPath[]> => {
+export const enumerateAgentInstructions = async (repositoryRoot: string): Promise<readonly RepositoryPath[]> => {
   const glob = new Bun.Glob("**/AGENTS.md");
   const paths: RepositoryPath[] = [];
   for await (const raw of glob.scan({
@@ -335,27 +307,19 @@ export const enumerateAgentInstructions = async (
   return [...new Set(paths)].sort();
 };
 
-export const relativeRepositoryPath = (
-  repositoryRoot: string,
-  absolutePath: string,
-): RepositoryPath => {
+export const relativeRepositoryPath = (repositoryRoot: string, absolutePath: string): RepositoryPath => {
   const root = realpathSync(repositoryRoot);
   const target = realpathSync(absolutePath);
   const value = relative(root, target).split(sep).join("/");
   return RepositoryPathSchema.parse(value);
 };
 
-export const readWorkingTreeMarkdown = (
-  repositoryRoot: string,
-  path: RepositoryPath,
-): string => {
+export const readWorkingTreeMarkdown = (repositoryRoot: string, path: RepositoryPath): string => {
   const canonicalPath = RepositoryPathSchema.parse(path);
   if (!canonicalPath.endsWith(".md")) {
     throw new TypeError("direct lifecycle editing is limited to Markdown files");
   }
-  return MarkdownTextSchema.parse(
-    utf8.decode(readWorkingTreeFile(repositoryRoot, canonicalPath)),
-  );
+  return MarkdownTextSchema.parse(utf8.decode(readWorkingTreeFile(repositoryRoot, canonicalPath)));
 };
 
 export const replaceWorkingTreeMarkdown = (
@@ -383,9 +347,5 @@ export const replaceWorkingTreeFile = (
 ): ExpectedHashWriteResult => {
   const canonicalPath = RepositoryPathSchema.parse(path);
   const target = ensureInsideRoot(repositoryRoot, canonicalPath, false);
-  return replaceRegularFileExpectedHash(
-    target,
-    Sha256Schema.parse(expectedSha256),
-    bytes,
-  );
+  return replaceRegularFileExpectedHash(target, Sha256Schema.parse(expectedSha256), bytes);
 };

@@ -1,15 +1,18 @@
-import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 
-import { type WorkItem, type WorkItemDocumentGitPathStatus, type WorkItemDocumentationGitStatus } from "../../src/core/contracts.ts";
+import type {
+  WorkItem,
+  WorkItemDocumentationGitStatus,
+  WorkItemDocumentGitPathStatus,
+} from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
-import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchConfirmation } from "./primitives/WorkbenchConfirmation.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
+import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
 
-export const errorText = (value: unknown): string =>
-  value instanceof Error ? value.message : String(value);
+export const errorText = (value: unknown): string => (value instanceof Error ? value.message : String(value));
 
 export const gitBlockerText = (blocker: string): string => {
   switch (blocker) {
@@ -34,12 +37,8 @@ export const gitBlockerText = (blocker: string): string => {
   }
 };
 
-export const committablePath = (
-  path: WorkItemDocumentGitPathStatus,
-): boolean =>
-  path.state === "MODIFIED" ||
-  path.state === "UNTRACKED" ||
-  path.state === "DELETED";
+export const committablePath = (path: WorkItemDocumentGitPathStatus): boolean =>
+  path.state === "MODIFIED" || path.state === "UNTRACKED" || path.state === "DELETED";
 
 export const useDocumentationGitProjection = (
   workItem: WorkItem,
@@ -61,17 +60,13 @@ export const useDocumentationGitProjection = (
     queryFn: () => api.getWorkItemDocumentationGitStatus(workItem.id),
   });
 
-  const changedPaths =
-    statusQuery.data?.paths.filter((path) => path.state !== "MATCHES_HEAD") ?? [];
-  const selectedPath = selectedRepositoryPath === null
-    ? null
-    : statusQuery.data?.paths.find(
-        (path) => path.repositoryPath === selectedRepositoryPath,
-      ) ?? null;
+  const changedPaths = statusQuery.data?.paths.filter((path) => path.state !== "MATCHES_HEAD") ?? [];
+  const selectedPath =
+    selectedRepositoryPath === null
+      ? null
+      : (statusQuery.data?.paths.find((path) => path.repositoryPath === selectedRepositoryPath) ?? null);
   const sourcePath = sourceQuery.data?.path ?? workItem.sourcePath;
-  const workItemDirectory = sourcePath.includes("/")
-    ? sourcePath.slice(0, sourcePath.lastIndexOf("/"))
-    : sourcePath;
+  const workItemDirectory = sourcePath.includes("/") ? sourcePath.slice(0, sourcePath.lastIndexOf("/")) : sourcePath;
 
   const statusLabel = dirty
     ? "Unsaved edits"
@@ -83,23 +78,19 @@ export const useDocumentationGitProjection = (
           ? "Saved to Git"
           : "Saved to project, not Git";
 
-  const invalidateDocumentation = (): Promise<void> =>
-    invalidateWorkbenchMutation(queryClient, workItem.id);
+  const invalidateDocumentation = (): Promise<void> => invalidateWorkbenchMutation(queryClient, workItem.id);
 
   const commit = useMutation({
     mutationFn: async (status: WorkItemDocumentationGitStatus) => {
-      if (status.workItemId !== workItem.id || status.blockers.length > 0 ||
-          !status.paths.some(committablePath)) {
+      if (status.workItemId !== workItem.id || status.blockers.length > 0 || !status.paths.some(committablePath)) {
         throw new TypeError("Review the current documentation changes before saving to Git.");
       }
       return api.commitWorkItemDocumentation(workItem.id, {
         expectedHeadCommit: status.headCommit,
-        expectedPaths: status.paths
-          .filter(committablePath)
-          .map((path) => ({
-            repositoryPath: path.repositoryPath,
-            sha256: path.state === "DELETED" ? null : path.workingTreeSha256,
-          })),
+        expectedPaths: status.paths.filter(committablePath).map((path) => ({
+          repositoryPath: path.repositoryPath,
+          sha256: path.state === "DELETED" ? null : path.workingTreeSha256,
+        })),
       });
     },
     onSuccess: async () => {
@@ -111,8 +102,15 @@ export const useDocumentationGitProjection = (
 
   const openReview = (): void => {
     const status = statusQuery.data;
-    if (dirty || status === undefined || status.workItemId !== workItem.id ||
-        status.blockers.length > 0 || !status.paths.some(committablePath) || commit.isPending) return;
+    if (
+      dirty ||
+      status === undefined ||
+      status.workItemId !== workItem.id ||
+      status.blockers.length > 0 ||
+      !status.paths.some(committablePath) ||
+      commit.isPending
+    )
+      return;
     commit.reset();
     setReviewedStatus(status);
   };
@@ -134,9 +132,7 @@ export const useDocumentationGitProjection = (
   };
 };
 
-export type DocumentationGitProjection = ReturnType<
-  typeof useDocumentationGitProjection
->;
+export type DocumentationGitProjection = ReturnType<typeof useDocumentationGitProjection>;
 
 export const documentationGitTone = (
   dirty: boolean,
@@ -183,13 +179,9 @@ export const DocumentationGitAction = ({
   );
 };
 
-export const DocumentationGitFeedback = ({
-  projection,
-}: Readonly<{ projection: DocumentationGitProjection }>) => {
+export const DocumentationGitFeedback = ({ projection }: Readonly<{ projection: DocumentationGitProjection }>) => {
   const blockers = projection.statusQuery.data?.blockers ?? [];
-  return projection.statusQuery.isError ||
-    blockers.length > 0 ||
-    projection.commit.error ? (
+  return projection.statusQuery.isError || blockers.length > 0 || projection.commit.error ? (
     <div className="order-document-git-feedback">
       {projection.statusQuery.isError ? (
         <WorkbenchNotice
@@ -217,32 +209,48 @@ export const DocumentationGitFeedback = ({
   ) : null;
 };
 
-export const DocumentationGitReview = ({
-  projection,
-}: Readonly<{ projection: DocumentationGitProjection }>) => {
+export const DocumentationGitReview = ({ projection }: Readonly<{ projection: DocumentationGitProjection }>) => {
   const reviewed = projection.reviewStatus;
   return (
     <WorkbenchConfirmation
       kind="safety"
       open={reviewed !== null}
-      onOpenChange={(open) => { if (!open) projection.closeReview(); }}
+      onOpenChange={(open) => {
+        if (!open) projection.closeReview();
+      }}
       title="Save WorkItem documentation to Git?"
-      description={<>
-        <p>Only the reviewed WorkItem documentation changes listed below will be committed. Other repository files remain unchanged.</p>
-        {reviewed?.branch == null ? null : <p>Branch: {reviewed.branch}</p>}
-        {reviewed?.authorName == null || reviewed.authorEmail == null ? null : (
-          <p>Commit author: {reviewed.authorName} ({reviewed.authorEmail})</p>
-        )}
-        <ul className="order-document-reviewed-paths">
-          {reviewed?.paths.filter(committablePath).map((path) => (
-            <li key={path.repositoryPath}><code>{path.repositoryPath}</code><span>{"[" + path.state + "]"}</span></li>
-          ))}
-        </ul>
-        {projection.commit.error === null ? null : (
-          <WorkbenchNotice tone="danger" title="Documentation Git save failed"
-            description={errorText(projection.commit.error) + " Close this review and inspect the current changes before trying again."} />
-        )}
-      </>}
+      description={
+        <>
+          <p>
+            Only the reviewed WorkItem documentation changes listed below will be committed. Other repository files
+            remain unchanged.
+          </p>
+          {reviewed?.branch == null ? null : <p>Branch: {reviewed.branch}</p>}
+          {reviewed?.authorName == null || reviewed.authorEmail == null ? null : (
+            <p>
+              Commit author: {reviewed.authorName} ({reviewed.authorEmail})
+            </p>
+          )}
+          <ul className="order-document-reviewed-paths">
+            {reviewed?.paths.filter(committablePath).map((path) => (
+              <li key={path.repositoryPath}>
+                <code>{path.repositoryPath}</code>
+                <span>{`[${path.state}]`}</span>
+              </li>
+            ))}
+          </ul>
+          {projection.commit.error === null ? null : (
+            <WorkbenchNotice
+              tone="danger"
+              title="Documentation Git save failed"
+              description={
+                errorText(projection.commit.error) +
+                " Close this review and inspect the current changes before trying again."
+              }
+            />
+          )}
+        </>
+      }
       confirmLabel="Save documentation to Git"
       pending={projection.commit.isPending}
       onConfirm={() => {
@@ -252,7 +260,5 @@ export const DocumentationGitReview = ({
   );
 };
 
-export const repositoryPathForGit = (
-  workItem: WorkItem,
-  selectedRepositoryPath: string | null,
-): string => selectedRepositoryPath ?? workItem.sourcePath;
+export const repositoryPathForGit = (workItem: WorkItem, selectedRepositoryPath: string | null): string =>
+  selectedRepositoryPath ?? workItem.sourcePath;

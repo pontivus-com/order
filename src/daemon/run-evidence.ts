@@ -1,22 +1,27 @@
-import { type AgentActivityCategory, type AgentInstructionsConfig, type ApprovalId, type CandidateReviewEvent, type ArtifactRef, EvidencePathSchema, evidenceRefsInPayload, type EvidenceRef, type ExecutionTaskId, type InstructionBinding, InstructionBindingSchema, type InstructionBindingReference, InstructionBindingReferenceSchema, type InstructionMethod, type InstructionStage, type InstructionModelOrigin, ModelSelectionOriginSchema, type ModelSelectionOrigin, OpenCodeModelRefSchema, type OpenCodeModelRef, ProviderDiagnosticRecordSchema, type ProviderDiagnosticRecord, ProviderPreparedRequestSchema, ProviderSubmissionSchema, type Sha256, StageProviderBatchAdmissionDiagnosticSchema, type StageProviderBatchRejectionCode, type Run, type RunEvent, type RunEventId, type RunEventPayload, RunEventPayloadSchema, RunEventSchema, type RunId, type RunRole, RunSchema, type WorkItem, type WorkItemId, type WorkItemKind, type WorkStage } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
-
-import { findBoundInstructionMethod, resolveEffectiveInstructionModel } from "../core/agent-instructions.ts";
+import {
+  type ArtifactRef,
+  type CandidateReviewEvent,
+  EvidencePathSchema,
+  type EvidenceRef,
+  evidenceRefsInPayload,
+  type ProviderDiagnosticRecord,
+  ProviderDiagnosticRecordSchema,
+  type Run,
+  type RunEvent,
+  type RunEventId,
+  type RunEventPayload,
+  RunEventPayloadSchema,
+  type RunId,
+  StageProviderBatchAdmissionDiagnosticSchema,
+  type StageProviderBatchRejectionCode,
+  type WorkItem,
+} from "../core/contracts.ts";
 import { readArtifactBytes, verifyOrderAuthorityBytes } from "../shell/authority-bytes.ts";
-import { productiveInvocationFailure, productiveInvocationFailureClassification, stopOpenCodeServer } from "../shell/opencode.ts";
-import { formatRepairPrompt, formatRepairPromptId, openCodePromptId, productiveRequestText, providerFailureDetailText, type ProviderInvocationCapture, type ProviderOutputProjection, type ProviderTurnFailureDetail } from "../shell/opencode-turn.ts";import {
-  newRunEventId,
-  nowIsoDateTime,
-  observeRunEvidenceBytes,
-  sha256,
-  writeRunEvidenceBytes,
-} from "../shell/runtime.ts";
-import { loadRun, loadApprovalsForWorkItem, loadCandidateReviewEvents, loadTaskStatesForApproval, loadCurrentApprovalForWorkItem, loadRunningExecutionTaskLinks, loadRunsForExecutionTask, loadRunEvent, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItems, nextRunAttempt, nextRunEventSequence, storeRun, storeRunEvent, updateStoredRun, withTransaction } from "../shell/sqlite.ts";
-import { latchRuntimeInfrastructureFault, requireRuntimeInfrastructureSound, type CoordinatorRuntime } from "./runtime.ts";
-
-import { getRunEvent, listRunEvents, appendRunEvent, getRun } from "./run.ts";
-import { isDurableDecisionRequest } from "../core/stage-admission";
-import { linkedSubmission } from "../core/candidate-verification";
+import { productiveInvocationFailure } from "../shell/opencode.ts";
+import { observeRunEvidenceBytes, sha256, writeRunEvidenceBytes } from "../shell/runtime.ts";
+import { appendRunEvent, getRunEvent, listRunEvents } from "./run.ts";
+import { type CoordinatorRuntime, requireRuntimeInfrastructureSound } from "./runtime.ts";
 
 export const writeRunEvidence = (
   runtime: CoordinatorRuntime,
@@ -27,17 +32,12 @@ export const writeRunEvidence = (
 ): EvidenceRef => {
   requireRuntimeInfrastructureSound(runtime);
   const path = EvidencePathSchema.parse(relativePath);
-  if (mediaType.length === 0)
-    throw new TypeError("evidence mediaType must be non-empty");
+  if (mediaType.length === 0) throw new TypeError("evidence mediaType must be non-empty");
   const digest = writeRunEvidenceBytes(runtime.stateRoot, runId, path, bytes);
   return { relativePath: path, sha256: digest, mediaType };
 };
 
-export const readEvidenceRef = (
-  runtime: CoordinatorRuntime,
-  runId: RunId,
-  ref: EvidenceRef,
-): Uint8Array => {
+export const readEvidenceRef = (runtime: CoordinatorRuntime, runId: RunId, ref: EvidenceRef): Uint8Array => {
   const path = EvidencePathSchema.parse(ref.relativePath);
   const identity = `${runId}/${JSON.stringify(path.slice(0, 160))} (${ref.sha256})`;
   let bytes: Uint8Array | null;
@@ -46,45 +46,50 @@ export const readEvidenceRef = (
   } catch (error) {
     // Distinguish observed absence from a rejected target or operational
     // read failure, preserving the cause without leaking absolute paths.
-    const code = error instanceof Error && "code" in error &&
-      typeof error.code === "string" && /^[A-Z][A-Z0-9_]{0,40}$/.test(error.code)
-      ? error.code : null;
-    const detail = code !== null ? `cannot read evidence (${code})` :
-      error instanceof TypeError ? error.message : "cannot read evidence";
-    throw productiveInvocationFailure("PRECONDITION_FAILED",
-      new TypeError(`Required Run evidence: ${detail}: ${identity}`, { cause: error }));
+    const code =
+      error instanceof Error &&
+      "code" in error &&
+      typeof error.code === "string" &&
+      /^[A-Z][A-Z0-9_]{0,40}$/.test(error.code)
+        ? error.code
+        : null;
+    const detail =
+      code !== null
+        ? `cannot read evidence (${code})`
+        : error instanceof TypeError
+          ? error.message
+          : "cannot read evidence";
+    throw productiveInvocationFailure(
+      "PRECONDITION_FAILED",
+      new TypeError(`Required Run evidence: ${detail}: ${identity}`, { cause: error }),
+    );
   }
-  if (bytes === null) throw productiveInvocationFailure("PRECONDITION_FAILED",
-    new TypeError(`Required Run evidence: referenced evidence does not exist: ${identity}`));
+  if (bytes === null)
+    throw productiveInvocationFailure(
+      "PRECONDITION_FAILED",
+      new TypeError(`Required Run evidence: referenced evidence does not exist: ${identity}`),
+    );
   if (sha256(bytes) !== ref.sha256) {
-    throw productiveInvocationFailure("PRECONDITION_FAILED",
-      new TypeError(`Required Run evidence: referenced evidence hash does not match persisted bytes: ${identity}`));
+    throw productiveInvocationFailure(
+      "PRECONDITION_FAILED",
+      new TypeError(`Required Run evidence: referenced evidence hash does not match persisted bytes: ${identity}`),
+    );
   }
   return bytes;
 };
 
 // Productive causal inputs require renderable bytes, not just valid references.
 
-export const readRequiredTextEvidence = (
-  runtime: CoordinatorRuntime,
-  runId: RunId,
-  ref: EvidenceRef,
-): string => {
+export const readRequiredTextEvidence = (runtime: CoordinatorRuntime, runId: RunId, ref: EvidenceRef): string => {
   const bytes = readEvidenceRef(runtime, runId, ref);
-  const mediaType = ref.mediaType.split(";")[0]!.trim().toLowerCase();
+  const mediaType = ref.mediaType.split(";")[0]?.trim().toLowerCase();
   if (!mediaType.startsWith("text/") && mediaType !== "application/json") {
-    throw new TypeError(
-      `Required evidence ${runId}/${ref.relativePath} has unsupported media type ${ref.mediaType}`,
-    );
+    throw new TypeError(`Required evidence ${runId}/${ref.relativePath} has unsupported media type ${ref.mediaType}`);
   }
   try {
-    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-      bytes,
-    );
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
-    throw new TypeError(
-      `Required evidence ${runId}/${ref.relativePath} is not valid UTF-8`,
-    );
+    throw new TypeError(`Required evidence ${runId}/${ref.relativePath} is not valid UTF-8`);
   }
 };
 
@@ -96,16 +101,12 @@ export const renderRequiredEventEvidence = (
   events
     .flatMap((event) =>
       evidenceRefsInPayload(event.event).map((ref) => {
-        const identity = canonicalJson([
-          event.runId,
-          ref.relativePath,
-          ref.sha256,
-        ]);
+        const identity = canonicalJson([event.runId, ref.relativePath, ref.sha256]);
         const label = `RunEvent ${event.id}, Run ${event.runId}, EvidenceRef: ${canonicalJson(ref)}`;
         const content = readRequiredTextEvidence(runtime, event.runId, ref);
-        if (seen.has(identity)) return label + " (bytes supplied above)";
+        if (seen.has(identity)) return `${label} (bytes supplied above)`;
         seen.add(identity);
-        return label + "\n" + content;
+        return `${label}\n${content}`;
       }),
     )
     .join("\n\n");
@@ -117,8 +118,7 @@ export const renderRequiredQaEvidence = (
 ): string =>
   entries
     .flatMap((entry) => {
-      if (entry.event.tag !== "REPORT" && entry.event.tag !== "RETEST_FAILED")
-        return [];
+      if (entry.event.tag !== "REPORT" && entry.event.tag !== "RETEST_FAILED") return [];
       return entry.event.evidence.map((id) => {
         const event = getRunEvent(runtime, id);
         return [
@@ -137,17 +137,13 @@ export const offeredProviderEvidence = (
   run: Run,
   events: readonly RunEvent[],
 ): readonly EvidenceRef[] => {
-  const refs = events.filter(event => event.runId === run.id).flatMap(event => evidenceRefsInPayload(event.event));
-  const exact = [...new Map(refs.map(ref => [canonicalJson(ref), ref] as const)).values()];
+  const refs = events.filter((event) => event.runId === run.id).flatMap((event) => evidenceRefsInPayload(event.event));
+  const exact = [...new Map(refs.map((ref) => [canonicalJson(ref), ref] as const)).values()];
   for (const ref of exact) readEvidenceRef(runtime, run.id, ref);
   return exact;
 };
 
-export const validatePayloadEvidence = (
-  runtime: CoordinatorRuntime,
-  runId: RunId,
-  payload: RunEventPayload,
-): void => {
+export const validatePayloadEvidence = (runtime: CoordinatorRuntime, runId: RunId, payload: RunEventPayload): void => {
   for (const ref of evidenceRefsInPayload(payload)) {
     readEvidenceRef(runtime, runId, ref);
   }
@@ -165,20 +161,14 @@ export const confirmProviderResultEvidence = (
   return proof;
 };
 
-export const readReferencedEvidence = (
-  runtime: CoordinatorRuntime,
-  runId: RunId,
-  relativePath: string,
-): Uint8Array => {
+export const readReferencedEvidence = (runtime: CoordinatorRuntime, runId: RunId, relativePath: string): Uint8Array => {
   const path = EvidencePathSchema.parse(relativePath);
   const events = listRunEvents(runtime, runId);
   const ref = events
     .flatMap((event) => evidenceRefsInPayload(event.event))
     .find((candidate) => candidate.relativePath === path);
   if (ref === undefined) {
-    throw new TypeError(
-      "evidence path is not referenced by a persisted RunEvent",
-    );
+    throw new TypeError("evidence path is not referenced by a persisted RunEvent");
   }
   return readEvidenceRef(runtime, runId, ref);
 };
@@ -194,9 +184,7 @@ export const evidenceRefAtPath = (
     for (const ref of evidenceRefsInPayload(event.event)) {
       if (ref.relativePath !== relativePath) continue;
       if (found !== null && canonicalJson(found) !== canonicalJson(ref)) {
-        const error = new TypeError(
-          `ambiguous persisted evidence path for Run ${runId}: ${relativePath}`,
-        );
+        const error = new TypeError(`ambiguous persisted evidence path for Run ${runId}: ${relativePath}`);
         throw currentProof ? productiveInvocationFailure("PRECONDITION_FAILED", error) : error;
       }
       found = ref;
@@ -205,10 +193,7 @@ export const evidenceRefAtPath = (
   return found;
 };
 
-export const parseStrictJson = <T>(
-  bytes: Uint8Array,
-  schema: { parse(value: unknown): T },
-): T => {
+export const parseStrictJson = <T>(bytes: Uint8Array, schema: { parse(value: unknown): T }): T => {
   const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   return schema.parse(JSON.parse(text));
 };
@@ -223,18 +208,12 @@ export const providerCaptureAtPath = (
 ) => {
   const matches = history.flatMap((event) =>
     event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED"
-      ? event.event.evidence
-          .filter((ref) => ref.relativePath === path)
-          .map((ref) => ({ event, ref }))
+      ? event.event.evidence.filter((ref) => ref.relativePath === path).map((ref) => ({ event, ref }))
       : [],
   );
   const linked = evidenceRefAtPath(runtime, run.id, path, currentProof);
-  if (
-    matches.length !== 1 ||
-    linked === null ||
-    canonicalJson(linked) !== canonicalJson(matches[0]!.ref)
-  ) {
-    const error = new TypeError("missing or ambiguous causal provider capture: " + path);
+  if (matches.length !== 1 || linked === null || canonicalJson(linked) !== canonicalJson(matches[0]?.ref)) {
+    const error = new TypeError(`missing or ambiguous causal provider capture: ${path}`);
     throw currentProof ? productiveInvocationFailure("PRECONDITION_FAILED", error) : error;
   }
   return matches[0]!;
@@ -249,8 +228,7 @@ export const renderArtifacts = async (
   const orderGroups = new Map<string, ArtifactRef[]>();
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   for (const artifact of artifacts) {
-    if (artifact.workItemId !== workItem.id)
-      throw new TypeError("context artifact belongs to another WorkItem");
+    if (artifact.workItemId !== workItem.id) throw new TypeError("context artifact belongs to another WorkItem");
     if (artifact.orderSource !== undefined) {
       const key = canonicalJson([
         artifact.repositoryPath,
@@ -263,11 +241,7 @@ export const renderArtifacts = async (
       orderGroups.set(key, group);
       continue;
     }
-    const bytes = await readArtifactBytes(
-      stateRoot,
-      workItem.repositoryRoot,
-      artifact,
-    );
+    const bytes = await readArtifactBytes(stateRoot, workItem.repositoryRoot, artifact);
     chunks.push(
       "--- " +
         artifact.repositoryPath +
@@ -281,21 +255,14 @@ export const renderArtifacts = async (
   }
   for (const group of orderGroups.values()) {
     const first = group[0]!;
-    const bytes = await readArtifactBytes(
-      stateRoot,
-      workItem.repositoryRoot,
-      first,
-    );
+    const bytes = await readArtifactBytes(stateRoot, workItem.repositoryRoot, first);
     for (const artifact of group) verifyOrderAuthorityBytes(artifact, bytes);
     const bindings = group.map((artifact) => artifact.orderSource!);
-    const ranges = bindings
-      .flatMap((source) => source.ranges)
-      .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const ranges = bindings.flatMap((source) => source.ranges).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     const merged: [number, number][] = [];
     for (const [start, end] of ranges) {
       const last = merged.at(-1);
-      if (last !== undefined && start <= last[1])
-        last[1] = Math.max(last[1], end);
+      if (last !== undefined && start <= last[1]) last[1] = Math.max(last[1], end);
       else merged.push([start, end]);
     }
     chunks.push(
@@ -308,9 +275,7 @@ export const renderArtifacts = async (
           bindings,
         }) +
         "\n" +
-        merged
-          .map(([start, end]) => decoder.decode(bytes.subarray(start, end)))
-          .join("\n\n"),
+        merged.map(([start, end]) => decoder.decode(bytes.subarray(start, end))).join("\n\n"),
     );
   }
   return chunks.join("\n\n");
@@ -329,10 +294,7 @@ export const persistProviderEvents = (
   return persisted;
 };
 
-type AgentActivityEvent = Extract<
-  RunEventPayload,
-  { tag: "AGENT_ACTIVITY_RECORDED" }
->;
+type AgentActivityEvent = Extract<RunEventPayload, { tag: "AGENT_ACTIVITY_RECORDED" }>;
 
 export const createAgentActivityRecorder = (
   runtime: CoordinatorRuntime,
@@ -344,9 +306,7 @@ export const createAgentActivityRecorder = (
     if (count >= 32) return;
     const payload = RunEventPayloadSchema.parse(activity);
     if (payload.tag !== "AGENT_ACTIVITY_RECORDED") {
-      throw new TypeError(
-        "activity recorder accepts only AGENT_ACTIVITY_RECORDED",
-      );
+      throw new TypeError("activity recorder accepts only AGENT_ACTIVITY_RECORDED");
     }
     const key = canonicalJson({
       category: payload.category,
@@ -379,7 +339,7 @@ export const recordStageProviderBatchAdmissionDiagnostic = (
       runtime,
       runId,
       `provider/${triggeringRunEventId}/order-stage-batch-admission.json`,
-      new TextEncoder().encode(canonicalJson(diagnostic) + "\n"),
+      new TextEncoder().encode(`${canonicalJson(diagnostic)}\n`),
       "application/json",
     ),
   ];
@@ -403,20 +363,12 @@ export const recordProviderDiagnostics = (
       runtime,
       runId,
       `${root}/diagnostic.json`,
-      new TextEncoder().encode(canonicalJson(diagnostic) + "\n"),
+      new TextEncoder().encode(`${canonicalJson(diagnostic)}\n`),
       "application/json",
     ),
   ];
   if (stderr !== null && stderr.byteLength > 0) {
-    evidence.push(
-      writeRunEvidence(
-        runtime,
-        runId,
-        `${root}/stderr.txt`,
-        stderr,
-        "text/plain; charset=utf-8",
-      ),
-    );
+    evidence.push(writeRunEvidence(runtime, runId, `${root}/stderr.txt`, stderr, "text/plain; charset=utf-8"));
   }
   appendRunEvent(runtime, runId, {
     tag: "PROVIDER_DIAGNOSTICS_RECORDED",

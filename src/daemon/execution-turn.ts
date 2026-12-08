@@ -1,34 +1,106 @@
-import { type Approval, type ApprovalId, type CandidateReviewEventId, type EvidenceRef, type ExecutionTask, type GateId, type InstructionMethod, type RepositoryPath, type Run, type RunEvent, type RunEventPayload, type RunRole, type ValidationStage, type WorkItem } from "../core/contracts.ts";
-import { canonicalJson } from "../core/canonical.ts";
 import { renderInstructionMethod } from "../core/agent-instructions.ts";
-import { workItemKindForSchema } from "../core/work-item-source.ts";
-import { builderCheckpointRequestForTurn, providerEventIsAdmitted, reviewerProviderTurnIsAdmitted, semanticRepairIsAllowed } from "../core/execution.ts";
 import { signedContextUsesV4 } from "../core/authority-selection.ts";
+import { canonicalJson } from "../core/canonical.ts";
+import type {
+  Approval,
+  ApprovalId,
+  CandidateReviewEventId,
+  EvidenceRef,
+  ExecutionTask,
+  GateId,
+  InstructionMethod,
+  RepositoryPath,
+  Run,
+  RunEvent,
+  RunEventPayload,
+  RunRole,
+  ValidationStage,
+  WorkItem,
+} from "../core/contracts.ts";
+import {
+  builderCheckpointRequestForTurn,
+  providerEventIsAdmitted,
+  reviewerProviderTurnIsAdmitted,
+  semanticRepairIsAllowed,
+} from "../core/execution.ts";
 import { routeApprovalStale, routeValidationFailure } from "../core/lifecycle.ts";
+import { workItemKindForSchema } from "../core/work-item-source.ts";
 import { type CandidateCapture, captureCandidate, replayAndVerifyCandidate } from "../shell/candidate-workspace.ts";
-import { createFreshCheckout } from "../shell/repository.ts";
+import {
+  productiveInvocationFailure,
+  productiveInvocationFailureClassification,
+  stopOpenCodeServer,
+} from "../shell/opencode";
 import { admitProductiveOpenCode } from "../shell/opencode.ts";
-import { type ProviderOutputProjection, providerOutputProjectionForRole, runOpenCodeTurn } from "../shell/opencode-turn.ts";
+import {
+  type ProviderOutputProjection,
+  providerOutputProjectionForRole,
+  runOpenCodeTurn,
+} from "../shell/opencode-turn.ts";
+import { createFreshCheckout } from "../shell/repository.ts";
 import { nowIsoDateTime } from "../shell/runtime.ts";
 import { withTransaction } from "../shell/sqlite.ts";
-import { latchRuntimeInfrastructureFault, type ActiveProvider, type CoordinatorRuntime } from "./runtime.ts";
-import { appendRunEvent, getRun, getRunEvent, listRunEvents, runAcceptsFinalization, stopActiveProvider, updateRun } from "./run.ts";
-import { createInvocationEvidenceSink, readConfirmedProviderTurnEvidence } from "./provider-invocation.ts";
-import { hasInstructionBinding, instructionBindingEvidenceForRun, resolveBoundInstructionMethod, resolveRetainedModelForRun, type RetainedModelSelection } from "./instruction-binding.ts";
-import { readRequiredTextEvidence, renderRequiredEventEvidence, renderRequiredQaEvidence, renderArtifacts } from "./run-evidence.ts";
-import { latestProviderDiagnosticEvidence } from "./run-failure.ts";
-import { approvalChangedOwners, approvalClosure, approvalContextForRun, currentMaterialFresh, signedPlanBytes } from "./approval-authority.ts";
-
-import { forecastVariancePaths, preflightExecutionRun, type PendingValidationFailure, runCheckpointGate, runRequiredGates, validateChangedPaths, validationFailure, validationStages, appendValidationPassed } from "./validation.ts";
+import {
+  approvalChangedOwners,
+  approvalClosure,
+  approvalContextForRun,
+  currentMaterialFresh,
+  signedPlanBytes,
+} from "./approval-authority.ts";
+import { getWorkItem, type ResolvedContext } from "./authority";
+import { assertExecutionRunIdentity } from "./execution-candidate";
 import { candidateForRun, loadCandidateCapture, publishCandidate, workspaceForRun } from "./execution-candidate.ts";
 import { priorSemanticRepairClassifications } from "./execution-history.ts";
+import {
+  completeExecutionAggregate,
+  drainRetiredExecutionEffects,
+  settleExecutionRunFailure,
+} from "./execution-settlement";
 import { applyExecutionBlockDecision, blockOldApprovalAndReturn, markTaskState } from "./execution-settlement.ts";
-import { type ResolvedContext } from "./authority";
-import { productiveInvocationFailure, productiveInvocationFailureClassification, stopOpenCodeServer } from "../shell/opencode";
-import { persistProviderEvents, writeRunEvidence, createAgentActivityRecorder, confirmProviderResultEvidence, offeredProviderEvidence, recordProviderDiagnostics } from "./run-evidence";
-import { getWorkItem } from "./authority";
-import { assertExecutionRunIdentity } from "./execution-candidate";
-import { completeExecutionAggregate, drainRetiredExecutionEffects, settleExecutionRunFailure } from "./execution-settlement";
+import {
+  hasInstructionBinding,
+  instructionBindingEvidenceForRun,
+  type RetainedModelSelection,
+  resolveBoundInstructionMethod,
+  resolveRetainedModelForRun,
+} from "./instruction-binding.ts";
+import { createInvocationEvidenceSink, readConfirmedProviderTurnEvidence } from "./provider-invocation.ts";
+import {
+  appendRunEvent,
+  getRun,
+  getRunEvent,
+  listRunEvents,
+  runAcceptsFinalization,
+  stopActiveProvider,
+  updateRun,
+} from "./run.ts";
+import {
+  confirmProviderResultEvidence,
+  createAgentActivityRecorder,
+  offeredProviderEvidence,
+  persistProviderEvents,
+  recordProviderDiagnostics,
+  writeRunEvidence,
+} from "./run-evidence";
+import {
+  readRequiredTextEvidence,
+  renderArtifacts,
+  renderRequiredEventEvidence,
+  renderRequiredQaEvidence,
+} from "./run-evidence.ts";
+import { latestProviderDiagnosticEvidence } from "./run-failure.ts";
+import { type ActiveProvider, type CoordinatorRuntime, latchRuntimeInfrastructureFault } from "./runtime.ts";
+import {
+  appendValidationPassed,
+  forecastVariancePaths,
+  type PendingValidationFailure,
+  preflightExecutionRun,
+  runCheckpointGate,
+  runRequiredGates,
+  validateChangedPaths,
+  validationFailure,
+  validationStages,
+} from "./validation.ts";
 
 export const executionPrompt = async (
   workItem: WorkItem,
@@ -55,22 +127,24 @@ export const executionPrompt = async (
       : "",
     "Return only a JSON array of canonical provider-emittable RunEventPayload values for this role.",
     `ExecutionTask: ${canonicalJson(context.qa === undefined && !signedContextUsesV4(context.artifacts) ? task : immutableTask)}`,
-    context.qa === undefined ? "" : [
-      "Exact QA correction trigger: " + context.qa.triggerEventId,
-      "Immutable submitted QA events (original report and any preceding failed retest; historical observations are not automatically current evidence):",
-      canonicalJson(context.qa.events),
-      role === "REVIEWER"
-        ? "Independently assess every submitted finding exactly once in qaAssessments with verdict, rationale and verified evidence. PASS requires all findings SATISFIED or NOT_REPRODUCED and the ordinary V4 review to pass. Route UPSTREAM findings to BLOCKED_FOR_REANALYSIS, FAIL_REPAIRABLE to REVIEW_FAILURE unless upstream is required. Ordinary V4 may fail an independent obligation even if all findings pass. Do not edit or issue human disposition."
-        : "Correct only the proven triggering failure and retain exact submitted finding context; do not issue reviewer assessment or human disposition.",
-    ].join("\n"),
+    context.qa === undefined
+      ? ""
+      : [
+          `Exact QA correction trigger: ${context.qa.triggerEventId}`,
+          "Immutable submitted QA events (original report and any preceding failed retest; historical observations are not automatically current evidence):",
+          canonicalJson(context.qa.events),
+          role === "REVIEWER"
+            ? "Independently assess every submitted finding exactly once in qaAssessments with verdict, rationale and verified evidence. PASS requires all findings SATISFIED or NOT_REPRODUCED and the ordinary V4 review to pass. Route UPSTREAM findings to BLOCKED_FOR_REANALYSIS, FAIL_REPAIRABLE to REVIEW_FAILURE unless upstream is required. Ordinary V4 may fail an independent obligation even if all findings pass. Do not edit or issue human disposition."
+            : "Correct only the proven triggering failure and retain exact submitted finding context; do not issue reviewer assessment or human disposition.",
+        ].join("\n"),
     failure === undefined ? "" : `Triggering failure: ${canonicalJson(failure)}`,
     reviewerInputs ?? "",
     "Resolved canonical sources:",
     await renderArtifacts(workItem, context.promptArtifacts ?? context.artifacts, stateRoot),
-  ].filter((value) => value.length > 0).join("\n\n");
-  return method === null
-    ? prompt
-    : `${prompt}\n\n${renderInstructionMethod(method)}`;
+  ]
+    .filter((value) => value.length > 0)
+    .join("\n\n");
+  return method === null ? prompt : `${prompt}\n\n${renderInstructionMethod(method)}`;
 };
 
 /** Read only the retained model selection for an execution Run/turn (D06.2). */
@@ -159,11 +233,7 @@ const admitMutatingControl = (
   return { tag: "NONE" };
 };
 
-type ReviewerControlOutcome = Readonly<
-  | { tag: "REFUSE"; detail: string }
-  | { tag: "FAIL" }
-  | { tag: "PASS" }
->;
+type ReviewerControlOutcome = Readonly<{ tag: "REFUSE"; detail: string } | { tag: "FAIL" } | { tag: "PASS" }>;
 
 /**
  * Whole-batch admission for an independent or QA-linked REVIEWER turn: exactly
@@ -185,8 +255,7 @@ const admitReviewerControl = (
   if (!reviewerProviderTurnIsAdmitted(payloads, submitted)) {
     return { tag: "REFUSE", detail: "REVIEWER batch is not an admitted verdict set" };
   }
-  const verdict = payloads.find(
-    (payload) => payload.tag === "REVIEW_PASSED" || payload.tag === "REVIEW_FAILED");
+  const verdict = payloads.find((payload) => payload.tag === "REVIEW_PASSED" || payload.tag === "REVIEW_FAILED");
   return verdict?.tag === "REVIEW_FAILED" ? { tag: "FAIL" } : { tag: "PASS" };
 };
 const persistExecutionProviderEvents = (
@@ -200,9 +269,7 @@ const persistExecutionProviderEvents = (
     if (!runAcceptsFinalization(runtime, run.id, approval.id)) return null;
     const current = getRun(runtime, run.id);
     if (current.status !== "RUNNING") {
-      throw new TypeError(
-        `execution Run cannot accept provider result from status ${current.status}`,
-      );
+      throw new TypeError(`execution Run cannot accept provider result from status ${current.status}`);
     }
     confirmTurn();
     return persistProviderEvents(runtime, current, payloads);
@@ -218,10 +285,17 @@ export const startProviderForExecutionRun = async (
   // D06.2/D06.3: admit the retained model or exact legacy proof, never the live default.
   const workItem = getWorkItem(runtime, run.workItemId);
   const approvalId = task.approvalId;
-  if (!runAcceptsFinalization(runtime, run.id, approvalId) || runtime.schedulerStopped ||
-      runtime.activeProviders.has(run.id) ||
-      run.workItemId !== workItem.id || context.contextHash !== run.contextHash)
-    throw productiveInvocationFailure("PRECONDITION_FAILED", new TypeError("execution provider admission owner changed or already owns a session"));
+  if (
+    !runAcceptsFinalization(runtime, run.id, approvalId) ||
+    runtime.schedulerStopped ||
+    runtime.activeProviders.has(run.id) ||
+    run.workItemId !== workItem.id ||
+    context.contextHash !== run.contextHash
+  )
+    throw productiveInvocationFailure(
+      "PRECONDITION_FAILED",
+      new TypeError("execution provider admission owner changed or already owns a session"),
+    );
   const retainedModel = resolveRetainedModelForRun(runtime, run, approvalId, {
     kind: workItemKindForSchema(workItem.schemaId),
     stage: "EXECUTION",
@@ -247,11 +321,21 @@ export const startProviderForExecutionRun = async (
     protectedPaths,
     retainedModel,
   );
-  if (!runAcceptsFinalization(runtime, run.id, approvalId) || runtime.schedulerStopped ||
-      runtime.activeProviders.has(run.id) || runtime.activeProviderDrains.has(run.id)) {
-    try { await stopOpenCodeServer(admission.server); }
-    catch (error) { throw latchRuntimeInfrastructureFault(runtime, error); }
-    throw productiveInvocationFailure("PRECONDITION_FAILED", new TypeError("execution provider admission retired before session binding"));
+  if (
+    !runAcceptsFinalization(runtime, run.id, approvalId) ||
+    runtime.schedulerStopped ||
+    runtime.activeProviders.has(run.id) ||
+    runtime.activeProviderDrains.has(run.id)
+  ) {
+    try {
+      await stopOpenCodeServer(admission.server);
+    } catch (error) {
+      throw latchRuntimeInfrastructureFault(runtime, error);
+    }
+    throw productiveInvocationFailure(
+      "PRECONDITION_FAILED",
+      new TypeError("execution provider admission retired before session binding"),
+    );
   }
   const active: ActiveProvider = {
     server: admission.server,
@@ -266,11 +350,18 @@ export const startProviderForExecutionRun = async (
 };
 
 const assertExecutionTransportOwner = (
-  runtime: CoordinatorRuntime, run: Run, approvalId: ApprovalId, active: ActiveProvider,
+  runtime: CoordinatorRuntime,
+  run: Run,
+  approvalId: ApprovalId,
+  active: ActiveProvider,
 ): void => {
-  if (runtime.schedulerStopped || !runAcceptsFinalization(runtime, run.id, approvalId) ||
-      getRun(runtime, run.id).providerSessionId !== active.sessionId ||
-      runtime.activeProviders.get(run.id) !== active || runtime.activeProviderDrains.has(run.id)) {
+  if (
+    runtime.schedulerStopped ||
+    !runAcceptsFinalization(runtime, run.id, approvalId) ||
+    getRun(runtime, run.id).providerSessionId !== active.sessionId ||
+    runtime.activeProviders.get(run.id) !== active ||
+    runtime.activeProviderDrains.has(run.id)
+  ) {
     throw new TypeError("execution transport owner retired");
   }
 };
@@ -289,20 +380,14 @@ export const executeMutatingRun = async (
   const context = await approvalContextForRun(runtime, approval, task, run);
   const workspace = workspaceForRun(runtime, run.id);
   const closure = approvalClosure(runtime, approval);
-  const protectedPaths = [
-    closure.plan,
-    closure.r3,
-    ...closure.material,
-  ].filter(artifact=>artifact.orderSource===undefined).map((artifact) => artifact.repositoryPath);
+  const protectedPaths = [closure.plan, closure.r3, ...closure.material]
+    .filter((artifact) => artifact.orderSource === undefined)
+    .map((artifact) => artifact.repositoryPath);
   const parentCandidate = candidateForRun(runtime, run, approval);
   if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return;
   try {
     if (parentCandidate === null) {
-      await createFreshCheckout(
-        workItem.repositoryRoot,
-        workspace,
-        approval.baselineCommit,
-      );
+      await createFreshCheckout(workItem.repositoryRoot, workspace, approval.baselineCommit);
     } else {
       await replayAndVerifyCandidate(
         workItem.repositoryRoot,
@@ -336,33 +421,48 @@ export const executeMutatingRun = async (
   let diagnosticEvidence: readonly EvidenceRef[] = [];
   let providerPhase = false;
   try {
-    const failure = run.role === "REMEDIATOR" && run.triggerEventId !== null
-      ? getRunEvent(runtime, run.triggerEventId)
-      : undefined;
-    const review = failure === undefined ? undefined : listRunEvents(runtime, failure.runId)
-      .findLast(event => event.sequence < failure.sequence &&
-        (event.event.tag === "REVIEW_FAILED" || event.event.tag === "REVIEW_PASSED"));
+    const failure =
+      run.role === "REMEDIATOR" && run.triggerEventId !== null ? getRunEvent(runtime, run.triggerEventId) : undefined;
+    const review =
+      failure === undefined
+        ? undefined
+        : listRunEvents(runtime, failure.runId).findLast(
+            (event) =>
+              event.sequence < failure.sequence &&
+              (event.event.tag === "REVIEW_FAILED" || event.event.tag === "REVIEW_PASSED"),
+          );
     const causalEvents = [parentCandidate, review, failure].filter((event): event is RunEvent => event != null);
     const seen = new Set<string>();
     const causalInputs = [
-      ...causalEvents.map(event => canonicalJson(event)),
+      ...causalEvents.map((event) => canonicalJson(event)),
       renderRequiredEventEvidence(runtime, causalEvents, seen),
       renderRequiredQaEvidence(runtime, context.qa?.events ?? [], seen),
-    ].filter(Boolean).join("\n\n");
+    ]
+      .filter(Boolean)
+      .join("\n\n");
     let triggeringEvent = trigger;
-    let prompt = await executionPrompt(workItem, run.role, task, context, failure, causalInputs,
-      runtime.stateRoot, boundMethodForExecutionRun(runtime, run, workItem, task, context));
+    let prompt = await executionPrompt(
+      workItem,
+      run.role,
+      task,
+      context,
+      failure,
+      causalInputs,
+      runtime.stateRoot,
+      boundMethodForExecutionRun(runtime, run, workItem, task, context),
+    );
     if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return;
     providerPhase = true;
-    const active = await startProviderForExecutionRun(
-      runtime, run, task, context, workspace, protectedPaths,
-    );
+    const active = await startProviderForExecutionRun(runtime, run, task, context, workspace, protectedPaths);
     providerPhase = false;
     let checkpointOrdinal = 0;
     const binding = instructionBindingEvidenceForRun(runtime, run);
     const selectedModel = retainedModelForExecutionTurn(runtime, run, workItem, approval.id, context);
-    if (binding === null || selectedModel === null) throw productiveInvocationFailure(
-      "PRECONDITION_FAILED", new TypeError("execution turn requires exact retained binding and model"));
+    if (binding === null || selectedModel === null)
+      throw productiveInvocationFailure(
+        "PRECONDITION_FAILED",
+        new TypeError("execution turn requires exact retained binding and model"),
+      );
     // Exact admitted signed post-signoff task/gate context, derived from the
     // same task whose gateIds bound the whole-batch checkpoint admission and
     // the checkpoint gate verification. Held constant across the initial turn,
@@ -384,11 +484,25 @@ export const executeMutatingRun = async (
       // may be offered for the current productive turn (including checkpoint results).
       const projection: ProviderOutputProjection = providerOutputProjectionForRole(run.role, {
         ...mutatingContext,
-        admittedEvidenceRefs: offeredProviderEvidence(runtime, run, triggeringEvent.id === trigger.id ? causalEvents : [triggeringEvent]),
+        admittedEvidenceRefs: offeredProviderEvidence(
+          runtime,
+          run,
+          triggeringEvent.id === trigger.id ? causalEvents : [triggeringEvent],
+        ),
       });
-      const confirmTurn = (): readonly EvidenceRef[] => confirmProviderResultEvidence(runtime, run, payloads,
-        () => readConfirmedProviderTurnEvidence(
-          runtime, run, approval.id, triggerId, binding, selectedModel, turnPrompt, projection));
+      const confirmTurn = (): readonly EvidenceRef[] =>
+        confirmProviderResultEvidence(runtime, run, payloads, () =>
+          readConfirmedProviderTurnEvidence(
+            runtime,
+            run,
+            approval.id,
+            triggerId,
+            binding,
+            selectedModel,
+            turnPrompt,
+            projection,
+          ),
+        );
       const payloads = await runOpenCodeTurn(
         active.server,
         active.sessionId,
@@ -400,12 +514,7 @@ export const executeMutatingRun = async (
         turnPrompt,
         selectedModel,
         (record, stderr) => {
-          diagnosticEvidence = recordProviderDiagnostics(
-            runtime,
-            run.id,
-            record,
-            stderr,
-          );
+          diagnosticEvidence = recordProviderDiagnostics(runtime, run.id, record, stderr);
         },
         createAgentActivityRecorder(runtime, run.id),
         createInvocationEvidenceSink(runtime, run, approval.id, triggerId, binding, selectedModel),
@@ -423,8 +532,15 @@ export const executeMutatingRun = async (
       const outcome = admitMutatingControl(run.role, payloads, task, projection.context);
       providerPhase = false;
       if (outcome.tag === "REFUSE") {
-        await settleExecutionRunFailure(runtime, run, approval, task, "PRECONDITION_FAILED",
-          new TypeError(outcome.detail), diagnosticEvidence);
+        await settleExecutionRunFailure(
+          runtime,
+          run,
+          approval,
+          task,
+          "PRECONDITION_FAILED",
+          new TypeError(outcome.detail),
+          diagnosticEvidence,
+        );
         return;
       }
       if (outcome.tag === "CHECKPOINT") {
@@ -432,11 +548,7 @@ export const executeMutatingRun = async (
           return;
         }
         const checkpointCapture = await captureCandidate(workspace);
-        const scopeError = validateChangedPaths(
-          task,
-          checkpointCapture.changedPaths,
-          protectedPaths,
-        );
+        const scopeError = validateChangedPaths(task, checkpointCapture.changedPaths, protectedPaths);
         if (scopeError !== null) {
           const failure = validationFailure("V2", "SCOPE_BREACH", scopeError);
           await reviewFailureReaction(runtime, run, approval, task, failure);
@@ -517,14 +629,21 @@ export const executeMutatingRun = async (
     const capture = await captureCandidate(workspace);
     if (terminalOutcome === "NO_OP") {
       if (run.role !== "BUILDER" || capture.changedPaths.length !== 0) {
-        await settleExecutionRunFailure(runtime, run, approval, task, null,
-          new TypeError("TASK_ALREADY_SATISFIED requires a zero-diff BUILDER Run"), diagnosticEvidence);
+        await settleExecutionRunFailure(
+          runtime,
+          run,
+          approval,
+          task,
+          null,
+          new TypeError("TASK_ALREADY_SATISFIED requires a zero-diff BUILDER Run"),
+          diagnosticEvidence,
+        );
         return;
       }
       if (!(await executionAuthorityIsFreshForSuccess(runtime, run, approval, task))) {
         return;
       }
-      const plan = await signedPlanBytes(runtime,approval);
+      const plan = await signedPlanBytes(runtime, approval);
       const finalized = withTransaction(runtime.database, () => {
         if (!runAcceptsFinalization(runtime, run.id, approval.id)) return false;
         if (confirmTerminalTurn === null) throw new TypeError("no-op execution result has no confirmed turn");
@@ -536,7 +655,7 @@ export const executeMutatingRun = async (
           endedAt: nowIsoDateTime(),
         });
         markTaskState(runtime, task.id, "ALREADY_SATISFIED");
-        completeExecutionAggregate(runtime,approval,plan,getRun(runtime,run.id));
+        completeExecutionAggregate(runtime, approval, plan, getRun(runtime, run.id));
         return true;
       });
       if (!finalized) return;
@@ -544,9 +663,15 @@ export const executeMutatingRun = async (
     }
     if (run.role === "BUILDER" && capture.changedPaths.length === 0) {
       const failureEvidence = latestProviderDiagnosticEvidence(runtime, run.id) ?? diagnosticEvidence;
-      await settleExecutionRunFailure(runtime, run, approval, task, null,
+      await settleExecutionRunFailure(
+        runtime,
+        run,
+        approval,
+        task,
+        null,
         new TypeError("zero-diff BUILDER Run did not explicitly classify the task as already satisfied"),
-        failureEvidence);
+        failureEvidence,
+      );
       return;
     }
     if (!runAcceptsFinalization(runtime, run.id, approval.id)) return;
@@ -572,16 +697,22 @@ export const executionAuthorityIsFreshForSuccess = async (
   try {
     fresh = await currentMaterialFresh(runtime, approval);
   } catch (error) {
-    const failure = validationFailure("V1", "PRECONDITION_FAILED",
-      error instanceof Error ? error.message : String(error));
+    const failure = validationFailure(
+      "V1",
+      "PRECONDITION_FAILED",
+      error instanceof Error ? error.message : String(error),
+    );
     await reviewFailureReaction(runtime, run, approval, task, failure);
     return false;
   }
   if (!runAcceptsFinalization(runtime, run.id, approval.id)) return false;
   if (fresh) return true;
 
-  const failure = validationFailure("V1", "APPROVAL_STALE",
-    "current material authority changed before execution success could be committed");
+  const failure = validationFailure(
+    "V1",
+    "APPROVAL_STALE",
+    "current material authority changed before execution success could be committed",
+  );
   await reviewFailureReaction(runtime, run, approval, task, failure);
   return false;
 };
@@ -600,12 +731,13 @@ export const reviewFailureReaction = async (
   if (task.id !== run.executionTaskId || task.approvalId !== approval.id)
     throw new TypeError("validation reaction lacks the admitted task identity");
   const classification = failure.classification;
-  const repairable = classification === "TEST_FAILURE" || classification === "REVIEW_FAILURE" ||
-    classification === "CHANGE_BLOAT";
+  const repairable =
+    classification === "TEST_FAILURE" || classification === "REVIEW_FAILURE" || classification === "CHANGE_BLOAT";
   let route: "R1" | "R2" | "DESIGN" | "PLAN" | "R3" | null = null;
   if (classification === "BLOCKED_FOR_REANALYSIS") {
-    const review = preceding.find((payload) => payload.tag === "REVIEW_FAILED" &&
-      payload.classification === "BLOCKED_FOR_REANALYSIS");
+    const review = preceding.find(
+      (payload) => payload.tag === "REVIEW_FAILED" && payload.classification === "BLOCKED_FOR_REANALYSIS",
+    );
     if (review?.tag !== "REVIEW_FAILED" || review.classification !== "BLOCKED_FOR_REANALYSIS")
       throw new TypeError("BLOCKED_FOR_REANALYSIS requires the owning REVIEW_FAILED payload");
     route = review.returnTo;
@@ -619,13 +751,14 @@ export const reviewFailureReaction = async (
   const plan = route === null ? await signedPlanBytes(runtime, approval) : null;
   const returned = withTransaction(runtime.database, () => {
     if (!runAcceptsFinalization(runtime, run.id, approval.id)) return false;
-    const canRepair = repairable && semanticRepairIsAllowed(classification,
-      priorSemanticRepairClassifications(runtime, task.id));
+    const canRepair =
+      repairable && semanticRepairIsAllowed(classification, priorSemanticRepairClassifications(runtime, task.id));
     confirmTurn?.();
     persistProviderEvents(runtime, getRun(runtime, run.id), [...preceding, failure]);
     updateRun(runtime, run.id, {
       status: canRepair ? "FAILED" : "BLOCKED",
-      terminalClassification: classification, endedAt: nowIsoDateTime(),
+      terminalClassification: classification,
+      endedAt: nowIsoDateTime(),
     });
     if (route !== null) {
       blockOldApprovalAndReturn(runtime, approval, route);
@@ -652,8 +785,7 @@ const reviewerInputs = (
   // Use the shared run-owned required-text reader so the rendered diff and
   // every cited evidence ref pass identical hash, media-type and fatal UTF-8
   // proof; rendering policy is not duplicated at this consumer.
-  const patchText = readRequiredTextEvidence(
-    runtime, candidateEvent.runId, candidateEvent.event.patch);
+  const patchText = readRequiredTextEvidence(runtime, candidateEvent.runId, candidateEvent.event.patch);
   const evidence = renderRequiredEventEvidence(runtime, mechanicalEvents);
   return [
     "V4 reviewer inputs supplied by the coordinator:",
@@ -665,7 +797,9 @@ const reviewerInputs = (
     evidence.length === 0 ? "" : "Mechanical validation evidence bytes:",
     evidence,
     "The mechanical gates above are already executed coordinator evidence. Do not rerun them through shell/execute. Use read/glob/grep only if additional repository inspection is materially required.",
-  ].filter((value) => value.length > 0).join("\n\n");
+  ]
+    .filter((value) => value.length > 0)
+    .join("\n\n");
 };
 
 export const executeReviewerRun = async (
@@ -684,15 +818,13 @@ export const executeReviewerRun = async (
   const workspace = workspaceForRun(runtime, run.id);
 
   try {
-    await replayAndVerifyCandidate(
-      workItem.repositoryRoot,
-      workspace,
-      approval.baselineCommit,
-      capture,
-    );
+    await replayAndVerifyCandidate(workItem.repositoryRoot, workspace, approval.baselineCommit, capture);
   } catch (error) {
-    const failure = validationFailure("V1", "PRECONDITION_FAILED",
-      error instanceof Error ? error.message : String(error));
+    const failure = validationFailure(
+      "V1",
+      "PRECONDITION_FAILED",
+      error instanceof Error ? error.message : String(error),
+    );
     await reviewFailureReaction(runtime, run, approval, task, failure);
     return;
   }
@@ -706,11 +838,9 @@ export const executeReviewerRun = async (
   }
 
   const closure = approvalClosure(runtime, approval);
-  const protectedPaths = [
-    closure.plan,
-    closure.r3,
-    ...closure.material,
-  ].filter(artifact=>artifact.orderSource===undefined).map((artifact) => artifact.repositoryPath);
+  const protectedPaths = [closure.plan, closure.r3, ...closure.material]
+    .filter((artifact) => artifact.orderSource === undefined)
+    .map((artifact) => artifact.repositoryPath);
   const scopeError = validateChangedPaths(task, capture.changedPaths, protectedPaths);
   if (scopeError !== null) {
     const failure = validationFailure("V2", "SCOPE_BREACH", scopeError);
@@ -733,38 +863,45 @@ export const executeReviewerRun = async (
   let diagnosticEvidence: readonly EvidenceRef[] = [];
   try {
     const prompt = await executionPrompt(
-      workItem, "REVIEWER", task, context, undefined,
-      [reviewerInputs(runtime, candidateEvent, capture, [...preflight, v2, v3]),
-        renderRequiredQaEvidence(runtime, context.qa?.events ?? [])].filter(Boolean).join("\n\n"),
-      runtime.stateRoot, boundMethodForExecutionRun(runtime, run, workItem, task, context),
-    );
-    if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return;
-    const active = await startProviderForExecutionRun(
-      runtime,
-      run,
+      workItem,
+      "REVIEWER",
       task,
       context,
-      workspace,
+      undefined,
+      [
+        reviewerInputs(runtime, candidateEvent, capture, [...preflight, v2, v3]),
+        renderRequiredQaEvidence(runtime, context.qa?.events ?? []),
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+      runtime.stateRoot,
+      boundMethodForExecutionRun(runtime, run, workItem, task, context),
     );
+    if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return;
+    const active = await startProviderForExecutionRun(runtime, run, task, context, workspace);
     if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) {
       await stopActiveProvider(runtime, run.id);
       return;
     }
     const binding = instructionBindingEvidenceForRun(runtime, run);
     const selectedModel = retainedModelForExecutionTurn(runtime, run, workItem, approval.id, context);
-    if (binding === null || selectedModel === null) throw productiveInvocationFailure(
-      "PRECONDITION_FAILED", new TypeError("review turn requires exact retained binding and model"));
+    if (binding === null || selectedModel === null)
+      throw productiveInvocationFailure(
+        "PRECONDITION_FAILED",
+        new TypeError("review turn requires exact retained binding and model"),
+      );
     const submission = context.qa?.events[0];
     const submitted = submission?.event.tag === "SUBMIT" ? submission.event.findingIds : null;
     // QA-linked REVIEWER binds the exact submitted finding IDs in the one
     // projection used for both transport schema and same-turn confirmation.
-    const projection: ProviderOutputProjection = providerOutputProjectionForRole(
-      "REVIEWER", {
-        ...(submitted === null ? {} : { qaFindingIds: submitted }),
-        admittedEvidenceRefs: offeredProviderEvidence(runtime, run, [...preflight, v2, v3]),
-      });
-    confirmReviewTurn = () => confirmProviderResultEvidence(runtime, run, payloads,
-      () => readConfirmedProviderTurnEvidence(runtime, run, approval.id, v3.id, binding, selectedModel, prompt, projection));
+    const projection: ProviderOutputProjection = providerOutputProjectionForRole("REVIEWER", {
+      ...(submitted === null ? {} : { qaFindingIds: submitted }),
+      admittedEvidenceRefs: offeredProviderEvidence(runtime, run, [...preflight, v2, v3]),
+    });
+    confirmReviewTurn = () =>
+      confirmProviderResultEvidence(runtime, run, payloads, () =>
+        readConfirmedProviderTurnEvidence(runtime, run, approval.id, v3.id, binding, selectedModel, prompt, projection),
+      );
     const payloads = await runOpenCodeTurn(
       active.server,
       active.sessionId,
@@ -776,12 +913,7 @@ export const executeReviewerRun = async (
       prompt,
       selectedModel,
       (record, stderr) => {
-        diagnosticEvidence = recordProviderDiagnostics(
-          runtime,
-          run.id,
-          record,
-          stderr,
-        );
+        diagnosticEvidence = recordProviderDiagnostics(runtime, run.id, record, stderr);
       },
       createAgentActivityRecorder(runtime, run.id),
       createInvocationEvidenceSink(runtime, run, approval.id, v3.id, binding, selectedModel),
@@ -800,8 +932,15 @@ export const executeReviewerRun = async (
     const outcome = admitReviewerControl(payloads, submitted, projection.context);
     if (outcome.tag === "REFUSE") {
       await stopActiveProvider(runtime, run.id);
-      await settleExecutionRunFailure(runtime, run, approval, task, "PRECONDITION_FAILED",
-        new TypeError(outcome.detail), diagnosticEvidence);
+      await settleExecutionRunFailure(
+        runtime,
+        run,
+        approval,
+        task,
+        "PRECONDITION_FAILED",
+        new TypeError(outcome.detail),
+        diagnosticEvidence,
+      );
       return;
     }
     reviewOutcome = outcome.tag;
@@ -820,7 +959,12 @@ export const executeReviewerRun = async (
     if (reviewFailure?.tag !== "REVIEW_FAILED") {
       throw new TypeError("admitted REVIEW_FAILED payload missing from review batch");
     }
-    const failure = validationFailure("V4", reviewFailure.classification, reviewFailure.summary, reviewFailure.evidence);
+    const failure = validationFailure(
+      "V4",
+      reviewFailure.classification,
+      reviewFailure.summary,
+      reviewFailure.evidence,
+    );
     try {
       await reviewFailureReaction(runtime, run, approval, task, failure, reviewPayloads, confirmReviewTurn);
     } catch (error) {
@@ -831,10 +975,20 @@ export const executeReviewerRun = async (
     return;
   }
   const reviewPass = reviewPayloads.find((event) => event.tag === "REVIEW_PASSED");
-  if (reviewPass?.tag !== "REVIEW_PASSED" ||
-      reviewPass.minimumChange === undefined || reviewPass.minimumChangeSummary === undefined) {
-    await settleExecutionRunFailure(runtime, run, approval, task, null,
-      new TypeError("REVIEWER did not emit a complete REVIEW_PASSED result"), diagnosticEvidence);
+  if (
+    reviewPass?.tag !== "REVIEW_PASSED" ||
+    reviewPass.minimumChange === undefined ||
+    reviewPass.minimumChangeSummary === undefined
+  ) {
+    await settleExecutionRunFailure(
+      runtime,
+      run,
+      approval,
+      task,
+      null,
+      new TypeError("REVIEWER did not emit a complete REVIEW_PASSED result"),
+      diagnosticEvidence,
+    );
     return;
   }
   const reviewEvidence = reviewPass.evidence;
@@ -857,8 +1011,11 @@ export const executeReviewerRun = async (
   const authorityPaths = new Set(protectedPaths);
   const governanceViolation = capture.changedPaths.find((path) => authorityPaths.has(path));
   if (governanceViolation !== undefined) {
-    const failure = validationFailure("V5", "GOVERNANCE_BREACH",
-      `candidate mutates signed authority: ${governanceViolation}`);
+    const failure = validationFailure(
+      "V5",
+      "GOVERNANCE_BREACH",
+      `candidate mutates signed authority: ${governanceViolation}`,
+    );
     await reviewFailureReaction(runtime, run, approval, task, failure);
     return;
   }
@@ -874,11 +1031,13 @@ export const executeReviewerRun = async (
     runtime,
     run.id,
     "validation/v6-change-surface.json",
-    new TextEncoder().encode(canonicalJson({
-      forecast: task.changeSurface,
-      actual: capture.changedPaths,
-      unforecast: forecastVariance,
-    })),
+    new TextEncoder().encode(
+      canonicalJson({
+        forecast: task.changeSurface,
+        actual: capture.changedPaths,
+        unforecast: forecastVariance,
+      }),
+    ),
     "application/json",
   );
   const v6Evidence = [...reviewEvidence, varianceEvidence];
@@ -886,14 +1045,15 @@ export const executeReviewerRun = async (
     if (reviewPass.minimumChangeSummary === null) {
       throw new TypeError("CHANGE_BLOAT review pass requires a summary");
     }
-    const failure = validationFailure("V6", "CHANGE_BLOAT",
-      reviewPass.minimumChangeSummary, v6Evidence);
+    const failure = validationFailure("V6", "CHANGE_BLOAT", reviewPass.minimumChangeSummary, v6Evidence);
     await reviewFailureReaction(runtime, run, approval, task, failure);
     return;
   }
   const v6 = withTransaction(runtime.database, () =>
     runAcceptsFinalization(runtime, run.id, approval.id)
-      ? appendValidationPassed(runtime, run.id, "V6", v6Evidence) : null);
+      ? appendValidationPassed(runtime, run.id, "V6", v6Evidence)
+      : null,
+  );
   if (v6 === null) return;
 
   const v7 = await runRequiredGates(runtime, run, approval, task, workspace, "V7");
@@ -925,10 +1085,10 @@ export const executeReviewerRun = async (
     return event.id;
   });
 
-  const plan=await signedPlanBytes(runtime,approval);
+  const plan = await signedPlanBytes(runtime, approval);
   const finalized = withTransaction(runtime.database, () => {
     if (!runAcceptsFinalization(runtime, run.id, approval.id)) return false;
-    const member=appendRunEvent(runtime, run.id, {
+    const member = appendRunEvent(runtime, run.id, {
       tag: "CANDIDATE_RECORDED",
       candidateStateEventId: candidateEvent.id,
       validationEventIds: ordered,
@@ -939,7 +1099,7 @@ export const executeReviewerRun = async (
       endedAt: nowIsoDateTime(),
     });
     markTaskState(runtime, task.id, "CANDIDATE_DONE");
-    completeExecutionAggregate(runtime,approval,plan,getRun(runtime,run.id),member);
+    completeExecutionAggregate(runtime, approval, plan, getRun(runtime, run.id), member);
     return true;
   });
   if (!finalized) return;

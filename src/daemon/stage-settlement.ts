@@ -1,22 +1,55 @@
-import { type CoordinatorRuntime, withRepositoryMutation } from "./runtime.ts";
-import { type ArtifactRef, type ArtifactRefId, type AuthorityLayer, type EvidenceRef, type Run, type RunEvent, type RunEventId, type RunEventPayload, type RunMode, type StageDecisionCommand, type StartWorkItemRun, type WorkItemId, evidenceRefsInPayload } from "../core/contracts.ts";
-import { type PreSignoffStage, evaluateStageConformance, isPreSignoffStage } from "../core/governance.ts";
-import { currentStageCompletionArtifacts, getArtifact, getWorkItem, listArtifacts, resolveStageContextState } from "./authority.ts";
-import { validateTaskDefinitions } from "./approval-authority.ts";
-import { loadValidatedProjectManifest, repositoryPatternMatches } from "../shell/project.ts";
-import { allowedR1CompletionsForSchema, authorityDispositionOwnerRefs, validateStageDocumentStructure, workItemDocumentPath } from "../core/work-item-source.ts";
 import { canonicalJson } from "../core/canonical.ts";
+import {
+  type ArtifactRef,
+  type ArtifactRefId,
+  type AuthorityLayer,
+  type EvidenceRef,
+  evidenceRefsInPayload,
+  type Run,
+  type RunEvent,
+  type RunEventId,
+  type RunEventPayload,
+  type RunMode,
+  type StageDecisionCommand,
+  type StartWorkItemRun,
+  type WorkItemId,
+} from "../core/contracts.ts";
+import { isDeterministicTaskBlockFailure, parseSignedTaskBlockFromPlan } from "../core/execution.ts";
+import { evaluateStageConformance, isPreSignoffStage, type PreSignoffStage } from "../core/governance.ts";
+import { stageRank, transitionWorkItem } from "../core/lifecycle.ts";
+import {
+  deriveProposalDecision,
+  durableDecisionCompletionIsAdmitted,
+  type StageDecisionInput,
+  stageAcceptanceIsCurrent,
+  stageDecisionIsAdmitted,
+  stageReturnIsAdmitted,
+  unresolvedInputRequests,
+} from "../core/stage-admission";
+import {
+  allowedR1CompletionsForSchema,
+  authorityDispositionOwnerRefs,
+  validateStageDocumentStructure,
+  workItemDocumentPath,
+} from "../core/work-item-source.ts";
+import { productiveInvocationFailure } from "../shell/opencode.ts";
+import { loadValidatedProjectManifest, repositoryPatternMatches } from "../shell/project.ts";
 import { readWorkingTreeFile, readWorkingTreeFileIfPresent } from "../shell/repository.ts";
 import { nowIsoDateTime, sha256 } from "../shell/runtime.ts";
-import { isDeterministicTaskBlockFailure, parseSignedTaskBlockFromPlan } from "../core/execution.ts";
-import { productiveInvocationFailure } from "../shell/opencode.ts";
-import { appendRunEvent, getRun, getRunEvent, listRunEvents, listRuns, updateRun } from "./run.ts";
 import { storeArtifactDependency, updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
-import { stageRank, transitionWorkItem } from "../core/lifecycle.ts";
-import { stageSessionMaterialIsCurrent } from "./stage-currentness.ts";
+import { validateTaskDefinitions } from "./approval-authority.ts";
+import {
+  currentStageCompletionArtifacts,
+  getArtifact,
+  getWorkItem,
+  listArtifacts,
+  resolveStageContextState,
+} from "./authority.ts";
 import { adoptArtifactProposalUnlocked, proposalDisposition } from "./proposal-publication.ts";
+import { appendRunEvent, getRun, getRunEvent, listRunEvents, listRuns, updateRun } from "./run.ts";
 import { persistProviderEvents } from "./run-evidence";
-import { type StageDecisionInput, deriveProposalDecision, durableDecisionCompletionIsAdmitted, stageAcceptanceIsCurrent, stageDecisionIsAdmitted, stageReturnIsAdmitted, unresolvedInputRequests } from "../core/stage-admission";
+import { type CoordinatorRuntime, withRepositoryMutation } from "./runtime.ts";
+import { stageSessionMaterialIsCurrent } from "./stage-currentness.ts";
 
 type StageRunWake = (
   runtime: CoordinatorRuntime,
@@ -41,66 +74,37 @@ export const persistStageCompletionBatch = async (
 
   const workItem = getWorkItem(runtime, run.workItemId);
   const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
-  const expectedOutputPath = workItemDocumentPath(
-    manifest.workItems.root,
-    workItem.id,
-    run.stage,
-  );
-  const outputArtifacts = completionPayload.artifactRefIds.map((id) =>
-    getArtifact(runtime, id)
-  );
+  const expectedOutputPath = workItemDocumentPath(manifest.workItems.root, workItem.id, run.stage);
+  const outputArtifacts = completionPayload.artifactRefIds.map((id) => getArtifact(runtime, id));
   const offeredById = new Map(offeredArtifacts.map((artifact) => [artifact.id, artifact]));
-  const outputEvaluation = evaluateStageConformance(
-    run.stage,
-    workItem.id,
-    expectedOutputPath,
-    outputArtifacts,
-  );
-  let outputConformanceFailure =
-    outputEvaluation.tag === "FAIL" ? outputEvaluation.summary : null;
+  const outputEvaluation = evaluateStageConformance(run.stage, workItem.id, expectedOutputPath, outputArtifacts);
+  let outputConformanceFailure = outputEvaluation.tag === "FAIL" ? outputEvaluation.summary : null;
   let conformanceOwnerFailure: ConformanceOwnerFailure | null = null;
   if (
     outputConformanceFailure === null &&
-    (outputArtifacts.length !== 1 || !outputArtifacts.every((artifact) => {
-      const offered = offeredById.get(artifact.id);
-      return offered !== undefined && canonicalJson(offered) === canonicalJson(artifact);
-    }))
+    (outputArtifacts.length !== 1 ||
+      !outputArtifacts.every((artifact) => {
+        const offered = offeredById.get(artifact.id);
+        return offered !== undefined && canonicalJson(offered) === canonicalJson(artifact);
+      }))
   ) {
-    outputConformanceFailure =
-      "stage completion must bind exactly one current offered output identity";
+    outputConformanceFailure = "stage completion must bind exactly one current offered output identity";
   }
   let producingOutput: ArtifactRef | null = null;
   if (outputEvaluation.tag === "PASS") {
-    const bytes = readWorkingTreeFile(
-      workItem.repositoryRoot,
-      outputEvaluation.output.repositoryPath,
-    );
+    const bytes = readWorkingTreeFile(workItem.repositoryRoot, outputEvaluation.output.repositoryPath);
     if (sha256(bytes) !== outputEvaluation.output.sha256) {
       outputConformanceFailure = "stage completion references stale output bytes";
     } else {
       try {
         const markdown = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-        validateStageDocumentStructure(
-          workItem.schemaId,
-          run.stage,
-          markdown,
-        );
-        for (const authorityRef of authorityDispositionOwnerRefs(
-          workItem.schemaId,
-          run.stage,
-          markdown,
-        )) {
+        validateStageDocumentStructure(workItem.schemaId, run.stage, markdown);
+        for (const authorityRef of authorityDispositionOwnerRefs(workItem.schemaId, run.stage, markdown)) {
           const ownerPath = manifest.refs[authorityRef];
           if (ownerPath === undefined) {
-            throw new TypeError(
-              `functional authority disposition references unresolved owner: ${authorityRef}`,
-            );
+            throw new TypeError(`functional authority disposition references unresolved owner: ${authorityRef}`);
           }
-          if (
-            !manifest.authority.p3.some((pattern) =>
-              repositoryPatternMatches(pattern, ownerPath)
-            )
-          ) {
+          if (!manifest.authority.p3.some((pattern) => repositoryPatternMatches(pattern, ownerPath))) {
             throw new TypeError(
               `functional authority disposition owner is not canonical P3 authority: ${authorityRef}`,
             );
@@ -108,8 +112,7 @@ export const persistStageCompletionBatch = async (
         }
         producingOutput = outputEvaluation.output;
       } catch (error) {
-        outputConformanceFailure =
-          error instanceof Error ? error.message : String(error);
+        outputConformanceFailure = error instanceof Error ? error.message : String(error);
       }
     }
   }
@@ -128,22 +131,14 @@ export const persistStageCompletionBatch = async (
   // future R3 artifact is not required here; R3 still re-proves the full closure.
   if (outputConformanceFailure === null && run.stage === "PLAN" && producingOutput !== null) {
     try {
-      const planBytes = readWorkingTreeFile(
-        workItem.repositoryRoot,
-        producingOutput.repositoryPath,
-      );
+      const planBytes = readWorkingTreeFile(workItem.repositoryRoot, producingOutput.repositoryPath);
       if (sha256(planBytes) !== producingOutput.sha256) {
         throw new TypeError("PLAN task-definition proof references stale PLAN bytes");
       }
       // Existing canonical parser owner: one grammar/task-block meaning, shared
       // with authority.ts; no stage-local parser or schema policy.
       parseSignedTaskBlockFromPlan(planBytes);
-      await validateTaskDefinitions(
-        workItem,
-        manifest,
-        [...current.context.artifacts, ...outputArtifacts],
-        planBytes,
-      );
+      await validateTaskDefinitions(workItem, manifest, [...current.context.artifacts, ...outputArtifacts], planBytes);
     } catch (error) {
       const summary = error instanceof Error ? error.message : String(error);
       if (isDeterministicTaskBlockFailure(error)) {
@@ -157,42 +152,29 @@ export const persistStageCompletionBatch = async (
       }
     }
   }
-  const staleReturnTo = current.staleStage ??
+  const staleReturnTo =
+    current.staleStage ??
     (current.context.contextHash !== run.contextHash &&
-      (!workItem.schemaId.endsWith("-v2") || outputConformanceFailure === null)
-      ? run.stage : null);
+    (!workItem.schemaId.endsWith("-v2") || outputConformanceFailure === null)
+      ? run.stage
+      : null);
 
-  if (outputConformanceFailure === null && run.stage === "R3" &&
-      completion.outcome === "READY_FOR_SIGNOFF") {
+  if (outputConformanceFailure === null && run.stage === "R3" && completion.outcome === "READY_FOR_SIGNOFF") {
     try {
       const plans = current.context.artifacts.filter(
-        (artifact) =>
-          artifact.workItemId === workItem.id &&
-          artifact.role === "PLAN",
+        (artifact) => artifact.workItemId === workItem.id && artifact.role === "PLAN",
       );
       if (plans.length !== 1 || plans[0] === undefined) {
-        throw new TypeError(
-          "R3 READY_FOR_SIGNOFF requires exactly one current PLAN artifact",
-        );
+        throw new TypeError("R3 READY_FOR_SIGNOFF requires exactly one current PLAN artifact");
       }
-      const planBytes = readWorkingTreeFile(
-        workItem.repositoryRoot,
-        plans[0].repositoryPath,
-      );
+      const planBytes = readWorkingTreeFile(workItem.repositoryRoot, plans[0].repositoryPath);
       if (sha256(planBytes) !== plans[0].sha256) {
-        throw new TypeError(
-          "R3 READY_FOR_SIGNOFF references stale PLAN bytes",
-        );
+        throw new TypeError("R3 READY_FOR_SIGNOFF references stale PLAN bytes");
       }
       // Same authoritative parser as PLAN completion and authority.ts; R3 may
       // only judge the exact adopted task block, never create a second one.
       parseSignedTaskBlockFromPlan(planBytes);
-      await validateTaskDefinitions(
-        workItem,
-        manifest,
-        [...current.context.artifacts, ...outputArtifacts],
-        planBytes,
-      );
+      await validateTaskDefinitions(workItem, manifest, [...current.context.artifacts, ...outputArtifacts], planBytes);
     } catch (error) {
       const summary = error instanceof Error ? error.message : String(error);
       if (isDeterministicTaskBlockFailure(error)) {
@@ -212,30 +194,28 @@ export const persistStageCompletionBatch = async (
     }
   }
 
-  const allowedR1Completions =
-    completion.stage === "R1"
-      ? allowedR1CompletionsForSchema(workItem.schemaId)
-      : null;
+  const allowedR1Completions = completion.stage === "R1" ? allowedR1CompletionsForSchema(workItem.schemaId) : null;
   const invalidR1Outcome =
-    completion.stage === "R1" &&
-    (
-      allowedR1Completions === null ||
-      !allowedR1Completions.includes(completion.outcome)
-    );
+    completion.stage === "R1" && (allowedR1Completions === null || !allowedR1Completions.includes(completion.outcome));
 
   const currentBeforeSettlement = getRun(runtime, run.id);
-  if (currentBeforeSettlement.status === "CANCELLED") return {run:currentBeforeSettlement,persisted:[]};
+  if (currentBeforeSettlement.status === "CANCELLED") return { run: currentBeforeSettlement, persisted: [] };
   assertOwner();
-  const currentMaterial = await stageSessionMaterialIsCurrent(runtime, workItem, currentBeforeSettlement, current.context);
-  if (!currentMaterial && staleReturnTo === null && outputConformanceFailure === null) {
-    throw productiveInvocationFailure("PRECONDITION_FAILED", new TypeError("stage material changed before conformance settlement"));
-  }
-  const sourceCurrentBeforeSettlementBytes = readWorkingTreeFileIfPresent(
-    workItem.repositoryRoot,
-    workItem.sourcePath,
+  const currentMaterial = await stageSessionMaterialIsCurrent(
+    runtime,
+    workItem,
+    currentBeforeSettlement,
+    current.context,
   );
-  const sourceCurrentBeforeSettlement = sha256(sourceCurrentBeforeSettlementBytes ?? new Uint8Array()) ===
-    workItem.sourceSha256;
+  if (!currentMaterial && staleReturnTo === null && outputConformanceFailure === null) {
+    throw productiveInvocationFailure(
+      "PRECONDITION_FAILED",
+      new TypeError("stage material changed before conformance settlement"),
+    );
+  }
+  const sourceCurrentBeforeSettlementBytes = readWorkingTreeFileIfPresent(workItem.repositoryRoot, workItem.sourcePath);
+  const sourceCurrentBeforeSettlement =
+    sha256(sourceCurrentBeforeSettlementBytes ?? new Uint8Array()) === workItem.sourceSha256;
   const sourceReturnTo = sourceCurrentBeforeSettlement ? null : "R1";
   return withTransaction(runtime.database, () => {
     const currentRun = getRun(runtime, run.id);
@@ -243,49 +223,54 @@ export const persistStageCompletionBatch = async (
       return { run: currentRun, persisted: [] };
     }
     if (currentRun.status !== "RUNNING") {
-      throw new TypeError(
-        `STAGE Run cannot accept provider result from status ${currentRun.status}`,
-      );
+      throw new TypeError(`STAGE Run cannot accept provider result from status ${currentRun.status}`);
     }
     assertOwner();
 
     const currentWorkItem = getWorkItem(runtime, run.workItemId);
-    if (currentWorkItem.stage !== workItem.stage || currentWorkItem.status !== "ACTIVE" ||
-        currentRun.contextHash !== run.contextHash) {
+    if (
+      currentWorkItem.stage !== workItem.stage ||
+      currentWorkItem.status !== "ACTIVE" ||
+      currentRun.contextHash !== run.contextHash
+    ) {
       throw new TypeError("stage completion owner changed during the productive turn");
     }
     const sourceCurrentAtSettlementBytes = readWorkingTreeFileIfPresent(
       currentWorkItem.repositoryRoot,
       currentWorkItem.sourcePath,
     );
-    const sourceCurrentAtSettlement = sha256(sourceCurrentAtSettlementBytes ?? new Uint8Array()) ===
-      currentWorkItem.sourceSha256;
-    const settlementReturnTo = sourceCurrentAtSettlement
-      ? (sourceReturnTo ?? staleReturnTo)
-      : "R1";
+    const sourceCurrentAtSettlement =
+      sha256(sourceCurrentAtSettlementBytes ?? new Uint8Array()) === currentWorkItem.sourceSha256;
+    const settlementReturnTo = sourceCurrentAtSettlement ? (sourceReturnTo ?? staleReturnTo) : "R1";
     if (outputConformanceFailure === null && producingOutput !== null) {
       const currentBindings = currentStageCompletionArtifacts(runtime, currentWorkItem, completion.stage);
-      const currentBinding = currentBindings.find((artifact) => artifact.id === producingOutput!.id);
-      if (currentBinding === undefined ||
-          canonicalJson(currentBinding) !== canonicalJson(producingOutput) ||
-          sha256(readWorkingTreeFile(currentWorkItem.repositoryRoot, producingOutput.repositoryPath)) !== producingOutput.sha256) {
+      const currentBinding = currentBindings.find((artifact) => artifact.id === producingOutput?.id);
+      if (
+        currentBinding === undefined ||
+        canonicalJson(currentBinding) !== canonicalJson(producingOutput) ||
+        sha256(readWorkingTreeFile(currentWorkItem.repositoryRoot, producingOutput.repositoryPath)) !==
+          producingOutput.sha256
+      ) {
         outputConformanceFailure = "stage completion binding changed after the productive prompt";
       }
     }
-    const completionEvidence = [...new Map(
-      [...confirmTurn(), ...payloads.flatMap(evidenceRefsInPayload)]
-        .map(ref => [ref.relativePath + "\0" + ref.sha256, ref] as const),
-    ).values()];
+    const completionEvidence = [
+      ...new Map(
+        [...confirmTurn(), ...payloads.flatMap(evidenceRefsInPayload)].map(
+          (ref) => [`${ref.relativePath}\0${ref.sha256}`, ref] as const,
+        ),
+      ).values(),
+    ];
     assertOwner();
     const persisted = persistProviderEvents(runtime, currentRun, payloads);
-    if (!durableDecisionCompletionIsAdmitted(
-      currentRun,
-      listRunEvents(runtime, currentRun.id),
-      historicalDecisionEvidence,
-    )) {
-      throw new TypeError(
-        "STAGE completion lacks rationale for the exact selected decision input",
-      );
+    if (
+      !durableDecisionCompletionIsAdmitted(
+        currentRun,
+        listRunEvents(runtime, currentRun.id),
+        historicalDecisionEvidence,
+      )
+    ) {
+      throw new TypeError("STAGE completion lacks rationale for the exact selected decision input");
     }
 
     if (settlementReturnTo !== null) {
@@ -366,8 +351,7 @@ export const persistStageCompletionBatch = async (
         tag: "CONFORMANCE_FAILED",
         stage: "R1",
         defectiveLayer: null,
-        summary:
-          `R1 outcome ${completion.outcome} is invalid for schema ${workItem.schemaId}`,
+        summary: `R1 outcome ${completion.outcome} is invalid for schema ${workItem.schemaId}`,
         evidence: [],
       });
       updateWorkItemLifecycle(runtime.database, workItem.id, transition);
@@ -388,11 +372,7 @@ export const persistStageCompletionBatch = async (
     for (const output of outputArtifacts) {
       for (const dependency of current.context.artifacts) {
         if (output.id === dependency.id) continue;
-        storeArtifactDependency(
-          runtime.database,
-          output.id,
-          dependency.id,
-        );
+        storeArtifactDependency(runtime.database, output.id, dependency.id);
       }
     }
     appendRunEvent(runtime, run.id, {
@@ -421,14 +401,16 @@ export const startAcceptedConformanceRunUnlocked = async (
   startStageRunUnlocked: StageRunWake,
 ): Promise<Run> => {
   const decision = getRunEvent(runtime, decisionEventId);
-  if (decision.event.tag !== "STAGE_DECISION_RECORDED" ||
-      decision.event.decision.tag !== "ACCEPT") {
+  if (decision.event.tag !== "STAGE_DECISION_RECORDED" || decision.event.decision.tag !== "ACCEPT") {
     throw new TypeError("conformance requires the exact human ACCEPT decision");
   }
   const predecessor = getRun(runtime, decision.runId);
   const workItem = getWorkItem(runtime, predecessor.workItemId);
-  if (workItem.stage !== decision.event.owningStage || workItem.status !== "ACTIVE" ||
-      !isPreSignoffStage(workItem.stage)) {
+  if (
+    workItem.stage !== decision.event.owningStage ||
+    workItem.status !== "ACTIVE" ||
+    !isPreSignoffStage(workItem.stage)
+  ) {
     throw new TypeError("conformance requires the current ACTIVE owning stage");
   }
   const target = decision.event.decision.target;
@@ -439,12 +421,16 @@ export const startAcceptedConformanceRunUnlocked = async (
       throw new TypeError("conformance ArtifactRef is foreign to the WorkItem");
     }
   } else {
-    const disposition = listRunEvents(runtime, predecessor.id).find((event) =>
-      event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-      event.event.proposalEventId === target.proposalEventId &&
-      event.event.disposition === "ADOPTED");
-    if (disposition?.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
-        disposition.event.adoptedArtifactRefId === null) {
+    const disposition = listRunEvents(runtime, predecessor.id).find(
+      (event) =>
+        event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+        event.event.proposalEventId === target.proposalEventId &&
+        event.event.disposition === "ADOPTED",
+    );
+    if (
+      disposition?.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
+      disposition.event.adoptedArtifactRefId === null
+    ) {
       throw new TypeError("conformance requires the exact adopted output of the accepted draft");
     }
     artifactRefId = disposition.event.adoptedArtifactRefId;
@@ -483,17 +469,13 @@ export const submitStageDecisionUnlocked = async (
   const owningStage = workItem.stage as "R1" | "R2" | "DESIGN" | "PLAN" | "R3" | "AWAITING_SIGNOFF";
   const events = listRunEvents(runtime, run.id);
   const latest = events.at(-1)?.sequence ?? 0;
-  if (command.expectedRunEventSequence !== latest)
-    throw new TypeError("stage decision event sequence is stale");
-  if (runtime.stageTurnTasks.has(run.id))
-    throw new TypeError("stage decision cannot precede an owning turn");
+  if (command.expectedRunEventSequence !== latest) throw new TypeError("stage decision event sequence is stale");
+  if (runtime.stageTurnTasks.has(run.id)) throw new TypeError("stage decision cannot precede an owning turn");
 
   const runs = listRuns(runtime, workItemId);
   const allEvents = runs.flatMap((value) => listRunEvents(runtime, value.id));
   const preSignoff = !signoffOwner && isPreSignoffStage(workItem.stage);
-  const draftInput = preSignoff
-    ? { workItemId, stage: workItem.stage, runs, events: allEvents }
-    : undefined;
+  const draftInput = preSignoff ? { workItemId, stage: workItem.stage, runs, events: allEvents } : undefined;
   const decision = command.decision;
   const acceptedTarget = decision.tag === "ACCEPT" ? decision.target : null;
   const outcomeEvent = events.findLast((event) => event.event.tag === "STAGE_OUTCOME_PROPOSED");
@@ -503,15 +485,19 @@ export const submitStageDecisionUnlocked = async (
   // question/outcome/draft/return reconstruction remains in this owner.
   if (preSignoff && draftInput !== undefined && outcomeEvent?.event.tag === "STAGE_OUTCOME_PROPOSED") {
     const input: StageDecisionInput = {
-      workItem, run, runs, events: allEvents,
+      workItem,
+      run,
+      runs,
+      events: allEvents,
       artifacts: listArtifacts(runtime, workItemId),
       completion: outcomeEvent.event.completion,
       expectedRunEventSequence: command.expectedRunEventSequence,
       draftInput,
     };
-    const admitted = decision.tag === "ACCEPT"
-      ? stageDecisionIsAdmitted(input, decision)
-      : decision.tag === "RETURN" && stageReturnIsAdmitted(input, decision);
+    const admitted =
+      decision.tag === "ACCEPT"
+        ? stageDecisionIsAdmitted(input, decision)
+        : decision.tag === "RETURN" && stageReturnIsAdmitted(input, decision);
     if (!admitted) throw new TypeError("stage decision is not admitted by the current owner");
   } else if (preSignoff) {
     if (draftInput !== undefined && deriveProposalDecision(draftInput).tag === "ADOPTION_IN_PROGRESS")
@@ -522,8 +508,11 @@ export const submitStageDecisionUnlocked = async (
 
   if (decision.tag === "ACCEPT" && acceptedTarget !== null) {
     const outcome = events.find((event) => event.id === decision.outcomeEventId);
-    if (outcome?.event.tag !== "STAGE_OUTCOME_PROPOSED" || outcome.runId !== run.id ||
-        outcome.event.completion.stage !== workItem.stage)
+    if (
+      outcome?.event.tag !== "STAGE_OUTCOME_PROPOSED" ||
+      outcome.runId !== run.id ||
+      outcome.event.completion.stage !== workItem.stage
+    )
       throw new TypeError("ACCEPT requires the still-current typed outcome of this stage");
     const recorded = withTransaction(runtime.database, () => {
       const current = listRunEvents(runtime, run.id);
@@ -544,36 +533,32 @@ export const submitStageDecisionUnlocked = async (
       const proposalEvent = events.find((candidate) => candidate.id === proposalId);
       if (proposalEvent?.event.tag !== "ARTIFACT_PROPOSAL_CREATED")
         throw new TypeError("ACCEPT target is not the current reviewed draft");
-      await withRepositoryMutation(
-        runtime,
-        workItem.repositoryRoot,
-        [proposalEvent.event.targetPath],
-        () => adoptArtifactProposalUnlocked(runtime, proposalId, false),
+      await withRepositoryMutation(runtime, workItem.repositoryRoot, [proposalEvent.event.targetPath], () =>
+        adoptArtifactProposalUnlocked(runtime, proposalId, false),
       );
     }
     // The decision durably precedes its internal effect. If conformance
     // admission fails, the recorded ACCEPT is recovered by the existing
     // reconciliation owner; it is never re-recorded or faked.
-    const conformance = await startAcceptedConformanceRunUnlocked(
-      runtime, recorded.id, startStageRunUnlocked);
+    const conformance = await startAcceptedConformanceRunUnlocked(runtime, recorded.id, startStageRunUnlocked);
     const settledEvents = listRunEvents(runtime, run.id);
     if (!stageAcceptanceIsCurrent(settledEvents, outcome.event.completion))
       throw new TypeError("accepted outcome is no longer current after conformance admission");
     if (conformance.workItemId !== workItemId || !isPreSignoffStage(conformance.stage))
       throw new TypeError("conformance Run is not the exact admitted successor");
     const started = getRun(runtime, conformance.id);
-    const startEvent = listRunEvents(runtime, started.id).find((event) =>
-      event.event.tag === "STAGE_STARTED");
-    if (startEvent?.event.tag !== "STAGE_STARTED" ||
-        startEvent.event.continuedFromRunId !== run.id ||
-        !("acceptedDecisionEventId" in startEvent.event) ||
-        startEvent.event.acceptedDecisionEventId !== recorded.id)
+    const startEvent = listRunEvents(runtime, started.id).find((event) => event.event.tag === "STAGE_STARTED");
+    if (
+      startEvent?.event.tag !== "STAGE_STARTED" ||
+      startEvent.event.continuedFromRunId !== run.id ||
+      !("acceptedDecisionEventId" in startEvent.event) ||
+      startEvent.event.acceptedDecisionEventId !== recorded.id
+    )
       throw new TypeError("conformance Run does not consume the exact recorded ACCEPT");
     return recorded;
   }
 
-  if (decision.tag !== "RETURN")
-    throw new TypeError("stage decision requires an ACCEPT or RETURN outcome");
+  if (decision.tag !== "RETURN") throw new TypeError("stage decision requires an ACCEPT or RETURN outcome");
   const target: "R1" | "R2" | "DESIGN" | "PLAN" | "R3" = decision.returnTo;
   if (!signoffOwner && stageRank(target) >= stageRank(workItem.stage))
     throw new TypeError("RETURN requires an exact earlier reached owner");
@@ -588,8 +573,7 @@ export const submitStageDecisionUnlocked = async (
     });
     // Settle the exact unaccepted head; a durable intent was fenced above.
     const draft = current.findLast((event) => event.event.tag === "ARTIFACT_PROPOSAL_CREATED");
-    if (draft?.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
-        proposalDisposition(runtime, draft) === null) {
+    if (draft?.event.tag === "ARTIFACT_PROPOSAL_CREATED" && proposalDisposition(runtime, draft) === null) {
       appendRunEvent(runtime, run.id, {
         tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
         proposalEventId: draft.id,
@@ -599,12 +583,18 @@ export const submitStageDecisionUnlocked = async (
     }
     // A sign-off return uses the already terminal R3 Run; it must not be
     // rewritten or fabricated as an active attempt.
-    if (!signoffOwner) updateRun(runtime, run.id, {
-      status: "CANCELLED", terminalClassification: null,
-      endedAt: nowIsoDateTime(), providerSessionId: null,
-    });
-    updateWorkItemLifecycle(runtime.database, workItemId,
-      transitionWorkItem(workItem, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner: target }));
+    if (!signoffOwner)
+      updateRun(runtime, run.id, {
+        status: "CANCELLED",
+        terminalClassification: null,
+        endedAt: nowIsoDateTime(),
+        providerSessionId: null,
+      });
+    updateWorkItemLifecycle(
+      runtime.database,
+      workItemId,
+      transitionWorkItem(workItem, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner: target }),
+    );
     return recorded;
   });
 };

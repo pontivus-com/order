@@ -1,29 +1,52 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 
-import { MarkdownTextSchema, WorkItemIdSchema, WorkItemSourceDiagnosticSchema, WorkItemSourcePathSchema, type ExpectedHashWriteResult, type ProjectId, type RepositoryPath, type Sha256, type WorkItemSourceDiagnostic, type WorkItemSourcePath, type WorkItemSourceSnapshot, type WorkItemTitle } from "../core/contracts.ts";
-import { isUnsupportedWorkItemSchemaFailure, parseWorkItemSourceMarkdown, workItemArchiveMarkerPath, workItemSourcePathForId } from "../core/work-item-source.ts";
-import { createRegularFileExclusive, fsyncParent, removeRegularFileExpectedHash, replaceRegularFileExpectedHash } from "./file-write.ts";
+import {
+  type ExpectedHashWriteResult,
+  MarkdownTextSchema,
+  type ProjectId,
+  type RepositoryPath,
+  type Sha256,
+  WorkItemIdSchema,
+  type WorkItemSourceDiagnostic,
+  WorkItemSourceDiagnosticSchema,
+  type WorkItemSourcePath,
+  WorkItemSourcePathSchema,
+  type WorkItemSourceSnapshot,
+  type WorkItemTitle,
+} from "../core/contracts.ts";
+import {
+  isUnsupportedWorkItemSchemaFailure,
+  parseWorkItemSourceMarkdown,
+  workItemArchiveMarkerPath,
+  workItemSourcePathForId,
+} from "../core/work-item-source.ts";
+import {
+  createRegularFileExclusive,
+  fsyncParent,
+  removeRegularFileExpectedHash,
+  replaceRegularFileExpectedHash,
+} from "./file-write.ts";
+
 export { isFilePublicationUncertain } from "./file-write.ts";
+
 import { sha256 } from "./runtime.ts";
 
 const decodeUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 const WORK_ITEM_ROOT_ACCESS_FAILURE = "WORK_ITEM_ROOT_ACCESS_FAILURE";
 
-type WorkItemRootAccessFailure = Error & Readonly<{
-  orderCode: typeof WORK_ITEM_ROOT_ACCESS_FAILURE;
-}>;
+type WorkItemRootAccessFailure = Error &
+  Readonly<{
+    orderCode: typeof WORK_ITEM_ROOT_ACCESS_FAILURE;
+  }>;
 
 const workItemRootAccessFailure = (error: unknown): WorkItemRootAccessFailure =>
-  Object.assign(
-    error instanceof Error ? error : new TypeError(String(error)),
-    { orderCode: WORK_ITEM_ROOT_ACCESS_FAILURE } as const,
-  );
+  Object.assign(error instanceof Error ? error : new TypeError(String(error)), {
+    orderCode: WORK_ITEM_ROOT_ACCESS_FAILURE,
+  } as const);
 
-export const isWorkItemRootAccessFailure = (
-  error: unknown,
-): error is WorkItemRootAccessFailure =>
+export const isWorkItemRootAccessFailure = (error: unknown): error is WorkItemRootAccessFailure =>
   typeof error === "object" &&
   error !== null &&
   "orderCode" in error &&
@@ -42,16 +65,9 @@ const canonicalRoot = (root: string): string => {
 };
 
 const enoent = (error: unknown): boolean =>
-  typeof error === "object" &&
-  error !== null &&
-  "code" in error &&
-  (error as { code?: unknown }).code === "ENOENT";
+  typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === "ENOENT";
 
-const absoluteSourcePath = (
-  root: string,
-  path: WorkItemSourcePath,
-  requireExisting: boolean,
-): string => {
+const absoluteSourcePath = (root: string, path: WorkItemSourcePath, requireExisting: boolean): string => {
   const canonical = canonicalRoot(root);
   const relativePath = WorkItemSourcePathSchema.parse(path);
   const target = resolve(canonical, relativePath);
@@ -77,29 +93,21 @@ const absoluteSourcePath = (
   return target;
 };
 
-export type ParsedWorkItemSource = Readonly<
-  WorkItemSourceSnapshot & { title: WorkItemTitle }
->;
+export type ParsedWorkItemSource = Readonly<WorkItemSourceSnapshot & { title: WorkItemTitle }>;
 
-export const readWorkItemSource = (
-  root: string,
-  path: WorkItemSourcePath,
-): ParsedWorkItemSource => {
+export const readWorkItemSource = (root: string, path: WorkItemSourcePath): ParsedWorkItemSource => {
   const target = absoluteSourcePath(root, path, true);
   const bytes = new Uint8Array(readFileSync(target));
   const markdown = MarkdownTextSchema.parse(decodeUtf8.decode(bytes));
   return parseWorkItemSourceMarkdown(path, sha256(bytes), markdown);
 };
 
-const workItemsDirectory = (
-  repositoryRoot: string,
-  workItemsRoot: RepositoryPath,
-  create: boolean,
-): string => {
+const workItemsDirectory = (repositoryRoot: string, workItemsRoot: RepositoryPath, create: boolean): string => {
   const repository = canonicalRoot(repositoryRoot);
-  const relativeRoot = WorkItemSourcePathSchema.parse(
-    workItemsRoot + "/placeholder.md",
-  ).slice(0, -"/placeholder.md".length);
+  const relativeRoot = WorkItemSourcePathSchema.parse(`${workItemsRoot}/placeholder.md`).slice(
+    0,
+    -"/placeholder.md".length,
+  );
   const target = resolve(repository, relativeRoot);
   if (!target.startsWith(repository + sep)) {
     throw new TypeError("WorkItem document root escapes repository");
@@ -109,10 +117,10 @@ const workItemsDirectory = (
   let current = repository;
   for (const segment of relativeRoot.split("/")) {
     current = join(current, segment);
-    const stat = lstatSync(current, {throwIfNoEntry:false});
+    const stat = lstatSync(current, { throwIfNoEntry: false });
     if (stat === undefined) {
       if (!create) return target;
-      mkdirSync(current, {mode:0o755});
+      mkdirSync(current, { mode: 0o755 });
       fsyncParent(current);
     } else if (stat.isSymbolicLink() || !stat.isDirectory()) {
       throw new TypeError("project WorkItem root must be a regular directory without symlink ancestors");
@@ -121,17 +129,15 @@ const workItemsDirectory = (
   return target;
 };
 
-export const assertWorkItemsDirectory = (
-  repositoryRoot: string,
-  workItemsRoot: RepositoryPath,
-): void => {
-  try { workItemsDirectory(repositoryRoot,workItemsRoot,false); }
-  catch (error) { throw workItemRootAccessFailure(error); }
+export const assertWorkItemsDirectory = (repositoryRoot: string, workItemsRoot: RepositoryPath): void => {
+  try {
+    workItemsDirectory(repositoryRoot, workItemsRoot, false);
+  } catch (error) {
+    throw workItemRootAccessFailure(error);
+  }
 };
 
-export const scanLegacyV2WorkItemSourcesForInstall = (
-  legacyRoot: string,
-): readonly ParsedWorkItemSource[] => {
+export const scanLegacyV2WorkItemSourcesForInstall = (legacyRoot: string): readonly ParsedWorkItemSource[] => {
   const canonical = canonicalRoot(legacyRoot);
   const paths: WorkItemSourcePath[] = [];
   const visit = (absolute: string): void => {
@@ -143,11 +149,7 @@ export const scanLegacyV2WorkItemSourcesForInstall = (
         continue;
       }
       if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
-      paths.push(
-        WorkItemSourcePathSchema.parse(
-          relative(canonical, target).split(sep).join("/"),
-        ),
-      );
+      paths.push(WorkItemSourcePathSchema.parse(relative(canonical, target).split(sep).join("/")));
     }
   };
   visit(canonical);
@@ -176,61 +178,58 @@ export const scanWorkItemSources = (
 
   const sources: ParsedWorkItemSource[] = [];
   const diagnostics: WorkItemSourceDiagnostic[] = [];
-  for (const entry of readdirSync(root, { withFileTypes: true }).sort((a, b) =>
-    a.name.localeCompare(b.name)
-  )) {
+  for (const entry of readdirSync(root, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     const id = WorkItemIdSchema.safeParse(entry.name);
     if (!id.success) continue;
     const path = workItemSourcePathForId(workItemsRoot, id.data);
     if (entry.isSymbolicLink() || !entry.isDirectory()) {
-      diagnostics.push(WorkItemSourceDiagnosticSchema.parse({
-        projectId,
-        path,
-        workItemId: id.data,
-        code: "INVALID_SOURCE",
-        detail: "WorkItem source directory must be a regular directory",
-      }));
+      diagnostics.push(
+        WorkItemSourceDiagnosticSchema.parse({
+          projectId,
+          path,
+          workItemId: id.data,
+          code: "INVALID_SOURCE",
+          detail: "WorkItem source directory must be a regular directory",
+        }),
+      );
       continue;
     }
     try {
       const source = readWorkItemSource(repositoryRoot, path);
       if (source.metadata.id !== id.data) {
-        diagnostics.push(WorkItemSourceDiagnosticSchema.parse({
-          projectId,
-          path,
-          workItemId: source.metadata.id,
-          code: "INVALID_SOURCE",
-          detail: "WorkItem source id does not match its deterministic directory",
-        }));
+        diagnostics.push(
+          WorkItemSourceDiagnosticSchema.parse({
+            projectId,
+            path,
+            workItemId: source.metadata.id,
+            code: "INVALID_SOURCE",
+            detail: "WorkItem source id does not match its deterministic directory",
+          }),
+        );
         continue;
       }
       sources.push(source);
     } catch (error) {
-      const code = typeof error === "object" &&
+      const code =
+        typeof error === "object" &&
         error !== null &&
         "code" in error &&
         typeof (error as { code?: unknown }).code === "string"
           ? (error as { code: string }).code
           : null;
       if (code === "ENOENT") continue;
-      if (
-        code === "EACCES" ||
-        code === "EPERM" ||
-        code === "EIO" ||
-        code === "EMFILE" ||
-        code === "ENFILE"
-      ) {
+      if (code === "EACCES" || code === "EPERM" || code === "EIO" || code === "EMFILE" || code === "ENFILE") {
         throw error;
       }
-      diagnostics.push(WorkItemSourceDiagnosticSchema.parse({
-        projectId,
-        path,
-        workItemId: id.data,
-        code: isUnsupportedWorkItemSchemaFailure(error)
-          ? "UNSUPPORTED_SCHEMA"
-          : "INVALID_SOURCE",
-        detail: error instanceof Error ? error.message : String(error),
-      }));
+      diagnostics.push(
+        WorkItemSourceDiagnosticSchema.parse({
+          projectId,
+          path,
+          workItemId: id.data,
+          code: isUnsupportedWorkItemSchemaFailure(error) ? "UNSUPPORTED_SCHEMA" : "INVALID_SOURCE",
+          detail: error instanceof Error ? error.message : String(error),
+        }),
+      );
     }
   }
   return { sources, diagnostics };

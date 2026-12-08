@@ -14,14 +14,7 @@ export type WorkbenchDocumentProps = Readonly<{
   }>;
 }>;
 
-export const WorkbenchDocument = ({
-  title,
-  description,
-  status,
-  action,
-  content,
-  details,
-}: WorkbenchDocumentProps) => (
+export const WorkbenchDocument = ({ title, description, status, action, content, details }: WorkbenchDocumentProps) => (
   <section className="order-workbench-document" data-testid="workbench-document">
     <WorkbenchSectionHeader
       title={title}

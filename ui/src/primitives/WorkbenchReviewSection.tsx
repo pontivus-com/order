@@ -8,12 +8,7 @@ export type WorkbenchReviewSectionProps = Readonly<{
   content: ReactNode;
 }>;
 
-export const WorkbenchReviewSection = ({
-  id,
-  title,
-  description,
-  content,
-}: WorkbenchReviewSectionProps) => (
+export const WorkbenchReviewSection = ({ id, title, description, content }: WorkbenchReviewSectionProps) => (
   <section className="order-workbench-review-section" data-review-section={id}>
     <WorkbenchSectionHeader title={title} description={description} />
     <div className="order-workbench-review-section-content">{content}</div>

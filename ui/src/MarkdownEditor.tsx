@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Markdown } from "@astryxdesign/core/Markdown";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { type FormEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { type ExpectedHashWriteResult, type Sha256 } from "../../src/core/contracts.ts";
-import { MarkdownSourceEditor, type MarkdownSourceEditorHandle } from "./MarkdownSourceEditor.tsx";
+import type { ExpectedHashWriteResult, Sha256 } from "../../src/core/contracts.ts";
 import { isCurrentStateConflict, sourceSettlementDiagnostic } from "./http.ts";
+import { MarkdownSourceEditor, type MarkdownSourceEditorHandle } from "./MarkdownSourceEditor.tsx";
 import type { MarkdownFormatCommand } from "./markdown-source-formatting.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchIcon, type WorkbenchIconName } from "./primitives/WorkbenchIcon.tsx";
@@ -122,15 +122,18 @@ export const MarkdownEditor = ({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [editing, setEditing] = useState(externalSubmit && !readOnly);
   const editablePresentationMode = useRef<MarkdownPresentationMode>(externalSubmit ? "EDIT" : "SPLIT");
-  const [presentationMode, setPresentationMode] =
-    useState<MarkdownPresentationMode>(editablePresentationMode.current);
+  const [presentationMode, setPresentationMode] = useState<MarkdownPresentationMode>(editablePresentationMode.current);
 
   const textDirty = buffer !== loadedMarkdown;
   const dirty = textDirty || externalDirty;
-  const hasConflict = conflicted || externalConflict || settlementRequired ||
+  const hasConflict =
+    conflicted ||
+    externalConflict ||
+    settlementRequired ||
     (dirty && sha256 !== loadedSha256 && !currentReadbackUnavailable);
   const sourceVisible = editing && presentationMode !== "PREVIEW";
-  const formattingDisabled = readOnly || saveDisabled || currentReadbackUnavailable || hasConflict || saving || !sourceVisible;
+  const formattingDisabled =
+    readOnly || saveDisabled || currentReadbackUnavailable || hasConflict || saving || !sourceVisible;
 
   // Keep the owning navigation guard in sync with the rendered dirty state
   // before the browser can act on a newly clean editor.
@@ -150,7 +153,8 @@ export const MarkdownEditor = ({
   useEffect(() => () => onDirtyChangeRef.current?.(false), []);
 
   useEffect(() => {
-    if ((readOnly || (!externalSubmit && currentReadbackUnavailable)) && !dirty && !hasConflict && !saving) setEditing(false);
+    if ((readOnly || (!externalSubmit && currentReadbackUnavailable)) && !dirty && !hasConflict && !saving)
+      setEditing(false);
   }, [externalSubmit, readOnly, currentReadbackUnavailable, dirty, hasConflict, saving]);
 
   useEffect(() => {
@@ -167,8 +171,7 @@ export const MarkdownEditor = ({
       // observed. Establish the new baseline from the exact submitted text
       // without touching the live buffer: text typed after submit stays dirty
       // instead of being silently rebased or a false conflict report.
-      if (submittedMutation.resultSha256 !== null &&
-          sha256 === submittedMutation.resultSha256) {
+      if (submittedMutation.resultSha256 !== null && sha256 === submittedMutation.resultSha256) {
         setLoadedSha256(sha256);
         setLoadedMarkdown(submittedMutation.markdown);
         setSubmittedMutation(null);
@@ -236,10 +239,14 @@ export const MarkdownEditor = ({
       const result = await onSave(loadedSha256, buffer);
       if (result.tag === "STALE") {
         setConflicted(true);
-        setSubmittedMutation((current) => current === null ? null : {
-          ...current,
-          resultSha256: null,
-        });
+        setSubmittedMutation((current) =>
+          current === null
+            ? null
+            : {
+                ...current,
+                resultSha256: null,
+              },
+        );
         return;
       }
       if (externalSubmit) {
@@ -252,10 +259,14 @@ export const MarkdownEditor = ({
         editablePresentationMode.current = "EDIT";
         setPresentationMode("EDIT");
       } else {
-        setSubmittedMutation((current) => current === null ? null : {
-          ...current,
-          resultSha256: result.sha256,
-        });
+        setSubmittedMutation((current) =>
+          current === null
+            ? null
+            : {
+                ...current,
+                resultSha256: result.sha256,
+              },
+        );
       }
     } catch (error) {
       // Lane F's typed source-settlement diagnostic is the only signal that
@@ -403,7 +414,15 @@ export const MarkdownEditor = ({
           {toolbarAccessory}
           <WorkbenchStatus
             tone={saving || submittedMutation !== null ? "info" : dirty ? "warning" : "success"}
-            label={saving ? "Saving…" : submittedMutation !== null ? "Waiting for readback" : dirty ? "Unsaved" : "No unsaved edits"}
+            label={
+              saving
+                ? "Saving…"
+                : submittedMutation !== null
+                  ? "Waiting for readback"
+                  : dirty
+                    ? "Unsaved"
+                    : "No unsaved edits"
+            }
           />
           {externalSubmit ? null : (
             <>
@@ -414,11 +433,7 @@ export const MarkdownEditor = ({
                 loading={saving}
                 disabled={readOnly || saveDisabled || currentReadbackUnavailable || !dirty || hasConflict || saving}
               />
-              <WorkbenchAction
-                label="Cancel"
-                disabled={saving}
-                onClick={cancel}
-              />
+              <WorkbenchAction label="Cancel" disabled={saving} onClick={cancel} />
             </>
           )}
         </div>
@@ -426,7 +441,11 @@ export const MarkdownEditor = ({
 
       <div className="order-editor-notices">
         {currentReadbackUnavailable ? (
-          <WorkbenchNotice tone="warning" title="Current document readback unavailable" description="The exact loaded document and unsaved buffer are retained. Saving and reloading are unavailable until the current identity is observed." />
+          <WorkbenchNotice
+            tone="warning"
+            title="Current document readback unavailable"
+            description="The exact loaded document and unsaved buffer are retained. Saving and reloading are unavailable until the current identity is observed."
+          />
         ) : null}
         {dirty && !readOnly && !saveDisabled && !hasConflict && saveConsequence !== undefined ? (
           <WorkbenchNotice tone="info" title="Effect of saving" description={saveConsequence} />
@@ -435,40 +454,42 @@ export const MarkdownEditor = ({
           <WorkbenchNotice
             tone="danger"
             title={settlementRequired ? "Source settlement required" : "Canonical document changed"}
-            description={settlementRequired ? "The submitted buffer is retained. Reconcile the source before retrying, or explicitly discard the buffer and reload." : "The canonical file changed while this buffer was open. The local buffer was not rebased or overwritten."}
-            action={externalSubmit ? undefined : <WorkbenchAction label="Reload current" disabled={currentReadbackUnavailable || saving} onClick={reloadCurrent} />}
+            description={
+              settlementRequired
+                ? "The submitted buffer is retained. Reconcile the source before retrying, or explicitly discard the buffer and reload."
+                : "The canonical file changed while this buffer was open. The local buffer was not rebased or overwritten."
+            }
+            action={
+              externalSubmit ? undefined : (
+                <WorkbenchAction
+                  label="Reload current"
+                  disabled={currentReadbackUnavailable || saving}
+                  onClick={reloadCurrent}
+                />
+              )
+            }
           />
         ) : null}
-        {saveError ? (
-          <WorkbenchNotice
-            tone="danger"
-            title="Document save failed"
-            description={saveError}
-          />
-        ) : null}
+        {saveError ? <WorkbenchNotice tone="danger" title="Document save failed" description={saveError} /> : null}
       </div>
 
       <div
-        className={"order-editor-body order-editor-mode-" + presentationMode.toLowerCase()}
+        className={`order-editor-body order-editor-mode-${presentationMode.toLowerCase()}`}
         data-testid="markdown-editor-body"
       >
         <div
-          className={"order-editor-source-pane" + (sourceVisible ? "" : " order-editor-source-pane-hidden")}
+          className={`order-editor-source-pane${sourceVisible ? "" : " order-editor-source-pane-hidden"}`}
           aria-hidden={sourceVisible ? undefined : true}
         >
           <MarkdownSourceEditor
             ref={sourceEditorRef}
             value={buffer}
             disabled={readOnly || saveDisabled || currentReadbackUnavailable || hasConflict || saving}
-            ariaLabel={sourceLabel + " Markdown source"}
+            ariaLabel={`${sourceLabel} Markdown source`}
             onChange={setBuffer}
           />
         </div>
-        {presentationMode !== "EDIT" ? (
-          <div className="order-editor-preview-pane">
-            {preview}
-          </div>
-        ) : null}
+        {presentationMode !== "EDIT" ? <div className="order-editor-preview-pane">{preview}</div> : null}
       </div>
     </>
   );
@@ -477,8 +498,12 @@ export const MarkdownEditor = ({
       {editor}
     </div>
   ) : (
-    <form className="order-markdown-editor" onSubmit={submit}
-      data-loaded-sha256={loadedSha256} data-current-sha256={sha256}>
+    <form
+      className="order-markdown-editor"
+      onSubmit={submit}
+      data-loaded-sha256={loadedSha256}
+      data-current-sha256={sha256}
+    >
       {editor}
     </form>
   );

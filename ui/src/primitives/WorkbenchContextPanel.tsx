@@ -1,6 +1,6 @@
 import type { ReactElement } from "react";
 import { WorkbenchAction } from "./WorkbenchAction.tsx";
-import { WorkbenchSection, type WorkbenchSectionProps } from "./WorkbenchSection.tsx";
+import type { WorkbenchSection, WorkbenchSectionProps } from "./WorkbenchSection.tsx";
 
 export const WorkbenchContextPanel = ({
   title,

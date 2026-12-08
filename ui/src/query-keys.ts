@@ -1,5 +1,22 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { ApprovalId, Approval, CandidateReviewEvent, CandidateReviewEventId, WorkItem, AuthorityRef, ExecutionTaskId, ExecutionTask, ExecutionTaskAction, Sha256, ArtifactRefId, EvidencePath, OpenCodeAccountLoginAttemptId, RunEventId, RunId, WorkItemId } from "../../src/core/contracts.ts";
+import type {
+  Approval,
+  ApprovalId,
+  ArtifactRefId,
+  AuthorityRef,
+  CandidateReviewEvent,
+  CandidateReviewEventId,
+  EvidencePath,
+  ExecutionTask,
+  ExecutionTaskAction,
+  ExecutionTaskId,
+  OpenCodeAccountLoginAttemptId,
+  RunEventId,
+  RunId,
+  Sha256,
+  WorkItem,
+  WorkItemId,
+} from "../../src/core/contracts.ts";
 
 export const workbenchQueryKeys = {
   workItems: ["workItems"] as const,
@@ -24,55 +41,65 @@ export const workbenchQueryKeys = {
   stageDecisionRoot: ["stageDecision"] as const,
   qaHoldRoot: ["qaHold"] as const,
 
-  workItem: (workItemId: WorkItemId) =>
-    ["workItem", workItemId] as const,
-  authorityCurrentness: (workItemId: WorkItemId, stage: WorkItem["stage"], identity: string | null, sequence: number, status: string | null) =>
-    ["workItem", workItemId, "authority-currentness", stage, identity, sequence, status] as const,
-  workItemSource: (workItemId: WorkItemId) =>
-    ["workItemSource", workItemId] as const,
-  workItemDocumentationGitStatus: (workItemId: WorkItemId) =>
-    ["workItemDocumentationGitStatus", workItemId] as const,
+  workItem: (workItemId: WorkItemId) => ["workItem", workItemId] as const,
+  authorityCurrentness: (
+    workItemId: WorkItemId,
+    stage: WorkItem["stage"],
+    identity: string | null,
+    sequence: number,
+    status: string | null,
+  ) => ["workItem", workItemId, "authority-currentness", stage, identity, sequence, status] as const,
+  workItemSource: (workItemId: WorkItemId) => ["workItemSource", workItemId] as const,
+  workItemDocumentationGitStatus: (workItemId: WorkItemId) => ["workItemDocumentationGitStatus", workItemId] as const,
   workItemsIncludingArchived: ["workItems", "includeArchived"] as const,
   openCodeAccountLogin: (attemptId: OpenCodeAccountLoginAttemptId | null) =>
     ["openCodeAccountLogin", attemptId] as const,
-  lifecycleArtifacts: (workItemId: WorkItemId) =>
-    ["lifecycleArtifacts", workItemId] as const,
-  signoffPackage: (workItemId: WorkItemId) =>
-    ["signoffPackage", workItemId] as const,
+  lifecycleArtifacts: (workItemId: WorkItemId) => ["lifecycleArtifacts", workItemId] as const,
+  signoffPackage: (workItemId: WorkItemId) => ["signoffPackage", workItemId] as const,
   observedSignoffPackage: (workItemId: WorkItemId, packageHash: Sha256) =>
     ["observedSignoffPackage", workItemId, packageHash] as const,
   signoffPackageArtifacts: (workItemId: WorkItemId, packageHash: Sha256 | null) =>
     // Exact observed closure is independently keyed: invalidating the current
     // package must not refetch a previously observed hash before its replacement.
     ["signoffPackageArtifacts", workItemId, packageHash] as const,
-  currentApproval: (workItemId: WorkItemId) =>
-    ["currentApproval", workItemId] as const,
-  approvals: (workItemId: WorkItemId) =>
-    ["approvals", workItemId] as const,
+  currentApproval: (workItemId: WorkItemId) => ["currentApproval", workItemId] as const,
+  approvals: (workItemId: WorkItemId) => ["approvals", workItemId] as const,
   approvalArtifacts: (workItemId: WorkItemId, approvalId: ApprovalId | null) =>
     ["approvals", workItemId, approvalId, "artifacts"] as const,
-  approvalCriterion: (workItemId: WorkItemId, approvalId: ApprovalId, taskId: ExecutionTaskId, acceptanceRef: AuthorityRef) =>
-    ["approvals", workItemId, approvalId, "artifacts", taskId, acceptanceRef] as const,
+  approvalCriterion: (
+    workItemId: WorkItemId,
+    approvalId: ApprovalId,
+    taskId: ExecutionTaskId,
+    acceptanceRef: AuthorityRef,
+  ) => ["approvals", workItemId, approvalId, "artifacts", taskId, acceptanceRef] as const,
   qaHistory: (workItemId: WorkItemId, approvalId: ApprovalId | null) =>
     ["approvals", workItemId, approvalId, "qa-events"] as const,
   qaProofRoot: (workItemId: WorkItemId) => ["qaProof", workItemId] as const,
   qaProof: (workItemId: WorkItemId, approvalId: ApprovalId | null, sequence: number | null) =>
     ["qaProof", workItemId, approvalId, sequence] as const,
-  tasks: (workItemId: WorkItemId) =>
-    ["tasks", workItemId] as const,
-  approvalTasks: (workItemId: WorkItemId, approvalId: ApprovalId | null) =>
-    ["tasks", workItemId, approvalId] as const,
-  taskAction: (workItemId: WorkItemId, task: ExecutionTask | null, action: ExecutionTaskAction | null,
-    runId: RunId | null, sequence: number) =>
-    ["tasks", workItemId, task?.approvalId ?? null, task?.id ?? null, task?.state ?? null, action, runId, sequence] as const,
-  runs: (workItemId: WorkItemId) =>
-    ["runs", workItemId] as const,
-  artifacts: (workItemId: WorkItemId) =>
-    ["artifacts", workItemId] as const,
-  runEvents: (runId: RunId | null) =>
-    ["runEvents", runId] as const,
-  proposalTarget: (proposalEventId: RunEventId | null) =>
-    ["proposalTarget", proposalEventId] as const,
+  tasks: (workItemId: WorkItemId) => ["tasks", workItemId] as const,
+  approvalTasks: (workItemId: WorkItemId, approvalId: ApprovalId | null) => ["tasks", workItemId, approvalId] as const,
+  taskAction: (
+    workItemId: WorkItemId,
+    task: ExecutionTask | null,
+    action: ExecutionTaskAction | null,
+    runId: RunId | null,
+    sequence: number,
+  ) =>
+    [
+      "tasks",
+      workItemId,
+      task?.approvalId ?? null,
+      task?.id ?? null,
+      task?.state ?? null,
+      action,
+      runId,
+      sequence,
+    ] as const,
+  runs: (workItemId: WorkItemId) => ["runs", workItemId] as const,
+  artifacts: (workItemId: WorkItemId) => ["artifacts", workItemId] as const,
+  runEvents: (runId: RunId | null) => ["runEvents", runId] as const,
+  proposalTarget: (proposalEventId: RunEventId | null) => ["proposalTarget", proposalEventId] as const,
   // Authoritative pending-adoption proof is independently keyed by the exact
   // proposal and Run sequence. A raw target inspection is not this observation,
   // and a stale sequence can never supply eligibility for a different read.
@@ -86,67 +113,67 @@ export const workbenchQueryKeys = {
   // The exact QA hold identity consumed by a coordinator Resume. A retained
   // accepted observation is keyed by Approval, round, hold and review sequence
   // so an unrelated or superseded hold cannot authorize another Resume.
-  qaHold: (workItemId: WorkItemId, approvalId: ApprovalId | null, roundEventId: CandidateReviewEventId | null,
-    holdEventId: CandidateReviewEventId | null, reviewSequence: number) =>
-    ["qaHold", workItemId, approvalId, roundEventId, holdEventId, reviewSequence] as const,
-  artifactContent: (artifactId: ArtifactRefId | null) =>
-    ["artifactContent", artifactId] as const,
-  evidence: (runId: RunId | null, relativePath: EvidencePath | null) =>
-    ["evidence", runId, relativePath] as const,
+  qaHold: (
+    workItemId: WorkItemId,
+    approvalId: ApprovalId | null,
+    roundEventId: CandidateReviewEventId | null,
+    holdEventId: CandidateReviewEventId | null,
+    reviewSequence: number,
+  ) => ["qaHold", workItemId, approvalId, roundEventId, holdEventId, reviewSequence] as const,
+  artifactContent: (artifactId: ArtifactRefId | null) => ["artifactContent", artifactId] as const,
+  evidence: (runId: RunId | null, relativePath: EvidencePath | null) => ["evidence", runId, relativePath] as const,
 } as const;
 
+export const workbenchMutationInvalidationKeys = (workItemId: WorkItemId) =>
+  [
+    workbenchQueryKeys.workItem(workItemId),
+    workbenchQueryKeys.workItems,
+    workbenchQueryKeys.projects,
+    workbenchQueryKeys.settingsRepositories,
+    workbenchQueryKeys.settingsReadiness,
+    workbenchQueryKeys.runs(workItemId),
+    workbenchQueryKeys.runEventsRoot,
+    workbenchQueryKeys.proposalEligibilityRoot,
+    workbenchQueryKeys.stageDecisionRoot,
+    workbenchQueryKeys.qaHoldRoot,
+    workbenchQueryKeys.tasks(workItemId),
+    workbenchQueryKeys.currentApproval(workItemId),
+    workbenchQueryKeys.approvals(workItemId),
+    workbenchQueryKeys.lifecycleArtifacts(workItemId),
+    workbenchQueryKeys.artifacts(workItemId),
+    workbenchQueryKeys.workItemSource(workItemId),
+    workbenchQueryKeys.workItemSourceDiagnostics,
+    workbenchQueryKeys.workItemDocumentationGitStatus(workItemId),
+    workbenchQueryKeys.signoffPackage(workItemId),
+  ] as const;
 
-export const workbenchMutationInvalidationKeys = (
-  workItemId: WorkItemId,
-) => [
-  workbenchQueryKeys.workItem(workItemId),
-  workbenchQueryKeys.workItems,
-  workbenchQueryKeys.projects,
-  workbenchQueryKeys.settingsRepositories,
-  workbenchQueryKeys.settingsReadiness,
-  workbenchQueryKeys.runs(workItemId),
-  workbenchQueryKeys.runEventsRoot,
-  workbenchQueryKeys.proposalEligibilityRoot,
-  workbenchQueryKeys.stageDecisionRoot,
-  workbenchQueryKeys.qaHoldRoot,
-  workbenchQueryKeys.tasks(workItemId),
-  workbenchQueryKeys.currentApproval(workItemId),
-  workbenchQueryKeys.approvals(workItemId),
-  workbenchQueryKeys.lifecycleArtifacts(workItemId),
-  workbenchQueryKeys.artifacts(workItemId),
-  workbenchQueryKeys.workItemSource(workItemId),
-  workbenchQueryKeys.workItemSourceDiagnostics,
-  workbenchQueryKeys.workItemDocumentationGitStatus(workItemId),
-  workbenchQueryKeys.signoffPackage(workItemId),
-] as const;
-
-
-export const invalidateWorkbenchMutation = async (
-  queryClient: QueryClient,
-  workItemId: WorkItemId,
-): Promise<void> => {
+export const invalidateWorkbenchMutation = async (queryClient: QueryClient, workItemId: WorkItemId): Promise<void> => {
   // A proof belongs to one exact sequence, not to the history collection.
   // Invalidate without refetching the obsolete sequence concurrently with
   // the history and current WorkItem/Approval observations.
-  const proofRoot=workbenchQueryKeys.qaProofRoot(workItemId);
-  await queryClient.cancelQueries({queryKey:proofRoot});
-  await queryClient.invalidateQueries({queryKey:proofRoot,refetchType:"none"});
+  const proofRoot = workbenchQueryKeys.qaProofRoot(workItemId);
+  await queryClient.cancelQueries({ queryKey: proofRoot });
+  await queryClient.invalidateQueries({ queryKey: proofRoot, refetchType: "none" });
   // Decision and hold receipts are exact-sequence facts. Drop their retained
   // observations without refetching an obsolete sequence after a mutation.
   for (const root of [workbenchQueryKeys.stageDecisionRoot, workbenchQueryKeys.qaHoldRoot]) {
-    await queryClient.cancelQueries({queryKey:root});
-    await queryClient.invalidateQueries({queryKey:root,refetchType:"none"});
+    await queryClient.cancelQueries({ queryKey: root });
+    await queryClient.invalidateQueries({ queryKey: root, refetchType: "none" });
   }
   await Promise.all(
-    workbenchMutationInvalidationKeys(workItemId)
-      .map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+    workbenchMutationInvalidationKeys(workItemId).map((queryKey) => queryClient.invalidateQueries({ queryKey })),
   );
-  const workItem=queryClient.getQueryData<WorkItem>(workbenchQueryKeys.workItem(workItemId));
-  const approval=queryClient.getQueryData<Approval|null>(workbenchQueryKeys.currentApproval(workItemId));
-  if(workItem?.stage!=="AWAITING_ACCEPTANCE"||approval==null)return;
-  const history=queryClient.getQueryData<readonly CandidateReviewEvent[]>(workbenchQueryKeys.qaHistory(workItemId,approval.id));
-  const sequence=history?.at(-1)?.sequence;
-  if(sequence!==undefined)await queryClient.refetchQueries({
-    queryKey:workbenchQueryKeys.qaProof(workItemId,approval.id,sequence),exact:true,type:"active",
-  });
+  const workItem = queryClient.getQueryData<WorkItem>(workbenchQueryKeys.workItem(workItemId));
+  const approval = queryClient.getQueryData<Approval | null>(workbenchQueryKeys.currentApproval(workItemId));
+  if (workItem?.stage !== "AWAITING_ACCEPTANCE" || approval == null) return;
+  const history = queryClient.getQueryData<readonly CandidateReviewEvent[]>(
+    workbenchQueryKeys.qaHistory(workItemId, approval.id),
+  );
+  const sequence = history?.at(-1)?.sequence;
+  if (sequence !== undefined)
+    await queryClient.refetchQueries({
+      queryKey: workbenchQueryKeys.qaProof(workItemId, approval.id, sequence),
+      exact: true,
+      type: "active",
+    });
 };

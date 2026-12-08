@@ -1,9 +1,35 @@
-import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fchmodSync,
+  fstatSync,
+  fsyncSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, normalize } from "node:path";
-
+import {
+  type LegacyOrderConfigV2,
+  LegacyOrderConfigV2Schema,
+  type LegacyOrderConfigV3,
+  LegacyOrderConfigV3Schema,
+  type LegacyPredecessorConfigV1,
+  LegacyPredecessorConfigV1Schema,
+  type OpenCodeModelRef,
+  OpenCodeModelRefSchema,
+  type OrderConfig,
+  OrderConfigSchema,
+  type OrderConfigState,
+  OrderConfigStateSchema,
+  type Sha256,
+} from "../core/contracts.ts";
 import { canonicalAbsolutePathIsWithinRoot } from "../core/governance.ts";
-
-import { OrderConfigSchema, OrderConfigStateSchema, LegacyOrderConfigV2Schema, LegacyOrderConfigV3Schema, LegacyPredecessorConfigV1Schema, OpenCodeModelRefSchema, type OrderConfig, type OrderConfigState, type LegacyOrderConfigV2, type LegacyOrderConfigV3, type LegacyPredecessorConfigV1, type OpenCodeModelRef, type Sha256 } from "../core/contracts.ts";
 import { ensureSupportedStateRoot, sha256, statePaths } from "./runtime.ts";
 
 const asErrorCode = (error: unknown): string | null =>
@@ -17,15 +43,12 @@ const asErrorCode = (error: unknown): string | null =>
 const canonicalDirectory = (value: string): string => {
   const canonical = realpathSync(value);
   if (!statSync(canonical).isDirectory()) {
-    throw new TypeError("configured root is not a directory: " + value);
+    throw new TypeError(`configured root is not a directory: ${value}`);
   }
   return canonical;
 };
 
-const canonicalRoots = (
-  values: readonly string[],
-  requireNonEmpty: boolean,
-): readonly string[] => {
+const canonicalRoots = (values: readonly string[], requireNonEmpty: boolean): readonly string[] => {
   const roots = [...new Set(values.map(canonicalDirectory))].sort();
   if (requireNonEmpty && roots.length === 0) {
     throw new TypeError("at least one repository root is required");
@@ -33,9 +56,7 @@ const canonicalRoots = (
   return roots;
 };
 
-export const proveConfiguredDirectoryRoots = (
-  values: readonly string[],
-): readonly string[] => {
+export const proveConfiguredDirectoryRoots = (values: readonly string[]): readonly string[] => {
   const roots = values.map(canonicalDirectory);
   if (new Set(roots).size !== roots.length) {
     throw new TypeError("configured directory roots must resolve uniquely");
@@ -44,8 +65,7 @@ export const proveConfiguredDirectoryRoots = (
 };
 
 const rootsOverlap = (left: string, right: string): boolean =>
-  canonicalAbsolutePathIsWithinRoot(left, right) ||
-  canonicalAbsolutePathIsWithinRoot(right, left);
+  canonicalAbsolutePathIsWithinRoot(left, right) || canonicalAbsolutePathIsWithinRoot(right, left);
 
 const assertDisjointRoots = (
   repositoryRoots: readonly string[],
@@ -71,7 +91,7 @@ const assertDisjointRoots = (
 const canonicalStoredPath = (value: string): string => {
   const canonical = normalize(value);
   if (!canonical.startsWith("/") || canonical !== value) {
-    throw new TypeError("configured root must use canonical absolute path syntax: " + value);
+    throw new TypeError(`configured root must use canonical absolute path syntax: ${value}`);
   }
   return value;
 };
@@ -108,11 +128,7 @@ const assertStateRootDisjoint = (
   stateRoot: string,
 ): void => {
   const canonicalStateRoot = realpathSync(stateRoot);
-  assertDisjointRoots(
-    config.repositoryRoots,
-    config.referenceRoots,
-    canonicalStateRoot,
-  );
+  assertDisjointRoots(config.repositoryRoots, config.referenceRoots, canonicalStateRoot);
 };
 
 const validateConfigDescriptor = (descriptor: number): void => {
@@ -127,10 +143,7 @@ const validateConfigDescriptor = (descriptor: number): void => {
 };
 
 const readConfigBytes = (stateRoot: string): Uint8Array => {
-  const descriptor = openSync(
-    statePaths(stateRoot).config,
-    constants.O_RDONLY | constants.O_NOFOLLOW,
-  );
+  const descriptor = openSync(statePaths(stateRoot).config, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     validateConfigDescriptor(descriptor);
     return new Uint8Array(readFileSync(descriptor));
@@ -139,11 +152,9 @@ const readConfigBytes = (stateRoot: string): Uint8Array => {
   }
 };
 
-const parseConfigBytes = (bytes: Uint8Array): unknown =>
-  JSON.parse(new TextDecoder().decode(bytes));
+const parseConfigBytes = (bytes: Uint8Array): unknown => JSON.parse(new TextDecoder().decode(bytes));
 
-const readConfigValue = (stateRoot: string): unknown =>
-  parseConfigBytes(readConfigBytes(stateRoot));
+const readConfigValue = (stateRoot: string): unknown => parseConfigBytes(readConfigBytes(stateRoot));
 
 const canonicalLegacyOrderConfig = (value: unknown): LegacyPredecessorConfigV1 => {
   const parsed = LegacyPredecessorConfigV1Schema.parse(value);
@@ -159,10 +170,7 @@ const canonicalLegacyOrderConfig = (value: unknown): LegacyPredecessorConfigV1 =
   return canonical;
 };
 
-const canonicalCurrentOrderConfig = (
-  stateRoot: string,
-  value: unknown,
-): OrderConfig => {
+const canonicalCurrentOrderConfig = (stateRoot: string, value: unknown): OrderConfig => {
   const parsed = OrderConfigSchema.parse(value);
   const canonical = OrderConfigSchema.parse({
     version: 4,
@@ -177,10 +185,7 @@ const canonicalCurrentOrderConfig = (
   return canonical;
 };
 
-const canonicalLegacyOrderConfigV3 = (
-  stateRoot: string,
-  value: unknown,
-): LegacyOrderConfigV3 => {
+const canonicalLegacyOrderConfigV3 = (stateRoot: string, value: unknown): LegacyOrderConfigV3 => {
   const parsed = LegacyOrderConfigV3Schema.parse(value);
   const canonical = LegacyOrderConfigV3Schema.parse({
     version: 3,
@@ -195,10 +200,7 @@ const canonicalLegacyOrderConfigV3 = (
   return canonical;
 };
 
-const canonicalLegacyOrderConfigV2 = (
-  stateRoot: string,
-  value: unknown,
-): LegacyOrderConfigV2 => {
+const canonicalLegacyOrderConfigV2 = (stateRoot: string, value: unknown): LegacyOrderConfigV2 => {
   const parsed = LegacyOrderConfigV2Schema.parse(value);
   const targets = canonicalRoots(parsed.repositoryRoots, true);
   const references = canonicalRoots(parsed.referenceRoots, false);
@@ -234,9 +236,7 @@ export const readOrderConfigForUpgrade = (
   const v3 = LegacyOrderConfigV3Schema.safeParse(value);
   if (v3.success) return canonicalLegacyOrderConfigV3(stateRoot, v3.data);
   const v2 = LegacyOrderConfigV2Schema.safeParse(value);
-  return v2.success
-    ? canonicalLegacyOrderConfigV2(stateRoot, v2.data)
-    : canonicalLegacyOrderConfig(value);
+  return v2.success ? canonicalLegacyOrderConfigV2(stateRoot, v2.data) : canonicalLegacyOrderConfig(value);
 };
 
 export const readOrderConfigForUpgradeIfPresent = (
@@ -261,9 +261,7 @@ export const readOrderConfigState = (stateRoot: string): OrderConfigState => {
   });
 };
 
-export const readOrderConfigIfPresent = (
-  stateRoot: string,
-): OrderConfig | null => {
+export const readOrderConfigIfPresent = (stateRoot: string): OrderConfig | null => {
   try {
     return readOrderConfig(stateRoot);
   } catch (error) {
@@ -294,7 +292,9 @@ type InstallerConfigEffects = Readonly<{
   write?: (descriptor: number, bytes: Uint8Array) => void;
 }>;
 const installerConfigEffects: InstallerConfigEffects = {
-  rename: renameSync, fsync: fsyncSync, unlink: unlinkSync,
+  rename: renameSync,
+  fsync: fsyncSync,
+  unlink: unlinkSync,
 };
 
 export type InstallerConfigPublication = Readonly<{
@@ -311,29 +311,42 @@ type ObservedInstallerConfig = Readonly<{
 const observeInstallerConfig = (target: string): ObservedInstallerConfig | null => {
   const entry = lstatSync(target, { bigint: true, throwIfNoEntry: false });
   if (entry !== undefined && !entry.isFile()) {
-    throw new TypeError("installer config target must be a regular non-symlink file: " + target);
+    throw new TypeError(`installer config target must be a regular non-symlink file: ${target}`);
   }
   let descriptor: number;
   try {
     descriptor = openSync(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
-    if (entry === undefined && asErrorCode(error) === "ENOENT" &&
-        lstatSync(target, { throwIfNoEntry: false }) === undefined) return null;
+    if (
+      entry === undefined &&
+      asErrorCode(error) === "ENOENT" &&
+      lstatSync(target, { throwIfNoEntry: false }) === undefined
+    )
+      return null;
     throw error;
   }
   try {
     validateConfigDescriptor(descriptor);
     const stat = fstatSync(descriptor, { bigint: true });
     if (entry === undefined || entry.dev !== stat.dev || entry.ino !== stat.ino || entry.mode !== stat.mode) {
-      throw new TypeError("installer config target changed during inspection: " + target);
+      throw new TypeError(`installer config target changed during inspection: ${target}`);
     }
     const bytes = new Uint8Array(readFileSync(descriptor));
     const after = lstatSync(target, { bigint: true });
-    if (after.dev !== stat.dev || after.ino !== stat.ino || after.mode !== stat.mode ||
-        after.size !== stat.size || after.mtimeNs !== stat.mtimeNs || after.ctimeNs !== stat.ctimeNs) {
-      throw new TypeError("installer config target changed during read: " + target);
+    if (
+      after.dev !== stat.dev ||
+      after.ino !== stat.ino ||
+      after.mode !== stat.mode ||
+      after.size !== stat.size ||
+      after.mtimeNs !== stat.mtimeNs ||
+      after.ctimeNs !== stat.ctimeNs
+    ) {
+      throw new TypeError(`installer config target changed during read: ${target}`);
     }
-    return { identity: { device: stat.dev, inode: stat.ino, mode: Number(stat.mode & 0o777n), sha256: sha256(bytes) }, bytes };
+    return {
+      identity: { device: stat.dev, inode: stat.ino, mode: Number(stat.mode & 0o777n), sha256: sha256(bytes) },
+      bytes,
+    };
   } finally {
     closeSync(descriptor);
   }
@@ -342,10 +355,13 @@ const observeInstallerConfig = (target: string): ObservedInstallerConfig | null 
 const configIdentityMatches = (
   observed: InstallerConfigIdentity | null,
   expected: InstallerConfigIdentity | null,
-): boolean => observed === null || expected === null
-  ? observed === expected
-  : observed.device === expected.device && observed.inode === expected.inode &&
-    observed.mode === expected.mode && observed.sha256 === expected.sha256;
+): boolean =>
+  observed === null || expected === null
+    ? observed === expected
+    : observed.device === expected.device &&
+      observed.inode === expected.inode &&
+      observed.mode === expected.mode &&
+      observed.sha256 === expected.sha256;
 
 const requireInstallerConfigIdentity = (
   target: string,
@@ -353,7 +369,7 @@ const requireInstallerConfigIdentity = (
 ): ObservedInstallerConfig | null => {
   const observed = observeInstallerConfig(target);
   if (!configIdentityMatches(observed?.identity ?? null, expected)) {
-    throw new TypeError("installer config identity or bytes changed: " + target);
+    throw new TypeError(`installer config identity or bytes changed: ${target}`);
   }
   return observed;
 };
@@ -363,13 +379,17 @@ export const requireInstallerConfigPublication = (
   snapshot: InstallerConfigSnapshot,
   published: InstallerConfigIdentity | null,
 ): void => {
-  if (published === null) throw new TypeError("installer configuration publication unavailable: " + snapshot.target);
+  if (published === null) throw new TypeError(`installer configuration publication unavailable: ${snapshot.target}`);
   requireInstallerConfigIdentity(snapshot.target, published);
 };
 
 const fsyncConfigDirectory = (target: string, sync: typeof fsyncSync = fsyncSync): void => {
   const parentDescriptor = openSync(dirname(target), constants.O_RDONLY | constants.O_DIRECTORY);
-  try { sync(parentDescriptor); } finally { closeSync(parentDescriptor); }
+  try {
+    sync(parentDescriptor);
+  } finally {
+    closeSync(parentDescriptor);
+  }
 };
 
 const writeExclusiveConfigBytes = (
@@ -379,8 +399,11 @@ const writeExclusiveConfigBytes = (
   effects: InstallerConfigEffects = installerConfigEffects,
   onCreated: (identity: Pick<InstallerConfigIdentity, "device" | "inode">) => void = () => {},
 ): InstallerConfigIdentity => {
-  const descriptor = openSync(path,
-    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  const descriptor = openSync(
+    path,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+    0o600,
+  );
   try {
     const created = fstatSync(descriptor, { bigint: true });
     onCreated({ device: created.dev, inode: created.ino });
@@ -402,7 +425,7 @@ const removeOwnedInstallerConfigTemporary = (
   const entry = lstatSync(path, { bigint: true, throwIfNoEntry: false });
   if (entry === undefined) return;
   if (created === null || !entry.isFile() || entry.dev !== created.device || entry.ino !== created.inode) {
-    throw new TypeError("ambiguous configuration temporary retained: " + path);
+    throw new TypeError(`ambiguous configuration temporary retained: ${path}`);
   }
   effects.unlink(path);
 };
@@ -415,13 +438,14 @@ export const captureInstallerConfigSnapshot = (
   ensureSupportedStateRoot(stateRoot);
   const target = statePaths(stateRoot).config;
   let original: ObservedInstallerConfig | null;
-  try { original = observeInstallerConfig(target); }
-  catch (error) {
+  try {
+    original = observeInstallerConfig(target);
+  } catch (error) {
     onIncompleteCapture(target);
     throw error;
   }
   if (original === null) return { target, original: null, recoveryPath: null, recoveryIdentity: null };
-  const recoveryPath = target + ".installer-recovery." + crypto.randomUUID();
+  const recoveryPath = `${target}.installer-recovery.${crypto.randomUUID()}`;
   try {
     const recoveryIdentity = writeExclusiveConfigBytes(recoveryPath, original.bytes, original.identity.mode, effects);
     fsyncConfigDirectory(recoveryPath, effects.fsync);
@@ -432,7 +456,9 @@ export const captureInstallerConfigSnapshot = (
     // Even when capture itself fails, never lose the path of recovery bytes
     // already created or imply the original remained unchanged.
     onIncompleteCapture(recoveryPath);
-    throw new Error("installer configuration capture incomplete: " + String(error) + "; inspect " + recoveryPath, { cause: error });
+    throw new Error(`installer configuration capture incomplete: ${String(error)}; inspect ${recoveryPath}`, {
+      cause: error,
+    });
   }
 };
 
@@ -440,7 +466,8 @@ export const readInstallerConfigForUpgrade = (
   stateRoot: string,
   snapshot: InstallerConfigSnapshot,
 ): ReturnType<typeof readOrderConfigForUpgrade> | null => {
-  if (snapshot.target !== statePaths(stateRoot).config) throw new TypeError("installer config snapshot belongs to another state root");
+  if (snapshot.target !== statePaths(stateRoot).config)
+    throw new TypeError("installer config snapshot belongs to another state root");
   const observed = requireInstallerConfigIdentity(snapshot.target, snapshot.original);
   return observed === null ? null : readOrderConfigForUpgrade(stateRoot, observed.bytes);
 };
@@ -470,14 +497,17 @@ export const restoreInstallerConfig = (
       requireInstallerConfigIdentity(snapshot.target, null);
     } else {
       if (snapshot.recoveryPath === null || snapshot.recoveryIdentity === null) {
-        throw new TypeError("installer original config recovery copy is missing: " + snapshot.target);
+        throw new TypeError(`installer original config recovery copy is missing: ${snapshot.target}`);
       }
       const original = requireInstallerConfigIdentity(snapshot.recoveryPath, snapshot.recoveryIdentity);
-      if (original === null || original.identity.sha256 !== snapshot.original.sha256 ||
-          original.identity.mode !== snapshot.original.mode) {
-        throw new TypeError("installer original config recovery copy is inconsistent: " + snapshot.recoveryPath);
+      if (
+        original === null ||
+        original.identity.sha256 !== snapshot.original.sha256 ||
+        original.identity.mode !== snapshot.original.mode
+      ) {
+        throw new TypeError(`installer original config recovery copy is inconsistent: ${snapshot.recoveryPath}`);
       }
-      const temporary = snapshot.target + ".installer-restore." + crypto.randomUUID();
+      const temporary = `${snapshot.target}.installer-restore.${crypto.randomUUID()}`;
       try {
         const restored = writeExclusiveConfigBytes(temporary, original.bytes, snapshot.original.mode, effects);
         requireInstallerConfigIdentity(temporary, restored);
@@ -488,10 +518,18 @@ export const restoreInstallerConfig = (
       } catch (error) {
         // Retain original recovery material on every incomplete restore; a
         // partial or replaced temporary is never mistaken for the original.
-        const retained = lstatSync(temporary, { throwIfNoEntry: false }) !== undefined
-          ? "; restore temporary retained at " + temporary : "";
-        throw new Error("configuration restoration failed: " + String(error) + retained +
-          "; original recovery at " + snapshot.recoveryPath, { cause: error });
+        const retained =
+          lstatSync(temporary, { throwIfNoEntry: false }) !== undefined
+            ? `; restore temporary retained at ${temporary}`
+            : "";
+        throw new Error(
+          "configuration restoration failed: " +
+            String(error) +
+            retained +
+            "; original recovery at " +
+            snapshot.recoveryPath,
+          { cause: error },
+        );
       }
     }
   }
@@ -506,18 +544,21 @@ export const writeOrderConfig = (
   ensureSupportedStateRoot(stateRoot);
   const canonical = canonicalCurrentOrderConfig(stateRoot, config);
   const target = statePaths(stateRoot).config;
-  const temporary = target + ".tmp." + process.pid + "." + crypto.randomUUID();
+  const temporary = `${target}.tmp.${process.pid}.${crypto.randomUUID()}`;
   if (installer !== undefined && installer.snapshot.target !== target) {
     throw new TypeError("installer config snapshot belongs to another state root");
   }
-  const bytes = new TextEncoder().encode(JSON.stringify(canonical) + "\n");
+  const bytes = new TextEncoder().encode(`${JSON.stringify(canonical)}\n`);
   const effects = installer?.effects ?? installerConfigEffects;
   if (installer === undefined) {
     // Preserve the ordinary CLI writer's existing behavior.
     writeExclusiveConfigBytes(temporary, bytes, 0o600);
-    try { renameSync(temporary, target); }
-    catch (error) {
-      try { if (lstatSync(temporary).isFile()) unlinkSync(temporary); } catch {}
+    try {
+      renameSync(temporary, target);
+    } catch (error) {
+      try {
+        if (lstatSync(temporary).isFile()) unlinkSync(temporary);
+      } catch {}
       throw error;
     }
     fsyncConfigDirectory(target, effects.fsync);
@@ -526,17 +567,26 @@ export const writeOrderConfig = (
     let created: Pick<InstallerConfigIdentity, "device" | "inode"> | null = null;
     let identity: InstallerConfigIdentity;
     try {
-      identity = writeExclusiveConfigBytes(temporary, bytes, 0o600, effects,
-        value => { created = value; });
+      identity = writeExclusiveConfigBytes(temporary, bytes, 0o600, effects, (value) => {
+        created = value;
+      });
       requireInstallerConfigIdentity(temporary, identity);
       requireInstallerConfigIdentity(target, installer.snapshot.original);
       effects.rename(temporary, target);
       installer.onPublished(identity);
     } catch (error) {
-      try { removeOwnedInstallerConfigTemporary(temporary, created, effects); }
-      catch (failure) {
-        throw new AggregateError([error, failure], "installer configuration publication failed: " +
-          String(error) + "; " + String(failure) + "; inspect " + temporary);
+      try {
+        removeOwnedInstallerConfigTemporary(temporary, created, effects);
+      } catch (failure) {
+        throw new AggregateError(
+          [error, failure],
+          "installer configuration publication failed: " +
+            String(error) +
+            "; " +
+            String(failure) +
+            "; inspect " +
+            temporary,
+        );
       }
       throw error;
     }
@@ -544,7 +594,7 @@ export const writeOrderConfig = (
     // Use the already observed exact publication for canonical readback.
     // A syntactically valid replacement must not acquire installer custody.
     const observed = requireInstallerConfigIdentity(target, identity);
-    if (observed === null) throw new TypeError("installer configuration publication is absent: " + target);
+    if (observed === null) throw new TypeError(`installer configuration publication is absent: ${target}`);
     return canonicalCurrentOrderConfig(stateRoot, parseConfigBytes(observed.bytes));
   }
 };

@@ -1,23 +1,46 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
-
-import { OpenCode, type OpenCodeClient, type PermissionRule, type SessionInfo, type SessionMessageInfo } from "@opencode/client";
-import { IsoDateTimeSchema, OpenCodeAccountIdSchema, OpenCodeAccountSchema, OpenCodeModelRefSchema, ModelSelectionOriginSchema, type ModelSelectionOrigin, ProviderDiagnosticRecordSchema, ProviderTurnOutcomeSchema, type ArtifactRef, type ExecutionTask, type OpenCodeAccount, type OpenCodeAccountId, type OpenCodeModelRef, type ProviderDiagnosticRecord, type ProviderTurnOutcome, repositoryPathNamesAgentInstruction, RepositoryPatternSchema, type RepositoryPath, type RepositoryPattern, type Run, type RunEventId, type RunEventPayload, RunEventPayloadSchema, type RunEventPayloadTag, type RunRole } from "../core/contracts.ts";
+import type { OpenCodeClient, PermissionRule, SessionInfo, SessionMessageInfo } from "@opencode/client";
 import { canonicalJson } from "../core/canonical.ts";
-
-import { enumerateAgentInstructions, readWorkingTreeFile } from "./repository.ts";
-import { processOutputLimitBytes, runProcess, runTerminalProcess, startManagedProcess, type ManagedProcess, type TerminalProcessResult } from "./process.ts";
-import { nowIsoDateTime, secureTokenHex, sha256, sha256TextHex } from "./runtime.ts";
-
-import { productiveInvocationFailure, productiveInvocationFailureClassification, requireSelectedInstructionModel, requireSessionBinding, sleep, withDeadlineSignal, admitProductiveOpenCode, startOpenCodeProviderProcess, providerControlFetch, providerControlRequestHeaders, stopOpenCodeServer, readAdmittedSessionModel, assertAgentInstructionsResolved, requireConfiguredModel, openCodePermissionRules, productiveTurnTimeoutMillis, type OpenCodeServer, type SelectedInstructionModel, type InstructionModelOrigin, type ProductiveInvocationClassification, diagnosticLineCharacterLimit, terminalPollMillis, postInterruptPollMillis, denyAllRule, boundedDiagnosticLine, startupTimeoutMillis } from "./opencode.ts";
-import { type RunEventPayloadJsonSchemaOptions } from "../core/provider-contract";
+import {
+  type ExecutionTask,
+  type OpenCodeModelRef,
+  type ProviderDiagnosticRecord,
+  ProviderDiagnosticRecordSchema,
+  type ProviderTurnOutcome,
+  ProviderTurnOutcomeSchema,
+  type Run,
+  type RunEventId,
+  type RunEventPayload,
+  RunEventPayloadSchema,
+  type RunEventPayloadTag,
+  type RunRole,
+} from "../core/contracts.ts";
 import { providerEventJsonSchemaTextForRole, providerEventSchemaForRole, providerTagsForRole } from "../core/execution";
-import { proveWorkspaceEscapeConstraints, workspaceSymlinkPaths } from "./candidate-workspace";
+import type { RunEventPayloadJsonSchemaOptions } from "../core/provider-contract";
 
-export const openCodePromptId = (
-  run: Pick<Run, "id" | "contextHash">,
-  triggeringRunEventId: RunEventId,
-): string =>
+import {
+  boundedDiagnosticLine,
+  denyAllRule,
+  diagnosticLineCharacterLimit,
+  type InstructionModelOrigin,
+  type OpenCodeServer,
+  openCodePermissionRules,
+  type ProductiveInvocationClassification,
+  postInterruptPollMillis,
+  productiveInvocationFailure,
+  productiveInvocationFailureClassification,
+  productiveTurnTimeoutMillis,
+  requireConfiguredModel,
+  requireSelectedInstructionModel,
+  requireSessionBinding,
+  type SelectedInstructionModel,
+  sleep,
+  startupTimeoutMillis,
+  stopOpenCodeServer,
+  terminalPollMillis,
+} from "./opencode.ts";
+import { nowIsoDateTime, sha256TextHex } from "./runtime.ts";
+
+export const openCodePromptId = (run: Pick<Run, "id" | "contextHash">, triggeringRunEventId: RunEventId): string =>
   "msg_" +
   sha256TextHex(
     canonicalJson({
@@ -28,18 +51,12 @@ export const openCodePromptId = (
   );
 
 export const formatRepairPromptId = (productivePromptId: string): string =>
-  "msg_" +
-  sha256TextHex(canonicalJson({ kind: "FORMAT_REPAIR", productivePromptId }));
+  `msg_${sha256TextHex(canonicalJson({ kind: "FORMAT_REPAIR", productivePromptId }))}`;
 
-const idleAdvanced = (
-  current: number | undefined,
-  prior: number | undefined,
-): boolean => current !== undefined && (prior === undefined || current > prior);
+const idleAdvanced = (current: number | undefined, prior: number | undefined): boolean =>
+  current !== undefined && (prior === undefined || current > prior);
 
-type ProviderFailurePhase = Exclude<
-  ProviderDiagnosticRecord["failurePhase"],
-  null
->;
+type ProviderFailurePhase = Exclude<ProviderDiagnosticRecord["failurePhase"], null>;
 
 export type ProviderTurnFailure = TypeError &
   Readonly<{
@@ -64,10 +81,7 @@ const providerErrorRecords = (error: unknown): readonly Record<string, unknown>[
       if (nested !== null && typeof nested === "object") pending.push(nested);
     }
     const body = (record.response as Record<string, unknown> | undefined)?.body;
-    if (
-      typeof body === "string" &&
-      body.length <= diagnosticLineCharacterLimit
-    ) {
+    if (typeof body === "string" && body.length <= diagnosticLineCharacterLimit) {
       try {
         pending.push(JSON.parse(body));
       } catch {
@@ -81,9 +95,7 @@ const providerErrorRecords = (error: unknown): readonly Record<string, unknown>[
 const providerBaseMessage = (error: unknown): string =>
   error instanceof Error
     ? error.message
-    : error !== null &&
-        typeof error === "object" &&
-        typeof (error as Record<string, unknown>).message === "string"
+    : error !== null && typeof error === "object" && typeof (error as Record<string, unknown>).message === "string"
       ? ((error as Record<string, unknown>).message as string)
       : String(error);
 
@@ -109,11 +121,7 @@ const providerErrorMessage = (error: unknown): string => {
     if ((typeof value === "string" && value.length > 0) || typeof value === "number") {
       const text = String(value);
       details.push(
-        `${key}=${
-          text.length <= detailCharacterLimit
-            ? text
-            : `${text.slice(0, detailCharacterLimit)}...[truncated]`
-        }`,
+        `${key}=${text.length <= detailCharacterLimit ? text : `${text.slice(0, detailCharacterLimit)}...[truncated]`}`,
       );
     }
   }
@@ -153,26 +161,20 @@ export type ProviderTurnFailureDetail = Readonly<{
 }>;
 
 const providerFailureFact = (error: unknown, key: string): string | null => {
-  const value = providerErrorRecords(error).find(
-    (record) => record[key] !== undefined,
-  )?.[key];
+  const value = providerErrorRecords(error).find((record) => record[key] !== undefined)?.[key];
   if (typeof value === "string") return value.length > 0 ? value : null;
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   return null;
 };
 
-export const providerFailureDetailText = (
-  detail: ProviderTurnFailureDetail,
-): string => {
+export const providerFailureDetailText = (detail: ProviderTurnFailureDetail): string => {
   const facts = [
     detail.code === null ? null : `code=${detail.code}`,
     detail.status === null ? null : `status=${detail.status}`,
     detail.retry === null ? null : `retry=${detail.retry}`,
   ].filter((fact): fact is string => fact !== null);
   if (facts.length === 0) {
-    return detail.message.length === 0
-      ? "OpenCode provider turn failed without a supplied diagnostic"
-      : detail.message;
+    return detail.message.length === 0 ? "OpenCode provider turn failed without a supplied diagnostic" : detail.message;
   }
   return `${detail.message} [${facts.join(", ")}]`;
 };
@@ -183,16 +185,11 @@ const providerTurnFailure = (
   error: unknown,
 ): ProviderTurnFailure => {
   const message = providerErrorMessage(error);
-  return Object.assign(
-    new TypeError(
-      message.length === 0 ? "OpenCode provider turn failed" : message,
-    ),
-    {
-      providerOutcome,
-      providerFailurePhase,
-      providerCause: error,
-    },
-  );
+  return Object.assign(new TypeError(message.length === 0 ? "OpenCode provider turn failed" : message), {
+    providerOutcome,
+    providerFailurePhase,
+    providerCause: error,
+  });
 };
 
 export const isProviderTurnFailure = (error: unknown): error is ProviderTurnFailure =>
@@ -200,17 +197,8 @@ export const isProviderTurnFailure = (error: unknown): error is ProviderTurnFail
   "providerOutcome" in error &&
   ProviderTurnOutcomeSchema.safeParse(error.providerOutcome).success &&
   "providerFailurePhase" in error &&
-  [
-    "ADMISSION",
-    "TRANSPORT",
-    "PROVIDER",
-    "COMPLETION",
-    "PARSE",
-    "FORMAT_REPAIR",
-  ].includes(
-    typeof error.providerFailurePhase === "string"
-      ? error.providerFailurePhase
-      : "",
+  ["ADMISSION", "TRANSPORT", "PROVIDER", "COMPLETION", "PARSE", "FORMAT_REPAIR"].includes(
+    typeof error.providerFailurePhase === "string" ? error.providerFailurePhase : "",
   );
 
 const pollForTerminal = async (
@@ -228,35 +216,20 @@ const pollForTerminal = async (
     }
     let session: SessionInfo;
     try {
-      session = await client.session.get(
-        { sessionID },
-        { signal: cancellationSignal },
-      );
+      session = await client.session.get({ sessionID }, { signal: cancellationSignal });
     } catch (error) {
-      if (cancellationSignal?.aborted)
-        throw providerTurnFailure(
-          "INTERRUPTED",
-          "ADMISSION",
-          cancellationSignal.reason,
-        );
+      if (cancellationSignal?.aborted) throw providerTurnFailure("INTERRUPTED", "ADMISSION", cancellationSignal.reason);
       throw providerTurnFailure("TRANSPORT_ERROR", "TRANSPORT", error);
     }
-    if (
-      idleAdvanced(session.time.idle, priorIdle) &&
-      session.outcome !== undefined
-    ) {
+    if (idleAdvanced(session.time.idle, priorIdle) && session.outcome !== undefined) {
       return session;
     }
-    await sleep(
-      Math.min(terminalPollMillis, Math.max(1, deadline - Date.now())),
-    );
+    await sleep(Math.min(terminalPollMillis, Math.max(1, deadline - Date.now())));
   }
   throw providerTurnFailure(
     "TIMEOUT",
     "COMPLETION",
-    new TypeError(
-      "OpenCode productive turn did not reach a terminal projection",
-    ),
+    new TypeError("OpenCode productive turn did not reach a terminal projection"),
   );
 };
 
@@ -302,11 +275,7 @@ const promptWithReconciliation = async (
   const assertSubmission = (): void => {
     beforeSubmission?.();
     if (cancellationSignal?.aborted) {
-      throw providerTurnFailure(
-        "INTERRUPTED",
-        "ADMISSION",
-        cancellationSignal.reason,
-      );
+      throw providerTurnFailure("INTERRUPTED", "ADMISSION", cancellationSignal.reason);
     }
   };
   // Check before evidence capture and again synchronously before transport.
@@ -325,25 +294,13 @@ const promptWithReconciliation = async (
   }
   assertSubmission();
   try {
-    await client.session.prompt(
-      { sessionID, id: promptId, text },
-      { signal: cancellationSignal },
-    );
+    await client.session.prompt({ sessionID, id: promptId, text }, { signal: cancellationSignal });
   } catch (error) {
     if (providerErrorHasStructuredMetadata(error))
-      return failStructuredProviderPrompt(
-        error,
-        assertSubmission,
-        onCapture,
-        promptId,
-        selectedModel,
-      );
+      return failStructuredProviderPrompt(error, assertSubmission, onCapture, promptId, selectedModel);
     try {
       assertSubmission();
-      await client.session.prompt(
-        { sessionID, id: promptId, text },
-        { signal: cancellationSignal },
-      );
+      await client.session.prompt({ sessionID, id: promptId, text }, { signal: cancellationSignal });
     } catch (error) {
       // The first attempt was sent but its outcome is unproved. Retain that
       // evidence even if retirement now forbids the deterministic resend.
@@ -367,26 +324,15 @@ const promptWithReconciliation = async (
     });
 };
 
-const completedAssistantText = (
-  context: readonly SessionMessageInfo[],
-  promptId: string,
-): string => {
-  const promptIndex = context.findIndex(
-    (message) => message.type === "user" && message.id === promptId,
-  );
+const completedAssistantText = (context: readonly SessionMessageInfo[], promptId: string): string => {
+  const promptIndex = context.findIndex((message) => message.type === "user" && message.id === promptId);
   if (promptIndex === -1) {
-    throw new TypeError(
-      "OpenCode final context does not contain the admitted prompt",
-    );
+    throw new TypeError("OpenCode final context does not contain the admitted prompt");
   }
 
-  const assistant = [...context.slice(promptIndex + 1)]
-    .reverse()
-    .find((message) => message.type === "assistant");
+  const assistant = [...context.slice(promptIndex + 1)].reverse().find((message) => message.type === "assistant");
   if (assistant === undefined) {
-    throw new TypeError(
-      "OpenCode final context does not contain a completed assistant message",
-    );
+    throw new TypeError("OpenCode final context does not contain a completed assistant message");
   }
 
   const text = assistant.content
@@ -394,9 +340,7 @@ const completedAssistantText = (
     .map((part) => part.text)
     .join("");
   if (text.length === 0) {
-    throw new TypeError(
-      "OpenCode completed assistant message has no text content",
-    );
+    throw new TypeError("OpenCode completed assistant message has no text content");
   }
   return text;
 };
@@ -407,19 +351,13 @@ const failedProviderContextError = (
   outcome: "failed" | "interrupted",
   expectedModel: OpenCodeModelRef,
 ): unknown | null => {
-  const promptIndex = context.findIndex(
-    (message) => message.type === "user" && message.id === promptId,
-  );
+  const promptIndex = context.findIndex((message) => message.type === "user" && message.id === promptId);
   if (promptIndex === -1) return null;
 
   let assistantError: unknown | null = null;
   for (const message of context.slice(promptIndex + 1)) {
     if (message.type === "user") break;
-    if (
-      message.type === "idle" &&
-      message.outcome === outcome &&
-      message.error !== undefined
-    ) {
+    if (message.type === "idle" && message.outcome === outcome && message.error !== undefined) {
       return message.error;
     }
     if (
@@ -444,32 +382,15 @@ const failFromTerminalProviderContext = async (
 ): Promise<never> => {
   let context: readonly SessionMessageInfo[] | null = null;
   try {
-    context = await client.session.context(
-      { sessionID },
-      { signal: cancellationSignal },
-    );
+    context = await client.session.context({ sessionID }, { signal: cancellationSignal });
   } catch {
-    if (cancellationSignal?.aborted)
-      throw providerTurnFailure(
-        "INTERRUPTED",
-        "ADMISSION",
-        cancellationSignal.reason,
-      );
+    if (cancellationSignal?.aborted) throw providerTurnFailure("INTERRUPTED", "ADMISSION", cancellationSignal.reason);
   }
-  const providerError =
-    context === null
-      ? null
-      : failedProviderContextError(
-          context,
-          promptId,
-          outcome,
-          expectedModel,
-        );
+  const providerError = context === null ? null : failedProviderContextError(context, promptId, outcome, expectedModel);
   throw providerTurnFailure(
     outcome === "interrupted" ? "INTERRUPTED" : "FAILED",
     "PROVIDER",
-    providerError ??
-      new TypeError(`OpenCode productive turn ended with outcome ${outcome}`),
+    providerError ?? new TypeError(`OpenCode productive turn ended with outcome ${outcome}`),
   );
 };
 
@@ -527,23 +448,14 @@ export const providerOutputProjectionForRole = (
     context: Object.freeze({ ...context, admittedEvidenceRefs: context.admittedEvidenceRefs ?? [] }),
     tags: providerTagsForRole(role),
     schemaText: providerEventJsonSchemaTextForRole(role, context),
-    canonicalParseEvent: (value: unknown): RunEventPayload =>
-      RunEventPayloadSchema.parse(value),
-    parseEvent: (value: unknown): RunEventPayload =>
-      providerEventSchemaForRole(role, context).parse(value),
+    canonicalParseEvent: (value: unknown): RunEventPayload => RunEventPayloadSchema.parse(value),
+    parseEvent: (value: unknown): RunEventPayload => providerEventSchemaForRole(role, context).parse(value),
   });
 
-const asProviderOutputProjection = (
-  value: ProviderOutputProjection | RunRole,
-): ProviderOutputProjection =>
-  typeof value === "string"
-    ? providerOutputProjectionForRole(value, {})
-    : value;
+const asProviderOutputProjection = (value: ProviderOutputProjection | RunRole): ProviderOutputProjection =>
+  typeof value === "string" ? providerOutputProjectionForRole(value, {}) : value;
 
-const parseCanonicalProviderEvents = (
-  text: string,
-  projection: ProviderOutputProjection,
-): readonly RunEventPayload[] =>
+const parseCanonicalProviderEvents = (text: string, projection: ProviderOutputProjection): readonly RunEventPayload[] =>
   parseProviderJsonArray(text).map((value) => projection.canonicalParseEvent(value));
 
 const validateProviderAdmission = (
@@ -552,9 +464,7 @@ const validateProviderAdmission = (
 ): readonly RunEventPayload[] => {
   for (const event of events) {
     if (!projection.tags.includes(event.tag)) {
-      throw new TypeError(
-        `OpenCode emitted an event not admitted for role ${projection.role}: ${event.tag}`,
-      );
+      throw new TypeError(`OpenCode emitted an event not admitted for role ${projection.role}: ${event.tag}`);
     }
     try {
       // Contextual constraints (admittedProposalTuples / qaFindingIds) are the
@@ -566,8 +476,7 @@ const validateProviderAdmission = (
       // Carry the core's discriminating rejection reason (which tuple/finding
       // was refused) into providerCause, so it reaches the bounded/redacted
       // INVALID_OUTPUT / ADMISSION detail. No new taxonomy or repair path.
-      const reason =
-        error instanceof Error ? error.message : String(error);
+      const reason = error instanceof Error ? error.message : String(error);
       throw new TypeError(
         `contextual admission refusal for ${projection.role} event ${event.tag}: ${
           reason.length === 0 ? "core predicate rejected the event" : reason
@@ -604,10 +513,7 @@ const providerOutputContract = (projection: ProviderOutputProjection): string =>
     .filter((value) => value.length > 0)
     .join("\n");
 
-export type AgentActivityEvent = Extract<
-  RunEventPayload,
-  { tag: "AGENT_ACTIVITY_RECORDED" }
->;
+export type AgentActivityEvent = Extract<RunEventPayload, { tag: "AGENT_ACTIVITY_RECORDED" }>;
 
 export type AgentActivitySink = (activity: AgentActivityEvent) => void | Promise<void>;
 
@@ -642,14 +548,9 @@ const activityForToolName = (name: string): AgentActivityEvent | null => {
   const category =
     normalized === "read" || normalized.includes("read")
       ? "READING"
-      : normalized === "grep" ||
-          normalized === "glob" ||
-          normalized.includes("search") ||
-          normalized.includes("find")
+      : normalized === "grep" || normalized === "glob" || normalized.includes("search") || normalized.includes("find")
         ? "SEARCHING"
-        : normalized.includes("edit") ||
-            normalized.includes("write") ||
-            normalized.includes("patch")
+        : normalized.includes("edit") || normalized.includes("write") || normalized.includes("patch")
           ? "EDITING"
           : normalized.includes("bash") ||
               normalized.includes("shell") ||
@@ -679,9 +580,7 @@ const recordTerminalContextActivity = async (
   promptId: string,
   onActivity: AgentActivitySink,
 ): Promise<void> => {
-  const promptIndex = context.findIndex(
-    (message) => message.type === "user" && message.id === promptId,
-  );
+  const promptIndex = context.findIndex((message) => message.type === "user" && message.id === promptId);
   if (promptIndex === -1) return;
   for (const message of context.slice(promptIndex + 1)) {
     if (message.type !== "assistant") continue;
@@ -689,10 +588,7 @@ const recordTerminalContextActivity = async (
       if (part.type !== "tool") continue;
       const activity = activityForToolName(part.name);
       if (activity !== null) await onActivity(activity);
-      if (
-        activity !== null &&
-        (part.state.status === "completed" || part.state.status === "error")
-      ) {
+      if (activity !== null && (part.state.status === "completed" || part.state.status === "error")) {
         await onActivity({
           tag: "AGENT_ACTIVITY_RECORDED",
           category: "REVIEWING_RESULTS",
@@ -704,11 +600,7 @@ const recordTerminalContextActivity = async (
   }
 };
 
-const assertTransportOwner = (
-  server: OpenCodeServer,
-  sessionID: string,
-  model: OpenCodeModelRef,
-): void => {
+const assertTransportOwner = (server: OpenCodeServer, sessionID: string, model: OpenCodeModelRef): void => {
   const binding = server.binding;
   if (
     binding === null ||
@@ -716,11 +608,7 @@ const assertTransportOwner = (
     canonicalJson(server.model) !== canonicalJson(model) ||
     binding.permissions.length === 0
   ) {
-    throw providerTurnFailure(
-      "FAILED",
-      "ADMISSION",
-      new TypeError("OpenCode transport owner is no longer admitted"),
-    );
+    throw providerTurnFailure("FAILED", "ADMISSION", new TypeError("OpenCode transport owner is no longer admitted"));
   }
 };
 
@@ -807,43 +695,24 @@ const runPromptToText = async (
 ): Promise<string> => {
   let before: SessionInfo;
   try {
-    before = await client.session.get(
-      { sessionID },
-      { signal: cancellationSignal },
-    );
+    before = await client.session.get({ sessionID }, { signal: cancellationSignal });
   } catch (error) {
-    if (cancellationSignal?.aborted)
-      throw providerTurnFailure(
-        "INTERRUPTED",
-        "ADMISSION",
-        cancellationSignal.reason,
-      );
+    if (cancellationSignal?.aborted) throw providerTurnFailure("INTERRUPTED", "ADMISSION", cancellationSignal.reason);
     throw providerTurnFailure("TRANSPORT_ERROR", "TRANSPORT", error);
   }
 
   let observedModel: OpenCodeModelRef;
   try {
-    if (before.id !== sessionID)
-      throw new TypeError("OpenCode readback belongs to another session");
-    observedModel = requireSessionBinding(
-      before,
-      expectedModel,
-      expectedPermissions,
-    );
+    if (before.id !== sessionID) throw new TypeError("OpenCode readback belongs to another session");
+    observedModel = requireSessionBinding(before, expectedModel, expectedPermissions);
   } catch (error) {
     throw providerTurnFailure("FAILED", "ADMISSION", error);
   }
 
   const deadline = Date.now() + timeoutMillis;
-  const activityController =
-    onActivity === undefined ? null : new AbortController();
+  const activityController = onActivity === undefined ? null : new AbortController();
   if (activityController !== null && onActivity !== undefined) {
-    void consumeLiveActivity(
-      client,
-      sessionID,
-      activityController.signal,
-      onActivity,
-    ).catch(() => undefined);
+    void consumeLiveActivity(client, sessionID, activityController.signal, onActivity).catch(() => undefined);
   }
   try {
     await promptWithReconciliation(
@@ -861,25 +730,13 @@ const runPromptToText = async (
 
     let terminal: SessionInfo;
     try {
-      terminal = await pollForTerminal(
-        client,
-        sessionID,
-        before.time.idle,
-        deadline,
-        cancellationSignal,
-      );
+      terminal = await pollForTerminal(client, sessionID, before.time.idle, deadline, cancellationSignal);
     } catch (error) {
-      if (
-        !isProviderTurnFailure(error) ||
-        error.providerOutcome !== "TIMEOUT"
-      ) {
+      if (!isProviderTurnFailure(error) || error.providerOutcome !== "TIMEOUT") {
         throw error;
       }
       try {
-        await client.session.interrupt(
-          { sessionID, resume: false },
-          { signal: cancellationSignal },
-        );
+        await client.session.interrupt({ sessionID, resume: false }, { signal: cancellationSignal });
       } catch {
         // The timeout remains the governing failure if interruption cannot be confirmed.
       }
@@ -896,8 +753,7 @@ const runPromptToText = async (
     }
 
     try {
-      if (terminal.id !== sessionID)
-        throw new TypeError("OpenCode terminal readback belongs to another session");
+      if (terminal.id !== sessionID) throw new TypeError("OpenCode terminal readback belongs to another session");
       requireSessionBinding(terminal, expectedModel, expectedPermissions);
     } catch (error) {
       throw providerTurnFailure("FAILED", "ADMISSION", error);
@@ -923,10 +779,7 @@ const runPromptToText = async (
 
     let context: readonly SessionMessageInfo[];
     try {
-      context = await client.session.context(
-        { sessionID },
-        { signal: cancellationSignal },
-      );
+      context = await client.session.context({ sessionID }, { signal: cancellationSignal });
     } catch (error) {
       throw providerTurnFailure("TRANSPORT_ERROR", "TRANSPORT", error);
     }
@@ -943,14 +796,10 @@ const runPromptToText = async (
   }
 };
 
-export const productiveRequestText = (
-  projection: ProviderOutputProjection | RunRole,
-  prompt: string,
-): string => [prompt, providerOutputContract(asProviderOutputProjection(projection))].join("\n\n");
+export const productiveRequestText = (projection: ProviderOutputProjection | RunRole, prompt: string): string =>
+  [prompt, providerOutputContract(asProviderOutputProjection(projection))].join("\n\n");
 
-export const formatRepairPrompt = (
-  projection: ProviderOutputProjection | RunRole,
-): string =>
+export const formatRepairPrompt = (projection: ProviderOutputProjection | RunRole): string =>
   [
     "Re-encode the immediately preceding answer without changing its meaning.",
     "Return only a valid JSON array. Do not add commentary, markdown fences, or new substantive content.",
@@ -967,10 +816,7 @@ export const runOpenCodeTurn = async (
   referenceRoots: readonly string[],
   prompt: string,
   selectedModel: SelectedInstructionModel | null | undefined = undefined,
-  onDiagnostics: (
-    record: ProviderDiagnosticRecord,
-    stderr: Uint8Array | null,
-  ) => void | Promise<void>,
+  onDiagnostics: (record: ProviderDiagnosticRecord, stderr: Uint8Array | null) => void | Promise<void>,
   onActivity: AgentActivitySink = () => undefined,
   onCapture?: ProviderInvocationCapture,
   assertAdmittedOwner?: () => void,
@@ -978,11 +824,7 @@ export const runOpenCodeTurn = async (
   projection?: ProviderOutputProjection | RunRole,
 ): Promise<readonly RunEventPayload[]> => {
   const output = asProviderOutputProjection(projection ?? role);
-  const requiredPermissions = openCodePermissionRules(
-    role,
-    task,
-    referenceRoots,
-  );
+  const requiredPermissions = openCodePermissionRules(role, task, referenceRoots);
   const promptId = openCodePromptId(run, triggeringRunEventId);
   const startedAt = nowIsoDateTime();
   server.diagnosticStderr.reset();
@@ -990,20 +832,14 @@ export const runOpenCodeTurn = async (
   // D06.2/D06.3: daemon invocations carry the retained effective selection.
   // The separately admitted direct shell caller uses its exact server binding.
   const retainedModel = requireSelectedInstructionModel(selectedModel);
-  const admittedModel =
-    retainedModel === null ? server.model : retainedModel.model;
+  const admittedModel = retainedModel === null ? server.model : retainedModel.model;
   const assertOwner = (): void => {
     assertTransportOwner(server, sessionID, admittedModel);
     try {
       assertAdmittedOwner?.();
       cancellationSignal?.throwIfAborted();
     } catch (error) {
-      if (cancellationSignal?.aborted)
-        throw providerTurnFailure(
-          "INTERRUPTED",
-          "ADMISSION",
-          cancellationSignal.reason,
-        );
+      if (cancellationSignal?.aborted) throw providerTurnFailure("INTERRUPTED", "ADMISSION", cancellationSignal.reason);
       throw providerTurnFailure("FAILED", "ADMISSION", error);
     }
   };
@@ -1022,10 +858,7 @@ export const runOpenCodeTurn = async (
       binding === null ||
       binding.sessionId !== sessionID ||
       requiredPermissions.some(
-        (rule) =>
-          !binding.permissions.some(
-            (actual) => canonicalJson(actual) === canonicalJson(rule),
-          ),
+        (rule) => !binding.permissions.some((actual) => canonicalJson(actual) === canonicalJson(rule)),
       )
     ) {
       throw providerTurnFailure(
@@ -1041,25 +874,16 @@ export const runOpenCodeTurn = async (
         { location: { directory: server.workspace } },
         { signal: AbortSignal.timeout(startupTimeoutMillis) },
       );
-      const names = [
-        ...new Set(observed.data.map((value) => value.name)),
-      ].sort();
+      const names = [...new Set(observed.data.map((value) => value.name))].sort();
       if (canonicalJson(names) !== canonicalJson(binding.mcpServerNames)) {
-        throw new TypeError(
-          "OpenCode MCP server names changed after admission",
-        );
+        throw new TypeError("OpenCode MCP server names changed after admission");
       }
       if (retainedModel !== null) {
         // Prove the retained selection is actually available on the admitted
         // server (no fallback to the configured default), then bind the
         // admitted provider session to that exact reference. Both are existing
         // Order-owned admission APIs; no adapter or alternate transport is used.
-        await requireConfiguredModel(
-          server.client,
-          server.workspace,
-          admittedModel,
-          Date.now() + startupTimeoutMillis,
-        );
+        await requireConfiguredModel(server.client, server.workspace, admittedModel, Date.now() + startupTimeoutMillis);
         assertOwner();
         await server.client.session.switchModel(
           { sessionID, model: admittedModel },
@@ -1067,10 +891,7 @@ export const runOpenCodeTurn = async (
         );
       }
       requireSessionBinding(
-        await server.client.session.get(
-          { sessionID },
-          { signal: AbortSignal.timeout(startupTimeoutMillis) },
-        ),
+        await server.client.session.get({ sessionID }, { signal: AbortSignal.timeout(startupTimeoutMillis) }),
         admittedModel,
         productivePermissions,
       );
@@ -1105,11 +926,7 @@ export const runOpenCodeTurn = async (
           sessionID,
           permissions: [denyAllRule()],
         });
-        requireSessionBinding(
-          await server.client.session.get({ sessionID }),
-          admittedModel,
-          [denyAllRule()],
-        );
+        requireSessionBinding(await server.client.session.get({ sessionID }), admittedModel, [denyAllRule()]);
         assertOwner();
       } catch (error) {
         throw providerTurnFailure("TRANSPORT_ERROR", "FORMAT_REPAIR", error);
@@ -1131,11 +948,7 @@ export const runOpenCodeTurn = async (
         cancellationSignal,
       ).catch((error: unknown) => {
         if (isProviderTurnFailure(error)) {
-          throw providerTurnFailure(
-            error.providerOutcome,
-            "FORMAT_REPAIR",
-            error,
-          );
+          throw providerTurnFailure(error.providerOutcome, "FORMAT_REPAIR", error);
         }
         throw providerTurnFailure("FAILED", "FORMAT_REPAIR", error);
       });
@@ -1192,33 +1005,22 @@ export const runOpenCodeTurn = async (
           const cause = failure.providerCause;
           const redactedFact = (key: string): string | null => {
             const value = providerFailureFact(cause, key);
-            return value === null
-              ? null
-              : boundedDiagnosticLine(server.diagnosticStderr.redact(value));
+            return value === null ? null : boundedDiagnosticLine(server.diagnosticStderr.redact(value));
           };
           return {
             promptId,
             providerSessionId: sessionID,
-            message: boundedDiagnosticLine(
-              server.diagnosticStderr.redact(providerBaseMessage(cause)),
-            ),
+            message: boundedDiagnosticLine(server.diagnosticStderr.redact(providerBaseMessage(cause))),
             code: redactedFact("code"),
             status: redactedFact("status") ?? redactedFact("statusCode"),
-            retry: [
-              "retryAfter",
-              "retry_after",
-              "retry-after",
-              "retryAfterSeconds",
-              "retryAfterMs",
-            ]
-              .map((key) => redactedFact(key))
-              .find((value): value is string => value !== null) ?? null,
+            retry:
+              ["retryAfter", "retry_after", "retry-after", "retryAfterSeconds", "retryAfterMs"]
+                .map((key) => redactedFact(key))
+                .find((value): value is string => value !== null) ?? null,
           };
         })();
   const safeFailureMessage =
-    failureDetail === null
-      ? null
-      : boundedDiagnosticLine(providerFailureDetailText(failureDetail));
+    failureDetail === null ? null : boundedDiagnosticLine(providerFailureDetailText(failureDetail));
   const diagnostic = ProviderDiagnosticRecordSchema.parse({
     providerId: admittedModel.providerID,
     modelId: admittedModel.id,
@@ -1237,8 +1039,11 @@ export const runOpenCodeTurn = async (
   await onDiagnostics(diagnostic, server.diagnosticStderr.snapshot());
 
   if (failureDetail !== null) {
-    if (localFailure !== null) throw productiveInvocationFailure(localFailure,
-      new TypeError(safeFailureMessage ?? "required local evidence unavailable", { cause: failure?.providerCause }));
+    if (localFailure !== null)
+      throw productiveInvocationFailure(
+        localFailure,
+        new TypeError(safeFailureMessage ?? "required local evidence unavailable", { cause: failure?.providerCause }),
+      );
     throw Object.assign(
       new TypeError(
         safeFailureMessage === null || safeFailureMessage.length === 0
@@ -1249,9 +1054,7 @@ export const runOpenCodeTurn = async (
     );
   }
   if (events === null) {
-    throw new TypeError(
-      "OpenCode provider turn completed without canonical events",
-    );
+    throw new TypeError("OpenCode provider turn completed without canonical events");
   }
   return events;
 };

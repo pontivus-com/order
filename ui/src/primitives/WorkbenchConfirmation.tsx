@@ -21,10 +21,8 @@ export const WorkbenchConfirmation = ({
   pending: boolean;
   onConfirm: () => void | Promise<void>;
   onOpenChange: (open: boolean) => void;
-}> & (
-  | Readonly<{ kind: "safety"; description: ReactNode }>
-  | Readonly<{ kind: "destructive"; description: string }>
-)) => {
+}> &
+  (Readonly<{ kind: "safety"; description: ReactNode }> | Readonly<{ kind: "destructive"; description: string }>)) => {
   const onGuardedOpenChange = (nextOpen: boolean): void => {
     if (!pending) onOpenChange(nextOpen);
   };
@@ -45,27 +43,20 @@ export const WorkbenchConfirmation = ({
   }
 
   return (
-    <Dialog
-      isOpen={open}
-      onOpenChange={onGuardedOpenChange}
-      aria-label={title}
-      padding={0}
-    >
+    <Dialog isOpen={open} onOpenChange={onGuardedOpenChange} aria-label={title} padding={0}>
       <section className="order-workbench-confirmation">
         <h2>{title}</h2>
         <div className="order-workbench-confirmation-description">{description}</div>
         <div className="order-workbench-confirmation-actions">
-          <WorkbenchAction
-            label="Cancel"
-            disabled={pending}
-            onClick={() => onOpenChange(false)}
-          />
+          <WorkbenchAction label="Cancel" disabled={pending} onClick={() => onOpenChange(false)} />
           <WorkbenchAction
             label={confirmLabel}
             tone="primary"
             loading={pending}
             disabled={pending}
-            onClick={() => { void onConfirm(); }}
+            onClick={() => {
+              void onConfirm();
+            }}
           />
         </div>
       </section>

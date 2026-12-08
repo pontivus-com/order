@@ -1,8 +1,15 @@
 import type { useQueryClient } from "@tanstack/react-query";
-
-import { type AgentInstructionsConfig, type AgentInstructionsConfigV2, AgentInstructionsConfigSchema, AgentInstructionsPutSchema, type ExpectedHashWriteResult, type Sha256, SkillLibrarySourceCatalogSchema } from "../../src/core/contracts.ts";
-import skillSourceCatalog from "../../resources/agent-skill-library.json";
 import shippedInstructions from "../../resources/agent-instructions.json";
+import skillSourceCatalog from "../../resources/agent-skill-library.json";
+import {
+  type AgentInstructionsConfig,
+  AgentInstructionsConfigSchema,
+  type AgentInstructionsConfigV2,
+  AgentInstructionsPutSchema,
+  type ExpectedHashWriteResult,
+  type Sha256,
+  SkillLibrarySourceCatalogSchema,
+} from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
 import { workbenchQueryKeys } from "./query-keys.ts";
 
@@ -12,8 +19,7 @@ export type AgentInstructionsSettingsProps = Readonly<{
   onSelectionChange?: (id: string | null) => void;
 }>;
 
-export const errorText = (value: unknown): string =>
-  value instanceof Error ? value.message : String(value);
+export const errorText = (value: unknown): string => (value instanceof Error ? value.message : String(value));
 
 // The immutable reviewed source catalog is read-only browser input. Its strict
 // canonical shape is validated at the browser boundary; source qualification,
@@ -27,7 +33,8 @@ export const asV2Config = (config: AgentInstructionsConfig): AgentInstructionsCo
   return {
     version: 2,
     skills: config.skills.map((skill) => ({
-      ...skill, origin: { kind: "LOCAL" as const },
+      ...skill,
+      origin: { kind: "LOCAL" as const },
     })),
     prompts: config.prompts,
     assignments: config.assignments,
@@ -64,8 +71,9 @@ export const saveConfiguration = async (
   } catch (error) {
     if (api.isCurrentStateConflict(error)) {
       let observed: Awaited<ReturnType<typeof api.getAgentInstructionsState>>;
-      try { observed = await api.getAgentInstructionsState(); }
-      catch {
+      try {
+        observed = await api.getAgentInstructionsState();
+      } catch {
         onUncertain();
         throw new Error("Configuration readback unavailable. The attempted draft has been retained.", { cause: error });
       }
@@ -81,10 +89,14 @@ export const saveConfiguration = async (
   }
   // Both values pass the same closed schema, which reconstructs every object
   // in declared field order. Compare the typed values, not persistence bytes.
-  if (JSON.stringify(AgentInstructionsConfigSchema.parse(updated.configuration)) !==
-      JSON.stringify(AgentInstructionsConfigSchema.parse(input.configuration))) {
+  if (
+    JSON.stringify(AgentInstructionsConfigSchema.parse(updated.configuration)) !==
+    JSON.stringify(AgentInstructionsConfigSchema.parse(input.configuration))
+  ) {
     onUncertain();
-    throw new Error("The returned configuration does not match the submitted configuration. Reload to reconcile the write.");
+    throw new Error(
+      "The returned configuration does not match the submitted configuration. Reload to reconcile the write.",
+    );
   }
   await queryClient.cancelQueries({ queryKey });
   queryClient.setQueryData(queryKey, updated);

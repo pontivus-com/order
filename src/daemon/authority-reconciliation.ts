@@ -1,11 +1,17 @@
-import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
-import { type Approval, type UpstreamReturnStage, UpstreamReturnStageSchema, type WorkItem, type WorkItemId } from "../core/contracts.ts";
-import { blockExecutionTasksForApproval, updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
-import { transitionWorkItem } from "../core/lifecycle.ts";
 import { canonicalJson } from "../core/canonical.ts";
+import {
+  type Approval,
+  type UpstreamReturnStage,
+  UpstreamReturnStageSchema,
+  type WorkItem,
+  type WorkItemId,
+} from "../core/contracts.ts";
+import { transitionWorkItem } from "../core/lifecycle.ts";
+import { blockExecutionTasksForApproval, updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
 import { inspectStaleSignoffAuthorityOwner } from "./approval-authority.ts";
 import { getWorkItem, staleAuthorityOwnerForFailure } from "./authority.ts";
 import { observeCurrentCandidateReview, requireCurrentAcceptanceIdentity } from "./candidate-proof.ts";
+import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
 
 const reconcileWorkItemAuthorityUnlocked = async (
   runtime: CoordinatorRuntime,
@@ -43,22 +49,31 @@ export const reconcileWorkItemAuthority = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   expectedOwner: UpstreamReturnStage,
-  acceptance?: Readonly<{expectedApprovalId:Approval["id"];expectedReviewSequence:number}>,
+  acceptance?: Readonly<{ expectedApprovalId: Approval["id"]; expectedReviewSequence: number }>,
 ): Promise<WorkItem> =>
-  withWorkItemOperatorMutation(runtime,workItemId,async()=>{
-    if(acceptance===undefined) return reconcileWorkItemAuthorityUnlocked(runtime,workItemId,expectedOwner);
-    const {expectedApprovalId,expectedReviewSequence}=acceptance;
-    const before=requireCurrentAcceptanceIdentity(runtime,workItemId,expectedApprovalId,expectedReviewSequence);
-    for(let i=0;i<2;i++){
-      try { await observeCurrentCandidateReview(runtime,workItemId,expectedApprovalId,expectedReviewSequence); }
-      catch(error) { if(staleAuthorityOwnerForFailure(error)===expectedOwner) continue; throw error; }
+  withWorkItemOperatorMutation(runtime, workItemId, async () => {
+    if (acceptance === undefined) return reconcileWorkItemAuthorityUnlocked(runtime, workItemId, expectedOwner);
+    const { expectedApprovalId, expectedReviewSequence } = acceptance;
+    const before = requireCurrentAcceptanceIdentity(runtime, workItemId, expectedApprovalId, expectedReviewSequence);
+    for (let i = 0; i < 2; i++) {
+      try {
+        await observeCurrentCandidateReview(runtime, workItemId, expectedApprovalId, expectedReviewSequence);
+      } catch (error) {
+        if (staleAuthorityOwnerForFailure(error) === expectedOwner) continue;
+        throw error;
+      }
       throw new TypeError("signed material authority is current");
     }
-    return withTransaction(runtime.database,()=>{
-      const current=requireCurrentAcceptanceIdentity(runtime,workItemId,expectedApprovalId,expectedReviewSequence);
-      if(canonicalJson(current)!==canonicalJson(before)) throw new TypeError("Acceptance authority return identity changed");
-      blockExecutionTasksForApproval(runtime.database,expectedApprovalId);
-      updateWorkItemLifecycle(runtime.database,workItemId,transitionWorkItem(current.workItem,{tag:"RECONCILE_AUTHORITY",owner:expectedOwner}));
-      return getWorkItem(runtime,workItemId);
+    return withTransaction(runtime.database, () => {
+      const current = requireCurrentAcceptanceIdentity(runtime, workItemId, expectedApprovalId, expectedReviewSequence);
+      if (canonicalJson(current) !== canonicalJson(before))
+        throw new TypeError("Acceptance authority return identity changed");
+      blockExecutionTasksForApproval(runtime.database, expectedApprovalId);
+      updateWorkItemLifecycle(
+        runtime.database,
+        workItemId,
+        transitionWorkItem(current.workItem, { tag: "RECONCILE_AUTHORITY", owner: expectedOwner }),
+      );
+      return getWorkItem(runtime, workItemId);
     });
   });

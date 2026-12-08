@@ -2,26 +2,19 @@ import { CodeBlock } from "@astryxdesign/core/CodeBlock";
 import { useQuery } from "@tanstack/react-query";
 
 import * as api from "./http.ts";
-import { workbenchQueryKeys } from "./query-keys.ts";
-import type { EvidenceSelection } from "./workbench-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchSectionHeader } from "./primitives/WorkbenchSectionHeader.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchSurface } from "./primitives/WorkbenchSurface.tsx";
+import { workbenchQueryKeys } from "./query-keys.ts";
+import type { EvidenceSelection } from "./workbench-presentation.ts";
 
 const decodeEvidence = (bytes: Uint8Array): string => {
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
-    const preview = Array.from(bytes.slice(0, 256), (value) =>
-      value.toString(16).padStart(2, "0")).join(" ");
-    return (
-      "Binary evidence (" +
-      bytes.byteLength +
-      " bytes)\n" +
-      preview +
-      (bytes.byteLength > 256 ? " …" : "")
-    );
+    const preview = Array.from(bytes.slice(0, 256), (value) => value.toString(16).padStart(2, "0")).join(" ");
+    return `Binary evidence (${bytes.byteLength} bytes)\n${preview}${bytes.byteLength > 256 ? " …" : ""}`;
   }
 };
 
@@ -36,10 +29,7 @@ export const EvidenceViewer = ({
     queryKey:
       selection?.kind === "ARTIFACT"
         ? workbenchQueryKeys.artifactContent(selection.artifactId)
-        : workbenchQueryKeys.evidence(
-            selection?.runId ?? null,
-            selection?.relativePath ?? null,
-          ),
+        : workbenchQueryKeys.evidence(selection?.runId ?? null, selection?.relativePath ?? null),
     queryFn: () => {
       if (selection === null) {
         throw new TypeError("evidence selection required");
@@ -61,28 +51,16 @@ export const EvidenceViewer = ({
     );
   }
 
-  const identity =
-    selection.kind === "ARTIFACT"
-      ? selection.label
-      : selection.relativePath;
+  const identity = selection.kind === "ARTIFACT" ? selection.label : selection.relativePath;
 
   return (
     <WorkbenchSurface
       material={
-        <section
-          className="order-evidence-composition"
-          data-testid="evidence-workspace"
-        >
+        <section className="order-evidence-composition" data-testid="evidence-workspace">
           <WorkbenchSectionHeader
             title="Evidence"
             description="Read-only exact material."
-            action={
-              <WorkbenchAction
-                label="Back to workflow context"
-                tone="secondary"
-                onClick={onBack}
-              />
-            }
+            action={<WorkbenchAction label="Back to workflow context" tone="secondary" onClick={onBack} />}
           />
           <dl className="order-evidence-exact-identity">
             <dt>Exact identity</dt>
@@ -95,18 +73,18 @@ export const EvidenceViewer = ({
               <WorkbenchState
                 kind="error"
                 title="Evidence could not be read"
-                description={
-                  query.error instanceof Error
-                    ? query.error.message
-                    : String(query.error)
+                description={query.error instanceof Error ? query.error.message : String(query.error)}
+                action={
+                  <WorkbenchAction
+                    label="Retry evidence read"
+                    onClick={() => {
+                      void query.refetch();
+                    }}
+                  />
                 }
-                action={<WorkbenchAction label="Retry evidence read" onClick={() => { void query.refetch(); }} />}
               />
             ) : (
-              <div
-                className="order-evidence-raw"
-                data-testid="raw-content-view"
-              >
+              <div className="order-evidence-raw" data-testid="raw-content-view">
                 <CodeBlock
                   className="order-evidence-code"
                   code={decodeEvidence(query.data)}

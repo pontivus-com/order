@@ -10,13 +10,7 @@ export type WorkbenchReviewProps = Readonly<{
   decisions?: ReactNode;
 }>;
 
-export const WorkbenchReview = ({
-  title,
-  description,
-  verdict,
-  sections,
-  decisions,
-}: WorkbenchReviewProps) => (
+export const WorkbenchReview = ({ title, description, verdict, sections, decisions }: WorkbenchReviewProps) => (
   <section className="order-workbench-review">
     <header className="order-workbench-review-header">
       <div className="order-workbench-review-heading">
@@ -30,8 +24,6 @@ export const WorkbenchReview = ({
         <WorkbenchReviewSection key={section.id} {...section} />
       ))}
     </div>
-    {decisions === undefined ? null : (
-      <div className="order-workbench-review-decisions">{decisions}</div>
-    )}
+    {decisions === undefined ? null : <div className="order-workbench-review-decisions">{decisions}</div>}
   </section>
 );

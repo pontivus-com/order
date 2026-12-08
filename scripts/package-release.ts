@@ -1,20 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-const git = (...args: readonly string[]): string =>
-  execFileSync("git", args, { encoding: "utf8" }).trim();
+const git = (...args: readonly string[]): string => execFileSync("git", args, { encoding: "utf8" }).trim();
 
 const packageJson = JSON.parse(readFileSync("package.json", "utf8")) as {
   version?: unknown;
@@ -62,17 +52,18 @@ try {
     cpSync(path, destination);
   }
 
-  execFileSync(process.execPath, ["scripts/generate-authority-catalog.ts","generate",resolve("."),orderRoot,gitCommit], {stdio:"inherit"});
-  cpSync("dist", join(orderRoot, "dist"), { recursive: true });
-  writeFileSync(
-    join(orderRoot, "RELEASE.json"),
-    JSON.stringify({ version, gitCommit }, null, 2) + "\n",
+  execFileSync(
+    process.execPath,
+    ["scripts/generate-authority-catalog.ts", "generate", resolve("."), orderRoot, gitCommit],
+    { stdio: "inherit" },
   );
+  cpSync("dist", join(orderRoot, "dist"), { recursive: true });
+  writeFileSync(join(orderRoot, "RELEASE.json"), `${JSON.stringify({ version, gitCommit }, null, 2)}\n`);
 
   const tarPath = join(outputRoot, "pontivus-order.tar");
   execFileSync("tar", [
     "--sort=name",
-    "--mtime=@" + commitEpoch,
+    `--mtime=@${commitEpoch}`,
     "--owner=0",
     "--group=0",
     "--numeric-owner",
@@ -84,39 +75,26 @@ try {
   ]);
   execFileSync("gzip", ["-n", "-f", tarPath]);
 
-  const generatedArchive = tarPath + ".gz";
+  const generatedArchive = `${tarPath}.gz`;
   const archive = join(outputRoot, "pontivus-order.tar.gz");
   renameSync(generatedArchive, archive);
 
-  const digest = createHash("sha256")
-    .update(readFileSync(archive))
-    .digest("hex");
-  writeFileSync(
-    join(outputRoot, "pontivus-order.tar.gz.sha256"),
-    digest + "  pontivus-order.tar.gz\n",
-  );
+  const digest = createHash("sha256").update(readFileSync(archive)).digest("hex");
+  writeFileSync(join(outputRoot, "pontivus-order.tar.gz.sha256"), `${digest}  pontivus-order.tar.gz\n`);
 
   const changelog = readFileSync("CHANGELOG.md", "utf8");
   const escapedVersion = version.replaceAll(".", "\\.");
-  const headingPattern = new RegExp(
-    "^## \\[" + escapedVersion + "\\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$",
-    "m",
-  );
+  const headingPattern = new RegExp(`^## \\[${escapedVersion}\\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$`, "m");
   const heading = headingPattern.exec(changelog);
   if (heading !== null && heading.index !== undefined) {
     const headingEnd = changelog.indexOf("\n", heading.index);
     const bodyStart = headingEnd === -1 ? changelog.length : headingEnd + 1;
     const nextHeading = changelog.indexOf("\n## [", bodyStart);
-    const body = changelog
-      .slice(bodyStart, nextHeading === -1 ? changelog.length : nextHeading)
-      .trim();
-    writeFileSync(
-      join(outputRoot, "release-notes.md"),
-      "# Order " + version + "\n\n" + body + "\n",
-    );
+    const body = changelog.slice(bodyStart, nextHeading === -1 ? changelog.length : nextHeading).trim();
+    writeFileSync(join(outputRoot, "release-notes.md"), `# Order ${version}\n\n${body}\n`);
   }
 
-  process.stdout.write(archive + "\n");
+  process.stdout.write(`${archive}\n`);
 } finally {
   rmSync(staging, { recursive: true, force: true });
 }

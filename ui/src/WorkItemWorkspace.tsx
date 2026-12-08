@@ -1,58 +1,116 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { TextInput } from "@astryxdesign/core/TextInput";
-
-import type { ArtifactRef, Run, RunEvent, Sha256, SignoffPackage, WorkItem, WorkItemSchemaCatalogEntry, WorkItemSourceDiagnostic, UpdateWorkItemTitle, SetWorkItemArchived } from "../../src/core/contracts.ts";
-
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
+import { deriveAcceptanceDecision, reconstructCandidateRounds } from "../../src/core/candidate-verification";
+import { executionTaskRuns, latestCurrentStageRun } from "../../src/core/canonical";
+import type {
+  ArtifactRef,
+  Run,
+  RunEvent,
+  SetWorkItemArchived,
+  Sha256,
+  SignoffPackage,
+  WorkItem,
+  WorkItemSchemaCatalogEntry,
+  WorkItemSourceDiagnostic,
+} from "../../src/core/contracts.ts";
+import {
+  authorityReturnIsAdmitted,
+  deriveProposalDecision,
+  nonExecutionResumeIsAdmitted,
+  ordinaryStageStartIsAdmitted,
+  stageRecoveryStartIsAdmitted,
+  stageRunCancellationIsAdmitted,
+  stageRunInteraction,
+} from "../../src/core/stage-admission";
+import {
+  artifactHasCurrentStageConformance,
+  deriveCurrentAttention,
+  deriveExecutionOwner,
+  deriveMaterialPresentationState,
+  deriveObservationCoherence,
+  deriveReachedStages,
+  deriveRecoveryDisposition,
+  deriveValidationBoundary,
+  deriveWorkflowRail,
+  materialCurrentnessForStage,
+  normalizeMaterialCurrentness,
+  reachStateForStage,
+} from "../../src/core/workflow-observation";
 import * as api from "./http.ts";
-import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
-import { sourceDiagnosticsForWorkItem, connectivityNoticeRequired, retainedRefreshFailureCount, bindProspectiveApprovalSelection, prospectiveApprovalIsSuperseded, resolveWorkflowMaterial, resolveAcceptanceSelection, runIsActive, workflowStepState, workflowMaterialIdentity, workflowMaterialLabel, lifecycleArtifactLabel, workflowPresentation, workflowSteps, type ActivityDraft, type EvidenceSelection, type ProposalSelection, type RunEventDetailSelection, type WorkflowMaterial } from "./workbench-presentation.ts";
-import { runEventPresentation, eventEvidence, type ActivityTimelineViewState } from "./run-event-presentation.ts";
-import { useWorkItemCoreObservation, useWorkItemInspectionObservation } from "./useWorkItemObservation.ts";
-import { createWorkItemRefreshCommand, createWorkItemMutationReporter, createTitleMutationConfig, createArchiveMutationConfig, createStartMutationConfig, createResumeMutationConfig, createReconcileAuthorityMutationConfig } from "./useWorkItemCommands.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchAttention } from "./primitives/WorkbenchAttention.tsx";
 import { WorkbenchConfirmation } from "./primitives/WorkbenchConfirmation.tsx";
-import { WorkbenchWorkItemShell } from "./primitives/WorkbenchWorkItemShell.tsx";
-import { WorkbenchSurface } from "./primitives/WorkbenchSurface.tsx";
-import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
-import { WorkItemIdentityRow } from "./WorkItemIdentityRow.tsx";
-import { WorkflowRail } from "./WorkflowRail.tsx";
 import { WorkbenchIcon } from "./primitives/WorkbenchIcon.tsx";
-import { WorkbenchEmptyState, WorkbenchErrorState, WorkbenchState } from "./primitives/WorkbenchState.tsx";
-import { artifactHasCurrentStageConformance, deriveCurrentAttention, deriveExecutionOwner, deriveObservationCoherence, deriveValidationBoundary, deriveMaterialPresentationState, deriveReachedStages, deriveRecoveryDisposition, deriveWorkflowRail, materialCurrentnessForStage, normalizeMaterialCurrentness, reachStateForStage } from "../../src/core/workflow-observation";
-import { deriveAcceptanceDecision, reconstructCandidateRounds } from "../../src/core/candidate-verification";
-import { executionTaskRuns, latestCurrentStageRun } from "../../src/core/canonical";
-import { deriveProposalDecision, stageRunInteraction, stageRunCancellationIsAdmitted, ordinaryStageStartIsAdmitted, stageRecoveryStartIsAdmitted, nonExecutionResumeIsAdmitted, authorityReturnIsAdmitted } from "../../src/core/stage-admission";
+import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
+import { WorkbenchEmptyState, WorkbenchState } from "./primitives/WorkbenchState.tsx";
+import { WorkbenchSurface } from "./primitives/WorkbenchSurface.tsx";
+import { WorkbenchWorkItemShell } from "./primitives/WorkbenchWorkItemShell.tsx";
+import { workbenchQueryKeys } from "./query-keys.ts";
+import { type ActivityTimelineViewState, runEventPresentation } from "./run-event-presentation.ts";
+import {
+  createArchiveMutationConfig,
+  createReconcileAuthorityMutationConfig,
+  createResumeMutationConfig,
+  createStartMutationConfig,
+  createTitleMutationConfig,
+  createWorkItemMutationReporter,
+  createWorkItemRefreshCommand,
+} from "./useWorkItemCommands.ts";
+import { useWorkItemCoreObservation, useWorkItemInspectionObservation } from "./useWorkItemObservation.ts";
+import { WorkflowRail } from "./WorkflowRail.tsx";
+import { WorkItemIdentityRow } from "./WorkItemIdentityRow.tsx";
+import {
+  type ActivityDraft,
+  bindProspectiveApprovalSelection,
+  connectivityNoticeRequired,
+  type EvidenceSelection,
+  lifecycleArtifactLabel,
+  type ProposalSelection,
+  prospectiveApprovalIsSuperseded,
+  type RunEventDetailSelection,
+  resolveAcceptanceSelection,
+  resolveWorkflowMaterial,
+  retainedRefreshFailureCount,
+  runIsActive,
+  sourceDiagnosticsForWorkItem,
+  type WorkflowMaterial,
+  workflowMaterialIdentity,
+  workflowMaterialLabel,
+  workflowPresentation,
+  workflowStepState,
+} from "./workbench-presentation.ts";
 
 const SourceDocumentMaterial = lazy(() =>
-  import("./DocumentWorkspace.tsx").then((module) => ({ default: module.SourceDocumentMaterial })));
+  import("./DocumentWorkspace.tsx").then((module) => ({ default: module.SourceDocumentMaterial })),
+);
 const LifecycleDocumentMaterial = lazy(() =>
-  import("./DocumentWorkspace.tsx").then((module) => ({ default: module.LifecycleDocumentMaterial })));
+  import("./DocumentWorkspace.tsx").then((module) => ({ default: module.LifecycleDocumentMaterial })),
+);
 const PreSignoffStageWorkspace = lazy(() =>
-  import("./PreSignoffStageWorkspace.tsx").then((module) => ({ default: module.PreSignoffStageWorkspace })));
+  import("./PreSignoffStageWorkspace.tsx").then((module) => ({ default: module.PreSignoffStageWorkspace })),
+);
 const ReadinessWorkspace = lazy(() =>
-  import("./ReadinessWorkspace.tsx").then((module) => ({ default: module.ReadinessWorkspace })));
+  import("./ReadinessWorkspace.tsx").then((module) => ({ default: module.ReadinessWorkspace })),
+);
 const ProposalReview = lazy(() =>
-  import("./ProposalReview.tsx").then((module) => ({ default: module.ProposalReview })));
-const SignoffReview = lazy(() =>
-  import("./SignoffReview.tsx").then((module) => ({ default: module.SignoffReview })));
+  import("./ProposalReview.tsx").then((module) => ({ default: module.ProposalReview })),
+);
+const SignoffReview = lazy(() => import("./SignoffReview.tsx").then((module) => ({ default: module.SignoffReview })));
 const ExecutionWorkspace = lazy(() =>
-  import("./ExecutionWorkspace.tsx").then((module) => ({ default: module.ExecutionWorkspace })));
+  import("./ExecutionWorkspace.tsx").then((module) => ({ default: module.ExecutionWorkspace })),
+);
 const EvidenceViewer = lazy(() =>
-  import("./EvidenceViewer.tsx").then((module) => ({ default: module.EvidenceViewer })));
-const AcceptanceWorkspace = lazy(() => import("./AcceptanceWorkspace.tsx").then(module => ({default: module.AcceptanceWorkspace})));
+  import("./EvidenceViewer.tsx").then((module) => ({ default: module.EvidenceViewer })),
+);
+const AcceptanceWorkspace = lazy(() =>
+  import("./AcceptanceWorkspace.tsx").then((module) => ({ default: module.AcceptanceWorkspace })),
+);
 const TerminalResult = lazy(() =>
-  import("./TerminalResult.tsx").then((module) => ({ default: module.TerminalResult })));
+  import("./TerminalResult.tsx").then((module) => ({ default: module.TerminalResult })),
+);
 
-const preSignoff = new Set<WorkItem["stage"]>([
-  "IDEA",
-  "R1",
-  "R2",
-  "DESIGN",
-  "PLAN",
-  "R3",
-]);
+const preSignoff = new Set<WorkItem["stage"]>(["IDEA", "R1", "R2", "DESIGN", "PLAN", "R3"]);
 
 type WorkspaceSelection = Readonly<{
   step: WorkItem["stage"];
@@ -64,7 +122,7 @@ const startLabelForStage = (stage: WorkItem["stage"]): string =>
     ? "Start Research"
     : stage === "PLAN"
       ? "Start Implementation planning"
-      : "Start " + workflowPresentation(stage).label;
+      : `Start ${workflowPresentation(stage).label}`;
 
 export const WorkItemWorkspace = ({
   workItem,
@@ -91,10 +149,7 @@ export const WorkItemWorkspace = ({
   onContextOpenChange: (open: boolean) => void;
   contextContent: ReactNode;
   onBack: () => void;
-  onContextSelectionChange: (
-    step: WorkItem["stage"],
-    material: WorkflowMaterial,
-  ) => void;
+  onContextSelectionChange: (step: WorkItem["stage"], material: WorkflowMaterial) => void;
   onContextDocumentChange: (path: string | null, sha256: Sha256 | null, artifactId?: ArtifactRef["id"] | null) => void;
   onCreateRemediation: (workItem: WorkItem) => void;
   onOpenWorkItem: (id: WorkItem["id"]) => void;
@@ -104,10 +159,9 @@ export const WorkItemWorkspace = ({
   const [selectedStep, setSelectedStep] = useState<WorkItem["stage"]>(workItem.stage);
   const [explicitMaterial, setExplicitMaterial] = useState<WorkflowMaterial | null>(null);
   const [dirty, setDirty] = useState(false);
-  const [acceptanceDiscardVersion,setAcceptanceDiscardVersion]=useState(0);
+  const [acceptanceDiscardVersion, setAcceptanceDiscardVersion] = useState(0);
   const [pendingSelection, setPendingSelection] = useState<WorkspaceSelection | null>(null);
-  const [pendingReturnSelection, setPendingReturnSelection] =
-    useState<WorkspaceSelection | null>(null);
+  const [pendingReturnSelection, setPendingReturnSelection] = useState<WorkspaceSelection | null>(null);
   const [returnSelection, setReturnSelection] = useState<WorkspaceSelection | null>(null);
   const [timelineView, setTimelineView] = useState<ActivityTimelineViewState | null>(null);
   const [returnFocusName, setReturnFocusName] = useState<string | null>(null);
@@ -126,8 +180,7 @@ export const WorkItemWorkspace = ({
   const [activityDraft, setActivityDraft] = useState<ActivityDraft | null>(null);
   const [sourceClarificationDraft, setSourceClarificationDraft] = useState<string | null>(null);
   const [unavailableEventDetail, setUnavailableEventDetail] = useState<RunEventDetailSelection | null>(null);
-  const [focusedRequiredInputEventId, setFocusedRequiredInputEventId] =
-    useState<RunEvent["id"] | null>(null);
+  const [focusedRequiredInputEventId, setFocusedRequiredInputEventId] = useState<RunEvent["id"] | null>(null);
   const priorActiveRunIds = useRef<readonly Run["id"][]>([]);
   const mutationConflictObservation = useRef<string | null>(null);
   const mutationConflictWorkItemUpdatedAt = useRef<number | null>(null);
@@ -135,10 +188,20 @@ export const WorkItemWorkspace = ({
   const priorWorkItemStage = useRef<WorkItem["stage"]>(workItem.stage);
 
   const {
-    runsQuery, artifactsQuery, historicalArtifactsRequired, allArtifactsQuery,
-    currentApprovalRequired, currentApprovalQuery, currentApproval,
-    signedArtifactsQuery, approvalMembershipUnresolved, tasksQuery,
-    sourceQuery, diagnosticsQuery, signoffPackageQuery, packageHash,
+    runsQuery,
+    artifactsQuery,
+    historicalArtifactsRequired,
+    allArtifactsQuery,
+    currentApprovalRequired,
+    currentApprovalQuery,
+    currentApproval,
+    signedArtifactsQuery,
+    approvalMembershipUnresolved,
+    tasksQuery,
+    sourceQuery,
+    diagnosticsQuery,
+    signoffPackageQuery,
+    packageHash,
   } = useWorkItemCoreObservation(workItem, selectedStep);
   useEffect(() => {
     if (!signoffPackageQuery.isSuccess || signoffPackageQuery.data === undefined) return;
@@ -148,15 +211,33 @@ export const WorkItemWorkspace = ({
     queryClient.setQueryData(workbenchQueryKeys.observedSignoffPackage(workItem.id, observed.packageHash), observed);
   }, [queryClient, workItem.id, signoffPackageQuery.data, signoffPackageQuery.isSuccess]);
   const {
-    prospectiveArtifactsQuery, approvalsQuery, qaApprovals, qaHistories,
-    allReviewEvents, explicitApproval, selectedApproval,
-    selectedApprovalUnresolved, selectedApprovalArtifactsQuery, runs,
-    executionApprovalId, acceptanceApprovalId, inspectionApprovalId,
-    inspectionTasksQuery, inspectionTasksObservation, inspectionTasks,
+    prospectiveArtifactsQuery,
+    approvalsQuery,
+    qaApprovals,
+    qaHistories,
+    allReviewEvents,
+    explicitApproval,
+    selectedApproval,
+    selectedApprovalUnresolved,
+    selectedApprovalArtifactsQuery,
+    runs,
+    executionApprovalId,
+    acceptanceApprovalId,
+    inspectionApprovalId,
+    inspectionTasksQuery,
+    inspectionTasksObservation,
+    inspectionTasks,
   } = useWorkItemInspectionObservation({
-    workItem, selectedStep, explicitMaterial, returnSelection,
-    currentApproval, currentApprovalRequired, currentApprovalQuery, tasksQuery,
-    packageHash, runsQuery,
+    workItem,
+    selectedStep,
+    explicitMaterial,
+    returnSelection,
+    currentApproval,
+    currentApprovalRequired,
+    currentApprovalQuery,
+    tasksQuery,
+    packageHash,
+    runsQuery,
   });
   useEffect(() => {
     if (!runs.some(runIsActive)) return;
@@ -171,9 +252,7 @@ export const WorkItemWorkspace = ({
 
   useEffect(() => {
     const activeIds = runs.filter(runIsActive).map((run) => run.id);
-    const terminalized = priorActiveRunIds.current.filter(
-      (runId) => !activeIds.includes(runId),
-    );
+    const terminalized = priorActiveRunIds.current.filter((runId) => !activeIds.includes(runId));
     priorActiveRunIds.current = activeIds;
     if (terminalized.length === 0) return;
 
@@ -185,14 +264,10 @@ export const WorkItemWorkspace = ({
         const afterSequence = cached.at(-1)?.sequence ?? 0;
         const finalEvents = await api.listRunEvents(runId, afterSequence);
         if (finalEvents.length > 0) {
-          const byId = new Map(
-            [...cached, ...finalEvents].map((event) => [event.id, event] as const),
-          );
+          const byId = new Map([...cached, ...finalEvents].map((event) => [event.id, event] as const));
           queryClient.setQueryData(
             key,
-            [...byId.values()].sort((left, right) =>
-              left.sequence - right.sequence ||
-              left.id.localeCompare(right.id)),
+            [...byId.values()].sort((left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id)),
           );
         }
       }
@@ -244,17 +319,20 @@ export const WorkItemWorkspace = ({
   const artifacts = artifactsQuery.data ?? [];
   const allArtifacts = allArtifactsQuery.data ?? [];
   const currentArtifactIds = new Set(artifacts.map((artifact) => artifact.id));
-  const signedArtifacts = currentApproval != null && signedArtifactsQuery.isSuccess
-    ? signedArtifactsQuery.data : [];
-  const signedArtifactIds = new Set(signedArtifacts.map(artifact => artifact.id));
+  const signedArtifacts = currentApproval != null && signedArtifactsQuery.isSuccess ? signedArtifactsQuery.data : [];
+  const signedArtifactIds = new Set(signedArtifacts.map((artifact) => artifact.id));
   const inspectionArtifacts = historicalArtifactsRequired
-    ? [...new Map([...signedArtifacts, ...artifacts, ...allArtifacts]
-        .map(artifact => [artifact.id, artifact] as const)).values()]
+    ? [
+        ...new Map(
+          [...signedArtifacts, ...artifacts, ...allArtifacts].map((artifact) => [artifact.id, artifact] as const),
+        ).values(),
+      ]
     : artifacts;
-  const coherenceTasks = currentApproval == null || !tasksQuery.isSuccess
-    ? []
-    : tasksQuery.data.filter((task) => task.approvalId === currentApproval.id);
-  const tasks = [...new Map([...coherenceTasks, ...inspectionTasks].map(task => [task.id, task] as const)).values()];
+  const coherenceTasks =
+    currentApproval == null || !tasksQuery.isSuccess
+      ? []
+      : tasksQuery.data.filter((task) => task.approvalId === currentApproval.id);
+  const tasks = [...new Map([...coherenceTasks, ...inspectionTasks].map((task) => [task.id, task] as const)).values()];
   const currentExecutionTasks = workItem.stage === "EXECUTION" ? coherenceTasks : [];
   const runEventQueries = useQueries({
     queries: runs.map((run) => ({
@@ -264,50 +342,45 @@ export const WorkItemWorkspace = ({
     })),
   });
   const allRunEvents = runEventQueries.flatMap((query) => query.data ?? []);
-  const currentRunningTasks = currentExecutionTasks.filter(task => task.state === "RUNNING");
+  const currentRunningTasks = currentExecutionTasks.filter((task) => task.state === "RUNNING");
   const runningActionQueries = useQueries({
-    queries: currentRunningTasks.map(task => {
-      const run = executionTaskRuns(task.id,runs).at(-1) ?? null;
-      const history = runEventQueries[runs.findIndex(candidate => candidate.id === run?.id)];
-      const action = run !== null && runIsActive(run) ? "CANCEL" as const : "CONTINUE" as const;
+    queries: currentRunningTasks.map((task) => {
+      const run = executionTaskRuns(task.id, runs).at(-1) ?? null;
+      const history = runEventQueries[runs.findIndex((candidate) => candidate.id === run?.id)];
+      const action = run !== null && runIsActive(run) ? ("CANCEL" as const) : ("CONTINUE" as const);
       const sequence = history?.data?.at(-1)?.sequence ?? 0;
       return {
-        queryKey:workbenchQueryKeys.taskAction(workItem.id,task,action,run?.id ?? null,sequence),
-        queryFn:() => {
+        queryKey: workbenchQueryKeys.taskAction(workItem.id, task, action, run?.id ?? null, sequence),
+        queryFn: () => {
           if (run === null) throw new TypeError("current task has no controlling Run");
-          return api.observeExecutionTaskActionEligibility(workItem.id,task,action,run.id,sequence);
+          return api.observeExecutionTaskActionEligibility(workItem.id, task, action, run.id, sequence);
         },
-        enabled:run !== null && history?.isSuccess === true && tasksQuery.isSuccess,
-        retry:false,
+        enabled: run !== null && history?.isSuccess === true && tasksQuery.isSuccess,
+        retry: false,
       };
     }),
   });
-  const runningActionObservations = new Map(currentRunningTasks.map((task,index) =>
-    [task.id,runningActionQueries[index]!] as const));
+  const runningActionObservations = new Map(
+    currentRunningTasks.map((task, index) => [task.id, runningActionQueries[index]!] as const),
+  );
   const workflow = workflowPresentation(workItem.stage);
   const selectedWorkflow = workflowPresentation(selectedStep);
   const sharedPreSignoffStage =
-    selectedStep === "R1" ||
-    selectedStep === "R2" ||
-    selectedStep === "DESIGN" ||
-    selectedStep === "PLAN"
+    selectedStep === "R1" || selectedStep === "R2" || selectedStep === "DESIGN" || selectedStep === "PLAN"
       ? selectedStep
       : null;
   const currentStageRun = latestCurrentStageRun(workItem, runs);
-  const currentStageEvents = currentStageRun === null
-    ? []
-    : allRunEvents.filter((event) => event.runId === currentStageRun.id);
+  const currentStageEvents =
+    currentStageRun === null ? [] : allRunEvents.filter((event) => event.runId === currentStageRun.id);
   const currentStageEventsPending =
     currentStageRun !== null &&
-    runs.some((run, index) =>
-      run.id === currentStageRun.id &&
-      runEventQueries[index]?.data === undefined
-    );
+    runs.some((run, index) => run.id === currentStageRun.id && runEventQueries[index]?.data === undefined);
   const executionEventsPending =
     workItem.stage === "EXECUTION" &&
-    runs.some((run, index) =>
-      currentExecutionTasks.some(task => task.id === run.executionTaskId) &&
-      runEventQueries[index]?.data === undefined
+    runs.some(
+      (run, index) =>
+        currentExecutionTasks.some((task) => task.id === run.executionTaskId) &&
+        runEventQueries[index]?.data === undefined,
     );
   let semanticCoherence: ReturnType<typeof deriveObservationCoherence> | null = null;
   let stageObservationError: Error | null = null;
@@ -316,22 +389,38 @@ export const WorkItemWorkspace = ({
   let currentCancellationAdmitted = false;
   try {
     semanticCoherence = deriveObservationCoherence(workItem, runs, allRunEvents, coherenceTasks);
-    if (currentStageRun !== null && !currentStageEventsPending &&
-        !mutationRefreshPending && semanticCoherence === "COHERENT") {
+    if (
+      currentStageRun !== null &&
+      !currentStageEventsPending &&
+      !mutationRefreshPending &&
+      semanticCoherence === "COHERENT"
+    ) {
       const interaction = stageRunInteraction(currentStageRun, currentStageEvents);
       const admittedStage =
-        workItem.stage === "R1" || workItem.stage === "R2" ||
-        workItem.stage === "DESIGN" || workItem.stage === "PLAN" || workItem.stage === "R3"
-          ? workItem.stage : null;
-      const draftInput = admittedStage === null ? null : {
-        workItemId: workItem.id, stage: admittedStage, runs,
-        events: [...allRunEvents].sort((left, right) =>
-          left.sequence - right.sequence || left.id.localeCompare(right.id)),
-      };
-      const proposal = draftInput === null
-        ? { tag: "NONE" as const } : deriveProposalDecision(draftInput);
+        workItem.stage === "R1" ||
+        workItem.stage === "R2" ||
+        workItem.stage === "DESIGN" ||
+        workItem.stage === "PLAN" ||
+        workItem.stage === "R3"
+          ? workItem.stage
+          : null;
+      const draftInput =
+        admittedStage === null
+          ? null
+          : {
+              workItemId: workItem.id,
+              stage: admittedStage,
+              runs,
+              events: [...allRunEvents].sort(
+                (left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id),
+              ),
+            };
+      const proposal = draftInput === null ? { tag: "NONE" as const } : deriveProposalDecision(draftInput);
       const cancellationAdmitted = stageRunCancellationIsAdmitted(
-        currentStageRun, currentStageEvents, draftInput ?? undefined);
+        currentStageRun,
+        currentStageEvents,
+        draftInput ?? undefined,
+      );
       proposalDecision = proposal;
       currentStageInteraction = interaction;
       currentCancellationAdmitted = cancellationAdmitted;
@@ -340,12 +429,11 @@ export const WorkItemWorkspace = ({
     stageObservationError = error instanceof Error ? error : new Error(String(error));
   }
   const currentStageObservationPending =
-    currentStageEventsPending || mutationRefreshPending ||
-    (currentStageRun !== null && semanticCoherence !== "COHERENT") || stageObservationError !== null;
-  const selectedTaskId =
-    explicitMaterial?.kind === "EXECUTION_TASK"
-      ? explicitMaterial.taskId
-      : null;
+    currentStageEventsPending ||
+    mutationRefreshPending ||
+    (currentStageRun !== null && semanticCoherence !== "COHERENT") ||
+    stageObservationError !== null;
+  const selectedTaskId = explicitMaterial?.kind === "EXECUTION_TASK" ? explicitMaterial.taskId : null;
   const selectedRunId =
     explicitMaterial?.kind === "STAGE_RUN"
       ? explicitMaterial.runId
@@ -355,20 +443,9 @@ export const WorkItemWorkspace = ({
           ? explicitMaterial.runId
           : null;
 
-  const reachedStages = deriveReachedStages(
-    workItem,
-    runs,
-    allRunEvents,
-    artifacts,
-    qaApprovals,
-    allReviewEvents,
-  );
+  const reachedStages = deriveReachedStages(workItem, runs, allRunEvents, artifacts, qaApprovals, allReviewEvents);
 
-  const selectedStepState = workflowStepState(
-    workItem,
-    reachedStages,
-    selectedStep,
-  );
+  const selectedStepState = workflowStepState(workItem, reachedStages, selectedStep);
 
   const selectedStageArtifact =
     selectedStep === "R1" ||
@@ -376,13 +453,11 @@ export const WorkItemWorkspace = ({
     selectedStep === "DESIGN" ||
     selectedStep === "PLAN" ||
     selectedStep === "R3"
-      ? inspectionArtifacts.find((artifact) => artifact.role === selectedStep) ?? null
+      ? (inspectionArtifacts.find((artifact) => artifact.role === selectedStep) ?? null)
       : null;
 
   const sourceDiagnostics = sourceDiagnosticsForWorkItem(workItem, diagnosticsQuery.data ?? []);
-  const sourceAuthorityChanged =
-    sourceQuery.data !== undefined &&
-    sourceQuery.data.sha256 !== workItem.sourceSha256;
+  const sourceAuthorityChanged = sourceQuery.data !== undefined && sourceQuery.data.sha256 !== workItem.sourceSha256;
   const sourceAuthorityRequiresReconciliation =
     sourceDiagnostics.length > 0 || sourceAuthorityChanged || sourceSettlement !== null;
   const observedPackageError = signoffPackageQuery.error ?? prospectiveArtifactsQuery.error;
@@ -394,17 +469,27 @@ export const WorkItemWorkspace = ({
       : null;
   const stageAuthorityRequired = preSignoff.has(workItem.stage) && workItem.stage !== "IDEA";
   const authorityRequired = stageAuthorityRequired || workItem.stage === "EXECUTION";
-  const authorityIdentity = workItem.stage === "EXECUTION" ? currentApproval?.id ?? null : currentStageRun?.id ?? null;
+  const authorityIdentity =
+    workItem.stage === "EXECUTION" ? (currentApproval?.id ?? null) : (currentStageRun?.id ?? null);
   const authorityCurrentnessQuery = useQuery({
-    queryKey: workbenchQueryKeys.authorityCurrentness(workItem.id,workItem.stage,authorityIdentity,
-      currentStageEvents.at(-1)?.sequence ?? 0,currentStageRun?.status ?? workItem.status),
-    queryFn: () => api.observeWorkItemAuthorityCurrentness(workItem.id,workItem.stage,authorityIdentity),
-    enabled: authorityRequired && runsQuery.isSuccess && !currentStageObservationPending &&
+    queryKey: workbenchQueryKeys.authorityCurrentness(
+      workItem.id,
+      workItem.stage,
+      authorityIdentity,
+      currentStageEvents.at(-1)?.sequence ?? 0,
+      currentStageRun?.status ?? workItem.status,
+    ),
+    queryFn: () => api.observeWorkItemAuthorityCurrentness(workItem.id, workItem.stage, authorityIdentity),
+    enabled:
+      authorityRequired &&
+      runsQuery.isSuccess &&
+      !currentStageObservationPending &&
       (workItem.stage !== "EXECUTION" || currentApproval != null),
-    retry:false,
+    retry: false,
   });
   const authorityError = api.isOrderHttpRequestFailure(authorityCurrentnessQuery.error)
-    ? authorityCurrentnessQuery.error.orderError : null;
+    ? authorityCurrentnessQuery.error.orderError
+    : null;
   const observedStaleOwner = authorityError?.code === "STALE_AUTHORITY" ? authorityError.staleAuthorityOwner : null;
   const stageContinuationRequired = stageAuthorityRequired && authorityError?.code === "STAGE_CONTINUATION_REQUIRED";
   // A linked session replacement is normal productive handoff, not a current
@@ -412,36 +497,39 @@ export const WorkItemWorkspace = ({
   // continue to report processing while that converges.
   const authorityReady = !authorityRequired || authorityCurrentnessQuery.isSuccess || stageContinuationRequired;
   const authorityRecoveryReady = authorityReady || observedStaleOwner !== null;
-  const authorityObservationFailed = authorityRequired && authorityCurrentnessQuery.isError &&
-    !stageContinuationRequired && observedStaleOwner === null;
-  const changedAuthorityOwners =
-    sourceAuthorityRequiresReconciliation
-      ? (["R1"] as const)
-      : observedStaleOwner !== null ? [observedStaleOwner]
-        : packageStaleOwner === null ? [] : [packageStaleOwner];
-  const currentness = normalizeMaterialCurrentness(
-    changedAuthorityOwners.length === 0,
-    changedAuthorityOwners,
-  );
+  const authorityObservationFailed =
+    authorityRequired && authorityCurrentnessQuery.isError && !stageContinuationRequired && observedStaleOwner === null;
+  const changedAuthorityOwners = sourceAuthorityRequiresReconciliation
+    ? (["R1"] as const)
+    : observedStaleOwner !== null
+      ? [observedStaleOwner]
+      : packageStaleOwner === null
+        ? []
+        : [packageStaleOwner];
+  const currentness = normalizeMaterialCurrentness(changedAuthorityOwners.length === 0, changedAuthorityOwners);
   const executionOwner = deriveExecutionOwner(currentExecutionTasks, runs);
   const currentExecutionObservationRequired = workItem.stage === "EXECUTION";
-  const currentReviewHistory = allReviewEvents.filter(entry => entry.approvalId === currentApproval?.id);
-  const executionHistoryQuery=qaHistories[qaApprovals.findIndex(approval=>approval.id===currentApproval?.id)];
+  const currentReviewHistory = allReviewEvents.filter((entry) => entry.approvalId === currentApproval?.id);
+  const executionHistoryQuery = qaHistories[qaApprovals.findIndex((approval) => approval.id === currentApproval?.id)];
   const executionObservationPending =
     currentExecutionObservationRequired &&
-    (
-      runsQuery.data === undefined ||
+    (runsQuery.data === undefined ||
       tasksQuery.data === undefined ||
       currentApprovalQuery.data === undefined ||
       (currentApproval != null && executionHistoryQuery?.isPending === true) ||
-      executionEventsPending
-    );
+      executionEventsPending);
   let validationBoundary: ReturnType<typeof deriveValidationBoundary> | null = null;
   let validationObservationError: Error | null = null;
   if (!executionObservationPending) {
     try {
-      validationBoundary = deriveValidationBoundary(executionOwner, currentExecutionTasks, runs, allRunEvents,
-        currentApproval??null,currentReviewHistory);
+      validationBoundary = deriveValidationBoundary(
+        executionOwner,
+        currentExecutionTasks,
+        runs,
+        allRunEvents,
+        currentApproval ?? null,
+        currentReviewHistory,
+      );
     } catch (error) {
       validationObservationError = error instanceof Error ? error : new Error(String(error));
     }
@@ -450,23 +538,23 @@ export const WorkItemWorkspace = ({
   const currentStageEventsError =
     currentStageRun === null
       ? null
-      : runs.reduce<unknown>((error, run, index) =>
-          error ??
-          (
-            run.id === currentStageRun.id
-              ? runEventQueries[index]?.error ?? null
-              : null
-          ), null);
+      : runs.reduce<unknown>(
+          (error, run, index) =>
+            error ?? (run.id === currentStageRun.id ? (runEventQueries[index]?.error ?? null) : null),
+          null,
+        );
   const currentExecutionEventsError =
     workItem.stage !== "EXECUTION"
       ? null
-      : (executionHistoryQuery?.error??runs.reduce<unknown>((error, run, index) =>
-          error ??
-          (
-            currentExecutionTasks.some(task => task.id === run.executionTaskId)
-              ? runEventQueries[index]?.error ?? null
-              : null
-          ), null));
+      : (executionHistoryQuery?.error ??
+        runs.reduce<unknown>(
+          (error, run, index) =>
+            error ??
+            (currentExecutionTasks.some((task) => task.id === run.executionTaskId)
+              ? (runEventQueries[index]?.error ?? null)
+              : null),
+          null,
+        ));
   const transportConverging =
     terminalDrainPending ||
     mutationRefreshPending ||
@@ -477,10 +565,7 @@ export const WorkItemWorkspace = ({
     (currentApprovalRequired && currentApprovalQuery.isPending) ||
     executionEventsPending ||
     currentStageObservationPending ||
-    (
-      workItem.stage === "AWAITING_SIGNOFF" &&
-      signoffPackageQuery.isPending
-    );
+    (workItem.stage === "AWAITING_SIGNOFF" && signoffPackageQuery.isPending);
   const currentObservationError =
     selectedWorkItemError ??
     runsQuery.error ??
@@ -489,69 +574,112 @@ export const WorkItemWorkspace = ({
     diagnosticsQuery.error ??
     currentStageEventsError ??
     stageObservationError ??
-    (stageAuthorityRequired && !sourceAuthorityRequiresReconciliation && !stageContinuationRequired && observedStaleOwner === null
-      ? authorityCurrentnessQuery.error : null) ??
+    (stageAuthorityRequired &&
+    !sourceAuthorityRequiresReconciliation &&
+    !stageContinuationRequired &&
+    observedStaleOwner === null
+      ? authorityCurrentnessQuery.error
+      : null) ??
     currentExecutionEventsError ??
     validationObservationError ??
-    (
-      workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE" || workItem.stage === "COMPLETE"
-        ? tasksQuery.error ?? currentApprovalQuery.error ?? signedArtifactsQuery.error
-        : null
-    ) ??
-    (
-      workItem.stage === "AWAITING_SIGNOFF" && packageStaleOwner === null
-        ? observedPackageError
-        : null
-    );
+    (workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE" || workItem.stage === "COMPLETE"
+      ? (tasksQuery.error ?? currentApprovalQuery.error ?? signedArtifactsQuery.error)
+      : null) ??
+    (workItem.stage === "AWAITING_SIGNOFF" && packageStaleOwner === null ? observedPackageError : null);
   const currentReviewSequence = currentReviewHistory.at(-1)?.sequence ?? null;
   const qaProofQuery = useQuery({
-    queryKey: workbenchQueryKeys.qaProof(workItem.id,currentApproval?.id ?? null,currentReviewSequence),
-    queryFn: ({signal}) => {
-      if (currentApproval == null || currentReviewSequence === null) throw new TypeError("Current review identity required");
-      return api.listCandidateReviewEvents(workItem.id,currentApproval.id,currentReviewSequence,signal);
+    queryKey: workbenchQueryKeys.qaProof(workItem.id, currentApproval?.id ?? null, currentReviewSequence),
+    queryFn: ({ signal }) => {
+      if (currentApproval == null || currentReviewSequence === null)
+        throw new TypeError("Current review identity required");
+      return api.listCandidateReviewEvents(workItem.id, currentApproval.id, currentReviewSequence, signal);
     },
     enabled: workItem.stage === "AWAITING_ACCEPTANCE" && currentApproval != null && currentReviewSequence !== null,
-    retry:false, refetchInterval: 2000,
+    retry: false,
+    refetchInterval: 2000,
   });
   const acceptanceDiagnostic = api.isOrderHttpRequestFailure(qaProofQuery.error) ? qaProofQuery.error.orderError : null;
   // Three completed failed refreshes of the same selected observation produce
   // one stable notice. In-flight reads and isolated failures never do.
   const refreshFailures = retainedRefreshFailureCount(
-    runsQuery, artifactsQuery, currentApprovalQuery, tasksQuery, sourceQuery,
-    diagnosticsQuery, signoffPackageQuery, approvalsQuery, qaProofQuery,
-    authorityCurrentnessQuery, ...runEventQueries, ...qaHistories,
+    runsQuery,
+    artifactsQuery,
+    currentApprovalQuery,
+    tasksQuery,
+    sourceQuery,
+    diagnosticsQuery,
+    signoffPackageQuery,
+    approvalsQuery,
+    qaProofQuery,
+    authorityCurrentnessQuery,
+    ...runEventQueries,
+    ...qaHistories,
   );
   // Surfaces with their own scoped notice own their identity; the global notice
   // covers the remaining stages so no identity gets two notices.
-  const refreshDegraded = connectivityNoticeRequired(refreshFailures) &&
-    selectedStep !== "AWAITING_SIGNOFF" && selectedStep !== "EXECUTION" &&
-    selectedStep !== "AWAITING_ACCEPTANCE" && explicitMaterial?.kind !== "PROPOSAL";
+  const refreshDegraded =
+    connectivityNoticeRequired(refreshFailures) &&
+    selectedStep !== "AWAITING_SIGNOFF" &&
+    selectedStep !== "EXECUTION" &&
+    selectedStep !== "AWAITING_ACCEPTANCE" &&
+    explicitMaterial?.kind !== "PROPOSAL";
   // Per-surface counts keep one notice per selected identity; each child adds
   // its own retained-data queries before deciding to display it.
   const signoffRefreshFailures = retainedRefreshFailureCount(
-    signoffPackageQuery, prospectiveArtifactsQuery, selectedApprovalArtifactsQuery,
-    approvalsQuery, currentApprovalQuery, inspectionTasksObservation,
+    signoffPackageQuery,
+    prospectiveArtifactsQuery,
+    selectedApprovalArtifactsQuery,
+    approvalsQuery,
+    currentApprovalQuery,
+    inspectionTasksObservation,
   );
   const acceptanceRefreshFailures = retainedRefreshFailureCount(
-    approvalsQuery, currentApprovalQuery, ...qaHistories, qaProofQuery,
+    approvalsQuery,
+    currentApprovalQuery,
+    ...qaHistories,
+    qaProofQuery,
     inspectionTasksObservation,
   );
   let currentRounds: ReturnType<typeof reconstructCandidateRounds> = new Map();
-  let acceptanceCoherent = executionHistoryQuery?.isSuccess === true && !transportConverging && semanticCoherence === "COHERENT" && !mutationConflict;
+  let acceptanceCoherent =
+    executionHistoryQuery?.isSuccess === true &&
+    !transportConverging &&
+    semanticCoherence === "COHERENT" &&
+    !mutationConflict;
   if (currentApproval != null && currentReviewHistory.length > 0) {
-    try { currentRounds = reconstructCandidateRounds(currentApproval,coherenceTasks,runs,allRunEvents,currentReviewHistory); }
-    catch { if (acceptanceDiagnostic === null) acceptanceCoherent = false; }
+    try {
+      currentRounds = reconstructCandidateRounds(
+        currentApproval,
+        coherenceTasks,
+        runs,
+        allRunEvents,
+        currentReviewHistory,
+      );
+    } catch {
+      if (acceptanceDiagnostic === null) acceptanceCoherent = false;
+    }
   }
   const acceptanceInput = {
-    current:workItem.stage === "AWAITING_ACCEPTANCE", coherent:acceptanceCoherent,
-    mutationConflict, approval:currentApproval ?? null, history:currentReviewHistory,
+    current: workItem.stage === "AWAITING_ACCEPTANCE",
+    coherent: acceptanceCoherent,
+    mutationConflict,
+    approval: currentApproval ?? null,
+    history: currentReviewHistory,
     // Keep the last successful exact-key observation for inspection; coherent
     // remains false during fetching, so the core still rejects every mutation.
-    currentProof:qaProofQuery.isSuccess ? qaProofQuery.data : null,
-    diagnostic:acceptanceDiagnostic, rounds:currentRounds,tasks:coherenceTasks,runs,runEvents:allRunEvents,
+    currentProof: qaProofQuery.isSuccess ? qaProofQuery.data : null,
+    diagnostic: acceptanceDiagnostic,
+    rounds: currentRounds,
+    tasks: coherenceTasks,
+    runs,
+    runEvents: allRunEvents,
   };
-  let acceptanceDecision: ReturnType<typeof deriveAcceptanceDecision> = {tag:"NONE"};
-  try { acceptanceDecision = deriveAcceptanceDecision(acceptanceInput); } catch { /* incoherent proof cannot admit action */ }
+  let acceptanceDecision: ReturnType<typeof deriveAcceptanceDecision> = { tag: "NONE" };
+  try {
+    acceptanceDecision = deriveAcceptanceDecision(acceptanceInput);
+  } catch {
+    /* incoherent proof cannot admit action */
+  }
   const currentAttention = deriveCurrentAttention({
     workItem,
     acceptanceDecision,
@@ -562,29 +690,25 @@ export const WorkItemWorkspace = ({
     recovery,
     currentness,
     executionOwner,
-    automaticWorkActive: currentRunningTasks.some(task =>
-      executionTaskRuns(task.id,runs).some(runIsActive) &&
-      runningActionObservations.get(task.id)?.isSuccess === true),
+    automaticWorkActive: currentRunningTasks.some(
+      (task) =>
+        executionTaskRuns(task.id, runs).some(runIsActive) &&
+        runningActionObservations.get(task.id)?.isSuccess === true,
+    ),
     ordinaryActionAvailable: preSignoff.has(workItem.stage)
       ? ordinaryStageStartIsAdmitted(workItem, runs)
       : workItem.status === "ACTIVE" && !runs.some(runIsActive),
   });
-  const railItems = deriveWorkflowRail(
-    workItem,
-    reachedStages,
-    currentAttention,
-    recovery,
-    selectedStep,
-  );
+  const railItems = deriveWorkflowRail(workItem, reachedStages, currentAttention, recovery, selectedStep);
   const mutationsDisabled = currentAttention === "CONVERGING";
-  const interactionMutationsDisabled =
-    mutationsDisabled || currentAttention === "MUTATION_CONFLICT";
+  const interactionMutationsDisabled = mutationsDisabled || currentAttention === "MUTATION_CONFLICT";
   const activeRunOwnsAuthoring = runs.some(runIsActive);
   // CL-SD05: a settled current authoring turn may admit an explicitly reviewed
   // source write. Only a turn actually processing owns authoring; polling or
   // an internal linked replacement does not silently lock the editor.
-  const activeProcessingOwnsAuthoring = runs.some((run) => runIsActive(run) &&
-    (run.id !== currentStageRun?.id || currentStageInteraction?.tag === "PROCESSING"));
+  const activeProcessingOwnsAuthoring = runs.some(
+    (run) => runIsActive(run) && (run.id !== currentStageRun?.id || currentStageInteraction?.tag === "PROCESSING"),
+  );
   const sourceMutationsDisabled =
     interactionMutationsDisabled || approvalMembershipUnresolved || sourceSettlement !== null;
   const documentMutationsDisabled =
@@ -595,20 +719,31 @@ export const WorkItemWorkspace = ({
       ? "Document authoring is unavailable until the current workflow state is reconciled."
       : undefined;
   const workflowMutationsDisabled =
-    interactionMutationsDisabled || sourceSettlement !== null ||
+    interactionMutationsDisabled ||
+    sourceSettlement !== null ||
     (stageAuthorityRequired && !authorityReady && proposalDecision.tag === "NONE") ||
     (currentness.tag === "STALE" && !activeRunOwnsAuthoring) ||
     validationObservationError !== null;
 
-  const dirtyArtifact = dirty && explicitMaterial?.kind === "STAGE_DOCUMENT"
-    ? inspectionArtifacts.find(artifact => artifact.id === explicitMaterial.artifactId) : undefined;
-  const refreshedDirtyArtifact = dirtyArtifact === undefined ? undefined :
-    artifacts.find(artifact => artifact.workItemId === dirtyArtifact.workItemId &&
-      artifact.repositoryPath === dirtyArtifact.repositoryPath && artifact.role === dirtyArtifact.role);
+  const dirtyArtifact =
+    dirty && explicitMaterial?.kind === "STAGE_DOCUMENT"
+      ? inspectionArtifacts.find((artifact) => artifact.id === explicitMaterial.artifactId)
+      : undefined;
+  const refreshedDirtyArtifact =
+    dirtyArtifact === undefined
+      ? undefined
+      : artifacts.find(
+          (artifact) =>
+            artifact.workItemId === dirtyArtifact.workItemId &&
+            artifact.repositoryPath === dirtyArtifact.repositoryPath &&
+            artifact.role === dirtyArtifact.role,
+        );
   // This is current observation of the same document, not a new target for
   // the submitted buffer. MarkdownEditor retains the original loaded hash.
-  const observedExplicitMaterial: WorkflowMaterial | null = refreshedDirtyArtifact === undefined
-    ? explicitMaterial : {kind:"STAGE_DOCUMENT",artifactId:refreshedDirtyArtifact.id};
+  const observedExplicitMaterial: WorkflowMaterial | null =
+    refreshedDirtyArtifact === undefined
+      ? explicitMaterial
+      : { kind: "STAGE_DOCUMENT", artifactId: refreshedDirtyArtifact.id };
   const resolvedMaterial = resolveWorkflowMaterial({
     workItem,
     selectedStep,
@@ -619,7 +754,8 @@ export const WorkItemWorkspace = ({
     currentStageRunActive: currentStageRun !== null && runIsActive(currentStageRun),
     currentAttention,
     stageInteraction: currentStageInteraction,
-    executionOwner: selectedStep === "EXECUTION" && executionApprovalId !== currentApproval?.id ? {tag:"NONE"} : executionOwner,
+    executionOwner:
+      selectedStep === "EXECUTION" && executionApprovalId !== currentApproval?.id ? { tag: "NONE" } : executionOwner,
     // A working draft is material beside the dialogue, never a replacement
     // Review screen. Only deliberate inspection selects the proposal Review.
     pendingProposal: null,
@@ -630,34 +766,61 @@ export const WorkItemWorkspace = ({
     explicitSelection: observedExplicitMaterial,
     dirtyDocument: dirty,
   });
-  const material: WorkflowMaterial = resolvedMaterial.kind === "EXECUTION_TASK" && executionApprovalId !== null
-    ? {...resolvedMaterial, approvalId: executionApprovalId}
-    : resolvedMaterial.kind !== "APPROVAL_PACKAGE" ? resolvedMaterial :
-    selectedApprovalUnresolved ? resolvedMaterial :
-    selectedApproval !== null ? {
-      kind: "APPROVAL_PACKAGE", approvalId: selectedApproval.id,
-      ...(resolvedMaterial.approvalId === selectedApproval.id ? {
-        artifactId: resolvedMaterial.artifactId, taskId: resolvedMaterial.taskId,
-      } : {}),
-    } : bindProspectiveApprovalSelection(resolvedMaterial, packageHash);
-  const supersededProspective = material.kind === "APPROVAL_PACKAGE" &&
+  const material: WorkflowMaterial =
+    resolvedMaterial.kind === "EXECUTION_TASK" && executionApprovalId !== null
+      ? { ...resolvedMaterial, approvalId: executionApprovalId }
+      : resolvedMaterial.kind !== "APPROVAL_PACKAGE"
+        ? resolvedMaterial
+        : selectedApprovalUnresolved
+          ? resolvedMaterial
+          : selectedApproval !== null
+            ? {
+                kind: "APPROVAL_PACKAGE",
+                approvalId: selectedApproval.id,
+                ...(resolvedMaterial.approvalId === selectedApproval.id
+                  ? {
+                      artifactId: resolvedMaterial.artifactId,
+                      taskId: resolvedMaterial.taskId,
+                    }
+                  : {}),
+              }
+            : bindProspectiveApprovalSelection(resolvedMaterial, packageHash);
+  const supersededProspective =
+    material.kind === "APPROVAL_PACKAGE" &&
     (prospectiveApprovalIsSuperseded(material, packageHash) ||
-      (material.approvalId === undefined && material.packageHash !== undefined &&
+      (material.approvalId === undefined &&
+        material.packageHash !== undefined &&
         workItem.stage !== "AWAITING_SIGNOFF"));
   useEffect(() => {
-    if (selectedStep !== "AWAITING_SIGNOFF" || workItem.stage !== "AWAITING_SIGNOFF" ||
-        material.kind !== "APPROVAL_PACKAGE" || material.approvalId !== undefined ||
-        material.packageHash === undefined) return;
-    setExplicitMaterial(previous => previous === null ||
-      (previous.kind === "APPROVAL_PACKAGE" && previous.approvalId === undefined &&
-        previous.packageHash === undefined) ? material : previous);
+    if (
+      selectedStep !== "AWAITING_SIGNOFF" ||
+      workItem.stage !== "AWAITING_SIGNOFF" ||
+      material.kind !== "APPROVAL_PACKAGE" ||
+      material.approvalId !== undefined ||
+      material.packageHash === undefined
+    )
+      return;
+    setExplicitMaterial((previous) =>
+      previous === null ||
+      (previous.kind === "APPROVAL_PACKAGE" && previous.approvalId === undefined && previous.packageHash === undefined)
+        ? material
+        : previous,
+    );
   }, [selectedStep, workItem.stage, material.kind, packageHash, explicitMaterial]);
-  const supersededHash = supersededProspective && material.kind === "APPROVAL_PACKAGE"
-    ? material.packageHash : undefined;
-  const supersededPackage = supersededHash === undefined ? null :
-    queryClient.getQueryData<SignoffPackage>(workbenchQueryKeys.observedSignoffPackage(workItem.id, supersededHash)) ?? null;
-  const supersededArtifacts = supersededHash === undefined ? [] :
-    queryClient.getQueryData<readonly ArtifactRef[]>(workbenchQueryKeys.signoffPackageArtifacts(workItem.id, supersededHash)) ?? [];
+  const supersededHash =
+    supersededProspective && material.kind === "APPROVAL_PACKAGE" ? material.packageHash : undefined;
+  const supersededPackage =
+    supersededHash === undefined
+      ? null
+      : (queryClient.getQueryData<SignoffPackage>(
+          workbenchQueryKeys.observedSignoffPackage(workItem.id, supersededHash),
+        ) ?? null);
+  const supersededArtifacts =
+    supersededHash === undefined
+      ? []
+      : (queryClient.getQueryData<readonly ArtifactRef[]>(
+          workbenchQueryKeys.signoffPackageArtifacts(workItem.id, supersededHash),
+        ) ?? []);
   const resolvedCurrentMaterial = resolveWorkflowMaterial({
     workItem,
     selectedStep: workItem.stage,
@@ -679,20 +842,25 @@ export const WorkItemWorkspace = ({
   });
   const canonicalCurrentMaterial: WorkflowMaterial =
     resolvedCurrentMaterial.kind === "APPROVAL_PACKAGE" && packageHash !== null
-      ? {kind:"APPROVAL_PACKAGE",packageHash}
+      ? { kind: "APPROVAL_PACKAGE", packageHash }
       : resolvedCurrentMaterial.kind === "EXECUTION_TASK" && currentApproval != null
-        ? {...resolvedCurrentMaterial, approvalId:currentApproval.id} : resolvedCurrentMaterial;
-  const evidence =
-    material.kind === "EVIDENCE" ? material.selection : null;
+        ? { ...resolvedCurrentMaterial, approvalId: currentApproval.id }
+        : resolvedCurrentMaterial;
+  const _evidence = material.kind === "EVIDENCE" ? material.selection : null;
   const materialIdentity = workflowMaterialIdentity(material);
-  const canonicalCurrentMaterialIdentity =
-    workflowMaterialIdentity(canonicalCurrentMaterial);
+  const canonicalCurrentMaterialIdentity = workflowMaterialIdentity(canonicalCurrentMaterial);
   const materialStateForArtifact = (artifact: ArtifactRef) => {
     const owner = artifact.role;
     if (owner !== "R1" && owner !== "R2" && owner !== "DESIGN" && owner !== "PLAN" && owner !== "R3") return null;
-    if (approvalMembershipUnresolved || artifactsQuery.data === undefined || runsQuery.data === undefined ||
-      runs.some((run, index) => run.role === "STAGE" && run.stage === owner &&
-        runEventQueries[index]?.data === undefined)) return null;
+    if (
+      approvalMembershipUnresolved ||
+      artifactsQuery.data === undefined ||
+      runsQuery.data === undefined ||
+      runs.some(
+        (run, index) => run.role === "STAGE" && run.stage === owner && runEventQueries[index]?.data === undefined,
+      )
+    )
+      return null;
     const current = currentArtifactIds.has(artifact.id);
     const reach = reachStateForStage(workItem, reachedStages, owner);
     return deriveMaterialPresentationState(
@@ -703,22 +871,19 @@ export const WorkItemWorkspace = ({
       signedArtifactIds.has(artifact.id) && reach !== "UNREACHED",
     );
   };
-  const selectedStageMaterialState = selectedStageArtifact === null
-    ? null : materialStateForArtifact(selectedStageArtifact);
-  const selectedDocumentArtifact = material.kind === "STAGE_DOCUMENT"
-    ? inspectionArtifacts.find((artifact) => artifact.id === material.artifactId) ?? null
-    : null;
-  const selectedDocumentMaterialState = selectedDocumentArtifact === null
-    ? null : materialStateForArtifact(selectedDocumentArtifact);
+  const selectedStageMaterialState =
+    selectedStageArtifact === null ? null : materialStateForArtifact(selectedStageArtifact);
+  const selectedDocumentArtifact =
+    material.kind === "STAGE_DOCUMENT"
+      ? (inspectionArtifacts.find((artifact) => artifact.id === material.artifactId) ?? null)
+      : null;
+  const selectedDocumentMaterialState =
+    selectedDocumentArtifact === null ? null : materialStateForArtifact(selectedDocumentArtifact);
 
   const currentStepSelectedForMaterial = selectedStep === workItem.stage;
-  const explicitStageArtifactId =
-    explicitMaterial?.kind === "STAGE_DOCUMENT"
-      ? explicitMaterial.artifactId
-      : null;
+  const explicitStageArtifactId = explicitMaterial?.kind === "STAGE_DOCUMENT" ? explicitMaterial.artifactId : null;
   const explicitStageArtifactStillCurrent =
-    explicitStageArtifactId !== null &&
-    inspectionArtifacts.some((artifact) => artifact.id === explicitStageArtifactId);
+    explicitStageArtifactId !== null && inspectionArtifacts.some((artifact) => artifact.id === explicitStageArtifactId);
 
   useEffect(() => {
     if (
@@ -745,19 +910,14 @@ export const WorkItemWorkspace = ({
       ? 0
       : runs.reduce(
           (updatedAt, run, index) =>
-            run.id === currentStageRun.id
-              ? runEventQueries[index]?.dataUpdatedAt ?? updatedAt
-              : updatedAt,
+            run.id === currentStageRun.id ? (runEventQueries[index]?.dataUpdatedAt ?? updatedAt) : updatedAt,
           0,
         );
   const currentTaskUpdatedAt =
     workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE" || workItem.stage === "COMPLETE"
       ? tasksQuery.dataUpdatedAt
       : 0;
-  const currentSignoffUpdatedAt =
-    workItem.stage === "AWAITING_SIGNOFF"
-      ? signoffPackageQuery.dataUpdatedAt
-      : 0;
+  const currentSignoffUpdatedAt = workItem.stage === "AWAITING_SIGNOFF" ? signoffPackageQuery.dataUpdatedAt : 0;
   const observationVersion = [
     workItem.id,
     workItem.stage,
@@ -776,7 +936,9 @@ export const WorkItemWorkspace = ({
 
   useEffect(() => {
     headingRef.current?.focus();
-    return () => { returnFocusCleanup.current?.(); };
+    return () => {
+      returnFocusCleanup.current?.();
+    };
   }, [workItem.id]);
 
   // A scoped inspection notice is presentation-local and clears on a real
@@ -799,21 +961,11 @@ export const WorkItemWorkspace = ({
       mutationConflictWorkItemUpdatedAt.current = null;
       setMutationConflict(false);
     }
-  }, [
-    currentObservationError,
-    mutationConflict,
-    observationVersion,
-    selectedWorkItemUpdatedAt,
-    transportConverging,
-  ]);
+  }, [currentObservationError, mutationConflict, observationVersion, selectedWorkItemUpdatedAt, transportConverging]);
 
   useEffect(() => {
     onContextSelectionChange(selectedStep, material);
-  }, [
-    materialIdentity,
-    onContextSelectionChange,
-    selectedStep,
-  ]);
+  }, [materialIdentity, onContextSelectionChange, selectedStep]);
 
   useEffect(() => {
     if (
@@ -824,11 +976,7 @@ export const WorkItemWorkspace = ({
     ) {
       onContextDocumentChange(null, null);
     }
-  }, [
-    materialIdentity,
-    onContextDocumentChange,
-    selectedStep,
-  ]);
+  }, [materialIdentity, onContextDocumentChange, selectedStep]);
 
   useEffect(() => {
     if (dirty) return;
@@ -842,14 +990,12 @@ export const WorkItemWorkspace = ({
     setSelectedStep(workItem.stage);
     setExplicitMaterial(null);
     setReturnSelection(null);
-  }, [
-    dirty,
-    selectedStep,
-    workItem.stage,
-  ]);
+  }, [dirty, selectedStep, workItem.stage]);
 
   const { refreshWorkbenchMutation, invalidate } = createWorkItemRefreshCommand({
-    queryClient, workItemId: workItem.id, setMutationRefreshPending,
+    queryClient,
+    workItemId: workItem.id,
+    setMutationRefreshPending,
   });
   const followCurrentMaterial = (): void => {
     returnFocusCleanup.current?.();
@@ -871,34 +1017,45 @@ export const WorkItemWorkspace = ({
   };
 
   const reportMutationError = createWorkItemMutationReporter({
-    workItem, selectedWorkItemUpdatedAt, observationVersion,
-    mutationConflictObservation, mutationConflictWorkItemUpdatedAt,
-    setSourceSettlement, setMutationConflict,
+    workItem,
+    selectedWorkItemUpdatedAt,
+    observationVersion,
+    mutationConflictObservation,
+    mutationConflictWorkItemUpdatedAt,
+    setSourceSettlement,
+    setMutationConflict,
   });
-  const titleMutation = useMutation(createTitleMutationConfig({
-    workItem, documentMutationsDisabled, setTitleError, setTitleEditing,
-    invalidate, reportMutationError,
-  }));
+  const titleMutation = useMutation(
+    createTitleMutationConfig({
+      workItem,
+      documentMutationsDisabled,
+      setTitleError,
+      setTitleEditing,
+      invalidate,
+      reportMutationError,
+    }),
+  );
 
-  const archiveMutation = useMutation(createArchiveMutationConfig({
-    workItem, mutationsDisabled, sourceSettlement, setConfirmArchive,
-    invalidate, reportMutationError, onBack,
-  }));
+  const archiveMutation = useMutation(
+    createArchiveMutationConfig({
+      workItem,
+      mutationsDisabled,
+      sourceSettlement,
+      setConfirmArchive,
+      invalidate,
+      reportMutationError,
+      onBack,
+    }),
+  );
 
-  const commitSelection = (
-    next: WorkspaceSelection,
-    nextReturnSelection: WorkspaceSelection | null = null,
-  ): void => {
+  const commitSelection = (next: WorkspaceSelection, nextReturnSelection: WorkspaceSelection | null = null): void => {
     returnFocusCleanup.current?.();
     setSelectedStep(next.step);
     setExplicitMaterial(next.material);
     setReturnSelection(nextReturnSelection);
   };
 
-  const requestSelection = (
-    next: WorkspaceSelection,
-    nextReturnSelection: WorkspaceSelection | null = null,
-  ): void => {
+  const requestSelection = (next: WorkspaceSelection, nextReturnSelection: WorkspaceSelection | null = null): void => {
     if (dirty) {
       setPendingSelection(next);
       setPendingReturnSelection(nextReturnSelection);
@@ -908,51 +1065,95 @@ export const WorkItemWorkspace = ({
   };
 
   const canResume =
-    !interactionMutationsDisabled && sourceSettlement === null && !dirty && authorityReady &&
-    recovery.tag === "RESUME_CURRENT_OWNER" && nonExecutionResumeIsAdmitted(workItem, runs);
+    !interactionMutationsDisabled &&
+    sourceSettlement === null &&
+    !dirty &&
+    authorityReady &&
+    recovery.tag === "RESUME_CURRENT_OWNER" &&
+    nonExecutionResumeIsAdmitted(workItem, runs);
   const canReconcile =
     !interactionMutationsDisabled &&
     (recovery.tag === "RECONCILE_AUTHORITY" || sourceSettlement !== null) &&
     (sourceAuthorityRequiresReconciliation || packageStaleOwner !== null || authorityRecoveryReady) &&
-    authorityReturnIsAdmitted(workItem, runs, proposalDecision, currentStageInteraction, sourceAuthorityRequiresReconciliation);
+    authorityReturnIsAdmitted(
+      workItem,
+      runs,
+      proposalDecision,
+      currentStageInteraction,
+      sourceAuthorityRequiresReconciliation,
+    );
   // The continuation-required observation admits only the exact successor,
   // not ordinary activity mutations. Render and dispatch use the same gate.
   const stageStartReady =
-    !interactionMutationsDisabled && sourceSettlement === null &&
-    authorityRecoveryReady && currentness.tag !== "STALE" &&
+    !interactionMutationsDisabled &&
+    sourceSettlement === null &&
+    authorityRecoveryReady &&
+    currentness.tag !== "STALE" &&
     validationObservationError === null;
   const canStart =
-    stageStartReady && authorityReady && currentAttention === "ACTIONABLE" &&
+    stageStartReady &&
+    authorityReady &&
+    currentAttention === "ACTIONABLE" &&
     ordinaryStageStartIsAdmitted(workItem, runs);
   const canRetry =
-    stageStartReady && stageRecoveryStartIsAdmitted(workItem, runs, currentStageInteraction, proposalDecision, recovery, currentness);
+    stageStartReady &&
+    stageRecoveryStartIsAdmitted(workItem, runs, currentStageInteraction, proposalDecision, recovery, currentness);
 
-  const start = useMutation(createStartMutationConfig({
-    queryClient, workItem, canStart, canRetry, dirty, recovery, currentStageRun,
-    currentStageEvents, followCurrentMaterial, setIndependentPredecessor,
-    invalidate, reportMutationError,
-  }));
+  const start = useMutation(
+    createStartMutationConfig({
+      queryClient,
+      workItem,
+      canStart,
+      canRetry,
+      dirty,
+      recovery,
+      currentStageRun,
+      currentStageEvents,
+      followCurrentMaterial,
+      setIndependentPredecessor,
+      invalidate,
+      reportMutationError,
+    }),
+  );
 
-  const resumeCurrent = useMutation(createResumeMutationConfig({
-    workItem, canResume, invalidate, reportMutationError,
-  }));
+  const resumeCurrent = useMutation(
+    createResumeMutationConfig({
+      workItem,
+      canResume,
+      invalidate,
+      reportMutationError,
+    }),
+  );
 
-  const reconcileAuthority = useMutation(createReconcileAuthorityMutationConfig({
-    workItem, canReconcile, sourceAuthorityRequiresReconciliation, sourceSettlement,
-    observedStaleOwner, authorityRecoveryReady, packageStaleOwner, currentApproval,
-    currentStageRun, titleMutation, archiveMutation, setTitleEditing, setTitleError,
-    setConfirmArchive, setSourceSettlement, invalidate, reportMutationError,
-  }));
+  const reconcileAuthority = useMutation(
+    createReconcileAuthorityMutationConfig({
+      workItem,
+      canReconcile,
+      sourceAuthorityRequiresReconciliation,
+      sourceSettlement,
+      observedStaleOwner,
+      authorityRecoveryReady,
+      packageStaleOwner,
+      currentApproval,
+      currentStageRun,
+      titleMutation,
+      archiveMutation,
+      setTitleEditing,
+      setTitleError,
+      setConfirmArchive,
+      setSourceSettlement,
+      invalidate,
+      reportMutationError,
+    }),
+  );
 
   const setDirtyState = (value: boolean): void => {
     if (
       value &&
       explicitMaterial === null &&
-      (
-        material.kind === "SOURCE_DOCUMENT" ||
+      (material.kind === "SOURCE_DOCUMENT" ||
         material.kind === "STAGE_DOCUMENT" ||
-        material.kind === "SUPPORTING_DOCUMENT"
-      )
+        material.kind === "SUPPORTING_DOCUMENT")
     ) {
       setExplicitMaterial(material);
     }
@@ -979,12 +1180,16 @@ export const WorkItemWorkspace = ({
     };
     const restore = (): void => {
       if (returnFocusCleanup.current !== cleanup) return;
-      const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
-        .filter(button => !button.disabled && button.getClientRects().length > 0 &&
-          button.closest("[inert], [aria-hidden='true']") === null);
-      const target = buttons.find(button => button.getAttribute("data-testid") === name) ??
-        buttons.find(button => button.getAttribute("aria-label") === name) ??
-        buttons.find(button => button.textContent?.trim() === name);
+      const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).filter(
+        (button) =>
+          !button.disabled &&
+          button.getClientRects().length > 0 &&
+          button.closest("[inert], [aria-hidden='true']") === null,
+      );
+      const target =
+        buttons.find((button) => button.getAttribute("data-testid") === name) ??
+        buttons.find((button) => button.getAttribute("aria-label") === name) ??
+        buttons.find((button) => button.textContent?.trim() === name);
       if (target === undefined) return;
       target.focus();
       if (document.activeElement === target) cleanup();
@@ -996,7 +1201,9 @@ export const WorkItemWorkspace = ({
     frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
         observer.observe(document.body, {
-          childList: true, subtree: true, attributes: true,
+          childList: true,
+          subtree: true,
+          attributes: true,
           attributeFilter: ["disabled", "hidden", "inert", "aria-hidden", "class", "style"],
         });
         restore();
@@ -1016,10 +1223,10 @@ export const WorkItemWorkspace = ({
     const origin: WorkspaceSelection = { step: selectedStep, material };
     setReturnFocusName(
       selection.kind === "EVIDENCE"
-        ? "Evidence: " + selection.relativePath
+        ? `Evidence: ${selection.relativePath}`
         : selection.label === "Lifecycle document exact bytes"
           ? "Inspect exact bytes"
-          : "Open " + selection.label,
+          : `Open ${selection.label}`,
     );
     requestSelection(
       {
@@ -1042,16 +1249,18 @@ export const WorkItemWorkspace = ({
   // event's bounded original refs, Context for the exact selected attempt
   // identity. No second primary surface and no raw event dump is introduced.
   const openEventDetail = (selection: RunEventDetailSelection): void => {
-    const event = allRunEvents.find(value =>
-      value.id === selection.eventId && value.runId === selection.runId);
+    const event = allRunEvents.find((value) => value.id === selection.eventId && value.runId === selection.runId);
     if (event === undefined) {
       // Missing historical evidence is explicit, never a silent no-op.
       setUnavailableEventDetail(selection);
       return;
     }
     setUnavailableEventDetail(null);
-    const run = runs.find(candidate => candidate.id === selection.runId);
-    if (run === undefined) { setUnavailableEventDetail(selection); return; }
+    const run = runs.find((candidate) => candidate.id === selection.runId);
+    if (run === undefined) {
+      setUnavailableEventDetail(selection);
+      return;
+    }
     onContextSelectionChange(run.stage, { kind: "STAGE_RUN", runId: run.id, eventId: event.id });
     onContextOpenChange(true);
   };
@@ -1079,16 +1288,12 @@ export const WorkItemWorkspace = ({
 
   const openSupportingMaterial = (nextMaterial: WorkflowMaterial): void => {
     const origin: WorkspaceSelection = { step: selectedStep, material };
-    requestSelection(
-      { step: selectedStep, material: nextMaterial },
-      origin,
-    );
+    requestSelection({ step: selectedStep, material: nextMaterial }, origin);
   };
 
   const returnFromTransient = (): void => {
     const origin = returnSelection;
-    const focusName = returnFocusName ??
-      (material.kind === "PROPOSAL" ? "Inspect proposed document change" : null);
+    const focusName = returnFocusName ?? (material.kind === "PROPOSAL" ? "Inspect proposed document change" : null);
     setReturnSelection(null);
     setReturnFocusName(null);
     // Back is deliberate inspection. A successful disposition follows the
@@ -1106,111 +1311,147 @@ export const WorkItemWorkspace = ({
   };
 
   const currentStepSelected = selectedStep === workItem.stage;
-  const currentProviderFailure = currentStageEvents.findLast(event =>
-    event.event.tag === "PROVIDER_FAILED" || event.event.tag === "PRODUCTIVE_INVOCATION_FAILED");
-  const currentProviderFailurePresentation = currentProviderFailure === undefined
-    ? null : runEventPresentation(currentProviderFailure);
-  const summaryBlocker = sourceSettlement !== null
-    ? { status: "error" as const, title: "Source settlement requires reconciliation", description: sourceSettlement.detail }
-    : sourceDiagnostics[0]
+  const currentProviderFailure = currentStageEvents.findLast(
+    (event) => event.event.tag === "PROVIDER_FAILED" || event.event.tag === "PRODUCTIVE_INVOCATION_FAILED",
+  );
+  const currentProviderFailurePresentation =
+    currentProviderFailure === undefined ? null : runEventPresentation(currentProviderFailure);
+  const summaryBlocker =
+    sourceSettlement !== null
       ? {
           status: "error" as const,
-          title: "Work request source needs attention",
-          description: sourceDiagnostics[0].detail,
+          title: "Source settlement requires reconciliation",
+          description: sourceSettlement.detail,
         }
-      : sourceAuthorityChanged
-        ? {
-            status: "warning" as const,
-            title: "Work request source changed",
-            description:
-              "Reconcile the current Work request before continuing this workflow.",
-          }
-        : stageObservationError !== null
-          ? { status: "error" as const, title: "Workflow observation unavailable", description: stageObservationError.message }
-        : authorityObservationFailed
-          ? { status: "error" as const, title: "Workflow authority observation unavailable",
-              description: authorityCurrentnessQuery.error instanceof Error ? authorityCurrentnessQuery.error.message : String(authorityCurrentnessQuery.error) }
-        : currentAttention === "MUTATION_CONFLICT"
-          ? {
-              status: "error" as const,
-              title: "Workflow state changed during the action",
-              description:
-                "Review the refreshed current workflow state before attempting another mutation.",
-            }
-          : start.error
+      : sourceDiagnostics[0]
         ? {
             status: "error" as const,
-            title: "Could not start current workflow step",
-            description: start.error instanceof Error
-              ? start.error.message
-              : String(start.error),
+            title: "Work request source needs attention",
+            description: sourceDiagnostics[0].detail,
           }
-        : resumeCurrent.error
+        : sourceAuthorityChanged
           ? {
-              status: "error" as const,
-              title: "Could not resume current workflow owner",
-              description: resumeCurrent.error instanceof Error
-                ? resumeCurrent.error.message
-                : String(resumeCurrent.error),
+              status: "warning" as const,
+              title: "Work request source changed",
+              description: "Reconcile the current Work request before continuing this workflow.",
             }
-          : reconcileAuthority.error
+          : stageObservationError !== null
             ? {
                 status: "error" as const,
-                title: "Could not reconcile current authority",
-                description: reconcileAuthority.error instanceof Error
-                  ? reconcileAuthority.error.message
-                  : String(reconcileAuthority.error),
+                title: "Workflow observation unavailable",
+                description: stageObservationError.message,
               }
-            : workItem.stage === "AWAITING_ACCEPTANCE" && acceptanceDiagnostic !== null && acceptanceDecision.tag === "NONE"
-              ? { status: "error" as const, title: "Review admission blocked", description: acceptanceDiagnostic.message }
-            : currentAttention === "BLOCKER"
-            ? {
-                status: "error" as const,
-                title: workflow.label + " is blocked",
-                description: currentProviderFailurePresentation?.detail ??
-                  (currentStageEvents.findLast(event => event.event.tag === "STAGE_BLOCKED")?.event.tag === "STAGE_BLOCKED"
-                    ? currentStageEvents.flatMap(event => event.event.tag === "STAGE_BLOCKED" ? [event.event.reason] : []).at(-1) ?? "Resolve the current canonical blocker before continuing."
-                    : "Resolve the current canonical blocker before continuing."),
-              }
-            : currentAttention === "RECOVERY"
+            : authorityObservationFailed
               ? {
-                  status: "warning" as const,
-                  title: currentProviderFailurePresentation?.label ?? workflow.label + " requires recovery",
-                  description: currentProviderFailurePresentation?.detail ??
-                    "Use the current governed recovery action before continuing.",
+                  status: "error" as const,
+                  title: "Workflow authority observation unavailable",
+                  description:
+                    authorityCurrentnessQuery.error instanceof Error
+                      ? authorityCurrentnessQuery.error.message
+                      : String(authorityCurrentnessQuery.error),
                 }
-              : currentness.tag === "STALE"
+              : currentAttention === "MUTATION_CONFLICT"
                 ? {
-                    status: "warning" as const,
-                    title: "Approval authority is stale",
-                    description:
-                      "Return workflow ownership to " +
-                      workflowPresentation(currentness.owner).label +
-                      " before continuing.",
-                  }
-                : workItem.stage === "AWAITING_SIGNOFF" &&
-                    signoffPackageQuery.isError
-                  ? {
                     status: "error" as const,
-                    title: "Approval package unavailable",
-                    description: signoffPackageQuery.error instanceof Error
-                      ? signoffPackageQuery.error.message
-                      : String(signoffPackageQuery.error),
+                    title: "Workflow state changed during the action",
+                    description: "Review the refreshed current workflow state before attempting another mutation.",
                   }
-                : null;
+                : start.error
+                  ? {
+                      status: "error" as const,
+                      title: "Could not start current workflow step",
+                      description: start.error instanceof Error ? start.error.message : String(start.error),
+                    }
+                  : resumeCurrent.error
+                    ? {
+                        status: "error" as const,
+                        title: "Could not resume current workflow owner",
+                        description:
+                          resumeCurrent.error instanceof Error
+                            ? resumeCurrent.error.message
+                            : String(resumeCurrent.error),
+                      }
+                    : reconcileAuthority.error
+                      ? {
+                          status: "error" as const,
+                          title: "Could not reconcile current authority",
+                          description:
+                            reconcileAuthority.error instanceof Error
+                              ? reconcileAuthority.error.message
+                              : String(reconcileAuthority.error),
+                        }
+                      : workItem.stage === "AWAITING_ACCEPTANCE" &&
+                          acceptanceDiagnostic !== null &&
+                          acceptanceDecision.tag === "NONE"
+                        ? {
+                            status: "error" as const,
+                            title: "Review admission blocked",
+                            description: acceptanceDiagnostic.message,
+                          }
+                        : currentAttention === "BLOCKER"
+                          ? {
+                              status: "error" as const,
+                              title: `${workflow.label} is blocked`,
+                              description:
+                                currentProviderFailurePresentation?.detail ??
+                                (currentStageEvents.findLast((event) => event.event.tag === "STAGE_BLOCKED")?.event
+                                  .tag === "STAGE_BLOCKED"
+                                  ? (currentStageEvents
+                                      .flatMap((event) =>
+                                        event.event.tag === "STAGE_BLOCKED" ? [event.event.reason] : [],
+                                      )
+                                      .at(-1) ?? "Resolve the current canonical blocker before continuing.")
+                                  : "Resolve the current canonical blocker before continuing."),
+                            }
+                          : currentAttention === "RECOVERY"
+                            ? {
+                                status: "warning" as const,
+                                title:
+                                  currentProviderFailurePresentation?.label ?? `${workflow.label} requires recovery`,
+                                description:
+                                  currentProviderFailurePresentation?.detail ??
+                                  "Use the current governed recovery action before continuing.",
+                              }
+                            : currentness.tag === "STALE"
+                              ? {
+                                  status: "warning" as const,
+                                  title: "Approval authority is stale",
+                                  description:
+                                    "Return workflow ownership to " +
+                                    workflowPresentation(currentness.owner).label +
+                                    " before continuing.",
+                                }
+                              : workItem.stage === "AWAITING_SIGNOFF" && signoffPackageQuery.isError
+                                ? {
+                                    status: "error" as const,
+                                    title: "Approval package unavailable",
+                                    description:
+                                      signoffPackageQuery.error instanceof Error
+                                        ? signoffPackageQuery.error.message
+                                        : String(signoffPackageQuery.error),
+                                  }
+                                : null;
 
-  const inspectingCurrentPackage = currentStepSelected && material.kind === "APPROVAL_PACKAGE" &&
-    material.approvalId === undefined && material.packageHash !== undefined &&
+  const inspectingCurrentPackage =
+    currentStepSelected &&
+    material.kind === "APPROVAL_PACKAGE" &&
+    material.approvalId === undefined &&
+    material.packageHash !== undefined &&
     material.packageHash === packageHash;
   const inspectedHistorical =
-    !currentStepSelected ||
-    (materialIdentity !== canonicalCurrentMaterialIdentity && !inspectingCurrentPackage);
+    !currentStepSelected || (materialIdentity !== canonicalCurrentMaterialIdentity && !inspectingCurrentPackage);
 
   const currentOwnerAction =
     authorityObservationFailed && !canReconcile ? (
-      <WorkbenchAction label="Retry authority observation" tone="primary"
-        loading={authorityCurrentnessQuery.isFetching} disabled={authorityCurrentnessQuery.isFetching}
-        onClick={() => { void authorityCurrentnessQuery.refetch(); }} />
+      <WorkbenchAction
+        label="Retry authority observation"
+        tone="primary"
+        loading={authorityCurrentnessQuery.isFetching}
+        disabled={authorityCurrentnessQuery.isFetching}
+        onClick={() => {
+          void authorityCurrentnessQuery.refetch();
+        }}
+      />
     ) : canRetry ? (
       <>
         <WorkbenchAction
@@ -1221,9 +1462,11 @@ export const WorkItemWorkspace = ({
           onClick={() => start.mutate(null)}
         />
         {recovery.tag === "RETRY_CURRENT_STAGE" && currentStageRun !== null ? (
-          <WorkbenchAction label="Start independent attempt"
+          <WorkbenchAction
+            label="Start independent attempt"
             disabled={mutationsDisabled || dirty || start.isPending}
-            onClick={() => setIndependentPredecessor(currentStageRun.id)} />
+            onClick={() => setIndependentPredecessor(currentStageRun.id)}
+          />
         ) : null}
       </>
     ) : canResume ? (
@@ -1240,7 +1483,7 @@ export const WorkItemWorkspace = ({
           sourceAuthorityRequiresReconciliation
             ? "Reconcile source authority"
             : currentness.tag === "STALE"
-              ? "Return to " + workflowPresentation(currentness.owner).label
+              ? `Return to ${workflowPresentation(currentness.owner).label}`
               : "Reconcile authority"
         }
         tone="primary"
@@ -1259,16 +1502,20 @@ export const WorkItemWorkspace = ({
     ) : null;
 
   const currentMaterialAction =
-    titleEditing && !sourceAuthorityRequiresReconciliation ? undefined :
-    sourceSettlement !== null && canReconcile && dirty &&
-      (material.kind === "SOURCE_DOCUMENT" || material.kind === "STAGE_DOCUMENT") ? currentOwnerAction ?? undefined :
-    inspectedHistorical ? (
+    titleEditing && !sourceAuthorityRequiresReconciliation ? undefined : sourceSettlement !== null &&
+      canReconcile &&
+      dirty &&
+      (material.kind === "SOURCE_DOCUMENT" || material.kind === "STAGE_DOCUMENT") ? (
+      (currentOwnerAction ?? undefined)
+    ) : inspectedHistorical ? (
       <WorkbenchAction
-        label={"Return to " + workflow.label}
+        label={`Return to ${workflow.label}`}
         tone="primary"
         onClick={() => requestSelection({ step: workItem.stage, material: null })}
       />
-    ) : currentOwnerAction ?? undefined;
+    ) : (
+      (currentOwnerAction ?? undefined)
+    );
 
   const currentReviewNotice =
     summaryBlocker === null ? undefined : (
@@ -1279,20 +1526,34 @@ export const WorkItemWorkspace = ({
       />
     );
 
-  const currentRequestId = currentStageInteraction?.tag === "REQUIRED_INPUT" ? currentStageInteraction.requestEventId : null;
-  const currentRequest = currentRequestId === null ? undefined :
-    allRunEvents.find(event => event.id === currentRequestId &&
-      event.runId === currentStageRun?.id && event.event.tag === "HUMAN_INPUT_REQUESTED");
-  const currentInspectionReason = currentRequest?.event.tag === "HUMAN_INPUT_REQUESTED"
-    ? currentRequest.event.question
-    : currentAttention === "PROPOSAL_DECISION" ? "A document change requires your decision."
-    : currentAttention === "PROPOSAL_ADOPTION" ? "The current document change is being applied."
-    : currentAttention === "CONVERGING" ? "The current workflow state is being refreshed."
-    : summaryBlocker?.description;
+  const currentRequestId =
+    currentStageInteraction?.tag === "REQUIRED_INPUT" ? currentStageInteraction.requestEventId : null;
+  const currentRequest =
+    currentRequestId === null
+      ? undefined
+      : allRunEvents.find(
+          (event) =>
+            event.id === currentRequestId &&
+            event.runId === currentStageRun?.id &&
+            event.event.tag === "HUMAN_INPUT_REQUESTED",
+        );
+  const currentInspectionReason =
+    currentRequest?.event.tag === "HUMAN_INPUT_REQUESTED"
+      ? currentRequest.event.question
+      : currentAttention === "PROPOSAL_DECISION"
+        ? "A document change requires your decision."
+        : currentAttention === "PROPOSAL_ADOPTION"
+          ? "The current document change is being applied."
+          : currentAttention === "CONVERGING"
+            ? "The current workflow state is being refreshed."
+            : summaryBlocker?.description;
   const historicalReturn =
-    inspectedHistorical && currentMaterialAction !== undefined
-      ? <>{currentInspectionReason === undefined ? null : <span>{currentInspectionReason}</span>}{currentMaterialAction}</>
-      : undefined;
+    inspectedHistorical && currentMaterialAction !== undefined ? (
+      <>
+        {currentInspectionReason === undefined ? null : <span>{currentInspectionReason}</span>}
+        {currentMaterialAction}
+      </>
+    ) : undefined;
 
   const currentInteractionAttention =
     !inspectedHistorical && summaryBlocker !== null ? (
@@ -1302,18 +1563,14 @@ export const WorkItemWorkspace = ({
         action={currentMaterialAction}
       />
     ) : !inspectedHistorical && currentMaterialAction != null ? (
-      <WorkbenchAttention
-        title={workflow.label + " is ready for your action"}
-        action={currentMaterialAction}
-      />
+      <WorkbenchAttention title={`${workflow.label} is ready for your action`} action={currentMaterialAction} />
     ) : undefined;
 
-  const semanticWorkItemKind = schemas.find(
-    (schema) => schema.schemaId === workItem.schemaId,
-  )?.kind;
-  const workItemKindLabel = semanticWorkItemKind === undefined
-    ? "Work item"
-    : semanticWorkItemKind.charAt(0) + semanticWorkItemKind.slice(1).toLowerCase();
+  const semanticWorkItemKind = schemas.find((schema) => schema.schemaId === workItem.schemaId)?.kind;
+  const workItemKindLabel =
+    semanticWorkItemKind === undefined
+      ? "Work item"
+      : semanticWorkItemKind.charAt(0) + semanticWorkItemKind.slice(1).toLowerCase();
 
   const identity = (
     <WorkItemIdentityRow
@@ -1323,23 +1580,72 @@ export const WorkItemWorkspace = ({
       editing={
         titleEditing ? (
           <div className="order-workitem-title-edit">
-            <TextInput label="Work item title" isLabelHidden size="sm" width="100%" value={titleDraft} hasAutoFocus isDisabled={titleMutation.isPending || sourceSettlement !== null} onChange={setTitleDraft} />
-            <WorkbenchAction label="Save title" tone="primary" loading={titleMutation.isPending} disabled={documentMutationsDisabled || titleBaseSha256 !== workItem.sourceSha256 || titleError !== null || titleDraft.trim().length === 0 || titleMutation.isPending} onClick={() => titleMutation.mutate({ expectedSourceSha256: titleBaseSha256, title: titleDraft.trim() })} />
-            <WorkbenchAction label="Cancel title edit" disabled={titleMutation.isPending} onClick={() => { setTitleDraft(workItem.title); setTitleError(null); setTitleEditing(false); if (sourceSettlement === null) titleMutation.reset(); }} />
+            <TextInput
+              label="Work item title"
+              isLabelHidden
+              size="sm"
+              width="100%"
+              value={titleDraft}
+              hasAutoFocus
+              isDisabled={titleMutation.isPending || sourceSettlement !== null}
+              onChange={setTitleDraft}
+            />
+            <WorkbenchAction
+              label="Save title"
+              tone="primary"
+              loading={titleMutation.isPending}
+              disabled={
+                documentMutationsDisabled ||
+                titleBaseSha256 !== workItem.sourceSha256 ||
+                titleError !== null ||
+                titleDraft.trim().length === 0 ||
+                titleMutation.isPending
+              }
+              onClick={() => titleMutation.mutate({ expectedSourceSha256: titleBaseSha256, title: titleDraft.trim() })}
+            />
+            <WorkbenchAction
+              label="Cancel title edit"
+              disabled={titleMutation.isPending}
+              onClick={() => {
+                setTitleDraft(workItem.title);
+                setTitleError(null);
+                setTitleEditing(false);
+                if (sourceSettlement === null) titleMutation.reset();
+              }}
+            />
           </div>
         ) : undefined
       }
       detail={
         titleError || titleMutation.error || (titleEditing && titleBaseSha256 !== workItem.sourceSha256) ? (
           <span role="alert">
-            {titleError ?? (titleMutation.error !== null ? (titleMutation.error instanceof Error ? titleMutation.error.message : String(titleMutation.error)) : "The loaded title source changed. Discard the retained edit before editing again.")}
+            {titleError ??
+              (titleMutation.error !== null
+                ? titleMutation.error instanceof Error
+                  ? titleMutation.error.message
+                  : String(titleMutation.error)
+                : "The loaded title source changed. Discard the retained edit before editing again.")}
           </span>
         ) : undefined
       }
       utilities={
         <>
-          {!titleEditing && workItem.stage !== "EXECUTION" && workItem.stage !== "AWAITING_ACCEPTANCE" && workItem.stage !== "COMPLETE" ? (
-            <WorkbenchAction label="Edit title" tone="ghost" disabled={documentMutationsDisabled || inspectedHistorical} onClick={() => { setTitleDraft(workItem.title); setTitleBaseSha256(workItem.sourceSha256); setTitleError(null); titleMutation.reset(); setTitleEditing(true); }} />
+          {!titleEditing &&
+          workItem.stage !== "EXECUTION" &&
+          workItem.stage !== "AWAITING_ACCEPTANCE" &&
+          workItem.stage !== "COMPLETE" ? (
+            <WorkbenchAction
+              label="Edit title"
+              tone="ghost"
+              disabled={documentMutationsDisabled || inspectedHistorical}
+              onClick={() => {
+                setTitleDraft(workItem.title);
+                setTitleBaseSha256(workItem.sourceSha256);
+                setTitleError(null);
+                titleMutation.reset();
+                setTitleEditing(true);
+              }}
+            />
           ) : null}
           <WorkbenchAction
             label="Context"
@@ -1352,7 +1658,15 @@ export const WorkItemWorkspace = ({
           <WorkbenchAction
             label={workItem.archived ? "Restore" : "Archive"}
             tone="ghost"
-            disabled={mutationsDisabled || inspectedHistorical || sourceSettlement !== null || workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE" || runs.some(runIsActive) || archiveMutation.isPending}
+            disabled={
+              mutationsDisabled ||
+              inspectedHistorical ||
+              sourceSettlement !== null ||
+              workItem.stage === "EXECUTION" ||
+              workItem.stage === "AWAITING_ACCEPTANCE" ||
+              runs.some(runIsActive) ||
+              archiveMutation.isPending
+            }
             onClick={() => setConfirmArchive({ expectedArchived: workItem.archived, archived: !workItem.archived })}
           />
         </>
@@ -1360,364 +1674,506 @@ export const WorkItemWorkspace = ({
     />
   );
 
-  const pendingMaterialLabel=(():string=>{
-    if(pendingSelection===null)return "";
-    const target=pendingSelection.material;
-    const step=workflowPresentation(pendingSelection.step).label;
-    if(target===null)return step;
-    const detail=target.kind==="STAGE_DOCUMENT"||target.kind==="SUPPORTING_DOCUMENT"
-      ? inspectionArtifacts.find(artifact=>artifact.id===target.artifactId)
-      : undefined;
-    const task=target.kind==="EXECUTION_TASK"||target.kind==="APPROVAL_PACKAGE"
-      ? tasks.find(value=>value.id===target.taskId||value.planTaskId===target.taskId)
-      : undefined;
-    return step+" / "+(detail===undefined?task?.objective??workflowMaterialLabel(target):lifecycleArtifactLabel(detail.role));
+  const pendingMaterialLabel = ((): string => {
+    if (pendingSelection === null) return "";
+    const target = pendingSelection.material;
+    const step = workflowPresentation(pendingSelection.step).label;
+    if (target === null) return step;
+    const detail =
+      target.kind === "STAGE_DOCUMENT" || target.kind === "SUPPORTING_DOCUMENT"
+        ? inspectionArtifacts.find((artifact) => artifact.id === target.artifactId)
+        : undefined;
+    const task =
+      target.kind === "EXECUTION_TASK" || target.kind === "APPROVAL_PACKAGE"
+        ? tasks.find((value) => value.id === target.taskId || value.planTaskId === target.taskId)
+        : undefined;
+    return (
+      step +
+      " / " +
+      (detail === undefined ? (task?.objective ?? workflowMaterialLabel(target)) : lifecycleArtifactLabel(detail.role))
+    );
   })();
-  const workflowRail = (
-    <WorkflowRail items={railItems} onSelect={inspectWorkflowStep} />
-  );
+  const workflowRail = <WorkflowRail items={railItems} onSelect={inspectWorkflowStep} />;
 
-  const acceptanceMaterial=selectedStep==="AWAITING_ACCEPTANCE"
-    ? material.kind==="ACCEPTANCE_REVIEW"?material:
-      returnSelection?.step==="AWAITING_ACCEPTANCE"&&returnSelection.material?.kind==="ACCEPTANCE_REVIEW"
-        ?returnSelection.material:null
-    :null;
-  const acceptanceSelection=acceptanceMaterial===null?null:resolveAcceptanceSelection(
-    acceptanceMaterial,qaApprovals,allReviewEvents,currentApproval??null,workItem.stage==="AWAITING_ACCEPTANCE");
-  const selectedHistoryQuery=qaHistories[qaApprovals.findIndex(approval=>approval.id===acceptanceSelection?.approval?.id)];
-  const unresolvedAcceptanceSelection=acceptanceMaterial!==null&&acceptanceSelection?.approval==null;
+  const acceptanceMaterial =
+    selectedStep === "AWAITING_ACCEPTANCE"
+      ? material.kind === "ACCEPTANCE_REVIEW"
+        ? material
+        : returnSelection?.step === "AWAITING_ACCEPTANCE" && returnSelection.material?.kind === "ACCEPTANCE_REVIEW"
+          ? returnSelection.material
+          : null
+      : null;
+  const acceptanceSelection =
+    acceptanceMaterial === null
+      ? null
+      : resolveAcceptanceSelection(
+          acceptanceMaterial,
+          qaApprovals,
+          allReviewEvents,
+          currentApproval ?? null,
+          workItem.stage === "AWAITING_ACCEPTANCE",
+        );
+  const selectedHistoryQuery =
+    qaHistories[qaApprovals.findIndex((approval) => approval.id === acceptanceSelection?.approval?.id)];
+  const unresolvedAcceptanceSelection = acceptanceMaterial !== null && acceptanceSelection?.approval == null;
   const inspectionEventQueries = runEventQueries.filter((_, index) =>
-    inspectionTasks.some(task => task.id === runs[index]?.executionTaskId));
-  const inspectionEventsPending = inspectionEventQueries.some(query => query.isPending);
-  const inspectionEventsError = inspectionEventQueries.find(query => query.isError)?.error ?? null;
-  const selectedHistoryPending=approvalsQuery.isPending||selectedHistoryQuery?.isPending===true||
-    inspectionEventsPending || (acceptanceApprovalId !== null && inspectionTasksObservation.isPending) ||
-    (unresolvedAcceptanceSelection&&(workItem.stage==="AWAITING_ACCEPTANCE"?currentApprovalQuery.isPending:qaHistories.some(query=>query.isPending)));
-  const selectedHistoryError=approvalsQuery.error??selectedHistoryQuery?.error??
-    inspectionEventsError ?? (acceptanceApprovalId !== null ? inspectionTasksObservation.error : null) ??
-    (unresolvedAcceptanceSelection?(workItem.stage==="AWAITING_ACCEPTANCE"?currentApprovalQuery.error:qaHistories.find(query=>query.isError)?.error):null)??null;
-  const acceptanceInspection=(nextMaterial:WorkflowMaterial,focusId?:string):void=>{
-    if(material.kind!=="ACCEPTANCE_REVIEW")return;
-    setReturnFocusName(focusId??null);
+    inspectionTasks.some((task) => task.id === runs[index]?.executionTaskId),
+  );
+  const inspectionEventsPending = inspectionEventQueries.some((query) => query.isPending);
+  const inspectionEventsError = inspectionEventQueries.find((query) => query.isError)?.error ?? null;
+  const selectedHistoryPending =
+    approvalsQuery.isPending ||
+    selectedHistoryQuery?.isPending === true ||
+    inspectionEventsPending ||
+    (acceptanceApprovalId !== null && inspectionTasksObservation.isPending) ||
+    (unresolvedAcceptanceSelection &&
+      (workItem.stage === "AWAITING_ACCEPTANCE"
+        ? currentApprovalQuery.isPending
+        : qaHistories.some((query) => query.isPending)));
+  const selectedHistoryError =
+    approvalsQuery.error ??
+    selectedHistoryQuery?.error ??
+    inspectionEventsError ??
+    (acceptanceApprovalId !== null ? inspectionTasksObservation.error : null) ??
+    (unresolvedAcceptanceSelection
+      ? workItem.stage === "AWAITING_ACCEPTANCE"
+        ? currentApprovalQuery.error
+        : qaHistories.find((query) => query.isError)?.error
+      : null) ??
+    null;
+  const acceptanceInspection = (nextMaterial: WorkflowMaterial, focusId?: string): void => {
+    if (material.kind !== "ACCEPTANCE_REVIEW") return;
+    setReturnFocusName(focusId ?? null);
     // Observational inspection keeps this exact Review owner mounted, with no
     // second visible interaction and no discard/rebinding of its local form.
-    commitSelection({step:"AWAITING_ACCEPTANCE",material:nextMaterial},{step:selectedStep,material});
+    commitSelection({ step: "AWAITING_ACCEPTANCE", material: nextMaterial }, { step: selectedStep, material });
   };
   const primary = (
     <div className="order-workitem-workspace" data-testid="work-item-workspace">
-    <div
-      key={selectedStep}
-      className="order-mode-canvas"
-      role="region"
-      aria-label={selectedWorkflow.label + " workspace"}
-      data-testid="workflow-step-workspace"
-    >
-      {acceptanceMaterial!==null?<Suspense fallback={<WorkbenchState kind="loading" title="Loading Acceptance…" />}>
-          <AcceptanceWorkspace key={acceptanceDiscardVersion} workItem={workItem} material={acceptanceMaterial}
-            active={material.kind==="ACCEPTANCE_REVIEW"} onDirtyChange={setDirtyState} approvals={qaApprovals}
-            histories={allReviewEvents} historyPending={selectedHistoryPending}
-            historyError={selectedHistoryError} refreshFailures={acceptanceRefreshFailures}
-            input={{...acceptanceInput,tasks:acceptanceApprovalId === currentApproval?.id ? coherenceTasks : inspectionTasks}} decision={acceptanceDecision} signedArtifacts={signedArtifacts}
-            onSelectMaterial={(next,focusId)=>{
-              requestSelection({step:"AWAITING_ACCEPTANCE",material:next});
-              if(!dirty&&focusId!==undefined)focusReturnedControl(focusId);
-            }}
-            onOpenWorkItem={onOpenWorkItem}
-            onReturnCurrent={()=>requestSelection({step:workItem.stage,material:null})}
-            onOpenEvidence={(selection,focusId)=>acceptanceInspection({kind:"EVIDENCE",selection},focusId)}
-            onOpenDocument={(artifactId,focusId)=>acceptanceInspection({kind:"SUPPORTING_DOCUMENT",artifactId},focusId)}
-            onOpenAttempt={(taskId,runId,focusId)=>{
-              setReturnFocusName(focusId??null);
-              if (acceptanceSelection?.approval == null) return;
-              requestSelection({step:"EXECUTION",material:{kind:"EXECUTION_TASK",approvalId:acceptanceSelection.approval.id,taskId,runId}},{step:selectedStep,material});
-            }}
-            onMutationError={reportMutationError} />
-        </Suspense>:null}
-      {material.kind === "EVIDENCE" && selectedStep !== "EXECUTION" ? (
-        <Suspense fallback={<WorkbenchState kind="loading" title="Loading evidence…" />}>
-          {historicalReturn === undefined ? null : <div className="order-inline-actions">{historicalReturn}</div>}
-          <EvidenceViewer
-            selection={material.selection}
-            onBack={returnFromTransient}
+      <div
+        key={selectedStep}
+        className="order-mode-canvas"
+        role="region"
+        aria-label={`${selectedWorkflow.label} workspace`}
+        data-testid="workflow-step-workspace"
+      >
+        {acceptanceMaterial !== null ? (
+          <Suspense fallback={<WorkbenchState kind="loading" title="Loading Acceptance…" />}>
+            <AcceptanceWorkspace
+              key={acceptanceDiscardVersion}
+              workItem={workItem}
+              material={acceptanceMaterial}
+              active={material.kind === "ACCEPTANCE_REVIEW"}
+              onDirtyChange={setDirtyState}
+              approvals={qaApprovals}
+              histories={allReviewEvents}
+              historyPending={selectedHistoryPending}
+              historyError={selectedHistoryError}
+              refreshFailures={acceptanceRefreshFailures}
+              input={{
+                ...acceptanceInput,
+                tasks: acceptanceApprovalId === currentApproval?.id ? coherenceTasks : inspectionTasks,
+              }}
+              decision={acceptanceDecision}
+              signedArtifacts={signedArtifacts}
+              onSelectMaterial={(next, focusId) => {
+                requestSelection({ step: "AWAITING_ACCEPTANCE", material: next });
+                if (!dirty && focusId !== undefined) focusReturnedControl(focusId);
+              }}
+              onOpenWorkItem={onOpenWorkItem}
+              onReturnCurrent={() => requestSelection({ step: workItem.stage, material: null })}
+              onOpenEvidence={(selection, focusId) => acceptanceInspection({ kind: "EVIDENCE", selection }, focusId)}
+              onOpenDocument={(artifactId, focusId) =>
+                acceptanceInspection({ kind: "SUPPORTING_DOCUMENT", artifactId }, focusId)
+              }
+              onOpenAttempt={(taskId, runId, focusId) => {
+                setReturnFocusName(focusId ?? null);
+                if (acceptanceSelection?.approval == null) return;
+                requestSelection(
+                  {
+                    step: "EXECUTION",
+                    material: { kind: "EXECUTION_TASK", approvalId: acceptanceSelection.approval.id, taskId, runId },
+                  },
+                  { step: selectedStep, material },
+                );
+              }}
+              onMutationError={reportMutationError}
+            />
+          </Suspense>
+        ) : null}
+        {material.kind === "EVIDENCE" && selectedStep !== "EXECUTION" ? (
+          <Suspense fallback={<WorkbenchState kind="loading" title="Loading evidence…" />}>
+            {historicalReturn === undefined ? null : <div className="order-inline-actions">{historicalReturn}</div>}
+            <EvidenceViewer selection={material.selection} onBack={returnFromTransient} />
+          </Suspense>
+        ) : material.kind === "UNREACHED" ? (
+          <WorkbenchSurface
+            material={<WorkbenchState kind="empty" title={`${selectedWorkflow.label} has not been reached`} />}
           />
-        </Suspense>
-      ) : material.kind === "UNREACHED" ? (
-        <WorkbenchSurface material={<WorkbenchState kind="empty" title={selectedWorkflow.label + " has not been reached"} />} />
-      ) : material.kind === "PROPOSAL" && selectedStep === "R3" ? (
-        <Suspense fallback={<WorkbenchState kind="loading" title="Loading proposal review…" />}>
-          <ProposalReview
-            workItem={workItem}
-            selection={{ runId: material.runId, eventId: material.eventId }}
-            draftInput={{ workItemId: workItem.id, stage: "R3", runs,
-              events: [...allRunEvents].sort((left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id)) }}
-            currentRunId={currentStageRun?.id ?? null}
-            currentInteraction={currentStageInteraction}
-            mutationsDisabled={workflowMutationsDisabled}
-            onBack={returnFromTransient}
-            onDecisionSettled={followCurrentMaterial}
-            onMutationError={reportMutationError}
-          />
-        </Suspense>
-      ) : sharedPreSignoffStage ? (
-        <Suspense fallback={<WorkbenchState kind="loading" title="Loading workflow step…" />}>
-          <PreSignoffStageWorkspace
-            workItem={workItem}
-            reachedStages={reachedStages}
-            onOpenSourceClarification={openSourceClarification}
-            stage={sharedPreSignoffStage}
-            runs={runs}
-            runEvents={allRunEvents}
-            artifacts={inspectionArtifacts}
-            material={material}
-            materialState={selectedStageMaterialState}
-            materialStateForArtifact={materialStateForArtifact}
-            documentAttention={currentInteractionAttention}
-            historicalReturn={historicalReturn}
-            stateNotice={inspectedHistorical ? undefined : currentReviewNotice}
-            stateAction={inspectedHistorical ? undefined : currentOwnerAction ?? undefined}
-            currentRunId={currentStageRun?.id ?? null}
-            currentInteraction={currentStageInteraction}
-            currentCancellationAdmitted={currentCancellationAdmitted}
-            currentAttention={currentAttention}
-            focusedRequiredInputEventId={focusedRequiredInputEventId}
-            activityDraft={activityDraft} onActivityDraftChange={setActivityDraft}
-            mutationsDisabled={workflowMutationsDisabled}
-            onRequiredInputFocused={setFocusedRequiredInputEventId}
-            authoringMutationsDisabled={documentMutationsDisabled}
-            authoringBlockedReason={authoringBlockedReason}
-            onSelectMaterial={(nextMaterial) =>
-              requestSelection({
-                step: sharedPreSignoffStage,
-                material: nextMaterial,
-              })}
-            onDirtyChange={setDirtyState}
-            onOpenArtifactEvidence={openArtifactEvidence}
-            onOpenEvidence={openEvidence}
-            onOpenProposalReview={openProposalReview}
-            onOpenEventDetail={openEventDetail}
-            timelineView={timelineView} onTimelineViewChange={setTimelineView}
-            onOpenSupportingMaterial={openSupportingMaterial}
-            onReturnFromTransient={returnFromTransient}
-            onProposalDecisionSettled={followCurrentMaterial}
-            onContextDocumentChange={onContextDocumentChange}
-            onMutationRefresh={refreshWorkbenchMutation}
-            onMutationError={reportMutationError}
-          />
-        </Suspense>
-      ) : selectedStep === "R3" ? (
-        <Suspense fallback={<WorkbenchState kind="loading" title="Loading readiness review…" />}>
-          <ReadinessWorkspace
-            workItem={workItem}
-            reachedStages={reachedStages}
-            onOpenSourceClarification={openSourceClarification}
-            runs={runs}
-            runEvents={allRunEvents}
-            artifacts={inspectionArtifacts}
-            currentLifecycleArtifacts={artifacts}
-            material={material}
-            materialState={selectedStageMaterialState}
-            materialStateForArtifact={materialStateForArtifact}
-            reviewNotice={currentReviewNotice}
-            reviewAction={historicalReturn ?? currentMaterialAction}
-            currentRunId={currentStageRun?.id ?? null}
-            currentInteraction={currentStageInteraction}
-            currentCancellationAdmitted={currentCancellationAdmitted}
-            currentAttention={currentAttention}
-            focusedRequiredInputEventId={focusedRequiredInputEventId}
-            activityDraft={activityDraft} onActivityDraftChange={setActivityDraft}
-            mutationsDisabled={workflowMutationsDisabled}
-            onRequiredInputFocused={setFocusedRequiredInputEventId}
-            onSelectMaterial={(nextMaterial) =>
-              requestSelection({
-                step: "R3",
-                material: nextMaterial,
-              })}
-            onOpenArtifactEvidence={openArtifactEvidence}
-            onOpenEvidence={openEvidence}
-            onOpenProposalReview={openProposalReview}
-            onOpenEventDetail={openEventDetail}
-            timelineView={timelineView} onTimelineViewChange={setTimelineView}
-            onReturnFromTransient={returnFromTransient}
-            onContextDocumentChange={onContextDocumentChange}
-            onMutationRefresh={refreshWorkbenchMutation}
-            onMutationError={reportMutationError}
-          />
-        </Suspense>
-      ) : selectedStep === "AWAITING_SIGNOFF" ? (
-        <Suspense fallback={<WorkbenchState kind="loading" title="Loading approval package…" />}>
-          <SignoffReview
-            key={material.kind === "APPROVAL_PACKAGE" ? material.approvalId ?? material.packageHash ?? "unresolved" : "unresolved"}
-            workItem={workItem}
-            packageSuperseded={supersededProspective}
-            reviewNotice={currentReviewNotice}
-            reviewAction={historicalReturn ?? currentMaterialAction}
-            packageValue={supersededProspective ? supersededPackage : selectedApproval === null && workItem.stage === "AWAITING_SIGNOFF" ? signoffPackageQuery.data ?? null : null}
-            packageFetching={selectedApproval === null && signoffPackageQuery.data === undefined && signoffPackageQuery.isPending}
-            packageError={selectedApproval === null ? signoffPackageQuery.error : null}
-            packageStale={selectedApproval === null && packageStaleOwner !== null}
-            selectedApproval={selectedApproval}
-            approvals={approvalsQuery.data ?? []}
-            selection={material.kind === "APPROVAL_PACKAGE" ? material : {kind:"APPROVAL_PACKAGE"}}
-            onSelectionChange={(next) => requestSelection({step:"AWAITING_SIGNOFF",material:next})}
-            materialStateForArtifact={(artifact) => supersededProspective || (selectedApproval !== null && selectedApproval.id !== currentApproval?.id)
-              ? { tag: "HISTORICAL" } : materialStateForArtifact(artifact)}
-            artifacts={supersededProspective ? supersededArtifacts : selectedApproval !== null ? selectedApprovalArtifactsQuery.data ?? [] : prospectiveArtifactsQuery.data ?? []}
-            artifactsPending={approvalsQuery.data === undefined && approvalsQuery.isPending ||
-              (currentApprovalRequired && currentApprovalQuery.data === undefined && currentApprovalQuery.isPending) ||
-              (selectedApproval !== null
-                ? selectedApprovalArtifactsQuery.data === undefined && selectedApprovalArtifactsQuery.isPending
-                : packageHash !== null && prospectiveArtifactsQuery.data === undefined && prospectiveArtifactsQuery.isPending)}
-            artifactsError={approvalsQuery.error ?? (currentApprovalRequired ? currentApprovalQuery.error : null) ?? (selectedApprovalUnresolved
-              ? new TypeError("Selected Approval is unavailable")
-              : selectedApproval !== null ? selectedApprovalArtifactsQuery.error : packageStaleOwner !== null ? null : prospectiveArtifactsQuery.error)}
-            tasks={selectedApproval === null ? [] : inspectionTasks}
-            tasksPending={selectedApproval !== null && inspectionTasksObservation.isPending}
-            tasksError={selectedApproval === null ? null : inspectionTasksObservation.error}
-            refreshFailures={signoffRefreshFailures}
-            mutationsDisabled={workflowMutationsDisabled}
-            onOpenArtifactEvidence={openArtifactEvidence}
-            onContextDocumentChange={onContextDocumentChange}
-            onMutationError={reportMutationError}
-          />
-        </Suspense>
-      ) : selectedStep === "EXECUTION" ? (
-        <Suspense fallback={<WorkbenchState kind="loading" title="Loading implementation…" />}>
-          <ExecutionWorkspace
-            workItem={workItem}
-            material={material}
-            tasks={inspectionTasks}
-            runningActionObservations={runningActionObservations}
-            approvals={qaApprovals}
-            selectedApprovalId={executionApprovalId}
-            currentApprovalId={currentApproval?.id ?? null}
-            runs={runs}
-            runEvents={allRunEvents}
-            artifacts={allArtifacts}
-            statePending={
-              runsQuery.isPending ||
-              approvalsQuery.isPending ||
-              (executionApprovalId !== null && inspectionTasksObservation.isPending) ||
-              (executionApprovalId === null && currentApprovalRequired && currentApprovalQuery.isPending) ||
-              allArtifactsQuery.isPending || inspectionEventsPending ||
-              (executionApprovalId === currentApproval?.id && executionObservationPending)
-            }
-            stateError={
-              runsQuery.error ??
-              approvalsQuery.error ??
-              (currentApprovalRequired && (executionApprovalId === null || executionApprovalId === currentApproval?.id) ? currentApprovalQuery.error : null) ??
-              (executionApprovalId === null ? null : inspectionTasksObservation.error) ??
-              (executionApprovalId !== null && !qaApprovals.some(approval => approval.id === executionApprovalId) && approvalsQuery.isSuccess
-                ? new TypeError("Selected Approval unavailable") : null) ??
-              allArtifactsQuery.error ?? inspectionEventsError ??
-              (executionApprovalId === currentApproval?.id ? currentExecutionEventsError ?? validationObservationError : null)
-            }
-            executionOwner={executionApprovalId === currentApproval?.id ? executionOwner : {tag:"NONE"}}
-            validationBoundary={executionApprovalId === currentApproval?.id ? validationBoundary : null}
-            mutationsDisabled={workflowMutationsDisabled}
-            onSelectMaterial={(nextMaterial) =>
-              requestSelection({
-                step: "EXECUTION",
-                material: nextMaterial,
-              }, returnSelection?.step === "AWAITING_ACCEPTANCE" ? returnSelection : null)}
-            onOpenEvidence={openEvidence}
-            onOpenEventDetail={openEventDetail}
-            timelineView={timelineView} onTimelineViewChange={setTimelineView}
-            onReturnFromEvidence={returnFromTransient}
-            onReturnToAcceptance={returnSelection?.step==="AWAITING_ACCEPTANCE"?returnFromTransient:undefined}
-            reviewEvents={allReviewEvents}
-            onOpenFinding={entry=>requestSelection({step:"AWAITING_ACCEPTANCE",material:{kind:"ACCEPTANCE_REVIEW",approvalId:entry.approvalId,findingId:entry.id}},{step:selectedStep,material})}
-            onMutationError={reportMutationError}
-          />
-        </Suspense>
-      ) : selectedStep === "AWAITING_ACCEPTANCE" && material.kind === "ACCEPTANCE_REVIEW" ? null
-        : selectedStep === "AWAITING_ACCEPTANCE" && material.kind === "SUPPORTING_DOCUMENT" ? (
-        <Suspense fallback={<WorkbenchState kind="loading" title="Loading signed document…"/>}>
-          <WorkbenchAction label="Back to Acceptance" onClick={returnFromTransient}/>
-          {inspectionArtifacts.find(artifact=>artifact.id===material.artifactId)===undefined
-            ? <WorkbenchState kind="error" title="Exact signed document unavailable"/>
-            : <LifecycleDocumentMaterial workItem={workItem} artifactId={material.artifactId}
-                historicalArtifact={inspectionArtifacts.find(artifact=>artifact.id===material.artifactId)}
-                materialState={{tag:"SIGNED_LOCKED"}} readOnly onDirtyChange={()=>{}}
-                onOpenArtifactEvidence={openArtifactEvidence} onContextDocumentChange={onContextDocumentChange}/>}
-        </Suspense>
-      ) : selectedStep === "COMPLETE" && material.kind !== "EVIDENCE" ? (
-        <Suspense fallback={<WorkbenchState kind="loading" title="Loading final outcome…" />}>
-          <TerminalResult
-            workItem={workItem}
-            schemas={schemas}
-            onOpenEvidence={openEvidence}
-            onCreateRemediation={onCreateRemediation}
-          />
-        </Suspense>
-      ) : material.kind === "SOURCE_DOCUMENT" || material.kind === "STAGE_DOCUMENT" ? (
-        <div className="order-document-inspection">
-          {historicalReturn === undefined ? currentInteractionAttention : (
-            <div className="order-review-navigation">{historicalReturn}</div>
-          )}
-          <Suspense fallback={<WorkbenchState kind="loading" title="Loading document…" />}>
-            {material.kind === "SOURCE_DOCUMENT" ? (
-              <SourceDocumentMaterial
-                workItem={workItem}
-                readOnly={selectedStep !== "IDEA" && sourceClarificationDraft === null}
-                proposedBodyMarkdown={sourceClarificationDraft}
-                authoringLocked={selectedStep === "IDEA" || selectedStep === workItem.stage
-                  ? activeProcessingOwnsAuthoring : activeRunOwnsAuthoring}
-                mutationsDisabled={selectedStep === "IDEA" || selectedStep === workItem.stage
-                  ? sourceMutationsDisabled : documentMutationsDisabled}
-                authoringBlockedReason={authoringBlockedReason}
-                onDirtyChange={(value) => {
-                  setDirtyState(value);
-                  if (!value) setSourceClarificationDraft(null);
-                }}
-                onContextDocumentChange={onContextDocumentChange}
-                onMutationError={reportMutationError}
-              />
+        ) : material.kind === "PROPOSAL" && selectedStep === "R3" ? (
+          <Suspense fallback={<WorkbenchState kind="loading" title="Loading proposal review…" />}>
+            <ProposalReview
+              workItem={workItem}
+              selection={{ runId: material.runId, eventId: material.eventId }}
+              draftInput={{
+                workItemId: workItem.id,
+                stage: "R3",
+                runs,
+                events: [...allRunEvents].sort(
+                  (left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id),
+                ),
+              }}
+              currentRunId={currentStageRun?.id ?? null}
+              currentInteraction={currentStageInteraction}
+              mutationsDisabled={workflowMutationsDisabled}
+              onBack={returnFromTransient}
+              onDecisionSettled={followCurrentMaterial}
+              onMutationError={reportMutationError}
+            />
+          </Suspense>
+        ) : sharedPreSignoffStage ? (
+          <Suspense fallback={<WorkbenchState kind="loading" title="Loading workflow step…" />}>
+            <PreSignoffStageWorkspace
+              workItem={workItem}
+              reachedStages={reachedStages}
+              onOpenSourceClarification={openSourceClarification}
+              stage={sharedPreSignoffStage}
+              runs={runs}
+              runEvents={allRunEvents}
+              artifacts={inspectionArtifacts}
+              material={material}
+              materialState={selectedStageMaterialState}
+              materialStateForArtifact={materialStateForArtifact}
+              documentAttention={currentInteractionAttention}
+              historicalReturn={historicalReturn}
+              stateNotice={inspectedHistorical ? undefined : currentReviewNotice}
+              stateAction={inspectedHistorical ? undefined : (currentOwnerAction ?? undefined)}
+              currentRunId={currentStageRun?.id ?? null}
+              currentInteraction={currentStageInteraction}
+              currentCancellationAdmitted={currentCancellationAdmitted}
+              currentAttention={currentAttention}
+              focusedRequiredInputEventId={focusedRequiredInputEventId}
+              activityDraft={activityDraft}
+              onActivityDraftChange={setActivityDraft}
+              mutationsDisabled={workflowMutationsDisabled}
+              onRequiredInputFocused={setFocusedRequiredInputEventId}
+              authoringMutationsDisabled={documentMutationsDisabled}
+              authoringBlockedReason={authoringBlockedReason}
+              onSelectMaterial={(nextMaterial) =>
+                requestSelection({
+                  step: sharedPreSignoffStage,
+                  material: nextMaterial,
+                })
+              }
+              onDirtyChange={setDirtyState}
+              onOpenArtifactEvidence={openArtifactEvidence}
+              onOpenEvidence={openEvidence}
+              onOpenProposalReview={openProposalReview}
+              onOpenEventDetail={openEventDetail}
+              timelineView={timelineView}
+              onTimelineViewChange={setTimelineView}
+              onOpenSupportingMaterial={openSupportingMaterial}
+              onReturnFromTransient={returnFromTransient}
+              onProposalDecisionSettled={followCurrentMaterial}
+              onContextDocumentChange={onContextDocumentChange}
+              onMutationRefresh={refreshWorkbenchMutation}
+              onMutationError={reportMutationError}
+            />
+          </Suspense>
+        ) : selectedStep === "R3" ? (
+          <Suspense fallback={<WorkbenchState kind="loading" title="Loading readiness review…" />}>
+            <ReadinessWorkspace
+              workItem={workItem}
+              reachedStages={reachedStages}
+              onOpenSourceClarification={openSourceClarification}
+              runs={runs}
+              runEvents={allRunEvents}
+              artifacts={inspectionArtifacts}
+              currentLifecycleArtifacts={artifacts}
+              material={material}
+              materialState={selectedStageMaterialState}
+              materialStateForArtifact={materialStateForArtifact}
+              reviewNotice={currentReviewNotice}
+              reviewAction={historicalReturn ?? currentMaterialAction}
+              currentRunId={currentStageRun?.id ?? null}
+              currentInteraction={currentStageInteraction}
+              currentCancellationAdmitted={currentCancellationAdmitted}
+              currentAttention={currentAttention}
+              focusedRequiredInputEventId={focusedRequiredInputEventId}
+              activityDraft={activityDraft}
+              onActivityDraftChange={setActivityDraft}
+              mutationsDisabled={workflowMutationsDisabled}
+              onRequiredInputFocused={setFocusedRequiredInputEventId}
+              onSelectMaterial={(nextMaterial) =>
+                requestSelection({
+                  step: "R3",
+                  material: nextMaterial,
+                })
+              }
+              onOpenArtifactEvidence={openArtifactEvidence}
+              onOpenEvidence={openEvidence}
+              onOpenProposalReview={openProposalReview}
+              onOpenEventDetail={openEventDetail}
+              timelineView={timelineView}
+              onTimelineViewChange={setTimelineView}
+              onReturnFromTransient={returnFromTransient}
+              onContextDocumentChange={onContextDocumentChange}
+              onMutationRefresh={refreshWorkbenchMutation}
+              onMutationError={reportMutationError}
+            />
+          </Suspense>
+        ) : selectedStep === "AWAITING_SIGNOFF" ? (
+          <Suspense fallback={<WorkbenchState kind="loading" title="Loading approval package…" />}>
+            <SignoffReview
+              key={
+                material.kind === "APPROVAL_PACKAGE"
+                  ? (material.approvalId ?? material.packageHash ?? "unresolved")
+                  : "unresolved"
+              }
+              workItem={workItem}
+              packageSuperseded={supersededProspective}
+              reviewNotice={currentReviewNotice}
+              reviewAction={historicalReturn ?? currentMaterialAction}
+              packageValue={
+                supersededProspective
+                  ? supersededPackage
+                  : selectedApproval === null && workItem.stage === "AWAITING_SIGNOFF"
+                    ? (signoffPackageQuery.data ?? null)
+                    : null
+              }
+              packageFetching={
+                selectedApproval === null && signoffPackageQuery.data === undefined && signoffPackageQuery.isPending
+              }
+              packageError={selectedApproval === null ? signoffPackageQuery.error : null}
+              packageStale={selectedApproval === null && packageStaleOwner !== null}
+              selectedApproval={selectedApproval}
+              approvals={approvalsQuery.data ?? []}
+              selection={material.kind === "APPROVAL_PACKAGE" ? material : { kind: "APPROVAL_PACKAGE" }}
+              onSelectionChange={(next) => requestSelection({ step: "AWAITING_SIGNOFF", material: next })}
+              materialStateForArtifact={(artifact) =>
+                supersededProspective || (selectedApproval !== null && selectedApproval.id !== currentApproval?.id)
+                  ? { tag: "HISTORICAL" }
+                  : materialStateForArtifact(artifact)
+              }
+              artifacts={
+                supersededProspective
+                  ? supersededArtifacts
+                  : selectedApproval !== null
+                    ? (selectedApprovalArtifactsQuery.data ?? [])
+                    : (prospectiveArtifactsQuery.data ?? [])
+              }
+              artifactsPending={
+                (approvalsQuery.data === undefined && approvalsQuery.isPending) ||
+                (currentApprovalRequired &&
+                  currentApprovalQuery.data === undefined &&
+                  currentApprovalQuery.isPending) ||
+                (selectedApproval !== null
+                  ? selectedApprovalArtifactsQuery.data === undefined && selectedApprovalArtifactsQuery.isPending
+                  : packageHash !== null &&
+                    prospectiveArtifactsQuery.data === undefined &&
+                    prospectiveArtifactsQuery.isPending)
+              }
+              artifactsError={
+                approvalsQuery.error ??
+                (currentApprovalRequired ? currentApprovalQuery.error : null) ??
+                (selectedApprovalUnresolved
+                  ? new TypeError("Selected Approval is unavailable")
+                  : selectedApproval !== null
+                    ? selectedApprovalArtifactsQuery.error
+                    : packageStaleOwner !== null
+                      ? null
+                      : prospectiveArtifactsQuery.error)
+              }
+              tasks={selectedApproval === null ? [] : inspectionTasks}
+              tasksPending={selectedApproval !== null && inspectionTasksObservation.isPending}
+              tasksError={selectedApproval === null ? null : inspectionTasksObservation.error}
+              refreshFailures={signoffRefreshFailures}
+              mutationsDisabled={workflowMutationsDisabled}
+              onOpenArtifactEvidence={openArtifactEvidence}
+              onContextDocumentChange={onContextDocumentChange}
+              onMutationError={reportMutationError}
+            />
+          </Suspense>
+        ) : selectedStep === "EXECUTION" ? (
+          <Suspense fallback={<WorkbenchState kind="loading" title="Loading implementation…" />}>
+            <ExecutionWorkspace
+              workItem={workItem}
+              material={material}
+              tasks={inspectionTasks}
+              runningActionObservations={runningActionObservations}
+              approvals={qaApprovals}
+              selectedApprovalId={executionApprovalId}
+              currentApprovalId={currentApproval?.id ?? null}
+              runs={runs}
+              runEvents={allRunEvents}
+              artifacts={allArtifacts}
+              statePending={
+                runsQuery.isPending ||
+                approvalsQuery.isPending ||
+                (executionApprovalId !== null && inspectionTasksObservation.isPending) ||
+                (executionApprovalId === null && currentApprovalRequired && currentApprovalQuery.isPending) ||
+                allArtifactsQuery.isPending ||
+                inspectionEventsPending ||
+                (executionApprovalId === currentApproval?.id && executionObservationPending)
+              }
+              stateError={
+                runsQuery.error ??
+                approvalsQuery.error ??
+                (currentApprovalRequired &&
+                (executionApprovalId === null || executionApprovalId === currentApproval?.id)
+                  ? currentApprovalQuery.error
+                  : null) ??
+                (executionApprovalId === null ? null : inspectionTasksObservation.error) ??
+                (executionApprovalId !== null &&
+                !qaApprovals.some((approval) => approval.id === executionApprovalId) &&
+                approvalsQuery.isSuccess
+                  ? new TypeError("Selected Approval unavailable")
+                  : null) ??
+                allArtifactsQuery.error ??
+                inspectionEventsError ??
+                (executionApprovalId === currentApproval?.id
+                  ? (currentExecutionEventsError ?? validationObservationError)
+                  : null)
+              }
+              executionOwner={executionApprovalId === currentApproval?.id ? executionOwner : { tag: "NONE" }}
+              validationBoundary={executionApprovalId === currentApproval?.id ? validationBoundary : null}
+              mutationsDisabled={workflowMutationsDisabled}
+              onSelectMaterial={(nextMaterial) =>
+                requestSelection(
+                  {
+                    step: "EXECUTION",
+                    material: nextMaterial,
+                  },
+                  returnSelection?.step === "AWAITING_ACCEPTANCE" ? returnSelection : null,
+                )
+              }
+              onOpenEvidence={openEvidence}
+              onOpenEventDetail={openEventDetail}
+              timelineView={timelineView}
+              onTimelineViewChange={setTimelineView}
+              onReturnFromEvidence={returnFromTransient}
+              onReturnToAcceptance={returnSelection?.step === "AWAITING_ACCEPTANCE" ? returnFromTransient : undefined}
+              reviewEvents={allReviewEvents}
+              onOpenFinding={(entry) =>
+                requestSelection(
+                  {
+                    step: "AWAITING_ACCEPTANCE",
+                    material: { kind: "ACCEPTANCE_REVIEW", approvalId: entry.approvalId, findingId: entry.id },
+                  },
+                  { step: selectedStep, material },
+                )
+              }
+              onMutationError={reportMutationError}
+            />
+          </Suspense>
+        ) : selectedStep === "AWAITING_ACCEPTANCE" && material.kind === "ACCEPTANCE_REVIEW" ? null : selectedStep ===
+            "AWAITING_ACCEPTANCE" && material.kind === "SUPPORTING_DOCUMENT" ? (
+          <Suspense fallback={<WorkbenchState kind="loading" title="Loading signed document…" />}>
+            <WorkbenchAction label="Back to Acceptance" onClick={returnFromTransient} />
+            {inspectionArtifacts.find((artifact) => artifact.id === material.artifactId) === undefined ? (
+              <WorkbenchState kind="error" title="Exact signed document unavailable" />
             ) : (
               <LifecycleDocumentMaterial
                 workItem={workItem}
                 artifactId={material.artifactId}
-                materialState={selectedDocumentMaterialState}
-                historicalArtifact={selectedDocumentMaterialState?.tag === "HISTORICAL" || selectedDocumentMaterialState?.tag === "SIGNED_LOCKED" ? selectedDocumentArtifact ?? undefined : undefined}
-                mutationsDisabled={documentMutationsDisabled}
-                authoringBlockedReason={authoringBlockedReason}
-                onDirtyChange={setDirtyState}
+                historicalArtifact={inspectionArtifacts.find((artifact) => artifact.id === material.artifactId)}
+                materialState={{ tag: "SIGNED_LOCKED" }}
+                readOnly
+                onDirtyChange={() => {}}
                 onOpenArtifactEvidence={openArtifactEvidence}
                 onContextDocumentChange={onContextDocumentChange}
-                onMutationError={reportMutationError}
               />
             )}
           </Suspense>
-        </div>
-      ) : (
-        <WorkbenchSurface
-          attention={currentInteractionAttention}
-          material={
-            <>
-              {historicalReturn === undefined ? null : (
-                <div className="order-inline-actions">{historicalReturn}</div>
-              )}
-              <Suspense fallback={<WorkbenchState kind="loading" title="Loading workspace…" />}>
-              {material.kind === "STEP_STATE" ? (
-                <WorkbenchEmptyState
-                  compact
-                  title={
-                    selectedStepState === "CURRENT" && canStart
-                      ? selectedWorkflow.label + " is ready to start"
-                      : "No current material for " + selectedWorkflow.label
+        ) : selectedStep === "COMPLETE" && material.kind !== "EVIDENCE" ? (
+          <Suspense fallback={<WorkbenchState kind="loading" title="Loading final outcome…" />}>
+            <TerminalResult
+              workItem={workItem}
+              schemas={schemas}
+              onOpenEvidence={openEvidence}
+              onCreateRemediation={onCreateRemediation}
+            />
+          </Suspense>
+        ) : material.kind === "SOURCE_DOCUMENT" || material.kind === "STAGE_DOCUMENT" ? (
+          <div className="order-document-inspection">
+            {historicalReturn === undefined ? (
+              currentInteractionAttention
+            ) : (
+              <div className="order-review-navigation">{historicalReturn}</div>
+            )}
+            <Suspense fallback={<WorkbenchState kind="loading" title="Loading document…" />}>
+              {material.kind === "SOURCE_DOCUMENT" ? (
+                <SourceDocumentMaterial
+                  workItem={workItem}
+                  readOnly={selectedStep !== "IDEA" && sourceClarificationDraft === null}
+                  proposedBodyMarkdown={sourceClarificationDraft}
+                  authoringLocked={
+                    selectedStep === "IDEA" || selectedStep === workItem.stage
+                      ? activeProcessingOwnsAuthoring
+                      : activeRunOwnsAuthoring
                   }
-                  description={
-                    selectedStepState === "CURRENT" && canStart
-                      ? "Use the current workflow action to begin this step."
-                      : "This reached workflow step has no current canonical material to inspect."
+                  mutationsDisabled={
+                    selectedStep === "IDEA" || selectedStep === workItem.stage
+                      ? sourceMutationsDisabled
+                      : documentMutationsDisabled
                   }
+                  authoringBlockedReason={authoringBlockedReason}
+                  onDirtyChange={(value) => {
+                    setDirtyState(value);
+                    if (!value) setSourceClarificationDraft(null);
+                  }}
+                  onContextDocumentChange={onContextDocumentChange}
+                  onMutationError={reportMutationError}
                 />
-              ) : null}
-              </Suspense>
-            </>
-          }
-        />
-      )}
-    </div>
+              ) : (
+                <LifecycleDocumentMaterial
+                  workItem={workItem}
+                  artifactId={material.artifactId}
+                  materialState={selectedDocumentMaterialState}
+                  historicalArtifact={
+                    selectedDocumentMaterialState?.tag === "HISTORICAL" ||
+                    selectedDocumentMaterialState?.tag === "SIGNED_LOCKED"
+                      ? (selectedDocumentArtifact ?? undefined)
+                      : undefined
+                  }
+                  mutationsDisabled={documentMutationsDisabled}
+                  authoringBlockedReason={authoringBlockedReason}
+                  onDirtyChange={setDirtyState}
+                  onOpenArtifactEvidence={openArtifactEvidence}
+                  onContextDocumentChange={onContextDocumentChange}
+                  onMutationError={reportMutationError}
+                />
+              )}
+            </Suspense>
+          </div>
+        ) : (
+          <WorkbenchSurface
+            attention={currentInteractionAttention}
+            material={
+              <>
+                {historicalReturn === undefined ? null : <div className="order-inline-actions">{historicalReturn}</div>}
+                <Suspense fallback={<WorkbenchState kind="loading" title="Loading workspace…" />}>
+                  {material.kind === "STEP_STATE" ? (
+                    <WorkbenchEmptyState
+                      compact
+                      title={
+                        selectedStepState === "CURRENT" && canStart
+                          ? `${selectedWorkflow.label} is ready to start`
+                          : `No current material for ${selectedWorkflow.label}`
+                      }
+                      description={
+                        selectedStepState === "CURRENT" && canStart
+                          ? "Use the current workflow action to begin this step."
+                          : "This reached workflow step has no current canonical material to inspect."
+                      }
+                    />
+                  ) : null}
+                </Suspense>
+              </>
+            }
+          />
+        )}
+      </div>
     </div>
   );
 
@@ -1741,24 +2197,35 @@ export const WorkItemWorkspace = ({
         description="The previous attempt remains in history. The new attempt uses current instruction and model selection rather than the previous attempt’s binding."
         confirmLabel="Start independent attempt"
         pending={start.isPending}
-        onOpenChange={open => { if (!open) setIndependentPredecessor(null); }}
-        onConfirm={() => { if (independentPredecessor !== null) start.mutate(independentPredecessor); }}
+        onOpenChange={(open) => {
+          if (!open) setIndependentPredecessor(null);
+        }}
+        onConfirm={() => {
+          if (independentPredecessor !== null) start.mutate(independentPredecessor);
+        }}
       />
       <WorkbenchConfirmation
         kind="safety"
         open={confirmArchive !== null}
-        onOpenChange={(open) => { if (!open) setConfirmArchive(null); }}
+        onOpenChange={(open) => {
+          if (!open) setConfirmArchive(null);
+        }}
         title={confirmArchive?.archived === false ? "Restore work item?" : "Archive work item?"}
-        description={<>
-          <strong>{workItem.title}</strong>
-          <p>{confirmArchive?.archived === false
-            ? "Restore this WorkItem to the active queue. Its lifecycle and history are unchanged."
-            : "Archive this WorkItem from the active queue. Its source, lifecycle documents, Runs, evidence, approvals and history remain intact."}</p>
-        </>}
+        description={
+          <>
+            <strong>{workItem.title}</strong>
+            <p>
+              {confirmArchive?.archived === false
+                ? "Restore this WorkItem to the active queue. Its lifecycle and history are unchanged."
+                : "Archive this WorkItem from the active queue. Its source, lifecycle documents, Runs, evidence, approvals and history remain intact."}
+            </p>
+          </>
+        }
         confirmLabel={confirmArchive?.archived === false ? "Restore work item" : "Archive work item"}
         pending={archiveMutation.isPending}
         onConfirm={() => {
-          if (!mutationsDisabled && sourceSettlement === null && confirmArchive !== null) archiveMutation.mutate(confirmArchive);
+          if (!mutationsDisabled && sourceSettlement === null && confirmArchive !== null)
+            archiveMutation.mutate(confirmArchive);
         }}
       />
 
@@ -1766,7 +2233,9 @@ export const WorkItemWorkspace = ({
         <WorkbenchNotice
           tone="danger"
           title="Work item update failed"
-          description={archiveMutation.error instanceof Error ? archiveMutation.error.message : String(archiveMutation.error)}
+          description={
+            archiveMutation.error instanceof Error ? archiveMutation.error.message : String(archiveMutation.error)
+          }
         />
       ) : null}
 
@@ -1795,8 +2264,13 @@ export const WorkItemWorkspace = ({
             setPendingReturnSelection(null);
           }
         }}
-        title={acceptanceMaterial!==null?"Discard unsaved review form?":"Discard unsaved Markdown?"}
-        description={"Switching to "+pendingMaterialLabel+" would discard the current unsaved "+(acceptanceMaterial!==null?"review form.":"Markdown buffer.")}
+        title={acceptanceMaterial !== null ? "Discard unsaved review form?" : "Discard unsaved Markdown?"}
+        description={
+          "Switching to " +
+          pendingMaterialLabel +
+          " would discard the current unsaved " +
+          (acceptanceMaterial !== null ? "review form." : "Markdown buffer.")
+        }
         confirmLabel="Discard unsaved changes"
         pending={false}
         onConfirm={() => {
@@ -1805,7 +2279,7 @@ export const WorkItemWorkspace = ({
           setPendingSelection(null);
           setPendingReturnSelection(null);
           setDirtyState(false);
-          if(acceptanceMaterial!==null)setAcceptanceDiscardVersion(value=>value+1);
+          if (acceptanceMaterial !== null) setAcceptanceDiscardVersion((value) => value + 1);
           if (next?.step === workItem.stage && next.material === null) {
             followCurrentMaterial();
           } else if (next) {

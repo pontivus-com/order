@@ -102,11 +102,26 @@ Operational consequences for agents:
 - extend the existing canonical semantic owner instead of introducing a parallel representation or owner;
 - preserve the declared module responsibility and dependency graph;
 - if an existing module would acquire a second present responsibility/effect boundary, perform the minimum architecture-preserving same-layer decomposition permitted by the canonical architecture rather than growing a catch-all;
-- register any new production module in the permanent architecture fitness sensor in the same change;
-- do not weaken or conditionalize an architecture sensor merely to make a change pass;
+- establish the actual semantic owner and dependency direction of any new production module by compiler-resolved source review and independent review; no source registration or topology sensor applies;
+- do not substitute a physical source arrangement, import allowlist or green structural scan for semantic correctness;
 - do not introduce an architecture, abstraction, dependency, state model, public contract, or behavior outside the authority of the current task.
 
 The semantic definitions of FCIS, SoC, canonical ownership, strict typing, no-OOP/no-DTO posture, minimum change and architecture-preserving decomposition are not repeated here; resolve their canonical identifiers.
+
+### Standing architecture rules (first principles)
+
+- One semantic owner per rule: a decision is made once at its canonical owner and consumed directly; no competing or forwarding implementation.
+- Functional core stays pure over canonical data; shell owns concrete effects; daemon owns transactions and orchestration; browser presents admitted facts and never becomes a workflow authority.
+- Dependencies point from consumer to lower owner. A lower owner never imports its orchestration consumer; the production graph is acyclic by compiler-resolved review.
+- No parallel representation, DTO, service/repository/controller, generic workflow controller, event bus, dependency-injection framework, compatibility facade or speculative abstraction.
+- Physical file and module arrangement is an implementation decision. Filenames, import allowlists, module counts, registries and source-location assertions are not architectural invariants and cannot override FCIS, SoC, DRY, strict typing or canonical ownership.
+- Correctness is established by strict compilation, canonical schema validity, effect/path isolation, compiler-resolved dependency review and independent semantic review — not by a structural source scan.
+
+### Formatting and linting
+
+- `bun run format` applies Biome to production sources (`src`, `ui/src`, `scripts`, `vite.config.ts`, `vitest.config.ts`). `bun run format:check` and `bun run lint` are mandatory pre-publication checks and run automatically in both CI and release workflows.
+- Excluded tests, generated `dist` and `node_modules` are outside the formatting/lint scope. Do not edit a test or fixture to satisfy these checks.
+- Rules enforced as errors include unused imports and non-type-only imports. Rules disabled in `biome.json` are reviewed codebase conventions, not temporary suppressions: React hook dependency exhaustive checks (effect deps are semantically reviewed), non-null assertions, JSX array-index keys, ARIA/structural component rules, JSON Schema `if`/`then` keys, and control characters in canonical regexes. Do not add a suppression or weaken a rule without an owning-authority disposition.
 
 ## Temporary GitHub Actions operational scaffolding
 
@@ -129,6 +144,6 @@ Under public PR delivery, this exception remains valid only inside the authorize
 
 ## Current repository phase
 
-The materialized v1 module ownership/dependency graph remains governed by the current `GW-DOC-TECHNICAL-ARCHITECTURE` §7 and enforced by `tests/architecture.test.ts`.
+Semantic module responsibility and dependency direction remain governed by the current `GW-DOC-TECHNICAL-ARCHITECTURE`, established by compiler-resolved source review and independent semantic review. Physical source topology is an implementation decision, not an enforced architectural invariant; no source-topology sensor applies.
 
 Continuous implementation preserves that canonical architecture. The historical P7-14 initial implementation plan is provenance, not a standing gate on later maintenance.

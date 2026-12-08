@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
 import { Drawer } from "@astryxdesign/core/Drawer";
 import { Layout, LayoutContent, LayoutHeader, LayoutPanel } from "@astryxdesign/core/Layout";
+import type { ReactNode } from "react";
 import { useWorkbenchResponsiveClass } from "./workbench-responsive.ts";
 
 export const WorkbenchWorkItemShell = ({

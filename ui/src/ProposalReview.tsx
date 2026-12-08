@@ -2,37 +2,60 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Run, WorkItem } from "../../src/core/contracts.ts";
 
 import { interpretMarkdownProposal } from "../../src/core/markdown-proposal.ts";
-import * as api from "./http.ts";
+import {
+  type DraftHeadInput,
+  deriveProposalDecision,
+  proposalDecisionMatchesPhase,
+  proposalEligibilityMatchesCreated,
+  type StageRunInteraction,
+  stageProposalDecisionIsCurrent,
+} from "../../src/core/stage-admission";
 import { DocumentChangeView } from "./DocumentChangeView.tsx";
-import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
-import { connectivityNoticeRequired, lifecycleArtifactLabel, proposalDispositionFor, retainedRefreshFailureCount, type ProposalSelection } from "./workbench-presentation.ts";
+import * as api from "./http.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchReview } from "./primitives/WorkbenchReview.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
-import { deriveProposalDecision, stageProposalDecisionIsCurrent, proposalDecisionMatchesPhase, proposalEligibilityMatchesCreated, type DraftHeadInput, type StageRunInteraction } from "../../src/core/stage-admission";
+import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
+import {
+  connectivityNoticeRequired,
+  lifecycleArtifactLabel,
+  type ProposalSelection,
+  proposalDispositionFor,
+  retainedRefreshFailureCount,
+} from "./workbench-presentation.ts";
 
 const failureTitle = (error: unknown): string => {
   if (!api.isOrderHttpRequestFailure(error)) return "Proposal action failed";
   switch (error.orderError.code) {
-    case "STALE_AUTHORITY": return "Workflow authority is stale";
-    case "CURRENT_STATE_CONFLICT": return "Workflow state changed during the action";
-    case "WORK_ITEM_SOURCE_CONFLICT": return "Proposal target requires settlement";
-    case "SOURCE_AUTHORITY_STALE": return "Work request source is stale";
-    default: return "Proposal action failed";
+    case "STALE_AUTHORITY":
+      return "Workflow authority is stale";
+    case "CURRENT_STATE_CONFLICT":
+      return "Workflow state changed during the action";
+    case "WORK_ITEM_SOURCE_CONFLICT":
+      return "Proposal target requires settlement";
+    case "SOURCE_AUTHORITY_STALE":
+      return "Work request source is stale";
+    default:
+      return "Proposal action failed";
   }
 };
 
 const failureDescription = (error: unknown): string =>
   api.isOrderHttpRequestFailure(error)
     ? error.orderError.message
-    : error instanceof Error ? error.message : String(error);
+    : error instanceof Error
+      ? error.message
+      : String(error);
 
 const eligibilityRefusal = (error: unknown, unproved: boolean): string => {
   if (api.isOrderHttpRequestFailure(error)) {
     switch (error.orderError.code) {
       case "CURRENT_STATE_CONFLICT":
-        return "Adopt is unavailable: the proposal is no longer applicable to the current owner, material or target. " + error.orderError.message;
+        return (
+          "Adopt is unavailable: the proposal is no longer applicable to the current owner, material or target. " +
+          error.orderError.message
+        );
       case "NOT_FOUND":
         return "Adopt is unavailable: the exact proposal or Run could not be resolved.";
       case "STALE_AUTHORITY":
@@ -41,22 +64,35 @@ const eligibilityRefusal = (error: unknown, unproved: boolean): string => {
       case "SOURCE_AUTHORITY_STALE":
         return "Adopt is unavailable: the governed source requires settlement or reconciliation first.";
       default:
-        return "Adopt is unavailable: authoritative applicability could not be proved. " + error.orderError.message;
+        return `Adopt is unavailable: authoritative applicability could not be proved. ${error.orderError.message}`;
     }
   }
   return unproved
     ? "Adopt is unavailable until authoritative applicability is observed for this exact proposal and Run sequence."
-    : error instanceof Error ? error.message : String(error);
+    : error instanceof Error
+      ? error.message
+      : String(error);
 };
 
 export const ProposalReview = ({
-  workItem, selection, currentRunId, currentInteraction, draftInput,
-  mutationsDisabled = false, onBack, onDecisionSettled, onMutationError,
+  workItem,
+  selection,
+  currentRunId,
+  currentInteraction,
+  draftInput,
+  mutationsDisabled = false,
+  onBack,
+  onDecisionSettled,
+  onMutationError,
 }: Readonly<{
-  workItem: WorkItem; selection: ProposalSelection;
-  currentRunId: Run["id"] | null; currentInteraction: StageRunInteraction | null;
+  workItem: WorkItem;
+  selection: ProposalSelection;
+  currentRunId: Run["id"] | null;
+  currentInteraction: StageRunInteraction | null;
   draftInput: DraftHeadInput | null;
-  mutationsDisabled?: boolean; onBack: () => void; onDecisionSettled: () => void;
+  mutationsDisabled?: boolean;
+  onBack: () => void;
+  onDecisionSettled: () => void;
   onMutationError?: (error: unknown) => void;
 }>) => {
   const queryClient = useQueryClient();
@@ -67,8 +103,7 @@ export const ProposalReview = ({
   });
   const events = eventsQuery.data ?? [];
   const proposalEvent = events.find((event) => event.id === selection.eventId);
-  const proposal = proposalEvent?.event.tag === "ARTIFACT_PROPOSAL_CREATED"
-    ? proposalEvent.event : null;
+  const proposal = proposalEvent?.event.tag === "ARTIFACT_PROPOSAL_CREATED" ? proposalEvent.event : null;
   const targetQuery = useQuery({
     queryKey: workbenchQueryKeys.proposalTarget(selection.eventId),
     queryFn: () => api.readProposalTarget(selection.eventId),
@@ -77,20 +112,29 @@ export const ProposalReview = ({
     refetchOnMount: "always",
     refetchOnWindowFocus: "always",
   });
-  const disposition = proposal === null
-    ? null : proposalDispositionFor(events, selection.eventId);
+  const disposition = proposal === null ? null : proposalDispositionFor(events, selection.eventId);
   const expectedSequence = events.reduce((maximum, event) => Math.max(maximum, event.sequence), 0);
   // The draft phase is A's canonical decision over the full admitted linked
   // STAGE lineage, never a bare selected-Run event array.
   let currentDecision: ReturnType<typeof deriveProposalDecision> = { tag: "NONE" };
   if (draftInput !== null) {
-    try { currentDecision = deriveProposalDecision(draftInput); }
-    catch { /* an incoherent lineage admits no draft phase */ }
+    try {
+      currentDecision = deriveProposalDecision(draftInput);
+    } catch {
+      /* an incoherent lineage admits no draft phase */
+    }
   }
-  const ownsDecision = stageProposalDecisionIsCurrent(workItem, selection.runId, currentRunId,
-    currentInteraction, currentDecision, selection.eventId);
+  const ownsDecision = stageProposalDecisionIsCurrent(
+    workItem,
+    selection.runId,
+    currentRunId,
+    currentInteraction,
+    currentDecision,
+    selection.eventId,
+  );
   const decisionOpen = ownsDecision && proposalDecisionMatchesPhase(currentDecision, selection.eventId, "PENDING");
-  const adoptionRetryOpen = ownsDecision && proposalDecisionMatchesPhase(currentDecision, selection.eventId, "ADOPTION_IN_PROGRESS");
+  const adoptionRetryOpen =
+    ownsDecision && proposalDecisionMatchesPhase(currentDecision, selection.eventId, "ADOPTION_IN_PROGRESS");
   // Authoritative, read-only pending-adoption proof. Raw target inspection is
   // never publication eligibility; the browser does not interpret the patch to
   // grant authority.
@@ -107,15 +151,15 @@ export const ProposalReview = ({
   // for another key cannot supply it.
   const observedProof = eligibilityQuery.data;
   const proofBound = proposalEligibilityMatchesCreated(proposalEvent, observedProof);
-  const eligibilityProof = eligibilityQuery.isSuccess && proofBound && observedProof !== undefined ? observedProof : null;
+  const eligibilityProof =
+    eligibilityQuery.isSuccess && proofBound && observedProof !== undefined ? observedProof : null;
   const adoptRefusal =
     !decisionOpen || eligibilityProof !== null || eligibilityQuery.isPending
       ? null
       : eligibilityRefusal(eligibilityQuery.error, !eligibilityQuery.isError);
   const refreshFailures = retainedRefreshFailureCount(eventsQuery, targetQuery, eligibilityQuery);
   const refreshDegraded = connectivityNoticeRequired(refreshFailures);
-  const invalidate = (): Promise<void> =>
-    invalidateWorkbenchMutation(queryClient, workItem.id);
+  const invalidate = (): Promise<void> => invalidateWorkbenchMutation(queryClient, workItem.id);
   const decision = useMutation({
     mutationFn: async (action: "ADOPT" | "REJECT" | "RETRY_ADOPTION") => {
       // Reject keeps its own decision/state admission; durable ADOPTION_IN_PROGRESS
@@ -132,7 +176,10 @@ export const ProposalReview = ({
         await api.adoptProposal(selection.eventId);
       }
     },
-    onSuccess: async () => { await invalidate(); onDecisionSettled(); },
+    onSuccess: async () => {
+      await invalidate();
+      onDecisionSettled();
+    },
     onError: async (error) => {
       onMutationError?.(error);
       await Promise.all([invalidate(), targetQuery.refetch()]);
@@ -144,16 +191,32 @@ export const ProposalReview = ({
   if (eventsQuery.data === undefined && eventsQuery.isPending)
     return <WorkbenchState kind="loading" title="Loading proposal review…" />;
   if (eventsQuery.data === undefined && eventsQuery.isError)
-    return <WorkbenchState kind="error" title="Proposal review unavailable"
-      description={eventsQuery.error instanceof Error ? eventsQuery.error.message : String(eventsQuery.error)} />;
-  if (proposal === null) return <WorkbenchState kind="empty" title="Proposal is no longer available"
-    description="Return to the owning workflow step to select a current proposal event." />;
-  const interpretation = targetQuery.data !== undefined
-    ? proposal.baseSha256 === null && targetQuery.data.length !== 0
-      ? { kind: "failure" as const, reason: "New proposal target observation did not establish absence." }
-      : interpretMarkdownProposal(proposal.targetPath, proposal.baseSha256,
-          proposal.baseSha256 === null ? null : targetQuery.data, proposal.unifiedDiff)
-    : null;
+    return (
+      <WorkbenchState
+        kind="error"
+        title="Proposal review unavailable"
+        description={eventsQuery.error instanceof Error ? eventsQuery.error.message : String(eventsQuery.error)}
+      />
+    );
+  if (proposal === null)
+    return (
+      <WorkbenchState
+        kind="empty"
+        title="Proposal is no longer available"
+        description="Return to the owning workflow step to select a current proposal event."
+      />
+    );
+  const interpretation =
+    targetQuery.data !== undefined
+      ? proposal.baseSha256 === null && targetQuery.data.length !== 0
+        ? { kind: "failure" as const, reason: "New proposal target observation did not establish absence." }
+        : interpretMarkdownProposal(
+            proposal.targetPath,
+            proposal.baseSha256,
+            proposal.baseSha256 === null ? null : targetQuery.data,
+            proposal.unifiedDiff,
+          )
+      : null;
 
   const adoptionRequested = proposalDecisionMatchesPhase(currentDecision, selection.eventId, "ADOPTION_IN_PROGRESS");
   const verdict =
@@ -189,69 +252,92 @@ export const ProposalReview = ({
             title: "Document change",
             content: (
               <>
-                {targetQuery.isPending ? <WorkbenchState kind="loading" title="Loading exact proposal target…" /> : null}
-                {targetQuery.isError ? <WorkbenchNotice tone="warning"
-                  title="Exact proposal base unavailable"
-                  description="The original target cannot be read at its expected identity. Adoption is unavailable; the recorded proposal and exact diff remain inspectable."
-                  action={<WorkbenchAction label="Retry target inspection" onClick={() => { void targetQuery.refetch(); }} />}
-                /> : null}
-                <DocumentChangeView
-                  interpretation={interpretation}
-                  unifiedDiff={proposal.unifiedDiff}
-                />
+                {targetQuery.isPending ? (
+                  <WorkbenchState kind="loading" title="Loading exact proposal target…" />
+                ) : null}
+                {targetQuery.isError ? (
+                  <WorkbenchNotice
+                    tone="warning"
+                    title="Exact proposal base unavailable"
+                    description="The original target cannot be read at its expected identity. Adoption is unavailable; the recorded proposal and exact diff remain inspectable."
+                    action={
+                      <WorkbenchAction
+                        label="Retry target inspection"
+                        onClick={() => {
+                          void targetQuery.refetch();
+                        }}
+                      />
+                    }
+                  />
+                ) : null}
+                <DocumentChangeView interpretation={interpretation} unifiedDiff={proposal.unifiedDiff} />
               </>
             ),
           },
           ...(adoptionRequested && disposition === null
-            ? [{
-              id: "adoption-state",
-              title: "Status",
-              content: (
-                <WorkbenchNotice
-                  tone="warning"
-                  title="Adoption in progress"
-                  description="The canonical document is being reconciled."
-                />
-              ),
-            }]
+            ? [
+                {
+                  id: "adoption-state",
+                  title: "Status",
+                  content: (
+                    <WorkbenchNotice
+                      tone="warning"
+                      title="Adoption in progress"
+                      description="The canonical document is being reconciled."
+                    />
+                  ),
+                },
+              ]
             : []),
           ...(adoptRefusal === null
             ? []
-            : [{
-              id: "adopt-refusal",
-              title: "Adopt unavailable",
-              content: (
-                <div data-testid="proposal-eligibility-refusal">
-                  <WorkbenchNotice tone="warning" title="Adopt is not currently admissible"
-                    description={adoptRefusal} />
-                </div>
-              ),
-            }]),
+            : [
+                {
+                  id: "adopt-refusal",
+                  title: "Adopt unavailable",
+                  content: (
+                    <div data-testid="proposal-eligibility-refusal">
+                      <WorkbenchNotice
+                        tone="warning"
+                        title="Adopt is not currently admissible"
+                        description={adoptRefusal}
+                      />
+                    </div>
+                  ),
+                },
+              ]),
           ...(refreshDegraded || (eventsQuery.isError && eventsQuery.data !== undefined)
-            ? [{
-              id: "review-connectivity",
-              title: "Review refresh",
-              content: (
-                <div data-testid="proposal-connectivity-notice">
-                  <WorkbenchNotice tone="warning" title="Proposal observation is being retried"
-                    description="The retained proposal and exact target remain inspectable. Adopt stays disabled until authoritative applicability is proved again." />
-                </div>
-              ),
-            }]
+            ? [
+                {
+                  id: "review-connectivity",
+                  title: "Review refresh",
+                  content: (
+                    <div data-testid="proposal-connectivity-notice">
+                      <WorkbenchNotice
+                        tone="warning"
+                        title="Proposal observation is being retried"
+                        description="The retained proposal and exact target remain inspectable. Adopt stays disabled until authoritative applicability is proved again."
+                      />
+                    </div>
+                  ),
+                },
+              ]
             : []),
           ...(decision.error === null
             ? []
-            : [{
-              id: "decision-error",
-              title: "Decision failed",
-              content: (
-                <WorkbenchNotice
-                  tone="danger"
-                  title={failureTitle(decision.error)}
-                  description={failureDescription(decision.error)}
-                />
-              ),
-            }]),
+            : [
+                {
+                  id: "decision-error",
+                  title: "Decision failed",
+                  content: (
+                    <WorkbenchNotice
+                      tone="danger"
+                      title={failureTitle(decision.error)}
+                      description={failureDescription(decision.error)}
+                    />
+                  ),
+                },
+              ]),
         ]}
         decisions={
           <div className="order-proposal-decisions">

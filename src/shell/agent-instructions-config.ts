@@ -1,18 +1,33 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { assignmentKey, parseAgentInstructionsConfig, serializeAgentInstructionsConfig, validateSkillSourceRecords } from "../core/agent-instructions.ts";
-import { AgentInstructionsConfigSchema, AgentInstructionsStateSchema, OpenCodeModelRefSchema, Sha256Schema, SkillLibrarySourceCatalogSchema, type CuratedSkillSourceRecord, type SkillLibrarySourceCatalog, type AgentInstructionsConfig, type AgentInstructionsConfigV2, type AgentInstructionsState, type InstructionSkillV2, type Sha256 } from "../core/contracts.ts";
+import {
+  assignmentKey,
+  parseAgentInstructionsConfig,
+  serializeAgentInstructionsConfig,
+  validateSkillSourceRecords,
+} from "../core/agent-instructions.ts";
+import {
+  type AgentInstructionsConfig,
+  AgentInstructionsConfigSchema,
+  type AgentInstructionsConfigV2,
+  type AgentInstructionsState,
+  AgentInstructionsStateSchema,
+  type CuratedSkillSourceRecord,
+  type InstructionSkillV2,
+  OpenCodeModelRefSchema,
+  type Sha256,
+  Sha256Schema,
+  type SkillLibrarySourceCatalog,
+  SkillLibrarySourceCatalogSchema,
+} from "../core/contracts.ts";
 import { createRegularFileExclusive, replaceRegularFileExpectedHash } from "./file-write.ts";
 import { ensureSupportedStateRoot, sha256, sha256Text } from "./runtime.ts";
 
-const agentInstructionsPath = (stateRoot: string): string =>
-  join(stateRoot, "agent-instructions.json");
+const agentInstructionsPath = (stateRoot: string): string => join(stateRoot, "agent-instructions.json");
 
 const shippedAgentInstructionsBytes = (): Uint8Array =>
-  new Uint8Array(readFileSync(
-    new URL("../../resources/agent-instructions.json", import.meta.url),
-  ));
+  new Uint8Array(readFileSync(new URL("../../resources/agent-instructions.json", import.meta.url)));
 
 /**
  * D05.7/SD02: one immutable packaged source-record catalog, read-only from the
@@ -41,7 +56,8 @@ export const RESIDUAL_COMPETENCY_DISPOSITIONS = [
       "GW-DOC-TECHNICAL-ARCHITECTURE §Browser UI / §UI primitive ownership",
       "R1 research.md UX/UI design screening; W3C WCAG 2.2 used as reference only, not copied",
     ],
-    disposition: "Original paragraph was unchanged. Re-authored from Order's own Workbench state, information-class, interaction-space, responsive and accessibility authority; R1 prior art is reference-only and no source-backed provenance is claimed.",
+    disposition:
+      "Original paragraph was unchanged. Re-authored from Order's own Workbench state, information-class, interaction-space, responsive and accessibility authority; R1 prior art is reference-only and no source-backed provenance is claimed.",
   },
   {
     skillId: "ui-engineering",
@@ -55,21 +71,17 @@ export const RESIDUAL_COMPETENCY_DISPOSITIONS = [
       "GW-DOC-EXTERNAL-FACTS pinned Astryx public component/token evidence",
       "GW-DOC-VALIDATION-STANDARD-V1",
     ],
-    disposition: "R1 screened Vercel React best practices and web-design-guidelines; the inspected guidelines fetched mutable rules at invocation and were rejected as raw execution. Re-authored from Order's canonical component/theme ownership; no upstream text or licence copied.",
+    disposition:
+      "R1 screened Vercel React best practices and web-design-guidelines; the inspected guidelines fetched mutable rules at invocation and were rejected as raw execution. Re-authored from Order's canonical component/theme ownership; no upstream text or licence copied.",
   },
 ] as const;
 
-const decodeAgentLibraryBytes = (bytes: Uint8Array): string =>
-  new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+const decodeAgentLibraryBytes = (bytes: Uint8Array): string => new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 
 /** Parse the immutable catalog with the canonical schema and verify reviewed hashes. */
 export const readAgentSkillLibrary = (): AgentSkillLibraryCatalog => {
-  const bytes = new Uint8Array(readFileSync(
-    new URL("../../resources/agent-skill-library.json", import.meta.url),
-  ));
-  const parsed = SkillLibrarySourceCatalogSchema.parse(
-    JSON.parse(decodeAgentLibraryBytes(bytes)) as unknown,
-  );
+  const bytes = new Uint8Array(readFileSync(new URL("../../resources/agent-skill-library.json", import.meta.url)));
+  const parsed = SkillLibrarySourceCatalogSchema.parse(JSON.parse(decodeAgentLibraryBytes(bytes)) as unknown);
   for (const record of parsed.records) {
     if (sha256Text(record.markdown) !== record.sha256) {
       throw new TypeError(`agent skill library effective content changed: ${record.sourceId}`);
@@ -80,9 +92,9 @@ export const readAgentSkillLibrary = (): AgentSkillLibraryCatalog => {
 
 /** Identity of the packaged catalog bytes, for bundled/server equality proof. */
 export const agentSkillLibrarySha256 = (): Sha256 =>
-  Sha256Schema.parse(sha256(new Uint8Array(readFileSync(
-    new URL("../../resources/agent-skill-library.json", import.meta.url),
-  ))));
+  Sha256Schema.parse(
+    sha256(new Uint8Array(readFileSync(new URL("../../resources/agent-skill-library.json", import.meta.url)))),
+  );
 
 const validateAgentInstructionsDescriptor = (descriptor: number): void => {
   const stat = fstatSync(descriptor);
@@ -103,14 +115,14 @@ const readSavedAgentInstructionsBytes = (stateRoot: string): Uint8Array | null =
   const entry = lstatSync(target, { bigint: true, throwIfNoEntry: false });
   if (entry === undefined) return null;
   if (!entry.isFile()) {
-    throw new TypeError("agent-instructions.json must be a regular non-symlink file: " + target);
+    throw new TypeError(`agent-instructions.json must be a regular non-symlink file: ${target}`);
   }
   const descriptor = openSync(target, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     validateAgentInstructionsDescriptor(descriptor);
     const opened = fstatSync(descriptor, { bigint: true });
     if (entry.dev !== opened.dev || entry.ino !== opened.ino || entry.mode !== opened.mode) {
-      throw new TypeError("agent-instructions.json changed during inspection: " + target);
+      throw new TypeError(`agent-instructions.json changed during inspection: ${target}`);
     }
     return new Uint8Array(readFileSync(descriptor));
   } finally {
@@ -118,13 +130,11 @@ const readSavedAgentInstructionsBytes = (stateRoot: string): Uint8Array | null =
   }
 };
 
-const stateFromBytes = (
-  configuration: AgentInstructionsConfig,
-  bytes: Uint8Array,
-): AgentInstructionsState => AgentInstructionsStateSchema.parse({
-  configuration,
-  sha256: sha256(bytes),
-});
+const stateFromBytes = (configuration: AgentInstructionsConfig, bytes: Uint8Array): AgentInstructionsState =>
+  AgentInstructionsStateSchema.parse({
+    configuration,
+    sha256: sha256(bytes),
+  });
 
 /**
  * D05.3a: preserve saved skill identities; new local definitions use the
@@ -137,9 +147,7 @@ export const assertInstructionCatalogIntegrity = (
   adopted: AgentInstructionsConfig = parseAgentInstructionsConfig(shippedAgentInstructionsBytes()),
 ): void => {
   const shipped = parseAgentInstructionsConfig(shippedAgentInstructionsBytes());
-  const baseline = new Set(
-    shipped.skills.filter((skill) => !skill.id.startsWith("moka/")).map((skill) => skill.id),
-  );
+  const baseline = new Set(shipped.skills.filter((skill) => !skill.id.startsWith("moka/")).map((skill) => skill.id));
   const adoptedIds = new Set(adopted.skills.map((skill) => skill.id));
   const catalog = readAgentSkillLibrary();
   const curated = new Set(catalog.records.map((record) => record.sourceId));
@@ -150,22 +158,31 @@ export const assertInstructionCatalogIntegrity = (
   const additions: InstructionSkillV2[] = [];
   for (const skill of candidate.skills) {
     const origin = "origin" in skill ? skill.origin : { kind: "LOCAL" as const };
-    const priorOrigin = adopted.version === 2
-      ? adopted.skills.find(item => item.id === skill.id)?.origin
-      : adoptedIds.has(skill.id) ? { kind: "LOCAL" as const } : undefined;
-    if (priorOrigin !== undefined && (origin.kind !== priorOrigin.kind ||
-        (origin.kind === "CURATED" && priorOrigin.kind === "CURATED" && origin.sourceId !== priorOrigin.sourceId))) {
+    const priorOrigin =
+      adopted.version === 2
+        ? adopted.skills.find((item) => item.id === skill.id)?.origin
+        : adoptedIds.has(skill.id)
+          ? { kind: "LOCAL" as const }
+          : undefined;
+    if (
+      priorOrigin !== undefined &&
+      (origin.kind !== priorOrigin.kind ||
+        (origin.kind === "CURATED" && priorOrigin.kind === "CURATED" && origin.sourceId !== priorOrigin.sourceId))
+    ) {
       throw new TypeError(`agent-instructions preserves skill origin: ${skill.id}`);
     }
     if (baseline.has(skill.id)) continue;
-    if (/^local\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(skill.id) &&
-        "origin" in skill && origin.kind === "LOCAL") continue;
+    if (
+      /^local\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(skill.id) &&
+      "origin" in skill &&
+      origin.kind === "LOCAL"
+    )
+      continue;
     if (!curated.has(skill.id)) {
       throw new TypeError(`agent-instructions references an unqualified skill: ${skill.id}`);
     }
     if (adoptedIds.has(skill.id)) continue;
-    if (!("origin" in skill) || skill.origin.kind !== "CURATED" ||
-        skill.origin.sourceId !== skill.id) {
+    if (!("origin" in skill) || skill.origin.kind !== "CURATED" || skill.origin.sourceId !== skill.id) {
       throw new TypeError(`new curated skill requires an exact reviewed origin: ${skill.id}`);
     }
     additions.push(skill);
@@ -189,13 +206,13 @@ const assertFixedInstructionInventory = (
   adopted: AgentInstructionsConfig = shipped,
 ): void => {
   const ids = (values: readonly { id: string }[]): string =>
-    [...values].map((value) => value.id).sort().join("\n");
+    [...values]
+      .map((value) => value.id)
+      .sort()
+      .join("\n");
   const keys = (values: AgentInstructionsConfig["assignments"]): string =>
     [...values].map(assignmentKey).sort().join("\n");
-  if (
-    ids(candidate.prompts) !== ids(shipped.prompts) ||
-    keys(candidate.assignments) !== keys(shipped.assignments)
-  ) {
+  if (ids(candidate.prompts) !== ids(shipped.prompts) || keys(candidate.assignments) !== keys(shipped.assignments)) {
     throw new TypeError("agent-instructions prompt identities and assignment keys are fixed");
   }
   assertInstructionCatalogIntegrity(candidate, adopted);
@@ -208,9 +225,7 @@ const assertFixedInstructionInventory = (
  * this owner additionally proves reference integrity on every load and save.
  * Absence is plain inheritance and never rewrites the shipped D05.7 bytes.
  */
-const assertModelSelectionIntegrity = (
-  configuration: AgentInstructionsConfig,
-): void => {
+const assertModelSelectionIntegrity = (configuration: AgentInstructionsConfig): void => {
   const withSelection = configuration as AgentInstructionsConfig & {
     modelSelection?: {
       assignmentModels?: readonly {

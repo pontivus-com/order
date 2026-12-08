@@ -1,5 +1,21 @@
-import { artifactProposalMatchesAdmittedTuple, type AdmittedArtifactProposalTuple, type ArtifactRef, type Run, type RunEvent, type RunId, type RunEventId, type RunEventPayload, type StageCompletion, type StageDecision, type StageProviderBatchRejectionCode, type UpstreamReturnStage, type WorkItem, type WorkItemId, type WorkStage } from "./contracts.ts";
 import { canonicalJson, latestCurrentStageRun, orderedEvents } from "./canonical.ts";
+import {
+  type AdmittedArtifactProposalTuple,
+  type ArtifactRef,
+  artifactProposalMatchesAdmittedTuple,
+  type Run,
+  type RunEvent,
+  type RunEventId,
+  type RunEventPayload,
+  type RunId,
+  type StageCompletion,
+  type StageDecision,
+  type StageProviderBatchRejectionCode,
+  type UpstreamReturnStage,
+  type WorkItem,
+  type WorkItemId,
+  type WorkStage,
+} from "./contracts.ts";
 import { stageRank } from "./lifecycle.ts";
 
 export type { UpstreamReturnStage } from "./contracts.ts";
@@ -14,9 +30,7 @@ export type ProposalDecision =
   | Readonly<{ tag: "NONE" }>
   | Readonly<{ tag: "PENDING"; proposalEventId: RunEventId }>
   | Readonly<{ tag: "ADOPTION_IN_PROGRESS"; proposalEventId: RunEventId }>;
-export type MaterialCurrentness =
-  | Readonly<{ tag: "CURRENT" }>
-  | Readonly<{ tag: "STALE"; owner: UpstreamReturnStage }>;
+export type MaterialCurrentness = Readonly<{ tag: "CURRENT" }> | Readonly<{ tag: "STALE"; owner: UpstreamReturnStage }>;
 export type RecoveryDisposition =
   | Readonly<{ tag: "NONE" }>
   | Readonly<{ tag: "RETRY_CURRENT_STAGE" }>
@@ -25,9 +39,7 @@ export type RecoveryDisposition =
   | Readonly<{ tag: "RESUME_CURRENT_OWNER" }>
   | Readonly<{ tag: "RECONCILE_AUTHORITY" }>;
 
-export const unresolvedInputRequests = (
-  events: readonly RunEvent[],
-): readonly RunEvent[] => {
+export const unresolvedInputRequests = (events: readonly RunEvent[]): readonly RunEvent[] => {
   let pending: RunEvent | null = null;
   for (const event of events) {
     if (event.event.tag === "HUMAN_INPUT_REQUESTED") {
@@ -41,38 +53,23 @@ export const unresolvedInputRequests = (
 
     if (event.event.requestEventId === null) {
       if (pending !== null) {
-        throw new TypeError(
-          "free-form human input cannot bypass a required input request",
-        );
+        throw new TypeError("free-form human input cannot bypass a required input request");
       }
       continue;
     }
-    if (
-      pending === null ||
-      pending.id !== event.event.requestEventId
-    ) {
-      throw new TypeError(
-        "human input response must bind the exact current required request",
-      );
+    if (pending === null || pending.id !== event.event.requestEventId) {
+      throw new TypeError("human input response must bind the exact current required request");
     }
     pending = null;
   }
   return pending === null ? [] : [pending];
 };
-export const stageRunInteraction = (
-  run: Run,
-  events: readonly RunEvent[],
-): StageRunInteraction => {
+export const stageRunInteraction = (run: Run, events: readonly RunEvent[]): StageRunInteraction => {
   if (run.role !== "STAGE") {
     throw new TypeError("stageRunInteraction requires a STAGE Run");
   }
   const history = orderedEvents(run, events);
-  if (
-    run.status === "COMPLETED" ||
-    run.status === "BLOCKED" ||
-    run.status === "FAILED" ||
-    run.status === "CANCELLED"
-  ) {
+  if (run.status === "COMPLETED" || run.status === "BLOCKED" || run.status === "FAILED" || run.status === "CANCELLED") {
     return { tag: "CLOSED" };
   }
 
@@ -103,9 +100,7 @@ export const stageRunInteraction = (
   }
 
   const triggerIndex = history.findLastIndex(
-    (event) =>
-      event.event.tag === "STAGE_STARTED" ||
-      event.event.tag === "HUMAN_INPUT_RECEIVED",
+    (event) => event.event.tag === "STAGE_STARTED" || event.event.tag === "HUMAN_INPUT_RECEIVED",
   );
   if (triggerIndex < 0) {
     throw new TypeError("STAGE Run has no provider-turn trigger");
@@ -113,26 +108,15 @@ export const stageRunInteraction = (
   const result = history
     .slice(triggerIndex + 1)
     .filter(
-      (event) =>
-        event.event.tag !== "PROVIDER_DIAGNOSTICS_RECORDED" &&
-        event.event.tag !== "AGENT_ACTIVITY_RECORDED",
+      (event) => event.event.tag !== "PROVIDER_DIAGNOSTICS_RECORDED" && event.event.tag !== "AGENT_ACTIVITY_RECORDED",
     );
   if (result.length === 0) return { tag: "PROCESSING" };
-  if (
-    result.some(
-      (event) =>
-        event.event.tag === "STAGE_BLOCKED" ||
-        event.event.tag === "STAGE_COMPLETED",
-    )
-  ) {
+  if (result.some((event) => event.event.tag === "STAGE_BLOCKED" || event.event.tag === "STAGE_COMPLETED")) {
     throw new TypeError("active STAGE Run contains terminal provider control");
   }
   return { tag: "OPEN" };
 };
-export const stageInputIsAdmitted = (
-  interaction: StageRunInteraction,
-  requestEventId: RunEventId | null,
-): boolean => {
+export const stageInputIsAdmitted = (interaction: StageRunInteraction, requestEventId: RunEventId | null): boolean => {
   switch (interaction.tag) {
     case "OPEN":
       return requestEventId === null;
@@ -143,18 +127,10 @@ export const stageInputIsAdmitted = (
       return false;
   }
 };
-type ArtifactProposalPayload = Extract<
-  RunEventPayload,
-  { tag: "ARTIFACT_PROPOSAL_CREATED" }
->;
+type ArtifactProposalPayload = Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>;
 
-type PermanentAuthorityProposalAdmission = (
-  proposal: ArtifactProposalPayload,
-) => boolean;
-const artifactProposalPayload = (
-  run: Run,
-  payload: RunEventPayload,
-): payload is ArtifactProposalPayload => {
+type PermanentAuthorityProposalAdmission = (proposal: ArtifactProposalPayload) => boolean;
+const artifactProposalPayload = (run: Run, payload: RunEventPayload): payload is ArtifactProposalPayload => {
   if (payload.tag !== "ARTIFACT_PROPOSAL_CREATED") return false;
   if (
     run.stage !== "R1" &&
@@ -171,9 +147,7 @@ type WorkingDraft = Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" 
   readonly supersedesProposalEventId?: RunEventId | null;
 };
 const draftSupersedes = (event: RunEvent): RunEventId | null | undefined =>
-  event.event.tag === "ARTIFACT_PROPOSAL_CREATED"
-    ? (event.event as WorkingDraft).supersedesProposalEventId
-    : undefined;
+  event.event.tag === "ARTIFACT_PROPOSAL_CREATED" ? (event.event as WorkingDraft).supersedesProposalEventId : undefined;
 
 /** P6 §11: the one admitted current working-draft head over the exact linked
  * STAGE lineage. Callers pass the admitted linked runs and their events; the
@@ -207,10 +181,12 @@ const admittedDraftChain = (input: DraftHeadInput): readonly Run[] => {
   }
   const stageRuns = input.runs
     .filter((run) => run.workItemId === input.workItemId && run.role === "STAGE" && run.stage === input.stage)
-    .sort((left, right) =>
-      right.attempt - left.attempt ||
-      right.startedAt.localeCompare(left.startedAt) ||
-      right.id.localeCompare(left.id));
+    .sort(
+      (left, right) =>
+        right.attempt - left.attempt ||
+        right.startedAt.localeCompare(left.startedAt) ||
+        right.id.localeCompare(left.id),
+    );
   const current = stageRuns[0];
   if (current === undefined) return [];
   const chain: Run[] = [];
@@ -221,11 +197,11 @@ const admittedDraftChain = (input: DraftHeadInput): readonly Run[] => {
     if (seen.has(cursor.id)) throw new TypeError("linked STAGE draft lineage is cyclic");
     seen.add(cursor.id);
     chain.push(cursor);
-    const start: RunEvent | undefined = (byRun.get(cursor.id) ?? [])
-      .find((event) => event.event.tag === "STAGE_STARTED");
+    const start: RunEvent | undefined = (byRun.get(cursor.id) ?? []).find(
+      (event) => event.event.tag === "STAGE_STARTED",
+    );
     const predecessorId: RunId | null | undefined =
-      start !== undefined && start.event.tag === "STAGE_STARTED"
-        ? start.event.continuedFromRunId : null;
+      start !== undefined && start.event.tag === "STAGE_STARTED" ? start.event.continuedFromRunId : null;
     if (predecessorId === null || predecessorId === undefined) break;
     const predecessor: Run | undefined = stageRuns.find((run) => run.id === predecessorId);
     if (predecessor === undefined || predecessor.attempt >= cursor.attempt) {
@@ -247,16 +223,20 @@ export const currentUnacceptedDraftHead = (input: DraftHeadInput): CurrentDraftH
   const admittedRunIds = new Set(chain.map((run) => run.id));
   const events = input.events.filter((event) => admittedRunIds.has(event.runId));
   const created = events.filter((event) => event.event.tag === "ARTIFACT_PROPOSAL_CREATED");
-  const controls = events.filter((event) =>
-    event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
-    event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED");
+  const controls = events.filter(
+    (event) =>
+      event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
+      event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
+  );
   const proposalById = new Map(created.map((proposal) => [proposal.id, proposal] as const));
   for (const control of controls) {
-    if (control.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-        control.event.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED") continue;
+    if (
+      control.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+      control.event.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"
+    )
+      continue;
     const proposal = proposalById.get(control.event.proposalEventId);
-    if (proposal === undefined || control.runId !== proposal.runId ||
-        control.sequence <= proposal.sequence) {
+    if (proposal === undefined || control.runId !== proposal.runId || control.sequence <= proposal.sequence) {
       throw new TypeError("proposal control event lacks its exact prior proposal");
     }
   }
@@ -299,8 +279,7 @@ export const currentUnacceptedDraftHead = (input: DraftHeadInput): CurrentDraftH
     if (!proposalById.has(prior)) throw new TypeError("draft supersedes a foreign proposal");
     superseded.add(prior);
   }
-  const heads = currentEncoding.filter((event) =>
-    !superseded.has(event.id) && !disposed.has(event.id));
+  const heads = currentEncoding.filter((event) => !superseded.has(event.id) && !disposed.has(event.id));
   if (heads.length === 0) return null;
   if (heads.length !== 1) throw new TypeError("linked draft lineage has multiple unaccepted heads");
   const proposal = heads[0]!;
@@ -316,13 +295,16 @@ export const currentUnacceptedDraftHead = (input: DraftHeadInput): CurrentDraftH
     const prior = proposalById.get(priorId);
     const head = cursor.event;
     const previous = prior?.event;
-    if (prior === undefined || head.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
-        previous?.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
-        previous.role !== head.role ||
-        previous.authorityLayer !== head.authorityLayer ||
-        previous.targetPath !== head.targetPath ||
-        previous.baseSha256 !== head.baseSha256 ||
-        !chain.some((candidate) => candidate.id === prior.runId)) {
+    if (
+      prior === undefined ||
+      head.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
+      previous?.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
+      previous.role !== head.role ||
+      previous.authorityLayer !== head.authorityLayer ||
+      previous.targetPath !== head.targetPath ||
+      previous.baseSha256 !== head.baseSha256 ||
+      !chain.some((candidate) => candidate.id === prior.runId)
+    ) {
       throw new TypeError("draft supersession breaks exact role/layer/path/base lineage");
     }
     cursor = prior;
@@ -336,16 +318,22 @@ export const deriveProposalDecision = (input: DraftHeadInput): ProposalDecision 
   if (head === null) return { tag: "NONE" };
   const chain = admittedDraftChain(input);
   const admittedRunIds = new Set(chain.map((run) => run.id));
-  const pendingProposals = input.events.filter((event) =>
-    admittedRunIds.has(event.runId) && draftSupersedes(event) !== undefined &&
-    !input.events.some((control) => control.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-      control.event.proposalEventId === event.id));
+  const pendingProposals = input.events.filter(
+    (event) =>
+      admittedRunIds.has(event.runId) &&
+      draftSupersedes(event) !== undefined &&
+      !input.events.some(
+        (control) =>
+          control.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && control.event.proposalEventId === event.id,
+      ),
+  );
   if (pendingProposals.length !== 1 || pendingProposals[0]?.id !== head.proposal.id) {
     throw new TypeError("linked draft lineage has multiple or inconsistent unresolved proposals");
   }
-  const adoption = input.events.some((event) =>
-    event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
-    event.event.proposalEventId === head.proposal.id);
+  const adoption = input.events.some(
+    (event) =>
+      event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" && event.event.proposalEventId === head.proposal.id,
+  );
   return adoption
     ? { tag: "ADOPTION_IN_PROGRESS", proposalEventId: head.proposal.id }
     : { tag: "PENDING", proposalEventId: head.proposal.id };
@@ -354,23 +342,22 @@ export const deriveProposalDecision = (input: DraftHeadInput): ProposalDecision 
 /** P6 §11.1: a replacement is one complete diff against the same proved base,
  * naming the exact current unaccepted head. Retired encodings and durable
  * publication intent are never superseded. */
-export const proposalSupersessionIsAdmitted = (
-  input: DraftHeadInput,
-  proposal: WorkingDraft,
-  run: Run,
-): boolean => {
+export const proposalSupersessionIsAdmitted = (input: DraftHeadInput, proposal: WorkingDraft, run: Run): boolean => {
   if (proposal.supersedesProposalEventId === undefined) return false;
   if (deriveProposalDecision(input).tag === "ADOPTION_IN_PROGRESS") return false;
   const head = currentUnacceptedDraftHead(input);
   if (head === null) return proposal.supersedesProposalEventId === null;
   if (head.proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") return false;
   if (proposal.supersedesProposalEventId !== head.proposal.id) return false;
-  return head.run.id === run.id && head.run.workItemId === run.workItemId &&
+  return (
+    head.run.id === run.id &&
+    head.run.workItemId === run.workItemId &&
     head.run.stage === run.stage &&
     head.proposal.event.role === proposal.role &&
     head.proposal.event.authorityLayer === proposal.authorityLayer &&
     head.proposal.event.targetPath === proposal.targetPath &&
-    head.proposal.event.baseSha256 === proposal.baseSha256;
+    head.proposal.event.baseSha256 === proposal.baseSha256
+  );
 };
 /** P6 §§10/11.1/11: all exact facts one stage decision is admitted over.
  * The caller resolves authority/material effects; this owner decides only
@@ -396,8 +383,7 @@ const owningStageRun = (input: StageDecisionInput): boolean =>
   latestCurrentStageRun(input.workItem, input.runs)?.id === input.run.id;
 
 const exactLatestSequence = (input: StageDecisionInput): boolean =>
-  input.events.filter((event) => event.runId === input.run.id).at(-1)?.sequence ===
-    input.expectedRunEventSequence;
+  input.events.filter((event) => event.runId === input.run.id).at(-1)?.sequence === input.expectedRunEventSequence;
 
 const decisionTargetIsCurrent = (
   input: StageDecisionInput,
@@ -411,21 +397,25 @@ const decisionTargetIsCurrent = (
       return head !== null && head.proposal.id === target.proposalEventId;
     case "ARTIFACT": {
       const artifact = input.artifacts.find((value) => value.id === target.artifactRefId);
-      return artifact !== undefined && artifact.workItemId === input.workItem.id &&
-        artifact.role === input.workItem.stage && head === null;
+      return (
+        artifact !== undefined &&
+        artifact.workItemId === input.workItem.id &&
+        artifact.role === input.workItem.stage &&
+        head === null
+      );
     }
   }
 };
 
 /** Only the exact current owning stage and Run may decide. A required question
  * is discharged only by the exact non-null request identity. */
-export const stageDecisionIsAdmitted = (
-  input: StageDecisionInput,
-  decision: StageDecision,
-): boolean => {
+export const stageDecisionIsAdmitted = (input: StageDecisionInput, decision: StageDecision): boolean => {
   if (!owningStageRun(input) || !exactLatestSequence(input)) return false;
-  if (input.workItem.status !== "ACTIVE" ||
-      (input.run.status !== "RUNNING" && input.run.status !== "WAITING_FOR_INPUT")) return false;
+  if (
+    input.workItem.status !== "ACTIVE" ||
+    (input.run.status !== "RUNNING" && input.run.status !== "WAITING_FOR_INPUT")
+  )
+    return false;
   if (stageRunInteraction(input.run, input.events).tag !== "OPEN") return false;
   if (unresolvedInputRequests(orderedEvents(input.run, input.events)).length !== 0) return false;
   switch (decision.tag) {
@@ -433,16 +423,23 @@ export const stageDecisionIsAdmitted = (
       if (input.run.stage === "AWAITING_SIGNOFF") return false;
       if (decision.outcomeEventId === null) return false;
       const outcome = input.events.find((event) => event.id === decision.outcomeEventId);
-      if (outcome === undefined || outcome.runId !== input.run.id ||
-          outcome.event.tag !== "STAGE_OUTCOME_PROPOSED" ||
-          outcome.event.completion.stage !== input.workItem.stage ||
-          canonicalJson(outcome.event.completion) !== canonicalJson(input.completion)) return false;
+      if (
+        outcome === undefined ||
+        outcome.runId !== input.run.id ||
+        outcome.event.tag !== "STAGE_OUTCOME_PROPOSED" ||
+        outcome.event.completion.stage !== input.workItem.stage ||
+        canonicalJson(outcome.event.completion) !== canonicalJson(input.completion)
+      )
+        return false;
       if (!decisionTargetIsCurrent(input, decision.target)) return false;
-      return !input.events.some((event) => event.sequence > outcome.sequence && (
-        event.event.tag === "ARTIFACT_PROPOSAL_CREATED" ||
-        event.event.tag === "HUMAN_INPUT_REQUESTED" ||
-        event.event.tag === "STAGE_DECISION_RECORDED" ||
-        event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"));
+      return !input.events.some(
+        (event) =>
+          event.sequence > outcome.sequence &&
+          (event.event.tag === "ARTIFACT_PROPOSAL_CREATED" ||
+            event.event.tag === "HUMAN_INPUT_REQUESTED" ||
+            event.event.tag === "STAGE_DECISION_RECORDED" ||
+            event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"),
+      );
     }
     case "RETURN":
       return stageReturnIsAdmitted(input, decision);
@@ -460,34 +457,51 @@ export const stageReturnIsAdmitted = (
   if (stageRank(decision.returnTo) >= stageRank(input.workItem.stage)) return false;
   if (input.reachedStages !== undefined && !input.reachedStages.includes(decision.returnTo)) return false;
   if (decision.reason.trim().length === 0) return false;
-  return deriveProposalDecision(input.draftInput ?? draftInputForRun(input.run, input.events)).tag !== "ADOPTION_IN_PROGRESS";
+  return (
+    deriveProposalDecision(input.draftInput ?? draftInputForRun(input.run, input.events)).tag !== "ADOPTION_IN_PROGRESS"
+  );
 };
 
 /** Promotion requires proof of the exact still-current accepted outcome/target
  * and the entitled conformance execution in the same admitted Run. */
 export const stageCompletionIsAdmitted = (input: StageDecisionInput): boolean => {
-  const history = orderedEvents(input.run, input.events.filter((event) => event.runId === input.run.id));
+  const history = orderedEvents(
+    input.run,
+    input.events.filter((event) => event.runId === input.run.id),
+  );
   if (!owningStageRun(input) || input.run.status !== "COMPLETED") return false;
   if (!stageAcceptanceIsCurrent(history, input.completion)) return false;
-  const accept = history.find((event) => event.event.tag === "STAGE_DECISION_RECORDED" &&
-    event.event.decision.tag === "ACCEPT");
-  if (accept === undefined || accept.event.tag !== "STAGE_DECISION_RECORDED" ||
-      accept.event.decision.tag !== "ACCEPT" ||
-      !decisionTargetIsCurrent(input, accept.event.decision.target)) return false;
-  if (history.some((event) => event.sequence > accept.sequence &&
-      (event.event.tag === "CONFORMANCE_FAILED" || event.event.tag === "STAGE_BLOCKED"))) return false;
+  const accept = history.find(
+    (event) => event.event.tag === "STAGE_DECISION_RECORDED" && event.event.decision.tag === "ACCEPT",
+  );
+  if (
+    accept === undefined ||
+    accept.event.tag !== "STAGE_DECISION_RECORDED" ||
+    accept.event.decision.tag !== "ACCEPT" ||
+    !decisionTargetIsCurrent(input, accept.event.decision.target)
+  )
+    return false;
+  if (
+    history.some(
+      (event) =>
+        event.sequence > accept.sequence &&
+        (event.event.tag === "CONFORMANCE_FAILED" || event.event.tag === "STAGE_BLOCKED"),
+    )
+  )
+    return false;
   const completion = history.find((event) => event.event.tag === "STAGE_COMPLETED");
   const conformance = history.find((event) => event.event.tag === "CONFORMANCE_PASSED");
-  if (completion === undefined || conformance === undefined ||
-      completion.event.tag !== "STAGE_COMPLETED" || conformance.event.tag !== "CONFORMANCE_PASSED" ||
-      conformanceProofIsInvalid(input, completion, conformance)) return false;
+  if (
+    completion === undefined ||
+    conformance === undefined ||
+    completion.event.tag !== "STAGE_COMPLETED" ||
+    conformance.event.tag !== "CONFORMANCE_PASSED" ||
+    conformanceProofIsInvalid(input, completion, conformance)
+  )
+    return false;
   return true;
 };
-const conformanceProofIsInvalid = (
-  input: StageDecisionInput,
-  completion: RunEvent,
-  conformance: RunEvent,
-): boolean =>
+const conformanceProofIsInvalid = (input: StageDecisionInput, completion: RunEvent, conformance: RunEvent): boolean =>
   completion.sequence >= conformance.sequence ||
   completion.event.tag !== "STAGE_COMPLETED" ||
   conformance.event.tag !== "CONFORMANCE_PASSED" ||
@@ -501,25 +515,24 @@ const conformanceProofIsInvalid = (
 /** No promotion without an exact, still-current human ACCEPT of the typed
  * outcome proposal. A later draft, question or competing decision invalidates
  * earlier consent; the entitled conformance turn itself does not. */
-export const stageAcceptanceIsCurrent = (
-  events: readonly RunEvent[],
-  completion: StageCompletion,
-): boolean => {
-  const accept = events.findLast((event) =>
-    event.event.tag === "STAGE_DECISION_RECORDED" &&
-    event.event.decision.tag === "ACCEPT");
-  if (accept === undefined || accept.event.tag !== "STAGE_DECISION_RECORDED" ||
-      accept.event.decision.tag !== "ACCEPT") return false;
+export const stageAcceptanceIsCurrent = (events: readonly RunEvent[], completion: StageCompletion): boolean => {
+  const accept = events.findLast(
+    (event) => event.event.tag === "STAGE_DECISION_RECORDED" && event.event.decision.tag === "ACCEPT",
+  );
+  if (accept === undefined || accept.event.tag !== "STAGE_DECISION_RECORDED" || accept.event.decision.tag !== "ACCEPT")
+    return false;
   const outcomeEventId = accept.event.decision.outcomeEventId;
   const outcome = events.find((event) => event.id === outcomeEventId);
   if (outcome?.event.tag !== "STAGE_OUTCOME_PROPOSED") return false;
   if (canonicalJson(outcome.event.completion) !== canonicalJson(completion)) return false;
-  return !events.some((event) => event.sequence > accept.sequence && (
-    event.event.tag === "ARTIFACT_PROPOSAL_CREATED" ||
-    event.event.tag === "HUMAN_INPUT_REQUESTED" ||
-    event.event.tag === "STAGE_DECISION_RECORDED" ||
-    event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"
-  ));
+  return !events.some(
+    (event) =>
+      event.sequence > accept.sequence &&
+      (event.event.tag === "ARTIFACT_PROPOSAL_CREATED" ||
+        event.event.tag === "HUMAN_INPUT_REQUESTED" ||
+        event.event.tag === "STAGE_DECISION_RECORDED" ||
+        event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"),
+  );
 };
 const draftInputForRun = (run: Run, events: readonly RunEvent[]): DraftHeadInput => ({
   workItemId: run.workItemId,
@@ -530,7 +543,9 @@ const draftInputForRun = (run: Run, events: readonly RunEvent[]): DraftHeadInput
 
 /** One deterministic STAGE input decision; callers retain their own external proofs. */
 export const stageRunInputRefusal = (
-  run: Run, events: readonly RunEvent[], requestEventId: RunEventId | null,
+  run: Run,
+  events: readonly RunEvent[],
+  requestEventId: RunEventId | null,
   draftInput?: DraftHeadInput,
 ): string | null => {
   if (run.role !== "STAGE" || !["R1", "R2", "DESIGN", "PLAN", "R3"].includes(run.stage))
@@ -545,28 +560,47 @@ export const stageRunInputRefusal = (
   const refusal = "human input is not admitted by the current STAGE interaction";
   if (!stageInputIsAdmitted(interaction, requestEventId)) return refusal;
   if (interaction.tag !== "OPEN") return null;
-  const trigger = events.findLast(event => event.event.tag === "STAGE_STARTED" ||
-    event.event.tag === "HUMAN_INPUT_RECEIVED");
-  return trigger !== undefined && events.some(event => event.sequence > trigger.sequence &&
-    event.event.tag === "AGENT_MESSAGE_FINAL" && event.event.text.trim().length > 0) ? null : refusal;
+  const trigger = events.findLast(
+    (event) => event.event.tag === "STAGE_STARTED" || event.event.tag === "HUMAN_INPUT_RECEIVED",
+  );
+  return trigger !== undefined &&
+    events.some(
+      (event) =>
+        event.sequence > trigger.sequence &&
+        event.event.tag === "AGENT_MESSAGE_FINAL" &&
+        event.event.text.trim().length > 0,
+    )
+    ? null
+    : refusal;
 };
 export const stageRunInputIsAdmitted = (
-  run: Run, events: readonly RunEvent[], requestEventId: RunEventId | null,
+  run: Run,
+  events: readonly RunEvent[],
+  requestEventId: RunEventId | null,
 ): boolean => stageRunInputRefusal(run, events, requestEventId) === null;
 export const stageProposalDecisionIsCurrent = (
   workItem: Pick<WorkItem, "status">,
-  runId: RunId, currentRunId: RunId | null, interaction: StageRunInteraction | null,
-  decision: ProposalDecision, proposalEventId: RunEventId,
-): boolean => workItem.status === "ACTIVE" && runId === currentRunId &&
-  interaction?.tag === "OPEN" && decision.tag !== "NONE" &&
+  runId: RunId,
+  currentRunId: RunId | null,
+  interaction: StageRunInteraction | null,
+  decision: ProposalDecision,
+  proposalEventId: RunEventId,
+): boolean =>
+  workItem.status === "ACTIVE" &&
+  runId === currentRunId &&
+  interaction?.tag === "OPEN" &&
+  decision.tag !== "NONE" &&
   decision.proposalEventId === proposalEventId;
 export const proposalDecisionMatchesPhase = (
-  decision: ProposalDecision, proposalEventId: RunEventId,
+  decision: ProposalDecision,
+  proposalEventId: RunEventId,
   phase: "PENDING" | "ADOPTION_IN_PROGRESS",
 ): boolean => decision.tag === phase && decision.proposalEventId === proposalEventId;
 export const proposalEligibilityMatchesCreated = (
-  created: RunEvent | undefined, observed: RunEvent | undefined,
-): boolean => created?.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
+  created: RunEvent | undefined,
+  observed: RunEvent | undefined,
+): boolean =>
+  created?.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
   observed?.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
   canonicalJson(created) === canonicalJson(observed);
 export const stageRunCancellationIsAdmitted = (
@@ -574,24 +608,23 @@ export const stageRunCancellationIsAdmitted = (
   events: readonly RunEvent[],
   draftInput?: DraftHeadInput,
 ): boolean => {
-  if (
-    run.role !== "STAGE" ||
-    (run.status !== "RUNNING" && run.status !== "WAITING_FOR_INPUT")
-  ) {
+  if (run.role !== "STAGE" || (run.status !== "RUNNING" && run.status !== "WAITING_FOR_INPUT")) {
     return false;
   }
   const interaction = stageRunInteraction(run, events);
   if (interaction.tag === "CLOSED") return false;
   // Cancellation settles/discards the exact unaccepted draft atomically, but
   // must never cancel away a durable accepted publication intent.
-  return deriveProposalDecision(draftInput ?? draftInputForRun(run, orderedEvents(run, events))).tag !== "ADOPTION_IN_PROGRESS";
+  return (
+    deriveProposalDecision(draftInput ?? draftInputForRun(run, orderedEvents(run, events))).tag !==
+    "ADOPTION_IN_PROGRESS"
+  );
 };
 export const stageProviderBatchRejectionCode = (
   run: Run,
   priorEvents: readonly RunEvent[],
   payloads: readonly RunEventPayload[],
-  permanentAuthorityProposalIsAdmitted: PermanentAuthorityProposalAdmission =
-    () => false,
+  permanentAuthorityProposalIsAdmitted: PermanentAuthorityProposalAdmission = () => false,
   admittedProposalTuples?: readonly AdmittedArtifactProposalTuple[],
   draftInput?: DraftHeadInput,
 ): StageProviderBatchRejectionCode | null => {
@@ -616,10 +649,7 @@ export const stageProviderBatchRejectionCode = (
   // block/completion. Supersession replaces an unaccepted head rather than
   // blocking the turn on it.
   const controlling =
-    Number(input.length > 0) +
-    Number(blocked.length > 0) +
-    Number(outcomes.length > 0) +
-    Number(completed.length > 0);
+    Number(input.length > 0) + Number(blocked.length > 0) + Number(outcomes.length > 0) + Number(completed.length > 0);
   if (controlling > 1) return "MULTIPLE_CONTROLS";
   if (proposals.length > 1) return "MULTIPLE_LIFECYCLE_PROPOSALS";
   if (proposals.length === 1 && (blocked.length > 0 || completed.length > 0)) {
@@ -629,8 +659,7 @@ export const stageProviderBatchRejectionCode = (
   const proposal = proposals[0];
   if (proposal?.tag === "ARTIFACT_PROPOSAL_CREATED") {
     const lifecycleProposal = proposal.role === run.stage;
-    const permanentAuthorityProposal =
-      permanentAuthorityProposalIsAdmitted(proposal);
+    const permanentAuthorityProposal = permanentAuthorityProposalIsAdmitted(proposal);
     if (!lifecycleProposal && !permanentAuthorityProposal) {
       return "PROPOSAL_ROLE_MISMATCH";
     }
@@ -656,17 +685,11 @@ export const stageProviderBatchRejectionCode = (
   }
 
   const completion = completed[0];
-  if (
-    completion?.tag === "STAGE_COMPLETED" &&
-    completion.completion.stage !== run.stage
-  ) {
+  if (completion?.tag === "STAGE_COMPLETED" && completion.completion.stage !== run.stage) {
     return "COMPLETION_STAGE_MISMATCH";
   }
   const outcome = outcomes[0];
-  if (
-    outcome?.tag === "STAGE_OUTCOME_PROPOSED" &&
-    outcome.completion.stage !== run.stage
-  ) {
+  if (outcome?.tag === "STAGE_OUTCOME_PROPOSED" && outcome.completion.stage !== run.stage) {
     return "COMPLETION_STAGE_MISMATCH";
   }
 
@@ -677,38 +700,44 @@ export const stageProviderBatchRejectionCode = (
 
   if (
     controlling === 0 &&
-    (
-      messages.length !== 1 ||
-      messages[0]?.tag !== "AGENT_MESSAGE_FINAL" ||
-      messages[0].text.trim().length === 0
-    )
+    (messages.length !== 1 || messages[0]?.tag !== "AGENT_MESSAGE_FINAL" || messages[0].text.trim().length === 0)
   ) {
     return "OPEN_REQUIRES_AGENT_MESSAGE";
   }
 
   return null;
 };
-const stageProviderBatchRejectionMessage = (
-  code: StageProviderBatchRejectionCode,
-): string => {
+const stageProviderBatchRejectionMessage = (code: StageProviderBatchRejectionCode): string => {
   switch (code) {
-    case "EMPTY_BATCH": return "STAGE provider result must be non-empty";
-    case "MULTIPLE_AGENT_MESSAGES": return "STAGE provider turn contains multiple agent messages";
+    case "EMPTY_BATCH":
+      return "STAGE provider result must be non-empty";
+    case "MULTIPLE_AGENT_MESSAGES":
+      return "STAGE provider turn contains multiple agent messages";
     case "MULTIPLE_REQUIRED_INPUT":
     case "MULTIPLE_STAGE_BLOCK":
     case "MULTIPLE_STAGE_COMPLETION":
     case "MULTIPLE_STAGE_OUTCOMES":
       return "STAGE provider turn contains duplicate controlling events";
-    case "MULTIPLE_CONTROLS": return "STAGE provider turn contains contradictory controlling events";
-    case "MULTIPLE_LIFECYCLE_PROPOSALS": return "STAGE provider turn contains multiple lifecycle proposals";
-    case "PROPOSAL_WITH_CONTROL": return "lifecycle proposal cannot coexist with a controlling event";
-    case "UNRESOLVED_LIFECYCLE_PROPOSAL": return "Run already has an unresolved lifecycle proposal";
-    case "PROPOSAL_ROLE_MISMATCH": return "lifecycle proposal role must equal owning Run stage or be an admitted permanent authority target";
-    case "STALE_DRAFT_SUPERSESSION": return "draft replacement must supersede the exact current unaccepted head";
-    case "PROPOSAL_IDENTITY_MISMATCH": return "proposal role/layer/path/base must match an exact admitted correlated tuple";
-    case "COMPLETION_STAGE_MISMATCH": return "STAGE_COMPLETED stage must equal owning Run stage";
-    case "BLOCK_STAGE_MISMATCH": return "STAGE_BLOCKED owner must equal owning Run stage";
-    case "OPEN_REQUIRES_AGENT_MESSAGE": return "OPEN STAGE provider turn requires exactly one non-blank agent message";
+    case "MULTIPLE_CONTROLS":
+      return "STAGE provider turn contains contradictory controlling events";
+    case "MULTIPLE_LIFECYCLE_PROPOSALS":
+      return "STAGE provider turn contains multiple lifecycle proposals";
+    case "PROPOSAL_WITH_CONTROL":
+      return "lifecycle proposal cannot coexist with a controlling event";
+    case "UNRESOLVED_LIFECYCLE_PROPOSAL":
+      return "Run already has an unresolved lifecycle proposal";
+    case "PROPOSAL_ROLE_MISMATCH":
+      return "lifecycle proposal role must equal owning Run stage or be an admitted permanent authority target";
+    case "STALE_DRAFT_SUPERSESSION":
+      return "draft replacement must supersede the exact current unaccepted head";
+    case "PROPOSAL_IDENTITY_MISMATCH":
+      return "proposal role/layer/path/base must match an exact admitted correlated tuple";
+    case "COMPLETION_STAGE_MISMATCH":
+      return "STAGE_COMPLETED stage must equal owning Run stage";
+    case "BLOCK_STAGE_MISMATCH":
+      return "STAGE_BLOCKED owner must equal owning Run stage";
+    case "OPEN_REQUIRES_AGENT_MESSAGE":
+      return "OPEN STAGE provider turn requires exactly one non-blank agent message";
   }
 };
 export const isDurableDecisionRequest = (
@@ -718,15 +747,14 @@ export const isDurableDecisionRequest = (
   (event.category === "STAGE_CHOICE" ||
     event.category === "AUTHORITY_DECISION" ||
     event.category === "AUTHORITY_CONFLICT");
-const linkedStageRunIds = (
-  events: readonly RunEvent[],
-): ReadonlySet<RunId> => new Set(
-  events.flatMap((event) =>
-    event.event.tag === "STAGE_STARTED" && event.event.continuedFromRunId !== undefined
-      ? [event.event.continuedFromRunId]
-      : [],
-  ),
-);
+const linkedStageRunIds = (events: readonly RunEvent[]): ReadonlySet<RunId> =>
+  new Set(
+    events.flatMap((event) =>
+      event.event.tag === "STAGE_STARTED" && event.event.continuedFromRunId !== undefined
+        ? [event.event.continuedFromRunId]
+        : [],
+    ),
+  );
 const durableDecisionRequestsForRuns = (
   events: readonly RunEvent[],
   runIds: ReadonlySet<RunId>,
@@ -744,15 +772,17 @@ const latestDurableDecisionAnswer = (
   requests: ReadonlyMap<RunEventId, RunEvent>,
   currentRunId: RunId,
   linkedRunIds: ReadonlySet<RunId>,
-): RunEvent | undefined => events.findLast((event) => {
-  if (event.event.tag !== "HUMAN_INPUT_RECEIVED" || event.event.requestEventId === null) {
-    return false;
-  }
-  const request = requests.get(event.event.requestEventId);
-  return request !== undefined &&
-    (request.runId === event.runId ||
-      (event.runId === currentRunId && linkedRunIds.has(request.runId)));
-});
+): RunEvent | undefined =>
+  events.findLast((event) => {
+    if (event.event.tag !== "HUMAN_INPUT_RECEIVED" || event.event.requestEventId === null) {
+      return false;
+    }
+    const request = requests.get(event.event.requestEventId);
+    return (
+      request !== undefined &&
+      (request.runId === event.runId || (event.runId === currentRunId && linkedRunIds.has(request.runId)))
+    );
+  });
 export const durableDecisionCompletionIsAdmitted = (
   run: Run,
   events: readonly RunEvent[],
@@ -765,12 +795,7 @@ export const durableDecisionCompletionIsAdmitted = (
   const durableRequests = durableDecisionRequestsForRuns(history, relevantRunIds);
   if (durableRequests.size === 0) return true;
 
-  const currentAnswer = latestDurableDecisionAnswer(
-    currentHistory,
-    durableRequests,
-    run.id,
-    linkedRunIds,
-  );
+  const currentAnswer = latestDurableDecisionAnswer(currentHistory, durableRequests, run.id, linkedRunIds);
   const historicalAnswer = latestDurableDecisionAnswer(
     historicalDecisionEvidence,
     durableRequests,
@@ -784,24 +809,23 @@ export const durableDecisionCompletionIsAdmitted = (
   // turn that carries the exact selected durable input, not an arbitrary later
   // message. Bind it to the input's own Run or to the exact linked successor
   // through STAGE_STARTED; no adoption chronology or duplicate feedback carrier.
-  const rationale = currentHistory.findLast((event) =>
-    event.event.tag === "AGENT_MESSAGE_FINAL" &&
-    event.event.text.trim().length > 0);
+  const rationale = currentHistory.findLast(
+    (event) => event.event.tag === "AGENT_MESSAGE_FINAL" && event.event.text.trim().length > 0,
+  );
   if (rationale === undefined) return false;
   if (answeredInput.runId === run.id) {
     return rationale.runId === run.id && rationale.sequence > answeredInput.sequence;
   }
-  const linkedStart = currentHistory.find((event) =>
-    event.event.tag === "STAGE_STARTED" &&
-    event.event.continuedFromRunId === answeredInput.runId);
+  const linkedStart = currentHistory.find(
+    (event) => event.event.tag === "STAGE_STARTED" && event.event.continuedFromRunId === answeredInput.runId,
+  );
   return linkedStart !== undefined && rationale.sequence > linkedStart.sequence;
 };
 export const validateStageProviderTurn = (
   run: Run,
   priorEvents: readonly RunEvent[],
   payloads: readonly RunEventPayload[],
-  permanentAuthorityProposalIsAdmitted: PermanentAuthorityProposalAdmission =
-    () => false,
+  permanentAuthorityProposalIsAdmitted: PermanentAuthorityProposalAdmission = () => false,
   historicalDecisionEvidence: readonly RunEvent[] = [],
   admittedProposalTuples?: readonly AdmittedArtifactProposalTuple[],
   draftInput?: DraftHeadInput,
@@ -829,9 +853,7 @@ export const validateStageProviderTurn = (
     (payloads.filter((payload) => payload.tag === "AGENT_MESSAGE_FINAL").length !== 1 ||
       payloads.find((payload) => payload.tag === "AGENT_MESSAGE_FINAL")?.text.trim().length === 0)
   ) {
-    throw new TypeError(
-      "STAGE_COMPLETED requires one non-blank final-message rationale",
-    );
+    throw new TypeError("STAGE_COMPLETED requires one non-blank final-message rationale");
   }
   // A durable decision is admitted by the exact selected input carried by
   // this provider turn and its non-blank final rationale.  Adoption is a
@@ -854,17 +876,21 @@ export const admittedStageCompletion = (
   const conformances = history.filter((event) => event.event.tag === "CONFORMANCE_PASSED");
   const completion = completions[0];
   const conformance = conformances[0];
-  if (completions.length !== 1 || conformances.length !== 1 ||
-      completion?.event.tag !== "STAGE_COMPLETED" ||
-      conformance?.event.tag !== "CONFORMANCE_PASSED" ||
-      history.some((event) => event.event.tag === "CONFORMANCE_FAILED" || event.event.tag === "STAGE_BLOCKED") ||
-      completion.sequence >= conformance.sequence ||
-      completion.event.completion.stage !== run.stage ||
-      conformance.event.stage !== run.stage ||
-      conformance.event.contextHash !== run.contextHash ||
-      completion.event.artifactRefIds.length !== 1 ||
-      conformance.event.outputArtifactRefIds.length !== 1 ||
-      completion.event.artifactRefIds[0] !== conformance.event.outputArtifactRefIds[0]) return null;
+  if (
+    completions.length !== 1 ||
+    conformances.length !== 1 ||
+    completion?.event.tag !== "STAGE_COMPLETED" ||
+    conformance?.event.tag !== "CONFORMANCE_PASSED" ||
+    history.some((event) => event.event.tag === "CONFORMANCE_FAILED" || event.event.tag === "STAGE_BLOCKED") ||
+    completion.sequence >= conformance.sequence ||
+    completion.event.completion.stage !== run.stage ||
+    conformance.event.stage !== run.stage ||
+    conformance.event.contextHash !== run.contextHash ||
+    completion.event.artifactRefIds.length !== 1 ||
+    conformance.event.outputArtifactRefIds.length !== 1 ||
+    completion.event.artifactRefIds[0] !== conformance.event.outputArtifactRefIds[0]
+  )
+    return null;
   return completion.event;
 };
 // Terminal R1 is absorbing. A historical Approval is not evidence against
@@ -879,52 +905,77 @@ export const admittedTerminalR1Artifact = (
   if (workItem.stage !== "COMPLETE") return null;
   const terminal = runs.flatMap((run) => {
     const completion = admittedStageCompletion(workItem.id, run, events);
-    return completion?.completion.stage === "R1" && completion.completion.outcome !== "CONFIRMED"
-      ? [completion] : [];
+    return completion?.completion.stage === "R1" && completion.completion.outcome !== "CONFIRMED" ? [completion] : [];
   });
   if (terminal.length === 0) return null;
   const completion = terminal[0]!;
-  if (terminal.length !== 1 ||
-      !allowedR1Completions.includes(completion.completion.outcome) ||
-      completion.completion.outcome !== workItem.outcome) {
+  if (
+    terminal.length !== 1 ||
+    !allowedR1Completions.includes(completion.completion.outcome) ||
+    completion.completion.outcome !== workItem.outcome
+  ) {
     throw new TypeError("ambiguous or inconsistent terminal R1 completion evidence");
   }
-  const matches = artifacts.filter((artifact) =>
-    artifact.id === completion.artifactRefIds[0] &&
-    artifact.workItemId === workItem.id && artifact.role === "R1");
+  const matches = artifacts.filter(
+    (artifact) =>
+      artifact.id === completion.artifactRefIds[0] && artifact.workItemId === workItem.id && artifact.role === "R1",
+  );
   if (matches.length !== 1) {
     throw new TypeError("terminal R1 completion lacks its exact output ArtifactRef");
   }
   return matches[0]!;
 };
-const activeLifecycleRun = (run: Run): boolean =>
-  run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT";
+const activeLifecycleRun = (run: Run): boolean => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT";
 export const stageStartOwnerIsAdmitted = (workItem: Pick<WorkItem, "stage" | "status">): boolean =>
-  workItem.status === "ACTIVE" && (workItem.stage === "IDEA" || workItem.stage === "R1" ||
-    workItem.stage === "R2" || workItem.stage === "DESIGN" || workItem.stage === "PLAN" || workItem.stage === "R3");
+  workItem.status === "ACTIVE" &&
+  (workItem.stage === "IDEA" ||
+    workItem.stage === "R1" ||
+    workItem.stage === "R2" ||
+    workItem.stage === "DESIGN" ||
+    workItem.stage === "PLAN" ||
+    workItem.stage === "R3");
 export const ordinaryStageStartIsAdmitted = (
-  workItem: Pick<WorkItem, "id" | "stage" | "status">, runs: readonly Run[],
+  workItem: Pick<WorkItem, "id" | "stage" | "status">,
+  runs: readonly Run[],
 ): boolean => {
-  if (!stageStartOwnerIsAdmitted(workItem) ||
-      runs.some(run => run.workItemId === workItem.id && activeLifecycleRun(run))) return false;
+  if (
+    !stageStartOwnerIsAdmitted(workItem) ||
+    runs.some((run) => run.workItemId === workItem.id && activeLifecycleRun(run))
+  )
+    return false;
   const latest = latestCurrentStageRun({ ...workItem, stage: workItem.stage === "IDEA" ? "R1" : workItem.stage }, runs);
   return latest === null || !["FAILED", "BLOCKED", "CANCELLED"].includes(latest.status);
 };
 export const stagePredecessorInteractionIsAdmitted = (
-  run: Run, interaction: StageRunInteraction, linked: boolean,
-): boolean => linked
-  ? (interaction.tag === "CLOSED" && (run.status === "FAILED" || run.status === "BLOCKED")) ||
-    ((interaction.tag === "OPEN" || interaction.tag === "REQUIRED_INPUT") && activeLifecycleRun(run))
-  : interaction.tag === "CLOSED" && ["FAILED", "BLOCKED", "CANCELLED"].includes(run.status);
+  run: Run,
+  interaction: StageRunInteraction,
+  linked: boolean,
+): boolean =>
+  linked
+    ? (interaction.tag === "CLOSED" && (run.status === "FAILED" || run.status === "BLOCKED")) ||
+      ((interaction.tag === "OPEN" || interaction.tag === "REQUIRED_INPUT") && activeLifecycleRun(run))
+    : interaction.tag === "CLOSED" && ["FAILED", "BLOCKED", "CANCELLED"].includes(run.status);
 export const stageRecoveryStartIsAdmitted = (
-  workItem: WorkItem, runs: readonly Run[], interaction: StageRunInteraction | null,
-  proposal: ProposalDecision, recovery: RecoveryDisposition, currentness: MaterialCurrentness,
+  workItem: WorkItem,
+  runs: readonly Run[],
+  interaction: StageRunInteraction | null,
+  proposal: ProposalDecision,
+  recovery: RecoveryDisposition,
+  currentness: MaterialCurrentness,
 ): boolean => {
-  if (!stageStartOwnerIsAdmitted(workItem) || proposal.tag !== "NONE" ||
-      currentness.tag !== "CURRENT" || interaction === null) return false;
+  if (
+    !stageStartOwnerIsAdmitted(workItem) ||
+    proposal.tag !== "NONE" ||
+    currentness.tag !== "CURRENT" ||
+    interaction === null
+  )
+    return false;
   const predecessor = latestCurrentStageRun(workItem, runs);
-  if (predecessor === null || runs.some(run => run.workItemId === workItem.id &&
-      run.id !== predecessor.id && activeLifecycleRun(run))) return false;
+  if (
+    predecessor === null ||
+    runs.some((run) => run.workItemId === workItem.id && run.id !== predecessor.id && activeLifecycleRun(run))
+  )
+    return false;
   if (recovery.tag === "START_NEW_STAGE_ATTEMPT")
     return stagePredecessorInteractionIsAdmitted(predecessor, interaction, false);
   if (recovery.tag === "RETRY_CURRENT_STAGE" || recovery.tag === "CONTINUE_CURRENT_STAGE")
@@ -932,14 +983,21 @@ export const stageRecoveryStartIsAdmitted = (
   return false;
 };
 export const nonExecutionResumeIsAdmitted = (
-  workItem: Pick<WorkItem, "id" | "stage" | "status">, runs: readonly Run[],
-): boolean => workItem.stage !== "EXECUTION" && workItem.status === "BLOCKED" &&
-  !runs.some(run => run.workItemId === workItem.id && activeLifecycleRun(run));
+  workItem: Pick<WorkItem, "id" | "stage" | "status">,
+  runs: readonly Run[],
+): boolean =>
+  workItem.stage !== "EXECUTION" &&
+  workItem.status === "BLOCKED" &&
+  !runs.some((run) => run.workItemId === workItem.id && activeLifecycleRun(run));
 export const authorityReturnIsAdmitted = (
-  workItem: Pick<WorkItem, "id" | "stage">, runs: readonly Run[],
-  proposal: ProposalDecision, interaction: StageRunInteraction | null,
+  workItem: Pick<WorkItem, "id" | "stage">,
+  runs: readonly Run[],
+  proposal: ProposalDecision,
+  interaction: StageRunInteraction | null,
   sourceReconciliation: boolean,
-): boolean => proposal.tag === "NONE" &&
-  (!runs.some(run => run.workItemId === workItem.id && activeLifecycleRun(run)) ||
-    (!sourceReconciliation && ["R1", "R2", "DESIGN", "PLAN", "R3"].includes(workItem.stage) &&
+): boolean =>
+  proposal.tag === "NONE" &&
+  (!runs.some((run) => run.workItemId === workItem.id && activeLifecycleRun(run)) ||
+    (!sourceReconciliation &&
+      ["R1", "R2", "DESIGN", "PLAN", "R3"].includes(workItem.stage) &&
       (interaction?.tag === "OPEN" || interaction?.tag === "REQUIRED_INPUT")));

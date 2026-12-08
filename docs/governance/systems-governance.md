@@ -520,7 +520,7 @@ Every adopted project needs a resolvable authority map that answers, for each la
 - which rules are mechanically enforceable;
 - which rules require semantic review.
 
-The v1 physical representation of this map is project-root `pontivus-order.toml`, whose exact P6 grammar is owned by [GW-DOC-CANONICAL-CONTRACTS](../contracts/canonical-contracts.md). Mechanically checkable propositions of inherited/resolved P1 rules bind to project verification sensors through `governance.fitness`; override/extension gates are additive.
+The v1 physical representation of this map is project-root `pontivus-order.toml`, whose exact P6 grammar is owned by [GW-DOC-CANONICAL-CONTRACTS](../contracts/canonical-contracts.md). Mechanically checkable semantic, contractual and effect-boundary propositions of inherited/resolved P1 rules bind to project verification through `governance.fitness`; physical source arrangement, module registration and filename allowlists are not valid fitness propositions. Override/extension gates are additive.
 
 The manifest references project authority; it does not duplicate the rule text. Order must not require projects to copy existing authoritative content merely to populate the map.
 
@@ -576,34 +576,25 @@ The candidate is complete only when both directions close.
 
 ## 18. Fitness-function rule
 
-A binding architecture rule that can be checked mechanically should have a mechanical sensor.
+A binding engineering rule may have a mechanical sensor only when the sensor checks the semantic, contractual, dependency-direction or effect-boundary proposition itself. Physical source organization is an implementation decision constrained by the functional pyramid; it is never an architectural invariant on its own.
 
-Examples:
+**Prohibited anti-pattern — Implementation Topology as Architectural Authority.** It occurs when a verification mechanism, implementation plan, source inventory or historical module map treats a particular physical source arrangement as an architectural invariant independently of a governing functional, semantic, contractual or effect-boundary requirement. It includes mandatory registration of production source files or extracted modules in architecture sensors; closed filename-based import allowlists that prohibit otherwise valid dependencies; source-location assertions prescribing where a function must exist without a substantive semantic requirement; tests that enforce historical module arrangements rather than architecture principles; mandatory source-path registration as a prerequisite for architecture-preserving decomposition; treating a passing structural source scan as proof of FCIS, SoC, DRY or canonical ownership; and making an existing verification mechanism authoritative over a higher-order engineering principle.
 
-- dependency direction;
-- forbidden imports;
-- pure-core I/O restrictions;
-- strict typing;
-- canonical-contract duplication;
-- generated-file mutation;
-- schema constraints;
-- forbidden fallback/compatibility constructs.
+A semantic responsibility boundary is not equivalent to a filename boundary. Where a physical implementation constraint contradicts a higher-order engineering principle, remove the defective constraint and correct the implementation. Module cohesion, canonical ownership and the absence of prohibited circular dependencies are established by compiler-resolved dependency evidence and independent review against the functional pyramid, not by conformity to a historical source inventory.
 
-Where a rule cannot be mechanically proven, Order's independent reviewer must evaluate it explicitly. Module cohesion/decomposition is always an explicit review proposition even when mechanical architecture sensors also exist; a green import scan or typecheck cannot prove that one module still has one responsibility.
-
-Once a concrete module/dependency boundary has been materialized and is mechanically checkable, its fitness sensor becomes a permanent regression invariant. The sensor must require the protected owners/dependency direction unconditionally; it may be extended in the same implementation change to register an architecture-preserving same-layer split, but it must not be weakened or made conditional on the very structure it protects.
+Where a rule cannot be mechanically proven, Order's independent reviewer must evaluate it explicitly. Module cohesion and decomposition are always explicit review propositions; a green import scan or typecheck cannot prove that one module has one responsibility. Mechanical checks prove only the propositions they actually exercise.
 
 Architectural governance is therefore:
 
 ```text
-principle / requirement / decision
-              +
-         enforcement sensor
-              +
-      independent review where needed
+functional principle / requirement / decision
+               +
+   semantic or contractual mechanical proof where applicable
+               +
+       independent review where needed
 ```
 
-not documentation alone.
+not documentation alone, and not a source-topology registry.
 
 ## 19. Adoption contract
 

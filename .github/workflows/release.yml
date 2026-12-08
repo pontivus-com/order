@@ -163,6 +163,14 @@ jobs:
         if: steps.release-change.outputs.changed == 'true'
         run: bun scripts/verify-release.ts --mode release-commit --base "${{ steps.release-change.outputs.parent }}"
 
+      - name: format:check
+        if: steps.release-change.outputs.changed == 'true'
+        run: bun run format:check
+
+      - name: lint
+        if: steps.release-change.outputs.changed == 'true'
+        run: bun run lint
+
       - name: dependency-lock
         if: steps.release-change.outputs.changed == 'true'
         run: bun ci

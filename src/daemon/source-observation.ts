@@ -1,23 +1,49 @@
-import { WorkItemSchema, WorkItemSourceDiagnosticSchema, WorkItemSourceSnapshotSchema, type ProjectId, type WorkItem, type WorkItemId, type WorkItemSourceDiagnostic, type WorkItemSourceSnapshot } from "../core/contracts.ts";
-import { classifyExistingWorkItemSource, duplicateWorkItemSourceIds, isUnsupportedWorkItemSchemaFailure, unresolvedConcernIdsForProject, workItemDocumentPath, type WorkItemSourceDisposition } from "../core/work-item-source.ts";
+import {
+  type ProjectId,
+  type WorkItem,
+  type WorkItemId,
+  WorkItemSchema,
+  type WorkItemSourceDiagnostic,
+  WorkItemSourceDiagnosticSchema,
+  type WorkItemSourceSnapshot,
+  WorkItemSourceSnapshotSchema,
+} from "../core/contracts.ts";
 import { transitionWorkItem } from "../core/lifecycle.ts";
-import { loadConfiguredProjects, readProjectManifestSnapshot, resolveConfiguredProject, type ConfiguredProject } from "../shell/project.ts";
-import { isWorkItemRootAccessFailure, readWorkItemArchived, readWorkItemSource, scanWorkItemSources, type ParsedWorkItemSource } from "../shell/work-item-source.ts";
+import {
+  classifyExistingWorkItemSource,
+  duplicateWorkItemSourceIds,
+  isUnsupportedWorkItemSchemaFailure,
+  unresolvedConcernIdsForProject,
+  type WorkItemSourceDisposition,
+  workItemDocumentPath,
+} from "../core/work-item-source.ts";
+import {
+  type ConfiguredProject,
+  loadConfiguredProjects,
+  readProjectManifestSnapshot,
+  resolveConfiguredProject,
+} from "../shell/project.ts";
 import { readWorkingTreeFile } from "../shell/repository.ts";
 import { nowIsoDateTime, sha256 } from "../shell/runtime.ts";
 import { loadRunsForWorkItem, loadWorkItem, loadWorkItems } from "../shell/sqlite.ts";
-import { requireRepositorySourceAvailable, type CoordinatorRuntime } from "./runtime.ts";
+import {
+  isWorkItemRootAccessFailure,
+  type ParsedWorkItemSource,
+  readWorkItemArchived,
+  readWorkItemSource,
+  scanWorkItemSources,
+} from "../shell/work-item-source.ts";
+import { type CoordinatorRuntime, requireRepositorySourceAvailable } from "./runtime.ts";
 
 export const SOURCE_BOUNDARY_FAILURE = "WORK_ITEM_SOURCE_BOUNDARY";
 
-export type SourceBoundaryFailure = TypeError & Readonly<{
-  orderCode: typeof SOURCE_BOUNDARY_FAILURE;
-  sourceDiagnostic: WorkItemSourceDiagnostic;
-}>;
+export type SourceBoundaryFailure = TypeError &
+  Readonly<{
+    orderCode: typeof SOURCE_BOUNDARY_FAILURE;
+    sourceDiagnostic: WorkItemSourceDiagnostic;
+  }>;
 
-export const sourceBoundaryFailure = (
-  sourceDiagnostic: WorkItemSourceDiagnostic,
-): SourceBoundaryFailure =>
+export const sourceBoundaryFailure = (sourceDiagnostic: WorkItemSourceDiagnostic): SourceBoundaryFailure =>
   Object.assign(new TypeError(sourceDiagnostic.detail), {
     orderCode: SOURCE_BOUNDARY_FAILURE as typeof SOURCE_BOUNDARY_FAILURE,
     sourceDiagnostic: WorkItemSourceDiagnosticSchema.parse(sourceDiagnostic),
@@ -25,24 +51,17 @@ export const sourceBoundaryFailure = (
 
 export const operationalSourceReadFailure = (error: unknown): boolean => {
   if (typeof error !== "object" || error === null || !("code" in error)) return false;
-  return typeof error.code === "string" &&
-    ["EACCES", "EPERM", "EIO", "EMFILE", "ENFILE"].includes(error.code);
+  return typeof error.code === "string" && ["EACCES", "EPERM", "EIO", "EMFILE", "ENFILE"].includes(error.code);
 };
 
-export const isSourceBoundaryFailure = (
-  error: unknown,
-): error is SourceBoundaryFailure =>
+export const isSourceBoundaryFailure = (error: unknown): error is SourceBoundaryFailure =>
   error instanceof TypeError &&
   "orderCode" in error &&
   (error as { orderCode?: unknown }).orderCode === SOURCE_BOUNDARY_FAILURE &&
   "sourceDiagnostic" in error;
 
-export const sourceDiagnosticForFailure = (
-  error: unknown,
-): WorkItemSourceDiagnostic | null =>
-  isSourceBoundaryFailure(error)
-    ? WorkItemSourceDiagnosticSchema.parse(error.sourceDiagnostic)
-    : null;
+export const sourceDiagnosticForFailure = (error: unknown): WorkItemSourceDiagnostic | null =>
+  isSourceBoundaryFailure(error) ? WorkItemSourceDiagnosticSchema.parse(error.sourceDiagnostic) : null;
 
 export type QueuePlan = Readonly<{
   disposition: "REGISTERED" | WorkItemSourceDisposition;
@@ -102,10 +121,7 @@ export const resolveSourceProject = async (
   const matches: ConfiguredProject[] = [];
   for (const repositoryRoot of repositoryRoots) {
     try {
-      matches.push(await resolveConfiguredProject(
-        [repositoryRoot],
-        source.metadata.projectId,
-      ));
+      matches.push(await resolveConfiguredProject([repositoryRoot], source.metadata.projectId));
     } catch {
       // A source reclassification depends only on the uniquely matching
       // healthy configured project; unrelated unavailable/invalid roots
@@ -152,9 +168,10 @@ export const planExistingSource = (
   }
 
   const disposition = classification.disposition;
-  const lifecycle = disposition === "UPDATED"
-    ? transitionWorkItem(existing, { tag: "SOURCE_AUTHORITY_CHANGED" })
-    : { stage: existing.stage, status: existing.status, outcome: existing.outcome };
+  const lifecycle =
+    disposition === "UPDATED"
+      ? transitionWorkItem(existing, { tag: "SOURCE_AUTHORITY_CHANGED" })
+      : { stage: existing.stage, status: existing.status, outcome: existing.outcome };
 
   return {
     diagnostic: null,
@@ -178,22 +195,31 @@ export const planExistingSource = (
   };
 };
 
-
 export const requireSelectedRepositorySourcePaths = (
-  runtime: CoordinatorRuntime, repositoryRoot: string, expectedManifestSha256?: string,
+  runtime: CoordinatorRuntime,
+  repositoryRoot: string,
+  expectedManifestSha256?: string,
 ): ReturnType<typeof readProjectManifestSnapshot> => {
-  if (!runtime.config.repositoryRoots.includes(repositoryRoot)) throw new TypeError("configured repository does not exist");
+  if (!runtime.config.repositoryRoots.includes(repositoryRoot))
+    throw new TypeError("configured repository does not exist");
   const snapshot = readProjectManifestSnapshot(repositoryRoot);
   if (expectedManifestSha256 !== undefined && snapshot.sha256 !== expectedManifestSha256)
     throw new TypeError("selected repository manifest changed");
   for (const item of loadWorkItems(runtime.database)) {
     if (item.repositoryRoot !== repositoryRoot) continue;
-    if (item.projectId !== snapshot.manifest.projectId ||
-        item.sourcePath !== workItemDocumentPath(snapshot.manifest.workItems.root, item.id, "SOURCE")) {
-      throw sourceBoundaryFailure(WorkItemSourceDiagnosticSchema.parse({
-        projectId: item.projectId, workItemId: item.id, path: item.sourcePath,
-        code: "INVALID_SOURCE", detail: "selected manifest and persisted WorkItem source paths disagree",
-      }));
+    if (
+      item.projectId !== snapshot.manifest.projectId ||
+      item.sourcePath !== workItemDocumentPath(snapshot.manifest.workItems.root, item.id, "SOURCE")
+    ) {
+      throw sourceBoundaryFailure(
+        WorkItemSourceDiagnosticSchema.parse({
+          projectId: item.projectId,
+          workItemId: item.id,
+          path: item.sourcePath,
+          code: "INVALID_SOURCE",
+          detail: "selected manifest and persisted WorkItem source paths disagree",
+        }),
+      );
     }
   }
   return snapshot;
@@ -202,21 +228,25 @@ export const requireSelectedRepositorySourcePaths = (
 export const inspectQueue = async (
   runtime: CoordinatorRuntime,
   repositoryRoots: readonly string[] = runtime.config.repositoryRoots,
-): Promise<Readonly<{
-  plans: readonly QueuePlan[];
-  diagnostics: readonly WorkItemSourceDiagnostic[];
-  projects: ReadonlyMap<ProjectId, ConfiguredProject>;
-}>> => {
-  const selected = new Map(repositoryRoots.map(root => [root, requireSelectedRepositorySourcePaths(runtime, root).sha256] as const));
+): Promise<
+  Readonly<{
+    plans: readonly QueuePlan[];
+    diagnostics: readonly WorkItemSourceDiagnostic[];
+    projects: ReadonlyMap<ProjectId, ConfiguredProject>;
+  }>
+> => {
+  const selected = new Map(
+    repositoryRoots.map((root) => [root, requireSelectedRepositorySourcePaths(runtime, root).sha256] as const),
+  );
   const configuredProjects = await loadConfiguredProjects(repositoryRoots);
   for (const [root, hash] of selected) requireSelectedRepositorySourcePaths(runtime, root, hash);
-  const projects = new Map(
-    configuredProjects.map((project) => [project.manifest.projectId, project] as const),
-  );
-  const scannedEntries: Array<Readonly<{
-    source: ParsedWorkItemSource;
-    project: ConfiguredProject;
-  }>> = [];
+  const projects = new Map(configuredProjects.map((project) => [project.manifest.projectId, project] as const));
+  const scannedEntries: Array<
+    Readonly<{
+      source: ParsedWorkItemSource;
+      project: ConfiguredProject;
+    }>
+  > = [];
   const diagnostics: WorkItemSourceDiagnostic[] = [];
 
   for (const project of configuredProjects) {
@@ -230,13 +260,18 @@ export const inspectQueue = async (
   }
 
   const existing = new Map(loadWorkItems(runtime.database).map((item) => [item.id, item] as const));
-  const duplicateSources = scannedEntries.map(entry => entry.source);
+  const duplicateSources = scannedEntries.map((entry) => entry.source);
   for (const root of runtime.config.repositoryRoots) {
     if (repositoryRoots.includes(root) || runtime.repositorySourceEffects.has(root)) continue;
     try {
       const [project] = await loadConfiguredProjects([root]);
-      if (project !== undefined) duplicateSources.push(...scanWorkItemSources(root, project.manifest.projectId, project.manifest.workItems.root).sources);
-    } catch { /* unrelated unavailable roots cannot own target mutation */ }
+      if (project !== undefined)
+        duplicateSources.push(
+          ...scanWorkItemSources(root, project.manifest.projectId, project.manifest.workItems.root).sources,
+        );
+    } catch {
+      /* unrelated unavailable roots cannot own target mutation */
+    }
   }
   const duplicateIds = new Set(duplicateWorkItemSourceIds(duplicateSources));
   const seen = new Set<WorkItemId>();
@@ -245,58 +280,66 @@ export const inspectQueue = async (
   for (const { source, project } of scannedEntries) {
     seen.add(source.metadata.id);
     if (duplicateIds.has(source.metadata.id)) {
-      diagnostics.push(diagnostic(
-        project.manifest.projectId,
-        source,
-        "DUPLICATE_WORK_ITEM_ID",
-        `duplicate WorkItem id: ${source.metadata.id}`,
-      ));
+      diagnostics.push(
+        diagnostic(
+          project.manifest.projectId,
+          source,
+          "DUPLICATE_WORK_ITEM_ID",
+          `duplicate WorkItem id: ${source.metadata.id}`,
+        ),
+      );
       continue;
     }
     if (source.metadata.projectId !== project.manifest.projectId) {
-      diagnostics.push(diagnostic(
-        project.manifest.projectId,
-        source,
-        "UNRESOLVED_PROJECT",
-        "WorkItem source projectId does not match the repository project",
-      ));
+      diagnostics.push(
+        diagnostic(
+          project.manifest.projectId,
+          source,
+          "UNRESOLVED_PROJECT",
+          "WorkItem source projectId does not match the repository project",
+        ),
+      );
       continue;
     }
 
-    const unresolvedConcerns = unresolvedConcernIdsForProject(
-      source.metadata.concernIds,
-      project.manifest,
-    );
+    const unresolvedConcerns = unresolvedConcernIdsForProject(source.metadata.concernIds, project.manifest);
     if (unresolvedConcerns[0] !== undefined) {
-      diagnostics.push(diagnostic(
-        project.manifest.projectId,
-        source,
-        "UNRESOLVED_CONCERN",
-        `unresolved concern id: ${unresolvedConcerns[0]}`,
-      ));
+      diagnostics.push(
+        diagnostic(
+          project.manifest.projectId,
+          source,
+          "UNRESOLVED_CONCERN",
+          `unresolved concern id: ${unresolvedConcerns[0]}`,
+        ),
+      );
       continue;
     }
 
     let archived: boolean;
     try {
-      archived = readWorkItemArchived(
-        project.repositoryRoot,
-        project.manifest.workItems.root,
-        source.metadata.id,
-      );
+      archived = readWorkItemArchived(project.repositoryRoot, project.manifest.workItems.root, source.metadata.id);
     } catch (error) {
-      diagnostics.push(diagnostic(
-        project.manifest.projectId,
-        source,
-        "INVALID_SOURCE",
-        error instanceof Error ? error.message : String(error),
-      ));
+      diagnostics.push(
+        diagnostic(
+          project.manifest.projectId,
+          source,
+          "INVALID_SOURCE",
+          error instanceof Error ? error.message : String(error),
+        ),
+      );
       continue;
     }
 
     const prior = existing.get(source.metadata.id);
     if (prior !== undefined && prior.repositoryRoot !== project.repositoryRoot) {
-      diagnostics.push(diagnostic(project.manifest.projectId, source, "DUPLICATE_WORK_ITEM_ID", `WorkItem id belongs to another repository: ${source.metadata.id}`));
+      diagnostics.push(
+        diagnostic(
+          project.manifest.projectId,
+          source,
+          "DUPLICATE_WORK_ITEM_ID",
+          `WorkItem id belongs to another repository: ${source.metadata.id}`,
+        ),
+      );
       continue;
     }
     if (prior === undefined) {
@@ -306,67 +349,65 @@ export const inspectQueue = async (
 
     const planned = planExistingSource(runtime, prior, source, project, archived);
     if (planned.diagnostic !== null) {
-      diagnostics.push(WorkItemSourceDiagnosticSchema.parse({
-        ...planned.diagnostic,
-        projectId: project.manifest.projectId,
-      }));
+      diagnostics.push(
+        WorkItemSourceDiagnosticSchema.parse({
+          ...planned.diagnostic,
+          projectId: project.manifest.projectId,
+        }),
+      );
     }
     if (planned.plan !== null) plans.push(planned.plan);
   }
 
   for (const workItem of existing.values()) {
     if (!repositoryRoots.includes(workItem.repositoryRoot) || seen.has(workItem.id)) continue;
-    diagnostics.push(diagnostic(
-      workItem.projectId,
-      null,
-      workItem.stage === "COMPLETE" ? "COMPLETED_SOURCE_MISSING" : "MISSING_SOURCE",
-      `source is missing for WorkItem ${workItem.id}`,
-      workItem.id,
-    ));
+    diagnostics.push(
+      diagnostic(
+        workItem.projectId,
+        null,
+        workItem.stage === "COMPLETE" ? "COMPLETED_SOURCE_MISSING" : "MISSING_SOURCE",
+        `source is missing for WorkItem ${workItem.id}`,
+        workItem.id,
+      ),
+    );
   }
 
   for (const [root, hash] of selected) requireSelectedRepositorySourcePaths(runtime, root, hash);
   return { plans, diagnostics, projects };
 };
 
-
 export const workItemSourceDiagnostics = async (
   runtime: CoordinatorRuntime,
   repositoryRoots: readonly string[] = runtime.config.repositoryRoots,
-): Promise<readonly WorkItemSourceDiagnostic[]> =>
-  (await inspectQueue(runtime, repositoryRoots)).diagnostics;
-
+): Promise<readonly WorkItemSourceDiagnostic[]> => (await inspectQueue(runtime, repositoryRoots)).diagnostics;
 
 export const inspectWorkItemSource = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
-): Promise<Readonly<{
-  workItem: WorkItem;
-  source: WorkItemSourceSnapshot;
-  plan: QueuePlan;
-}>> => {
+): Promise<
+  Readonly<{
+    workItem: WorkItem;
+    source: WorkItemSourceSnapshot;
+    plan: QueuePlan;
+  }>
+> => {
   const before = loadWorkItem(runtime.database, workItemId);
   requireRepositorySourceAvailable(runtime, before.repositoryRoot);
   const selected = requireSelectedRepositorySourcePaths(runtime, before.repositoryRoot);
-  const projectForPath = await resolveConfiguredProject(
-    [before.repositoryRoot],
-    before.projectId,
-  );
+  const projectForPath = await resolveConfiguredProject([before.repositoryRoot], before.projectId);
   requireRepositorySourceAvailable(runtime, before.repositoryRoot);
   requireSelectedRepositorySourcePaths(runtime, before.repositoryRoot, selected.sha256);
-  const expectedPath = workItemDocumentPath(
-    projectForPath.manifest.workItems.root,
-    before.id,
-    "SOURCE",
-  );
+  const expectedPath = workItemDocumentPath(projectForPath.manifest.workItems.root, before.id, "SOURCE");
   if (before.sourcePath !== expectedPath) {
-    throw sourceBoundaryFailure(WorkItemSourceDiagnosticSchema.parse({
-      projectId: before.projectId,
-      path: before.sourcePath,
-      workItemId: before.id,
-      code: "INVALID_SOURCE",
-      detail: "persisted WorkItem source path is not deterministic",
-    }));
+    throw sourceBoundaryFailure(
+      WorkItemSourceDiagnosticSchema.parse({
+        projectId: before.projectId,
+        path: before.sourcePath,
+        workItemId: before.id,
+        code: "INVALID_SOURCE",
+        detail: "persisted WorkItem source path is not deterministic",
+      }),
+    );
   }
 
   let current: ParsedWorkItemSource;
@@ -382,74 +423,77 @@ export const inspectWorkItemSource = async (
         ? (error as { code: string }).code
         : null;
     if (errorCode === "ENOENT") {
-      throw sourceBoundaryFailure(diagnostic(
-        before.projectId,
-        null,
-        before.stage === "COMPLETE" ? "COMPLETED_SOURCE_MISSING" : "MISSING_SOURCE",
-        `source is missing for WorkItem ${before.id}`,
-        before.id,
-      ));
+      throw sourceBoundaryFailure(
+        diagnostic(
+          before.projectId,
+          null,
+          before.stage === "COMPLETE" ? "COMPLETED_SOURCE_MISSING" : "MISSING_SOURCE",
+          `source is missing for WorkItem ${before.id}`,
+          before.id,
+        ),
+      );
     }
     if (operationalSourceReadFailure(error)) throw error;
-    throw sourceBoundaryFailure(WorkItemSourceDiagnosticSchema.parse({
-      projectId: before.projectId,
-      path: expectedPath,
-      workItemId: before.id,
-      code: isUnsupportedWorkItemSchemaFailure(error)
-        ? "UNSUPPORTED_SCHEMA"
-        : "INVALID_SOURCE",
-      detail: error instanceof Error ? error.message : String(error),
-    }));
+    throw sourceBoundaryFailure(
+      WorkItemSourceDiagnosticSchema.parse({
+        projectId: before.projectId,
+        path: expectedPath,
+        workItemId: before.id,
+        code: isUnsupportedWorkItemSchemaFailure(error) ? "UNSUPPORTED_SCHEMA" : "INVALID_SOURCE",
+        detail: error instanceof Error ? error.message : String(error),
+      }),
+    );
   }
 
   let project: ConfiguredProject;
   try {
     project = await resolveSourceProject(runtime, current);
   } catch (error) {
-    throw sourceBoundaryFailure(diagnostic(
-      before.projectId,
-      current,
-      "UNRESOLVED_PROJECT",
-      error instanceof Error ? error.message : String(error),
-      before.id,
-    ));
+    throw sourceBoundaryFailure(
+      diagnostic(
+        before.projectId,
+        current,
+        "UNRESOLVED_PROJECT",
+        error instanceof Error ? error.message : String(error),
+        before.id,
+      ),
+    );
   }
 
   requireRepositorySourceAvailable(runtime, before.repositoryRoot);
   requireSelectedRepositorySourcePaths(runtime, before.repositoryRoot, selected.sha256);
-  if (JSON.stringify(loadWorkItem(runtime.database, workItemId)) !== JSON.stringify(before) ||
-      sha256(readWorkingTreeFile(before.repositoryRoot, expectedPath)) !== current.sha256) {
+  if (
+    JSON.stringify(loadWorkItem(runtime.database, workItemId)) !== JSON.stringify(before) ||
+    sha256(readWorkingTreeFile(before.repositoryRoot, expectedPath)) !== current.sha256
+  ) {
     throw new TypeError("WorkItem source changed during current observation");
   }
-  const unresolvedConcerns = unresolvedConcernIdsForProject(
-    current.metadata.concernIds,
-    project.manifest,
-  );
+  const unresolvedConcerns = unresolvedConcernIdsForProject(current.metadata.concernIds, project.manifest);
   if (unresolvedConcerns[0] !== undefined) {
-    throw sourceBoundaryFailure(diagnostic(
-      project.manifest.projectId,
-      current,
-      "UNRESOLVED_CONCERN",
-      `unresolved concern id: ${unresolvedConcerns[0]}`,
-      before.id,
-    ));
+    throw sourceBoundaryFailure(
+      diagnostic(
+        project.manifest.projectId,
+        current,
+        "UNRESOLVED_CONCERN",
+        `unresolved concern id: ${unresolvedConcerns[0]}`,
+        before.id,
+      ),
+    );
   }
 
   let archived: boolean;
   try {
-    archived = readWorkItemArchived(
-      project.repositoryRoot,
-      project.manifest.workItems.root,
-      before.id,
-    );
+    archived = readWorkItemArchived(project.repositoryRoot, project.manifest.workItems.root, before.id);
   } catch (error) {
-    throw sourceBoundaryFailure(diagnostic(
-      project.manifest.projectId,
-      current,
-      "INVALID_SOURCE",
-      error instanceof Error ? error.message : String(error),
-      before.id,
-    ));
+    throw sourceBoundaryFailure(
+      diagnostic(
+        project.manifest.projectId,
+        current,
+        "INVALID_SOURCE",
+        error instanceof Error ? error.message : String(error),
+        before.id,
+      ),
+    );
   }
 
   const planned = planExistingSource(runtime, before, current, project, archived);
@@ -458,13 +502,15 @@ export const inspectWorkItemSource = async (
   }
   const plan = planned.plan;
   if (plan === null) {
-    throw sourceBoundaryFailure(diagnostic(
-      project.manifest.projectId,
-      current,
-      "INVALID_SOURCE",
-      "WorkItem source inspection produced no valid source plan",
-      before.id,
-    ));
+    throw sourceBoundaryFailure(
+      diagnostic(
+        project.manifest.projectId,
+        current,
+        "INVALID_SOURCE",
+        "WorkItem source inspection produced no valid source plan",
+        before.id,
+      ),
+    );
   }
 
   return {

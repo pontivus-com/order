@@ -1,37 +1,63 @@
-import { type Approval, type ArtifactRef, type ExecutionTaskId, type Run, type RunId, type Sha256, type WorkItem, type WorkItemId } from "../core/contracts.ts";
 import { candidateReviewEventIsTerminal } from "../core/candidate-verification.ts";
+import type {
+  Approval,
+  ArtifactRef,
+  ExecutionTaskId,
+  Run,
+  RunId,
+  Sha256,
+  WorkItem,
+  WorkItemId,
+} from "../core/contracts.ts";
 import { workItemSchemaCatalog } from "../core/work-item-source.ts";
 import { loadConfiguredProjects } from "../shell/project.ts";
-import { loadApprovals, loadCandidateReviewEvents, loadRunningExecutionTaskLinks, loadRunningRuns, loadWorkItems, withTransaction } from "../shell/sqlite.ts";
-import { createCoordinatorRuntime, latchRuntimeInfrastructureFault, requireRuntimeInfrastructureSound, rethrowUnprovedInfrastructureFailure, type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
-import { getRun, listRunEvents, listRuns, stopActiveProvider } from "./run.ts";
-import { observeExecutionAuthorityCurrentness, observeSignoffPackageArtifacts, signOffWorkItem as commitSignOffWorkItem, signoffPackageForWorkItem } from "./approval-authority.ts";
-import { candidateReviewObservationBlocksAdmission } from "./candidate-proof.ts";
+import {
+  loadApprovals,
+  loadCandidateReviewEvents,
+  loadRunningExecutionTaskLinks,
+  loadRunningRuns,
+  loadWorkItems,
+  withTransaction,
+} from "../shell/sqlite.ts";
+import { signOffWorkItem as commitSignOffWorkItem } from "./approval-authority.ts";
 import { currentLifecycleArtifacts, getWorkItem, staleAuthorityOwnerForFailure } from "./authority.ts";
-import { reconcileWorkItemAuthority } from "./authority-reconciliation.ts";
-import { adoptArtifactProposal, readArtifactProposalTarget, reconcilePendingArtifactProposals, rejectArtifactProposal, settleInterruptedStageRun } from "./proposal-publication.ts";
-import { startStageRun, submitRunInput } from "./stage.ts";
+import { candidateReviewObservationBlocksAdmission } from "./candidate-proof.ts";
 import { continuationForRunningTask, executePostSignoffRun, startEligibleTask } from "./execution.ts";
-import { commitWorkItemDocumentation, documentationGitStatus } from "./work-item-documentation.ts";
-import { createWorkItemFromSource, currentWorkItemSource, reconcileAcceptanceSource, reconcileWorkItemSources, saveWorkItemSource, saveWorkItemSourceBody, setWorkItemArchived, updateWorkItemTitle } from "./work-item-source.ts";
-import { requireSelectedRepositorySourcePaths, workItemSourceDiagnostics } from "./source-observation.ts";
-
-import { settleCandidateVerification } from "./qa-settlement.ts";
-
-import { recoverInterruptedExecutionRun } from "./execution-settlement.ts";
-import { activeExecutionRun, executionAdmissionHasCapacity, runHistoryForTask, runningTaskById, type RunningExecutionTask } from "./execution-history.ts";
-import { readReferencedEvidence } from "./run-evidence.ts";
-import { listExecutionTasks } from "./approval-authority.ts";
 import { resumeWorkItemUnlocked } from "./execution-actions.ts";
+import {
+  activeExecutionRun,
+  executionAdmissionHasCapacity,
+  type RunningExecutionTask,
+  runHistoryForTask,
+  runningTaskById,
+} from "./execution-history.ts";
+import { recoverInterruptedExecutionRun } from "./execution-settlement.ts";
+import { reconcilePendingArtifactProposals, settleInterruptedStageRun } from "./proposal-publication.ts";
+import { settleCandidateVerification } from "./qa-settlement.ts";
+import { stopActiveProvider } from "./run.ts";
+import {
+  type CoordinatorRuntime,
+  latchRuntimeInfrastructureFault,
+  requireRuntimeInfrastructureSound,
+  rethrowUnprovedInfrastructureFailure,
+  withWorkItemOperatorMutation,
+} from "./runtime.ts";
+import { requireSelectedRepositorySourcePaths, workItemSourceDiagnostics } from "./source-observation.ts";
+import { commitWorkItemDocumentation, documentationGitStatus } from "./work-item-documentation.ts";
+import {
+  createWorkItemFromSource,
+  currentWorkItemSource,
+  reconcileAcceptanceSource,
+  reconcileWorkItemSources,
+  saveWorkItemSource,
+  saveWorkItemSourceBody,
+  setWorkItemArchived,
+  updateWorkItemTitle,
+} from "./work-item-source.ts";
 
-export const listWorkItems = (
-  runtime: CoordinatorRuntime,
-  includeArchived = false,
-): readonly WorkItem[] =>
+export const listWorkItems = (runtime: CoordinatorRuntime, includeArchived = false): readonly WorkItem[] =>
   loadWorkItems(runtime.database)
-    .filter((workItem) =>
-      runtime.config.repositoryRoots.includes(workItem.repositoryRoot),
-    )
+    .filter((workItem) => runtime.config.repositoryRoots.includes(workItem.repositoryRoot))
     .filter(
       (workItem) =>
         !runtime.repositorySourceEffects.has(workItem.repositoryRoot) &&
@@ -52,22 +78,17 @@ export const listWorkItemSchemas = () => workItemSchemaCatalog;
 export const listProjects = async (
   runtime: CoordinatorRuntime,
   repositoryRoots: readonly string[] = runtime.config.repositoryRoots,
-) =>
-  (await loadConfiguredProjects(repositoryRoots)).map(
-    (project) => project.manifest,
-  );
+) => (await loadConfiguredProjects(repositoryRoots)).map((project) => project.manifest);
 
 export const listCurrentLifecycleArtifacts = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
-): Promise<readonly ArtifactRef[]> =>
-  currentLifecycleArtifacts(runtime, workItemId);
+): Promise<readonly ArtifactRef[]> => currentLifecycleArtifacts(runtime, workItemId);
 
 export const getWorkItemSource = currentWorkItemSource;
 export const getWorkItemSourceDiagnostics = workItemSourceDiagnostics;
 export const reconcileSources = reconcileWorkItemSources;
-export { requireSelectedRepositorySourcePaths };
-export { reconcileAcceptanceSource };
+export { reconcileAcceptanceSource, requireSelectedRepositorySourcePaths };
 export const saveSource = saveWorkItemSource;
 export const saveSourceBody = saveWorkItemSourceBody;
 export const updateTitle = updateWorkItemTitle;
@@ -79,10 +100,14 @@ const settleAcceptanceOwners = async (runtime: CoordinatorRuntime): Promise<void
   for (const approval of loadApprovals(runtime.database)) {
     if (runtime.schedulerStopped) return;
     const workItem = getWorkItem(runtime, approval.workItemId);
-    if (workItem.stage !== "AWAITING_ACCEPTANCE" || workItem.status !== "ACTIVE" ||
-        runtime.operatorMutations.has(workItem.id)) continue;
+    if (
+      workItem.stage !== "AWAITING_ACCEPTANCE" ||
+      workItem.status !== "ACTIVE" ||
+      runtime.operatorMutations.has(workItem.id)
+    )
+      continue;
     const history = loadCandidateReviewEvents(runtime.database, approval.id);
-    if (history.length === 0 || history.some(value => candidateReviewEventIsTerminal(value.event.tag))) continue;
+    if (history.length === 0 || history.some((value) => candidateReviewEventIsTerminal(value.event.tag))) continue;
     try {
       await settleCandidateVerification(runtime, workItem.id, approval.id, history.length, requestCoalescedRefill);
     } catch (error) {
@@ -108,12 +133,7 @@ const continuationForLiveRunningTask = async (
   running: RunningExecutionTask,
 ): Promise<Run | null> => {
   try {
-    return await continuationForRunningTask(
-      runtime,
-      running.workItem,
-      running.task,
-      running.approval,
-    );
+    return await continuationForRunningTask(runtime, running.workItem, running.task, running.approval);
   } catch (error) {
     const current = await runningTaskById(runtime, running.task.id);
     if (
@@ -149,13 +169,7 @@ const clearCoordinatorTimer = (runtime: CoordinatorRuntime): void => {
 
 const scheduleCoordinatorWake = (runtime: CoordinatorRuntime): void => {
   const state = continuationWake.get(runtime);
-  if (
-    state === undefined ||
-    state.paused ||
-    runtime.schedulerStopped ||
-    runtime.tickActive ||
-    state.inFlight !== null
-  )
+  if (state === undefined || state.paused || runtime.schedulerStopped || runtime.tickActive || state.inFlight !== null)
     return;
   if (runtime.schedulerTimer !== null) {
     if (!state.pending || state.immediateScheduled) return;
@@ -165,11 +179,7 @@ const scheduleCoordinatorWake = (runtime: CoordinatorRuntime): void => {
   state.immediateScheduled = immediate;
   const timer = setTimeout(
     () => {
-      if (
-        runtime.schedulerTimer !== timer ||
-        continuationWake.get(runtime) !== state
-      )
-        return;
+      if (runtime.schedulerTimer !== timer || continuationWake.get(runtime) !== state) return;
       runtime.schedulerTimer = null;
       state.immediateScheduled = false;
       if (runtime.schedulerStopped || state.paused) return;
@@ -185,8 +195,7 @@ const scheduleCoordinatorWake = (runtime: CoordinatorRuntime): void => {
         })
         .finally(() => {
           state.inFlight = null;
-          if (continuationWake.get(runtime) === state)
-            scheduleCoordinatorWake(runtime);
+          if (continuationWake.get(runtime) === state) scheduleCoordinatorWake(runtime);
         });
     },
     immediate ? 0 : schedulerIntervalMillis,
@@ -194,10 +203,8 @@ const scheduleCoordinatorWake = (runtime: CoordinatorRuntime): void => {
   runtime.schedulerTimer = timer;
 };
 
-export const requestCoalescedRefill = (
-  runtime: CoordinatorRuntime,
-): boolean => {
-  let state = continuationWake.get(runtime);
+export const requestCoalescedRefill = (runtime: CoordinatorRuntime): boolean => {
+  const state = continuationWake.get(runtime);
   if (runtime.schedulerStopped) return false;
   if (state === undefined) {
     // A sign-off or other producer may settle immediately before the first
@@ -224,12 +231,9 @@ const releaseCoordinatorDecision = (runtime: CoordinatorRuntime): void => {
   scheduleCoordinatorWake(runtime);
 };
 
-export const pauseCoordinatorScheduler = (
-  runtime: CoordinatorRuntime,
-): void => {
+export const pauseCoordinatorScheduler = (runtime: CoordinatorRuntime): void => {
   const state = continuationWake.get(runtime);
-  if (runtime.tickActive || state?.inFlight != null)
-    throw new TypeError("TICK_ALREADY_ACTIVE");
+  if (runtime.tickActive || state?.inFlight != null) throw new TypeError("TICK_ALREADY_ACTIVE");
   if (state !== undefined) {
     state.paused = true;
     state.immediateScheduled = false;
@@ -248,25 +252,15 @@ const driveExecutionTask = async (
   let next: Run | null = admittedRun;
   while (next !== null && !runtime.schedulerStopped) {
     const refreshed = await runningTaskById(runtime, taskId);
-    if (
-      refreshed === null ||
-      !repositoryRoots.includes(refreshed.workItem.repositoryRoot)
-    )
-      return;
+    if (refreshed === null || !repositoryRoots.includes(refreshed.workItem.repositoryRoot)) return;
     const active = activeExecutionRun(runtime, taskId);
     if (active?.id !== next.id) {
-      if (active !== null)
-        throw new TypeError("execution drive does not own the active Run");
+      if (active !== null) throw new TypeError("execution drive does not own the active Run");
       return;
     }
     const settledWorkItemId = refreshed.workItem.id;
     const settledApprovalId = refreshed.approval.id;
-    await executePostSignoffRun(
-      runtime,
-      next,
-      refreshed.task,
-      refreshed.approval,
-    );
+    await executePostSignoffRun(runtime, next, refreshed.task, refreshed.approval);
     // The final task may have opened QA. Settle that owner before the drive
     // releases it; settlement consumes no task slot and never reexecutes a
     // successful task.
@@ -275,7 +269,13 @@ const driveExecutionTask = async (
       const sequence = loadCandidateReviewEvents(runtime.database, settledApprovalId).length;
       if (owner.stage === "AWAITING_ACCEPTANCE" && owner.status === "ACTIVE" && sequence > 0) {
         try {
-          await settleCandidateVerification(runtime, settledWorkItemId, settledApprovalId, sequence, requestCoalescedRefill);
+          await settleCandidateVerification(
+            runtime,
+            settledWorkItemId,
+            settledApprovalId,
+            sequence,
+            requestCoalescedRefill,
+          );
         } catch (error) {
           rethrowUnprovedInfrastructureFailure(runtime, error);
           if (!candidateReviewObservationBlocksAdmission(error))
@@ -284,15 +284,10 @@ const driveExecutionTask = async (
       }
     }
     if (activeExecutionRun(runtime, taskId) !== null)
-      throw new TypeError(
-        "execution Run did not settle; defer after exact effect drain",
-      );
+      throw new TypeError("execution Run did not settle; defer after exact effect drain");
     if (runtime.schedulerStopped) return;
     const current = await runningTaskById(runtime, taskId);
-    next =
-      current === null
-        ? null
-        : await continuationForLiveRunningTask(runtime, current);
+    next = current === null ? null : await continuationForLiveRunningTask(runtime, current);
   }
 };
 
@@ -302,13 +297,8 @@ const trackExecutionDrive = (
   repositoryRoots: readonly string[],
   admittedRun: Run,
 ): void => {
-  if (
-    runtime.executionDrives.has(taskId) ||
-    admittedRun.executionTaskId !== taskId
-  )
-    throw new TypeError(
-      "execution drive admission identity is already owned or inconsistent",
-    );
+  if (runtime.executionDrives.has(taskId) || admittedRun.executionTaskId !== taskId)
+    throw new TypeError("execution drive admission identity is already owned or inconsistent");
   // Register synchronously before invoking a productive effect or releasing
   // the admission pass. Rejection retains the slot if drainage is unproved.
   const drive = Promise.resolve().then(async () => {
@@ -329,10 +319,7 @@ const trackExecutionDrive = (
           runtime.executionGateAborts.has(run.id),
       )
     )
-      throw latchRuntimeInfrastructureFault(
-        runtime,
-        new TypeError("execution drive retains unproved effect custody"),
-      );
+      throw latchRuntimeInfrastructureFault(runtime, new TypeError("execution drive retains unproved effect custody"));
     requireRuntimeInfrastructureSound(runtime);
     runtime.executionDrives.delete(taskId);
     // An unresolved local proof must not generate an immediate retry loop.
@@ -345,9 +332,7 @@ const trackExecutionDrive = (
   });
 };
 
-export const waitForExecutionDrains = async (
-  runtime: CoordinatorRuntime,
-): Promise<void> => {
+export const waitForExecutionDrains = async (runtime: CoordinatorRuntime): Promise<void> => {
   while (runtime.executionDrives.size > 0) {
     await Promise.all([...runtime.executionDrives.values()]);
   }
@@ -378,10 +363,8 @@ const recoverExactRunningTask = async (
   workItemId: WorkItemId,
   roots: readonly string[],
 ): Promise<RunningExecutionTask | null> => {
-  if (!recoveryOwnerIsAvailable(runtime, taskId, workItemId, roots))
-    return null;
-  if (runHistoryForTask(runtime, taskId).length === 0)
-    throw new TypeError("RUNNING ExecutionTask has no Run history");
+  if (!recoveryOwnerIsAvailable(runtime, taskId, workItemId, roots)) return null;
+  if (runHistoryForTask(runtime, taskId).length === 0) throw new TypeError("RUNNING ExecutionTask has no Run history");
   let running = await runningTaskById(runtime, taskId);
   if (
     running === null ||
@@ -391,12 +374,7 @@ const recoverExactRunningTask = async (
     return null;
   const abandoned = activeExecutionRun(runtime, taskId);
   if (abandoned !== null) {
-    await recoverInterruptedExecutionRun(
-      runtime,
-      abandoned,
-      running.approval,
-      running.task,
-    );
+    await recoverInterruptedExecutionRun(runtime, abandoned, running.approval, running.task);
     running = await runningTaskById(runtime, taskId);
   }
   return running;
@@ -408,14 +386,9 @@ const settleInterruptedExecutionOwners = async (
   runtime: CoordinatorRuntime,
   roots: readonly string[],
 ): Promise<void> => {
-  for (const [taskId, , workItemId] of loadRunningExecutionTaskLinks(
-    runtime.database,
-  )) {
+  for (const [taskId, , workItemId] of loadRunningExecutionTaskLinks(runtime.database)) {
     if (!executionAdmissionHasCapacity(runtime)) break;
-    if (
-      !recoveryOwnerIsAvailable(runtime, taskId, workItemId, roots) ||
-      activeExecutionRun(runtime, taskId) === null
-    )
+    if (!recoveryOwnerIsAvailable(runtime, taskId, workItemId, roots) || activeExecutionRun(runtime, taskId) === null)
       continue;
     try {
       await recoverExactRunningTask(runtime, taskId, workItemId, roots);
@@ -437,16 +410,12 @@ export const runCoordinatorTick = async (
   try {
     await reconcilePendingArtifactProposals(runtime, reconciliationRoots);
     requireRuntimeInfrastructureSound(runtime);
-    const repositoryRoots =
-      productiveRoots === undefined
-        ? reconciliationRoots
-        : await productiveRoots();
+    const repositoryRoots = productiveRoots === undefined ? reconciliationRoots : await productiveRoots();
     requireRuntimeInfrastructureSound(runtime);
     // Shutdown has fenced new scheduler-owned work. Do not enter the
     // readiness-independent recovery pass for durable RUNNING history; that
     // history is cold-recovery state, not live effect custody of this stop.
-    if (runtime.schedulerStopped)
-      return { result: "NO_WORK", executionTaskId: null, runId: null };
+    if (runtime.schedulerStopped) return { result: "NO_WORK", executionTaskId: null, runId: null };
     await settleInterruptedExecutionOwners(
       runtime,
       reconciliationRoots.filter((root) => !repositoryRoots.includes(root)),
@@ -478,49 +447,19 @@ export const runCoordinatorTick = async (
           (firstTraversal && admittedFirstTraversal.has(workItemId))
         )
           continue;
-        if (
-          !recoveryOwnerIsAvailable(
-            runtime,
-            taskId,
-            workItemId,
-            repositoryRoots,
-          )
-        )
-          continue;
+        if (!recoveryOwnerIsAvailable(runtime, taskId, workItemId, repositoryRoots)) continue;
         attempted.add(taskId);
         try {
-          const running = await recoverExactRunningTask(
-            runtime,
-            taskId,
-            workItemId,
-            repositoryRoots,
-          );
-          if (
-            running === null ||
-            !recoveryOwnerIsAvailable(
-              runtime,
-              taskId,
-              workItemId,
-              repositoryRoots,
-            )
-          )
-            continue;
-          const continuation = await continuationForLiveRunningTask(
-            runtime,
-            running,
-          );
+          const running = await recoverExactRunningTask(runtime, taskId, workItemId, repositoryRoots);
+          if (running === null || !recoveryOwnerIsAvailable(runtime, taskId, workItemId, repositoryRoots)) continue;
+          const continuation = await continuationForLiveRunningTask(runtime, running);
           if (continuation === null) continue;
           trackExecutionDrive(runtime, taskId, repositoryRoots, continuation);
           admittedFirstTraversal.add(workItemId);
-          if (dispatched === null)
-            dispatched = { executionTaskId: taskId, runId: continuation.id };
+          if (dispatched === null) dispatched = { executionTaskId: taskId, runId: continuation.id };
         } catch (error) {
           rethrowUnprovedInfrastructureFailure(runtime, error);
-          if (
-            error instanceof TypeError &&
-            error.message === "RUNNING ExecutionTask has no Run history"
-          )
-            throw error;
+          if (error instanceof TypeError && error.message === "RUNNING ExecutionTask has no Run history") throw error;
           refused.add(taskId);
           console.error("Order deferred exact execution owner", taskId, error);
         }
@@ -545,12 +484,7 @@ export const runCoordinatorTick = async (
         break;
       }
       if (firstTraversal) admittedFirstTraversal.add(started.workItem.id);
-      trackExecutionDrive(
-        runtime,
-        started.task.id,
-        repositoryRoots,
-        started.run,
-      );
+      trackExecutionDrive(runtime, started.task.id, repositoryRoots, started.run);
       if (dispatched === null) {
         dispatched = {
           executionTaskId: started.task.id,
@@ -583,9 +517,7 @@ export const recoverInterruptedRuns = async (
     await reconcilePendingArtifactProposals(runtime, repositoryRoots);
     for (const run of loadRunningRuns(runtime.database)) {
       if (run.role !== "STAGE") continue;
-      withTransaction(runtime.database, () =>
-        settleInterruptedStageRun(runtime, run.id),
-      );
+      withTransaction(runtime.database, () => settleInterruptedStageRun(runtime, run.id));
     }
     await settleInterruptedExecutionOwners(runtime, repositoryRoots);
   } catch (error) {
@@ -603,18 +535,15 @@ export const resumeWorkItem = (
   expected?: Readonly<{ approvalId: Approval["id"]; runId: RunId }>,
 ): Promise<WorkItem> =>
   (async () => {
-    const resumed = await withWorkItemOperatorMutation(
-      runtime,
-      workItemId,
-      () =>
-        resumeWorkItemUnlocked(
-          runtime,
-          workItemId,
-          executionTaskId,
-          expected,
-          trackExecutionDrive,
-          releaseCoordinatorDecision,
-        ),
+    const resumed = await withWorkItemOperatorMutation(runtime, workItemId, () =>
+      resumeWorkItemUnlocked(
+        runtime,
+        workItemId,
+        executionTaskId,
+        expected,
+        trackExecutionDrive,
+        releaseCoordinatorDecision,
+      ),
     );
     requestCoalescedRefill(runtime);
     return resumed;
@@ -652,8 +581,7 @@ export const startCoordinatorScheduler = async (
 ): Promise<void> => {
   requireRuntimeInfrastructureSound(runtime);
   const previous = continuationWake.get(runtime);
-  if (runtime.tickActive || previous?.inFlight != null)
-    throw new TypeError("TICK_ALREADY_ACTIVE");
+  if (runtime.tickActive || previous?.inFlight != null) throw new TypeError("TICK_ALREADY_ACTIVE");
   clearCoordinatorTimer(runtime);
   runtime.schedulerStopped = false;
   const state: CoordinatorWake = {
@@ -669,8 +597,7 @@ export const startCoordinatorScheduler = async (
   try {
     await initial;
   } catch (error) {
-    if (continuationWake.get(runtime) === state)
-      continuationWake.delete(runtime);
+    if (continuationWake.get(runtime) === state) continuationWake.delete(runtime);
     throw error;
   } finally {
     state.inFlight = null;
@@ -678,9 +605,7 @@ export const startCoordinatorScheduler = async (
   if (continuationWake.get(runtime) === state) armScheduler(runtime, tick);
 };
 
-export const stopCoordinatorScheduler = async (
-  runtime: CoordinatorRuntime,
-): Promise<void> => {
+export const stopCoordinatorScheduler = async (runtime: CoordinatorRuntime): Promise<void> => {
   runtime.schedulerStopped = true;
   const state = continuationWake.get(runtime);
   if (state !== undefined) {
@@ -692,12 +617,9 @@ export const stopCoordinatorScheduler = async (
     // Stop live effects before awaiting scheduler bookkeeping. An in-flight
     // decision pass may be settling a cold owner whose stale effect custody
     // must be interrupted before that pass can release its decision lock.
-    for (const controller of runtime.executionGateAborts.values())
-      controller.abort();
+    for (const controller of runtime.executionGateAborts.values()) controller.abort();
     const stops = await Promise.allSettled(
-      [...runtime.activeProviders.keys()].map((runId) =>
-        stopActiveProvider(runtime, runId),
-      ),
+      [...runtime.activeProviders.keys()].map((runId) => stopActiveProvider(runtime, runId)),
     );
     const failed = stops.filter((result) => result.status === "rejected");
     if (failed.length !== 0)
@@ -708,11 +630,7 @@ export const stopCoordinatorScheduler = async (
     await state?.inFlight?.catch(() => undefined);
     while (runtime.tickActive) await Bun.sleep(10);
     continuationWake.delete(runtime);
-    await Promise.all(
-      [...runtime.stageTurnTasks.values()].map((task) =>
-        task.catch(() => undefined),
-      ),
-    );
+    await Promise.all([...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)));
     await waitForExecutionDrains(runtime);
     if (
       runtime.activeProviders.size !== 0 ||
@@ -729,9 +647,24 @@ export const stopCoordinatorScheduler = async (
 };
 
 export {
-  createCoordinatorRuntime,
-  type CoordinatorRuntime,
-} from "./runtime.ts";
+  computeSignoffPackage,
+  listExecutionTasks,
+  observeApprovalArtifacts,
+  observeApprovalHistory,
+  observeCurrentApproval,
+  observeExecutionAuthorityCurrentness,
+  observeSignoffPackageArtifacts,
+  signoffPackageForWorkItem,
+} from "./approval-authority.ts";
+export {
+  getWorkItem,
+  listArtifacts,
+} from "./authority.ts";
+export { reconcileWorkItemAuthority } from "./authority-reconciliation.ts";
+export {
+  acceptanceObservationCodeForFailure,
+  observeCandidateReviewEvents,
+} from "./candidate-proof.ts";
 export {
   getRun,
   listRunEvents,
@@ -739,24 +672,9 @@ export {
 } from "./run.ts";
 export { readReferencedEvidence } from "./run-evidence.ts";
 export {
-  getWorkItem,
-  listArtifacts,
-} from "./authority.ts";
-export {
-  listExecutionTasks,
-  computeSignoffPackage,
-  observeCurrentApproval,
-  observeExecutionAuthorityCurrentness,
-  observeApprovalHistory,
-  observeApprovalArtifacts,
-  signoffPackageForWorkItem,
-  observeSignoffPackageArtifacts,
-} from "./approval-authority.ts";
-export {
-  observeCandidateReviewEvents,
-  acceptanceObservationCodeForFailure,
-} from "./candidate-proof.ts";
-export { reconcileWorkItemAuthority } from "./authority-reconciliation.ts";
+  type CoordinatorRuntime,
+  createCoordinatorRuntime,
+} from "./runtime.ts";
 
 export const signOffWorkItem = async (
   runtime: CoordinatorRuntime,
@@ -764,12 +682,7 @@ export const signOffWorkItem = async (
   expectedPackageHash: Sha256,
   approvedBy: string,
 ): Promise<Approval> => {
-  const approval = await commitSignOffWorkItem(
-    runtime,
-    workItemId,
-    expectedPackageHash,
-    approvedBy,
-  );
+  const approval = await commitSignOffWorkItem(runtime, workItemId, expectedPackageHash, approvedBy);
   requestCoalescedRefill(runtime);
   return approval;
 };
@@ -779,14 +692,14 @@ export {
   readArtifactProposalTarget,
   rejectArtifactProposal,
 } from "./proposal-publication.ts";
-export { submitStageDecision } from "./stage-settlement.ts";
+export {
+  resumeStageAfterSourceWrite,
+  startAcceptedConformanceRun,
+  startStageRun,
+  submitRunInput,
+  submitStageDecision,
+} from "./stage.ts";
 export {
   observeStageAuthorityCurrentness,
   reconcileStageAuthority,
 } from "./stage-currentness.ts";
-export {
-  startStageRun,
-  startAcceptedConformanceRun,
-  resumeStageAfterSourceWrite,
-  submitRunInput,
-} from "./stage.ts";

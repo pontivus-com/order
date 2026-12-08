@@ -21,8 +21,7 @@ export type ProposalChangeSegment = Readonly<{
   structural: boolean;
 }>;
 
-export type MarkdownBlockParser =
-  (text: string) => readonly MarkdownStructuralBlock[];
+export type MarkdownBlockParser = (text: string) => readonly MarkdownStructuralBlock[];
 
 // Block kinds whose complete rendering is self-contained and shows the changed
 // literal. Tables, HTML, comments and link-reference definitions are excluded:
@@ -51,9 +50,7 @@ const structuralBlockTypes: ReadonlySet<string> = new Set([
 // reference definition or a footnote. Continuation dependencies are rejected
 // separately by requiring the block to be enclosed by the run.
 const blockSourceIsSelfContained = (source: string): boolean =>
-  !/<[A-Za-z!/?]/.test(source) &&
-  !/^[ \t]*(?:[-*+]|\d+[.)])?[ \t]*\[[^\]]+\]:/m.test(source) &&
-  !/\[\^/.test(source);
+  !/<[A-Za-z!/?]/.test(source) && !/^[ \t]*(?:[-*+]|\d+[.)])?[ \t]*\[[^\]]+\]:/m.test(source) && !/\[\^/.test(source);
 
 const structuralIntervals = (
   blocks: readonly MarkdownStructuralBlock[],
@@ -93,8 +90,8 @@ const absorbSeparators = (
   const result = intervals.map((interval) => ({ from: interval.from, to: interval.to }));
   for (let index = 0; index < result.length; index += 1) {
     const current = result[index]!;
-    const previousEnd = index === 0 ? 0 : result[index - 1]!.to;
-    const nextStart = index === result.length - 1 ? text.length : result[index + 1]!.from;
+    const previousEnd = index === 0 ? 0 : result[index - 1]?.to;
+    const nextStart = index === result.length - 1 ? text.length : result[index + 1]?.from;
     while (current.from > previousEnd && /[ \t\r\n]/.test(text[current.from - 1]!)) current.from -= 1;
     while (current.to < nextStart && /[ \t\r\n]/.test(text[current.to]!)) current.to += 1;
   }
@@ -125,32 +122,32 @@ export const classifyProposalChangeSegments = (
   parseBlocks: MarkdownBlockParser,
 ): readonly (readonly ProposalChangeSegment[])[] => {
   if (runs.length === 0) return [];
-  const original = runs.map((run) => run.kind === "added" ? "" : run.text).join("");
-  const postimage = runs.map((run) => run.kind === "removed" ? "" : run.text).join("");
+  const original = runs.map((run) => (run.kind === "added" ? "" : run.text)).join("");
+  const postimage = runs.map((run) => (run.kind === "removed" ? "" : run.text)).join("");
   const originalBlocks = runs.some((run) => run.kind !== "added") ? parseBlocks(original) : [];
   const postimageBlocks = runs.some((run) => run.kind !== "removed") ? parseBlocks(postimage) : [];
   let originalOffset = 0;
   let postimageOffset = 0;
   return runs.map((run) => {
-    const inOriginal = run.kind === "added"
-      ? []
-      : structuralIntervals(originalBlocks, run.text, originalOffset, run.text.length);
-    const inPostimage = run.kind === "removed"
-      ? []
-      : structuralIntervals(postimageBlocks, run.text, postimageOffset, run.text.length);
+    const inOriginal =
+      run.kind === "added" ? [] : structuralIntervals(originalBlocks, run.text, originalOffset, run.text.length);
+    const inPostimage =
+      run.kind === "removed" ? [] : structuralIntervals(postimageBlocks, run.text, postimageOffset, run.text.length);
     // Unchanged context must be safe in both documents: the same run-local span
     // must delimit a complete block of the same kind in the original and the
     // postimage. Removed material is judged in the original and added material
     // in the postimage.
-    const safe = run.kind === "context"
-      ? inOriginal.filter((block) =>
-          inPostimage.some((other) =>
-            other.from === block.from && other.to === block.to && other.type === block.type))
-      : run.kind === "added" ? inPostimage : inOriginal;
-    const segments = segmentsForRun(
-      run,
-      absorbSeparators(run.text, mergeContiguous(safe)),
-    );
+    const safe =
+      run.kind === "context"
+        ? inOriginal.filter((block) =>
+            inPostimage.some(
+              (other) => other.from === block.from && other.to === block.to && other.type === block.type,
+            ),
+          )
+        : run.kind === "added"
+          ? inPostimage
+          : inOriginal;
+    const segments = segmentsForRun(run, absorbSeparators(run.text, mergeContiguous(safe)));
     if (run.kind !== "added") originalOffset += run.text.length;
     if (run.kind !== "removed") postimageOffset += run.text.length;
     return segments;

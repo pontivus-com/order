@@ -1,40 +1,44 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { type ReactNode, useEffect, useState } from "react";
 
-import type { Approval, ArtifactRef, ExecutionTask, Sha256, SignoffPackage, SignedTaskDefinition, WorkItem } from "../../src/core/contracts.ts";
-
-import * as api from "./http.ts";
+import type {
+  Approval,
+  ArtifactRef,
+  ExecutionTask,
+  Sha256,
+  SignedTaskDefinition,
+  SignoffPackage,
+  WorkItem,
+} from "../../src/core/contracts.ts";
+import { signoffOwnerIsAdmitted, signoffPackageIsAdmitted } from "../../src/core/lifecycle";
+import type { MaterialPresentationState } from "../../src/core/workflow-observation";
 import { ReadOnlyLifecycleDocumentMaterial } from "./DocumentWorkspace.tsx";
-import { invalidateWorkbenchMutation } from "./query-keys.ts";
-import { connectivityNoticeRequired, lifecycleArtifactLabel, lifecycleArtifactRoleRank, type WorkflowMaterial } from "./workbench-presentation.ts";
+import * as api from "./http.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
+import { WorkbenchFacts } from "./primitives/WorkbenchFacts.tsx";
 import { WorkbenchIcon } from "./primitives/WorkbenchIcon.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
-import { WorkbenchReview } from "./primitives/WorkbenchReview.tsx";
-import { WorkbenchFacts } from "./primitives/WorkbenchFacts.tsx";
 import { WorkbenchResourceList } from "./primitives/WorkbenchResourceList.tsx";
+import { WorkbenchReview } from "./primitives/WorkbenchReview.tsx";
 import { WorkbenchErrorState, WorkbenchState } from "./primitives/WorkbenchState.tsx";
-import { signoffOwnerIsAdmitted, signoffPackageIsAdmitted } from "../../src/core/stage-admission";
-import { type MaterialPresentationState } from "../../src/core/workflow-observation";
+import { invalidateWorkbenchMutation } from "./query-keys.ts";
+import {
+  connectivityNoticeRequired,
+  lifecycleArtifactLabel,
+  lifecycleArtifactRoleRank,
+  type WorkflowMaterial,
+} from "./workbench-presentation.ts";
 
-type ApprovalSelection = Extract<WorkflowMaterial, {kind:"APPROVAL_PACKAGE"}>;
+type ApprovalSelection = Extract<WorkflowMaterial, { kind: "APPROVAL_PACKAGE" }>;
 
-const packageDocumentRoles = new Set<ArtifactRef["role"]>([
-  "R1",
-  "R2",
-  "DESIGN",
-  "PLAN",
-  "R3",
-]);
+const packageDocumentRoles = new Set<ArtifactRef["role"]>(["R1", "R2", "DESIGN", "PLAN", "R3"]);
 
-const resourceItems = (
-  prefix: string,
-  values: readonly string[],
-) => values.map((value, index) => ({
-  id: prefix + ":" + index,
-  label: value,
-}));
+const resourceItems = (prefix: string, values: readonly string[]) =>
+  values.map((value, index) => ({
+    id: `${prefix}:${index}`,
+    label: value,
+  }));
 
 const taskStateLabel = (task: SignedTaskDefinition | ExecutionTask): string | null => {
   if (!("state" in task)) return null;
@@ -53,58 +57,62 @@ const taskStateLabel = (task: SignedTaskDefinition | ExecutionTask): string | nu
 };
 
 const signedValues = (values: readonly string[]): ReactNode =>
-  values.length === 0 ? "None" : (
-    <ul >
-      {values.map((value, index) => <li key={index}>{value}</li>)}
+  values.length === 0 ? (
+    "None"
+  ) : (
+    <ul>
+      {values.map((value, index) => (
+        <li key={index}>{value}</li>
+      ))}
     </ul>
   );
 
-const taskDetailSections = (
-  task: SignedTaskDefinition | ExecutionTask,
-) => [
-  {
-    id: "boundaries",
-    title: "Scope and boundaries",
-    description: "The authorized scope and exclusions govern implementation.",
-    content: (
-      <WorkbenchFacts
-        label="Task boundaries"
-        items={[
-          { id: "scope", label: "Scope", value: signedValues(task.scope), emphasis: "strong" },
-          { id: "exclusions", label: "Exclusions", value: signedValues(task.exclusions) },
-          { id: "dependencies", label: "Dependencies", value: signedValues(task.dependsOn) },
-        ]}
-      />
-    ),
-  },
-  {
-    id: "verification",
-    title: "Acceptance and authority",
-    content: (
-      <WorkbenchFacts
-        label="Verification and traceability"
-        items={[
-          { id: "acceptance", label: "Acceptance", value: signedValues(task.acceptanceRefs) },
-          { id: "gates", label: "Gates", value: signedValues(task.gateIds) },
-          { id: "authority", label: "Authority", value: signedValues(task.authorityRefs) },
-          { id: "concerns", label: "Concerns", value: signedValues(task.concernIds) },
-        ]}
-      />
-    ),
-  },
-  {
-    id: "change-surface",
-    title: "Expected change surface",
-    description: "Physical change forecast, not an additional scope boundary.",
-    content: task.changeSurface.length === 0 ? (
-      <WorkbenchFacts items={[{ id: "forecast", label: "Forecast", value: "None" }]} />
-    ) : task.changeSurface.length === 1 ? (
-      <WorkbenchFacts items={[{ id: "forecast", label: "Forecast", value: task.changeSurface[0] }]} />
-    ) : (
-      <WorkbenchResourceList items={resourceItems("change", task.changeSurface)} />
-    ),
-  },
-] as const;
+const taskDetailSections = (task: SignedTaskDefinition | ExecutionTask) =>
+  [
+    {
+      id: "boundaries",
+      title: "Scope and boundaries",
+      description: "The authorized scope and exclusions govern implementation.",
+      content: (
+        <WorkbenchFacts
+          label="Task boundaries"
+          items={[
+            { id: "scope", label: "Scope", value: signedValues(task.scope), emphasis: "strong" },
+            { id: "exclusions", label: "Exclusions", value: signedValues(task.exclusions) },
+            { id: "dependencies", label: "Dependencies", value: signedValues(task.dependsOn) },
+          ]}
+        />
+      ),
+    },
+    {
+      id: "verification",
+      title: "Acceptance and authority",
+      content: (
+        <WorkbenchFacts
+          label="Verification and traceability"
+          items={[
+            { id: "acceptance", label: "Acceptance", value: signedValues(task.acceptanceRefs) },
+            { id: "gates", label: "Gates", value: signedValues(task.gateIds) },
+            { id: "authority", label: "Authority", value: signedValues(task.authorityRefs) },
+            { id: "concerns", label: "Concerns", value: signedValues(task.concernIds) },
+          ]}
+        />
+      ),
+    },
+    {
+      id: "change-surface",
+      title: "Expected change surface",
+      description: "Physical change forecast, not an additional scope boundary.",
+      content:
+        task.changeSurface.length === 0 ? (
+          <WorkbenchFacts items={[{ id: "forecast", label: "Forecast", value: "None" }]} />
+        ) : task.changeSurface.length === 1 ? (
+          <WorkbenchFacts items={[{ id: "forecast", label: "Forecast", value: task.changeSurface[0] }]} />
+        ) : (
+          <WorkbenchResourceList items={resourceItems("change", task.changeSurface)} />
+        ),
+    },
+  ] as const;
 
 export const SignoffReview = ({
   workItem,
@@ -158,30 +166,40 @@ export const SignoffReview = ({
   onMutationError?: (error: unknown) => void;
 }>) => {
   const queryClient = useQueryClient();
-  const selectDetail = (detail: {artifactId?: ArtifactRef["id"]; taskId?: string} = {}): void =>
-    onSelectionChange({kind:"APPROVAL_PACKAGE",approvalId:selection.approvalId,
-      packageHash:selection.packageHash,...detail});
+  const selectDetail = (detail: { artifactId?: ArtifactRef["id"]; taskId?: string } = {}): void =>
+    onSelectionChange({
+      kind: "APPROVAL_PACKAGE",
+      approvalId: selection.approvalId,
+      packageHash: selection.packageHash,
+      ...detail,
+    });
   const [approvedBy, setApprovedBy] = useState("");
 
   const prospectiveSelection = selectedApproval === null && selection.approvalId === undefined && packageValue !== null;
-  const currentApproval = !packageSuperseded && signoffOwnerIsAdmitted(workItem) && selectedApproval === null && selection.approvalId === undefined;
+  const currentApproval =
+    !packageSuperseded &&
+    signoffOwnerIsAdmitted(workItem) &&
+    selectedApproval === null &&
+    selection.approvalId === undefined;
   const currentTasks = packageValue?.taskBlock.tasks ?? [];
   const approvalCompleted = selectedApproval !== null;
   const packageArtifacts = artifacts
     .filter((artifact) => packageDocumentRoles.has(artifact.role))
-    .sort((left, right) =>
-      lifecycleArtifactRoleRank(left.role) - lifecycleArtifactRoleRank(right.role) ||
-      left.repositoryPath.localeCompare(right.repositoryPath));
+    .sort(
+      (left, right) =>
+        lifecycleArtifactRoleRank(left.role) - lifecycleArtifactRoleRank(right.role) ||
+        left.repositoryPath.localeCompare(right.repositoryPath),
+    );
 
   const selectedArtifact =
     selection.artifactId !== undefined
-      ? packageArtifacts.find((artifact) => artifact.id === selection.artifactId) ?? null
+      ? (packageArtifacts.find((artifact) => artifact.id === selection.artifactId) ?? null)
       : null;
   const selectedTask =
     selection.taskId !== undefined
       ? prospectiveSelection
-        ? currentTasks.find((task) => task.id === selection.taskId) ?? null
-        : tasks.find((task) => task.id === selection.taskId) ?? null
+        ? (currentTasks.find((task) => task.id === selection.taskId) ?? null)
+        : (tasks.find((task) => task.id === selection.taskId) ?? null)
       : null;
 
   useEffect(() => {
@@ -189,29 +207,35 @@ export const SignoffReview = ({
     onContextDocumentChange(null, null);
   }, [onContextDocumentChange, selectedArtifact]);
 
-  const invalidate = (): Promise<void> =>
-    invalidateWorkbenchMutation(queryClient, workItem.id);
+  const invalidate = (): Promise<void> => invalidateWorkbenchMutation(queryClient, workItem.id);
 
   // One stable decision slot: retained review/input stay mounted, and only the
   // affected sign-off action is disabled when its required proof is missing.
-  const signoffProofMissing =
-    packageSuperseded ? "The inspected package was superseded."
-      : packageStale ? "The approved authority is stale."
-      : packageValue === null ? "No exact package observation is available."
-      : !signoffPackageIsAdmitted(workItem, selection.packageHash, packageValue.packageHash) ? "The selected package identity changed."
-      : artifacts.length === 0 ? "The exact package closure is unavailable."
-      : artifactsError !== null ? "Package artifact proof failed."
-      : null;
+  const signoffProofMissing = packageSuperseded
+    ? "The inspected package was superseded."
+    : packageStale
+      ? "The approved authority is stale."
+      : packageValue === null
+        ? "No exact package observation is available."
+        : !signoffPackageIsAdmitted(workItem, selection.packageHash, packageValue.packageHash)
+          ? "The selected package identity changed."
+          : artifacts.length === 0
+            ? "The exact package closure is unavailable."
+            : artifactsError !== null
+              ? "Package artifact proof failed."
+              : null;
   const signoff = useMutation({
     mutationFn: () => {
-      if (!currentApproval || mutationsDisabled || packageValue === null || signoffProofMissing !== null || approvedBy.trim().length === 0) {
+      if (
+        !currentApproval ||
+        mutationsDisabled ||
+        packageValue === null ||
+        signoffProofMissing !== null ||
+        approvedBy.trim().length === 0
+      ) {
         throw new TypeError("current sign-off package is unavailable");
       }
-      return api.signOffWorkItem(
-        workItem.id,
-        packageValue.packageHash,
-        approvedBy.trim(),
-      );
+      return api.signOffWorkItem(workItem.id, packageValue.packageHash, approvedBy.trim());
     },
     onSuccess: async () => {
       setApprovedBy("");
@@ -240,10 +264,7 @@ export const SignoffReview = ({
   // Cold absence is the only loading state. An ordinary same-key fetch or a
   // failed background retrieval with retained data keeps the exact package,
   // artifact selection, review and operator input mounted.
-  if (
-    !retainedReview && (artifactsPending ||
-    (currentApproval ? packageFetching : tasksPending))
-  ) {
+  if (!retainedReview && (artifactsPending || (currentApproval ? packageFetching : tasksPending))) {
     return (
       <div data-testid="review-workspace">
         <WorkbenchState
@@ -256,8 +277,9 @@ export const SignoffReview = ({
 
   // A genuine identity change is explicit; a failed refresh with retained data
   // stays inspectable and gates only the affected sign-off action.
-  if (!retainedReview && (artifactsError !== null ||
-    (currentApproval ? packageError !== null && !packageStale : tasksError !== null))
+  if (
+    !retainedReview &&
+    (artifactsError !== null || (currentApproval ? packageError !== null && !packageStale : tasksError !== null))
   ) {
     const error = artifactsError ?? (currentApproval ? packageError : tasksError);
     return (
@@ -282,7 +304,13 @@ export const SignoffReview = ({
           />
           {reviewAction}
         </div>
-        {packageSuperseded ? <WorkbenchState kind="empty" title="Inspected package is no longer current" description="This document belongs to the superseded package." /> : null}
+        {packageSuperseded ? (
+          <WorkbenchState
+            kind="empty"
+            title="Inspected package is no longer current"
+            description="This document belongs to the superseded package."
+          />
+        ) : null}
         {selectedArtifact === null ? (
           <WorkbenchState kind="empty" title="Governed document is no longer available" />
         ) : (
@@ -303,14 +331,22 @@ export const SignoffReview = ({
   if (selection.taskId !== undefined && selectedTask === null) {
     return (
       <div data-testid="review-workspace">
-        <WorkbenchState kind="empty" title="Signed task is no longer available"
-          action={<><WorkbenchAction label="Back to Approval" onClick={() => selectDetail()} />{reviewAction}</>} />
+        <WorkbenchState
+          kind="empty"
+          title="Signed task is no longer available"
+          action={
+            <>
+              <WorkbenchAction label="Back to Approval" onClick={() => selectDetail()} />
+              {reviewAction}
+            </>
+          }
+        />
       </div>
     );
   }
 
   const taskItems = (prospectiveSelection ? currentTasks : tasks).map((task, index) => ({
-    id: "task:" + task.id,
+    id: `task:${task.id}`,
     label: task.objective,
     detail:
       task.scope.length +
@@ -322,61 +358,61 @@ export const SignoffReview = ({
       (task.gateIds.length === 1 ? "" : "s"),
     action: (
       <WorkbenchAction
-        label={"View task " + (index + 1)}
+        label={`View task ${index + 1}`}
         icon={<WorkbenchIcon name="execution" />}
         tone="secondary"
-        onClick={() => selectDetail({taskId:task.id})}
+        onClick={() => selectDetail({ taskId: task.id })}
       />
     ),
   }));
 
   const documentItems = packageArtifacts.map((artifact) => ({
-    id: "artifact:" + artifact.id,
+    id: `artifact:${artifact.id}`,
     label: lifecycleArtifactLabel(artifact.role),
     action: (
       <WorkbenchAction
-        label={"View " + lifecycleArtifactLabel(artifact.role)}
+        label={`View ${lifecycleArtifactLabel(artifact.role)}`}
         icon={<WorkbenchIcon name="document" />}
         tone="secondary"
-        onClick={() => selectDetail({artifactId:artifact.id})}
+        onClick={() => selectDetail({ artifactId: artifact.id })}
       />
     ),
   }));
 
   const verdict = packageSuperseded
     ? {
-      label: "Inspected package is no longer current",
-      description: "This historical package is read-only. Return to the current work to review a replacement.",
-      tone: "warning" as const,
-      currentness: "Historical package",
-    }
-    : packageStale
-    ? {
-      label: "Package stale",
-      description: "Sign-off is unavailable while ownership returns upstream.",
-      tone: "warning" as const,
-      currentness: "Historical package",
-    }
-    : currentApproval
-      ? {
-        label: "Ready for sign-off",
-        description: "The current readiness result admits this exact package for authorization.",
-        tone: "success" as const,
-        currentness: "Current package",
+        label: "Inspected package is no longer current",
+        description: "This historical package is read-only. Return to the current work to review a replacement.",
+        tone: "warning" as const,
+        currentness: "Historical package",
       }
-      : approvalCompleted
-        ? {
-          label: "Approved",
-          description: "This package has already been authorized.",
-          tone: "success" as const,
-          currentness: "Approval history",
+    : packageStale
+      ? {
+          label: "Package stale",
+          description: "Sign-off is unavailable while ownership returns upstream.",
+          tone: "warning" as const,
+          currentness: "Historical package",
         }
-        : {
-          label: "Returned before sign-off",
-          description: "Approval was reached without creating sign-off authority.",
-          tone: "neutral" as const,
-          currentness: "Approval history",
-        };
+      : currentApproval
+        ? {
+            label: "Ready for sign-off",
+            description: "The current readiness result admits this exact package for authorization.",
+            tone: "success" as const,
+            currentness: "Current package",
+          }
+        : approvalCompleted
+          ? {
+              label: "Approved",
+              description: "This package has already been authorized.",
+              tone: "success" as const,
+              currentness: "Approval history",
+            }
+          : {
+              label: "Returned before sign-off",
+              description: "Approval was reached without creating sign-off authority.",
+              tone: "neutral" as const,
+              currentness: "Approval history",
+            };
 
   const approvalDecision = currentApproval ? (
     <div className="order-approval-decision">
@@ -389,16 +425,18 @@ export const SignoffReview = ({
         width="100%"
       />
       {signoffProofMissing === null ? null : (
-        <WorkbenchNotice tone="warning" title="Sign off is unavailable"
-          description={signoffProofMissing + " The reviewed package and your input remain available."} />
+        <WorkbenchNotice
+          tone="warning"
+          title="Sign off is unavailable"
+          description={`${signoffProofMissing} The reviewed package and your input remain available.`}
+        />
       )}
       <WorkbenchAction
         label="Sign off exact package"
         tone="primary"
         loading={signoff.isPending}
         disabled={
-          mutationsDisabled || signoffProofMissing !== null ||
-          approvedBy.trim().length === 0 || signoff.isPending
+          mutationsDisabled || signoffProofMissing !== null || approvedBy.trim().length === 0 || signoff.isPending
         }
         onClick={() => signoff.mutate()}
       />
@@ -411,109 +449,155 @@ export const SignoffReview = ({
       ? undefined
       : taskState === null
         ? "Approval task detail"
-        : "Approval task detail · " + taskState;
+        : `Approval task detail · ${taskState}`;
 
   const sections =
     selectedTask === null
       ? [
-        {
-          id: "tasks",
-          title: packageSuperseded ? "Historical proposed tasks" : currentApproval ? "Signed tasks" : "Approved tasks",
-          content: taskItems.length === 1 ? (
-            <>
-              <WorkbenchFacts label="Signed task" items={[
-                { id: "objective", label: "Objective", value: taskItems[0]!.label, emphasis: "strong" },
-                { id: "scope-gates", label: "Authorization", value: taskItems[0]!.detail },
-              ]} />
-              <div className="order-inline-actions">{taskItems[0]!.action}</div>
-            </>
-          ) : (
-            <WorkbenchResourceList
-              items={taskItems}
-              empty={<WorkbenchState kind="empty" title="No signed tasks" />}
-            />
-          ),
-        },
-        {
-          id: "documents",
-          title: "Package documents",
-          content: (
-            <WorkbenchResourceList
-              items={documentItems}
-              empty={<WorkbenchState kind="empty" title={packageSuperseded ? "Exact historical package documents unavailable" : "No package documents"} />}
-            />
-          ),
-        },
-
-      ]
+          {
+            id: "tasks",
+            title: packageSuperseded
+              ? "Historical proposed tasks"
+              : currentApproval
+                ? "Signed tasks"
+                : "Approved tasks",
+            content:
+              taskItems.length === 1 ? (
+                <>
+                  <WorkbenchFacts
+                    label="Signed task"
+                    items={[
+                      { id: "objective", label: "Objective", value: taskItems[0]?.label, emphasis: "strong" },
+                      { id: "scope-gates", label: "Authorization", value: taskItems[0]?.detail },
+                    ]}
+                  />
+                  <div className="order-inline-actions">{taskItems[0]?.action}</div>
+                </>
+              ) : (
+                <WorkbenchResourceList
+                  items={taskItems}
+                  empty={<WorkbenchState kind="empty" title="No signed tasks" />}
+                />
+              ),
+          },
+          {
+            id: "documents",
+            title: "Package documents",
+            content: (
+              <WorkbenchResourceList
+                items={documentItems}
+                empty={
+                  <WorkbenchState
+                    kind="empty"
+                    title={
+                      packageSuperseded ? "Exact historical package documents unavailable" : "No package documents"
+                    }
+                  />
+                }
+              />
+            ),
+          },
+        ]
       : [...taskDetailSections(selectedTask)];
   const reviewSections = [
-    ...(selectedTask === null && (approvals.some(approval=>approval.id!==selectedApproval?.id) || selectedApproval !== null && workItem.stage==="AWAITING_SIGNOFF") ? [{
-      id:"approval-history", title:"Approval history",
-      content:<WorkbenchResourceList items={[
-        ...(workItem.stage === "AWAITING_SIGNOFF" && selectedApproval !== null ? [{
-          id:"prospective",label:"Current package",action:<WorkbenchAction label="View current package"
-            onClick={()=>onSelectionChange({kind:"APPROVAL_PACKAGE"})} />
-        }] : []),
-        ...approvals.filter(approval=>approval.id!==selectedApproval?.id).map(approval=>({
-          id:approval.id,label:"Approved "+new Date(approval.approvedAt).toLocaleString(),
-          action:<WorkbenchAction label={"View Approval "+new Date(approval.approvedAt).toLocaleString()}
-            onClick={()=>onSelectionChange({kind:"APPROVAL_PACKAGE",approvalId:approval.id})} />
-        }))
-      ]}/>
-    }] : []),
+    ...(selectedTask === null &&
+    (approvals.some((approval) => approval.id !== selectedApproval?.id) ||
+      (selectedApproval !== null && workItem.stage === "AWAITING_SIGNOFF"))
+      ? [
+          {
+            id: "approval-history",
+            title: "Approval history",
+            content: (
+              <WorkbenchResourceList
+                items={[
+                  ...(workItem.stage === "AWAITING_SIGNOFF" && selectedApproval !== null
+                    ? [
+                        {
+                          id: "prospective",
+                          label: "Current package",
+                          action: (
+                            <WorkbenchAction
+                              label="View current package"
+                              onClick={() => onSelectionChange({ kind: "APPROVAL_PACKAGE" })}
+                            />
+                          ),
+                        },
+                      ]
+                    : []),
+                  ...approvals
+                    .filter((approval) => approval.id !== selectedApproval?.id)
+                    .map((approval) => ({
+                      id: approval.id,
+                      label: `Approved ${new Date(approval.approvedAt).toLocaleString()}`,
+                      action: (
+                        <WorkbenchAction
+                          label={`View Approval ${new Date(approval.approvedAt).toLocaleString()}`}
+                          onClick={() => onSelectionChange({ kind: "APPROVAL_PACKAGE", approvalId: approval.id })}
+                        />
+                      ),
+                    })),
+                ]}
+              />
+            ),
+          },
+        ]
+      : []),
     ...(reviewNotice === undefined ? [] : [{ id: "notice", title: "Current package status", content: reviewNotice }]),
     ...(connectivityNoticeRequired(refreshFailures)
-      ? [{
-        id: "approval-connectivity",
-        title: "Approval observation",
-        content: (
-          <div data-testid="approval-connectivity-notice">
-            <WorkbenchNotice tone="warning" title="Approval observation is being retried"
-              description="The last coherent package, artifacts and review remain inspectable. Sign off stays disabled until proof is current." />
-          </div>
-        ),
-      }]
+      ? [
+          {
+            id: "approval-connectivity",
+            title: "Approval observation",
+            content: (
+              <div data-testid="approval-connectivity-notice">
+                <WorkbenchNotice
+                  tone="warning"
+                  title="Approval observation is being retried"
+                  description="The last coherent package, artifacts and review remain inspectable. Sign off stays disabled until proof is current."
+                />
+              </div>
+            ),
+          },
+        ]
       : []),
     ...sections,
     ...(signoff.error === null
-          ? []
-          : [{
+      ? []
+      : [
+          {
             id: "signoff-error",
             title: "Sign-off failed",
             content: (
               <WorkbenchErrorState
                 title="Sign-off failed"
-                description={signoff.error instanceof Error
-                  ? signoff.error.message
-                  : String(signoff.error)}
+                description={signoff.error instanceof Error ? signoff.error.message : String(signoff.error)}
               />
             ),
-          }]),
+          },
+        ]),
   ];
 
   const decisions =
-    selectedTask === null
-      ? reviewAction ?? approvalDecision
-      : (
-        <>
-          <WorkbenchAction
-            label="Back to Approval"
-            icon={<WorkbenchIcon name="back" />}
-            tone="ghost"
-            onClick={() => selectDetail()}
-          />
-          {currentApproval ? reviewAction ?? approvalDecision : reviewAction}
-        </>
-      );
+    selectedTask === null ? (
+      (reviewAction ?? approvalDecision)
+    ) : (
+      <>
+        <WorkbenchAction
+          label="Back to Approval"
+          icon={<WorkbenchIcon name="back" />}
+          tone="ghost"
+          onClick={() => selectDetail()}
+        />
+        {currentApproval ? (reviewAction ?? approvalDecision) : reviewAction}
+      </>
+    );
 
   return (
     <div className="order-review-workspace" data-testid="review-workspace">
       <WorkbenchReview
         title={selectedTask === null ? "Approval" : selectedTask.objective}
         description={
-          selectedTaskDescription ??
-          (currentApproval ? "Authorize the current governed package." : undefined)
+          selectedTaskDescription ?? (currentApproval ? "Authorize the current governed package." : undefined)
         }
         verdict={verdict}
         sections={reviewSections}

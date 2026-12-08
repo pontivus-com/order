@@ -3,7 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { RunEvent, WorkItem, WorkItemSourceDiagnostic } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
-import { sourceDiagnosticsForWorkItem, runIsActive } from "./workbench-presentation.ts";
+import { runIsActive, sourceDiagnosticsForWorkItem } from "./workbench-presentation.ts";
 
 // Command helpers are ordinary closures over their explicitly supplied owner
 // bindings. They deliberately call no React hooks: flattening them at the
@@ -23,13 +23,9 @@ export const createWorkItemRefreshCommand = ({
     if (acceptedEvent !== undefined) {
       const eventKey = workbenchQueryKeys.runEvents(acceptedEvent.runId);
       queryClient.setQueryData<readonly RunEvent[]>(eventKey, (current = []) => {
-        const byId = new Map(
-          [...current, acceptedEvent].map((event) => [event.id, event] as const),
-        );
+        const byId = new Map([...current, acceptedEvent].map((event) => [event.id, event] as const));
         return [...byId.values()].sort(
-          (left, right) =>
-            left.sequence - right.sequence ||
-            left.id.localeCompare(right.id),
+          (left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id),
         );
       });
     }
@@ -45,32 +41,39 @@ export const createWorkItemRefreshCommand = ({
   return { refreshWorkbenchMutation, invalidate };
 };
 
-export const createWorkItemMutationReporter = ({
-  workItem,
-  selectedWorkItemUpdatedAt,
-  observationVersion,
-  mutationConflictObservation,
-  mutationConflictWorkItemUpdatedAt,
-  setSourceSettlement,
-  setMutationConflict,
-}: Readonly<{
-  workItem: WorkItem;
-  selectedWorkItemUpdatedAt: number;
-  observationVersion: string;
-  mutationConflictObservation: { current: string | null };
-  mutationConflictWorkItemUpdatedAt: { current: number | null };
-  setSourceSettlement: (diagnostic: WorkItemSourceDiagnostic | null) => void;
-  setMutationConflict: (conflict: boolean) => void;
-}>) => (error: unknown): void => {
-  const diagnostic = api.sourceSettlementDiagnostic(error);
-  if (diagnostic !== null && diagnostic.projectId === workItem.projectId && diagnostic.workItemId === workItem.id && diagnostic.path === workItem.sourcePath) {
-    setSourceSettlement(diagnostic);
-  }
-  if (!api.isCurrentStateConflict(error)) return;
-  mutationConflictObservation.current = observationVersion;
-  mutationConflictWorkItemUpdatedAt.current = selectedWorkItemUpdatedAt;
-  setMutationConflict(true);
-};
+export const createWorkItemMutationReporter =
+  ({
+    workItem,
+    selectedWorkItemUpdatedAt,
+    observationVersion,
+    mutationConflictObservation,
+    mutationConflictWorkItemUpdatedAt,
+    setSourceSettlement,
+    setMutationConflict,
+  }: Readonly<{
+    workItem: WorkItem;
+    selectedWorkItemUpdatedAt: number;
+    observationVersion: string;
+    mutationConflictObservation: { current: string | null };
+    mutationConflictWorkItemUpdatedAt: { current: number | null };
+    setSourceSettlement: (diagnostic: WorkItemSourceDiagnostic | null) => void;
+    setMutationConflict: (conflict: boolean) => void;
+  }>) =>
+  (error: unknown): void => {
+    const diagnostic = api.sourceSettlementDiagnostic(error);
+    if (
+      diagnostic !== null &&
+      diagnostic.projectId === workItem.projectId &&
+      diagnostic.workItemId === workItem.id &&
+      diagnostic.path === workItem.sourcePath
+    ) {
+      setSourceSettlement(diagnostic);
+    }
+    if (!api.isCurrentStateConflict(error)) return;
+    mutationConflictObservation.current = observationVersion;
+    mutationConflictWorkItemUpdatedAt.current = selectedWorkItemUpdatedAt;
+    setMutationConflict(true);
+  };
 
 // Identity command configs are pure factories over explicitly supplied owner
 // bindings. The `useMutation` call itself stays at the component's original
@@ -105,7 +108,10 @@ export const createTitleMutationConfig = ({
     setTitleError(null);
     await invalidate();
   },
-  onError: async (error: unknown) => { reportMutationError(error); await invalidate(); },
+  onError: async (error: unknown) => {
+    reportMutationError(error);
+    await invalidate();
+  },
 });
 
 export const createArchiveMutationConfig = ({
@@ -143,9 +149,18 @@ export const createArchiveMutationConfig = ({
 });
 
 export const createStartMutationConfig = ({
-  queryClient, workItem, canStart, canRetry, dirty, recovery, currentStageRun,
-  currentStageEvents, followCurrentMaterial, setIndependentPredecessor,
-  invalidate, reportMutationError,
+  queryClient,
+  workItem,
+  canStart,
+  canRetry,
+  dirty,
+  recovery,
+  currentStageRun,
+  currentStageEvents,
+  followCurrentMaterial,
+  setIndependentPredecessor,
+  invalidate,
+  reportMutationError,
 }: Readonly<{
   queryClient: QueryClient;
   workItem: WorkItem;
@@ -161,17 +176,22 @@ export const createStartMutationConfig = ({
   reportMutationError: (error: unknown) => void;
 }>) => ({
   mutationFn: (independent: import("../../src/core/contracts.ts").Run["id"] | null = null) => {
-    if ((!canStart && !canRetry) || dirty)
-      throw new TypeError("workflow observation is not ready for Start");
+    if ((!canStart && !canRetry) || dirty) throw new TypeError("workflow observation is not ready for Start");
     if (independent !== null && (recovery.tag !== "RETRY_CURRENT_STAGE" || independent !== currentStageRun?.id))
       throw new TypeError("stage predecessor changed");
     if (currentStageRun !== null) {
       if (independent !== null || currentStageRun.status === "CANCELLED")
-        return api.startInteractiveRun(workItem.id,{mode:"INTERACTIVE",expectedTerminalRunId:currentStageRun.id});
+        return api.startInteractiveRun(workItem.id, { mode: "INTERACTIVE", expectedTerminalRunId: currentStageRun.id });
       if (recovery.tag === "RETRY_CURRENT_STAGE" || runIsActive(currentStageRun)) {
-        const adopted = currentStageEvents.findLast(event => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && event.event.disposition === "ADOPTED");
-        return api.startInteractiveRun(workItem.id,{mode:"INTERACTIVE",continueFromRunId:currentStageRun.id,
-          expectedAdoptedArtifactRefId:adopted?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" ? adopted.event.adoptedArtifactRefId : null});
+        const adopted = currentStageEvents.findLast(
+          (event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && event.event.disposition === "ADOPTED",
+        );
+        return api.startInteractiveRun(workItem.id, {
+          mode: "INTERACTIVE",
+          continueFromRunId: currentStageRun.id,
+          expectedAdoptedArtifactRefId:
+            adopted?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" ? adopted.event.adoptedArtifactRefId : null,
+        });
       }
     }
     return api.startInteractiveRun(workItem.id);
@@ -195,7 +215,10 @@ export const createStartMutationConfig = ({
 });
 
 export const createResumeMutationConfig = ({
-  workItem, canResume, invalidate, reportMutationError,
+  workItem,
+  canResume,
+  invalidate,
+  reportMutationError,
 }: Readonly<{
   workItem: WorkItem;
   canResume: boolean;
@@ -218,10 +241,23 @@ export const createResumeMutationConfig = ({
 });
 
 export const createReconcileAuthorityMutationConfig = ({
-  workItem, canReconcile, sourceAuthorityRequiresReconciliation, sourceSettlement,
-  observedStaleOwner, authorityRecoveryReady, packageStaleOwner, currentApproval,
-  currentStageRun, titleMutation, archiveMutation, setTitleEditing, setTitleError,
-  setConfirmArchive, setSourceSettlement, invalidate, reportMutationError,
+  workItem,
+  canReconcile,
+  sourceAuthorityRequiresReconciliation,
+  sourceSettlement,
+  observedStaleOwner,
+  authorityRecoveryReady,
+  packageStaleOwner,
+  currentApproval,
+  currentStageRun,
+  titleMutation,
+  archiveMutation,
+  setTitleEditing,
+  setTitleError,
+  setConfirmArchive,
+  setSourceSettlement,
+  invalidate,
+  reportMutationError,
 }: Readonly<{
   workItem: WorkItem;
   canReconcile: boolean;
@@ -232,8 +268,16 @@ export const createReconcileAuthorityMutationConfig = ({
   packageStaleOwner: import("../../src/core/contracts.ts").UpstreamReturnStage | null;
   currentApproval: import("../../src/core/contracts.ts").Approval | null | undefined;
   currentStageRun: import("../../src/core/contracts.ts").Run | null;
-  titleMutation: { error: unknown; variables: import("../../src/core/contracts.ts").UpdateWorkItemTitle | undefined; reset: () => void };
-  archiveMutation: { error: unknown; variables: import("../../src/core/contracts.ts").SetWorkItemArchived | undefined; reset: () => void };
+  titleMutation: {
+    error: unknown;
+    variables: import("../../src/core/contracts.ts").UpdateWorkItemTitle | undefined;
+    reset: () => void;
+  };
+  archiveMutation: {
+    error: unknown;
+    variables: import("../../src/core/contracts.ts").SetWorkItemArchived | undefined;
+    reset: () => void;
+  };
   setTitleEditing: (editing: boolean) => void;
   setTitleError: (error: string | null) => void;
   setConfirmArchive: (confirm: import("../../src/core/contracts.ts").SetWorkItemArchived | null) => void;
@@ -248,9 +292,17 @@ export const createReconcileAuthorityMutationConfig = ({
     if (sourceAuthorityRequiresReconciliation) {
       const result = await api.reconcileProjectSources(workItem.projectId, workItem.repositoryRoot);
       if (sourceSettlement !== null) {
-        const current = await api.readReconciledWorkItem(workItem.projectId, workItem.id, workItem.sourcePath, workItem.repositoryRoot);
-        if (current === null || current.sourcePath !== sourceSettlement.path ||
-            sourceDiagnosticsForWorkItem(current, result.diagnostics).length > 0) {
+        const current = await api.readReconciledWorkItem(
+          workItem.projectId,
+          workItem.id,
+          workItem.sourcePath,
+          workItem.repositoryRoot,
+        );
+        if (
+          current === null ||
+          current.sourcePath !== sourceSettlement.path ||
+          sourceDiagnosticsForWorkItem(current, result.diagnostics).length > 0
+        ) {
           throw new TypeError("Source settlement remains unresolved after exact reconciliation");
         }
         if (api.sourceSettlementDiagnostic(titleMutation.error) !== null && titleMutation.variables !== undefined) {
@@ -259,11 +311,17 @@ export const createReconcileAuthorityMutationConfig = ({
             setTitleError(null);
             titleMutation.reset();
           } else {
-            setTitleError("Source reconciled, but the submitted title is not the current title. Discard the retained edit before editing again.");
+            setTitleError(
+              "Source reconciled, but the submitted title is not the current title. Discard the retained edit before editing again.",
+            );
           }
         }
-        if (api.sourceSettlementDiagnostic(archiveMutation.error) !== null && archiveMutation.variables !== undefined &&
-            current.archived === archiveMutation.variables.archived) archiveMutation.reset();
+        if (
+          api.sourceSettlementDiagnostic(archiveMutation.error) !== null &&
+          archiveMutation.variables !== undefined &&
+          current.archived === archiveMutation.variables.archived
+        )
+          archiveMutation.reset();
         setConfirmArchive(null);
         return { settledPath: sourceSettlement.path };
       }
@@ -271,11 +329,24 @@ export const createReconcileAuthorityMutationConfig = ({
     }
     if (observedStaleOwner !== null && authorityRecoveryReady) {
       if (workItem.stage === "EXECUTION" && currentApproval != null) {
-        await api.reconcileWorkItemAuthority(workItem.id,{expectedOwner:observedStaleOwner,expectedApprovalId:currentApproval.id});
+        await api.reconcileWorkItemAuthority(workItem.id, {
+          expectedOwner: observedStaleOwner,
+          expectedApprovalId: currentApproval.id,
+        });
         return { settledPath: null };
       }
-      if (workItem.stage === "R1" || workItem.stage === "R2" || workItem.stage === "DESIGN" || workItem.stage === "PLAN" || workItem.stage === "R3") {
-        await api.reconcileWorkItemAuthority(workItem.id,{expectedOwner:observedStaleOwner,expectedStage:workItem.stage,expectedRunId:currentStageRun?.id ?? null});
+      if (
+        workItem.stage === "R1" ||
+        workItem.stage === "R2" ||
+        workItem.stage === "DESIGN" ||
+        workItem.stage === "PLAN" ||
+        workItem.stage === "R3"
+      ) {
+        await api.reconcileWorkItemAuthority(workItem.id, {
+          expectedOwner: observedStaleOwner,
+          expectedStage: workItem.stage,
+          expectedRunId: currentStageRun?.id ?? null,
+        });
         return { settledPath: null };
       }
     }
@@ -297,8 +368,11 @@ export const createReconcileAuthorityMutationConfig = ({
       api.readReconciledWorkItem(workItem.projectId, workItem.id, workItem.sourcePath, workItem.repositoryRoot),
       api.listWorkItemSourceDiagnostics(),
     ]);
-    if (current !== null && current.sourcePath === result.settledPath &&
-        sourceDiagnosticsForWorkItem(current, diagnostics).length === 0) {
+    if (
+      current !== null &&
+      current.sourcePath === result.settledPath &&
+      sourceDiagnosticsForWorkItem(current, diagnostics).length === 0
+    ) {
       setSourceSettlement(null);
     }
   },

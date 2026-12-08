@@ -1,17 +1,105 @@
-import { ArtifactRefSchema, CreateWorkItemSourceSchema, ExpectedHashMarkdownWriteSchema, ExpectedHashWorkItemBodyWriteSchema, ExpectedHashWriteResultSchema, SetWorkItemArchivedSchema, UpdateWorkItemTitleSchema, WorkItemSchema, WorkItemSourceDiagnosticSchema, WorkItemSourceReconciliationSchema, type CreateWorkItemSource, type ApprovalId, type ExpectedHashMarkdownWrite, type ExpectedHashWorkItemBodyWrite, type ExpectedHashWriteResult, type Run, type RunEvent, type RunEventId, type RunId, type UpstreamReturnStage, type ProjectId, type SetWorkItemArchived, type UpdateWorkItemTitle, type WorkItem, type WorkItemId, type WorkItemSourceDiagnostic, type WorkItemSourceReconciliation, type WorkItemSourceSnapshot } from "../core/contracts.ts";
-import { classifyExistingWorkItemSource, linkedRemediationIsAllowed, parseWorkItemSourceMarkdown, recomposeWorkItemSourceBody, renderWorkItemSourceMarkdown, rewriteWorkItemSourceTitle, workItemDocumentPath, workItemArchiveMarkerPath, type WorkItemSourceDisposition } from "../core/work-item-source.ts";
-import { transitionWorkItem } from "../core/lifecycle.ts";
-import { readProjectManifestSnapshot, resolveConfiguredProject, type ConfiguredProject } from "../shell/project.ts";
-import { createWorkItemSourceFile, isFilePublicationUncertain, readWorkItemArchived, readWorkItemSource, replaceWorkItemSourceFile, setWorkItemArchivedFile, type ParsedWorkItemSource } from "../shell/work-item-source.ts";
-import { readCommittedFileIfPresent, readWorkingTreeFile, readWorkingTreeFileIfPresent, resolveHeadCommit } from "../shell/repository.ts";
-import { newArtifactRefId, newWorkItemId, sha256 } from "../shell/runtime.ts";
-import { blockExecutionTasksForApproval, findArtifactSnapshot, loadCurrentApprovalForWorkItem, loadCandidateReviewEvents, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItems, storeArtifact, storeWorkItem, updateWorkItemArchivedProjection, updateWorkItemSourceProjection, updateWorkItemLifecycle, transactionRollbackProved, withTransaction } from "../shell/sqlite.ts";
-import { requireRuntimeInfrastructureSound, rethrowUnprovedInfrastructureFailure, requireRepositorySourceAvailable, requireRepositoryMutationAvailable, overlappingDurableAdoption, withRepositoryMutation, type CoordinatorRuntime, withWorkItemOperatorMutation, workItemOperatorMutationIsActive } from "./runtime.ts";
-import { inspectQueue, inspectWorkItemSource, isSourceBoundaryFailure, planNewSource, requireResolvedConcerns, requireSelectedRepositorySourcePaths, resolveSourceProject, sourceBoundaryFailure, type QueuePlan, type SourceBoundaryFailure } from "./source-observation.ts";
 import { admitCurrentAcceptanceIdentity } from "../core/candidate-verification";
-import { deriveProposalDecision, stageRunInteraction } from "../core/stage-admission";
 import { latestCurrentStageRun } from "../core/canonical";
-
+import {
+  type ApprovalId,
+  ArtifactRefSchema,
+  type CreateWorkItemSource,
+  CreateWorkItemSourceSchema,
+  type ExpectedHashMarkdownWrite,
+  ExpectedHashMarkdownWriteSchema,
+  type ExpectedHashWorkItemBodyWrite,
+  ExpectedHashWorkItemBodyWriteSchema,
+  type ExpectedHashWriteResult,
+  ExpectedHashWriteResultSchema,
+  type ProjectId,
+  type Run,
+  type RunEvent,
+  type RunEventId,
+  type RunId,
+  type SetWorkItemArchived,
+  SetWorkItemArchivedSchema,
+  type UpdateWorkItemTitle,
+  UpdateWorkItemTitleSchema,
+  type UpstreamReturnStage,
+  type WorkItem,
+  type WorkItemId,
+  WorkItemSchema,
+  type WorkItemSourceDiagnostic,
+  WorkItemSourceDiagnosticSchema,
+  type WorkItemSourceReconciliation,
+  WorkItemSourceReconciliationSchema,
+  type WorkItemSourceSnapshot,
+} from "../core/contracts.ts";
+import { transitionWorkItem } from "../core/lifecycle.ts";
+import { deriveProposalDecision, stageRunInteraction } from "../core/stage-admission";
+import {
+  classifyExistingWorkItemSource,
+  linkedRemediationIsAllowed,
+  parseWorkItemSourceMarkdown,
+  recomposeWorkItemSourceBody,
+  renderWorkItemSourceMarkdown,
+  rewriteWorkItemSourceTitle,
+  type WorkItemSourceDisposition,
+  workItemArchiveMarkerPath,
+  workItemDocumentPath,
+} from "../core/work-item-source.ts";
+import { type ConfiguredProject, readProjectManifestSnapshot, resolveConfiguredProject } from "../shell/project.ts";
+import {
+  readCommittedFileIfPresent,
+  readWorkingTreeFile,
+  readWorkingTreeFileIfPresent,
+  resolveHeadCommit,
+} from "../shell/repository.ts";
+import { newArtifactRefId, newWorkItemId, sha256 } from "../shell/runtime.ts";
+import {
+  blockExecutionTasksForApproval,
+  findArtifactSnapshot,
+  loadCandidateReviewEvents,
+  loadCurrentApprovalForWorkItem,
+  loadRunEvents,
+  loadRunsForWorkItem,
+  loadWorkItem,
+  loadWorkItems,
+  storeArtifact,
+  storeWorkItem,
+  transactionRollbackProved,
+  updateWorkItemArchivedProjection,
+  updateWorkItemLifecycle,
+  updateWorkItemSourceProjection,
+  withTransaction,
+} from "../shell/sqlite.ts";
+import {
+  createWorkItemSourceFile,
+  isFilePublicationUncertain,
+  type ParsedWorkItemSource,
+  readWorkItemArchived,
+  readWorkItemSource,
+  replaceWorkItemSourceFile,
+  setWorkItemArchivedFile,
+} from "../shell/work-item-source.ts";
+import {
+  type CoordinatorRuntime,
+  overlappingDurableAdoption,
+  requireRepositoryMutationAvailable,
+  requireRepositorySourceAvailable,
+  requireRuntimeInfrastructureSound,
+  rethrowUnprovedInfrastructureFailure,
+  withRepositoryMutation,
+  withWorkItemOperatorMutation,
+  workItemOperatorMutationIsActive,
+} from "./runtime.ts";
+import {
+  inspectQueue,
+  inspectWorkItemSource,
+  isSourceBoundaryFailure,
+  planNewSource,
+  type QueuePlan,
+  requireResolvedConcerns,
+  requireSelectedRepositorySourcePaths,
+  resolveSourceProject,
+  type SourceBoundaryFailure,
+  sourceBoundaryFailure,
+} from "./source-observation.ts";
 
 export const sourceSettlementFailure = (
   runtime: CoordinatorRuntime,
@@ -22,14 +110,17 @@ export const sourceSettlementFailure = (
   effect = "source",
 ): SourceBoundaryFailure => {
   rethrowUnprovedInfrastructureFailure(runtime, error);
-  return sourceBoundaryFailure(WorkItemSourceDiagnosticSchema.parse({
-    projectId,
-    path,
-    workItemId,
-    code: "SOURCE_SETTLEMENT_REQUIRED",
-    detail: `${effect} publication or durable WorkItem settlement remains unproved: ` +
-      (error instanceof Error ? error.message : String(error)),
-  }));
+  return sourceBoundaryFailure(
+    WorkItemSourceDiagnosticSchema.parse({
+      projectId,
+      path,
+      workItemId,
+      code: "SOURCE_SETTLEMENT_REQUIRED",
+      detail:
+        `${effect} publication or durable WorkItem settlement remains unproved: ` +
+        (error instanceof Error ? error.message : String(error)),
+    }),
+  );
 };
 
 // Publication has already occurred. Only a proved rollback allows a single
@@ -71,16 +162,11 @@ const materializeLifecycleDrafts = async (
   const head = await resolveHeadCommit(project.repositoryRoot);
   const observedDrafts = new Map<ReturnType<typeof workItemDocumentPath>, ReturnType<typeof sha256> | null>();
   for (const [role, authorityLayer] of lifecycleDrafts) {
-    const repositoryPath = workItemDocumentPath(
-      project.manifest.workItems.root,
-      workItem.id,
-      role,
-    );
+    const repositoryPath = workItemDocumentPath(project.manifest.workItems.root, workItem.id, role);
     // Cold/source reconciliation must never publish a second lifecycle
     // snapshot of an unresolved adoption postimage. Only its exact intent
     // owner may dispose it; unrelated draft material remains observable.
-    if (overlappingDurableAdoption(runtime, project.repositoryRoot, [repositoryPath], null))
-      continue;
+    if (overlappingDurableAdoption(runtime, project.repositoryRoot, [repositoryPath], null)) continue;
     const bytes = readWorkingTreeFileIfPresent(project.repositoryRoot, repositoryPath);
     const digest = bytes === null ? null : sha256(bytes);
     observedDrafts.set(repositoryPath, digest);
@@ -99,15 +185,18 @@ const materializeLifecycleDrafts = async (
       gitCommit,
     } as const;
     if (findArtifactSnapshot(runtime.database, candidate) === null) {
-      storeArtifact(runtime.database, ArtifactRefSchema.parse({
-        id: newArtifactRefId(),
-        ...candidate,
-      }));
+      storeArtifact(
+        runtime.database,
+        ArtifactRefSchema.parse({
+          id: newArtifactRefId(),
+          ...candidate,
+        }),
+      );
     }
     if (findArtifactSnapshot(runtime.database, candidate) === null)
       throw new TypeError("lifecycle draft snapshot was not retained");
   }
-  if (await resolveHeadCommit(project.repositoryRoot) !== head)
+  if ((await resolveHeadCommit(project.repositoryRoot)) !== head)
     throw new TypeError("repository HEAD changed during lifecycle draft materialization");
   for (const [path, digest] of observedDrafts) {
     const bytes = readWorkingTreeFileIfPresent(project.repositoryRoot, path);
@@ -116,10 +205,7 @@ const materializeLifecycleDrafts = async (
   }
 };
 
-const applyPlan = (
-  runtime: CoordinatorRuntime,
-  plan: QueuePlan,
-): void => {
+const applyPlan = (runtime: CoordinatorRuntime, plan: QueuePlan): void => {
   if (plan.disposition === "REGISTERED") {
     storeWorkItem(runtime.database, plan.workItem);
     return;
@@ -161,8 +247,14 @@ export const reconcileWorkItemSources = async (
   const roots = new Set(repositoryRoots);
   if (heldRoot !== undefined) {
     const claims = runtime.repositoryPathMutations.get(heldRoot);
-    if (roots.size !== 1 || !roots.has(heldRoot) || !runtime.repositorySourceEffects.has(heldRoot) ||
-        claims === undefined || claims.size !== 1 || ![...claims].some(claim => claim.length === 1 && claim[0] === "."))
+    if (
+      roots.size !== 1 ||
+      !roots.has(heldRoot) ||
+      !runtime.repositorySourceEffects.has(heldRoot) ||
+      claims === undefined ||
+      claims.size !== 1 ||
+      ![...claims].some((claim) => claim.length === 1 && claim[0] === ".")
+    )
       throw new TypeError("exact repository reconciliation does not own its exclusion");
   }
   for (const root of roots) {
@@ -171,141 +263,198 @@ export const reconcileWorkItemSources = async (
       if (operator || runtime.repositoryPathMutations.has(root))
         requireRepositoryMutationAvailable(runtime, root, ["."]);
     }
-    if (loadWorkItems(runtime.database).some(item => item.repositoryRoot === root && runtime.operatorMutations.has(item.id)))
+    if (
+      loadWorkItems(runtime.database).some(
+        (item) => item.repositoryRoot === root && runtime.operatorMutations.has(item.id),
+      )
+    )
       throw new TypeError("repository source reconciliation conflicts with an active mutation");
   }
   for (const root of roots) runtime.repositorySourceEffects.add(root);
   try {
-    const manifests = new Map([...roots].map(root => [root, requireSelectedRepositorySourcePaths(runtime, root, expectedManifestSha256).sha256] as const));
+    const manifests = new Map(
+      [...roots].map(
+        (root) => [root, requireSelectedRepositorySourcePaths(runtime, root, expectedManifestSha256).sha256] as const,
+      ),
+    );
     const inspected = await inspectQueue(runtime, repositoryRoots);
-    const acceptance = new Set(loadWorkItems(runtime.database).filter(value=>value.stage==="AWAITING_ACCEPTANCE").map(value=>value.id));
-    if(operator&&inspected.plans.some(plan=>acceptance.has(plan.workItem.id)&&plan.disposition!=="UNCHANGED")) throw new TypeError("changed Acceptance source requires exact targeted reconciliation");
-    const plans=inspected.plans.filter(plan=>!acceptance.has(plan.workItem.id));
-    const priorById = new Map(loadWorkItems(runtime.database).map(item => [item.id, item] as const));
-    const changedPlans = plans.filter(plan => JSON.stringify(priorById.get(plan.workItem.id)) !== JSON.stringify(plan.workItem));
+    const acceptance = new Set(
+      loadWorkItems(runtime.database)
+        .filter((value) => value.stage === "AWAITING_ACCEPTANCE")
+        .map((value) => value.id),
+    );
+    if (
+      operator &&
+      inspected.plans.some((plan) => acceptance.has(plan.workItem.id) && plan.disposition !== "UNCHANGED")
+    )
+      throw new TypeError("changed Acceptance source requires exact targeted reconciliation");
+    const plans = inspected.plans.filter((plan) => !acceptance.has(plan.workItem.id));
+    const priorById = new Map(loadWorkItems(runtime.database).map((item) => [item.id, item] as const));
+    const changedPlans = plans.filter(
+      (plan) => JSON.stringify(priorById.get(plan.workItem.id)) !== JSON.stringify(plan.workItem),
+    );
     // A settled SOURCE projection does not establish that all applicable draft
     // snapshots exist. Recover missing snapshots without repeating its lifecycle
     // effects; active Runs retain their own artifact custody.
-    const draftPlans = plans.filter(plan => !loadRunsForWorkItem(runtime.database, plan.workItem.id)
-      .some(run => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT"));
-    const affectedIds = [...new Set([...changedPlans, ...draftPlans].map(plan => plan.workItem.id))].sort();
-    const stablePlanProjection = (values: readonly QueuePlan[]) => values.map((plan) => ({
-      disposition: plan.disposition,
-      source: plan.source,
-      // Registration timestamps are invocation-local; every source/marker and
-      // persisted identity field remains part of the guarded projection.
-      workItem: Object.fromEntries(
-        Object.entries(plan.workItem).filter(([key]) => key !== "createdAt"),
-      ),
-    }));
+    const draftPlans = plans.filter(
+      (plan) =>
+        !loadRunsForWorkItem(runtime.database, plan.workItem.id).some(
+          (run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT",
+        ),
+    );
+    const affectedIds = [...new Set([...changedPlans, ...draftPlans].map((plan) => plan.workItem.id))].sort();
+    const stablePlanProjection = (values: readonly QueuePlan[]) =>
+      values.map((plan) => ({
+        disposition: plan.disposition,
+        source: plan.source,
+        // Registration timestamps are invocation-local; every source/marker and
+        // persisted identity field remains part of the guarded projection.
+        workItem: Object.fromEntries(Object.entries(plan.workItem).filter(([key]) => key !== "createdAt")),
+      }));
 
     for (const workItemId of affectedIds) {
       if (workItemOperatorMutationIsActive(runtime, workItemId)) {
         throw new TypeError("WorkItem source reconciliation conflicts with an active mutation");
       }
       if (
-        loadRunsForWorkItem(runtime.database, workItemId)
-          .some((run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT")
+        loadRunsForWorkItem(runtime.database, workItemId).some(
+          (run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT",
+        )
       ) {
         throw new TypeError("WorkItem source reconciliation is unavailable while a Run is active");
       }
     }
 
-    return await withSourceMutationGuards(runtime, affectedIds, async () => {
-      for (const [root, hash] of manifests) requireSelectedRepositorySourcePaths(runtime, root, hash);
-      const reinspection = await inspectQueue(runtime, repositoryRoots);
-      if (
-        JSON.stringify(stablePlanProjection(reinspection.plans)) !==
-          JSON.stringify(stablePlanProjection(inspected.plans)) ||
-        JSON.stringify(reinspection.diagnostics) !== JSON.stringify(inspected.diagnostics)
-      ) {
-        throw new TypeError("WorkItem source or marker projection changed during reconciliation");
-      }
-      for (const plan of plans) {
-        const project = inspected.projects.get(plan.workItem.projectId);
-        if (project === undefined) throw new TypeError("WorkItem source project disappeared during reconciliation");
-        const bytes = readWorkItemSource(plan.workItem.repositoryRoot, plan.workItem.sourcePath);
-        if (bytes.sha256 !== plan.source.sha256 ||
-            readWorkItemArchived(plan.workItem.repositoryRoot, project.manifest.workItems.root, plan.workItem.id) !== plan.workItem.archived)
-          throw new TypeError("WorkItem source or archive marker changed during reconciliation");
-      }
-      withTransaction(runtime.database, () => {
-        for (const plan of changedPlans) applyPlan(runtime, plan);
-      });
-      for (const plan of draftPlans) {
-        const project = inspected.projects.get(plan.workItem.projectId);
-        if (project === undefined) throw new TypeError("WorkItem source project disappeared during draft materialization");
-        await materializeLifecycleDrafts(runtime, plan.workItem, project);
-      }
-      for (const [root, hash] of manifests) requireSelectedRepositorySourcePaths(runtime, root, hash);
-      for (const plan of plans) {
-        const project = inspected.projects.get(plan.workItem.projectId);
-        if (project === undefined ||
+    return await withSourceMutationGuards(
+      runtime,
+      affectedIds,
+      async () => {
+        for (const [root, hash] of manifests) requireSelectedRepositorySourcePaths(runtime, root, hash);
+        const reinspection = await inspectQueue(runtime, repositoryRoots);
+        if (
+          JSON.stringify(stablePlanProjection(reinspection.plans)) !==
+            JSON.stringify(stablePlanProjection(inspected.plans)) ||
+          JSON.stringify(reinspection.diagnostics) !== JSON.stringify(inspected.diagnostics)
+        ) {
+          throw new TypeError("WorkItem source or marker projection changed during reconciliation");
+        }
+        for (const plan of plans) {
+          const project = inspected.projects.get(plan.workItem.projectId);
+          if (project === undefined) throw new TypeError("WorkItem source project disappeared during reconciliation");
+          const bytes = readWorkItemSource(plan.workItem.repositoryRoot, plan.workItem.sourcePath);
+          if (
+            bytes.sha256 !== plan.source.sha256 ||
+            readWorkItemArchived(plan.workItem.repositoryRoot, project.manifest.workItems.root, plan.workItem.id) !==
+              plan.workItem.archived
+          )
+            throw new TypeError("WorkItem source or archive marker changed during reconciliation");
+        }
+        withTransaction(runtime.database, () => {
+          for (const plan of changedPlans) applyPlan(runtime, plan);
+        });
+        for (const plan of draftPlans) {
+          const project = inspected.projects.get(plan.workItem.projectId);
+          if (project === undefined)
+            throw new TypeError("WorkItem source project disappeared during draft materialization");
+          await materializeLifecycleDrafts(runtime, plan.workItem, project);
+        }
+        for (const [root, hash] of manifests) requireSelectedRepositorySourcePaths(runtime, root, hash);
+        for (const plan of plans) {
+          const project = inspected.projects.get(plan.workItem.projectId);
+          if (
+            project === undefined ||
             JSON.stringify(loadWorkItem(runtime.database, plan.workItem.id)) !== JSON.stringify(plan.workItem) ||
             readWorkItemSource(plan.workItem.repositoryRoot, plan.workItem.sourcePath).sha256 !== plan.source.sha256 ||
-            readWorkItemArchived(plan.workItem.repositoryRoot, project.manifest.workItems.root, plan.workItem.id) !== plan.workItem.archived)
-          throw new TypeError("WorkItem source projection did not converge");
-      }
-      const byDisposition = (
-        disposition: "REGISTERED" | WorkItemSourceDisposition,
-      ): readonly WorkItemId[] =>
-        plans
-          .filter((plan) => plan.disposition === disposition)
-          .map((plan) => plan.workItem.id)
-          .sort();
-      return WorkItemSourceReconciliationSchema.parse({
-        registered: byDisposition("REGISTERED"),
-        updated: byDisposition("UPDATED"),
-        unchanged: byDisposition("UNCHANGED"),
-        diagnostics: inspected.diagnostics,
-      });
-    }, roots);
+            readWorkItemArchived(plan.workItem.repositoryRoot, project.manifest.workItems.root, plan.workItem.id) !==
+              plan.workItem.archived
+          )
+            throw new TypeError("WorkItem source projection did not converge");
+        }
+        const byDisposition = (disposition: "REGISTERED" | WorkItemSourceDisposition): readonly WorkItemId[] =>
+          plans
+            .filter((plan) => plan.disposition === disposition)
+            .map((plan) => plan.workItem.id)
+            .sort();
+        return WorkItemSourceReconciliationSchema.parse({
+          registered: byDisposition("REGISTERED"),
+          updated: byDisposition("UPDATED"),
+          unchanged: byDisposition("UNCHANGED"),
+          diagnostics: inspected.diagnostics,
+        });
+      },
+      roots,
+    );
   } finally {
     for (const root of roots) if (root !== heldRoot) runtime.repositorySourceEffects.delete(root);
   }
 };
 
 export const reconcileAcceptanceSource = (
-  runtime: CoordinatorRuntime, workItemId: WorkItemId, approvalId: ApprovalId, sequence: number,
-): Promise<WorkItemSourceReconciliation> => withWorkItemOperatorMutation(runtime,workItemId,async()=>{
-  const requireIdentity=()=>{
-    const workItem=loadWorkItem(runtime.database,workItemId);
-    const { approval, history } = admitCurrentAcceptanceIdentity(
-      workItem, loadCurrentApprovalForWorkItem(runtime.database, workItemId), approvalId, sequence,
-      loadCandidateReviewEvents(runtime.database, approvalId), loadRunsForWorkItem(runtime.database, workItemId),
-    );
-    return {workItem,approval,history};
-  };
-  const before=requireIdentity();
-  const inspect=async()=>{
-    let plan:QueuePlan|null=null;
-    let diagnostics:readonly WorkItemSourceDiagnostic[]=[];
-    try {
-      const source=await inspectWorkItemSource(runtime,workItemId);
-      const scanned=await inspectQueue(runtime,[before.workItem.repositoryRoot]);
-      diagnostics=scanned.diagnostics.filter(value=>value.workItemId===workItemId);
-      if(diagnostics.length===0&&source.source.sha256!==before.approval.sourceSha256&&source.plan.disposition==="UPDATED") plan=source.plan;
-    } catch(error) {
-      if(!isSourceBoundaryFailure(error)) throw error;
-      diagnostics=[error.sourceDiagnostic];
-    }
-    if(plan===null&&diagnostics.length===0) throw new TypeError("Acceptance source is current; reconciliation not admitted");
-    return {plan,diagnostics};
-  };
-  const first=await inspect();
-  const second=await inspect();
-  if(JSON.stringify(first)!==JSON.stringify(second)) throw new TypeError("Acceptance source classification changed");
-  return withTransaction(runtime.database,()=>{
-    const current=requireIdentity();
-    if(JSON.stringify(current)!==JSON.stringify(before)) throw new TypeError("Acceptance source return identity changed");
-    if(second.plan!==null) applyPlan(runtime,second.plan);
-    else {
-      blockExecutionTasksForApproval(runtime.database,approvalId);
-      updateWorkItemLifecycle(runtime.database,workItemId,transitionWorkItem(current.workItem,{tag:"SOURCE_AUTHORITY_CHANGED"}));
-    }
-    return WorkItemSourceReconciliationSchema.parse({registered:[],updated:[workItemId],unchanged:[],diagnostics:second.diagnostics});
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  approvalId: ApprovalId,
+  sequence: number,
+): Promise<WorkItemSourceReconciliation> =>
+  withWorkItemOperatorMutation(runtime, workItemId, async () => {
+    const requireIdentity = () => {
+      const workItem = loadWorkItem(runtime.database, workItemId);
+      const { approval, history } = admitCurrentAcceptanceIdentity(
+        workItem,
+        loadCurrentApprovalForWorkItem(runtime.database, workItemId),
+        approvalId,
+        sequence,
+        loadCandidateReviewEvents(runtime.database, approvalId),
+        loadRunsForWorkItem(runtime.database, workItemId),
+      );
+      return { workItem, approval, history };
+    };
+    const before = requireIdentity();
+    const inspect = async () => {
+      let plan: QueuePlan | null = null;
+      let diagnostics: readonly WorkItemSourceDiagnostic[] = [];
+      try {
+        const source = await inspectWorkItemSource(runtime, workItemId);
+        const scanned = await inspectQueue(runtime, [before.workItem.repositoryRoot]);
+        diagnostics = scanned.diagnostics.filter((value) => value.workItemId === workItemId);
+        if (
+          diagnostics.length === 0 &&
+          source.source.sha256 !== before.approval.sourceSha256 &&
+          source.plan.disposition === "UPDATED"
+        )
+          plan = source.plan;
+      } catch (error) {
+        if (!isSourceBoundaryFailure(error)) throw error;
+        diagnostics = [error.sourceDiagnostic];
+      }
+      if (plan === null && diagnostics.length === 0)
+        throw new TypeError("Acceptance source is current; reconciliation not admitted");
+      return { plan, diagnostics };
+    };
+    const first = await inspect();
+    const second = await inspect();
+    if (JSON.stringify(first) !== JSON.stringify(second))
+      throw new TypeError("Acceptance source classification changed");
+    return withTransaction(runtime.database, () => {
+      const current = requireIdentity();
+      if (JSON.stringify(current) !== JSON.stringify(before))
+        throw new TypeError("Acceptance source return identity changed");
+      if (second.plan !== null) applyPlan(runtime, second.plan);
+      else {
+        blockExecutionTasksForApproval(runtime.database, approvalId);
+        updateWorkItemLifecycle(
+          runtime.database,
+          workItemId,
+          transitionWorkItem(current.workItem, { tag: "SOURCE_AUTHORITY_CHANGED" }),
+        );
+      }
+      return WorkItemSourceReconciliationSchema.parse({
+        registered: [],
+        updated: [workItemId],
+        unchanged: [],
+        diagnostics: second.diagnostics,
+      });
+    });
   });
-});
 
 export const revalidateWorkItemSource = async (
   runtime: CoordinatorRuntime,
@@ -313,9 +462,7 @@ export const revalidateWorkItemSource = async (
 ): Promise<Readonly<{ workItem: WorkItem; source: WorkItemSourceSnapshot }>> => {
   const inspected = await inspectWorkItemSource(runtime, workItemId);
   if (inspected.plan.disposition !== "UNCHANGED") {
-    throw new TypeError(
-      "WorkItem source reconciliation is required before this mutation",
-    );
+    throw new TypeError("WorkItem source reconciliation is required before this mutation");
   }
   return { workItem: inspected.workItem, source: inspected.source };
 };
@@ -323,8 +470,7 @@ export const revalidateWorkItemSource = async (
 export const currentWorkItemSource = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
-): Promise<WorkItemSourceSnapshot> =>
-  (await inspectWorkItemSource(runtime, workItemId)).source;
+): Promise<WorkItemSourceSnapshot> => (await inspectWorkItemSource(runtime, workItemId)).source;
 
 export const createWorkItemFromSource = async (
   runtime: CoordinatorRuntime,
@@ -365,17 +511,23 @@ export const createWorkItemFromSource = async (
   requireRuntimeInfrastructureSound(runtime);
   requireRepositorySourceAvailable(runtime, project.repositoryRoot);
   const currentManifest = requireSelectedRepositorySourcePaths(runtime, project.repositoryRoot);
-  if (currentProject.repositoryRoot !== project.repositoryRoot ||
-      !runtime.config.repositoryRoots.includes(project.repositoryRoot) ||
-      currentManifest.sha256 !== admittedManifest.sha256 ||
-      JSON.stringify(currentProject.manifest) !== JSON.stringify(currentManifest.manifest)) {
+  if (
+    currentProject.repositoryRoot !== project.repositoryRoot ||
+    !runtime.config.repositoryRoots.includes(project.repositoryRoot) ||
+    currentManifest.sha256 !== admittedManifest.sha256 ||
+    JSON.stringify(currentProject.manifest) !== JSON.stringify(currentManifest.manifest)
+  ) {
     throw new TypeError("WorkItem creation project or manifest changed before publication");
   }
   requireResolvedConcerns(currentProject, command.concernIds);
-  if (parentId !== null && !linkedRemediationIsAllowed(loadWorkItem(runtime.database, parentId), command.projectId, command.schemaId)) {
+  if (
+    parentId !== null &&
+    !linkedRemediationIsAllowed(loadWorkItem(runtime.database, parentId), command.projectId, command.schemaId)
+  ) {
     throw new TypeError("derived remediation parent changed before publication");
   }
-  if (loadWorkItems(runtime.database).some(value => value.id === id)) throw new TypeError("WorkItem identity already exists");
+  if (loadWorkItems(runtime.database).some((value) => value.id === id))
+    throw new TypeError("WorkItem identity already exists");
   const sourcePath = workItemDocumentPath(project.manifest.workItems.root, id, "SOURCE");
   // The deterministic source path and its containing WorkItem root remain
   // claimed through publication readback and durable registration. A check
@@ -388,17 +540,22 @@ export const createWorkItemFromSource = async (
     async () => {
       requireRuntimeInfrastructureSound(runtime);
       const selected = requireSelectedRepositorySourcePaths(runtime, project.repositoryRoot);
-      if (selected.sha256 !== admittedManifest.sha256 ||
-          JSON.stringify(selected.manifest) !== JSON.stringify(project.manifest) ||
-          currentProject.repositoryRoot !== project.repositoryRoot ||
-          JSON.stringify(currentProject.manifest) !== JSON.stringify(project.manifest)) {
+      if (
+        selected.sha256 !== admittedManifest.sha256 ||
+        JSON.stringify(selected.manifest) !== JSON.stringify(project.manifest) ||
+        currentProject.repositoryRoot !== project.repositoryRoot ||
+        JSON.stringify(currentProject.manifest) !== JSON.stringify(project.manifest)
+      ) {
         throw new TypeError("WorkItem creation project or manifest changed before publication");
       }
       requireResolvedConcerns(project, command.concernIds);
-      if (parentId !== null && !linkedRemediationIsAllowed(loadWorkItem(runtime.database, parentId), command.projectId, command.schemaId)) {
+      if (
+        parentId !== null &&
+        !linkedRemediationIsAllowed(loadWorkItem(runtime.database, parentId), command.projectId, command.schemaId)
+      ) {
         throw new TypeError("derived remediation parent changed before publication");
       }
-      if (loadWorkItems(runtime.database).some(value => value.id === id)) {
+      if (loadWorkItems(runtime.database).some((value) => value.id === id)) {
         throw new TypeError("WorkItem identity already exists");
       }
 
@@ -406,7 +563,8 @@ export const createWorkItemFromSource = async (
       try {
         created = createWorkItemSourceFile(project.repositoryRoot, project.manifest.workItems.root, id, markdown);
       } catch (error) {
-        if (isFilePublicationUncertain(error)) throw sourceSettlementFailure(runtime, command.projectId, sourcePath, id, error);
+        if (isFilePublicationUncertain(error))
+          throw sourceSettlementFailure(runtime, command.projectId, sourcePath, id, error);
         throw error;
       }
       let source: ParsedWorkItemSource;
@@ -415,9 +573,19 @@ export const createWorkItemFromSource = async (
       } catch (error) {
         throw sourceSettlementFailure(runtime, project.manifest.projectId, created.path, id, error);
       }
-      if (source.path !== sourcePath || source.metadata.id !== id || source.sha256 !== created.sha256 ||
-          source.markdown !== markdown) {
-        throw sourceSettlementFailure(runtime, command.projectId, sourcePath, id, new TypeError("created source readback identity differs"));
+      if (
+        source.path !== sourcePath ||
+        source.metadata.id !== id ||
+        source.sha256 !== created.sha256 ||
+        source.markdown !== markdown
+      ) {
+        throw sourceSettlementFailure(
+          runtime,
+          command.projectId,
+          sourcePath,
+          id,
+          new TypeError("created source readback identity differs"),
+        );
       }
       const plan = planNewSource(source, project, "CREATED", false);
       settlePublishedSourceMutation(runtime, plan.workItem, "source creation", () => {
@@ -425,9 +593,12 @@ export const createWorkItemFromSource = async (
         const observed = readWorkItemSource(project.repositoryRoot, sourcePath);
         if (observed.metadata.id !== id || observed.sha256 !== created.sha256 || observed.markdown !== markdown)
           throw new TypeError("created source identity changed before registration");
-        if (parentId !== null && !linkedRemediationIsAllowed(loadWorkItem(runtime.database, parentId), command.projectId, command.schemaId))
+        if (
+          parentId !== null &&
+          !linkedRemediationIsAllowed(loadWorkItem(runtime.database, parentId), command.projectId, command.schemaId)
+        )
           throw new TypeError("derived remediation parent changed before registration");
-        const registered = loadWorkItems(runtime.database).find(item => item.id === id);
+        const registered = loadWorkItems(runtime.database).find((item) => item.id === id);
         if (registered !== undefined) {
           if (JSON.stringify(registered) !== JSON.stringify(plan.workItem))
             throw new TypeError("created source registration identity differs");
@@ -440,29 +611,25 @@ export const createWorkItemFromSource = async (
   );
 };
 
-const activeRunExists = (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-): boolean =>
-  loadRunsForWorkItem(runtime.database, workItemId)
-    .some((run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT");
+const activeRunExists = (runtime: CoordinatorRuntime, workItemId: WorkItemId): boolean =>
+  loadRunsForWorkItem(runtime.database, workItemId).some(
+    (run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT",
+  );
 
 const requirePersistedSourceMutationOwner = (runtime: CoordinatorRuntime, expected: WorkItem): void => {
   requireRuntimeInfrastructureSound(runtime);
   const current = loadWorkItem(runtime.database, expected.id);
   requireRepositorySourceAvailable(runtime, current.repositoryRoot);
   requireSelectedRepositorySourcePaths(runtime, current.repositoryRoot);
-  if (JSON.stringify(current) !== JSON.stringify(expected)) throw new TypeError("WorkItem source mutation owner changed");
+  if (JSON.stringify(current) !== JSON.stringify(expected))
+    throw new TypeError("WorkItem source mutation owner changed");
   if (activeRunExists(runtime, current.id)) throw new TypeError("WorkItem source cannot change while a Run is active");
   if (current.stage === "EXECUTION" || current.stage === "AWAITING_ACCEPTANCE" || current.stage === "COMPLETE") {
     throw new TypeError("WorkItem source is read-only in EXECUTION/COMPLETE");
   }
 };
 
-const applyObservedSourceChange = (
-  runtime: CoordinatorRuntime,
-  plan: QueuePlan,
-): void => {
+const applyObservedSourceChange = (runtime: CoordinatorRuntime, plan: QueuePlan): void => {
   if (plan.disposition === "UNCHANGED") return;
   withTransaction(runtime.database, () => applyPlan(runtime, plan));
 };
@@ -489,8 +656,8 @@ export const settledSourceWriteFenceIsAdmitted = (
   if (!settledAuthoringStages.includes(fence.expectedStage)) return false;
   const run = latestCurrentStageRun(workItem, runs);
   if (run === null || run.id !== fence.expectedRunId || run.stage !== workItem.stage) return false;
-  if (runs.some((other) => other.id !== run.id &&
-      (other.status === "RUNNING" || other.status === "WAITING_FOR_INPUT"))) return false;
+  if (runs.some((other) => other.id !== run.id && (other.status === "RUNNING" || other.status === "WAITING_FOR_INPUT")))
+    return false;
   if (events.some((event) => event.runId !== run.id)) return false;
   const latestSequence = events.reduce((max, event) => Math.max(max, event.sequence), 0);
   if (latestSequence !== fence.expectedRunEventSequence) return false;
@@ -510,33 +677,45 @@ export const settledSourceWriteFenceIsAdmitted = (
       events,
     });
     if (decision.tag !== "NONE") return false;
-    const trigger = events.findLastIndex((event) =>
-      event.event.tag === "STAGE_STARTED" || event.event.tag === "HUMAN_INPUT_RECEIVED");
-    const final = trigger < 0 ? undefined : events.findLast((event) =>
-      event.sequence > (events[trigger]?.sequence ?? 0) &&
-      event.event.tag === "AGENT_MESSAGE_FINAL" && event.event.text.trim().length > 0);
+    const trigger = events.findLastIndex(
+      (event) => event.event.tag === "STAGE_STARTED" || event.event.tag === "HUMAN_INPUT_RECEIVED",
+    );
+    const final =
+      trigger < 0
+        ? undefined
+        : events.findLast(
+            (event) =>
+              event.sequence > (events[trigger]?.sequence ?? 0) &&
+              event.event.tag === "AGENT_MESSAGE_FINAL" &&
+              event.event.text.trim().length > 0,
+          );
     if (final === undefined) return false;
-    if (events.some((event) => event.sequence > final.sequence && (
-      event.event.tag === "HUMAN_INPUT_RECEIVED" ||
-      event.event.tag === "HUMAN_INPUT_REQUESTED" ||
-      event.event.tag === "STAGE_STARTED" ||
-      event.event.tag === "STAGE_DECISION_RECORDED" ||
-      event.event.tag === "STAGE_OUTCOME_PROPOSED" ||
-      event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" ||
-      event.event.tag === "STAGE_COMPLETED" ||
-      event.event.tag === "STAGE_BLOCKED"
-    ))) return false;
+    if (
+      events.some(
+        (event) =>
+          event.sequence > final.sequence &&
+          (event.event.tag === "HUMAN_INPUT_RECEIVED" ||
+            event.event.tag === "HUMAN_INPUT_REQUESTED" ||
+            event.event.tag === "STAGE_STARTED" ||
+            event.event.tag === "STAGE_DECISION_RECORDED" ||
+            event.event.tag === "STAGE_OUTCOME_PROPOSED" ||
+            event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" ||
+            event.event.tag === "STAGE_COMPLETED" ||
+            event.event.tag === "STAGE_BLOCKED"),
+      )
+    )
+      return false;
     if (fence.discardProposalEventId === null) return true;
     const discard = events.find((event) => event.id === fence.discardProposalEventId);
     if (discard?.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED") return false;
     if (discard.event.disposition !== "REJECTED") return false;
     const proposalEventId = discard.event.proposalEventId;
     const proposal = events.find((event) => event.id === proposalEventId);
-    if (proposal?.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
-        discard.sequence <= proposal.sequence) return false;
-    return !events.some((event) =>
-      event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
-      event.event.proposalEventId === proposal.id);
+    if (proposal?.event.tag !== "ARTIFACT_PROPOSAL_CREATED" || discard.sequence <= proposal.sequence) return false;
+    return !events.some(
+      (event) =>
+        event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" && event.event.proposalEventId === proposal.id,
+    );
   } catch {
     return false;
   }
@@ -551,7 +730,8 @@ const requirePersistedSettledSourceMutationOwner = (
   const current = loadWorkItem(runtime.database, expected.id);
   requireRepositorySourceAvailable(runtime, current.repositoryRoot);
   requireSelectedRepositorySourcePaths(runtime, current.repositoryRoot);
-  if (JSON.stringify(current) !== JSON.stringify(expected)) throw new TypeError("WorkItem source mutation owner changed");
+  if (JSON.stringify(current) !== JSON.stringify(expected))
+    throw new TypeError("WorkItem source mutation owner changed");
   if (current.stage === "EXECUTION" || current.stage === "AWAITING_ACCEPTANCE" || current.stage === "COMPLETE") {
     throw new TypeError("WorkItem source is read-only in EXECUTION/COMPLETE");
   }
@@ -570,9 +750,10 @@ const saveWorkItemSourceUnlocked = async (
 ): Promise<ExpectedHashWriteResult> => {
   const command = ExpectedHashMarkdownWriteSchema.parse(input);
   const inspected = await inspectWorkItemSource(runtime, workItemId);
-  const requireOwner = (expected: WorkItem): void => fence === undefined
-    ? requirePersistedSourceMutationOwner(runtime, expected)
-    : requirePersistedSettledSourceMutationOwner(runtime, expected, fence);
+  const requireOwner = (expected: WorkItem): void =>
+    fence === undefined
+      ? requirePersistedSourceMutationOwner(runtime, expected)
+      : requirePersistedSettledSourceMutationOwner(runtime, expected, fence);
 
   requireOwner(inspected.workItem);
   if (command.expectedSha256 !== inspected.source.sha256) {
@@ -586,18 +767,13 @@ const saveWorkItemSourceUnlocked = async (
   const existing = inspected.workItem;
 
   const proposedHash = sha256(new TextEncoder().encode(command.markdown));
-  const proposed = parseWorkItemSourceMarkdown(
-    existing.sourcePath,
-    proposedHash,
-    command.markdown,
-  );
+  const proposed = parseWorkItemSourceMarkdown(existing.sourcePath, proposedHash, command.markdown);
   const project = await resolveSourceProject(runtime, proposed);
   requireResolvedConcerns(project, proposed.metadata.concernIds);
   const classification = classifyExistingWorkItemSource(
     existing,
     proposed,
-    loadRunsForWorkItem(runtime.database, existing.id)
-      .some((run) => run.role === "STAGE"),
+    loadRunsForWorkItem(runtime.database, existing.id).some((run) => run.role === "STAGE"),
   );
   if (classification.tag === "REJECT") {
     throw new TypeError(classification.detail);
@@ -606,16 +782,19 @@ const saveWorkItemSourceUnlocked = async (
   requireOwner(existing);
   const sourceRepositoryRoot = existing.repositoryRoot;
   const sourcePath = existing.sourcePath;
-  if (project.repositoryRoot !== sourceRepositoryRoot ||
-      workItemDocumentPath(project.manifest.workItems.root, existing.id, "SOURCE") !== sourcePath ||
-      JSON.stringify(readProjectManifestSnapshot(sourceRepositoryRoot).manifest) !== JSON.stringify(project.manifest)) {
+  if (
+    project.repositoryRoot !== sourceRepositoryRoot ||
+    workItemDocumentPath(project.manifest.workItems.root, existing.id, "SOURCE") !== sourcePath ||
+    JSON.stringify(readProjectManifestSnapshot(sourceRepositoryRoot).manifest) !== JSON.stringify(project.manifest)
+  ) {
     throw new TypeError("WorkItem source manifest or target changed before write");
   }
   let result: ExpectedHashWriteResult;
   try {
     result = replaceWorkItemSourceFile(sourceRepositoryRoot, sourcePath, command.expectedSha256, command.markdown);
   } catch (error) {
-    if (isFilePublicationUncertain(error)) throw sourceSettlementFailure(runtime, existing.projectId, sourcePath, existing.id, error);
+    if (isFilePublicationUncertain(error))
+      throw sourceSettlementFailure(runtime, existing.projectId, sourcePath, existing.id, error);
     throw error;
   }
   if (result.tag === "STALE") return result;
@@ -627,15 +806,22 @@ const saveWorkItemSourceUnlocked = async (
     throw sourceSettlementFailure(runtime, existing.projectId, sourcePath, existing.id, error);
   }
   if (source.sha256 !== result.sha256 || source.metadata.id !== existing.id || source.markdown !== command.markdown) {
-    throw sourceSettlementFailure(runtime, existing.projectId, sourcePath, existing.id, new TypeError("source publication readback differs"));
+    throw sourceSettlementFailure(
+      runtime,
+      existing.projectId,
+      sourcePath,
+      existing.id,
+      new TypeError("source publication readback differs"),
+    );
   }
-  const lifecycle = classification.disposition === "UPDATED"
-    ? transitionWorkItem(existing, { tag: "SOURCE_AUTHORITY_CHANGED" })
-    : {
-        stage: existing.stage,
-        status: existing.status,
-        outcome: existing.outcome,
-      };
+  const lifecycle =
+    classification.disposition === "UPDATED"
+      ? transitionWorkItem(existing, { tag: "SOURCE_AUTHORITY_CHANGED" })
+      : {
+          stage: existing.stage,
+          status: existing.status,
+          outcome: existing.outcome,
+        };
   const next = WorkItemSchema.parse({
     ...existing,
     projectId: source.metadata.projectId,
@@ -650,8 +836,11 @@ const saveWorkItemSourceUnlocked = async (
   settlePublishedSourceMutation(runtime, existing, "source Save", () => {
     requireOwner(existing);
     const observed = readWorkItemSource(sourceRepositoryRoot, sourcePath);
-    if (observed.sha256 !== result.sha256 || observed.markdown !== command.markdown ||
-        observed.metadata.id !== existing.id)
+    if (
+      observed.sha256 !== result.sha256 ||
+      observed.markdown !== command.markdown ||
+      observed.metadata.id !== existing.id
+    )
       throw new TypeError("source publication identity changed before settlement");
     if (JSON.stringify(readProjectManifestSnapshot(sourceRepositoryRoot).manifest) !== JSON.stringify(project.manifest))
       throw new TypeError("source manifest changed before settlement");
@@ -669,25 +858,27 @@ const withSourcePathMutation = <T>(
   workItemId: WorkItemId,
   operation: () => Promise<T>,
   archive = false,
-): Promise<T> => withWorkItemOperatorMutation(runtime, workItemId, () => {
-  const item = loadWorkItem(runtime.database, workItemId);
-  const paths = archive
-    ? [item.sourcePath, workItemArchiveMarkerPath(
-        requireSelectedRepositorySourcePaths(runtime, item.repositoryRoot).manifest.workItems.root, item.id)]
-    : [item.sourcePath];
-  return withRepositoryMutation(runtime, item.repositoryRoot, paths, operation);
-});
+): Promise<T> =>
+  withWorkItemOperatorMutation(runtime, workItemId, () => {
+    const item = loadWorkItem(runtime.database, workItemId);
+    const paths = archive
+      ? [
+          item.sourcePath,
+          workItemArchiveMarkerPath(
+            requireSelectedRepositorySourcePaths(runtime, item.repositoryRoot).manifest.workItems.root,
+            item.id,
+          ),
+        ]
+      : [item.sourcePath];
+    return withRepositoryMutation(runtime, item.repositoryRoot, paths, operation);
+  });
 
 export const saveWorkItemSource = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   input: ExpectedHashMarkdownWrite,
 ): Promise<ExpectedHashWriteResult> =>
-  withSourcePathMutation(
-    runtime,
-    workItemId,
-    () => saveWorkItemSourceUnlocked(runtime, workItemId, input),
-  );
+  withSourcePathMutation(runtime, workItemId, () => saveWorkItemSourceUnlocked(runtime, workItemId, input));
 
 const saveWorkItemSourceBodyUnlocked = async (
   runtime: CoordinatorRuntime,
@@ -695,14 +886,15 @@ const saveWorkItemSourceBodyUnlocked = async (
   input: ExpectedHashWorkItemBodyWrite,
 ): Promise<ExpectedHashWriteResult> => {
   const command = ExpectedHashWorkItemBodyWriteSchema.parse(input);
-  const fence: SettledSourceWriteFence | undefined = "expectedStage" in command
-    ? {
-        expectedStage: command.expectedStage,
-        expectedRunId: command.expectedRunId,
-        expectedRunEventSequence: command.expectedRunEventSequence,
-        discardProposalEventId: command.discardProposalEventId,
-      }
-    : undefined;
+  const fence: SettledSourceWriteFence | undefined =
+    "expectedStage" in command
+      ? {
+          expectedStage: command.expectedStage,
+          expectedRunId: command.expectedRunId,
+          expectedRunEventSequence: command.expectedRunEventSequence,
+          discardProposalEventId: command.discardProposalEventId,
+        }
+      : undefined;
   const inspected = await inspectWorkItemSource(runtime, workItemId);
 
   if (fence === undefined) requirePersistedSourceMutationOwner(runtime, inspected.workItem);
@@ -715,14 +907,16 @@ const saveWorkItemSourceBodyUnlocked = async (
     });
   }
 
-  const markdown = recomposeWorkItemSourceBody(
-    inspected.source.markdown,
-    command.bodyMarkdown,
+  const markdown = recomposeWorkItemSourceBody(inspected.source.markdown, command.bodyMarkdown);
+  return saveWorkItemSourceUnlocked(
+    runtime,
+    workItemId,
+    {
+      expectedSha256: command.expectedSha256,
+      markdown,
+    },
+    fence,
   );
-  return saveWorkItemSourceUnlocked(runtime, workItemId, {
-    expectedSha256: command.expectedSha256,
-    markdown,
-  }, fence);
 };
 
 export const saveWorkItemSourceBody = (
@@ -730,11 +924,7 @@ export const saveWorkItemSourceBody = (
   workItemId: WorkItemId,
   input: ExpectedHashWorkItemBodyWrite,
 ): Promise<ExpectedHashWriteResult> =>
-  withSourcePathMutation(
-    runtime,
-    workItemId,
-    () => saveWorkItemSourceBodyUnlocked(runtime, workItemId, input),
-  );
+  withSourcePathMutation(runtime, workItemId, () => saveWorkItemSourceBodyUnlocked(runtime, workItemId, input));
 
 const updateWorkItemTitleUnlocked = async (
   runtime: CoordinatorRuntime,
@@ -744,7 +934,8 @@ const updateWorkItemTitleUnlocked = async (
   const command = UpdateWorkItemTitleSchema.parse(input);
   const validated = await revalidateWorkItemSource(runtime, workItemId);
   if (
-    validated.workItem.stage === "EXECUTION" || validated.workItem.stage === "AWAITING_ACCEPTANCE" ||
+    validated.workItem.stage === "EXECUTION" ||
+    validated.workItem.stage === "AWAITING_ACCEPTANCE" ||
     validated.workItem.stage === "COMPLETE"
   ) {
     throw new TypeError("WorkItem title is read-only in EXECUTION/COMPLETE");
@@ -755,10 +946,7 @@ const updateWorkItemTitleUnlocked = async (
       currentSha256: validated.workItem.sourceSha256,
     });
   }
-  const markdown = rewriteWorkItemSourceTitle(
-    validated.source.markdown,
-    command.title,
-  );
+  const markdown = rewriteWorkItemSourceTitle(validated.source.markdown, command.title);
   return saveWorkItemSourceUnlocked(runtime, workItemId, {
     expectedSha256: command.expectedSourceSha256,
     markdown,
@@ -770,11 +958,7 @@ export const updateWorkItemTitle = (
   workItemId: WorkItemId,
   input: UpdateWorkItemTitle,
 ): Promise<ExpectedHashWriteResult> =>
-  withSourcePathMutation(
-    runtime,
-    workItemId,
-    () => updateWorkItemTitleUnlocked(runtime, workItemId, input),
-  );
+  withSourcePathMutation(runtime, workItemId, () => updateWorkItemTitleUnlocked(runtime, workItemId, input));
 
 const setWorkItemArchivedUnlocked = async (
   runtime: CoordinatorRuntime,
@@ -796,38 +980,44 @@ const setWorkItemArchivedUnlocked = async (
   if (activeRunExists(runtime, workItem.id)) {
     throw new TypeError("WorkItem archive state may not change while a Run is active");
   }
-  const project = await resolveConfiguredProject(
-    [workItem.repositoryRoot],
-    workItem.projectId,
-  );
+  const project = await resolveConfiguredProject([workItem.repositoryRoot], workItem.projectId);
   // The diagnostic remains a WorkItem source diagnostic: callers can recover
   // through the source boundary while the detail identifies the marker effect.
-  const markerState = readWorkItemArchived(
-    project.repositoryRoot,
-    project.manifest.workItems.root,
-    workItem.id,
-  );
+  const markerState = readWorkItemArchived(project.repositoryRoot, project.manifest.workItems.root, workItem.id);
   requireRuntimeInfrastructureSound(runtime);
-  if (JSON.stringify(loadWorkItem(runtime.database, workItem.id)) !== JSON.stringify(workItem) ||
-      activeRunExists(runtime, workItem.id) ||
-      workItemDocumentPath(project.manifest.workItems.root, workItem.id, "SOURCE") !== workItem.sourcePath ||
-      JSON.stringify(readProjectManifestSnapshot(project.repositoryRoot).manifest) !== JSON.stringify(project.manifest) ||
-      sha256(readWorkingTreeFile(project.repositoryRoot, workItem.sourcePath)) !== workItem.sourceSha256 ||
-      markerState !== command.expectedArchived) {
+  if (
+    JSON.stringify(loadWorkItem(runtime.database, workItem.id)) !== JSON.stringify(workItem) ||
+    activeRunExists(runtime, workItem.id) ||
+    workItemDocumentPath(project.manifest.workItems.root, workItem.id, "SOURCE") !== workItem.sourcePath ||
+    JSON.stringify(readProjectManifestSnapshot(project.repositoryRoot).manifest) !== JSON.stringify(project.manifest) ||
+    sha256(readWorkingTreeFile(project.repositoryRoot, workItem.sourcePath)) !== workItem.sourceSha256 ||
+    markerState !== command.expectedArchived
+  ) {
     throw new TypeError("WorkItem archive owner, source root or marker changed before publication");
   }
   try {
     setWorkItemArchivedFile(project.repositoryRoot, project.manifest.workItems.root, workItem.id, command.archived);
   } catch (error) {
-    if (isFilePublicationUncertain(error)) throw sourceSettlementFailure(runtime, workItem.projectId, workItem.sourcePath, workItem.id, error, "archive marker");
+    if (isFilePublicationUncertain(error))
+      throw sourceSettlementFailure(
+        runtime,
+        workItem.projectId,
+        workItem.sourcePath,
+        workItem.id,
+        error,
+        "archive marker",
+      );
     throw error;
   }
   return settlePublishedSourceMutation(runtime, workItem, "archive marker", () => {
-    if (JSON.stringify(loadWorkItem(runtime.database, workItem.id)) !== JSON.stringify(workItem) ||
-        activeRunExists(runtime, workItem.id) ||
-        JSON.stringify(readProjectManifestSnapshot(project.repositoryRoot).manifest) !== JSON.stringify(project.manifest) ||
-        sha256(readWorkingTreeFile(project.repositoryRoot, workItem.sourcePath)) !== workItem.sourceSha256 ||
-        readWorkItemArchived(project.repositoryRoot, project.manifest.workItems.root, workItem.id) !== command.archived) {
+    if (
+      JSON.stringify(loadWorkItem(runtime.database, workItem.id)) !== JSON.stringify(workItem) ||
+      activeRunExists(runtime, workItem.id) ||
+      JSON.stringify(readProjectManifestSnapshot(project.repositoryRoot).manifest) !==
+        JSON.stringify(project.manifest) ||
+      sha256(readWorkingTreeFile(project.repositoryRoot, workItem.sourcePath)) !== workItem.sourceSha256 ||
+      readWorkItemArchived(project.repositoryRoot, project.manifest.workItems.root, workItem.id) !== command.archived
+    ) {
       throw new TypeError("WorkItem archive settlement identity changed");
     }
     return updateWorkItemArchivedProjection(runtime.database, workItem.id, command.archived);
@@ -839,9 +1029,4 @@ export const setWorkItemArchived = (
   workItemId: WorkItemId,
   input: SetWorkItemArchived,
 ): Promise<WorkItem> =>
-  withSourcePathMutation(
-    runtime,
-    workItemId,
-    () => setWorkItemArchivedUnlocked(runtime, workItemId, input), true,
-  );
-
+  withSourcePathMutation(runtime, workItemId, () => setWorkItemArchivedUnlocked(runtime, workItemId, input), true);

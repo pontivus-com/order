@@ -90,6 +90,12 @@ jobs:
       - name: Verify PR release metadata
         run: bun scripts/verify-release.ts --mode pr --base "refs/remotes/origin/${{ github.event.pull_request.base.ref }}"
 
+      - name: format:check
+        run: bun run format:check
+
+      - name: lint
+        run: bun run lint
+
       - name: dependency-lock
         run: bun ci
 

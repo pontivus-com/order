@@ -1,16 +1,52 @@
 import { Database } from "bun:sqlite";
 import { existsSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-
-import { ApprovalIdSchema, ApprovalSchema, CandidateReviewEventSchema, type CandidateReviewEvent, ArtifactRefIdSchema, ArtifactRefSchema, ExecutionTaskIdSchema, ExecutionTaskSchema, ExecutionTaskStateSchema, RunEventIdSchema, RunEventSchema, RunIdSchema, RunSchema, Sha256Schema, WorkItemIdSchema, WorkItemSchema, WorkItemSchemaIdSchema, WorkItemSourcePathSchema, type Approval, type ApprovalId, type ArtifactRef, type ArtifactRefId, type ExecutionTask, type ExecutionTaskId, type ExecutionTaskState, type Run, type RunEvent, type RunEventId, type RunId, type RepositoryPath, type Sha256, type WorkItem, type WorkItemId, type WorkItemSchemaId, type WorkItemSourcePath, type WorkStage } from "../core/contracts.ts";
+import { candidateReviewEventIsTerminal, orderedCandidateReviewEvents } from "../core/candidate-verification.ts";
 import { canonicalJson } from "../core/canonical.ts";
-
+import {
+  type Approval,
+  type ApprovalId,
+  ApprovalIdSchema,
+  ApprovalSchema,
+  type ArtifactRef,
+  type ArtifactRefId,
+  ArtifactRefIdSchema,
+  ArtifactRefSchema,
+  type CandidateReviewEvent,
+  CandidateReviewEventSchema,
+  type ExecutionTask,
+  type ExecutionTaskId,
+  ExecutionTaskIdSchema,
+  ExecutionTaskSchema,
+  type ExecutionTaskState,
+  ExecutionTaskStateSchema,
+  type RepositoryPath,
+  type Run,
+  type RunEvent,
+  type RunEventId,
+  RunEventIdSchema,
+  RunEventSchema,
+  type RunId,
+  RunIdSchema,
+  RunSchema,
+  type Sha256,
+  Sha256Schema,
+  type WorkItem,
+  type WorkItemId,
+  WorkItemIdSchema,
+  WorkItemSchema,
+  type WorkItemSchemaId,
+  WorkItemSchemaIdSchema,
+  type WorkItemSourcePath,
+  WorkItemSourcePathSchema,
+  type WorkStage,
+} from "../core/contracts.ts";
 import { admitSignedTaskBlockForSchema, parseSignedTaskBlockFromPlan } from "../core/execution.ts";
 import { workItemSourcePathForId } from "../core/work-item-source.ts";
 import { ensureSupportedStateRoot, settleStateRootCustody, sha256, statePaths } from "./runtime.ts";
-import { candidateReviewEventIsTerminal, orderedCandidateReviewEvents } from "../core/candidate-verification.ts";
 
-export const orderSourceColumnSql = "orderSourceJson TEXT CHECK (orderSourceJson IS NULL OR (json_valid(orderSourceJson) AND role='GOVERNANCE' AND authorityLayer IS NOT NULL AND gitCommit IS NOT NULL))";
+export const orderSourceColumnSql =
+  "orderSourceJson TEXT CHECK (orderSourceJson IS NULL OR (json_valid(orderSourceJson) AND role='GOVERNANCE' AND authorityLayer IS NOT NULL AND gitCommit IS NOT NULL))";
 
 export const candidateReviewSchemaSql = `
 CREATE TABLE candidateReviewEvents (
@@ -213,23 +249,44 @@ export const userVersion = (database: Database): number =>
   queryIntegerScalar(database, "PRAGMA user_version;", "user_version");
 
 export const requireV4ReviewSchema = (database: Database): void => {
-  const row = database.query("SELECT sql FROM sqlite_master WHERE type='table' AND name='candidateReviewEvents';").get();
+  const row = database
+    .query("SELECT sql FROM sqlite_master WHERE type='table' AND name='candidateReviewEvents';")
+    .get();
   if (row === null) throw new TypeError("Order SQLite v4 review table is missing");
   const actual = recordRow(row).sql;
-  if (typeof actual !== "string" ||
-      actual.replace(/\s+/g, " ").trim().replace(/;$/, "") !== candidateReviewSchemaSql.replace(/\s+/g, " ").trim().replace(/;$/, "")) {
+  if (
+    typeof actual !== "string" ||
+    actual.replace(/\s+/g, " ").trim().replace(/;$/, "") !==
+      candidateReviewSchemaSql.replace(/\s+/g, " ").trim().replace(/;$/, "")
+  ) {
     throw new TypeError("Order SQLite v4 review table contract is inconsistent");
   }
 };
 
 export const requireV5ArtifactSchema = (database: Database): void => {
   const columns = database.query("PRAGMA table_info(artifactRefs);").all().map(recordRow);
-  const expected = ["id", "workItemId", "repositoryPath", "role", "authorityLayer", "sha256", "gitCommit", "orderSourceJson"];
-  if (canonicalJson(columns.map(row => row.name)) !== canonicalJson(expected) ||
-      columns.at(-1)?.type !== "TEXT" || columns.at(-1)?.notnull !== 0) {
+  const expected = [
+    "id",
+    "workItemId",
+    "repositoryPath",
+    "role",
+    "authorityLayer",
+    "sha256",
+    "gitCommit",
+    "orderSourceJson",
+  ];
+  if (
+    canonicalJson(columns.map((row) => row.name)) !== canonicalJson(expected) ||
+    columns.at(-1)?.type !== "TEXT" ||
+    columns.at(-1)?.notnull !== 0
+  ) {
     throw new TypeError("Order SQLite v5 ArtifactRef columns are inconsistent");
   }
-  const schema = queryTextScalar(database, "SELECT sql FROM sqlite_master WHERE type='table' AND name='artifactRefs';", "sql");
+  const schema = queryTextScalar(
+    database,
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='artifactRefs';",
+    "sql",
+  );
   if (!schema.replace(/\s+/g, " ").includes(orderSourceColumnSql))
     throw new TypeError("Order SQLite v5 authority-source constraint is inconsistent");
 };
@@ -310,7 +367,8 @@ export const openOrderDatabase = (stateRoot: string): Database => {
 
   try {
     const version = userVersion(database);
-    if (version !== 0 && version !== 5) throw new TypeError(`unsupported Order SQLite schema version: ${version}; installer migration required`);
+    if (version !== 0 && version !== 5)
+      throw new TypeError(`unsupported Order SQLite schema version: ${version}; installer migration required`);
     configureDatabase(database);
     verifyCapabilities(database);
     initializeSchema(database);
@@ -322,21 +380,24 @@ export const openOrderDatabase = (stateRoot: string): Database => {
 };
 
 export const requireOrderDatabaseIntegrity = (database: Database): void => {
-  if (database.query("PRAGMA foreign_key_check;").all().length !== 0 ||
-      queryTextScalar(database, "PRAGMA integrity_check;", "integrity_check") !== "ok") {
+  if (
+    database.query("PRAGMA foreign_key_check;").all().length !== 0 ||
+    queryTextScalar(database, "PRAGMA integrity_check;", "integrity_check") !== "ok"
+  ) {
     throw new TypeError("Order database integrity verification failed");
   }
-  if (database.query(
-    "SELECT w.id FROM workItems w LEFT JOIN workItemSources s ON s.workItemId=w.id WHERE s.workItemId IS NULL;",
-  ).all().length !== 0) {
+  if (
+    database
+      .query(
+        "SELECT w.id FROM workItems w LEFT JOIN workItemSources s ON s.workItemId=w.id WHERE s.workItemId IS NULL;",
+      )
+      .all().length !== 0
+  ) {
     throw new TypeError("persisted WorkItem has no canonical source owner");
   }
 };
 
-export const closeOrderDatabase = async (
-  stateRoot: string,
-  database: Database,
-): Promise<void> => {
+export const closeOrderDatabase = async (stateRoot: string, database: Database): Promise<void> => {
   database.close();
   await settleStateRootCustody(stateRoot);
 };
@@ -350,13 +411,12 @@ export const transactionRollbackProved = (error: unknown): boolean =>
   typeof error === "object" && error !== null && rolledBackTransactionErrors.has(error);
 
 export const transactionSettlementUnproved = (error: unknown): boolean =>
-  typeof error === "object" && error !== null && "orderCode" in error &&
+  typeof error === "object" &&
+  error !== null &&
+  "orderCode" in error &&
   error.orderCode === "TRANSACTION_SETTLEMENT_UNPROVED";
 
-export const withTransaction = <T>(
-  database: Database,
-  operation: () => T,
-): T => {
+export const withTransaction = <T>(database: Database, operation: () => T): T => {
   const nested = database.inTransaction;
   let callbackRejected = false;
   let callbackError: unknown;
@@ -375,11 +435,13 @@ export const withTransaction = <T>(
     // after rollback (or savepoint rollback/release) with the expected
     // transaction state restored. Never infer this from SQLITE_* alone.
     let restored = false;
-    try { restored = database.inTransaction === nested; } catch { /* no proof */ }
-    if (callbackRejected && error === callbackError && restored &&
-        !transactionSettlementUnproved(error)) {
-      if (typeof error === "object" && error !== null)
-        rolledBackTransactionErrors.add(error);
+    try {
+      restored = database.inTransaction === nested;
+    } catch {
+      /* no proof */
+    }
+    if (callbackRejected && error === callbackError && restored && !transactionSettlementUnproved(error)) {
+      if (typeof error === "object" && error !== null) rolledBackTransactionErrors.add(error);
       throw error;
     }
     throw Object.assign(new Error("SQLite transaction settlement remains unproved", { cause: error }), {
@@ -387,7 +449,6 @@ export const withTransaction = <T>(
     });
   }
 };
-
 
 export const persistedJson = (value: unknown): unknown => {
   if (typeof value !== "string") throw new TypeError("persisted JSON column must be text");
@@ -398,8 +459,7 @@ export const persistedJson = (value: unknown): unknown => {
   }
 };
 
-const workItemSelect =
-  `SELECT w.id, w.projectId, w.repositoryRoot, w.title, w.origin,
+const workItemSelect = `SELECT w.id, w.projectId, w.repositoryRoot, w.title, w.origin,
           s.schemaId, s.sourcePath, s.sourceSha256, s.derivedFromWorkItemId,
           w.stage, w.status, w.outcome, w.concernIdsJson, w.archived, w.createdAt
    FROM workItems w
@@ -444,9 +504,7 @@ export const parseRunEventRow = (value: unknown): RunEvent => {
   });
 };
 
-export const loadWorkItems = (
-  database: Database,
-): readonly WorkItem[] =>
+export const loadWorkItems = (database: Database): readonly WorkItem[] =>
   database.query(`${workItemSelect} ORDER BY createdAt, id;`).all().map(parseWorkItemRow);
 
 export const migrateWorkItemSourcePathsForRepository = (
@@ -454,163 +512,110 @@ export const migrateWorkItemSourcePathsForRepository = (
   repositoryRoot: string,
   fromWorkItemsRoot: RepositoryPath,
   toWorkItemsRoot: RepositoryPath,
-): readonly WorkItemId[] => withTransaction(database, () => {
-  if (fromWorkItemsRoot === toWorkItemsRoot) {
-    throw new TypeError("WorkItem source-path migration must change the document root");
-  }
-  const workItems = loadWorkItems(database)
-    .filter((workItem) => workItem.repositoryRoot === repositoryRoot);
-  const targetPaths = new Set<WorkItemSourcePath>();
-  const update = database.query(
-    "UPDATE workItemSources SET sourcePath=?2 WHERE workItemId=?1;",
-  );
-  for (const workItem of workItems) {
-    const expected = workItemSourcePathForId(fromWorkItemsRoot, workItem.id);
-    if (workItem.sourcePath !== expected) {
-      throw new TypeError(
-        `persisted WorkItem source path does not match current document root: ${workItem.id}`,
-      );
+): readonly WorkItemId[] =>
+  withTransaction(database, () => {
+    if (fromWorkItemsRoot === toWorkItemsRoot) {
+      throw new TypeError("WorkItem source-path migration must change the document root");
     }
-    const target = workItemSourcePathForId(toWorkItemsRoot, workItem.id);
-    if (targetPaths.has(target)) {
-      throw new TypeError("WorkItem source-path migration produced a duplicate target path");
+    const workItems = loadWorkItems(database).filter((workItem) => workItem.repositoryRoot === repositoryRoot);
+    const targetPaths = new Set<WorkItemSourcePath>();
+    const update = database.query("UPDATE workItemSources SET sourcePath=?2 WHERE workItemId=?1;");
+    for (const workItem of workItems) {
+      const expected = workItemSourcePathForId(fromWorkItemsRoot, workItem.id);
+      if (workItem.sourcePath !== expected) {
+        throw new TypeError(`persisted WorkItem source path does not match current document root: ${workItem.id}`);
+      }
+      const target = workItemSourcePathForId(toWorkItemsRoot, workItem.id);
+      if (targetPaths.has(target)) {
+        throw new TypeError("WorkItem source-path migration produced a duplicate target path");
+      }
+      targetPaths.add(target);
+      update.run(workItem.id, target);
     }
-    targetPaths.add(target);
-    update.run(
-      workItem.id,
-      target,
-    );
-  }
-  for (const workItem of loadWorkItems(database).filter((item) => item.repositoryRoot === repositoryRoot)) {
-    const expected = workItemSourcePathForId(toWorkItemsRoot, workItem.id);
-    if (workItem.sourcePath !== expected) {
-      throw new TypeError("WorkItem source-path migration did not settle exact target paths");
+    for (const workItem of loadWorkItems(database).filter((item) => item.repositoryRoot === repositoryRoot)) {
+      const expected = workItemSourcePathForId(toWorkItemsRoot, workItem.id);
+      if (workItem.sourcePath !== expected) {
+        throw new TypeError("WorkItem source-path migration did not settle exact target paths");
+      }
     }
-  }
-  return workItems.map((workItem) => workItem.id);
-});
+    return workItems.map((workItem) => workItem.id);
+  });
 
-export const loadWorkItem = (
-  database: Database,
-  workItemId: WorkItemId,
-): WorkItem => {
-  const row = database
-    .query(`${workItemSelect} WHERE id = ?1;`)
-    .get(WorkItemIdSchema.parse(workItemId));
+export const loadWorkItem = (database: Database, workItemId: WorkItemId): WorkItem => {
+  const row = database.query(`${workItemSelect} WHERE id = ?1;`).get(WorkItemIdSchema.parse(workItemId));
   if (row === null) throw new TypeError("WorkItem does not exist");
   return parseWorkItemRow(row);
 };
 
-export const loadArtifactsForWorkItem = (
-  database: Database,
-  workItemId: WorkItemId,
-): readonly ArtifactRef[] =>
+export const loadArtifactsForWorkItem = (database: Database, workItemId: WorkItemId): readonly ArtifactRef[] =>
   database
     .query(`${artifactSelect} WHERE workItemId = ?1 ORDER BY repositoryPath, role, authorityLayer, id;`)
     .all(WorkItemIdSchema.parse(workItemId))
     .map(parseArtifactRow);
 
-export const loadArtifact = (
-  database: Database,
-  artifactRefId: ArtifactRefId,
-): ArtifactRef => {
-  const row = database
-    .query(`${artifactSelect} WHERE id = ?1;`)
-    .get(ArtifactRefIdSchema.parse(artifactRefId));
+export const loadArtifact = (database: Database, artifactRefId: ArtifactRefId): ArtifactRef => {
+  const row = database.query(`${artifactSelect} WHERE id = ?1;`).get(ArtifactRefIdSchema.parse(artifactRefId));
   if (row === null) throw new TypeError("ArtifactRef does not exist");
   return parseArtifactRow(row);
 };
 
-export const loadApproval = (
-  database: Database,
-  approvalId: ApprovalId,
-): Approval => {
-  const row = database
-    .query(`${approvalSelect} WHERE id = ?1;`)
-    .get(ApprovalIdSchema.parse(approvalId));
+export const loadApproval = (database: Database, approvalId: ApprovalId): Approval => {
+  const row = database.query(`${approvalSelect} WHERE id = ?1;`).get(ApprovalIdSchema.parse(approvalId));
   if (row === null) throw new TypeError("Approval does not exist");
   return ApprovalSchema.parse(row);
 };
 
-export const loadCurrentApprovalForWorkItem = (
-  database: Database,
-  workItemId: WorkItemId,
-): Approval | null => {
+export const loadCurrentApprovalForWorkItem = (database: Database, workItemId: WorkItemId): Approval | null => {
   const row = database
     .query(`${approvalSelect} WHERE workItemId = ?1 ORDER BY approvedAt DESC, id DESC LIMIT 1;`)
     .get(WorkItemIdSchema.parse(workItemId));
   return row === null ? null : ApprovalSchema.parse(row);
 };
 
-export const loadApprovalsForWorkItem = (
-  database: Database,
-  workItemId: WorkItemId,
-): readonly Approval[] =>
+export const loadApprovalsForWorkItem = (database: Database, workItemId: WorkItemId): readonly Approval[] =>
   database
     .query(`${approvalSelect} WHERE workItemId = ?1 ORDER BY approvedAt, id;`)
     .all(WorkItemIdSchema.parse(workItemId))
     .map((row) => ApprovalSchema.parse(row));
 
-export const loadApprovals = (
-  database: Database,
-): readonly Approval[] =>
+export const loadApprovals = (database: Database): readonly Approval[] =>
   database
     .query(`${approvalSelect} ORDER BY approvedAt, id;`)
     .all()
     .map((row) => ApprovalSchema.parse(row));
 
-export const loadRun = (
-  database: Database,
-  runId: RunId,
-): Run => {
-  const row = database
-    .query(`${runSelect} WHERE id = ?1;`)
-    .get(RunIdSchema.parse(runId));
+export const loadRun = (database: Database, runId: RunId): Run => {
+  const row = database.query(`${runSelect} WHERE id = ?1;`).get(RunIdSchema.parse(runId));
   if (row === null) throw new TypeError("Run does not exist");
   return RunSchema.parse(row);
 };
 
-export const loadRunsForWorkItem = (
-  database: Database,
-  workItemId: WorkItemId,
-): readonly Run[] =>
+export const loadRunsForWorkItem = (database: Database, workItemId: WorkItemId): readonly Run[] =>
   database
     .query(`${runSelect} WHERE workItemId = ?1 ORDER BY startedAt, attempt, id;`)
     .all(WorkItemIdSchema.parse(workItemId))
     .map((row) => RunSchema.parse(row));
 
-export const loadRunsForExecutionTask = (
-  database: Database,
-  executionTaskId: ExecutionTaskId,
-): readonly Run[] =>
+export const loadRunsForExecutionTask = (database: Database, executionTaskId: ExecutionTaskId): readonly Run[] =>
   database
     .query(`${runSelect} WHERE executionTaskId=?1 ORDER BY attempt, startedAt, id;`)
     .all(ExecutionTaskIdSchema.parse(executionTaskId))
     .map((row) => RunSchema.parse(row));
 
-export const loadRunningRunForExecutionTask = (
-  database: Database,
-  executionTaskId: ExecutionTaskId,
-): Run | null => {
+export const loadRunningRunForExecutionTask = (database: Database, executionTaskId: ExecutionTaskId): Run | null => {
   const row = database
     .query(`${runSelect} WHERE executionTaskId=?1 AND status='RUNNING' ORDER BY attempt DESC, startedAt DESC LIMIT 1;`)
     .get(ExecutionTaskIdSchema.parse(executionTaskId));
   return row === null ? null : RunSchema.parse(row);
 };
 
-export const loadRunningRuns = (
-  database: Database,
-): readonly Run[] =>
+export const loadRunningRuns = (database: Database): readonly Run[] =>
   database
     .query(`${runSelect} WHERE status='RUNNING' ORDER BY startedAt, id;`)
     .all()
     .map((row) => RunSchema.parse(row));
 
-export const loadRunEvents = (
-  database: Database,
-  runId: RunId,
-  afterSequence = 0,
-): readonly RunEvent[] => {
+export const loadRunEvents = (database: Database, runId: RunId, afterSequence = 0): readonly RunEvent[] => {
   if (!Number.isInteger(afterSequence) || afterSequence < 0) {
     throw new TypeError("afterSequence must be a non-negative integer");
   }
@@ -622,23 +627,15 @@ export const loadRunEvents = (
     .map(parseRunEventRow);
 };
 
-export const loadRunEvent = (
-  database: Database,
-  eventId: RunEventId,
-): RunEvent => {
+export const loadRunEvent = (database: Database, eventId: RunEventId): RunEvent => {
   const row = database
-    .query(
-      "SELECT id, runId, sequence, occurredAt, eventJson FROM runEvents WHERE id = ?1;",
-    )
+    .query("SELECT id, runId, sequence, occurredAt, eventJson FROM runEvents WHERE id = ?1;")
     .get(RunEventIdSchema.parse(eventId));
   if (row === null) throw new TypeError("RunEvent does not exist");
   return parseRunEventRow(row);
 };
 
-export const nextRunEventSequence = (
-  database: Database,
-  runId: RunId,
-): number =>
+export const nextRunEventSequence = (database: Database, runId: RunId): number =>
   queryIntegerScalar(
     database,
     "SELECT coalesce(max(sequence), 0) AS value FROM runEvents WHERE runId = ?1;",
@@ -646,36 +643,32 @@ export const nextRunEventSequence = (
     RunIdSchema.parse(runId),
   ) + 1;
 
-export const storeRunEvent = (
-  database: Database,
-  event: RunEvent,
-): void => {
+export const storeRunEvent = (database: Database, event: RunEvent): void => {
   const value = RunEventSchema.parse(event);
   database
-    .query(
-      "INSERT INTO runEvents(id, runId, sequence, occurredAt, eventJson) VALUES (?1, ?2, ?3, ?4, ?5);",
-    )
-    .run(
-      value.id,
-      value.runId,
-      value.sequence,
-      value.occurredAt,
-      canonicalJson(value.event),
-    );
+    .query("INSERT INTO runEvents(id, runId, sequence, occurredAt, eventJson) VALUES (?1, ?2, ?3, ?4, ?5);")
+    .run(value.id, value.runId, value.sequence, value.occurredAt, canonicalJson(value.event));
 };
 
 export const loadCandidateReviewEvents = (
-  database: Database, approvalId: ApprovalId,
+  database: Database,
+  approvalId: ApprovalId,
 ): readonly CandidateReviewEvent[] => {
   const id = ApprovalIdSchema.parse(approvalId);
-  const rows = database.query(
-    "SELECT id, approvalId, sequence, occurredAt, actor, eventJson FROM candidateReviewEvents WHERE approvalId=?1 ORDER BY sequence;",
-  ).all(id);
+  const rows = database
+    .query(
+      "SELECT id, approvalId, sequence, occurredAt, actor, eventJson FROM candidateReviewEvents WHERE approvalId=?1 ORDER BY sequence;",
+    )
+    .all(id);
   const parsed = rows.map((value) => {
     const row = recordRow(value);
     const event = CandidateReviewEventSchema.parse({
-      id: row.id, approvalId: row.approvalId, sequence: row.sequence, occurredAt: row.occurredAt,
-      actor: row.actor, event: persistedJson(row.eventJson),
+      id: row.id,
+      approvalId: row.approvalId,
+      sequence: row.sequence,
+      occurredAt: row.occurredAt,
+      actor: row.actor,
+      event: persistedJson(row.eventJson),
     });
     if (event.actor !== row.actor || canonicalJson(event.event) !== row.eventJson) {
       throw new TypeError("persisted CandidateReviewEvent stream is not canonical");
@@ -692,31 +685,29 @@ export const loadCandidateReviewEvents = (
 // next sequence cannot reopen a stream closed by ACCEPT, VERIFIED or
 // REANALYSIS_REQUESTED. FK and UNIQUE remain enforced by SQL; the appended
 // event is read back before the owning transaction may commit.
-export const storeCandidateReviewEvent = (
-  database: Database, input: CandidateReviewEvent,
-): void => {
+export const storeCandidateReviewEvent = (database: Database, input: CandidateReviewEvent): void => {
   const event = CandidateReviewEventSchema.parse(input);
   const history = loadCandidateReviewEvents(database, event.approvalId);
-  if (event.sequence !== history.length + 1 ||
-      (history.length === 0) !== (event.event.tag === "OPENED") ||
-      history.some(entry => entry.id === event.id || candidateReviewEventIsTerminal(entry.event.tag))) {
+  if (
+    event.sequence !== history.length + 1 ||
+    (history.length === 0) !== (event.event.tag === "OPENED") ||
+    history.some((entry) => entry.id === event.id || candidateReviewEventIsTerminal(entry.event.tag))
+  ) {
     throw new TypeError("CandidateReviewEvent append identity or sequence conflict");
   }
   const eventJson = canonicalJson(event.event);
-  database.query(
-    "INSERT INTO candidateReviewEvents(id, approvalId, sequence, occurredAt, actor, eventJson) VALUES (?1,?2,?3,?4,?5,?6);",
-  ).run(event.id, event.approvalId, event.sequence, event.occurredAt, event.actor, eventJson);
+  database
+    .query(
+      "INSERT INTO candidateReviewEvents(id, approvalId, sequence, occurredAt, actor, eventJson) VALUES (?1,?2,?3,?4,?5,?6);",
+    )
+    .run(event.id, event.approvalId, event.sequence, event.occurredAt, event.actor, eventJson);
   const stored = loadCandidateReviewEvents(database, event.approvalId);
-  if (stored.length !== history.length + 1 ||
-      canonicalJson(stored.at(-1)) !== canonicalJson(event)) {
+  if (stored.length !== history.length + 1 || canonicalJson(stored.at(-1)) !== canonicalJson(event)) {
     throw new TypeError("CandidateReviewEvent append readback differs");
   }
 };
 
-export const storeRun = (
-  database: Database,
-  run: Run,
-): void => {
+export const storeRun = (database: Database, run: Run): void => {
   const value = RunSchema.parse(run);
   database
     .query(
@@ -745,10 +736,7 @@ export const storeRun = (
     );
 };
 
-export const updateStoredRun = (
-  database: Database,
-  run: Run,
-): void => {
+export const updateStoredRun = (database: Database, run: Run): void => {
   const value = RunSchema.parse(run);
   database
     .query(
@@ -773,16 +761,10 @@ export const loadTaskStatesForApproval = (
     .all(ApprovalIdSchema.parse(approvalId))
     .map((value) => {
       const row = recordRow(value);
-      return [
-        ExecutionTaskIdSchema.parse(row.id),
-        ExecutionTaskStateSchema.parse(row.state),
-      ] as const;
+      return [ExecutionTaskIdSchema.parse(row.id), ExecutionTaskStateSchema.parse(row.state)] as const;
     });
 
-export const findArtifactSnapshot = (
-  database: Database,
-  artifact: Omit<ArtifactRef, "id">,
-): ArtifactRef | null => {
+export const findArtifactSnapshot = (database: Database, artifact: Omit<ArtifactRef, "id">): ArtifactRef | null => {
   const row = database
     .query(
       `${artifactSelect} WHERE workItemId=?1 AND repositoryPath=?2 AND role=?3 AND
@@ -802,10 +784,7 @@ export const findArtifactSnapshot = (
   return row === null ? null : parseArtifactRow(row);
 };
 
-export const storeArtifact = (
-  database: Database,
-  artifact: ArtifactRef,
-): void => {
+export const storeArtifact = (database: Database, artifact: ArtifactRef): void => {
   const value = ArtifactRefSchema.parse(artifact);
   database
     .query(
@@ -823,19 +802,12 @@ export const storeArtifact = (
     );
 };
 
-const parseArtifactDependencyEdge = (
-  value: unknown,
-): readonly [ArtifactRefId, ArtifactRefId] => {
+const parseArtifactDependencyEdge = (value: unknown): readonly [ArtifactRefId, ArtifactRefId] => {
   const row = recordRow(value);
-  return [
-    ArtifactRefIdSchema.parse(row.artifactRefId),
-    ArtifactRefIdSchema.parse(row.dependsOnArtifactRefId),
-  ];
+  return [ArtifactRefIdSchema.parse(row.artifactRefId), ArtifactRefIdSchema.parse(row.dependsOnArtifactRefId)];
 };
 
-export const loadArtifactDependencyEdges = (
-  database: Database,
-): readonly (readonly [ArtifactRefId, ArtifactRefId])[] =>
+export const loadArtifactDependencyEdges = (database: Database): readonly (readonly [ArtifactRefId, ArtifactRefId])[] =>
   database
     .query("SELECT artifactRefId, dependsOnArtifactRefId FROM artifactDependencies;")
     .all()
@@ -850,8 +822,8 @@ export const loadArtifactDependencyEdgesForOwners = (
   return database
     .query(
       "SELECT artifactRefId, dependsOnArtifactRefId FROM artifactDependencies WHERE artifactRefId IN (" +
-      canonicalIds.map(() => "?").join(",") +
-      ");",
+        canonicalIds.map(() => "?").join(",") +
+        ");",
     )
     .all(...canonicalIds)
     .map(parseArtifactDependencyEdge);
@@ -863,13 +835,8 @@ export const storeArtifactDependency = (
   dependsOnArtifactRefId: ArtifactRefId,
 ): void => {
   database
-    .query(
-      "INSERT OR IGNORE INTO artifactDependencies(artifactRefId, dependsOnArtifactRefId) VALUES (?1,?2);",
-    )
-    .run(
-      ArtifactRefIdSchema.parse(artifactRefId),
-      ArtifactRefIdSchema.parse(dependsOnArtifactRefId),
-    );
+    .query("INSERT OR IGNORE INTO artifactDependencies(artifactRefId, dependsOnArtifactRefId) VALUES (?1,?2);")
+    .run(ArtifactRefIdSchema.parse(artifactRefId), ArtifactRefIdSchema.parse(dependsOnArtifactRefId));
 };
 
 export const nextRunAttempt = (
@@ -878,27 +845,25 @@ export const nextRunAttempt = (
   stage: WorkStage,
   executionTaskId: ExecutionTaskId | null,
 ): number => {
-  const value = executionTaskId === null
-    ? queryIntegerScalar(
-        database,
-        "SELECT coalesce(max(attempt), 0) AS value FROM runs WHERE workItemId=?1 AND stage=?2 AND executionTaskId IS NULL;",
-        "value",
-        WorkItemIdSchema.parse(workItemId),
-        stage,
-      )
-    : queryIntegerScalar(
-        database,
-        "SELECT coalesce(max(attempt), 0) AS value FROM runs WHERE executionTaskId=?1;",
-        "value",
-        ExecutionTaskIdSchema.parse(executionTaskId),
-      );
+  const value =
+    executionTaskId === null
+      ? queryIntegerScalar(
+          database,
+          "SELECT coalesce(max(attempt), 0) AS value FROM runs WHERE workItemId=?1 AND stage=?2 AND executionTaskId IS NULL;",
+          "value",
+          WorkItemIdSchema.parse(workItemId),
+          stage,
+        )
+      : queryIntegerScalar(
+          database,
+          "SELECT coalesce(max(attempt), 0) AS value FROM runs WHERE executionTaskId=?1;",
+          "value",
+          ExecutionTaskIdSchema.parse(executionTaskId),
+        );
   return value + 1;
 };
 
-const insertWorkItemRows = (
-  database: Database,
-  value: WorkItem,
-): void => {
+const insertWorkItemRows = (database: Database, value: WorkItem): void => {
   database
     .query(
       "INSERT INTO workItems(id, projectId, repositoryRoot, title, origin, stage, status, outcome, concernIdsJson, archived, createdAt) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11);",
@@ -920,52 +885,38 @@ const insertWorkItemRows = (
     .query(
       "INSERT INTO workItemSources(workItemId, schemaId, sourcePath, sourceSha256, derivedFromWorkItemId) VALUES (?1,?2,?3,?4,?5);",
     )
-    .run(
-      value.id,
-      value.schemaId,
-      value.sourcePath,
-      value.sourceSha256,
-      value.derivedFromWorkItemId,
-    );
+    .run(value.id, value.schemaId, value.sourcePath, value.sourceSha256, value.derivedFromWorkItemId);
 };
 
-export const storeWorkItem = (
-  database: Database,
-  workItem: WorkItem,
-): void => {
+export const storeWorkItem = (database: Database, workItem: WorkItem): void => {
   const value = WorkItemSchema.parse(workItem);
   database.transaction(() => insertWorkItemRows(database, value))();
 };
 
-export const updateWorkItemSourceProjection = (
-  database: Database,
-  workItem: WorkItem,
-): void => {
+export const updateWorkItemSourceProjection = (database: Database, workItem: WorkItem): void => {
   const value = WorkItemSchema.parse(workItem);
   database.transaction(() => {
-    database.query(
-      "UPDATE workItems SET projectId=?2, repositoryRoot=?3, title=?4, origin=?5, stage=?6, status=?7, outcome=?8, concernIdsJson=?9, archived=?10 WHERE id=?1;",
-    ).run(
-      value.id,
-      value.projectId,
-      value.repositoryRoot,
-      value.title,
-      value.origin,
-      value.stage,
-      value.status,
-      value.outcome,
-      canonicalJson(value.concernIds),
-      value.archived ? 1 : 0,
-    );
-    database.query(
-      "UPDATE workItemSources SET schemaId=?2, sourcePath=?3, sourceSha256=?4, derivedFromWorkItemId=?5 WHERE workItemId=?1;",
-    ).run(
-      value.id,
-      value.schemaId,
-      value.sourcePath,
-      value.sourceSha256,
-      value.derivedFromWorkItemId,
-    );
+    database
+      .query(
+        "UPDATE workItems SET projectId=?2, repositoryRoot=?3, title=?4, origin=?5, stage=?6, status=?7, outcome=?8, concernIdsJson=?9, archived=?10 WHERE id=?1;",
+      )
+      .run(
+        value.id,
+        value.projectId,
+        value.repositoryRoot,
+        value.title,
+        value.origin,
+        value.stage,
+        value.status,
+        value.outcome,
+        canonicalJson(value.concernIds),
+        value.archived ? 1 : 0,
+      );
+    database
+      .query(
+        "UPDATE workItemSources SET schemaId=?2, sourcePath=?3, sourceSha256=?4, derivedFromWorkItemId=?5 WHERE workItemId=?1;",
+      )
+      .run(value.id, value.schemaId, value.sourcePath, value.sourceSha256, value.derivedFromWorkItemId);
   })();
 };
 
@@ -974,7 +925,8 @@ export const updateWorkItemArchivedProjection = (
   workItemId: WorkItemId,
   archived: boolean,
 ): WorkItem => {
-  database.query("UPDATE workItems SET archived=?2 WHERE id=?1;")
+  database
+    .query("UPDATE workItems SET archived=?2 WHERE id=?1;")
     .run(WorkItemIdSchema.parse(workItemId), archived ? 1 : 0);
   return loadWorkItem(database, workItemId);
 };
@@ -988,18 +940,17 @@ export const loadWorkItemSourceProjection = (
   sourceSha256: Sha256;
   derivedFromWorkItemId: WorkItemId | null;
 }> => {
-  const row = database.query(
-    "SELECT schemaId, sourcePath, sourceSha256, derivedFromWorkItemId FROM workItemSources WHERE workItemId=?1;",
-  ).get(WorkItemIdSchema.parse(workItemId));
+  const row = database
+    .query("SELECT schemaId, sourcePath, sourceSha256, derivedFromWorkItemId FROM workItemSources WHERE workItemId=?1;")
+    .get(WorkItemIdSchema.parse(workItemId));
   if (row === null) throw new TypeError("WorkItem source projection does not exist");
   const value = recordRow(row);
   return {
     schemaId: WorkItemSchemaIdSchema.parse(value.schemaId),
     sourcePath: WorkItemSourcePathSchema.parse(value.sourcePath),
     sourceSha256: Sha256Schema.parse(value.sourceSha256),
-    derivedFromWorkItemId: value.derivedFromWorkItemId === null
-      ? null
-      : WorkItemIdSchema.parse(value.derivedFromWorkItemId),
+    derivedFromWorkItemId:
+      value.derivedFromWorkItemId === null ? null : WorkItemIdSchema.parse(value.derivedFromWorkItemId),
   };
 };
 
@@ -1010,37 +961,20 @@ export const updateWorkItemLifecycle = (
 ): void => {
   database
     .query("UPDATE workItems SET stage=?2, status=?3, outcome=?4 WHERE id=?1;")
-    .run(
-      WorkItemIdSchema.parse(workItemId),
-      state.stage,
-      state.status,
-      state.outcome,
-    );
+    .run(WorkItemIdSchema.parse(workItemId), state.stage, state.status, state.outcome);
 };
 
-export const setWorkItemStatus = (
-  database: Database,
-  workItemId: WorkItemId,
-  status: WorkItem["status"],
-): void => {
-  database
-    .query("UPDATE workItems SET status=?2 WHERE id=?1;")
-    .run(WorkItemIdSchema.parse(workItemId), status);
+export const setWorkItemStatus = (database: Database, workItemId: WorkItemId, status: WorkItem["status"]): void => {
+  database.query("UPDATE workItems SET status=?2 WHERE id=?1;").run(WorkItemIdSchema.parse(workItemId), status);
 };
 
-export const promoteIdeaToR1 = (
-  database: Database,
-  workItemId: WorkItemId,
-): void => {
+export const promoteIdeaToR1 = (database: Database, workItemId: WorkItemId): void => {
   database
     .query("UPDATE workItems SET stage='R1' WHERE id=?1 AND stage='IDEA';")
     .run(WorkItemIdSchema.parse(workItemId));
 };
 
-export const storeApproval = (
-  database: Database,
-  approval: Approval,
-): void => {
+export const storeApproval = (database: Database, approval: Approval): void => {
   const value = ApprovalSchema.parse(approval);
   database
     .query(
@@ -1059,15 +993,10 @@ export const storeApproval = (
     );
 };
 
-export const storeExecutionTask = (
-  database: Database,
-  task: ExecutionTask,
-): void => {
+export const storeExecutionTask = (database: Database, task: ExecutionTask): void => {
   const value = ExecutionTaskSchema.parse(task);
   database
-    .query(
-      "INSERT INTO executionTasks(id, approvalId, planTaskId, state) VALUES (?1,?2,?3,?4);",
-    )
+    .query("INSERT INTO executionTasks(id, approvalId, planTaskId, state) VALUES (?1,?2,?3,?4);")
     .run(value.id, value.approvalId, value.planTaskId, value.state);
 };
 
@@ -1078,16 +1007,10 @@ export const setExecutionTaskState = (
 ): void => {
   database
     .query("UPDATE executionTasks SET state=?2 WHERE id=?1;")
-    .run(
-      ExecutionTaskIdSchema.parse(executionTaskId),
-      ExecutionTaskStateSchema.parse(state),
-    );
+    .run(ExecutionTaskIdSchema.parse(executionTaskId), ExecutionTaskStateSchema.parse(state));
 };
 
-export const blockExecutionTasksForApproval = (
-  database: Database,
-  approvalId: ApprovalId,
-): void => {
+export const blockExecutionTasksForApproval = (database: Database, approvalId: ApprovalId): void => {
   database
     .query(
       "UPDATE executionTasks SET state='BLOCKED' WHERE approvalId=?1 AND state NOT IN ('CANDIDATE_DONE','ALREADY_SATISFIED');",
@@ -1123,9 +1046,7 @@ export const loadRunningExecutionTaskLinks = (
 // Owner lookup for transient drives whose task is no longer RUNNING but whose
 // effects have not settled. No new persisted facts; this only reads the
 // existing task/Approval links.
-export const loadExecutionTaskOwners = (
-  database: Database,
-): readonly (readonly [ExecutionTaskId, WorkItemId])[] =>
+export const loadExecutionTaskOwners = (database: Database): readonly (readonly [ExecutionTaskId, WorkItemId])[] =>
   database
     .query(
       `SELECT et.id AS taskId, a.workItemId AS workItemId
@@ -1135,32 +1056,25 @@ export const loadExecutionTaskOwners = (
     .all()
     .map((value) => {
       const row = recordRow(value);
-      return [
-        ExecutionTaskIdSchema.parse(row.taskId),
-        WorkItemIdSchema.parse(row.workItemId),
-      ] as const;
+      return [ExecutionTaskIdSchema.parse(row.taskId), WorkItemIdSchema.parse(row.workItemId)] as const;
     });
 
-export const countRunningExecutionTasks = (
-  database: Database,
-): number =>
-  queryIntegerScalar(
-    database,
-    "SELECT count(*) AS value FROM executionTasks WHERE state='RUNNING';",
-    "value",
-  );
+export const countRunningExecutionTasks = (database: Database): number =>
+  queryIntegerScalar(database, "SELECT count(*) AS value FROM executionTasks WHERE state='RUNNING';", "value");
 
 export const reconstructExecutionTask = (
   database: Database,
   executionTaskId: ExecutionTaskId,
   signedPlanBytes: Uint8Array,
 ): ExecutionTask => {
-  const row = database.query("SELECT approvalId FROM executionTasks WHERE id = ?1;")
+  const row = database
+    .query("SELECT approvalId FROM executionTasks WHERE id = ?1;")
     .get(ExecutionTaskIdSchema.parse(executionTaskId));
   if (row === null) throw new TypeError("execution task does not exist");
   const approvalId = ApprovalIdSchema.parse(recordRow(row).approvalId);
-  const task = reconstructExecutionTasksForApproval(database, approvalId, signedPlanBytes)
-    .find(value => value.id === executionTaskId);
+  const task = reconstructExecutionTasksForApproval(database, approvalId, signedPlanBytes).find(
+    (value) => value.id === executionTaskId,
+  );
   if (task === undefined) throw new TypeError("execution task does not exist");
   return task;
 };
@@ -1185,11 +1099,14 @@ export const reconstructExecutionTasksForApproval = (
     throw new TypeError("signed PLAN bytes do not match Approval.planArtifactRefId");
   }
 
-  const block = admitSignedTaskBlockForSchema(loadWorkItem(database, approval.workItemId).schemaId,
-    parseSignedTaskBlockFromPlan(signedPlanBytes));
+  const block = admitSignedTaskBlockForSchema(
+    loadWorkItem(database, approval.workItemId).schemaId,
+    parseSignedTaskBlockFromPlan(signedPlanBytes),
+  );
   const rows = database
     .query("SELECT id, planTaskId, state FROM executionTasks WHERE approvalId = ?1 ORDER BY planTaskId, id;")
-    .all(approval.id).map(recordRow);
+    .all(approval.id)
+    .map(recordRow);
   const idByPlanTaskId = new Map<string, ExecutionTaskId>();
   for (const row of rows) {
     if (typeof row.planTaskId !== "string") {
@@ -1198,20 +1115,16 @@ export const reconstructExecutionTasksForApproval = (
     if (idByPlanTaskId.has(row.planTaskId)) {
       throw new TypeError("duplicate materialized plan task identity");
     }
-    idByPlanTaskId.set(
-      row.planTaskId,
-      ExecutionTaskIdSchema.parse(row.id),
-    );
+    idByPlanTaskId.set(row.planTaskId, ExecutionTaskIdSchema.parse(row.id));
   }
 
-  if (idByPlanTaskId.size !== block.tasks.length ||
-      block.tasks.some((task) => !idByPlanTaskId.has(task.id))) {
+  if (idByPlanTaskId.size !== block.tasks.length || block.tasks.some((task) => !idByPlanTaskId.has(task.id))) {
     throw new TypeError("materialized execution tasks do not match signed PLAN membership");
   }
 
-  return rows.map(row => {
+  return rows.map((row) => {
     const planTaskId = row.planTaskId;
-    const definition = block.tasks.find(task => task.id === planTaskId);
+    const definition = block.tasks.find((task) => task.id === planTaskId);
     if (definition === undefined) throw new TypeError("execution task planTaskId is absent from the signed PLAN");
     return ExecutionTaskSchema.parse({
       id: ExecutionTaskIdSchema.parse(row.id),

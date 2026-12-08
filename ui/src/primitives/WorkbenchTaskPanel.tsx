@@ -21,30 +21,18 @@ export const WorkbenchTaskPanel = ({
   feedback?: ReactNode;
   onSubmit?: FormEventHandler<HTMLFormElement>;
 }>) => (
-  <Dialog
-    isOpen={open}
-    onOpenChange={onOpenChange}
-    purpose="form"
-    aria-label={title}
-    padding={0}
-  >
+  <Dialog isOpen={open} onOpenChange={onOpenChange} purpose="form" aria-label={title} padding={0}>
     <section className="order-workbench-task-panel">
       <header className="order-workbench-task-panel-header">
         <h2 className="order-workbench-task-title">{title}</h2>
-        {description === undefined ? null : (
-          <div className="order-workbench-task-description">{description}</div>
-        )}
+        {description === undefined ? null : <div className="order-workbench-task-description">{description}</div>}
       </header>
       <WorkbenchForm
         content={<div className="order-workbench-task-panel-body">{body}</div>}
         feedback={
-          feedback === undefined
-            ? undefined
-            : <div className="order-workbench-task-panel-feedback">{feedback}</div>
+          feedback === undefined ? undefined : <div className="order-workbench-task-panel-feedback">{feedback}</div>
         }
-        actions={
-          <footer className="order-workbench-task-panel-footer">{footer}</footer>
-        }
+        actions={<footer className="order-workbench-task-panel-footer">{footer}</footer>}
         onSubmit={onSubmit}
       />
     </section>

@@ -1,4 +1,18 @@
-import { z, artifactProposalMatchesAdmittedTuple, evidenceRefsInPayload, qaAssessmentsAreAdmitted, RunEventPayloadSchema, type AdmittedArtifactProposalTuple, type ArtifactRefId, type CandidateReviewEventId, type EvidenceRef, type GateId, type RunEventPayload, type RunEventPayloadTag, type StageCompletion, type WorkStage } from "./contracts.ts";
+import {
+  type AdmittedArtifactProposalTuple,
+  type ArtifactRefId,
+  artifactProposalMatchesAdmittedTuple,
+  type CandidateReviewEventId,
+  type EvidenceRef,
+  evidenceRefsInPayload,
+  type GateId,
+  qaAssessmentsAreAdmitted,
+  RunEventPayloadSchema,
+  type RunEventPayloadTag,
+  type StageCompletion,
+  type WorkStage,
+  z,
+} from "./contracts.ts";
 
 const evidenceRefMatches = (left: EvidenceRef, right: EvidenceRef): boolean =>
   left.relativePath === right.relativePath && left.sha256 === right.sha256 && left.mediaType === right.mediaType;
@@ -26,9 +40,7 @@ const isJsonSchemaObject = (value: unknown): value is z.core.JSONSchema.JSONSche
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Keep only object-valued schema properties; scalar keywords are set explicitly. */
-const narrowJsonProperties = (
-  schema: z.core.JSONSchema.JSONSchema,
-): Record<string, z.core.JSONSchema.JSONSchema> => {
+const narrowJsonProperties = (schema: z.core.JSONSchema.JSONSchema): Record<string, z.core.JSONSchema.JSONSchema> => {
   const result: Record<string, z.core.JSONSchema.JSONSchema> = {};
   for (const [key, value] of Object.entries(schema)) {
     if (isJsonSchemaObject(value)) result[key] = value;
@@ -54,13 +66,13 @@ const projectRunEventPayloadJsonSchema = (
   const allowed = new Set<string>(allowedTags);
   const constField = (existing: unknown, value: string | null, field: string) => {
     if (!isJsonSchemaObject(existing)) {
-      throw new TypeError("canonical proposal JSON Schema must expose " + field);
+      throw new TypeError(`canonical proposal JSON Schema must expose ${field}`);
     }
     return { ...existing, enum: undefined, const: value };
   };
   const enumField = (existing: unknown, values: readonly string[], field: string) => {
     if (!isJsonSchemaObject(existing)) {
-      throw new TypeError("canonical provider JSON Schema must expose " + field);
+      throw new TypeError(`canonical provider JSON Schema must expose ${field}`);
     }
     return values.length === 1
       ? { ...existing, enum: undefined, const: values[0] }
@@ -108,15 +120,17 @@ const projectRunEventPayloadJsonSchema = (
       const fields = narrowJsonProperties(item.properties ?? {});
       return {
         ...schema,
-        items: { anyOf: refs.map(ref => ({
-          ...item,
-          properties: {
-            ...fields,
-            relativePath: constField(fields.relativePath, ref.relativePath, "evidence.relativePath"),
-            sha256: constField(fields.sha256, ref.sha256, "evidence.sha256"),
-            mediaType: constField(fields.mediaType, ref.mediaType, "evidence.mediaType"),
-          },
-        })) },
+        items: {
+          anyOf: refs.map((ref) => ({
+            ...item,
+            properties: {
+              ...fields,
+              relativePath: constField(fields.relativePath, ref.relativePath, "evidence.relativePath"),
+              sha256: constField(fields.sha256, ref.sha256, "evidence.sha256"),
+              mediaType: constField(fields.mediaType, ref.mediaType, "evidence.mediaType"),
+            },
+          })),
+        },
       };
     };
     if (options.admittedEvidenceRefs !== undefined && properties.evidence !== undefined) {
@@ -124,7 +138,10 @@ const projectRunEventPayloadJsonSchema = (
     }
     if (tag === "STAGE_BLOCKED" && options.stageBlockedOwningStage !== undefined) {
       projectedProperties.owningStage = constField(
-        properties.owningStage, options.stageBlockedOwningStage, "owningStage");
+        properties.owningStage,
+        options.stageBlockedOwningStage,
+        "owningStage",
+      );
     }
 
     // P6 §10/§11.1: a proposed (nonterminal) outcome is bound to the same exact
@@ -147,30 +164,39 @@ const projectRunEventPayloadJsonSchema = (
         if (constOf(candidate.properties?.stage) !== binding.stage) return [];
         const outcomeSchema = candidate.properties?.outcome;
         if (!isJsonSchemaObject(outcomeSchema)) return [];
-        const values = constOf(outcomeSchema) !== null
-          ? [constOf(outcomeSchema)!]
-          : Array.isArray(outcomeSchema.enum)
-            ? outcomeSchema.enum.filter((value): value is string => typeof value === "string")
-            : [];
+        const values =
+          constOf(outcomeSchema) !== null
+            ? [constOf(outcomeSchema)!]
+            : Array.isArray(outcomeSchema.enum)
+              ? outcomeSchema.enum.filter((value): value is string => typeof value === "string")
+              : [];
         const kept = values.filter((value) => outcomes.has(value));
         if (kept.length === 0) return [];
-        return [{
-          ...candidate,
-          properties: {
-            ...candidate.properties,
-            outcome: enumField(outcomeSchema, kept, "completion.outcome"),
+        return [
+          {
+            ...candidate,
+            properties: {
+              ...candidate.properties,
+              outcome: enumField(outcomeSchema, kept, "completion.outcome"),
+            },
           },
-        }] as z.core.JSONSchema.JSONSchema[];
+        ] as z.core.JSONSchema.JSONSchema[];
       });
       if (completionBranches.length === 0) return [];
-      return [{
-        ...branch,
-        properties: {
-          ...projectedProperties,
-          completion: { ...completionSchema, anyOf: undefined, oneOf: undefined,
-            [Array.isArray(completionSchema.oneOf) ? "oneOf" : "anyOf"]: completionBranches },
+      return [
+        {
+          ...branch,
+          properties: {
+            ...projectedProperties,
+            completion: {
+              ...completionSchema,
+              anyOf: undefined,
+              oneOf: undefined,
+              [Array.isArray(completionSchema.oneOf) ? "oneOf" : "anyOf"]: completionBranches,
+            },
+          },
         },
-      }];
+      ];
     }
 
     // SD06 M04: the completion branch is bound to the exact owning stage, the
@@ -194,81 +220,84 @@ const projectRunEventPayloadJsonSchema = (
         if (constOf(candidate.properties?.stage) !== binding.stage) return [];
         const outcomeSchema = candidate.properties?.outcome;
         if (!isJsonSchemaObject(outcomeSchema)) return [];
-        const values = constOf(outcomeSchema) !== null
-          ? [constOf(outcomeSchema)!]
-          : Array.isArray(outcomeSchema.enum)
-            ? outcomeSchema.enum.filter((value): value is string => typeof value === "string")
-            : [];
+        const values =
+          constOf(outcomeSchema) !== null
+            ? [constOf(outcomeSchema)!]
+            : Array.isArray(outcomeSchema.enum)
+              ? outcomeSchema.enum.filter((value): value is string => typeof value === "string")
+              : [];
         const kept = values.filter((value) => outcomes.has(value));
         if (kept.length === 0) return [];
-        return [{
-          ...candidate,
-          properties: {
-            ...candidate.properties,
-            outcome: enumField(outcomeSchema, kept, "completion.outcome"),
+        return [
+          {
+            ...candidate,
+            properties: {
+              ...candidate.properties,
+              outcome: enumField(outcomeSchema, kept, "completion.outcome"),
+            },
           },
-        }] as z.core.JSONSchema.JSONSchema[];
+        ] as z.core.JSONSchema.JSONSchema[];
       });
       if (completionBranches.length === 0) return [];
       const refSchema = properties.artifactRefIds;
       if (!isJsonSchemaObject(refSchema) || !isJsonSchemaObject(refSchema.items)) {
         throw new TypeError("STAGE_COMPLETED JSON Schema must expose artifactRefIds");
       }
-      return [{
-        ...branch,
-        properties: {
-          ...projectedProperties,
-          completion: { ...completionSchema, anyOf: undefined, oneOf: undefined,
-            [Array.isArray(completionSchema.oneOf) ? "oneOf" : "anyOf"]: completionBranches },
-          artifactRefIds: {
-            ...refSchema,
-            minItems: 1,
-            maxItems: 1,
-            uniqueItems: true,
-            items: {
-              ...refSchema.items,
-              const: undefined,
-              enum: [...binding.offeredArtifactRefIds],
+      return [
+        {
+          ...branch,
+          properties: {
+            ...projectedProperties,
+            completion: {
+              ...completionSchema,
+              anyOf: undefined,
+              oneOf: undefined,
+              [Array.isArray(completionSchema.oneOf) ? "oneOf" : "anyOf"]: completionBranches,
+            },
+            artifactRefIds: {
+              ...refSchema,
+              minItems: 1,
+              maxItems: 1,
+              uniqueItems: true,
+              items: {
+                ...refSchema.items,
+                const: undefined,
+                enum: [...binding.offeredArtifactRefIds],
+              },
             },
           },
         },
-      }];
+      ];
     }
 
     // SD07 M06/§37.6: only exact signed task gate IDs may be requested.
     if (tag === "GATE_CHECKPOINT_REQUESTED" && options.admittedGateIds !== undefined) {
       if (options.admittedGateIds.length === 0) return [];
-      projectedProperties.gateId = enumField(
-        properties.gateId, options.admittedGateIds, "gateId");
+      projectedProperties.gateId = enumField(properties.gateId, options.admittedGateIds, "gateId");
     }
 
     // An ordinary REVIEWER turn carries no QA assessments at all.
-    if (
-      (tag === "REVIEW_PASSED" || tag === "REVIEW_FAILED") &&
-      options.forbidQaAssessments === true
-    ) {
+    if ((tag === "REVIEW_PASSED" || tag === "REVIEW_FAILED") && options.forbidQaAssessments === true) {
       return [{ ...branch, properties: projectedProperties, not: { required: ["qaAssessments"] } }];
     }
 
     const required = new Set(branch.required ?? []);
-    if (
-      (tag === "REVIEW_PASSED" || tag === "REVIEW_FAILED") &&
-      options.qaFindingIds !== undefined
-    ) {
+    if ((tag === "REVIEW_PASSED" || tag === "REVIEW_FAILED") && options.qaFindingIds !== undefined) {
       const existing = properties.qaAssessments;
       if (!isJsonSchemaObject(existing)) {
         throw new TypeError("review JSON Schema must expose qaAssessments");
       }
       const items = isJsonSchemaObject(existing.items) ? existing.items : {};
-      const itemProperties = isJsonSchemaObject(items.properties)
-        ? narrowJsonProperties(items.properties) : {};
+      const itemProperties = isJsonSchemaObject(items.properties) ? narrowJsonProperties(items.properties) : {};
       const constrainedItems: z.core.JSONSchema.JSONSchema = {
         ...narrowJsonProperties(items),
         type: "object",
         properties: {
           ...itemProperties,
           findingId: { type: "string", enum: [...options.qaFindingIds] },
-          ...(options.admittedEvidenceRefs === undefined ? {} : { evidence: constrainEvidence(itemProperties.evidence) }),
+          ...(options.admittedEvidenceRefs === undefined
+            ? {}
+            : { evidence: constrainEvidence(itemProperties.evidence) }),
         },
         required: ["findingId", "verdict", "rationale", "evidence"],
         additionalProperties: false,
@@ -285,45 +314,51 @@ const projectRunEventPayloadJsonSchema = (
 
     // Representable per-verdict field conditions; the full class/verdict/
     // assessment consistency is enforced by qaAssessmentsAreAdmitted below.
-    const branchExtras: z.core.JSONSchema.JSONSchema = tag === "REVIEW_FAILED" &&
-      options.qaFindingIds !== undefined
-      ? {
-        allOf: [
-          {
-            if: { properties: { qaAssessments: { contains: { properties: { verdict: { const: "UPSTREAM" } } } } } },
-            then: { properties: { classification: { const: "BLOCKED_FOR_REANALYSIS" } } },
-          },
-          {
-            if: { properties: { qaAssessments: { contains: { properties: { verdict: { const: "FAIL_REPAIRABLE" } } } } } },
-            then: { properties: { classification: { const: "REVIEW_FAILURE" } } },
-          },
-        ],
-      }
-      : {};
+    const branchExtras: z.core.JSONSchema.JSONSchema =
+      tag === "REVIEW_FAILED" && options.qaFindingIds !== undefined
+        ? {
+            allOf: [
+              {
+                if: { properties: { qaAssessments: { contains: { properties: { verdict: { const: "UPSTREAM" } } } } } },
+                then: { properties: { classification: { const: "BLOCKED_FOR_REANALYSIS" } } },
+              },
+              {
+                if: {
+                  properties: {
+                    qaAssessments: { contains: { properties: { verdict: { const: "FAIL_REPAIRABLE" } } } },
+                  },
+                },
+                then: { properties: { classification: { const: "REVIEW_FAILURE" } } },
+              },
+            ],
+          }
+        : {};
 
     if (tag === "REVIEW_PASSED" && options.requireReviewerMinimumChange === true) {
       required.add("minimumChange");
       required.add("minimumChangeSummary");
-      return [{
-        ...branch,
-        ...branchExtras,
-        properties: projectedProperties,
-        required: [...required],
-        oneOf: [
-          {
-            properties: {
-              minimumChange: { const: "MINIMUM_SUFFICIENT" as const },
-              minimumChangeSummary: { const: null as null },
+      return [
+        {
+          ...branch,
+          ...branchExtras,
+          properties: projectedProperties,
+          required: [...required],
+          oneOf: [
+            {
+              properties: {
+                minimumChange: { const: "MINIMUM_SUFFICIENT" as const },
+                minimumChangeSummary: { const: null as null },
+              },
             },
-          },
-          {
-            properties: {
-              minimumChange: { const: "CHANGE_BLOAT" as const },
-              minimumChangeSummary: { type: "string" as const, minLength: 1 },
+            {
+              properties: {
+                minimumChange: { const: "CHANGE_BLOAT" as const },
+                minimumChangeSummary: { type: "string" as const, minLength: 1 },
+              },
             },
-          },
-        ],
-      }];
+          ],
+        },
+      ];
     }
     return [{ ...branch, ...branchExtras, properties: projectedProperties, required: [...required] }];
   });
@@ -338,79 +373,80 @@ export const runEventPayloadJsonSchemaTextForTags = (
 export const runEventPayloadSchemaForTags = (
   allowedTags: readonly RunEventPayloadTag[],
   options: RunEventPayloadJsonSchemaOptions = {},
-) => RunEventPayloadSchema.superRefine((value, ctx) => {
-  if (!allowedTags.includes(value.tag)) {
-    ctx.addIssue({ code: "custom", message: `provider event tag ${value.tag} is not admitted` });
-  }
-  const offeredEvidence = options.admittedEvidenceRefs;
-  if (offeredEvidence !== undefined) {
-    const rejected = evidenceRefsInPayload(value).find(ref => !offeredEvidence.some(offered => evidenceRefMatches(ref, offered)));
-    if (rejected !== undefined) {
-      ctx.addIssue({ code: "custom", message: `Run evidence not offered for ${value.tag}: ${JSON.stringify(rejected.relativePath.slice(0, 160))} (${rejected.sha256})` });
+) =>
+  RunEventPayloadSchema.superRefine((value, ctx) => {
+    if (!allowedTags.includes(value.tag)) {
+      ctx.addIssue({ code: "custom", message: `provider event tag ${value.tag} is not admitted` });
     }
-  }
-  if (
-    options.stageBlockedOwningStage !== undefined &&
-    value.tag === "STAGE_BLOCKED" &&
-    value.owningStage !== options.stageBlockedOwningStage
-  ) {
-    ctx.addIssue({ code: "custom", message: "STAGE_BLOCKED owningStage is not admitted for this role" });
-  }
-  if (
-    options.requireReviewerMinimumChange === true &&
-    value.tag === "REVIEW_PASSED" &&
-    value.minimumChange === undefined
-  ) {
-    ctx.addIssue({ code: "custom", message: "REVIEW_PASSED requires current minimum-change fields" });
-  }
-  if (
-    value.tag === "ARTIFACT_PROPOSAL_CREATED" &&
-    options.admittedProposalTuples !== undefined &&
-    !artifactProposalMatchesAdmittedTuple(value, options.admittedProposalTuples)
-  ) {
-    ctx.addIssue({ code: "custom", message: "proposal identity is not an admitted correlated tuple" });
-  }
-  if (
-    (value.tag === "REVIEW_PASSED" || value.tag === "REVIEW_FAILED") &&
-    options.qaFindingIds !== undefined &&
-    !qaAssessmentsAreAdmitted(value, options.qaFindingIds)
-  ) {
-    ctx.addIssue({ code: "custom", message: "QA result is not an admitted finding assessment projection" });
-  }
-  if (
-    (value.tag === "REVIEW_PASSED" || value.tag === "REVIEW_FAILED") &&
-    options.forbidQaAssessments === true &&
-    value.qaAssessments !== undefined
-  ) {
-    ctx.addIssue({ code: "custom", message: "ordinary review cannot carry QA assessments" });
-  }
-  if (
-    value.tag === "STAGE_COMPLETED" && options.stageCompletion !== undefined
-  ) {
-    const binding = options.stageCompletion;
-    if (
-      binding.stage !== value.completion.stage ||
-      !binding.outcomes.includes(value.completion.outcome)
-    ) {
-      ctx.addIssue({ code: "custom", message: "completion is not the admitted owning stage/outcome" });
+    const offeredEvidence = options.admittedEvidenceRefs;
+    if (offeredEvidence !== undefined) {
+      const rejected = evidenceRefsInPayload(value).find(
+        (ref) => !offeredEvidence.some((offered) => evidenceRefMatches(ref, offered)),
+      );
+      if (rejected !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          message: `Run evidence not offered for ${value.tag}: ${JSON.stringify(rejected.relativePath.slice(0, 160))} (${rejected.sha256})`,
+        });
+      }
     }
     if (
-      binding.offeredArtifactRefIds.length === 0 ||
-      value.artifactRefIds.length !== 1 ||
-      new Set(value.artifactRefIds).size !== 1 ||
-      !binding.offeredArtifactRefIds.includes(value.artifactRefIds[0]!)
+      options.stageBlockedOwningStage !== undefined &&
+      value.tag === "STAGE_BLOCKED" &&
+      value.owningStage !== options.stageBlockedOwningStage
     ) {
-      ctx.addIssue({ code: "custom", message: "completion requires exactly one offered ArtifactRef identity" });
+      ctx.addIssue({ code: "custom", message: "STAGE_BLOCKED owningStage is not admitted for this role" });
     }
-  }
-  if (
-    value.tag === "GATE_CHECKPOINT_REQUESTED" &&
-    options.admittedGateIds !== undefined &&
-    !options.admittedGateIds.includes(value.gateId)
-  ) {
-    ctx.addIssue({ code: "custom", message: "checkpoint gateId is not an admitted signed gate" });
-  }
-});
+    if (
+      options.requireReviewerMinimumChange === true &&
+      value.tag === "REVIEW_PASSED" &&
+      value.minimumChange === undefined
+    ) {
+      ctx.addIssue({ code: "custom", message: "REVIEW_PASSED requires current minimum-change fields" });
+    }
+    if (
+      value.tag === "ARTIFACT_PROPOSAL_CREATED" &&
+      options.admittedProposalTuples !== undefined &&
+      !artifactProposalMatchesAdmittedTuple(value, options.admittedProposalTuples)
+    ) {
+      ctx.addIssue({ code: "custom", message: "proposal identity is not an admitted correlated tuple" });
+    }
+    if (
+      (value.tag === "REVIEW_PASSED" || value.tag === "REVIEW_FAILED") &&
+      options.qaFindingIds !== undefined &&
+      !qaAssessmentsAreAdmitted(value, options.qaFindingIds)
+    ) {
+      ctx.addIssue({ code: "custom", message: "QA result is not an admitted finding assessment projection" });
+    }
+    if (
+      (value.tag === "REVIEW_PASSED" || value.tag === "REVIEW_FAILED") &&
+      options.forbidQaAssessments === true &&
+      value.qaAssessments !== undefined
+    ) {
+      ctx.addIssue({ code: "custom", message: "ordinary review cannot carry QA assessments" });
+    }
+    if (value.tag === "STAGE_COMPLETED" && options.stageCompletion !== undefined) {
+      const binding = options.stageCompletion;
+      if (binding.stage !== value.completion.stage || !binding.outcomes.includes(value.completion.outcome)) {
+        ctx.addIssue({ code: "custom", message: "completion is not the admitted owning stage/outcome" });
+      }
+      if (
+        binding.offeredArtifactRefIds.length === 0 ||
+        value.artifactRefIds.length !== 1 ||
+        new Set(value.artifactRefIds).size !== 1 ||
+        !binding.offeredArtifactRefIds.includes(value.artifactRefIds[0]!)
+      ) {
+        ctx.addIssue({ code: "custom", message: "completion requires exactly one offered ArtifactRef identity" });
+      }
+    }
+    if (
+      value.tag === "GATE_CHECKPOINT_REQUESTED" &&
+      options.admittedGateIds !== undefined &&
+      !options.admittedGateIds.includes(value.gateId)
+    ) {
+      ctx.addIssue({ code: "custom", message: "checkpoint gateId is not an admitted signed gate" });
+    }
+  });
 export const RunEventPayloadJsonSchemaText = JSON.stringify(
   z.toJSONSchema(RunEventPayloadSchema, { unrepresentable: "any" }),
 );

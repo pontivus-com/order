@@ -1,11 +1,49 @@
 import { Database } from "bun:sqlite";
-import { closeSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, mkdtempSync, openSync, readSync, realpathSync, renameSync, rmSync, unlinkSync, writeSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  fsyncSync,
+  lstatSync,
+  mkdtempSync,
+  openSync,
+  readSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
 import { join } from "node:path";
-
-import { ArtifactRefSchema, RunIdSchema, WorkItemIdSchema, WorkItemSchema, WorkItemSourcePathSchema, type ArtifactRef, type WorkItem, type WorkItemId, type WorkItemSourcePath } from "../core/contracts.ts";
 import { canonicalJson } from "../core/canonical.ts";
+import {
+  type ArtifactRef,
+  ArtifactRefSchema,
+  RunIdSchema,
+  type WorkItem,
+  type WorkItemId,
+  WorkItemIdSchema,
+  WorkItemSchema,
+  type WorkItemSourcePath,
+  WorkItemSourcePathSchema,
+} from "../core/contracts.ts";
 import { statePaths } from "./runtime.ts";
-import { candidateReviewSchemaSql, configureDatabase, legacyArtifactSelect, orderSourceColumnSql, parseRunEventRow, persistedJson, queryIntegerScalar, queryTextScalar, recordRow, requireV4ReviewSchema, requireV5ArtifactSchema, userVersion, verifyCapabilities } from "./sqlite.ts";
+import {
+  candidateReviewSchemaSql,
+  configureDatabase,
+  legacyArtifactSelect,
+  orderSourceColumnSql,
+  parseRunEventRow,
+  persistedJson,
+  queryIntegerScalar,
+  queryTextScalar,
+  recordRow,
+  requireV4ReviewSchema,
+  requireV5ArtifactSchema,
+  userVersion,
+  verifyCapabilities,
+} from "./sqlite.ts";
 
 type InstallerDatabaseFileIdentity = Readonly<{ device: bigint; inode: bigint }>;
 type InstallerDatabaseCandidate = InstallerDatabaseFileIdentity & Readonly<{ quiescedDigest?: string }>;
@@ -15,15 +53,18 @@ type InstallerDatabaseRootIdentity = InstallerDatabaseFileIdentity & Readonly<{ 
 const installerDatabaseRootIdentity = (stateRoot: string): InstallerDatabaseRootIdentity => {
   const canonicalPath = realpathSync(stateRoot);
   const entry = lstatSync(canonicalPath, { bigint: true });
-  if (!entry.isDirectory()) throw new TypeError("installer database state root is not a directory: " + stateRoot);
+  if (!entry.isDirectory()) throw new TypeError(`installer database state root is not a directory: ${stateRoot}`);
   return { canonicalPath, device: entry.dev, inode: entry.ino };
 };
 
 const requireInstallerDatabaseRoot = (archive: InstallerDatabaseCustody): void => {
   const observed = installerDatabaseRootIdentity(archive.stateRoot);
-  if (observed.canonicalPath !== archive.rootIdentity.canonicalPath ||
-      observed.device !== archive.rootIdentity.device || observed.inode !== archive.rootIdentity.inode) {
-    throw new TypeError("installer database state root identity changed: " + archive.stateRoot);
+  if (
+    observed.canonicalPath !== archive.rootIdentity.canonicalPath ||
+    observed.device !== archive.rootIdentity.device ||
+    observed.inode !== archive.rootIdentity.inode
+  ) {
+    throw new TypeError(`installer database state root identity changed: ${archive.stateRoot}`);
   }
 };
 
@@ -33,40 +74,55 @@ export type InstallerDatabaseCustody = Readonly<{
   stateRoot: string;
   rootIdentity: InstallerDatabaseRootIdentity;
   suffix: string | null;
-  originals: readonly Readonly<{ path: string; identity: InstallerDatabaseFileIdentity | null; digest: string | null }>[];
+  originals: readonly Readonly<{
+    path: string;
+    identity: InstallerDatabaseFileIdentity | null;
+    digest: string | null;
+  }>[];
   preparedCandidates: ReadonlyMap<string, InstallerDatabaseFileIdentity>;
 }>;
 
-export type LegacyDatabaseArchive = InstallerDatabaseCustody & Readonly<{
-  suffix: string;
-  archiveDatabase: string;
-}>;
+export type LegacyDatabaseArchive = InstallerDatabaseCustody &
+  Readonly<{
+    suffix: string;
+    archiveDatabase: string;
+  }>;
 
 const inspectInstallerDatabaseFile = (path: string): InstallerDatabaseFileIdentity | null => {
   const entry = lstatSync(path, { bigint: true, throwIfNoEntry: false });
   if (entry === undefined) return null;
-  if (!entry.isFile()) throw new TypeError("installer database path is not a regular file: " + path);
+  if (!entry.isFile()) throw new TypeError(`installer database path is not a regular file: ${path}`);
   const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(descriptor, { bigint: true });
     const after = lstatSync(path, { bigint: true });
-    if (!stat.isFile() || !after.isFile() || stat.dev !== entry.dev || stat.ino !== entry.ino ||
-        stat.dev !== after.dev || stat.ino !== after.ino) {
-      throw new TypeError("installer database path changed during inspection: " + path);
+    if (
+      !stat.isFile() ||
+      !after.isFile() ||
+      stat.dev !== entry.dev ||
+      stat.ino !== entry.ino ||
+      stat.dev !== after.dev ||
+      stat.ino !== after.ino
+    ) {
+      throw new TypeError(`installer database path changed during inspection: ${path}`);
     }
     return { device: stat.dev, inode: stat.ino };
-  } finally { closeSync(descriptor); }
+  } finally {
+    closeSync(descriptor);
+  }
 };
 
 const sameInstallerDatabaseFile = (
   observed: InstallerDatabaseFileIdentity | null,
   expected: InstallerDatabaseFileIdentity | null,
-): boolean => observed === null || expected === null ? observed === expected :
-  observed.device === expected.device && observed.inode === expected.inode;
+): boolean =>
+  observed === null || expected === null
+    ? observed === expected
+    : observed.device === expected.device && observed.inode === expected.inode;
 
 const requireInstallerDatabaseFile = (path: string, expected: InstallerDatabaseFileIdentity | null): void => {
   if (!sameInstallerDatabaseFile(inspectInstallerDatabaseFile(path), expected)) {
-    throw new TypeError("installer database identity changed or missing: " + path);
+    throw new TypeError(`installer database identity changed or missing: ${path}`);
   }
 };
 
@@ -78,7 +134,7 @@ const installerDatabaseDigest = (path: string, expected: InstallerDatabaseFileId
   try {
     const before = fstatSync(descriptor, { bigint: true });
     if (!before.isFile() || before.dev !== expected.device || before.ino !== expected.inode) {
-      throw new TypeError("installer database changed before reading: " + path);
+      throw new TypeError(`installer database changed before reading: ${path}`);
     }
     const hash = new Bun.CryptoHasher("sha256");
     const buffer = Buffer.allocUnsafe(64 * 1024);
@@ -89,53 +145,54 @@ const installerDatabaseDigest = (path: string, expected: InstallerDatabaseFileId
     }
     const after = fstatSync(descriptor, { bigint: true });
     if (after.size !== before.size || after.mtimeNs !== before.mtimeNs || after.ctimeNs !== before.ctimeNs) {
-      throw new TypeError("installer database changed while reading: " + path);
+      throw new TypeError(`installer database changed while reading: ${path}`);
     }
     requireInstallerDatabaseFile(path, expected);
     return hash.digest("hex");
-  } finally { closeSync(descriptor); }
-};
-
-const requireArchivedDatabaseOriginal = (
-  path: string,
-  original: LegacyDatabaseArchive["originals"][number],
-): void => {
-  if (installerDatabaseDigest(path, original.identity) !== original.digest) {
-    throw new TypeError("installer database archive bytes changed: " + path);
+  } finally {
+    closeSync(descriptor);
   }
 };
 
-const orderDatabaseFiles = (path: string): readonly string[] =>
-  [path, `${path}-wal`, `${path}-shm`];
+const requireArchivedDatabaseOriginal = (path: string, original: LegacyDatabaseArchive["originals"][number]): void => {
+  if (installerDatabaseDigest(path, original.identity) !== original.digest) {
+    throw new TypeError(`installer database archive bytes changed: ${path}`);
+  }
+};
+
+const orderDatabaseFiles = (path: string): readonly string[] => [path, `${path}-wal`, `${path}-shm`];
 
 export const readLegacyWorkItemRepositoryRootsForInstall = (
   stateRoot: string,
   onIncompleteRestore: () => void = () => {},
 ): readonly string[] => {
   const originals = captureInstallerDatabaseOriginals(stateRoot, onIncompleteRestore);
-  if (originals[0]!.identity === null) return [];
+  if (originals[0]?.identity === null) return [];
 
   // This query precedes archive preparation during legacy guided setup.
   // Opening the original directly, even readonly, can mutate its WAL index.
-  return probeInstallerDatabase(stateRoot, originals, database => {
-    const version = userVersion(database);
-    if (version === 5 || version === 4 || version === 3 || version === 2) return [];
-    if (version !== 1) {
-      throw new TypeError(
-        `unsupported Order SQLite schema version during update: ${version}`,
-      );
-    }
-    return database
-      .query("SELECT DISTINCT repositoryRoot FROM workItems ORDER BY repositoryRoot;")
-      .all()
-      .map((row) => {
-        const repositoryRoot = recordRow(row).repositoryRoot;
-        if (typeof repositoryRoot !== "string" || !repositoryRoot.startsWith("/")) {
-          throw new TypeError("legacy WorkItem repositoryRoot must be an absolute path");
-        }
-        return repositoryRoot;
-      });
-  }, onIncompleteRestore);
+  return probeInstallerDatabase(
+    stateRoot,
+    originals,
+    (database) => {
+      const version = userVersion(database);
+      if (version === 5 || version === 4 || version === 3 || version === 2) return [];
+      if (version !== 1) {
+        throw new TypeError(`unsupported Order SQLite schema version during update: ${version}`);
+      }
+      return database
+        .query("SELECT DISTINCT repositoryRoot FROM workItems ORDER BY repositoryRoot;")
+        .all()
+        .map((row) => {
+          const repositoryRoot = recordRow(row).repositoryRoot;
+          if (typeof repositoryRoot !== "string" || !repositoryRoot.startsWith("/")) {
+            throw new TypeError("legacy WorkItem repositoryRoot must be an absolute path");
+          }
+          return repositoryRoot;
+        });
+    },
+    onIncompleteRestore,
+  );
 };
 
 // Invocation-local filesystem boundary shared by prepare and restore.
@@ -172,26 +229,34 @@ const copyInstallerDatabaseOriginal = (
   onCreated: (identity: InstallerDatabaseFileIdentity) => void,
 ): void => {
   requireArchivedDatabaseOriginal(from, original);
-  if (original.identity === null) throw new TypeError("cannot copy absent installer database file: " + from);
+  if (original.identity === null) throw new TypeError(`cannot copy absent installer database file: ${from}`);
   const source = openSync(from, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   let targetIdentity: InstallerDatabaseFileIdentity;
   try {
     const opened = fstatSync(source, { bigint: true });
     if (!opened.isFile() || opened.dev !== original.identity.device || opened.ino !== original.identity.inode) {
-      throw new TypeError("installer database source changed before copy: " + from);
+      throw new TypeError(`installer database source changed before copy: ${from}`);
     }
     // Keep the exclusive target descriptor open through the copy.
-    const target = openSync(to, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    const target = openSync(
+      to,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+      0o600,
+    );
     try {
       const stat = fstatSync(target, { bigint: true });
       targetIdentity = { device: stat.dev, inode: stat.ino };
       onCreated(targetIdentity);
       effects.copy(source, target, from, to);
-    } finally { closeSync(target); }
-  } finally { closeSync(source); }
+    } finally {
+      closeSync(target);
+    }
+  } finally {
+    closeSync(source);
+  }
   requireArchivedDatabaseOriginal(from, original);
   if (installerDatabaseDigest(to, targetIdentity) !== original.digest) {
-    throw new TypeError("installer database copy differs from original: " + to);
+    throw new TypeError(`installer database copy differs from original: ${to}`);
   }
 };
 
@@ -207,12 +272,18 @@ const probeInstallerDatabase = <T>(
   } catch (error) {
     const failures: unknown[] = [];
     for (const original of originals) {
-      try { requireArchivedDatabaseOriginal(original.path, original); }
-      catch (failure) { failures.push(failure); }
+      try {
+        requireArchivedDatabaseOriginal(original.path, original);
+      } catch (failure) {
+        failures.push(failure);
+      }
     }
     if (failures.length > 0) {
       onIncompleteRestore();
-      throw new AggregateError([error, ...failures], String(error) + "; original database custody incomplete: " + failures.map(String).join("; "));
+      throw new AggregateError(
+        [error, ...failures],
+        `${String(error)}; original database custody incomplete: ${failures.map(String).join("; ")}`,
+      );
     }
     throw error;
   }
@@ -244,15 +315,20 @@ const readIsolatedInstallerDatabase = <T>(
       }
     }
     const database = new Database(target, { readonly: true, create: false, strict: true });
-    try { return read(database); } finally { database.close(); }
+    try {
+      return read(database);
+    } finally {
+      database.close();
+    }
   } catch (error) {
     primary = error;
     throw error;
   } finally {
-    try { rmSync(probe, { recursive: true }); }
-    catch (failure) {
-      const message = "installer database probe cleanup incomplete at " + probe + ": " + String(failure);
-      if (primary !== undefined) throw new AggregateError([primary, failure], String(primary) + "; " + message);
+    try {
+      rmSync(probe, { recursive: true });
+    } catch (failure) {
+      const message = `installer database probe cleanup incomplete at ${probe}: ${String(failure)}`;
+      if (primary !== undefined) throw new AggregateError([primary, failure], `${String(primary)}; ${message}`);
       throw new Error(message, { cause: failure });
     }
   }
@@ -264,17 +340,23 @@ const captureInstallerDatabaseOriginals = (
 ): LegacyDatabaseArchive["originals"] => {
   const path = statePaths(stateRoot).database;
   try {
-    const originals = orderDatabaseFiles(path).map(candidate => {
+    const originals = orderDatabaseFiles(path).map((candidate) => {
       const identity = inspectInstallerDatabaseFile(candidate);
       return { path: candidate, identity, digest: installerDatabaseDigest(candidate, identity) };
     });
-    if (originals[0]!.identity === null && originals.some(original => original.identity !== null)) {
-      throw new TypeError("installer database sidecars exist without the primary database: " + path);
+    if (originals[0]?.identity === null && originals.some((original) => original.identity !== null)) {
+      throw new TypeError(`installer database sidecars exist without the primary database: ${path}`);
     }
     for (const [index, original] of originals.entries()) {
-      if (original.identity !== null && originals.slice(0, index).some(previous =>
-          previous.identity !== null && sameInstallerDatabaseFile(previous.identity, original.identity))) {
-        throw new TypeError("installer original database paths alias one physical object: " + original.path);
+      if (
+        original.identity !== null &&
+        originals
+          .slice(0, index)
+          .some(
+            (previous) => previous.identity !== null && sameInstallerDatabaseFile(previous.identity, original.identity),
+          )
+      ) {
+        throw new TypeError(`installer original database paths alias one physical object: ${original.path}`);
       }
     }
     return originals;
@@ -297,28 +379,45 @@ export const prepareOrderDatabaseForInstall = (
   // uninspectable root must not be misclassified as proven absence.
   if (lstatSync(stateRoot, { throwIfNoEntry: false }) === undefined) return null;
   let rootIdentity: InstallerDatabaseRootIdentity;
-  try { rootIdentity = installerDatabaseRootIdentity(stateRoot); }
-  catch (error) { onIncompleteRestore(); throw error; }
+  try {
+    rootIdentity = installerDatabaseRootIdentity(stateRoot);
+  } catch (error) {
+    onIncompleteRestore();
+    throw error;
+  }
   const originals = captureInstallerDatabaseOriginals(stateRoot, onIncompleteRestore);
-  const version = originals[0]!.identity === null ? null : probeInstallerDatabase(stateRoot, originals, userVersion, onIncompleteRestore);
+  const version =
+    originals[0]?.identity === null
+      ? null
+      : probeInstallerDatabase(stateRoot, originals, userVersion, onIncompleteRestore);
   try {
     const current = installerDatabaseRootIdentity(stateRoot);
-    if (current.canonicalPath !== rootIdentity.canonicalPath ||
-        !sameInstallerDatabaseFile(current, rootIdentity)) {
-      throw new TypeError("installer database state root changed during preparation: " + stateRoot);
+    if (current.canonicalPath !== rootIdentity.canonicalPath || !sameInstallerDatabaseFile(current, rootIdentity)) {
+      throw new TypeError(`installer database state root changed during preparation: ${stateRoot}`);
     }
-  } catch (error) { onIncompleteRestore(); throw error; }
+  } catch (error) {
+    onIncompleteRestore();
+    throw error;
+  }
   if (version === null || version === 5) {
     const preparedCandidates = new Map<string, InstallerDatabaseFileIdentity>();
     for (const original of originals) {
       if (original.identity !== null) preparedCandidates.set(original.path, original.identity);
     }
     const custody: InstallerDatabaseCustody = {
-      stateRoot, rootIdentity, suffix: null, originals, preparedCandidates,
+      stateRoot,
+      rootIdentity,
+      suffix: null,
+      originals,
+      preparedCandidates,
     };
     onUnarchived(custody);
-    try { requireInstallerDatabaseCandidates(custody, observeInstallerDatabaseCandidates(custody, false), true); }
-    catch (error) { onIncompleteRestore(); throw error; }
+    try {
+      requireInstallerDatabaseCandidates(custody, observeInstallerDatabaseCandidates(custody, false), true);
+    } catch (error) {
+      onIncompleteRestore();
+      throw error;
+    }
     return null;
   }
   if (version !== 1 && version !== 2 && version !== 3 && version !== 4) {
@@ -329,7 +428,12 @@ export const prepareOrderDatabaseForInstall = (
   const moved: LegacyDatabaseArchive["originals"][number][] = [];
   const copies = new Map<string, InstallerDatabaseFileIdentity>();
   const archive: LegacyDatabaseArchive = {
-    stateRoot, rootIdentity, suffix, archiveDatabase: path + suffix, originals, preparedCandidates: copies,
+    stateRoot,
+    rootIdentity,
+    suffix,
+    archiveDatabase: path + suffix,
+    originals,
+    preparedCandidates: copies,
   };
   try {
     for (const original of originals) {
@@ -343,8 +447,9 @@ export const prepareOrderDatabaseForInstall = (
     if (version === 2 || version === 3 || version === 4) {
       for (const original of moved) {
         requireInstallerDatabaseRoot(archive);
-        copyInstallerDatabaseOriginal(original, original.path + suffix, original.path,
-          effects, identity => { copies.set(original.path, identity); });
+        copyInstallerDatabaseOriginal(original, original.path + suffix, original.path, effects, (identity) => {
+          copies.set(original.path, identity);
+        });
       }
     }
     requireInstallerDatabaseCandidates(archive, observeInstallerDatabaseCandidates(archive, false), true);
@@ -359,29 +464,50 @@ export const prepareOrderDatabaseForInstall = (
         if (candidate !== null) {
           const owned = copies.get(original.path);
           if (owned === undefined || !sameInstallerDatabaseFile(candidate, owned)) {
-            throw new TypeError("ambiguous installer database candidate retained: " + original.path);
+            throw new TypeError(`ambiguous installer database candidate retained: ${original.path}`);
           }
         }
         effects.rename(original.path + suffix, original.path);
         requireArchivedDatabaseOriginal(original.path, original);
       } catch (failure) {
-        failures.push(new Error("database compensation incomplete at " + original.path +
-          "; archive path: " + original.path + suffix + "; " + String(failure), { cause: failure }));
+        failures.push(
+          new Error(
+            "database compensation incomplete at " +
+              original.path +
+              "; archive path: " +
+              original.path +
+              suffix +
+              "; " +
+              String(failure),
+            { cause: failure },
+          ),
+        );
       }
     }
     // Paths not moved by this invocation must still match their pre-effect
     // original membership; a failed precondition is not proof of restoration.
     for (const original of originals) {
       if (moved.includes(original)) continue;
-      try { requireInstallerDatabaseRoot(archive); requireArchivedDatabaseOriginal(original.path, original); }
-      catch (failure) {
-        failures.push(new Error("untouched database path cannot be proven: " + original.path +
-          "; " + String(failure), { cause: failure }));
+      try {
+        requireInstallerDatabaseRoot(archive);
+        requireArchivedDatabaseOriginal(original.path, original);
+      } catch (failure) {
+        failures.push(
+          new Error(`untouched database path cannot be proven: ${original.path}; ${String(failure)}`, {
+            cause: failure,
+          }),
+        );
       }
     }
     if (failures.length > 0) {
       onIncompleteRestore();
-      throw new AggregateError([error, ...failures], "installer database prepare failed: " + String(error) + "; incomplete restoration at " + failures.map(String).join("; "));
+      throw new AggregateError(
+        [error, ...failures],
+        "installer database prepare failed: " +
+          String(error) +
+          "; incomplete restoration at " +
+          failures.map(String).join("; "),
+      );
     }
     throw error;
   }
@@ -397,12 +523,18 @@ export const observeInstallerDatabaseCandidates = (
   quiesced = false,
 ): ReadonlyMap<string, InstallerDatabaseCandidate | null> => {
   const observed = new Map<string, InstallerDatabaseCandidate | null>();
-  try { requireInstallerDatabaseRoot(archive); }
-  catch { return observed; }
+  try {
+    requireInstallerDatabaseRoot(archive);
+  } catch {
+    return observed;
+  }
   for (const original of archive.originals) {
     const prepared = archive.preparedCandidates.get(original.path) ?? null;
     if (!candidateEffectsStarted) {
-      observed.set(original.path, prepared === null ? null : { ...prepared, quiescedDigest: original.digest ?? undefined });
+      observed.set(
+        original.path,
+        prepared === null ? null : { ...prepared, quiescedDigest: original.digest ?? undefined },
+      );
       continue;
     }
     try {
@@ -414,14 +546,25 @@ export const observeInstallerDatabaseCandidates = (
       // writer must remain the same object. Only the initial absent primary
       // and WAL/SHM may evolve under the admitted maintenance writer.
       if (original.path === statePaths(archive.stateRoot).database) {
-        const expectedPrimary = priorCandidates === undefined ? prepared : priorCandidates.get(original.path) ?? null;
+        const expectedPrimary = priorCandidates === undefined ? prepared : (priorCandidates.get(original.path) ?? null);
         if (expectedPrimary !== null && !sameInstallerDatabaseFile(candidate, expectedPrimary)) continue;
       }
-      if (archive.suffix !== null && candidate !== null && archive.originals.some(entry =>
-          entry.identity !== null && sameInstallerDatabaseFile(candidate, entry.identity))) continue;
+      if (
+        archive.suffix !== null &&
+        candidate !== null &&
+        archive.originals.some(
+          (entry) => entry.identity !== null && sameInstallerDatabaseFile(candidate, entry.identity),
+        )
+      )
+        continue;
       const digest = quiesced && candidate !== null ? installerDatabaseDigest(original.path, candidate) : null;
-      observed.set(original.path, candidate === null ? null : digest === null ? candidate : { ...candidate, quiescedDigest: digest });
-    } catch { /* An unprovable pathname must not prevent independent compensation. */ }
+      observed.set(
+        original.path,
+        candidate === null ? null : digest === null ? candidate : { ...candidate, quiescedDigest: digest },
+      );
+    } catch {
+      /* An unprovable pathname must not prevent independent compensation. */
+    }
   }
   // One physical object cannot be attributed to two distinct DB/WAL/SHM
   // paths. Do not compensate either member of an ambiguous alias.
@@ -452,13 +595,16 @@ export const requireInstallerDatabaseCandidates = (
     if (archive.suffix !== null) requireArchivedDatabaseOriginal(original.path + archive.suffix, original);
     const candidate = expected.get(original.path);
     if (candidate === undefined || !expected.has(original.path)) {
-      throw new TypeError("installer database candidate custody unavailable: " + original.path);
+      throw new TypeError(`installer database candidate custody unavailable: ${original.path}`);
     }
     requireInstallerDatabaseFile(original.path, candidate);
     const expectedDigest = candidate?.quiescedDigest ?? (preparedOnly ? original.digest : null);
-    if (candidate !== null && expectedDigest !== null &&
-        installerDatabaseDigest(original.path, candidate) !== expectedDigest) {
-      throw new TypeError("installer database candidate changed before admitted effects: " + original.path);
+    if (
+      candidate !== null &&
+      expectedDigest !== null &&
+      installerDatabaseDigest(original.path, candidate) !== expectedDigest
+    ) {
+      throw new TypeError(`installer database candidate changed before admitted effects: ${original.path}`);
     }
   }
 };
@@ -472,14 +618,19 @@ const requireInstallerDatabaseCompensationCandidate = (
 ): InstallerDatabaseFileIdentity | null => {
   const candidate = inspectInstallerDatabaseFile(path);
   const observed = candidates.get(path);
-  if (!candidates.has(path) ||
-      (candidate !== null && (observed === undefined || !sameInstallerDatabaseFile(candidate, observed))) ||
-      (candidate === null && observed !== null && !allowDisappearance)) {
-    throw new TypeError("ambiguous installer database candidate retained: " + path);
+  if (
+    !candidates.has(path) ||
+    (candidate !== null && (observed === undefined || !sameInstallerDatabaseFile(candidate, observed))) ||
+    (candidate === null && observed !== null && !allowDisappearance)
+  ) {
+    throw new TypeError(`ambiguous installer database candidate retained: ${path}`);
   }
-  if (candidate !== null && observed?.quiescedDigest !== undefined &&
-      installerDatabaseDigest(path, candidate) !== observed.quiescedDigest) {
-    throw new TypeError("ambiguous installer database candidate bytes retained: " + path);
+  if (
+    candidate !== null &&
+    observed?.quiescedDigest !== undefined &&
+    installerDatabaseDigest(path, candidate) !== observed.quiescedDigest
+  ) {
+    throw new TypeError(`ambiguous installer database candidate bytes retained: ${path}`);
   }
   return candidate;
 };
@@ -492,8 +643,11 @@ export const requireUnarchivedInstallerDatabaseForRestart = (
   if (custody.suffix !== null) throw new TypeError("expected unarchived installer database custody");
   requireInstallerDatabaseRoot(custody);
   for (const original of custody.originals) {
-    requireInstallerDatabaseCompensationCandidate(original.path, candidates,
-      serviceStopped && original.path !== statePaths(custody.stateRoot).database);
+    requireInstallerDatabaseCompensationCandidate(
+      original.path,
+      candidates,
+      serviceStopped && original.path !== statePaths(custody.stateRoot).database,
+    );
   }
 };
 
@@ -506,8 +660,10 @@ export const restoreOrderDatabaseAfterFailedInstall = (
 ): void => {
   requireInstallerDatabaseRoot(archive);
   const expectedPaths = orderDatabaseFiles(statePaths(archive.stateRoot).database);
-  if (archive.originals.length !== expectedPaths.length ||
-      expectedPaths.some((path, index) => archive.originals[index]?.path !== path)) {
+  if (
+    archive.originals.length !== expectedPaths.length ||
+    expectedPaths.some((path, index) => archive.originals[index]?.path !== path)
+  ) {
     throw new TypeError("installer database archive membership is inconsistent");
   }
   const failures: unknown[] = [];
@@ -516,8 +672,11 @@ export const restoreOrderDatabaseAfterFailedInstall = (
     try {
       requireInstallerDatabaseRoot(archive);
       requireArchivedDatabaseOriginal(archived, original);
-      const candidate = requireInstallerDatabaseCompensationCandidate(original.path, candidates,
-        allowSidecarDisappearance && original.path !== expectedPaths[0]);
+      const candidate = requireInstallerDatabaseCompensationCandidate(
+        original.path,
+        candidates,
+        allowSidecarDisappearance && original.path !== expectedPaths[0],
+      );
       // A previously observed WAL/SHM may disappear on verified service stop.
       if (original.identity === null) {
         if (candidate !== null) effects.unlink(original.path);
@@ -529,15 +688,17 @@ export const restoreOrderDatabaseAfterFailedInstall = (
         requireArchivedDatabaseOriginal(original.path, original);
       }
     } catch (error) {
-      failures.push(new Error("database restoration incomplete at " + original.path +
-        "; archive path: " + archived + "; " + String(error), { cause: error }));
+      failures.push(
+        new Error(`database restoration incomplete at ${original.path}; archive path: ${archived}; ${String(error)}`, {
+          cause: error,
+        }),
+      );
     }
   }
   if (failures.length > 0) {
-    throw new AggregateError(failures, "installer database restoration incomplete: " + failures.map(String).join("; "));
+    throw new AggregateError(failures, `installer database restoration incomplete: ${failures.map(String).join("; ")}`);
   }
 };
-
 
 export const readOrderV2MigrationStateForInstall = (
   stateRoot: string,
@@ -565,13 +726,14 @@ export const readOrderV2MigrationStateForInstall = (
     if (executionWorkItems !== 0 || runningTasks !== 0 || activePostSignoffRuns !== 0) {
       throw new TypeError("v2→v3 migration is prohibited while post-signoff execution is active");
     }
-    const legacyWorkItemSelect =
-      `SELECT w.id, w.projectId, w.repositoryRoot, w.title, w.origin,
+    const legacyWorkItemSelect = `SELECT w.id, w.projectId, w.repositoryRoot, w.title, w.origin,
               s.schemaId, s.sourcePath, s.sourceSha256, s.derivedFromWorkItemId,
               w.stage, w.status, w.outcome, w.concernIdsJson, w.createdAt
        FROM workItems w
        JOIN workItemSources s ON s.workItemId = w.id`;
-    const workItems = database.query(`${legacyWorkItemSelect} ORDER BY createdAt, id;`).all()
+    const workItems = database
+      .query(`${legacyWorkItemSelect} ORDER BY createdAt, id;`)
+      .all()
       .map((row) => {
         const value = recordRow(row);
         const { concernIdsJson, ...fields } = value;
@@ -591,16 +753,19 @@ export const readOrderV2MigrationStateForInstall = (
       );
       const current: ArtifactRef[] = [];
       for (const stage of ["R1", "R2", "DESIGN", "PLAN", "R3"] as const) {
-        const runRow = database.query(
-          "SELECT id FROM runs WHERE workItemId=?1 AND role='STAGE' AND stage=?2 ORDER BY startedAt DESC, attempt DESC, id DESC LIMIT 1;",
-        ).get(workItem.id, stage);
+        const runRow = database
+          .query(
+            "SELECT id FROM runs WHERE workItemId=?1 AND role='STAGE' AND stage=?2 ORDER BY startedAt DESC, attempt DESC, id DESC LIMIT 1;",
+          )
+          .get(workItem.id, stage);
         if (runRow === null) continue;
         const runId = RunIdSchema.parse(recordRow(runRow).id);
-        const events = database.query(
-          "SELECT id, runId, sequence, occurredAt, eventJson FROM runEvents WHERE runId=?1 ORDER BY sequence;",
-        ).all(runId).map(parseRunEventRow);
-        const conformance = events.findLast((event) =>
-          event.event.tag === "CONFORMANCE_PASSED" && event.event.stage === stage
+        const events = database
+          .query("SELECT id, runId, sequence, occurredAt, eventJson FROM runEvents WHERE runId=?1 ORDER BY sequence;")
+          .all(runId)
+          .map(parseRunEventRow);
+        const conformance = events.findLast(
+          (event) => event.event.tag === "CONFORMANCE_PASSED" && event.event.stage === stage,
         );
         if (conformance?.event.tag !== "CONFORMANCE_PASSED") continue;
         for (const artifactId of conformance.event.outputArtifactRefIds) {
@@ -650,25 +815,19 @@ export const migrateOrderDatabaseV2ToV3 = (
       throw new TypeError("v2→v3 migration is prohibited while post-signoff execution is active");
     }
 
-    const workItemIds = database.query("SELECT id FROM workItems ORDER BY id;").all()
+    const workItemIds = database
+      .query("SELECT id FROM workItems ORDER BY id;")
+      .all()
       .map((row) => WorkItemIdSchema.parse(recordRow(row).id));
-    if (
-      sourcePaths.size !== workItemIds.length ||
-      workItemIds.some((id) => !sourcePaths.has(id))
-    ) {
+    if (sourcePaths.size !== workItemIds.length || workItemIds.some((id) => !sourcePaths.has(id))) {
       throw new TypeError("v2→v3 migration source-path map must cover every WorkItem exactly");
     }
-    if (
-      archivedById.size !== workItemIds.length ||
-      workItemIds.some((id) => !archivedById.has(id))
-    ) {
+    if (archivedById.size !== workItemIds.length || workItemIds.some((id) => !archivedById.has(id))) {
       throw new TypeError("v2→v3 migration archive-state map must cover every WorkItem exactly");
     }
 
     database.transaction(() => {
-      database.exec(
-        "ALTER TABLE workItems ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1));",
-      );
+      database.exec("ALTER TABLE workItems ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1));");
       database.exec(`
         CREATE TABLE workItemSources_v3 (
           workItemId TEXT PRIMARY KEY REFERENCES workItems(id),
@@ -683,10 +842,10 @@ export const migrateOrderDatabaseV2ToV3 = (
         ALTER TABLE workItemSources_v3 RENAME TO workItemSources;
       `);
       for (const id of workItemIds) {
-        database.query("UPDATE workItemSources SET sourcePath=?2 WHERE workItemId=?1;")
+        database
+          .query("UPDATE workItemSources SET sourcePath=?2 WHERE workItemId=?1;")
           .run(id, WorkItemSourcePathSchema.parse(sourcePaths.get(id)));
-        database.query("UPDATE workItems SET archived=?2 WHERE id=?1;")
-          .run(id, archivedById.get(id) === true ? 1 : 0);
+        database.query("UPDATE workItems SET archived=?2 WHERE id=?1;").run(id, archivedById.get(id) === true ? 1 : 0);
       }
       database.exec(`
         UPDATE workItems
@@ -711,8 +870,10 @@ export const migrateOrderDatabaseV3ToV4 = (
   candidates: ReadonlyMap<string, InstallerDatabaseCandidate | null>,
 ): void => {
   const path = statePaths(archive.stateRoot).database;
-  if (!archive.preparedCandidates.has(path) ||
-      (!archive.suffix.startsWith(".legacy-v2.") && !archive.suffix.startsWith(".legacy-v3."))) {
+  if (
+    !archive.preparedCandidates.has(path) ||
+    (!archive.suffix.startsWith(".legacy-v2.") && !archive.suffix.startsWith(".legacy-v3."))
+  ) {
     throw new TypeError("v3→v4 requires an archived original and verified migration candidate");
   }
   requireInstallerDatabaseCandidates(archive, candidates, false);
@@ -721,26 +882,49 @@ export const migrateOrderDatabaseV3ToV4 = (
     configureDatabase(database);
     verifyCapabilities(database);
     if (userVersion(database) !== 3) throw new TypeError("v3→v4 requires exact schema version 3");
-    const originalTables = database.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name;")
-      .all().map(row => recordRow(row).name);
-    if (originalTables.some(name => typeof name !== "string") ||
-        !["workItems", "workItemSources", "artifactRefs", "artifactDependencies", "approvals", "executionTasks", "runs", "runEvents"].every(name => originalTables.includes(name)) ||
-        originalTables.includes("candidateReviewEvents")) throw new TypeError("v3 schema table membership is inconsistent");
+    const originalTables = database
+      .query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name;")
+      .all()
+      .map((row) => recordRow(row).name);
+    if (
+      originalTables.some((name) => typeof name !== "string") ||
+      ![
+        "workItems",
+        "workItemSources",
+        "artifactRefs",
+        "artifactDependencies",
+        "approvals",
+        "executionTasks",
+        "runs",
+        "runEvents",
+      ].every((name) => originalTables.includes(name)) ||
+      originalTables.includes("candidateReviewEvents")
+    )
+      throw new TypeError("v3 schema table membership is inconsistent");
     // All old table rows, not merely counts, must be identical inside the
     // additive schema transaction. No historical completion is synthesized.
-    const snapshot = (): string => canonicalJson(originalTables.map(name => {
-      if (typeof name !== "string") throw new TypeError("invalid table name");
-      const quoted = '"' + name.replaceAll('"', '""') + '"';
-      const rows = database.query("SELECT * FROM " + quoted).all().map(row => canonicalJson(recordRow(row))).sort();
-      return [name, rows];
-    }));
+    const snapshot = (): string =>
+      canonicalJson(
+        originalTables.map((name) => {
+          if (typeof name !== "string") throw new TypeError("invalid table name");
+          const quoted = `"${name.replaceAll('"', '""')}"`;
+          const rows = database
+            .query(`SELECT * FROM ${quoted}`)
+            .all()
+            .map((row) => canonicalJson(recordRow(row)))
+            .sort();
+          return [name, rows];
+        }),
+      );
     database.transaction(() => {
       const before = snapshot();
       database.exec(candidateReviewSchemaSql);
       requireV4ReviewSchema(database);
       if (snapshot() !== before) throw new TypeError("v3→v4 altered historical rows");
-      if (database.query("PRAGMA foreign_key_check;").all().length !== 0 ||
-          queryTextScalar(database, "PRAGMA integrity_check;", "integrity_check") !== "ok") {
+      if (
+        database.query("PRAGMA foreign_key_check;").all().length !== 0 ||
+        queryTextScalar(database, "PRAGMA integrity_check;", "integrity_check") !== "ok"
+      ) {
         throw new TypeError("v3→v4 integrity verification failed");
       }
       database.exec("PRAGMA user_version = 4;");
@@ -757,38 +941,71 @@ export const migrateOrderDatabaseV4ToV5 = (
   candidates: ReadonlyMap<string, InstallerDatabaseCandidate | null>,
 ): void => {
   const path = statePaths(archive.stateRoot).database;
-  if (!archive.preparedCandidates.has(path) ||
-      ![".legacy-v2.", ".legacy-v3.", ".legacy-v4."].some(prefix => archive.suffix.startsWith(prefix)))
+  if (
+    !archive.preparedCandidates.has(path) ||
+    ![".legacy-v2.", ".legacy-v3.", ".legacy-v4."].some((prefix) => archive.suffix.startsWith(prefix))
+  )
     throw new TypeError("v4→v5 requires archived original and verified migration candidate");
   requireInstallerDatabaseCandidates(archive, candidates, false);
-  const database = new Database(path, {create:false, strict:true});
+  const database = new Database(path, { create: false, strict: true });
   try {
     configureDatabase(database);
     verifyCapabilities(database);
     if (userVersion(database) !== 4) throw new TypeError("v4→v5 requires exact schema version 4");
     requireV4ReviewSchema(database);
-    const tables = database.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name;")
-      .all().map(row => recordRow(row).name);
-    if (tables.some(name => typeof name !== "string") ||
-        !["workItems","workItemSources","artifactRefs","artifactDependencies","approvals","executionTasks","runs","runEvents","candidateReviewEvents"].every(name=>tables.includes(name)))
+    const tables = database
+      .query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name;")
+      .all()
+      .map((row) => recordRow(row).name);
+    if (
+      tables.some((name) => typeof name !== "string") ||
+      ![
+        "workItems",
+        "workItemSources",
+        "artifactRefs",
+        "artifactDependencies",
+        "approvals",
+        "executionTasks",
+        "runs",
+        "runEvents",
+        "candidateReviewEvents",
+      ].every((name) => tables.includes(name))
+    )
       throw new TypeError("v4 schema table membership is inconsistent");
-    const snapshot = (): string => canonicalJson(tables.map(name => {
-      if (typeof name !== "string") throw new TypeError("invalid table name");
-      const statement = name === "artifactRefs" ? legacyArtifactSelect :
-        'SELECT * FROM "' + name.replaceAll('"','""') + '"';
-      return [name, database.query(statement).all().map(row=>canonicalJson(recordRow(row))).sort()];
-    }));
+    const snapshot = (): string =>
+      canonicalJson(
+        tables.map((name) => {
+          if (typeof name !== "string") throw new TypeError("invalid table name");
+          const statement =
+            name === "artifactRefs" ? legacyArtifactSelect : `SELECT * FROM "${name.replaceAll('"', '""')}"`;
+          return [
+            name,
+            database
+              .query(statement)
+              .all()
+              .map((row) => canonicalJson(recordRow(row)))
+              .sort(),
+          ];
+        }),
+      );
     database.transaction(() => {
       const before = snapshot();
-      database.exec("ALTER TABLE artifactRefs ADD COLUMN " + orderSourceColumnSql + ";");
+      database.exec(`ALTER TABLE artifactRefs ADD COLUMN ${orderSourceColumnSql};`);
       requireV5ArtifactSchema(database);
-      if (snapshot() !== before || database.query("SELECT id FROM artifactRefs WHERE orderSourceJson IS NOT NULL;").all().length !== 0)
+      if (
+        snapshot() !== before ||
+        database.query("SELECT id FROM artifactRefs WHERE orderSourceJson IS NOT NULL;").all().length !== 0
+      )
         throw new TypeError("v4→v5 changed historical row projections");
-      if (database.query("PRAGMA foreign_key_check;").all().length !== 0 ||
-          queryTextScalar(database,"PRAGMA integrity_check;","integrity_check") !== "ok")
+      if (
+        database.query("PRAGMA foreign_key_check;").all().length !== 0 ||
+        queryTextScalar(database, "PRAGMA integrity_check;", "integrity_check") !== "ok"
+      )
         throw new TypeError("v4→v5 integrity verification failed");
       database.exec("PRAGMA user_version = 5;");
       if (userVersion(database) !== 5) throw new TypeError("v4→v5 failed to establish schema version");
     })();
-  } finally { database.close(); }
+  } finally {
+    database.close();
+  }
 };

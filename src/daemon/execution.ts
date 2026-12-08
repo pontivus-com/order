@@ -1,33 +1,93 @@
-import { ProviderSubmissionSchema, RunSchema, type Approval, type CandidateReviewEvent, type ExecutionTask, type ExecutionTaskId, type Run, type RunEventId, type RunRole, type Sha256, type WorkItem, type WorkItemId } from "../core/contracts.ts";
-import { canonicalJson } from "../core/canonical.ts";
 import { modelSelectionForMethods, resolveTaskInstructionMethods } from "../core/agent-instructions.ts";
+import { candidateSubmissionEvents, linkedSubmission } from "../core/candidate-verification.ts";
+import { canonicalJson } from "../core/canonical.ts";
+import {
+  type Approval,
+  type CandidateReviewEvent,
+  type ExecutionTask,
+  type ExecutionTaskId,
+  ProviderSubmissionSchema,
+  type Run,
+  type RunEventId,
+  type RunRole,
+  RunSchema,
+  type Sha256,
+  type WorkItem,
+  type WorkItemId,
+} from "../core/contracts.ts";
+import { executionTaskActionIsAdmitted } from "../core/execution";
+import {
+  entitledExecutionContinuation,
+  executionRecoveryBudgetIsExhausted,
+  executionTaskIsEligible,
+  isPostSignoffRole,
+} from "../core/execution.ts";
+import { transitionWorkItem } from "../core/lifecycle.ts";
 import { workItemKindForSchema } from "../core/work-item-source.ts";
 import { readAgentInstructionsState } from "../shell/agent-instructions-config.ts";
-import { entitledExecutionContinuation, executionRecoveryBudgetIsExhausted, executionTaskIsEligible, isPostSignoffRole } from "../core/execution.ts";
-import { candidateSubmissionEvents, linkedSubmission } from "../core/candidate-verification.ts";
-import { transitionWorkItem } from "../core/lifecycle.ts";
-
-import { newCandidateReviewEventId, newRunId, nowIsoDateTime, sha256, sha256Text } from "../shell/runtime.ts";
-import { loadApprovals, loadCandidateReviewEvents, loadExecutionTaskOwners, loadTaskStatesForApproval, reconstructExecutionTask, storeCandidateReviewEvent, updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
-import { rethrowUnprovedInfrastructureFailure, type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
-import { appendRunEvent, insertRun, listRunEvents, listRuns, nextAttempt, runAcceptsFinalization, stopActiveProvider } from "./run.ts";
-
-import { findTaskInstructionBindingRoot, legacyReferenceSelection, readInstructionBindingRoot, recordInstructionBinding, recordInstructionBindingReference } from "./instruction-binding.ts";
-import { readEvidenceRef } from "./run-evidence.ts";
-import { approvalClosure, approvalContext, canonicalTasksForApproval, currentMaterialFresh, signedPlanBytes, signedTaskSpecificationFailure, verifyApprovalClosureBytes, verifyInitialSignedTaskSpecification } from "./approval-authority.ts";
+import { newCandidateReviewEventId, newRunId, nowIsoDateTime, sha256Text } from "../shell/runtime.ts";
+import {
+  loadApprovals,
+  loadCandidateReviewEvents,
+  loadExecutionTaskOwners,
+  loadTaskStatesForApproval,
+  reconstructExecutionTask,
+  storeCandidateReviewEvent,
+  updateWorkItemLifecycle,
+  withTransaction,
+} from "../shell/sqlite.ts";
+import {
+  approvalClosure,
+  approvalContext,
+  canonicalTasksForApproval,
+  currentMaterialFresh,
+  signedPlanBytes,
+  signedTaskSpecificationFailure,
+  verifyApprovalClosureBytes,
+  verifyInitialSignedTaskSpecification,
+} from "./approval-authority.ts";
+import type { ResolvedContext } from "./authority";
 import { currentApprovalForWorkItem, getWorkItem, staleAuthorityOwnerForFailure } from "./authority.ts";
-
-import { candidateReviewObservationBlocksAdmission, observeCurrentCandidateReview, prepareQueuedCandidateReviewContext, queuedCandidateReviewMember, requireCurrentAcceptanceIdentity } from "./candidate-proof.ts";
-import { validationFailure } from "./validation.ts";
-
+import {
+  candidateReviewObservationBlocksAdmission,
+  observeCurrentCandidateReview,
+  prepareQueuedCandidateReviewContext,
+  queuedCandidateReviewMember,
+  requireCurrentAcceptanceIdentity,
+} from "./candidate-proof.ts";
 /** Bind immutable methods atomically with an execution Run's admission. */
-import { activeExecutionRun, executionAdmissionHasCapacity, priorSemanticRepairClassifications, runHistoryForTask } from "./execution-history.ts";
+import {
+  activeExecutionRun,
+  executionAdmissionHasCapacity,
+  priorSemanticRepairClassifications,
+  runHistoryForTask,
+} from "./execution-history.ts";
+import { drainRetiredExecutionEffects, settleExecutionRunFailure } from "./execution-settlement";
 import { applyExecutionBlockDecision, blockOldApprovalAndReturn, markTaskState } from "./execution-settlement.ts";
 import { executeMutatingRun, executeReviewerRun, reviewFailureReaction } from "./execution-turn.ts";
-import { executionTaskActionIsAdmitted } from "../core/execution";
-
-import { type ResolvedContext } from "./authority";
-import { drainRetiredExecutionEffects, settleExecutionRunFailure } from "./execution-settlement";
+import {
+  findTaskInstructionBindingRoot,
+  legacyReferenceSelection,
+  readInstructionBindingRoot,
+  recordInstructionBinding,
+  recordInstructionBindingReference,
+} from "./instruction-binding.ts";
+import {
+  appendRunEvent,
+  insertRun,
+  listRunEvents,
+  listRuns,
+  nextAttempt,
+  runAcceptsFinalization,
+  stopActiveProvider,
+} from "./run.ts";
+import { readEvidenceRef } from "./run-evidence.ts";
+import {
+  type CoordinatorRuntime,
+  rethrowUnprovedInfrastructureFailure,
+  withWorkItemOperatorMutation,
+} from "./runtime.ts";
+import { validationFailure } from "./validation.ts";
 
 const bindInstructionMethodsForExecutionRun = (
   runtime: CoordinatorRuntime,
@@ -37,29 +97,35 @@ const bindInstructionMethodsForExecutionRun = (
   approval: Approval,
   qa: boolean,
 ): void => {
-  const history = runHistoryForTask(runtime, task.id)
-    .filter((candidate) => candidate.id !== run.id);
+  const history = runHistoryForTask(runtime, task.id).filter((candidate) => candidate.id !== run.id);
   const root = findTaskInstructionBindingRoot(runtime, history);
   const kind = workItemKindForSchema(workItem.schemaId);
   const role = run.role as Exclude<RunRole, "STAGE">;
   if (root !== null) {
     const retained = readInstructionBindingRoot(runtime, root.root, approval.id);
-    const key = {kind, stage: "EXECUTION" as const, role, qa};
-    const method = retained.methods.find(candidate => candidate.kind === kind &&
-      candidate.stage === key.stage && candidate.role === role && candidate.qa === qa);
+    const key = { kind, stage: "EXECUTION" as const, role, qa };
+    const method = retained.methods.find(
+      (candidate) =>
+        candidate.kind === kind && candidate.stage === key.stage && candidate.role === role && candidate.qa === qa,
+    );
     if (method === undefined) throw new TypeError("retained root has no admitted role method");
     const legacy = method.model === undefined ? legacyReferenceSelection(runtime, run, approval.id, key) : undefined;
-    recordInstructionBindingReference(runtime, run, {
-      workItemId: workItem.id,
-      approvalId: approval.id,
-      executionTaskId: task.id,
-      rootRunId: root.root.id,
-      binding: root.ref,
-      kind,
-      stage: "EXECUTION",
-      role,
-      qa,
-    }, legacy);
+    recordInstructionBindingReference(
+      runtime,
+      run,
+      {
+        workItemId: workItem.id,
+        approvalId: approval.id,
+        executionTaskId: task.id,
+        rootRunId: root.root.id,
+        binding: root.ref,
+        kind,
+        stage: "EXECUTION",
+        role,
+        qa,
+      },
+      legacy,
+    );
     return;
   }
   const instructions = readAgentInstructionsState(runtime.stateRoot);
@@ -81,8 +147,8 @@ const bindInstructionMethodsForExecutionRun = (
   });
   const methods = resolvedMethods.map((method, index) => ({
     ...method,
-    model: selections[index]!.model,
-    modelOrigin: selections[index]!.origin,
+    model: selections[index]?.model,
+    modelOrigin: selections[index]?.origin,
   }));
   const predecessor = history.at(-1);
   recordInstructionBinding(runtime, run, {
@@ -111,23 +177,26 @@ export const createExecutionRun = (
   if (workItem.id !== approval.workItemId || task.approvalId !== approval.id) {
     throw new TypeError("execution Run admission lacks exact current identity");
   }
-  const run = insertRun(runtime, RunSchema.parse({
-    id: newRunId(),
-    workItemId: workItem.id,
-    executionTaskId: task.id,
-    stage: "EXECUTION",
-    mode: "UNATTENDED",
-    role,
-    triggerEventId,
-    status: "RUNNING",
-    attempt: nextAttempt(runtime, workItem.id, "EXECUTION", task.id),
-    baselineCommit: approval.baselineCommit,
-    contextHash,
-    providerSessionId: null,
-    terminalClassification: null,
-    startedAt: nowIsoDateTime(),
-    endedAt: null,
-  }));
+  const run = insertRun(
+    runtime,
+    RunSchema.parse({
+      id: newRunId(),
+      workItemId: workItem.id,
+      executionTaskId: task.id,
+      stage: "EXECUTION",
+      mode: "UNATTENDED",
+      role,
+      triggerEventId,
+      status: "RUNNING",
+      attempt: nextAttempt(runtime, workItem.id, "EXECUTION", task.id),
+      baselineCommit: approval.baselineCommit,
+      contextHash,
+      providerSessionId: null,
+      terminalClassification: null,
+      startedAt: nowIsoDateTime(),
+      endedAt: null,
+    }),
+  );
   bindInstructionMethodsForExecutionRun(runtime, run, workItem, task, approval, qa);
   return run;
 };
@@ -143,8 +212,8 @@ export const continuationForRunningTask = async (
   }
   // A registered drive is the §23 admission exclusion: no second continuation
   // may be dispatched for a task that already owns an in-flight effect.
-  if (runtime.schedulerStopped || runtime.executionDrives.has(task.id) ||
-      activeExecutionRun(runtime, task.id) !== null) return null;
+  if (runtime.schedulerStopped || runtime.executionDrives.has(task.id) || activeExecutionRun(runtime, task.id) !== null)
+    return null;
   const history = runHistoryForTask(runtime, task.id);
   const last = history.at(-1);
   if (last === undefined) {
@@ -154,43 +223,67 @@ export const continuationForRunningTask = async (
     throw new TypeError("ExecutionTask Run history contains STAGE role");
   }
   const latestEvents = listRunEvents(runtime, last.id);
-  if (latestEvents.some(event => event.event.tag === "EXECUTION_CONTINUATION_FAILED")) {
+  if (latestEvents.some((event) => event.event.tag === "EXECUTION_CONTINUATION_FAILED")) {
     throw new TypeError("execution continuation failure requires explicit Resume");
   }
   const priorRepairs = priorSemanticRepairClassifications(runtime, task.id);
   const qaHistory = loadCandidateReviewEvents(runtime.database, approval.id);
-  const submissionId = qaHistory.length === 0 ? null : linkedSubmission(last, history,
-    history.flatMap(value => listRunEvents(runtime, value.id)), qaHistory);
+  const submissionId =
+    qaHistory.length === 0
+      ? null
+      : linkedSubmission(
+          last,
+          history,
+          history.flatMap((value) => listRunEvents(runtime, value.id)),
+          qaHistory,
+        );
   const continuationOwnerIsCurrent = (): boolean => {
     const current = getWorkItem(runtime, workItem.id);
-    return !runtime.schedulerStopped && !runtime.executionDrives.has(task.id) &&
-      current.stage === "EXECUTION" && current.status === "ACTIVE" &&
+    return (
+      !runtime.schedulerStopped &&
+      !runtime.executionDrives.has(task.id) &&
+      current.stage === "EXECUTION" &&
+      current.status === "ACTIVE" &&
       canonicalJson(currentApprovalForWorkItem(runtime, current.id)) === canonicalJson(approval) &&
-      loadTaskStatesForApproval(runtime.database, approval.id)
-        .some(([id, state]) => id === task.id && state === "RUNNING") &&
+      loadTaskStatesForApproval(runtime.database, approval.id).some(
+        ([id, state]) => id === task.id && state === "RUNNING",
+      ) &&
       activeExecutionRun(runtime, task.id) === null &&
       canonicalJson(runHistoryForTask(runtime, task.id)) === canonicalJson(history) &&
       canonicalJson(listRunEvents(runtime, last.id)) === canonicalJson(latestEvents) &&
       canonicalJson(priorSemanticRepairClassifications(runtime, task.id)) === canonicalJson(priorRepairs) &&
-      canonicalJson(loadCandidateReviewEvents(runtime.database, approval.id)) === canonicalJson(qaHistory);
+      canonicalJson(loadCandidateReviewEvents(runtime.database, approval.id)) === canonicalJson(qaHistory)
+    );
   };
   const createContinuation = async (
-    role: Exclude<RunRole, "STAGE">, triggerEventId: RunEventId | null, operationalReplacement = false,
+    role: Exclude<RunRole, "STAGE">,
+    triggerEventId: RunEventId | null,
+    operationalReplacement = false,
   ): Promise<Run | null> => {
     if (submissionId !== null && triggerEventId === null) throw new TypeError("QA continuation lacks exact trigger");
     let context: ResolvedContext;
     try {
-      context = await approvalContext(runtime, approval, task, role, submissionId === null ? undefined :
-        { submissionId, triggerEventId: triggerEventId! });
+      context = await approvalContext(
+        runtime,
+        approval,
+        task,
+        role,
+        submissionId === null ? undefined : { submissionId, triggerEventId: triggerEventId! },
+      );
     } catch (error) {
       rethrowUnprovedInfrastructureFailure(runtime, error);
       const returnTo = staleAuthorityOwnerForFailure(error);
       const plan = returnTo === null ? await signedPlanBytes(runtime, approval) : null;
       const returned = withTransaction(runtime.database, () => {
         if (!continuationOwnerIsCurrent()) return null;
-        if (listRunEvents(runtime, last.id).some((event) =>
-            event.event.tag === "EXECUTION_CONTINUATION_FAILED" &&
-            event.event.nextRole === role && event.event.triggerEventId === triggerEventId)) {
+        if (
+          listRunEvents(runtime, last.id).some(
+            (event) =>
+              event.event.tag === "EXECUTION_CONTINUATION_FAILED" &&
+              event.event.nextRole === role &&
+              event.event.triggerEventId === triggerEventId,
+          )
+        ) {
           throw new TypeError("execution continuation failure already settled");
         }
         appendRunEvent(runtime, last.id, {
@@ -199,8 +292,10 @@ export const continuationForRunningTask = async (
           triggerEventId,
           classification: returnTo === null ? "PRECONDITION_FAILED" : "APPROVAL_STALE",
           returnTo,
-          summary: error instanceof Error && error.message.trim().length > 0
-            ? error.message : "execution successor preparation failed",
+          summary:
+            error instanceof Error && error.message.trim().length > 0
+              ? error.message
+              : "execution successor preparation failed",
           evidence: [],
         });
         if (returnTo !== null) {
@@ -215,19 +310,38 @@ export const continuationForRunningTask = async (
       if (returned) await drainRetiredExecutionEffects(runtime, approval);
       return null;
     }
-    const replacesDirect = operationalReplacement && submissionId !== null && qaHistory.some(value =>
-      value.event.tag === "REVIEW_STARTED" && value.event.runId === last.id && value.event.submissionId === submissionId);
+    const replacesDirect =
+      operationalReplacement &&
+      submissionId !== null &&
+      qaHistory.some(
+        (value) =>
+          value.event.tag === "REVIEW_STARTED" &&
+          value.event.runId === last.id &&
+          value.event.submissionId === submissionId,
+      );
     return withTransaction(runtime.database, () => {
       const current = getWorkItem(runtime, workItem.id);
       if (!continuationOwnerIsCurrent()) {
         throw new TypeError("execution continuation identity changed");
       }
       const currentReview = qaHistory;
-      const next = createExecutionRun(runtime, current, task, approval, role, triggerEventId, context.contextHash, submissionId !== null);
+      const next = createExecutionRun(
+        runtime,
+        current,
+        task,
+        approval,
+        role,
+        triggerEventId,
+        context.contextHash,
+        submissionId !== null,
+      );
       if (replacesDirect && submissionId !== null) {
         storeCandidateReviewEvent(runtime.database, {
-          id: newCandidateReviewEventId(), approvalId: approval.id, sequence: currentReview.length + 1,
-          occurredAt: nowIsoDateTime(), actor: null,
+          id: newCandidateReviewEventId(),
+          approvalId: approval.id,
+          sequence: currentReview.length + 1,
+          occurredAt: nowIsoDateTime(),
+          actor: null,
           event: { tag: "REVIEW_STARTED", submissionId, runId: next.id },
         });
       }
@@ -243,8 +357,8 @@ export const continuationForRunningTask = async (
     priorRepairClassifications: priorRepairs,
   });
   if (continuation !== null) {
-    const operationalReplacement = last.terminalClassification === "PROVIDER_FAILURE" ||
-      last.terminalClassification === "COORDINATOR_INTERRUPTED";
+    const operationalReplacement =
+      last.terminalClassification === "PROVIDER_FAILURE" || last.terminalClassification === "COORDINATOR_INTERRUPTED";
     return createContinuation(continuation.role, continuation.triggerEventId, operationalReplacement);
   }
 
@@ -268,12 +382,14 @@ export const startExactExecutionTask = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   executionTaskId: ExecutionTaskId,
-): Promise<Readonly<{
-  workItem: WorkItem;
-  approval: Approval;
-  task: ExecutionTask;
-  run: Run;
-}>> => {
+): Promise<
+  Readonly<{
+    workItem: WorkItem;
+    approval: Approval;
+    task: ExecutionTask;
+    run: Run;
+  }>
+> => {
   const workItem = getWorkItem(runtime, workItemId);
   if (workItem.stage !== "EXECUTION" || workItem.status !== "ACTIVE") {
     throw new TypeError("manual execution start requires EXECUTION / ACTIVE WorkItem");
@@ -303,19 +419,26 @@ export const startExactExecutionTask = async (
   const context = await approvalContext(runtime, approval, task, "BUILDER");
   const run = withTransaction(runtime.database, () => {
     const currentWorkItem = getWorkItem(runtime, workItem.id);
-    if (
-      currentWorkItem.stage !== "EXECUTION" ||
-      currentWorkItem.status !== "ACTIVE"
-    ) {
+    if (currentWorkItem.stage !== "EXECUTION" || currentWorkItem.status !== "ACTIVE") {
       throw new TypeError("WorkItem changed before manual execution start");
     }
     const currentApproval = currentApprovalForWorkItem(runtime, workItem.id);
     if (currentApproval?.id !== approval.id) {
       throw new TypeError("Approval changed before manual execution start");
     }
-    const currentTaskState = loadTaskStatesForApproval(runtime.database, approval.id)
-      .find(([id]) => id === task.id)?.[1];
-    if (currentTaskState !== task.state || !executionTaskActionIsAdmitted(currentWorkItem, task, "START", null, activeExecutionRun(runtime, task.id) !== null)) {
+    const currentTaskState = loadTaskStatesForApproval(runtime.database, approval.id).find(
+      ([id]) => id === task.id,
+    )?.[1];
+    if (
+      currentTaskState !== task.state ||
+      !executionTaskActionIsAdmitted(
+        currentWorkItem,
+        task,
+        "START",
+        null,
+        activeExecutionRun(runtime, task.id) !== null,
+      )
+    ) {
       throw new TypeError("execution task changed before manual execution start");
     }
     if (
@@ -364,31 +487,46 @@ export const executePostSignoffRun = async (
     if (runtime.executionGateAborts.has(run.id)) throw error;
     const stale = staleAuthorityOwnerForFailure(error);
     if (stale !== null) {
-      await reviewFailureReaction(runtime, run, approval, task,
-        validationFailure("V1", "APPROVAL_STALE", error instanceof Error ? error.message : String(error)));
+      await reviewFailureReaction(
+        runtime,
+        run,
+        approval,
+        task,
+        validationFailure("V1", "APPROVAL_STALE", error instanceof Error ? error.message : String(error)),
+      );
       return;
     }
     // An exception outside the admitted provider action is a local
     // prerequisite, not a fabricated provider loss or mechanical verdict.
     // Do not reinterpret an actual database failure as a task prerequisite.
-    if (error instanceof Error && (error.name === "SQLiteError" ||
-      ("code" in error && typeof error.code === "string" && error.code.startsWith("SQLITE_")))) throw error;
+    if (
+      error instanceof Error &&
+      (error.name === "SQLiteError" ||
+        ("code" in error && typeof error.code === "string" && error.code.startsWith("SQLITE_")))
+    )
+      throw error;
     await verifyApprovalClosureBytes(runtime, approval);
     const prior = listRunEvents(runtime, run.id);
-    const productive = prior.some(value => {
+    const productive = prior.some((value) => {
       if (value.event.tag === "GATE_PASSED" || value.event.tag === "GATE_FAILED") return true;
       if (value.event.tag !== "PROVIDER_DIAGNOSTICS_RECORDED") return false;
-      return value.event.evidence.some(ref => {
+      return value.event.evidence.some((ref) => {
         if (!/^provider\/[^/]+\/(submitted|submission-unconfirmed)\.json$/.test(ref.relativePath)) return false;
-        const submission = ProviderSubmissionSchema.parse(JSON.parse(new TextDecoder("utf-8",{fatal:true})
-          .decode(readEvidenceRef(runtime, run.id, ref))));
+        const submission = ProviderSubmissionSchema.parse(
+          JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readEvidenceRef(runtime, run.id, ref))),
+        );
         if (submission.runId !== run.id) throw new TypeError("provider submission belongs to another Run");
         return true;
       });
     });
     if (productive) {
-      await reviewFailureReaction(runtime, run, approval, task,
-        validationFailure("V1", "PRECONDITION_FAILED", error instanceof Error ? error.message : String(error)));
+      await reviewFailureReaction(
+        runtime,
+        run,
+        approval,
+        task,
+        validationFailure("V1", "PRECONDITION_FAILED", error instanceof Error ? error.message : String(error)),
+      );
     } else {
       await settleExecutionRunFailure(runtime, run, approval, task, "PRECONDITION_FAILED", error);
     }
@@ -410,31 +548,45 @@ export const refillApprovalOrder = (
 // specification return requires positive immutable proof and an unchanged
 // owner, not a preparation exception or an unavailable evidence object.
 const returnInvalidInitialSpecification = async (
-  runtime: CoordinatorRuntime, workItem: WorkItem, approval: Approval, task: ExecutionTask,
+  runtime: CoordinatorRuntime,
+  workItem: WorkItem,
+  approval: Approval,
+  task: ExecutionTask,
   submission: CandidateReviewEvent | null,
 ): Promise<boolean> => {
-  const snapshot = () => canonicalJson({
-    workItem: getWorkItem(runtime, workItem.id),
-    approval: currentApprovalForWorkItem(runtime, workItem.id),
-    rows: loadTaskStatesForApproval(runtime.database, approval.id),
-    closure: approvalClosure(runtime, approval),
-    history: loadCandidateReviewEvents(runtime.database, approval.id),
-    runs: listRuns(runtime, workItem.id),
-  });
+  const snapshot = () =>
+    canonicalJson({
+      workItem: getWorkItem(runtime, workItem.id),
+      approval: currentApprovalForWorkItem(runtime, workItem.id),
+      rows: loadTaskStatesForApproval(runtime.database, approval.id),
+      closure: approvalClosure(runtime, approval),
+      history: loadCandidateReviewEvents(runtime.database, approval.id),
+      runs: listRuns(runtime, workItem.id),
+    });
   const before = snapshot();
-  if (canonicalJson(getWorkItem(runtime, workItem.id)) !== canonicalJson(workItem) ||
-      canonicalJson(currentApprovalForWorkItem(runtime, workItem.id)) !== canonicalJson(approval) ||
-      runtime.schedulerStopped || runtime.executionDrives.has(task.id) ||
-      activeExecutionRun(runtime, task.id) !== null) return false;
+  if (
+    canonicalJson(getWorkItem(runtime, workItem.id)) !== canonicalJson(workItem) ||
+    canonicalJson(currentApprovalForWorkItem(runtime, workItem.id)) !== canonicalJson(approval) ||
+    runtime.schedulerStopped ||
+    runtime.executionDrives.has(task.id) ||
+    activeExecutionRun(runtime, task.id) !== null
+  )
+    return false;
   const tasks = await canonicalTasksForApproval(runtime, approval);
-  if (!tasks.some(value => canonicalJson(value) === canonicalJson(task))) return false;
+  if (!tasks.some((value) => canonicalJson(value) === canonicalJson(task))) return false;
   if (submission === null) {
     if (workItem.stage !== "EXECUTION" || !executionTaskIsEligible(task, tasks)) return false;
   } else {
     const identity = requireCurrentAcceptanceIdentity(runtime, workItem.id, approval.id, submission.sequence);
-    if (identity.history.at(-1)?.id !== submission.id || submission.event.tag !== "SUBMIT" ||
-        task.state !== "CANDIDATE_DONE" || !candidateSubmissionEvents(approval.id, identity.history, submission.id)
-          .some(value => value.event.tag === "REPORT" && value.event.taskId === task.id)) return false;
+    if (
+      identity.history.at(-1)?.id !== submission.id ||
+      submission.event.tag !== "SUBMIT" ||
+      task.state !== "CANDIDATE_DONE" ||
+      !candidateSubmissionEvents(approval.id, identity.history, submission.id).some(
+        (value) => value.event.tag === "REPORT" && value.event.taskId === task.id,
+      )
+    )
+      return false;
   }
   if (!(await currentMaterialFresh(runtime, approval))) return false;
   try {
@@ -447,8 +599,12 @@ const returnInvalidInitialSpecification = async (
   }
   if (!(await currentMaterialFresh(runtime, approval))) return false;
   const returned = withTransaction(runtime.database, () => {
-    if (runtime.schedulerStopped || snapshot() !== before ||
-        runtime.executionDrives.has(task.id) || activeExecutionRun(runtime, task.id) !== null)
+    if (
+      runtime.schedulerStopped ||
+      snapshot() !== before ||
+      runtime.executionDrives.has(task.id) ||
+      activeExecutionRun(runtime, task.id) !== null
+    )
       return false;
     blockOldApprovalAndReturn(runtime, approval, "PLAN");
     return true;
@@ -478,8 +634,7 @@ export const startEligibleTask = async (
   const owners = new Map(loadExecutionTaskOwners(runtime.database));
   const admittedWorkItems = new Set<WorkItemId>();
   for (const approval of approvals) {
-    if (loadTaskStatesForApproval(runtime.database, approval.id)
-      .some(([, state]) => state === "RUNNING")) {
+    if (loadTaskStatesForApproval(runtime.database, approval.id).some(([, state]) => state === "RUNNING")) {
       admittedWorkItems.add(approval.workItemId);
     }
   }
@@ -489,53 +644,71 @@ export const startEligibleTask = async (
   }
   for (const approval of refillApprovalOrder(approvals, admittedWorkItems)) {
     const workItem = getWorkItem(runtime, approval.workItemId);
-    if (!repositoryRoots.includes(workItem.repositoryRoot) ||
-        runtime.repositorySourceEffects.has(workItem.repositoryRoot) ||
-        runtime.repositorySourceAttention.has(workItem.repositoryRoot) ||
-        runtime.operatorMutations.has(workItem.id)) continue;
+    if (
+      !repositoryRoots.includes(workItem.repositoryRoot) ||
+      runtime.repositorySourceEffects.has(workItem.repositoryRoot) ||
+      runtime.repositorySourceAttention.has(workItem.repositoryRoot) ||
+      runtime.operatorMutations.has(workItem.id)
+    )
+      continue;
     // One task per WorkItem per refill pass: a fresh pass prefers WorkItems
     // that have not yet been admitted.
     if (alreadyAdmittedWorkItems.has(workItem.id)) continue;
     if (workItem.status !== "ACTIVE" || currentApprovalForWorkItem(runtime, workItem.id)?.id !== approval.id) continue;
-    if (workItem.stage==="AWAITING_ACCEPTANCE") {
-      const history=loadCandidateReviewEvents(runtime.database,approval.id);
-      const request=history.findLast(value=>value.event.tag==="QA_REVIEW_REQUESTED");
-      const submission=history.findLast(value=>value.event.tag==="SUBMIT");
-      const queuedEntry=request?.event.tag==="QA_REVIEW_REQUESTED"?request
-        : submission?.event.tag==="SUBMIT"?submission:null;
-      if(queuedEntry===null||history.some(value=>value.event.tag==="REVIEW_COMPLETED"&&value.event.submissionId===queuedEntry.id)) continue;
-      const queuedId=queuedEntry.id;
-      const started=await withWorkItemOperatorMutation(runtime,workItem.id,async()=>{
+    if (workItem.stage === "AWAITING_ACCEPTANCE") {
+      const history = loadCandidateReviewEvents(runtime.database, approval.id);
+      const request = history.findLast((value) => value.event.tag === "QA_REVIEW_REQUESTED");
+      const submission = history.findLast((value) => value.event.tag === "SUBMIT");
+      const queuedEntry =
+        request?.event.tag === "QA_REVIEW_REQUESTED" ? request : submission?.event.tag === "SUBMIT" ? submission : null;
+      if (
+        queuedEntry === null ||
+        history.some((value) => value.event.tag === "REVIEW_COMPLETED" && value.event.submissionId === queuedEntry.id)
+      )
+        continue;
+      const queuedId = queuedEntry.id;
+      const started = await withWorkItemOperatorMutation(runtime, workItem.id, async () => {
         // Resolve the queued owner independently of candidate proof. A missing
         // patch or stale authority is not evidence of a signed specification defect.
         try {
-          const identity = requireCurrentAcceptanceIdentity(runtime,workItem.id,approval.id,history.length);
-          const report=queuedEntry.event.tag==="SUBMIT"
-            ? candidateSubmissionEvents(approval.id, identity.history, queuedId)
-                .find(value => value.event.tag === "REPORT")
-            : undefined;
-          const taskId=queuedEntry.event.tag==="QA_REVIEW_REQUESTED"
-            ? queuedEntry.event.taskId
-            : report?.event.tag==="REPORT" ? report.event.taskId : undefined;
-          if (taskId===undefined) throw new TypeError("queued QA task missing");
-          const task = (await canonicalTasksForApproval(runtime,approval)).find(value => value.id === taskId);
-          if (task === undefined || task.state !== "CANDIDATE_DONE") throw new TypeError("queued QA task membership changed");
+          const identity = requireCurrentAcceptanceIdentity(runtime, workItem.id, approval.id, history.length);
+          const report =
+            queuedEntry.event.tag === "SUBMIT"
+              ? candidateSubmissionEvents(approval.id, identity.history, queuedId).find(
+                  (value) => value.event.tag === "REPORT",
+                )
+              : undefined;
+          const taskId =
+            queuedEntry.event.tag === "QA_REVIEW_REQUESTED"
+              ? queuedEntry.event.taskId
+              : report?.event.tag === "REPORT"
+                ? report.event.taskId
+                : undefined;
+          if (taskId === undefined) throw new TypeError("queued QA task missing");
+          const task = (await canonicalTasksForApproval(runtime, approval)).find((value) => value.id === taskId);
+          if (task === undefined || task.state !== "CANDIDATE_DONE")
+            throw new TypeError("queued QA task membership changed");
           if (refusedTaskIds.has(task.id)) return null;
           // A coordinator request is an independently evidenced repairable
           // defect, not an invalid signed specification; retained SUBMIT drains
           // its original lineage only.
-          if (submission?.id===queuedId &&
-              await returnInvalidInitialSpecification(runtime,workItem,approval,task,submission)) return null;
+          if (
+            submission?.id === queuedId &&
+            (await returnInvalidInitialSpecification(runtime, workItem, approval, task, submission))
+          )
+            return null;
         } catch (error) {
-          rethrowUnprovedInfrastructureFailure(runtime,error);
-          console.error("Order deferred queued specification proof",approval.id,error);
+          rethrowUnprovedInfrastructureFailure(runtime, error);
+          console.error("Order deferred queued specification proof", approval.id, error);
           return null;
         }
         let proof: Awaited<ReturnType<typeof observeCurrentCandidateReview>>;
-        try { proof=await observeCurrentCandidateReview(runtime,workItem.id,approval.id,history.length); }
-        catch(error) {
-          rethrowUnprovedInfrastructureFailure(runtime,error);
-          if (!candidateReviewObservationBlocksAdmission(error)) console.error("Order deferred queued QA proof",approval.id,error);
+        try {
+          proof = await observeCurrentCandidateReview(runtime, workItem.id, approval.id, history.length);
+        } catch (error) {
+          rethrowUnprovedInfrastructureFailure(runtime, error);
+          if (!candidateReviewObservationBlocksAdmission(error))
+            console.error("Order deferred queued QA proof", approval.id, error);
           return null;
         }
         const queued = queuedCandidateReviewMember(proof);
@@ -551,26 +724,48 @@ export const startEligibleTask = async (
           console.error("Order deferred queued QA preparation", task.id, error);
           return null;
         }
-        return withTransaction(runtime.database,()=>{
-          const current=requireCurrentAcceptanceIdentity(runtime,workItem.id,approval.id,history.length);
-          if(
-            canonicalJson(current.history)!==canonicalJson(history)||
-            !executionAdmissionHasCapacity(runtime)||
-            runtime.executionDrives.has(task.id)||
-            activeExecutionRun(runtime,task.id)!==null
-          ) throw new TypeError("queued QA identity or execution capacity changed");
-          markTaskState(runtime,task.id,"RUNNING");
-          const run=createExecutionRun(runtime,current.workItem,{...task,state:"RUNNING"},approval,"REVIEWER",member[1],context.contextHash,true);
-          storeCandidateReviewEvent(runtime.database,{id:newCandidateReviewEventId(),approvalId:approval.id,sequence:history.length+1,occurredAt:nowIsoDateTime(),actor:null,event:{tag:"REVIEW_STARTED",submissionId:queuedId,runId:run.id}});
-          const updated=transitionWorkItem(current.workItem,{tag:"QA_REVIEW_STARTED"});
-          updateWorkItemLifecycle(runtime.database,workItem.id,updated);
-          return {workItem:{...current.workItem,...updated},approval,task:{...task,state:"RUNNING" as const},run};
+        return withTransaction(runtime.database, () => {
+          const current = requireCurrentAcceptanceIdentity(runtime, workItem.id, approval.id, history.length);
+          if (
+            canonicalJson(current.history) !== canonicalJson(history) ||
+            !executionAdmissionHasCapacity(runtime) ||
+            runtime.executionDrives.has(task.id) ||
+            activeExecutionRun(runtime, task.id) !== null
+          )
+            throw new TypeError("queued QA identity or execution capacity changed");
+          markTaskState(runtime, task.id, "RUNNING");
+          const run = createExecutionRun(
+            runtime,
+            current.workItem,
+            { ...task, state: "RUNNING" },
+            approval,
+            "REVIEWER",
+            member[1],
+            context.contextHash,
+            true,
+          );
+          storeCandidateReviewEvent(runtime.database, {
+            id: newCandidateReviewEventId(),
+            approvalId: approval.id,
+            sequence: history.length + 1,
+            occurredAt: nowIsoDateTime(),
+            actor: null,
+            event: { tag: "REVIEW_STARTED", submissionId: queuedId, runId: run.id },
+          });
+          const updated = transitionWorkItem(current.workItem, { tag: "QA_REVIEW_STARTED" });
+          updateWorkItemLifecycle(runtime.database, workItem.id, updated);
+          return {
+            workItem: { ...current.workItem, ...updated },
+            approval,
+            task: { ...task, state: "RUNNING" as const },
+            run,
+          };
         });
       });
-      if(started!==null) return started;
+      if (started !== null) return started;
       continue;
     }
-    if(workItem.stage!=="EXECUTION") continue;
+    if (workItem.stage !== "EXECUTION") continue;
     const started = await withWorkItemOperatorMutation(runtime, workItem.id, async () => {
       let plan: Uint8Array;
       let tasks: readonly ExecutionTask[];
@@ -604,10 +799,14 @@ export const startEligibleTask = async (
         }
         const run = withTransaction(runtime.database, () => {
           const current = getWorkItem(runtime, workItem.id);
-          const currentTasks = tasks.map(value => reconstructExecutionTask(runtime.database, value.id, plan));
-          if (current.stage !== "EXECUTION" || current.status !== "ACTIVE" ||
-              currentApprovalForWorkItem(runtime, workItem.id)?.id !== approval.id ||
-              currentTasks.find(value => !refusedTaskIds.has(value.id) && executionTaskIsEligible(value, currentTasks))?.id !== task.id) {
+          const currentTasks = tasks.map((value) => reconstructExecutionTask(runtime.database, value.id, plan));
+          if (
+            current.stage !== "EXECUTION" ||
+            current.status !== "ACTIVE" ||
+            currentApprovalForWorkItem(runtime, workItem.id)?.id !== approval.id ||
+            currentTasks.find((value) => !refusedTaskIds.has(value.id) && executionTaskIsEligible(value, currentTasks))
+              ?.id !== task.id
+          ) {
             throw new TypeError("ordinary task admission identity or eligibility changed");
           }
           if (

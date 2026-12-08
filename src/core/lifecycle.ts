@@ -1,31 +1,32 @@
-import { type ArtifactRef, type Sha256, type StageCompletion, type UpstreamReturnStage, type ValidationClassification, type WorkItem, type WorkStage } from "./contracts.ts";
+import type {
+  ArtifactRef,
+  Sha256,
+  StageCompletion,
+  UpstreamReturnStage,
+  ValidationClassification,
+  WorkItem,
+  WorkStage,
+} from "./contracts.ts";
+
 export type { UpstreamReturnStage } from "./contracts.ts";
 
-export const directlyEditableArtifactRoles = [
-  "R1",
-  "R2",
-  "DESIGN",
-  "PLAN",
-] as const;
+export const directlyEditableArtifactRoles = ["R1", "R2", "DESIGN", "PLAN"] as const;
 
 export const artifactDirectEditIsAllowed = (
   workItem: Pick<WorkItem, "stage" | "status">,
   artifact: Pick<ArtifactRef, "role" | "authorityLayer" | "orderSource">,
 ): boolean => {
   if (artifact.orderSource !== undefined) return false;
-  if (workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE" || workItem.stage === "COMPLETE") return false;
-  if (!directlyEditableArtifactRoles.includes(
-    artifact.role as (typeof directlyEditableArtifactRoles)[number],
-  )) {
+  if (workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE" || workItem.stage === "COMPLETE")
+    return false;
+  if (!directlyEditableArtifactRoles.includes(artifact.role as (typeof directlyEditableArtifactRoles)[number])) {
     return false;
   }
   const owner = artifactReturnOwner(artifact);
   return owner !== "R3" && stageRank(owner) <= stageRank(workItem.stage);
 };
 
-export const artifactReturnOwner = (
-  artifact: Pick<ArtifactRef, "role" | "authorityLayer">,
-): UpstreamReturnStage => {
+export const artifactReturnOwner = (artifact: Pick<ArtifactRef, "role" | "authorityLayer">): UpstreamReturnStage => {
   if (artifact.role === "PROJECT_MANIFEST" || artifact.role === "R1") return "R1";
   if (
     artifact.role === "R2" ||
@@ -33,20 +34,23 @@ export const artifactReturnOwner = (
     artifact.authorityLayer === "P1" ||
     artifact.authorityLayer === "P2" ||
     artifact.authorityLayer === "P3"
-  ) return "R2";
+  )
+    return "R2";
   if (
     artifact.role === "DESIGN" ||
     artifact.authorityLayer === "P4" ||
     artifact.authorityLayer === "P5" ||
     artifact.authorityLayer === "P6"
-  ) return "DESIGN";
+  )
+    return "DESIGN";
   if (artifact.role === "R3") return "R3";
   if (
     artifact.role === "PLAN" ||
     artifact.role === "VERIFICATION_MATERIAL" ||
     artifact.authorityLayer === "P7" ||
     artifact.authorityLayer === "P8"
-  ) return "PLAN";
+  )
+    return "PLAN";
   return "DESIGN";
 };
 
@@ -68,9 +72,8 @@ export const stageRank = (stage: WorkStage): number => stageOrder.indexOf(stage)
 /** P6 §6/§18: sign-off is owned by AWAITING_SIGNOFF / ACTIVE. This stage-order
  * policy stays with the canonical transition law that consumes it; stage
  * admission and authority consumers import it downward. */
-export const signoffOwnerIsAdmitted = (
-  workItem: Pick<WorkItem, "stage" | "status">,
-): boolean => workItem.stage === "AWAITING_SIGNOFF" && workItem.status === "ACTIVE";
+export const signoffOwnerIsAdmitted = (workItem: Pick<WorkItem, "stage" | "status">): boolean =>
+  workItem.stage === "AWAITING_SIGNOFF" && workItem.status === "ACTIVE";
 
 export const signoffPackageIsAdmitted = (
   workItem: Pick<WorkItem, "stage" | "status">,
@@ -94,13 +97,8 @@ export const evaluateStageCompletion = (
 
   switch (completion.stage) {
     case "R1":
-      if (
-        allowedR1Completions === null ||
-        !allowedR1Completions.includes(completion.outcome)
-      ) {
-        throw new TypeError(
-          `R1 outcome ${completion.outcome} is invalid for schema ${workItem.schemaId}`,
-        );
+      if (allowedR1Completions === null || !allowedR1Completions.includes(completion.outcome)) {
+        throw new TypeError(`R1 outcome ${completion.outcome} is invalid for schema ${workItem.schemaId}`);
       }
       return completion.outcome === "CONFIRMED"
         ? { stage: "R2", status: "ACTIVE", outcome: null }
@@ -129,9 +127,7 @@ export const evaluateStageCompletion = (
   throw new TypeError("unsupported stage completion");
 };
 
-const sourceChangeLifecycleState = (
-  workItem: WorkItem,
-): Readonly<Pick<WorkItem, "stage" | "status" | "outcome">> =>
+const sourceChangeLifecycleState = (workItem: WorkItem): Readonly<Pick<WorkItem, "stage" | "status" | "outcome">> =>
   workItem.stage === "COMPLETE"
     ? { stage: "COMPLETE", status: "COMPLETE", outcome: workItem.outcome }
     : workItem.stage === "IDEA"
@@ -139,10 +135,7 @@ const sourceChangeLifecycleState = (
       : { stage: "R1", status: "ACTIVE", outcome: null };
 
 export const routeValidationFailure = (
-  classification:
-    | ValidationClassification
-    | "PRECONDITION_FAILED"
-    | "BLOCKED_FOR_REANALYSIS",
+  classification: ValidationClassification | "PRECONDITION_FAILED" | "BLOCKED_FOR_REANALYSIS",
   reanalysisReturnTo?: "R1" | "R2" | "DESIGN" | "PLAN",
 ): UpstreamReturnStage | null => {
   switch (classification) {
@@ -161,17 +154,9 @@ export const routeValidationFailure = (
   }
 };
 
-export const routeApprovalStale = (
-  changedMaterialOwners: readonly UpstreamReturnStage[],
-): UpstreamReturnStage => {
+export const routeApprovalStale = (changedMaterialOwners: readonly UpstreamReturnStage[]): UpstreamReturnStage => {
   const earliest = earliestStage(changedMaterialOwners);
-  if (
-    earliest === "R1" ||
-    earliest === "R2" ||
-    earliest === "DESIGN" ||
-    earliest === "PLAN" ||
-    earliest === "R3"
-  ) {
+  if (earliest === "R1" || earliest === "R2" || earliest === "DESIGN" || earliest === "PLAN" || earliest === "R3") {
     return earliest;
   }
   throw new TypeError("approval-stale routing requires at least one resolved material owner");
@@ -225,11 +210,7 @@ export const transitionWorkItem = (
       }
       return lifecycleTuple("R1", "ACTIVE", null);
     case "STAGE_COMPLETED":
-      return evaluateStageCompletion(
-        workItem,
-        cause.completion,
-        allowedR1Completions,
-      );
+      return evaluateStageCompletion(workItem, cause.completion, allowedR1Completions);
     case "SOURCE_AUTHORITY_CHANGED":
       return sourceChangeLifecycleState(workItem);
     case "LIFECYCLE_ARTIFACT_CHANGED":
@@ -256,16 +237,25 @@ export const transitionWorkItem = (
       }
       return lifecycleTuple("EXECUTION", "ACTIVE", null);
     case "RECONCILE_AUTHORITY": {
-      const preSignoff = workItem.stage === "R1" || workItem.stage === "R2" ||
-        workItem.stage === "DESIGN" || workItem.stage === "PLAN" || workItem.stage === "R3";
+      const preSignoff =
+        workItem.stage === "R1" ||
+        workItem.stage === "R2" ||
+        workItem.stage === "DESIGN" ||
+        workItem.stage === "PLAN" ||
+        workItem.stage === "R3";
       const allowed = preSignoff
-        ? (workItem.status === "ACTIVE" || workItem.status === "BLOCKED") && stageRank(cause.owner) < stageRank(workItem.stage)
-        : (workItem.stage === "AWAITING_SIGNOFF" || workItem.stage === "AWAITING_ACCEPTANCE") && workItem.status === "ACTIVE";
+        ? (workItem.status === "ACTIVE" || workItem.status === "BLOCKED") &&
+          stageRank(cause.owner) < stageRank(workItem.stage)
+        : (workItem.stage === "AWAITING_SIGNOFF" || workItem.stage === "AWAITING_ACCEPTANCE") &&
+          workItem.status === "ACTIVE";
       if (!allowed) throw new TypeError("RECONCILE_AUTHORITY requires the exact earlier stale owner");
       return lifecycleTuple(cause.owner, "ACTIVE", null);
     }
     case "EXECUTION_RETURN":
-      if (workItem.stage !== "EXECUTION" && !(workItem.stage === "AWAITING_ACCEPTANCE" && workItem.status === "ACTIVE" && cause.owner === "PLAN")) {
+      if (
+        workItem.stage !== "EXECUTION" &&
+        !(workItem.stage === "AWAITING_ACCEPTANCE" && workItem.status === "ACTIVE" && cause.owner === "PLAN")
+      ) {
         throw new TypeError("EXECUTION_RETURN requires EXECUTION owner or active Acceptance PLAN return");
       }
       return lifecycleTuple(cause.owner, "ACTIVE", null);
@@ -273,18 +263,24 @@ export const transitionWorkItem = (
       if (workItem.stage !== "EXECUTION") {
         throw new TypeError("EXECUTION_COMPLETED requires EXECUTION owner");
       }
-      return cause.outcome === "CANDIDATE_DONE" ? lifecycleTuple("AWAITING_ACCEPTANCE", "ACTIVE", null) : lifecycleTuple("COMPLETE", "COMPLETE", cause.outcome);
+      return cause.outcome === "CANDIDATE_DONE"
+        ? lifecycleTuple("AWAITING_ACCEPTANCE", "ACTIVE", null)
+        : lifecycleTuple("COMPLETE", "COMPLETE", cause.outcome);
     case "QA_REVIEW_STARTED":
-      if (workItem.stage !== "AWAITING_ACCEPTANCE" || workItem.status !== "ACTIVE") throw new TypeError("QA_REVIEW_STARTED requires active Acceptance");
+      if (workItem.stage !== "AWAITING_ACCEPTANCE" || workItem.status !== "ACTIVE")
+        throw new TypeError("QA_REVIEW_STARTED requires active Acceptance");
       return lifecycleTuple("EXECUTION", "ACTIVE", null);
     case "CANDIDATE_VERIFIED":
-      if (workItem.stage !== "AWAITING_ACCEPTANCE" || workItem.status !== "ACTIVE") throw new TypeError("CANDIDATE_VERIFIED requires active Acceptance");
+      if (workItem.stage !== "AWAITING_ACCEPTANCE" || workItem.status !== "ACTIVE")
+        throw new TypeError("CANDIDATE_VERIFIED requires active Acceptance");
       return lifecycleTuple("COMPLETE", "COMPLETE", "CANDIDATE_DONE");
     case "QA_VERIFICATION_HELD":
-      if (workItem.stage !== "AWAITING_ACCEPTANCE" || workItem.status !== "ACTIVE") throw new TypeError("QA_VERIFICATION_HELD requires active Acceptance");
+      if (workItem.stage !== "AWAITING_ACCEPTANCE" || workItem.status !== "ACTIVE")
+        throw new TypeError("QA_VERIFICATION_HELD requires active Acceptance");
       return lifecycleTuple("AWAITING_ACCEPTANCE", "BLOCKED", null);
     case "QA_VERIFICATION_RESUMED":
-      if (workItem.stage !== "AWAITING_ACCEPTANCE" || workItem.status !== "BLOCKED") throw new TypeError("QA_VERIFICATION_RESUMED requires held Acceptance");
+      if (workItem.stage !== "AWAITING_ACCEPTANCE" || workItem.status !== "BLOCKED")
+        throw new TypeError("QA_VERIFICATION_RESUMED requires held Acceptance");
       return lifecycleTuple("AWAITING_ACCEPTANCE", "ACTIVE", null);
   }
 };

@@ -1,53 +1,111 @@
-import { join } from "node:path";
-
-import { ConnectRepositorySchema, UpdateRepositoryGitIdentitySchema, type UpdateRepositoryGitIdentity, MigrateWorkItemDocumentRootSchema, OrderConfigSchema, type ConnectedRepositoryState, type ConnectRepository, type DisconnectRepository, type InstallationReadiness, type MigrateWorkItemDocumentRoot, type OrderConfig, type OrderConfigState, type UpdateConfiguredModel, type UpdateReferenceRoots, type WorkItemSourceReconciliation, type AgentInstructionsState, type AgentInstructionsConfig, type AgentInstructionsPut, type Sha256 } from "../core/contracts.ts";
 import { assignmentKey } from "../core/agent-instructions.ts";
-import { agentSkillLibrarySha256, assertInstructionCatalogIntegrity, readAgentInstructionsState, readAgentSkillLibrary, writeAgentInstructionsExpected, type AgentSkillLibraryCatalog } from "../shell/agent-instructions-config.ts";
+import {
+  type AgentInstructionsConfig,
+  type AgentInstructionsPut,
+  type AgentInstructionsState,
+  type ConnectedRepositoryState,
+  type ConnectRepository,
+  ConnectRepositorySchema,
+  type DisconnectRepository,
+  type InstallationReadiness,
+  type MigrateWorkItemDocumentRoot,
+  MigrateWorkItemDocumentRootSchema,
+  type OrderConfig,
+  OrderConfigSchema,
+  type OrderConfigState,
+  type Sha256,
+  type UpdateConfiguredModel,
+  type UpdateReferenceRoots,
+  type UpdateRepositoryGitIdentity,
+  UpdateRepositoryGitIdentitySchema,
+  type WorkItemSourceReconciliation,
+} from "../core/contracts.ts";
 import { canonicalAbsolutePathIsWithinRoot } from "../core/governance.ts";
+import {
+  type AgentSkillLibraryCatalog,
+  agentSkillLibrarySha256,
+  assertInstructionCatalogIntegrity,
+  readAgentInstructionsState,
+  readAgentSkillLibrary,
+  writeAgentInstructionsExpected,
+} from "../shell/agent-instructions-config.ts";
 import { proveConfiguredDirectoryRoots, readOrderConfigState, writeOrderConfigExpected } from "../shell/config.ts";
+import { repairRepositoryLocalIdentity, restoreRepositoryLocalIdentity } from "../shell/documentation-git";
 import { usableActiveOpenCodeAccount } from "../shell/opencode.ts";
-import { loadValidatedProjectManifest, readProjectManifestSnapshot, prepareProjectRootForInstall, restoreInstallerManifest, type InstallerManifestCustody } from "../shell/project.ts";
-import { activateWorkItemsRootManifest, finalizeWorkItemsRootMigration, prepareWorkItemsRootMigration, rollbackWorkItemsRootMigration, stageWorkItemsRootMigration, verifyWorkItemsRootMigration, type StagedWorkItemsRootMigration } from "../shell/project-config.ts";
+import {
+  type InstallerManifestCustody,
+  loadValidatedProjectManifest,
+  prepareProjectRootForInstall,
+  readProjectManifestSnapshot,
+  restoreInstallerManifest,
+} from "../shell/project.ts";
+import {
+  activateWorkItemsRootManifest,
+  finalizeWorkItemsRootMigration,
+  prepareWorkItemsRootMigration,
+  rollbackWorkItemsRootMigration,
+  type StagedWorkItemsRootMigration,
+  stageWorkItemsRootMigration,
+  verifyWorkItemsRootMigration,
+} from "../shell/project-config.ts";
 import { proveRepositoryRoot } from "../shell/repository.ts";
 import { loadRunsForWorkItem, loadWorkItems, migrateWorkItemSourcePathsForRepository } from "../shell/sqlite.ts";
-import { createCoordinatorRuntime, latchRuntimeInfrastructureFault, rethrowUnprovedInfrastructureFailure, requireRuntimeInfrastructureSound, requireRuntimeProcessSettlement, requireRepositorySourceAvailable, requireRepositoryMutationAvailable, withRepositoryMutation, withRepositorySourceReconciliation, type CoordinatorRuntime, type CoordinatorRuntimeOwner } from "./runtime.ts";
-import { availableOpenCodeModels, connectedRepositoryStates, executionReadyRepositoryRoots, inspectRepositoryCandidate, installationReadiness, readyRepositoryRoots, repositoryState } from "./settings-readiness.ts";
-
-import { pauseCoordinatorScheduler, reconcileSources, requireSelectedRepositorySourcePaths, requestCoalescedRefill, runCoordinatorTick, startCoordinatorScheduler, stopCoordinatorScheduler, type TickResult } from "./coordinator.ts";
+import {
+  pauseCoordinatorScheduler,
+  reconcileSources,
+  requestCoalescedRefill,
+  requireSelectedRepositorySourcePaths,
+  runCoordinatorTick,
+  startCoordinatorScheduler,
+  stopCoordinatorScheduler,
+  type TickResult,
+} from "./coordinator.ts";
+import { type InstructionModelReadiness, projectInstructionModelReadiness } from "./instruction-binding";
 import { openCodeAccountState } from "./opencode-account.ts";
-import { repairRepositoryLocalIdentity, restoreRepositoryLocalIdentity } from "../shell/documentation-git";
-import { projectInstructionModelReadiness, type InstructionModelReadiness } from "./instruction-binding";
-
+import {
+  type CoordinatorRuntime,
+  type CoordinatorRuntimeOwner,
+  createCoordinatorRuntime,
+  latchRuntimeInfrastructureFault,
+  requireRepositoryMutationAvailable,
+  requireRepositorySourceAvailable,
+  requireRuntimeInfrastructureSound,
+  requireRuntimeProcessSettlement,
+  rethrowUnprovedInfrastructureFailure,
+  withRepositoryMutation,
+  withRepositorySourceReconciliation,
+} from "./runtime.ts";
+import {
+  availableOpenCodeModels,
+  connectedRepositoryStates,
+  executionReadyRepositoryRoots,
+  inspectRepositoryCandidate,
+  installationReadiness,
+  readyRepositoryRoots,
+  repositoryState,
+} from "./settings-readiness.ts";
 
 const activeRunExists = (runtime: CoordinatorRuntime): boolean =>
   loadWorkItems(runtime.database).some((workItem) =>
-    loadRunsForWorkItem(runtime.database, workItem.id)
-      .some((run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT")
+    loadRunsForWorkItem(runtime.database, workItem.id).some(
+      (run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT",
+    ),
   );
 
-const repositoryWorkItems = (
-  runtime: CoordinatorRuntime,
-  repositoryRoot: string,
-) => loadWorkItems(runtime.database)
-  .filter((workItem) => workItem.repositoryRoot === repositoryRoot);
+const repositoryWorkItems = (runtime: CoordinatorRuntime, repositoryRoot: string) =>
+  loadWorkItems(runtime.database).filter((workItem) => workItem.repositoryRoot === repositoryRoot);
 
-const activeRunExistsForRepository = (
-  runtime: CoordinatorRuntime,
-  repositoryRoot: string,
-): boolean =>
+const activeRunExistsForRepository = (runtime: CoordinatorRuntime, repositoryRoot: string): boolean =>
   repositoryWorkItems(runtime, repositoryRoot).some((workItem) =>
-    loadRunsForWorkItem(runtime.database, workItem.id)
-      .some((run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT")
+    loadRunsForWorkItem(runtime.database, workItem.id).some(
+      (run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT",
+    ),
   );
 
-const executionWorkItemExistsForRepository = (
-  runtime: CoordinatorRuntime,
-  repositoryRoot: string,
-): boolean =>
-  repositoryWorkItems(runtime, repositoryRoot)
-    .some((workItem) => workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE");
-
-
+const executionWorkItemExistsForRepository = (runtime: CoordinatorRuntime, repositoryRoot: string): boolean =>
+  repositoryWorkItems(runtime, repositoryRoot).some(
+    (workItem) => workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE",
+  );
 
 export const runReadyCoordinatorTick = async (
   owner: CoordinatorRuntimeOwner,
@@ -59,25 +117,25 @@ export const runReadyCoordinatorTick = async (
   const runtime = owner.current;
   if (runtime.infrastructureFault !== null) return { result: "NO_WORK", executionTaskId: null, runId: null };
   const roots = await readyRepositoryRoots(runtime.config, runtime);
-  const admitted = () => owner.current === runtime && runtime.infrastructureFault === null &&
-    !runtime.schedulerStopped && (!owner.settingsMutationActive || allowDuringSettingsMutation);
-  if (!admitted() || roots.length === 0)
-    return { result: "NO_WORK", executionTaskId: null, runId: null };
+  const admitted = () =>
+    owner.current === runtime &&
+    runtime.infrastructureFault === null &&
+    !runtime.schedulerStopped &&
+    (!owner.settingsMutationActive || allowDuringSettingsMutation);
+  if (!admitted() || roots.length === 0) return { result: "NO_WORK", executionTaskId: null, runId: null };
   // The coordinator owns one decision pass. Settle local repository intents
   // before probing productive provider readiness; that readiness only controls
   // post-signoff admission, not already durable repository custody.
   return runCoordinatorTick(runtime, roots, async () => {
-    const providerAdmission = () => admitted() &&
-      !runtime.openCodeAccountMutationActive && runtime.openCodeAccountLogin === null;
+    const providerAdmission = () =>
+      admitted() && !runtime.openCodeAccountMutationActive && runtime.openCodeAccountLogin === null;
     if (!providerAdmission()) return [];
     const productive = await executionReadyRepositoryRoots(owner, roots);
     return providerAdmission() ? productive : [];
   });
 };
 
-export const orderConfigState = (
-  owner: CoordinatorRuntimeOwner,
-): OrderConfigState => {
+export const orderConfigState = (owner: CoordinatorRuntimeOwner): OrderConfigState => {
   if (owner.settingsMutationActive) {
     throw new TypeError("Settings configuration is currently changing");
   }
@@ -88,9 +146,7 @@ export const orderConfigState = (
   return state;
 };
 
-export const agentInstructionsState = (
-  owner: CoordinatorRuntimeOwner,
-): AgentInstructionsState => {
+export const agentInstructionsState = (owner: CoordinatorRuntimeOwner): AgentInstructionsState => {
   if (owner.settingsMutationActive) {
     throw new TypeError("Settings configuration is currently changing");
   }
@@ -116,9 +172,7 @@ export const agentSkillLibraryState = (): Readonly<{
  * selection for every assignment and the retained selection of every admitted
  * chain; it never re-resolves, mutates or replays admitted work.
  */
-export const agentInstructionsModelReadiness = (
-  owner: CoordinatorRuntimeOwner,
-): InstructionModelReadiness =>
+export const agentInstructionsModelReadiness = (owner: CoordinatorRuntimeOwner): InstructionModelReadiness =>
   projectInstructionModelReadiness(owner.current, agentInstructionsState(owner).configuration);
 
 /**
@@ -173,10 +227,15 @@ export const saveAgentInstructionsExpected = async (
 ): Promise<AgentInstructionsState> => {
   const runtime = owner.current;
   requireRuntimeInfrastructureSound(runtime);
-  if (owner.settingsMutationActive || runtime.tickActive ||
-      runtime.operatorMutations.size !== 0 || runtime.openCodeAccountMutationActive ||
-      runtime.openCodeAccountLogin !== null || runtime.activeAccountControls.size !== 0 ||
-      runtime.pendingAccountControlOperations !== 0) {
+  if (
+    owner.settingsMutationActive ||
+    runtime.tickActive ||
+    runtime.operatorMutations.size !== 0 ||
+    runtime.openCodeAccountMutationActive ||
+    runtime.openCodeAccountLogin !== null ||
+    runtime.activeAccountControls.size !== 0 ||
+    runtime.pendingAccountControlOperations !== 0
+  ) {
     throw new TypeError("Settings configuration is currently changing or work is being admitted");
   }
   owner.settingsMutationActive = true;
@@ -194,34 +253,50 @@ export const saveAgentInstructionsExpected = async (
       throw new TypeError("Order agent instructions changed since they were loaded");
     }
     const prior = current.configuration.modelSelection?.assignmentModels ?? [];
-    const changed = (input.configuration.modelSelection?.assignmentModels ?? []).filter(entry =>
-      !prior.some(saved => saved.kind === entry.kind && saved.stage === entry.stage &&
-        saved.role === entry.role && saved.qa === entry.qa &&
-        saved.model.providerID === entry.model.providerID && saved.model.id === entry.model.id));
+    const changed = (input.configuration.modelSelection?.assignmentModels ?? []).filter(
+      (entry) =>
+        !prior.some(
+          (saved) =>
+            saved.kind === entry.kind &&
+            saved.stage === entry.stage &&
+            saved.role === entry.role &&
+            saved.qa === entry.qa &&
+            saved.model.providerID === entry.model.providerID &&
+            saved.model.id === entry.model.id,
+        ),
+    );
     await validateInstructionSelectors(runtime.config, current.configuration, input.configuration);
     if (changed.length !== 0) {
       const account = await openCodeAccountState(runtime);
-      if (account.activeAccountId === null ||
-          usableActiveOpenCodeAccount(account.accounts)?.id !== account.activeAccountId) {
+      if (
+        account.activeAccountId === null ||
+        usableActiveOpenCodeAccount(account.accounts)?.id !== account.activeAccountId
+      ) {
         throw new TypeError("selected OpenCode model requires a usable active account");
       }
       const models = await availableOpenCodeModels(owner);
       for (const entry of changed) {
-        if (!models.some(model => model.providerID === entry.model.providerID && model.id === entry.model.id)) {
+        if (!models.some((model) => model.providerID === entry.model.providerID && model.id === entry.model.id)) {
           throw new TypeError("selected OpenCode model is not currently available");
         }
       }
       const confirmed = await openCodeAccountState(runtime);
-      if (confirmed.activeAccountId !== account.activeAccountId ||
-          usableActiveOpenCodeAccount(confirmed.accounts)?.id !== account.activeAccountId) {
+      if (
+        confirmed.activeAccountId !== account.activeAccountId ||
+        usableActiveOpenCodeAccount(confirmed.accounts)?.id !== account.activeAccountId
+      ) {
         throw new TypeError("OpenCode account changed during Settings validation");
       }
     }
     const confirmedConfig = readOrderConfigState(runtime.stateRoot);
-    if (owner.current !== runtime || runtime.tickActive || runtime.openCodeAccountMutationActive ||
-        runtime.openCodeAccountLogin !== null ||
-        confirmedConfig.sha256 !== loadedConfig.sha256 ||
-        JSON.stringify(confirmedConfig.config) !== JSON.stringify(loadedConfig.config)) {
+    if (
+      owner.current !== runtime ||
+      runtime.tickActive ||
+      runtime.openCodeAccountMutationActive ||
+      runtime.openCodeAccountLogin !== null ||
+      confirmedConfig.sha256 !== loadedConfig.sha256 ||
+      JSON.stringify(confirmedConfig.config) !== JSON.stringify(loadedConfig.config)
+    ) {
       throw new TypeError("Order configuration changed during Settings validation");
     }
     if (readAgentInstructionsState(runtime.stateRoot).sha256 !== input.expectedSha256) {
@@ -237,27 +312,20 @@ export const saveAgentInstructionsExpected = async (
   }
 };
 
-const assertNoOverlap = (
-  repositories: readonly string[],
-  references: readonly string[],
-): void => {
+const assertNoOverlap = (repositories: readonly string[], references: readonly string[]): void => {
   for (const repository of repositories) {
     for (const reference of references) {
       if (
         canonicalAbsolutePathIsWithinRoot(repository, reference) ||
         canonicalAbsolutePathIsWithinRoot(reference, repository)
       ) {
-        throw new TypeError(
-          "target repository and STAGE reference root must remain path-disjoint",
-        );
+        throw new TypeError("target repository and STAGE reference root must remain path-disjoint");
       }
     }
   }
 };
 
-const beginSettingsMutation = (
-  owner: CoordinatorRuntimeOwner,
-): CoordinatorRuntime => {
+const beginSettingsMutation = (owner: CoordinatorRuntimeOwner): CoordinatorRuntime => {
   const runtime = owner.current;
   requireRuntimeInfrastructureSound(runtime);
   if (owner.settingsMutationActive) {
@@ -272,7 +340,11 @@ const beginSettingsMutation = (
   if (runtime.openCodeAccountLogin !== null) {
     throw new TypeError("Settings configuration mutation is blocked while OpenCode login is active");
   }
-  if (runtime.openCodeAccountMutationActive || runtime.activeAccountControls.size !== 0 || runtime.pendingAccountControlOperations !== 0) {
+  if (
+    runtime.openCodeAccountMutationActive ||
+    runtime.activeAccountControls.size !== 0 ||
+    runtime.pendingAccountControlOperations !== 0
+  ) {
     throw new TypeError("Settings configuration mutation is blocked while OpenCode account control is active");
   }
   owner.settingsMutationActive = true;
@@ -280,29 +352,38 @@ const beginSettingsMutation = (
 };
 
 export const updateRepositoryGitIdentity = async (
-  owner: CoordinatorRuntimeOwner, input: UpdateRepositoryGitIdentity,
+  owner: CoordinatorRuntimeOwner,
+  input: UpdateRepositoryGitIdentity,
 ): Promise<ConnectedRepositoryState> => {
   const command = UpdateRepositoryGitIdentitySchema.parse(input);
   const runtime = beginSettingsMutation(owner);
   try {
     const current = readOrderConfigState(runtime.stateRoot);
-    if (current.sha256 !== command.expectedConfigSha256 ||
-        JSON.stringify(current.config) !== JSON.stringify(runtime.config))
+    if (
+      current.sha256 !== command.expectedConfigSha256 ||
+      JSON.stringify(current.config) !== JSON.stringify(runtime.config)
+    )
       throw new TypeError("Order configuration changed since it was loaded");
     if (!current.config.repositoryRoots.includes(command.repositoryRoot))
       throw new TypeError("configured repository does not exist");
-    const observed = await repairRepositoryLocalIdentity(command.repositoryRoot,
-      command.expectedGitIdentity, command.authorName, command.authorEmail);
+    const observed = await repairRepositoryLocalIdentity(
+      command.repositoryRoot,
+      command.expectedGitIdentity,
+      command.authorName,
+      command.authorEmail,
+    );
     const confirmedConfig = readOrderConfigState(runtime.stateRoot);
-    if (confirmedConfig.sha256 !== current.sha256 ||
-        JSON.stringify(confirmedConfig.config) !== JSON.stringify(current.config)) {
+    if (
+      confirmedConfig.sha256 !== current.sha256 ||
+      JSON.stringify(confirmedConfig.config) !== JSON.stringify(current.config)
+    ) {
       try {
         await restoreRepositoryLocalIdentity(command.repositoryRoot, command.expectedGitIdentity, observed);
       } catch (restoreError) {
-        throw new AggregateError([
-          new TypeError("Order configuration changed during Git identity repair"),
-          restoreError,
-        ], "Git identity repair recovery is unproved");
+        throw new AggregateError(
+          [new TypeError("Order configuration changed during Git identity repair"), restoreError],
+          "Git identity repair recovery is unproved",
+        );
       }
       throw new TypeError("Order configuration changed during Git identity repair");
     }
@@ -315,18 +396,11 @@ export const updateRepositoryGitIdentity = async (
   }
 };
 
-const proposedRuntime = (
-  current: CoordinatorRuntime,
-  config: OrderConfig,
-): CoordinatorRuntime => {
-  const candidate = createCoordinatorRuntime(
-    current.database,
-    current.stateRoot,
-    current.environment,
-    config,
-  );
+const proposedRuntime = (current: CoordinatorRuntime, config: OrderConfig): CoordinatorRuntime => {
+  const candidate = createCoordinatorRuntime(current.database, current.stateRoot, current.environment, config);
   candidate.openCodeAccountLoginTerminal = current.openCodeAccountLoginTerminal;
-  for (const root of current.repositorySourceAttention) if (config.repositoryRoots.includes(root)) candidate.repositorySourceAttention.add(root);
+  for (const root of current.repositorySourceAttention)
+    if (config.repositoryRoots.includes(root)) candidate.repositorySourceAttention.add(root);
   return candidate;
 };
 
@@ -346,7 +420,7 @@ const activateConfigurationUnlocked = async (
   const oldState = readOrderConfigState(oldRuntime.stateRoot);
   let candidate: CoordinatorRuntime | null = null;
   let persisted: OrderConfigState | null = null;
-  let activationEffectsStarted=false;
+  let activationEffectsStarted = false;
   let predecessorDrained = false;
 
   try {
@@ -358,11 +432,17 @@ const activateConfigurationUnlocked = async (
     }
 
     const canonical = OrderConfigSchema.parse(proposed);
-    const removed=oldRuntime.config.repositoryRoots.filter(root=>!canonical.repositoryRoots.includes(root));
-    if(removed.some(root=>executionWorkItemExistsForRepository(oldRuntime,root)||activeRunExistsForRepository(oldRuntime,root))) throw new TypeError("repository disconnect is blocked by signed work or an active Run");
+    const removed = oldRuntime.config.repositoryRoots.filter((root) => !canonical.repositoryRoots.includes(root));
+    if (
+      removed.some(
+        (root) =>
+          executionWorkItemExistsForRepository(oldRuntime, root) || activeRunExistsForRepository(oldRuntime, root),
+      )
+    )
+      throw new TypeError("repository disconnect is blocked by signed work or an active Run");
     const candidateRoots = await readyRepositoryRoots(canonical);
 
-    activationEffectsStarted=true;
+    activationEffectsStarted = true;
     await stopCoordinatorScheduler(oldRuntime);
     requireRuntimeProcessSettlement(oldRuntime);
     predecessorDrained = true;
@@ -372,11 +452,7 @@ const activateConfigurationUnlocked = async (
     await reconcileCoherentRepositorySources(candidate, candidateRoots);
     await requireCandidate();
 
-    const write = writeOrderConfigExpected(
-      oldRuntime.stateRoot,
-      oldState.sha256,
-      canonical,
-    );
+    const write = writeOrderConfigExpected(oldRuntime.stateRoot, oldState.sha256, canonical);
     if (write.tag === "STALE") {
       throw new TypeError("Order configuration changed during activation");
     }
@@ -392,27 +468,26 @@ const activateConfigurationUnlocked = async (
     );
     return { configState: persisted, readiness };
   } catch (error) {
-    if(!activationEffectsStarted || !predecessorDrained) throw error;
+    if (!activationEffectsStarted || !predecessorDrained) throw error;
     if (candidate !== null) {
       try {
         await stopCoordinatorScheduler(candidate);
         requireRuntimeProcessSettlement(candidate);
       } catch (drainError) {
         owner.current = candidate;
-        throw new AggregateError([error, drainError], "Settings activation failed and candidate effect custody remains unproved");
+        throw new AggregateError(
+          [error, drainError],
+          "Settings activation failed and candidate effect custody remains unproved",
+        );
       }
     }
     if (persisted !== null) {
-      const restored = writeOrderConfigExpected(
-        oldRuntime.stateRoot,
-        persisted.sha256,
-        oldState.config,
-      );
+      const restored = writeOrderConfigExpected(oldRuntime.stateRoot, persisted.sha256, oldState.config);
       if (restored.tag !== "UPDATED") {
-        throw latchRuntimeInfrastructureFault(owner.current, new Error(
-          "failed to restore Order configuration after activation failure",
-          { cause: error },
-        ));
+        throw latchRuntimeInfrastructureFault(
+          owner.current,
+          new Error("failed to restore Order configuration after activation failure", { cause: error }),
+        );
       }
     }
     owner.current = oldRuntime;
@@ -430,7 +505,10 @@ const activateConfigurationUnlocked = async (
         requestCoalescedRefill(oldRuntime);
       }
     } catch (recoveryError) {
-      throw latchRuntimeInfrastructureFault(oldRuntime, new AggregateError([error, recoveryError], "Settings activation compensation did not converge"));
+      throw latchRuntimeInfrastructureFault(
+        oldRuntime,
+        new AggregateError([error, recoveryError], "Settings activation compensation did not converge"),
+      );
     }
     throw error;
   }
@@ -446,69 +524,116 @@ export const connectRepository = async (
   try {
     const command = ConnectRepositorySchema.parse(input);
     const current = readOrderConfigState(runtime.stateRoot);
-    if (current.sha256 !== command.expectedConfigSha256 ||
-        JSON.stringify(current.config) !== JSON.stringify(runtime.config))
+    if (
+      current.sha256 !== command.expectedConfigSha256 ||
+      JSON.stringify(current.config) !== JSON.stringify(runtime.config)
+    )
       throw new TypeError("Order configuration changed since it was loaded");
     const root = command.repositoryRoot;
-    if (await proveRepositoryRoot(root) !== root)
+    if ((await proveRepositoryRoot(root)) !== root)
       throw new TypeError("connected repository must be supplied as its exact canonical Git root");
     if (current.config.repositoryRoots.includes(root)) throw new TypeError("repository is already connected");
-    for (const other of [runtime.stateRoot,...current.config.repositoryRoots,...current.config.referenceRoots])
-      if (canonicalAbsolutePathIsWithinRoot(root,other) || canonicalAbsolutePathIsWithinRoot(other,root))
+    for (const other of [runtime.stateRoot, ...current.config.repositoryRoots, ...current.config.referenceRoots])
+      if (canonicalAbsolutePathIsWithinRoot(root, other) || canonicalAbsolutePathIsWithinRoot(other, root))
         throw new TypeError("repository roots must remain path-disjoint");
     const before = await inspectRepositoryCandidate(root);
-    if (before.projectId === null || before.gitIdentity === null ||
-        JSON.stringify(before.gitIdentity) !== JSON.stringify(command.expectedGitIdentity) ||
-        before.manifestSha256 !== command.expectedManifestSha256 ||
-        before.bootstrapManifestSha256 !== command.createManifestSha256)
+    if (
+      before.projectId === null ||
+      before.gitIdentity === null ||
+      JSON.stringify(before.gitIdentity) !== JSON.stringify(command.expectedGitIdentity) ||
+      before.manifestSha256 !== command.expectedManifestSha256 ||
+      before.bootstrapManifestSha256 !== command.createManifestSha256
+    )
       throw new TypeError("repository manifest or Git identity changed since consent; inspect again");
     const connected = await connectedRepositoryStates(current.config);
-    if (connected.some(state => state.projectId === before.projectId))
+    if (connected.some((state) => state.projectId === before.projectId))
       throw new TypeError("projectId is already connected");
     if (command.createManifestSha256 !== null) {
-      const prepared = await prepareProjectRootForInstall(root,custody=>{manifestCustody=custody;},
-        undefined,command.createManifestSha256);
+      const prepared = await prepareProjectRootForInstall(
+        root,
+        (custody) => {
+          manifestCustody = custody;
+        },
+        undefined,
+        command.createManifestSha256,
+      );
       if (prepared === null || prepared[1] === null) throw new TypeError("consented manifest was not created");
     }
     const admitted = readProjectManifestSnapshot(root);
-    if (admitted.sha256 !== (command.expectedManifestSha256 ?? command.createManifestSha256) ||
-        admitted.manifest.projectId !== before.projectId)
+    if (
+      admitted.sha256 !== (command.expectedManifestSha256 ?? command.createManifestSha256) ||
+      admitted.manifest.projectId !== before.projectId
+    )
       throw new TypeError("repository manifest changed before activation");
-    writtenIdentity = await repairRepositoryLocalIdentity(root,command.expectedGitIdentity,command.authorName,command.authorEmail);
-    const proposed = OrderConfigSchema.parse({...current.config,repositoryRoots:[...current.config.repositoryRoots,root]});
+    writtenIdentity = await repairRepositoryLocalIdentity(
+      root,
+      command.expectedGitIdentity,
+      command.authorName,
+      command.authorEmail,
+    );
+    const proposed = OrderConfigSchema.parse({
+      ...current.config,
+      repositoryRoots: [...current.config.repositoryRoots, root],
+    });
     const requireCandidate = async (): Promise<void> => {
-      const observed = (await connectedRepositoryStates(proposed))
-        .find(state=>state.repositoryRoot===root);
-      if (observed?.status !== "READY" || observed.projectId !== admitted.manifest.projectId ||
-          observed.manifestSha256 !== admitted.sha256 ||
-          JSON.stringify(observed.gitIdentity) !== JSON.stringify(writtenIdentity))
+      const observed = (await connectedRepositoryStates(proposed)).find((state) => state.repositoryRoot === root);
+      if (
+        observed?.status !== "READY" ||
+        observed.projectId !== admitted.manifest.projectId ||
+        observed.manifestSha256 !== admitted.sha256 ||
+        JSON.stringify(observed.gitIdentity) !== JSON.stringify(writtenIdentity)
+      )
         throw new TypeError("repository setup drifted before configuration activation");
     };
     await requireCandidate();
-    return await activateConfigurationUnlocked(owner,runtime,command.expectedConfigSha256,proposed,requireCandidate);
+    return await activateConfigurationUnlocked(
+      owner,
+      runtime,
+      command.expectedConfigSha256,
+      proposed,
+      requireCandidate,
+    );
   } catch (error) {
     const recovery: unknown[] = [];
     let canRestore = false;
     try {
       const persisted = readOrderConfigState(runtime.stateRoot);
-      canRestore = owner.current === runtime && persisted.sha256 === input.expectedConfigSha256 &&
+      canRestore =
+        owner.current === runtime &&
+        persisted.sha256 === input.expectedConfigSha256 &&
         !persisted.config.repositoryRoots.includes(input.repositoryRoot);
-    } catch (failure) { recovery.push(failure); }
+    } catch (failure) {
+      recovery.push(failure);
+    }
     if ((writtenIdentity !== null || manifestCustody !== null) && !canRestore)
-      recovery.push(new TypeError("configuration activation state is uncertain; retained setup effects for explicit recovery"));
+      recovery.push(
+        new TypeError("configuration activation state is uncertain; retained setup effects for explicit recovery"),
+      );
     if (canRestore) {
       if (writtenIdentity !== null) {
-        try { await restoreRepositoryLocalIdentity(input.repositoryRoot,input.expectedGitIdentity,writtenIdentity); }
-        catch (failure) { recovery.push(failure); }
+        try {
+          await restoreRepositoryLocalIdentity(input.repositoryRoot, input.expectedGitIdentity, writtenIdentity);
+        } catch (failure) {
+          recovery.push(failure);
+        }
       }
       if (manifestCustody !== null) {
-        try { restoreInstallerManifest(manifestCustody); } catch (failure) { recovery.push(failure); }
+        try {
+          restoreInstallerManifest(manifestCustody);
+        } catch (failure) {
+          recovery.push(failure);
+        }
       }
     }
-    if (recovery.length > 0) throw new AggregateError([error,...recovery],
-      "repository setup recovery incomplete: "+recovery.map(String).join("; "));
+    if (recovery.length > 0)
+      throw new AggregateError(
+        [error, ...recovery],
+        `repository setup recovery incomplete: ${recovery.map(String).join("; ")}`,
+      );
     throw error;
-  } finally { owner.settingsMutationActive = false; }
+  } finally {
+    owner.settingsMutationActive = false;
+  }
 };
 
 export const disconnectRepository = async (
@@ -518,8 +643,10 @@ export const disconnectRepository = async (
   const runtime = beginSettingsMutation(owner);
   try {
     const current = readOrderConfigState(runtime.stateRoot);
-    if (current.sha256 !== input.expectedConfigSha256 ||
-        JSON.stringify(current.config) !== JSON.stringify(runtime.config)) {
+    if (
+      current.sha256 !== input.expectedConfigSha256 ||
+      JSON.stringify(current.config) !== JSON.stringify(runtime.config)
+    ) {
       throw new TypeError("Order configuration changed since it was loaded");
     }
     if (!current.config.repositoryRoots.includes(input.repositoryRoot)) {
@@ -531,8 +658,7 @@ export const disconnectRepository = async (
       input.expectedConfigSha256,
       OrderConfigSchema.parse({
         ...current.config,
-        repositoryRoots: current.config.repositoryRoots
-          .filter((root) => root !== input.repositoryRoot),
+        repositoryRoots: current.config.repositoryRoots.filter((root) => root !== input.repositoryRoot),
       }),
     );
   } finally {
@@ -550,8 +676,10 @@ export const updateConfiguredModel = async (
   const runtime = beginSettingsMutation(owner);
   try {
     const current = readOrderConfigState(runtime.stateRoot);
-    if (current.sha256 !== input.expectedConfigSha256 ||
-        JSON.stringify(current.config) !== JSON.stringify(runtime.config)) {
+    if (
+      current.sha256 !== input.expectedConfigSha256 ||
+      JSON.stringify(current.config) !== JSON.stringify(runtime.config)
+    ) {
       throw new TypeError("Order configuration changed since it was loaded");
     }
 
@@ -561,10 +689,7 @@ export const updateConfiguredModel = async (
       throw new TypeError("selected OpenCode model requires a usable active account");
     }
     const models = await availableOpenCodeModels(owner);
-    if (!models.some((model) =>
-      model.providerID === input.model.providerID &&
-      model.id === input.model.id
-    )) {
+    if (!models.some((model) => model.providerID === input.model.providerID && model.id === input.model.id)) {
       throw new TypeError("selected OpenCode model is not currently available");
     }
 
@@ -573,8 +698,10 @@ export const updateConfiguredModel = async (
       const active = owner.current;
       const persisted = readOrderConfigState(runtime.stateRoot);
       if (owner.current === runtime) {
-        if (persisted.sha256 !== current.sha256 ||
-            JSON.stringify(persisted.config) !== JSON.stringify(current.config)) {
+        if (
+          persisted.sha256 !== current.sha256 ||
+          JSON.stringify(persisted.config) !== JSON.stringify(current.config)
+        ) {
           throw new TypeError("Order configuration changed during model activation");
         }
       } else if (JSON.stringify(persisted.config) !== JSON.stringify(active.config)) {
@@ -583,16 +710,19 @@ export const updateConfiguredModel = async (
 
       const observedAccount = await openCodeAccountState(active);
       const observedActive = usableActiveOpenCodeAccount(observedAccount.accounts);
-      if (observedActive === undefined ||
-          observedAccount.activeAccountId !== activeAccount.id ||
-          observedActive.id !== activeAccount.id) {
+      if (
+        observedActive === undefined ||
+        observedAccount.activeAccountId !== activeAccount.id ||
+        observedActive.id !== activeAccount.id
+      ) {
         throw new TypeError("OpenCode account changed during model activation");
       }
       const available = await availableOpenCodeModels(owner);
       const selected = active === runtime ? input.model : active.config.model;
-      if (selected === null || !available.some((model) =>
-        model.providerID === selected.providerID && model.id === selected.id
-      )) {
+      if (
+        selected === null ||
+        !available.some((model) => model.providerID === selected.providerID && model.id === selected.id)
+      ) {
         throw new TypeError("selected OpenCode model is no longer available");
       }
     };
@@ -616,8 +746,10 @@ export const updateReferenceRoots = async (
   const runtime = beginSettingsMutation(owner);
   try {
     const current = readOrderConfigState(runtime.stateRoot);
-    if (current.sha256 !== input.expectedConfigSha256 ||
-        JSON.stringify(current.config) !== JSON.stringify(runtime.config)) {
+    if (
+      current.sha256 !== input.expectedConfigSha256 ||
+      JSON.stringify(current.config) !== JSON.stringify(runtime.config)
+    ) {
       throw new TypeError("Order configuration changed since it was loaded");
     }
     const references = proveConfiguredDirectoryRoots(input.referenceRoots);
@@ -634,7 +766,8 @@ export const updateReferenceRoots = async (
 };
 
 export const reconcileCoherentRepositorySources = async (
-  runtime: CoordinatorRuntime, roots: readonly string[],
+  runtime: CoordinatorRuntime,
+  roots: readonly string[],
 ): Promise<void> => {
   // A configured root omitted by structural preflight must not expose its
   // persisted paths as current simply because no reconciliation was attempted.
@@ -656,18 +789,27 @@ export const reconcileCoherentRepositorySources = async (
 };
 
 export const reconcileExactRepositorySources = async (
-  owner: CoordinatorRuntimeOwner, repositoryRoot: string, expectedManifestSha256: string,
+  owner: CoordinatorRuntimeOwner,
+  repositoryRoot: string,
+  expectedManifestSha256: string,
 ): Promise<WorkItemSourceReconciliation> => {
   const runtime = owner.current;
   if (owner.settingsMutationActive || runtime.tickActive || runtime.repositorySourceEffects.has(repositoryRoot))
     throw new TypeError("repository source operation is active");
-  const state = (await connectedRepositoryStates(runtime.config)).find(candidate => candidate.repositoryRoot === repositoryRoot);
-  if (state?.status !== "READY" || state.manifestSha256 !== expectedManifestSha256 ||
-      owner.current !== runtime || owner.settingsMutationActive || runtime.tickActive ||
-      runtime.repositorySourceEffects.has(repositoryRoot))
+  const state = (await connectedRepositoryStates(runtime.config)).find(
+    (candidate) => candidate.repositoryRoot === repositoryRoot,
+  );
+  if (
+    state?.status !== "READY" ||
+    state.manifestSha256 !== expectedManifestSha256 ||
+    owner.current !== runtime ||
+    owner.settingsMutationActive ||
+    runtime.tickActive ||
+    runtime.repositorySourceEffects.has(repositoryRoot)
+  )
     throw new TypeError("selected repository manifest or source operation changed");
   requireSelectedRepositorySourcePaths(runtime, repositoryRoot, expectedManifestSha256);
-  if (repositoryWorkItems(runtime, repositoryRoot).some(item => runtime.operatorMutations.has(item.id)))
+  if (repositoryWorkItems(runtime, repositoryRoot).some((item) => runtime.operatorMutations.has(item.id)))
     throw new TypeError("repository source reconciliation conflicts with active work");
   return withRepositorySourceReconciliation(runtime, repositoryRoot, async () => {
     runtime.repositorySourceEffects.add(repositoryRoot);
@@ -687,46 +829,36 @@ export const reconcileExactRepositorySources = async (
   });
 };
 
-const beginDocumentRootMigration = (
-  owner: CoordinatorRuntimeOwner,
-  repositoryRoot: string,
-): CoordinatorRuntime => {
+const beginDocumentRootMigration = (owner: CoordinatorRuntimeOwner, repositoryRoot: string): CoordinatorRuntime => {
   const runtime = owner.current;
   requireRuntimeInfrastructureSound(runtime);
   if (owner.settingsMutationActive) {
     throw new TypeError("Settings configuration mutation is already active");
   }
-  if (runtime.tickActive || runtime.repositorySourceEffects.has(repositoryRoot) ||
-      repositoryWorkItems(runtime, repositoryRoot).some(item => runtime.operatorMutations.has(item.id))) {
+  if (
+    runtime.tickActive ||
+    runtime.repositorySourceEffects.has(repositoryRoot) ||
+    repositoryWorkItems(runtime, repositoryRoot).some((item) => runtime.operatorMutations.has(item.id))
+  ) {
     throw new TypeError("WorkItem document-root migration is blocked while repository work is being admitted");
   }
   requireRepositorySourceAvailable(runtime, repositoryRoot);
   requireSelectedRepositorySourcePaths(runtime, repositoryRoot);
   requireRepositoryMutationAvailable(runtime, repositoryRoot, ["."]);
   if (executionWorkItemExistsForRepository(runtime, repositoryRoot)) {
-    throw new TypeError(
-      "WorkItem document-root migration is blocked while repository signed work is active",
-    );
+    throw new TypeError("WorkItem document-root migration is blocked while repository signed work is active");
   }
   if (activeRunExistsForRepository(runtime, repositoryRoot)) {
-    throw new TypeError(
-      "WorkItem document-root migration is blocked while the repository has an active Run",
-    );
+    throw new TypeError("WorkItem document-root migration is blocked while the repository has an active Run");
   }
   if (runtime.openCodeAccountLogin !== null) {
-    throw new TypeError(
-      "WorkItem document-root migration is blocked while OpenCode login is active",
-    );
+    throw new TypeError("WorkItem document-root migration is blocked while OpenCode login is active");
   }
   if (runtime.openCodeAccountMutationActive) {
-    throw new TypeError(
-      "WorkItem document-root migration is blocked while OpenCode account state is changing",
-    );
+    throw new TypeError("WorkItem document-root migration is blocked while OpenCode account state is changing");
   }
   if (runtime.activeAccountControls.size !== 0 || runtime.pendingAccountControlOperations !== 0) {
-    throw new TypeError(
-      "WorkItem document-root migration is blocked while OpenCode account control is active",
-    );
+    throw new TypeError("WorkItem document-root migration is blocked while OpenCode account control is active");
   }
   pauseCoordinatorScheduler(runtime);
   owner.settingsMutationActive = true;
@@ -759,7 +891,9 @@ export const migrateWorkItemDocumentRoot = async (
   if (!runtime.config.repositoryRoots.includes(command.repositoryRoot)) {
     throw new TypeError("configured repository does not exist");
   }
-  const beforeRepository = (await connectedRepositoryStates(runtime.config, runtime)).find(candidate => candidate.repositoryRoot === command.repositoryRoot);
+  const beforeRepository = (await connectedRepositoryStates(runtime.config, runtime)).find(
+    (candidate) => candidate.repositoryRoot === command.repositoryRoot,
+  );
   if (beforeRepository?.status !== "READY" || beforeRepository.workItemsRoot === null) {
     throw new TypeError("repository must be READY before its WorkItem document root can migrate");
   }
@@ -811,15 +945,26 @@ export const migrateWorkItemDocumentRoot = async (
       requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, staged.afterManifestSha256);
       committed = true;
       // Ordinary source and draft effects belong exclusively to the committed root.
-      await reconcileSources(activeRuntime, [command.repositoryRoot], false, command.repositoryRoot, staged.afterManifestSha256);
+      await reconcileSources(
+        activeRuntime,
+        [command.repositoryRoot],
+        false,
+        command.repositoryRoot,
+        staged.afterManifestSha256,
+      );
       requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, staged.afterManifestSha256);
       activeRuntime.repositorySourceAttention.delete(command.repositoryRoot);
       return afterRepository;
     } catch (error) {
       if (committed) {
         activeRuntime.repositorySourceAttention.add(command.repositoryRoot);
-        throw new TypeError("WorkItem document root committed at " + command.targetWorkItemsRoot +
-          "; source convergence requires recovery: " + (error instanceof Error ? error.message : String(error)), { cause: error });
+        throw new TypeError(
+          "WorkItem document root committed at " +
+            command.targetWorkItemsRoot +
+            "; source convergence requires recovery: " +
+            (error instanceof Error ? error.message : String(error)),
+          { cause: error },
+        );
       }
       if (staged !== null) {
         // Prove restoration of the physical tree and manifest before returning
@@ -827,18 +972,29 @@ export const migrateWorkItemDocumentRoot = async (
         try {
           rollbackWorkItemsRootMigration(staged, () => {
             if (sourcePathsMigrated) {
-              migrateWorkItemSourcePathsForRepository(activeRuntime.database, command.repositoryRoot,
-                staged!.targetWorkItemsRoot, staged!.oldWorkItemsRoot);
+              migrateWorkItemSourcePathsForRepository(
+                activeRuntime.database,
+                command.repositoryRoot,
+                staged!.targetWorkItemsRoot,
+                staged!.oldWorkItemsRoot,
+              );
             }
-            requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, staged!.beforeManifestSha256);
+            requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, staged?.beforeManifestSha256);
           });
         } catch (rollbackError) {
           activeRuntime.repositorySourceAttention.add(command.repositoryRoot);
-          throw new AggregateError([error, rollbackError], "failed to restore repository bytes and persisted paths after document-root migration failure");
+          throw new AggregateError(
+            [error, rollbackError],
+            "failed to restore repository bytes and persisted paths after document-root migration failure",
+          );
         }
       }
       try {
-        requireSelectedRepositorySourcePaths(activeRuntime, command.repositoryRoot, beforeRepository.manifestSha256 ?? undefined);
+        requireSelectedRepositorySourcePaths(
+          activeRuntime,
+          command.repositoryRoot,
+          beforeRepository.manifestSha256 ?? undefined,
+        );
       } catch (proofError) {
         activeRuntime.repositorySourceAttention.add(command.repositoryRoot);
         throw new AggregateError([error, proofError], "document-root migration compensation remains unproved");
@@ -852,15 +1008,10 @@ export const migrateWorkItemDocumentRoot = async (
   let result: ConnectedRepositoryState;
   let migrationCompleted = false;
   try {
-    result = await withRepositoryMutation(
-      activeRuntime,
-      command.repositoryRoot,
-      ["."],
-      async () => {
-        activeRuntime.repositorySourceEffects.add(command.repositoryRoot);
-        return performMigration();
-      },
-    );
+    result = await withRepositoryMutation(activeRuntime, command.repositoryRoot, ["."], async () => {
+      activeRuntime.repositorySourceEffects.add(command.repositoryRoot);
+      return performMigration();
+    });
     migrationCompleted = true;
   } finally {
     owner.settingsMutationActive = false;
@@ -876,16 +1027,14 @@ export const migrateWorkItemDocumentRoot = async (
   return result;
 };
 
-export const resumeSchedulerForReadiness = async (
-  owner: CoordinatorRuntimeOwner,
-): Promise<void> => {
+export const resumeSchedulerForReadiness = async (owner: CoordinatorRuntimeOwner): Promise<void> => {
   const runtime = owner.current;
   const tick = () => runReadyCoordinatorTick(owner);
   if (!requestCoalescedRefill(runtime) && !runtime.tickActive) {
-    await startCoordinatorScheduler(
-      runtime,
-      tick,
-      async () => ({ result: "NO_WORK", executionTaskId: null, runId: null }),
-    );
+    await startCoordinatorScheduler(runtime, tick, async () => ({
+      result: "NO_WORK",
+      executionTaskId: null,
+      runId: null,
+    }));
   }
 };

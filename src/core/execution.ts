@@ -1,10 +1,35 @@
-import { SignedTaskBlockSchema, qaAssessmentsAreAdmitted, type ArtifactRef, type CandidateReviewEventId, type ApprovalId, type AuthorityRef, type EvidenceRef, type ExecutionTask, type ExecutionTaskAction, type ExecutionTaskId, type ExecutionTaskState, type Run, type RunEvent, type RunEventId, type RunEventPayload, type RunEventPayloadTag, type RunRole, type Sha256, type SignedTaskBlock, type ValidationClassification, type WorkItem, type WorkItemId, type WorkOutcome } from "./contracts.ts";
-import { runEventPayloadJsonSchemaTextForTags, runEventPayloadSchemaForTags, type RunEventPayloadJsonSchemaOptions } from "./provider-contract.ts";
+import {
+  type ApprovalId,
+  type ArtifactRef,
+  type AuthorityRef,
+  type CandidateReviewEventId,
+  type EvidenceRef,
+  type ExecutionTask,
+  type ExecutionTaskAction,
+  type ExecutionTaskId,
+  type ExecutionTaskState,
+  qaAssessmentsAreAdmitted,
+  type Run,
+  type RunEvent,
+  type RunEventId,
+  type RunEventPayload,
+  type RunEventPayloadTag,
+  type RunRole,
+  type Sha256,
+  type SignedTaskBlock,
+  SignedTaskBlockSchema,
+  type ValidationClassification,
+  type WorkItem,
+  type WorkItemId,
+  type WorkOutcome,
+} from "./contracts.ts";
+import {
+  type RunEventPayloadJsonSchemaOptions,
+  runEventPayloadJsonSchemaTextForTags,
+  runEventPayloadSchemaForTags,
+} from "./provider-contract.ts";
 
-export const successfulTaskStates = new Set<ExecutionTaskState>([
-  "CANDIDATE_DONE",
-  "ALREADY_SATISFIED",
-]);
+export const successfulTaskStates = new Set<ExecutionTaskState>(["CANDIDATE_DONE", "ALREADY_SATISFIED"]);
 
 // A signed post-signoff Approval may execute several independent tasks, but
 // admission is bounded. Persisted RUNNING tasks and transient unsettled drives
@@ -15,12 +40,9 @@ export const executionCapacityAvailable = (
   runningTaskIds: readonly ExecutionTaskId[],
   unsettledDriveTaskIds: readonly ExecutionTaskId[],
 ): boolean =>
-  new Set<ExecutionTaskId>([...runningTaskIds, ...unsettledDriveTaskIds]).size <
-  maxConcurrentExecutionTasks;
+  new Set<ExecutionTaskId>([...runningTaskIds, ...unsettledDriveTaskIds]).size < maxConcurrentExecutionTasks;
 
-export const isPostSignoffRole = (
-  role: RunRole,
-): role is Exclude<RunRole, "STAGE"> => role !== "STAGE";
+export const isPostSignoffRole = (role: RunRole): role is Exclude<RunRole, "STAGE"> => role !== "STAGE";
 
 export const materializeExecutionTasks = (
   approvalId: ApprovalId,
@@ -44,34 +66,30 @@ export const materializeExecutionTasks = (
     const id = idByPlanTaskId.get(task.id);
     if (id === undefined) throw new TypeError(`generated execution-task id is missing for ${task.id}`);
     return {
-    id,
-    approvalId,
-    planTaskId: task.id,
-    objective: task.objective,
-    dependsOn: task.dependsOn.map((dependency) => {
-      const id = idByPlanTaskId.get(dependency);
-      if (!id) throw new TypeError(`unknown signed dependency ${dependency}`);
-      return id;
-    }),
-    scope: [...task.scope],
-    exclusions: [...task.exclusions],
-    acceptanceRefs: [...task.acceptanceRefs],
-    changeSurface: [...task.changeSurface],
-    gateIds: [...task.gateIds],
-    authorityRefs: [...task.authorityRefs],
-    concernIds: [...task.concernIds],
-    state: "TODO",
-  };
+      id,
+      approvalId,
+      planTaskId: task.id,
+      objective: task.objective,
+      dependsOn: task.dependsOn.map((dependency) => {
+        const id = idByPlanTaskId.get(dependency);
+        if (!id) throw new TypeError(`unknown signed dependency ${dependency}`);
+        return id;
+      }),
+      scope: [...task.scope],
+      exclusions: [...task.exclusions],
+      acceptanceRefs: [...task.acceptanceRefs],
+      changeSurface: [...task.changeSurface],
+      gateIds: [...task.gateIds],
+      authorityRefs: [...task.authorityRefs],
+      concernIds: [...task.concernIds],
+      state: "TODO",
+    };
   });
 };
 
-export const dependencyIsSatisfied = (state: ExecutionTaskState): boolean =>
-  successfulTaskStates.has(state);
+export const dependencyIsSatisfied = (state: ExecutionTaskState): boolean => successfulTaskStates.has(state);
 
-export const executionTaskIsEligible = (
-  task: ExecutionTask,
-  tasks: readonly ExecutionTask[],
-): boolean => {
+export const executionTaskIsEligible = (task: ExecutionTask, tasks: readonly ExecutionTask[]): boolean => {
   if (task.state !== "TODO") return false;
   const byId = new Map(tasks.map((candidate) => [candidate.id, candidate] as const));
   return task.dependsOn.every((dependencyId) => {
@@ -89,9 +107,7 @@ export const aggregateTaskCompletion = (
 
   return {
     complete: true,
-    outcome: tasks.every((task) => task.state === "ALREADY_SATISFIED")
-      ? "ALREADY_SATISFIED"
-      : "CANDIDATE_DONE",
+    outcome: tasks.every((task) => task.state === "ALREADY_SATISFIED") ? "ALREADY_SATISFIED" : "CANDIDATE_DONE",
   };
 };
 
@@ -112,22 +128,12 @@ const roleProviderTags: Readonly<Record<RunRole, readonly RunEventPayloadTag[]>>
     "STAGE_BLOCKED",
     "OBSERVATION_RECORDED",
   ],
-  REVIEWER: [
-    "REVIEW_PASSED",
-    "REVIEW_FAILED",
-    "OBSERVATION_RECORDED",
-  ],
-  REMEDIATOR: [
-    "AGENT_MESSAGE_FINAL",
-    "STAGE_BLOCKED",
-    "OBSERVATION_RECORDED",
-  ],
+  REVIEWER: ["REVIEW_PASSED", "REVIEW_FAILED", "OBSERVATION_RECORDED"],
+  REMEDIATOR: ["AGENT_MESSAGE_FINAL", "STAGE_BLOCKED", "OBSERVATION_RECORDED"],
 };
 
 /** The single role-to-provider-tag policy used by admission and prompt projection. */
-export const providerTagsForRole = (
-  role: RunRole,
-): readonly RunEventPayloadTag[] => roleProviderTags[role];
+export const providerTagsForRole = (role: RunRole): readonly RunEventPayloadTag[] => roleProviderTags[role];
 
 export const stageProviderTags = new Set(roleProviderTags.STAGE);
 
@@ -140,26 +146,31 @@ export const reviewerProviderTags = new Set(roleProviderTags.REVIEWER);
 const providerEventSchemaOptionsForRole = (
   role: RunRole,
   context: RunEventPayloadJsonSchemaOptions = {},
-): RunEventPayloadJsonSchemaOptions => role === "STAGE" ? {
-  // The owning stage is admitted from current canonical material, never from
-  // the role tag. Dropping this constraint allowed a valid-shaped STAGE_BLOCKED
-  // or STAGE_COMPLETED for a foreign stage.
-  stageBlockedOwningStage: context.stageBlockedOwningStage,
-  stageCompletion: context.stageCompletion,
-  admittedProposalTuples: context.admittedProposalTuples,
-  admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
-} : role === "REVIEWER" ? {
-  requireReviewerMinimumChange: true,
-  qaFindingIds: context.qaFindingIds,
-  forbidQaAssessments: context.qaFindingIds === undefined,
-  admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
-} : {
-  // BUILDER/REMEDIATOR are execution roles: their only admitted block owner is
-  // EXECUTION and their only admitted checkpoint gates are signed task gateIds.
-  stageBlockedOwningStage: "EXECUTION" as const,
-  admittedGateIds: context.admittedGateIds,
-  admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
-};
+): RunEventPayloadJsonSchemaOptions =>
+  role === "STAGE"
+    ? {
+        // The owning stage is admitted from current canonical material, never from
+        // the role tag. Dropping this constraint allowed a valid-shaped STAGE_BLOCKED
+        // or STAGE_COMPLETED for a foreign stage.
+        stageBlockedOwningStage: context.stageBlockedOwningStage,
+        stageCompletion: context.stageCompletion,
+        admittedProposalTuples: context.admittedProposalTuples,
+        admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
+      }
+    : role === "REVIEWER"
+      ? {
+          requireReviewerMinimumChange: true,
+          qaFindingIds: context.qaFindingIds,
+          forbidQaAssessments: context.qaFindingIds === undefined,
+          admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
+        }
+      : {
+          // BUILDER/REMEDIATOR are execution roles: their only admitted block owner is
+          // EXECUTION and their only admitted checkpoint gates are signed task gateIds.
+          stageBlockedOwningStage: "EXECUTION" as const,
+          admittedGateIds: context.admittedGateIds,
+          admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
+        };
 
 /**
  * The exact canonical JSON Schema item projection sent to a provider for a
@@ -170,19 +181,12 @@ const providerEventSchemaOptionsForRole = (
 export const providerEventJsonSchemaTextForRole = (
   role: RunRole,
   context: RunEventPayloadJsonSchemaOptions = {},
-): string => runEventPayloadJsonSchemaTextForTags(
-  providerTagsForRole(role),
-  providerEventSchemaOptionsForRole(role, context),
-);
+): string =>
+  runEventPayloadJsonSchemaTextForTags(providerTagsForRole(role), providerEventSchemaOptionsForRole(role, context));
 
 /** Runtime role projection used to reject valid-shaped but forbidden provider branches. */
-export const providerEventSchemaForRole = (
-  role: RunRole,
-  context: RunEventPayloadJsonSchemaOptions = {},
-) => runEventPayloadSchemaForTags(
-  providerTagsForRole(role),
-  providerEventSchemaOptionsForRole(role, context),
-);
+export const providerEventSchemaForRole = (role: RunRole, context: RunEventPayloadJsonSchemaOptions = {}) =>
+  runEventPayloadSchemaForTags(providerTagsForRole(role), providerEventSchemaOptionsForRole(role, context));
 
 export const providerEventIsAdmitted = (
   role: RunRole,
@@ -208,30 +212,28 @@ export const reviewerProviderTurnIsAdmitted = (
   payloads: readonly RunEventPayload[],
   submitted: readonly CandidateReviewEventId[] | null,
 ): boolean => {
-  const verdicts = payloads.filter(
-    (payload) => payload.tag === "REVIEW_PASSED" || payload.tag === "REVIEW_FAILED");
+  const verdicts = payloads.filter((payload) => payload.tag === "REVIEW_PASSED" || payload.tag === "REVIEW_FAILED");
   if (verdicts.length !== 1) return false;
   const verdict = verdicts[0]!;
-  if (payloads.some((payload) => payload !== verdict &&
-      (payload.tag === "REVIEW_PASSED" || payload.tag === "REVIEW_FAILED"))) return false;
+  if (
+    payloads.some(
+      (payload) => payload !== verdict && (payload.tag === "REVIEW_PASSED" || payload.tag === "REVIEW_FAILED"),
+    )
+  )
+    return false;
   if (!qaAssessmentsAreAdmitted(verdict, submitted)) return false;
   if (submitted === null && verdict.qaAssessments !== undefined) return false;
-  return payloads.every((payload) => payload.tag === "OBSERVATION_RECORDED" ||
-    payload.tag === verdict.tag);
+  return payloads.every((payload) => payload.tag === "OBSERVATION_RECORDED" || payload.tag === verdict.tag);
 };
 
-type BuilderCheckpointRequest = Extract<
-  RunEventPayload,
-  { tag: "GATE_CHECKPOINT_REQUESTED" }
->;
+type BuilderCheckpointRequest = Extract<RunEventPayload, { tag: "GATE_CHECKPOINT_REQUESTED" }>;
 
 export const builderCheckpointRequestForTurn = (
   role: RunRole,
   payloads: readonly RunEventPayload[],
 ): BuilderCheckpointRequest | null => {
   const requests = payloads.filter(
-    (payload): payload is BuilderCheckpointRequest =>
-      payload.tag === "GATE_CHECKPOINT_REQUESTED",
+    (payload): payload is BuilderCheckpointRequest => payload.tag === "GATE_CHECKPOINT_REQUESTED",
   );
   const blocks = payloads.filter((payload) => payload.tag === "STAGE_BLOCKED");
   const noOps = payloads.filter((payload) => payload.tag === "TASK_ALREADY_SATISFIED");
@@ -261,11 +263,7 @@ export const semanticRepairIsAllowed = (
   classification: ValidationClassification | "CHANGE_BLOAT",
   priorRepairClassifications: readonly string[],
 ): boolean => {
-  if (
-    classification !== "TEST_FAILURE" &&
-    classification !== "REVIEW_FAILURE" &&
-    classification !== "CHANGE_BLOAT"
-  ) {
+  if (classification !== "TEST_FAILURE" && classification !== "REVIEW_FAILURE" && classification !== "CHANGE_BLOAT") {
     return false;
   }
   return !priorRepairClassifications.includes(classification);
@@ -278,19 +276,13 @@ export type OperationalActionKey = Readonly<{
 }>;
 
 export const sameActionKey = (run: Run, key: OperationalActionKey): boolean =>
-  run.executionTaskId === key.executionTaskId &&
-  run.role === key.role &&
-  run.triggerEventId === key.triggerEventId;
+  run.executionTaskId === key.executionTaskId && run.role === key.role && run.triggerEventId === key.triggerEventId;
 
-export const decideOperationalRecovery = (
-  history: readonly Run[],
-  key: OperationalActionKey,
-): "REPLACE" | "BLOCK" => {
+export const decideOperationalRecovery = (history: readonly Run[], key: OperationalActionKey): "REPLACE" | "BLOCK" => {
   const losses = history.filter(
     (run) =>
       sameActionKey(run, key) &&
-      (run.terminalClassification === "PROVIDER_FAILURE" ||
-        run.terminalClassification === "COORDINATOR_INTERRUPTED"),
+      (run.terminalClassification === "PROVIDER_FAILURE" || run.terminalClassification === "COORDINATOR_INTERRUPTED"),
   ).length;
   if (losses === 0) {
     throw new TypeError("operational recovery requires a recorded operational loss");
@@ -302,24 +294,25 @@ export const decideOperationalRecovery = (
 // transaction.  This pure selector owns only the next-role entitlement over
 // the already-read canonical facts.  It returns the existing action-key shape
 // so callers cannot persist a second continuation/status representation.
-export const entitledExecutionContinuation = (input: Readonly<{
-  task: Pick<ExecutionTask, "id" | "state">;
-  latestRun: Run;
-  runHistory: readonly Run[];
-  runEvents: readonly RunEvent[];
-  priorRepairClassifications?: readonly string[];
-}>): OperationalActionKey | null => {
+export const entitledExecutionContinuation = (
+  input: Readonly<{
+    task: Pick<ExecutionTask, "id" | "state">;
+    latestRun: Run;
+    runHistory: readonly Run[];
+    runEvents: readonly RunEvent[];
+    priorRepairClassifications?: readonly string[];
+  }>,
+): OperationalActionKey | null => {
   const { task, latestRun } = input;
   if (
     task.state !== "RUNNING" ||
     latestRun.executionTaskId !== task.id ||
     !isPostSignoffRole(latestRun.role) ||
     (latestRun.status !== "FAILED" && latestRun.status !== "COMPLETED")
-  ) return null;
+  )
+    return null;
 
-  const taskRuns = input.runHistory.filter(
-    (run) => run.executionTaskId === task.id && isPostSignoffRole(run.role),
-  );
+  const taskRuns = input.runHistory.filter((run) => run.executionTaskId === task.id && isPostSignoffRole(run.role));
   const latestAttempt = Math.max(...taskRuns.map((run) => run.attempt), 0);
   const latestTaskRuns = taskRuns.filter((run) => run.attempt === latestAttempt);
   if (latestTaskRuns.length !== 1 || latestTaskRuns[0]?.id !== latestRun.id) return null;
@@ -354,13 +347,15 @@ export const entitledExecutionContinuation = (input: Readonly<{
       : null;
   }
 
-  const candidate = events.findLast(
-    (event) => event.event.tag === "CANDIDATE_STATE_RECORDED",
-  );
+  const candidate = events.findLast((event) => event.event.tag === "CANDIDATE_STATE_RECORDED");
   if (candidate !== undefined) {
-    if (latestRun.status !== "COMPLETED" || latestRun.terminalClassification !== null ||
-        (latestRun.role !== "BUILDER" && latestRun.role !== "REMEDIATOR") ||
-        events.filter(event => event.event.tag === "CANDIDATE_STATE_RECORDED").length !== 1) return null;
+    if (
+      latestRun.status !== "COMPLETED" ||
+      latestRun.terminalClassification !== null ||
+      (latestRun.role !== "BUILDER" && latestRun.role !== "REMEDIATOR") ||
+      events.filter((event) => event.event.tag === "CANDIDATE_STATE_RECORDED").length !== 1
+    )
+      return null;
     return {
       executionTaskId: task.id,
       role: "REVIEWER",
@@ -368,9 +363,7 @@ export const entitledExecutionContinuation = (input: Readonly<{
     };
   }
 
-  const failure = events.findLast(
-    (event) => event.event.tag === "VALIDATION_FAILED",
-  );
+  const failure = events.findLast((event) => event.event.tag === "VALIDATION_FAILED");
   if (
     latestRun.status === "FAILED" &&
     failure?.event.tag === "VALIDATION_FAILED" &&
@@ -378,10 +371,7 @@ export const entitledExecutionContinuation = (input: Readonly<{
     (failure.event.classification === "TEST_FAILURE" ||
       failure.event.classification === "REVIEW_FAILURE" ||
       failure.event.classification === "CHANGE_BLOAT") &&
-    semanticRepairIsAllowed(
-      failure.event.classification,
-      input.priorRepairClassifications ?? [],
-    )
+    semanticRepairIsAllowed(failure.event.classification, input.priorRepairClassifications ?? [])
   ) {
     return {
       executionTaskId: task.id,
@@ -399,32 +389,49 @@ export const executionRecoveryBudgetIsExhausted = (
   events: readonly RunEvent[],
   priorRepairClassifications: readonly string[],
 ): boolean => {
-  if (latestRun.executionTaskId === null || !isPostSignoffRole(latestRun.role) ||
-      (latestRun.status !== "FAILED" && latestRun.status !== "BLOCKED")) return false;
+  if (
+    latestRun.executionTaskId === null ||
+    !isPostSignoffRole(latestRun.role) ||
+    (latestRun.status !== "FAILED" && latestRun.status !== "BLOCKED")
+  )
+    return false;
   const taskRuns = history.filter(
     (run) => run.executionTaskId === latestRun.executionTaskId && isPostSignoffRole(run.role),
   );
   const latestAttempt = Math.max(...taskRuns.map((run) => run.attempt), 0);
   const latestTaskRuns = taskRuns.filter((run) => run.attempt === latestAttempt);
   if (latestTaskRuns.length !== 1 || latestTaskRuns[0]?.id !== latestRun.id) return false;
-  if (latestRun.terminalClassification === "PROVIDER_FAILURE" ||
-      latestRun.terminalClassification === "COORDINATOR_INTERRUPTED")
-    return decideOperationalRecovery(history,{
-      executionTaskId:latestRun.executionTaskId,role:latestRun.role,triggerEventId:latestRun.triggerEventId,
-    }) === "BLOCK";
-  const failure = events.filter(event=>event.runId===latestRun.id).findLast(event=>event.event.tag==="VALIDATION_FAILED");
+  if (
+    latestRun.terminalClassification === "PROVIDER_FAILURE" ||
+    latestRun.terminalClassification === "COORDINATOR_INTERRUPTED"
+  )
+    return (
+      decideOperationalRecovery(history, {
+        executionTaskId: latestRun.executionTaskId,
+        role: latestRun.role,
+        triggerEventId: latestRun.triggerEventId,
+      }) === "BLOCK"
+    );
+  const failure = events
+    .filter((event) => event.runId === latestRun.id)
+    .findLast((event) => event.event.tag === "VALIDATION_FAILED");
   if (failure?.event.tag !== "VALIDATION_FAILED") return false;
   const classification = failure.event.classification;
-  return (classification === "TEST_FAILURE" || classification === "REVIEW_FAILURE" || classification === "CHANGE_BLOAT") &&
-    latestRun.terminalClassification === classification && !semanticRepairIsAllowed(classification,priorRepairClassifications);
+  return (
+    (classification === "TEST_FAILURE" || classification === "REVIEW_FAILURE" || classification === "CHANGE_BLOAT") &&
+    latestRun.terminalClassification === classification &&
+    !semanticRepairIsAllowed(classification, priorRepairClassifications)
+  );
 };
 
-export const executionResumeIsAllowed = (input: Readonly<{
-  workItemStatus: WorkItem["status"];
-  taskState: ExecutionTaskState;
-  approvalCurrent: boolean;
-  blockerResolved: boolean;
-}>): boolean =>
+export const executionResumeIsAllowed = (
+  input: Readonly<{
+    workItemStatus: WorkItem["status"];
+    taskState: ExecutionTaskState;
+    approvalCurrent: boolean;
+    blockerResolved: boolean;
+  }>,
+): boolean =>
   (input.workItemStatus === "BLOCKED" || input.workItemStatus === "ACTIVE") &&
   input.taskState === "BLOCKED" &&
   input.approvalCurrent &&
@@ -436,16 +443,11 @@ export const executionResumeIsAllowed = (input: Readonly<{
 // dependencies are satisfied both keep the owner ACTIVE. Waiting for capacity
 // is not a blocker, and a TODO behind a blocked prerequisite is not eligible.
 // Every caller derives these facts from one current Approval's tasks.
-export const executionAggregateIsBlocked = (
-  tasks: readonly ExecutionTask[],
-): boolean => {
+export const executionAggregateIsBlocked = (tasks: readonly ExecutionTask[]): boolean => {
   if (!tasks.some((task) => task.state === "BLOCKED")) return false;
   if (tasks.some((task) => task.state === "RUNNING")) return false;
-  const satisfied = new Set(
-    tasks.filter((task) => dependencyIsSatisfied(task.state)).map((task) => task.id),
-  );
-  return !tasks.some((task) =>
-    task.state === "TODO" && task.dependsOn.every((id) => satisfied.has(id)));
+  const satisfied = new Set(tasks.filter((task) => dependencyIsSatisfied(task.state)).map((task) => task.id));
+  return !tasks.some((task) => task.state === "TODO" && task.dependsOn.every((id) => satisfied.has(id)));
 };
 
 // Resolve the blocker class of the selected task from its own controlling Run
@@ -454,11 +456,13 @@ export const executionAggregateIsBlocked = (
 // operator cancellation or an environmental/precondition block may be resumed
 // only while the signed material is still fresh. Unknown or absent controlling
 // facts fail closed.
-export const executionBlockerResolved = (input: Readonly<{
-  taskId: ExecutionTaskId;
-  history: readonly Run[];
-  materialFresh: boolean;
-}>): boolean => {
+export const executionBlockerResolved = (
+  input: Readonly<{
+    taskId: ExecutionTaskId;
+    history: readonly Run[];
+    materialFresh: boolean;
+  }>,
+): boolean => {
   if (!input.materialFresh) return false;
   const runs = input.history
     .filter((run) => run.executionTaskId === input.taskId)
@@ -470,8 +474,7 @@ export const executionBlockerResolved = (input: Readonly<{
   if (last === undefined) return false;
   if (last.status === "CANCELLED") return true;
   if (last.status !== "FAILED" && last.status !== "BLOCKED") return false;
-  return last.terminalClassification === "PRECONDITION_FAILED" ||
-    last.terminalClassification === "ENVIRONMENT_BLOCKED";
+  return last.terminalClassification === "PRECONDITION_FAILED" || last.terminalClassification === "ENVIRONMENT_BLOCKED";
 };
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
@@ -481,32 +484,26 @@ const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 // failure; callers classify by the typed predicate, never by "any ZodError".
 const deterministicTaskBlockFailureCode = "DETERMINISTIC_PLAN_TASK_BLOCK";
 
-export type DeterministicTaskBlockFailure = TypeError & Readonly<{
-  readonly deterministicTaskBlockFailure: typeof deterministicTaskBlockFailureCode;
-}>;
+export type DeterministicTaskBlockFailure = TypeError &
+  Readonly<{
+    readonly deterministicTaskBlockFailure: typeof deterministicTaskBlockFailureCode;
+  }>;
 
-export const deterministicTaskBlockFailure = (
-  message: string,
-  cause?: unknown,
-): DeterministicTaskBlockFailure => {
+export const deterministicTaskBlockFailure = (message: string, cause?: unknown): DeterministicTaskBlockFailure => {
   const marker: Readonly<{
     deterministicTaskBlockFailure: typeof deterministicTaskBlockFailureCode;
   }> = { deterministicTaskBlockFailure: deterministicTaskBlockFailureCode };
   return Object.assign(new TypeError(message, { cause }), marker);
 };
 
-export const isDeterministicTaskBlockFailure = (
-  error: unknown,
-): error is DeterministicTaskBlockFailure =>
+export const isDeterministicTaskBlockFailure = (error: unknown): error is DeterministicTaskBlockFailure =>
   error instanceof TypeError &&
   "deterministicTaskBlockFailure" in error &&
   error.deterministicTaskBlockFailure === deterministicTaskBlockFailureCode;
 
 export const parseSignedPlan = (planBytes: Uint8Array) => {
   const planText = utf8Decoder.decode(planBytes);
-  const matches = [
-    ...planText.matchAll(/^[ \t]*```order-tasks[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```[ \t]*$/gm),
-  ];
+  const matches = [...planText.matchAll(/^[ \t]*```order-tasks[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```[ \t]*$/gm)];
   if (matches.length !== 1 || matches[0]?.[1] === undefined) {
     throw deterministicTaskBlockFailure("signed PLAN must contain exactly one order-tasks block");
   }
@@ -526,12 +523,11 @@ export const parseSignedPlan = (planBytes: Uint8Array) => {
   const match = matches[0]!;
   return {
     taskBlock,
-    prose: planText.slice(0, match.index) + "\n" + planText.slice(match.index + match[0].length),
+    prose: `${planText.slice(0, match.index)}\n${planText.slice(match.index + match[0].length)}`,
   };
 };
 
-export const parseSignedTaskBlockFromPlan = (planBytes: Uint8Array) =>
-  parseSignedPlan(planBytes).taskBlock;
+export const parseSignedTaskBlockFromPlan = (planBytes: Uint8Array) => parseSignedPlan(planBytes).taskBlock;
 
 export const admitSignedTaskBlockForSchema = (
   schemaId: WorkItem["schemaId"],
@@ -558,8 +554,7 @@ export const admitSignedTaskBlockForSchema = (
       ["concernIds", task.concernIds.length],
     ] as const) {
       if (count === 0) {
-        throw deterministicTaskBlockFailure(
-          `current v2 signed task ${task.id} requires non-empty ${field}`);
+        throw deterministicTaskBlockFailure(`current v2 signed task ${task.id} requires non-empty ${field}`);
       }
     }
   }
@@ -571,17 +566,22 @@ export const admitSignedTaskBlockForSchema = (
  * entitlement recovery remain admitted operator predicates. */
 export const executionTaskActionIsAdmitted = (
   workItem: Pick<WorkItem, "stage" | "status">,
-  task: Pick<ExecutionTask, "state">, action: ExecutionTaskAction,
-  latestRun: Run | null, active: boolean,
+  task: Pick<ExecutionTask, "state">,
+  action: ExecutionTaskAction,
+  latestRun: Run | null,
+  active: boolean,
 ): boolean => {
   if (workItem.stage !== "EXECUTION") return false;
   switch (action) {
     case "START":
     case "CONTINUE":
       return false;
-    case "CANCEL": return workItem.status === "ACTIVE" && task.state === "RUNNING" && latestRun !== null && active;
-    case "RESUME": return task.state === "BLOCKED" && latestRun !== null && !active;
-    case "RETURN_EXHAUSTED": return workItem.status === "BLOCKED" && task.state === "BLOCKED" && latestRun !== null && !active;
+    case "CANCEL":
+      return workItem.status === "ACTIVE" && task.state === "RUNNING" && latestRun !== null && active;
+    case "RESUME":
+      return task.state === "BLOCKED" && latestRun !== null && !active;
+    case "RETURN_EXHAUSTED":
+      return workItem.status === "BLOCKED" && task.state === "BLOCKED" && latestRun !== null && !active;
   }
 };
 
@@ -603,16 +603,20 @@ export type CriterionVerificationSignoff = Readonly<{
   cumulativeBoundaries?: Readonly<Record<AuthorityRef, string>>;
 }>;
 
-export const assertCriterionVerificationSufficiency = (
-  input: CriterionVerificationSignoff,
-): void => {
-  if (input.plan.role !== "PLAN" || input.r3.role !== "R3" ||
-      input.plan.id.length === 0 || input.r3.id.length === 0 ||
-      input.plan.sha256.length === 0 || input.r3.sha256.length === 0 ||
-      !input.workItemSourceBound ||
-      !input.r3ConformanceOutputArtifactRefIds.includes(input.plan.id)) {
+export const assertCriterionVerificationSufficiency = (input: CriterionVerificationSignoff): void => {
+  if (
+    input.plan.role !== "PLAN" ||
+    input.r3.role !== "R3" ||
+    input.plan.id.length === 0 ||
+    input.r3.id.length === 0 ||
+    input.plan.sha256.length === 0 ||
+    input.r3.sha256.length === 0 ||
+    !input.workItemSourceBound ||
+    !input.r3ConformanceOutputArtifactRefIds.includes(input.plan.id)
+  ) {
     throw deterministicTaskBlockFailure(
-      "criterion verification requires exact current PLAN/R3, source and conformance binding");
+      "criterion verification requires exact current PLAN/R3, source and conformance binding",
+    );
   }
   const taskIds = new Set<string>();
   const ownersByRef = new Map<AuthorityRef, string>();
@@ -630,36 +634,56 @@ export const assertCriterionVerificationSufficiency = (
       if (owner !== undefined && owner !== task.id) {
         const boundary = input.cumulativeBoundaries?.[ref];
         if (boundary === undefined || !taskIds.has(boundary))
-          throw deterministicTaskBlockFailure(`signed criterion ${ref} lacks one exact cumulative implementation boundary`);
+          throw deterministicTaskBlockFailure(
+            `signed criterion ${ref} lacks one exact cumulative implementation boundary`,
+          );
       } else {
         ownersByRef.set(ref, task.id);
       }
     }
     if (task.acceptanceRefs.length > 0 && task.gateIds.length === 0)
       throw deterministicTaskBlockFailure(
-        `signed task ${task.id} has acceptance criteria without an executable verification gate`);
+        `signed task ${task.id} has acceptance criteria without an executable verification gate`,
+      );
   }
   for (const [ref, boundary] of Object.entries(input.cumulativeBoundaries ?? {})) {
     if (!taskIds.has(boundary))
       throw deterministicTaskBlockFailure(`cumulative verification boundary names no signed task for ${ref}`);
-    if (!input.tasks.some(task => task.id === boundary && task.acceptanceRefs.includes(ref as AuthorityRef) && task.gateIds.length > 0))
-      throw deterministicTaskBlockFailure(`cumulative verification boundary lacks exact criterion/gate identity for ${ref}`);
+    if (
+      !input.tasks.some(
+        (task) => task.id === boundary && task.acceptanceRefs.includes(ref as AuthorityRef) && task.gateIds.length > 0,
+      )
+    )
+      throw deterministicTaskBlockFailure(
+        `cumulative verification boundary lacks exact criterion/gate identity for ${ref}`,
+      );
   }
 };
 
 /** P6 §38.1/38.3: final settlement admits a criterion only from actual
  * admitted independent proof inputs over exact existing canonical identities. */
-export const criterionProofIsAdmitted = (input: Readonly<{
-  task: Pick<ExecutionTask, "id" | "acceptanceRefs" | "gateIds">;
-  acceptanceRef: AuthorityRef;
-  gate: Readonly<{ gateId: string; evidence: readonly EvidenceRef[] }> | null;
-  review: Readonly<{ role: RunRole; workItemId: WorkItemId; executionTaskId: ExecutionTaskId | null; evidence: readonly EvidenceRef[] }> | null;
-}>): boolean => {
+export const criterionProofIsAdmitted = (
+  input: Readonly<{
+    task: Pick<ExecutionTask, "id" | "acceptanceRefs" | "gateIds">;
+    acceptanceRef: AuthorityRef;
+    gate: Readonly<{ gateId: string; evidence: readonly EvidenceRef[] }> | null;
+    review: Readonly<{
+      role: RunRole;
+      workItemId: WorkItemId;
+      executionTaskId: ExecutionTaskId | null;
+      evidence: readonly EvidenceRef[];
+    }> | null;
+  }>,
+): boolean => {
   if (!input.task.acceptanceRefs.includes(input.acceptanceRef)) return false;
-  if (input.gate === null || !input.task.gateIds.includes(input.gate.gateId) ||
-      input.gate.evidence.length === 0) return false;
-  if (input.review === null || input.review.role !== "REVIEWER" ||
-      input.review.executionTaskId !== input.task.id ||
-      input.review.evidence.length === 0) return false;
+  if (input.gate === null || !input.task.gateIds.includes(input.gate.gateId) || input.gate.evidence.length === 0)
+    return false;
+  if (
+    input.review === null ||
+    input.review.role !== "REVIEWER" ||
+    input.review.executionTaskId !== input.task.id ||
+    input.review.evidence.length === 0
+  )
+    return false;
   return true;
 };

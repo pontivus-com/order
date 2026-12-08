@@ -1,11 +1,28 @@
-import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  constants,
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
-import { ProjectManifestSchema, RepositoryPathSchema, Sha256Schema, type ProjectManifest, type RepositoryPath, type Sha256 } from "../core/contracts.ts";
+import {
+  type ProjectManifest,
+  ProjectManifestSchema,
+  type RepositoryPath,
+  RepositoryPathSchema,
+  type Sha256,
+  Sha256Schema,
+} from "../core/contracts.ts";
+import { gitOperationActive } from "./documentation-git";
 import { parseProjectManifestText, validateProjectManifestResolution } from "./project.ts";
 import { proveRepositoryRoot, replaceWorkingTreeFile } from "./repository.ts";
 import { sha256, sha256Text } from "./runtime.ts";
-import { gitOperationActive } from "./documentation-git";
 
 export type PreparedWorkItemsRootMigration = Readonly<{
   repositoryRoot: string;
@@ -25,10 +42,7 @@ export type StagedWorkItemsRootMigration = Readonly<
   PreparedWorkItemsRootMigration & { targetCreated: boolean; sourceTree: TreeSnapshot }
 >;
 
-const repositoryContainedAbsolute = (
-  repositoryRoot: string,
-  path: RepositoryPath,
-): string => {
+const repositoryContainedAbsolute = (repositoryRoot: string, path: RepositoryPath): string => {
   const absolute = resolve(repositoryRoot, RepositoryPathSchema.parse(path));
   if (absolute === repositoryRoot || !absolute.startsWith(repositoryRoot + sep)) {
     throw new TypeError("WorkItem document root must remain inside the repository");
@@ -53,29 +67,21 @@ const manifestNewline = (text: string): "\n" | "\r\n" => {
   return crlf ? "\r\n" : "\n";
 };
 
-const semanticManifestWithRoot = (
-  manifest: ProjectManifest,
-  targetWorkItemsRoot: RepositoryPath,
-): ProjectManifest =>
+const semanticManifestWithRoot = (manifest: ProjectManifest, targetWorkItemsRoot: RepositoryPath): ProjectManifest =>
   ProjectManifestSchema.parse({
     ...manifest,
     workItems: { root: targetWorkItemsRoot },
   });
 
-const mutateWorkItemsRootText = (
-  beforeText: string,
-  targetWorkItemsRoot: RepositoryPath,
-): string => {
+const mutateWorkItemsRootText = (beforeText: string, targetWorkItemsRoot: RepositoryPath): string => {
   const newline = manifestNewline(beforeText);
   const lines = beforeText.split(newline);
-  const table = lines.findIndex((line) =>
-    /^\s*\[workItems\]\s*(?:#.*)?$/.test(line)
-  );
+  const table = lines.findIndex((line) => /^\s*\[workItems\]\s*(?:#.*)?$/.test(line));
   const encoded = JSON.stringify(targetWorkItemsRoot);
 
   if (table < 0) {
     const separator = beforeText.endsWith(newline) ? "" : newline;
-    return beforeText + separator + "[workItems]" + newline + "root = " + encoded + newline;
+    return `${beforeText + separator}[workItems]${newline}root = ${encoded}${newline}`;
   }
 
   let end = lines.length;
@@ -94,28 +100,20 @@ const mutateWorkItemsRootText = (
     throw new TypeError("workItems.root cannot be minimally mutated because it is duplicated");
   }
   if (rootIndices.length === 0) {
-    lines.splice(table + 1, 0, "root = " + encoded);
+    lines.splice(table + 1, 0, `root = ${encoded}`);
     return lines.join(newline);
   }
 
   const index = rootIndices[0]!;
-  const match = /^(\s*root\s*=\s*)(?:"(?:[^"\\]|\\.)*"|'[^']*')(\s*(?:#.*)?)$/.exec(
-    lines[index]!,
-  );
+  const match = /^(\s*root\s*=\s*)(?:"(?:[^"\\]|\\.)*"|'[^']*')(\s*(?:#.*)?)$/.exec(lines[index]!);
   if (match === null) {
-    throw new TypeError(
-      "workItems.root cannot be safely minimally mutated from its current TOML representation",
-    );
+    throw new TypeError("workItems.root cannot be safely minimally mutated from its current TOML representation");
   }
   lines[index] = match[1]! + encoded + match[2]!;
   return lines.join(newline);
 };
 
-const replaceManifestExpected = (
-  repositoryRoot: string,
-  expectedSha256: Sha256,
-  text: string,
-): void => {
+const replaceManifestExpected = (repositoryRoot: string, expectedSha256: Sha256, text: string): void => {
   const result = replaceWorkingTreeFile(
     repositoryRoot,
     "pontivus-order.toml",
@@ -175,20 +173,24 @@ const requireTreeSubset = (observed: TreeSnapshot, expected: TreeSnapshot): void
     throw new TypeError("WorkItem document root mode changed");
   }
   for (const entry of observed.directories) {
-    if (!expected.directories.some(value => value.path === entry.path && value.mode === entry.mode)) {
-      throw new TypeError("WorkItem document directory changed: " + entry.path);
+    if (!expected.directories.some((value) => value.path === entry.path && value.mode === entry.mode)) {
+      throw new TypeError(`WorkItem document directory changed: ${entry.path}`);
     }
   }
   for (const entry of observed.files) {
-    if (!expected.files.some(value => value.path === entry.path && value.mode === entry.mode && value.sha256 === entry.sha256)) {
-      throw new TypeError("WorkItem document file changed: " + entry.path);
+    if (
+      !expected.files.some(
+        (value) => value.path === entry.path && value.mode === entry.mode && value.sha256 === entry.sha256,
+      )
+    ) {
+      throw new TypeError(`WorkItem document file changed: ${entry.path}`);
     }
   }
 };
 
 const requireExactTree = (root: string, expected: TreeSnapshot): void => {
   if (!treeSnapshotsEqual(treeSnapshot(root), expected)) {
-    throw new TypeError("WorkItem document tree differs from the retained migration snapshot: " + root);
+    throw new TypeError(`WorkItem document tree differs from the retained migration snapshot: ${root}`);
   }
 };
 
@@ -203,7 +205,9 @@ const restoreMissingTreeEntries = (source: string, target: string, expected: Tre
     mkdirSync(target, { mode: expected.rootMode });
     chmodSync(target, expected.rootMode);
   }
-  const directories = [...expected.directories].sort((left, right) => left.path.split("/").length - right.path.split("/").length);
+  const directories = [...expected.directories].sort(
+    (left, right) => left.path.split("/").length - right.path.split("/").length,
+  );
   for (const entry of directories) {
     const targetPath = join(target, entry.path);
     if (lstatSync(targetPath, { throwIfNoEntry: false }) === undefined) {
@@ -253,10 +257,7 @@ export const prepareWorkItemsRootMigration = async (
 
   const oldRootAbsolute = repositoryContainedAbsolute(repositoryRoot, oldWorkItemsRoot);
   const targetRootAbsolute = repositoryContainedAbsolute(repositoryRoot, target);
-  if (
-    targetRootAbsolute.startsWith(oldRootAbsolute + sep) ||
-    oldRootAbsolute.startsWith(targetRootAbsolute + sep)
-  ) {
+  if (targetRootAbsolute.startsWith(oldRootAbsolute + sep) || oldRootAbsolute.startsWith(targetRootAbsolute + sep)) {
     throw new TypeError("current and target WorkItem document roots may not overlap");
   }
 
@@ -290,9 +291,7 @@ export const prepareWorkItemsRootMigration = async (
   };
 };
 
-export const stageWorkItemsRootMigration = (
-  prepared: PreparedWorkItemsRootMigration,
-): StagedWorkItemsRootMigration => {
+export const stageWorkItemsRootMigration = (prepared: PreparedWorkItemsRootMigration): StagedWorkItemsRootMigration => {
   const sourceTree = treeSnapshot(prepared.oldRootAbsolute);
   const targetExisted = lstatSync(prepared.targetRootAbsolute, { throwIfNoEntry: false }) !== undefined;
   if (targetExisted) {
@@ -318,25 +317,20 @@ export const stageWorkItemsRootMigration = (
       requireTreeSubset(treeSnapshot(prepared.targetRootAbsolute), sourceTree);
       rmSync(prepared.targetRootAbsolute, { recursive: true, force: false });
     } catch (compensationError) {
-      throw new AggregateError([error, compensationError], "partial WorkItem tree copy retained; compensation is unproved");
+      throw new AggregateError(
+        [error, compensationError],
+        "partial WorkItem tree copy retained; compensation is unproved",
+      );
     }
     throw error;
   }
 };
 
-export const activateWorkItemsRootManifest = (
-  migration: StagedWorkItemsRootMigration,
-): void => {
-  replaceManifestExpected(
-    migration.repositoryRoot,
-    migration.beforeManifestSha256,
-    migration.afterText,
-  );
+export const activateWorkItemsRootManifest = (migration: StagedWorkItemsRootMigration): void => {
+  replaceManifestExpected(migration.repositoryRoot, migration.beforeManifestSha256, migration.afterText);
 };
 
-export const verifyWorkItemsRootMigration = async (
-  migration: StagedWorkItemsRootMigration,
-): Promise<void> => {
+export const verifyWorkItemsRootMigration = async (migration: StagedWorkItemsRootMigration): Promise<void> => {
   const text = readFileSync(migration.manifestPath, "utf8");
   if (sha256Text(text) !== migration.afterManifestSha256) {
     throw new TypeError("migrated project manifest bytes do not match prepared bytes");
@@ -350,9 +344,7 @@ export const verifyWorkItemsRootMigration = async (
   requireExactTree(migration.targetRootAbsolute, migration.sourceTree);
 };
 
-export const finalizeWorkItemsRootMigration = (
-  migration: StagedWorkItemsRootMigration,
-): void => {
+export const finalizeWorkItemsRootMigration = (migration: StagedWorkItemsRootMigration): void => {
   requireExactTree(migration.oldRootAbsolute, migration.sourceTree);
   requireExactTree(migration.targetRootAbsolute, migration.sourceTree);
   if (sha256Text(readFileSync(migration.manifestPath, "utf8")) !== migration.afterManifestSha256) {
@@ -375,16 +367,14 @@ export const rollbackWorkItemsRootMigration = (
   restoreMissingTreeEntries(migration.targetRootAbsolute, migration.oldRootAbsolute, migration.sourceTree);
   requireExactTree(migration.oldRootAbsolute, migration.sourceTree);
   const currentManifestSha256 = sha256Text(readFileSync(migration.manifestPath, "utf8"));
-  if (currentManifestSha256 !== migration.beforeManifestSha256 &&
-      currentManifestSha256 !== migration.afterManifestSha256) {
+  if (
+    currentManifestSha256 !== migration.beforeManifestSha256 &&
+    currentManifestSha256 !== migration.afterManifestSha256
+  ) {
     throw new TypeError("project manifest changed during WorkItem document-root migration rollback");
   }
   if (currentManifestSha256 === migration.afterManifestSha256) {
-    replaceManifestExpected(
-      migration.repositoryRoot,
-      migration.afterManifestSha256,
-      migration.beforeText,
-    );
+    replaceManifestExpected(migration.repositoryRoot, migration.afterManifestSha256, migration.beforeText);
   }
   if (sha256Text(readFileSync(migration.manifestPath, "utf8")) !== migration.beforeManifestSha256) {
     throw new TypeError("restored WorkItem document manifest is unproved");

@@ -1,31 +1,49 @@
-import type { ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Markdown } from "@astryxdesign/core/Markdown";
+import { useQuery } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 
-import { MarkdownTextSchema, type ArtifactRef, type Run, type RunEvent, type Sha256, type WorkItem, type WorkStage } from "../../src/core/contracts.ts";
-import * as api from "./http.ts";
-import { workbenchQueryKeys } from "./query-keys.ts";
-
+import {
+  type ArtifactRef,
+  MarkdownTextSchema,
+  type Run,
+  type RunEvent,
+  type Sha256,
+  type WorkItem,
+  type WorkStage,
+} from "../../src/core/contracts.ts";
+import { admittedStageCompletion, type StageRunInteraction } from "../../src/core/stage-admission";
+import type { CurrentAttentionTag, MaterialPresentationState } from "../../src/core/workflow-observation";
 
 import { StageRunMaterial } from "./ActivityWorkspace.tsx";
 import { ReadOnlyLifecycleDocumentMaterial } from "./DocumentWorkspace.tsx";
 import { EvidenceViewer } from "./EvidenceViewer.tsx";
-import { exactReadinessPackageDocuments, lifecycleArtifactLabel, materialPresentationStateLabel, readinessOutcomeLabel, runIsActive, runStatusLabel, type ActivityDraft, type ActivityDraftUpdate, type EvidenceSelection, type ProposalSelection, type RunEventDetailSelection, type WorkflowMaterial } from "./workbench-presentation.ts";
-import { eventEvidence, type ActivityTimelineViewState } from "./run-event-presentation.ts";
+import * as api from "./http.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
-import { WorkbenchResourceList } from "./primitives/WorkbenchResourceList.tsx";
-import { WorkbenchSectionHeader } from "./primitives/WorkbenchSectionHeader.tsx";
-import { WorkbenchReview } from "./primitives/WorkbenchReview.tsx";
-import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchIcon } from "./primitives/WorkbenchIcon.tsx";
-import { admittedStageCompletion, type StageRunInteraction } from "../../src/core/stage-admission";
-import type { CurrentAttentionTag, MaterialPresentationState } from "../../src/core/workflow-observation";
+import { WorkbenchResourceList } from "./primitives/WorkbenchResourceList.tsx";
+import { WorkbenchReview } from "./primitives/WorkbenchReview.tsx";
+import { WorkbenchSectionHeader } from "./primitives/WorkbenchSectionHeader.tsx";
+import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
+import { workbenchQueryKeys } from "./query-keys.ts";
+import { type ActivityTimelineViewState, eventEvidence } from "./run-event-presentation.ts";
+import {
+  type ActivityDraft,
+  type ActivityDraftUpdate,
+  type EvidenceSelection,
+  exactReadinessPackageDocuments,
+  lifecycleArtifactLabel,
+  materialPresentationStateLabel,
+  type ProposalSelection,
+  type RunEventDetailSelection,
+  readinessOutcomeLabel,
+  runIsActive,
+  runStatusLabel,
+  type WorkflowMaterial,
+} from "./workbench-presentation.ts";
 
 const decodeCanonicalMarkdown = (bytes: Uint8Array): string | null => {
   try {
-    const parsed = MarkdownTextSchema.safeParse(
-      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-    );
+    const parsed = MarkdownTextSchema.safeParse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
@@ -48,8 +66,8 @@ const readinessFindingsMarkdown = (markdown: string): string | null => {
     }
     const heading = fence === null ? /^(#{1,6})\s+(.+?)\s*$/.exec(line) : null;
     if (heading !== null) {
-      const level = heading[1]!.length;
-      const label = heading[2]!.trim().toLowerCase();
+      const level = heading[1]?.length;
+      const label = heading[2]?.trim().toLowerCase();
       if (excludedHeadingLevel !== null && level > excludedHeadingLevel) continue;
       excludedHeadingLevel = label === "readiness verdict" || label === "verdict" ? level : null;
       if (excludedHeadingLevel !== null || level === 1) continue;
@@ -86,7 +104,8 @@ export const ReadinessWorkspace = ({
   onOpenEvidence,
   onOpenProposalReview,
   onOpenEventDetail,
-  timelineView, onTimelineViewChange,
+  timelineView,
+  onTimelineViewChange,
   onReturnFromTransient,
   onContextDocumentChange,
   onMutationRefresh,
@@ -134,13 +153,18 @@ export const ReadinessWorkspace = ({
         right.id.localeCompare(left.id),
     );
   const latestRun = stageRuns[0] ?? null;
-  const selectedRun = material.kind === "STAGE_RUN"
-    ? stageRuns.find(run => run.id === material.runId) ?? null : latestRun;
-  const completion = selectedRun === null ? null :
-    admittedStageCompletion(workItem.id, selectedRun, runEvents);
-  const matchingArtifacts = completion === null ? [] :
-    artifacts.filter(artifact => artifact.id === completion.artifactRefIds[0] &&
-      artifact.workItemId === workItem.id && artifact.role === "R3");
+  const selectedRun =
+    material.kind === "STAGE_RUN" ? (stageRuns.find((run) => run.id === material.runId) ?? null) : latestRun;
+  const completion = selectedRun === null ? null : admittedStageCompletion(workItem.id, selectedRun, runEvents);
+  const matchingArtifacts =
+    completion === null
+      ? []
+      : artifacts.filter(
+          (artifact) =>
+            artifact.id === completion.artifactRefIds[0] &&
+            artifact.workItemId === workItem.id &&
+            artifact.role === "R3",
+        );
   const readinessArtifact = matchingArtifacts.length === 1 ? matchingArtifacts[0]! : null;
   const readinessContentQuery = useQuery({
     queryKey: workbenchQueryKeys.artifactContent(readinessArtifact?.id ?? null),
@@ -153,17 +177,16 @@ export const ReadinessWorkspace = ({
     enabled: readinessArtifact !== null,
   });
   const readinessMarkdown =
-    readinessContentQuery.data === undefined
-      ? null
-      : decodeCanonicalMarkdown(readinessContentQuery.data);
-  const findingsMarkdown =
-    readinessMarkdown === null
-      ? null
-      : readinessFindingsMarkdown(readinessMarkdown);
+    readinessContentQuery.data === undefined ? null : decodeCanonicalMarkdown(readinessContentQuery.data);
+  const findingsMarkdown = readinessMarkdown === null ? null : readinessFindingsMarkdown(readinessMarkdown);
 
-  const outcome = completion?.completion.stage === "R3" &&
-    readinessArtifact !== null && readinessContentQuery.isSuccess &&
-    readinessMarkdown !== null ? completion.completion.outcome : null;
+  const outcome =
+    completion?.completion.stage === "R3" &&
+    readinessArtifact !== null &&
+    readinessContentQuery.isSuccess &&
+    readinessMarkdown !== null
+      ? completion.completion.outcome
+      : null;
 
   const verdict =
     outcome !== null
@@ -180,38 +203,38 @@ export const ReadinessWorkspace = ({
                 ? "No recorded verdict"
                 : "Review in progress";
   const readyForSignoff = outcome !== null && verdict === "Ready for sign-off";
-  const verdictTone =
-    readyForSignoff
-      ? "success"
-      : outcome !== null
-        ? "warning"
-        : latestRun?.status === "BLOCKED" || latestRun?.status === "FAILED"
-          ? "danger"
-          : latestRun === null || latestRun.status === "CANCELLED"
-            ? "neutral"
-            : latestRun.status === "COMPLETED"
-              ? "warning"
-              : "info";
-  const verdictDescription =
-    readyForSignoff
-      ? "The package passed readiness review. Human authorization takes place in Approval."
-      : outcome === null
-        ? latestRun === null
-          ? "Start the independent review of the exact package."
-          : latestRun.status === "FAILED" || latestRun.status === "BLOCKED"
-            ? "The review has not established readiness. Resolve the current review condition."
-            : "The independent review has not yet recorded a verdict."
-        : outcome.startsWith("RETURN_TO_")
-          ? "Readiness returned ownership to the upstream stage named in the findings."
-          : "The review did not establish readiness for sign-off.";
+  const verdictTone = readyForSignoff
+    ? "success"
+    : outcome !== null
+      ? "warning"
+      : latestRun?.status === "BLOCKED" || latestRun?.status === "FAILED"
+        ? "danger"
+        : latestRun === null || latestRun.status === "CANCELLED"
+          ? "neutral"
+          : latestRun.status === "COMPLETED"
+            ? "warning"
+            : "info";
+  const verdictDescription = readyForSignoff
+    ? "The package passed readiness review. Human authorization takes place in Approval."
+    : outcome === null
+      ? latestRun === null
+        ? "Start the independent review of the exact package."
+        : latestRun.status === "FAILED" || latestRun.status === "BLOCKED"
+          ? "The review has not established readiness. Resolve the current review condition."
+          : "The independent review has not yet recorded a verdict."
+      : outcome.startsWith("RETURN_TO_")
+        ? "Readiness returned ownership to the upstream stage named in the findings."
+        : "The review did not establish readiness for sign-off.";
 
   const prospectivePackageQuery = useQuery({
     queryKey: workbenchQueryKeys.signoffPackage(workItem.id),
     queryFn: () => api.getSignoffPackage(workItem.id),
     enabled: readinessArtifact !== null && workItem.stage === "AWAITING_SIGNOFF",
   });
-  const prospectiveHash = workItem.stage === "AWAITING_SIGNOFF" &&
-    prospectivePackageQuery.isSuccess && !prospectivePackageQuery.isFetching ? prospectivePackageQuery.data.packageHash : null;
+  const prospectiveHash =
+    workItem.stage === "AWAITING_SIGNOFF" && prospectivePackageQuery.isSuccess && !prospectivePackageQuery.isFetching
+      ? prospectivePackageQuery.data.packageHash
+      : null;
   const prospectiveClosureQuery = useQuery({
     queryKey: workbenchQueryKeys.signoffPackageArtifacts(workItem.id, prospectiveHash),
     queryFn: () => {
@@ -226,9 +249,12 @@ export const ReadinessWorkspace = ({
     queryFn: () => api.listApprovals(workItem.id),
     enabled: readinessArtifact !== null,
   });
-  const matchingApproval = readinessArtifact === null ? null :
-    approvalHistoryQuery.data?.find(approval => approval.workItemId === workItem.id &&
-      approval.r3ArtifactRefId === readinessArtifact.id) ?? null;
+  const matchingApproval =
+    readinessArtifact === null
+      ? null
+      : (approvalHistoryQuery.data?.find(
+          (approval) => approval.workItemId === workItem.id && approval.r3ArtifactRefId === readinessArtifact.id,
+        ) ?? null);
   const signedClosureQuery = useQuery({
     queryKey: workbenchQueryKeys.approvalArtifacts(workItem.id, matchingApproval?.id ?? null),
     queryFn: () => {
@@ -242,65 +268,66 @@ export const ReadinessWorkspace = ({
   // are inspection inputs, not a claim about a reviewed dependency closure.
   const beforeReview = workItem.stage === "R3" && latestRun === null;
   const packageArtifacts = beforeReview
-    ? currentLifecycleArtifacts.filter(artifact => artifact.workItemId === workItem.id &&
-      (artifact.role === "R1" || artifact.role === "R2" || artifact.role === "DESIGN" || artifact.role === "PLAN"))
-    : readinessArtifact === null ? null :
-    (prospectiveHash !== null && prospectiveClosureQuery.isSuccess && !prospectiveClosureQuery.isFetching
-      ? exactReadinessPackageDocuments(readinessArtifact, prospectiveClosureQuery.data) : null) ??
-    (matchingApproval !== null && signedClosureQuery.isSuccess && !signedClosureQuery.isFetching
-      ? exactReadinessPackageDocuments(readinessArtifact, signedClosureQuery.data) : null);
-  const packagePending = readinessArtifact !== null && (approvalHistoryQuery.isFetching ||
-    (workItem.stage === "AWAITING_SIGNOFF" && prospectivePackageQuery.isFetching) ||
-    (prospectiveHash !== null && prospectiveClosureQuery.isFetching) ||
-    (matchingApproval !== null && signedClosureQuery.isFetching));
+    ? currentLifecycleArtifacts.filter(
+        (artifact) =>
+          artifact.workItemId === workItem.id &&
+          (artifact.role === "R1" || artifact.role === "R2" || artifact.role === "DESIGN" || artifact.role === "PLAN"),
+      )
+    : readinessArtifact === null
+      ? null
+      : ((prospectiveHash !== null && prospectiveClosureQuery.isSuccess && !prospectiveClosureQuery.isFetching
+          ? exactReadinessPackageDocuments(readinessArtifact, prospectiveClosureQuery.data)
+          : null) ??
+        (matchingApproval !== null && signedClosureQuery.isSuccess && !signedClosureQuery.isFetching
+          ? exactReadinessPackageDocuments(readinessArtifact, signedClosureQuery.data)
+          : null));
+  const packagePending =
+    readinessArtifact !== null &&
+    (approvalHistoryQuery.isFetching ||
+      (workItem.stage === "AWAITING_SIGNOFF" && prospectivePackageQuery.isFetching) ||
+      (prospectiveHash !== null && prospectiveClosureQuery.isFetching) ||
+      (matchingApproval !== null && signedClosureQuery.isFetching));
 
   const selectedSupportingArtifact =
     material.kind === "SUPPORTING_DOCUMENT"
-      ? artifacts.find((artifact) => artifact.id === material.artifactId) ?? null
+      ? (artifacts.find((artifact) => artifact.id === material.artifactId) ?? null)
       : null;
 
-  const selectedSupportingMaterialState = selectedSupportingArtifact === null
-    ? null : materialStateForArtifact(selectedSupportingArtifact);
+  const selectedSupportingMaterialState =
+    selectedSupportingArtifact === null ? null : materialStateForArtifact(selectedSupportingArtifact);
 
   const reviewMaterial =
-    readinessArtifact === null
-      ? (
-        <WorkbenchState
-          kind="empty"
-          title={latestRun === null ? "No review findings yet" : "No recorded review findings"}
-          description={latestRun === null
+    readinessArtifact === null ? (
+      <WorkbenchState
+        kind="empty"
+        title={latestRun === null ? "No review findings yet" : "No recorded review findings"}
+        description={
+          latestRun === null
             ? "Start Readiness review to obtain the independent findings."
-            : "The governed review findings will appear here when available."}
-        />
-      )
-      : readinessContentQuery.isPending
-        ? <WorkbenchState kind="loading" title="Loading readiness findings…" />
-        : readinessContentQuery.isError
-          ? (
-            <WorkbenchState
-              kind="error"
-              title="Readiness findings unavailable"
-              description="Use Governed review to inspect the complete readiness document."
-            />
-          )
-          : findingsMarkdown === null
-            ? (
-              <WorkbenchState
-                kind="empty"
-                title="No separate readiness findings were recorded"
-                description="Use Governed review to inspect the complete readiness document."
-              />
-            )
-            : (
-              <div>
-                <Markdown
-                  contentWidth="var(--order-prose-max-width)"
-                  contentAlign="start"
-                >
-                  {findingsMarkdown}
-                </Markdown>
-              </div>
-            );
+            : "The governed review findings will appear here when available."
+        }
+      />
+    ) : readinessContentQuery.isPending ? (
+      <WorkbenchState kind="loading" title="Loading readiness findings…" />
+    ) : readinessContentQuery.isError ? (
+      <WorkbenchState
+        kind="error"
+        title="Readiness findings unavailable"
+        description="Use Governed review to inspect the complete readiness document."
+      />
+    ) : findingsMarkdown === null ? (
+      <WorkbenchState
+        kind="empty"
+        title="No separate readiness findings were recorded"
+        description="Use Governed review to inspect the complete readiness document."
+      />
+    ) : (
+      <div>
+        <Markdown contentWidth="var(--order-prose-max-width)" contentAlign="start">
+          {findingsMarkdown}
+        </Markdown>
+      </div>
+    );
 
   // Required-input attention is the canonical current-attention decision; the
   // browser only combines it with the selected material identity.
@@ -312,18 +339,25 @@ export const ReadinessWorkspace = ({
 
   // An adopted R3 draft is inspectable before conformance. It is not a
   // completed verdict or an exact reviewed package.
-  const currentDialogue = workItem.stage === "R3" &&
-    material.kind === "STAGE_RUN" && material.runId === currentRunId;
+  const currentDialogue = workItem.stage === "R3" && material.kind === "STAGE_RUN" && material.runId === currentRunId;
   const adoptedDraftEvent = currentDialogue
-    ? runEvents.findLast(event => event.runId === currentRunId &&
-        event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-        event.event.disposition === "ADOPTED")
+    ? runEvents.findLast(
+        (event) =>
+          event.runId === currentRunId &&
+          event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+          event.event.disposition === "ADOPTED",
+      )
     : undefined;
-  const adoptedDraftId = adoptedDraftEvent?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
-    ? adoptedDraftEvent.event.adoptedArtifactRefId : null;
-  const currentDraft = adoptedDraftId === null ? null :
-    currentLifecycleArtifacts.find(artifact =>
-      artifact.id === adoptedDraftId && artifact.workItemId === workItem.id && artifact.role === "R3") ?? null;
+  const adoptedDraftId =
+    adoptedDraftEvent?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
+      ? adoptedDraftEvent.event.adoptedArtifactRefId
+      : null;
+  const currentDraft =
+    adoptedDraftId === null
+      ? null
+      : (currentLifecycleArtifacts.find(
+          (artifact) => artifact.id === adoptedDraftId && artifact.workItemId === workItem.id && artifact.role === "R3",
+        ) ?? null);
   const draftMaterialState = currentDraft === null ? null : materialStateForArtifact(currentDraft);
 
   const selectedSecondary = (() => {
@@ -340,92 +374,96 @@ export const ReadinessWorkspace = ({
             selectedRunId={material.runId}
             stateNotice={currentDialogue ? reviewNotice : undefined}
             stateAction={currentDialogue ? reviewAction : undefined}
-            companion={currentDraft === null ? undefined : (
-              <WorkbenchSectionHeader title="Governed readiness draft"
-                description={draftMaterialState === null ? "Adopted — conformance required" : materialPresentationStateLabel(draftMaterialState)}
-                action={<WorkbenchAction label="Read readiness review"
-                  icon={<WorkbenchIcon name="document" />} iconOnly tone="ghost"
-                  onClick={() => onSelectMaterial({ kind: "SUPPORTING_DOCUMENT", artifactId: currentDraft.id })} />}
-              />
-            )}
+            companion={
+              currentDraft === null ? undefined : (
+                <WorkbenchSectionHeader
+                  title="Governed readiness draft"
+                  description={
+                    draftMaterialState === null
+                      ? "Adopted — conformance required"
+                      : materialPresentationStateLabel(draftMaterialState)
+                  }
+                  action={
+                    <WorkbenchAction
+                      label="Read readiness review"
+                      icon={<WorkbenchIcon name="document" />}
+                      iconOnly
+                      tone="ghost"
+                      onClick={() => onSelectMaterial({ kind: "SUPPORTING_DOCUMENT", artifactId: currentDraft.id })}
+                    />
+                  }
+                />
+              )
+            }
             currentRunId={workItem.stage === "R3" ? currentRunId : null}
             currentInteraction={workItem.stage === "R3" ? currentInteraction : null}
             currentCancellationAdmitted={workItem.stage === "R3" && currentCancellationAdmitted}
             currentAttention={currentAttention}
             focusedRequiredInputEventId={focusedRequiredInputEventId}
-            activityDraft={activityDraft} onActivityDraftChange={onActivityDraftChange}
+            activityDraft={activityDraft}
+            onActivityDraftChange={onActivityDraftChange}
             mutationsDisabled={mutationsDisabled}
             onRequiredInputFocused={onRequiredInputFocused}
-            onSelectedRunChange={(runId) =>
-              onSelectMaterial({ kind: "STAGE_RUN", runId })}
+            onSelectedRunChange={(runId) => onSelectMaterial({ kind: "STAGE_RUN", runId })}
             onOpenEvidence={onOpenEvidence}
             onOpenProposalReview={onOpenProposalReview}
             onOpenEventDetail={onOpenEventDetail}
             onOpenSourceClarification={onOpenSourceClarification}
-            timelineView={timelineView} onTimelineViewChange={onTimelineViewChange}
+            timelineView={timelineView}
+            onTimelineViewChange={onTimelineViewChange}
             onMutationRefresh={onMutationRefresh}
             onMutationError={onMutationError}
           />
         );
 
       case "SUPPORTING_DOCUMENT":
-        return selectedSupportingArtifact === null
-          ? (
-            <WorkbenchState
-              kind="empty"
-              title="Supporting document is no longer current"
-            />
-          )
-          : (
-            <ReadOnlyLifecycleDocumentMaterial
-              workItem={workItem}
-              artifactId={selectedSupportingArtifact.id}
-              materialState={selectedSupportingMaterialState}
-              historicalArtifact={selectedSupportingMaterialState?.tag === "HISTORICAL" || selectedSupportingMaterialState?.tag === "SIGNED_LOCKED" ? selectedSupportingArtifact : undefined}
-              onOpenArtifactEvidence={onOpenArtifactEvidence}
-              onContextDocumentChange={onContextDocumentChange}
-            />
-          );
-
-      case "EVIDENCE":
-        return (
-          <EvidenceViewer
-            selection={material.selection}
-            onBack={onReturnFromTransient}
+        return selectedSupportingArtifact === null ? (
+          <WorkbenchState kind="empty" title="Supporting document is no longer current" />
+        ) : (
+          <ReadOnlyLifecycleDocumentMaterial
+            workItem={workItem}
+            artifactId={selectedSupportingArtifact.id}
+            materialState={selectedSupportingMaterialState}
+            historicalArtifact={
+              selectedSupportingMaterialState?.tag === "HISTORICAL" ||
+              selectedSupportingMaterialState?.tag === "SIGNED_LOCKED"
+                ? selectedSupportingArtifact
+                : undefined
+            }
+            onOpenArtifactEvidence={onOpenArtifactEvidence}
+            onContextDocumentChange={onContextDocumentChange}
           />
         );
+
+      case "EVIDENCE":
+        return <EvidenceViewer selection={material.selection} onBack={onReturnFromTransient} />;
 
       default:
         return null;
     }
   })();
 
-  const historicalRunSelected =
-    material.kind === "STAGE_RUN" &&
-    material.runId !== currentRunId;
-  const activeDialogueSelected = material.kind === "STAGE_RUN" &&
-    currentInteraction !== null && currentInteraction.tag !== "CLOSED";
+  const historicalRunSelected = material.kind === "STAGE_RUN" && material.runId !== currentRunId;
+  const activeDialogueSelected =
+    material.kind === "STAGE_RUN" && currentInteraction !== null && currentInteraction.tag !== "CLOSED";
 
   if (
     selectedSecondary !== null &&
-    (
-      requiredInputOwnsAttention ||
+    (requiredInputOwnsAttention ||
       activeDialogueSelected ||
       historicalRunSelected ||
       material.kind === "SUPPORTING_DOCUMENT" ||
-      material.kind === "PROPOSAL"
-    )
+      material.kind === "PROPOSAL")
   ) {
     return (
-      <div className={material.kind === "SUPPORTING_DOCUMENT" ? "order-document-inspection" : "order-readiness-dialogue"} data-testid="review-workspace">
+      <div
+        className={material.kind === "SUPPORTING_DOCUMENT" ? "order-document-inspection" : "order-readiness-dialogue"}
+        data-testid="review-workspace"
+      >
         {requiredInputOwnsAttention ? null : (
           <div className="order-inline-actions">
             {material.kind === "PROPOSAL" ? reviewAction : null}
-            <WorkbenchAction
-              label="Back to Readiness review"
-              tone="ghost"
-              onClick={onReturnFromTransient}
-            />
+            <WorkbenchAction label="Back to Readiness review" tone="ghost" onClick={onReturnFromTransient} />
           </div>
         )}
         {selectedSecondary}
@@ -439,49 +477,39 @@ export const ReadinessWorkspace = ({
 
   const exactMaterialState = readinessArtifact === null ? null : materialStateForArtifact(readinessArtifact);
   const materialCurrentness =
-    exactMaterialState === null
-      ? undefined
-      : materialPresentationStateLabel(exactMaterialState);
-  const currentness =
-    materialCurrentness === verdict ? undefined : materialCurrentness;
+    exactMaterialState === null ? undefined : materialPresentationStateLabel(exactMaterialState);
+  const currentness = materialCurrentness === verdict ? undefined : materialCurrentness;
 
   const packageItems = [...(packageArtifacts ?? [])]
     .sort((left, right) => left.repositoryPath.localeCompare(right.repositoryPath))
     .map((artifact) => ({
-      id: "package-" + artifact.id,
+      id: `package-${artifact.id}`,
       label: lifecycleArtifactLabel(artifact.role),
       action: (
         <WorkbenchAction
-          label={"View " + lifecycleArtifactLabel(artifact.role)}
+          label={`View ${lifecycleArtifactLabel(artifact.role)}`}
           icon={<WorkbenchIcon name="document" />}
           tone="secondary"
           onClick={() =>
             onSelectMaterial({
               kind: "SUPPORTING_DOCUMENT",
               artifactId: artifact.id,
-            })}
+            })
+          }
         />
       ),
     }));
 
   const evidenceItems = stageRuns.flatMap((run) => {
-    const evidence = runEvents
-      .filter((event) => event.runId === run.id)
-      .flatMap((event) => eventEvidence(event));
-    const unique = [...new Map(
-      evidence.map((reference) => [reference.relativePath, reference] as const),
-    ).values()];
+    const evidence = runEvents.filter((event) => event.runId === run.id).flatMap((event) => eventEvidence(event));
+    const unique = [...new Map(evidence.map((reference) => [reference.relativePath, reference] as const)).values()];
     return unique.map((reference, index) => ({
-      id: "evidence-" + run.id + "-" + index,
-      label:
-        "Evidence " +
-        (index + 1) +
-        " · Attempt " +
-        run.attempt,
+      id: `evidence-${run.id}-${index}`,
+      label: `Evidence ${index + 1} · Attempt ${run.attempt}`,
       detail: reference.mediaType,
       action: (
         <WorkbenchAction
-          label={"Inspect evidence " + (index + 1) + " from Readiness attempt " + run.attempt}
+          label={`Inspect evidence ${index + 1} from Readiness attempt ${run.attempt}`}
           icon={<WorkbenchIcon name="evidence" />}
           tone="secondary"
           onClick={() =>
@@ -489,19 +517,20 @@ export const ReadinessWorkspace = ({
               kind: "EVIDENCE",
               runId: run.id,
               relativePath: reference.relativePath,
-            })}
+            })
+          }
         />
       ),
     }));
   });
 
   const attemptItems = stageRuns.map((run) => ({
-    id: "attempt-" + run.id,
-    label: "Attempt " + run.attempt,
-    detail: runStatusLabel(run.status) + " · " + new Date(run.startedAt).toLocaleString(),
+    id: `attempt-${run.id}`,
+    label: `Attempt ${run.attempt}`,
+    detail: `${runStatusLabel(run.status)} · ${new Date(run.startedAt).toLocaleString()}`,
     action: (
       <WorkbenchAction
-        label={"View Readiness attempt " + run.attempt}
+        label={`View Readiness attempt ${run.attempt}`}
         icon={<WorkbenchIcon name="dialogue" />}
         tone="secondary"
         onClick={() => onSelectMaterial({ kind: "STAGE_RUN", runId: run.id })}
@@ -523,15 +552,11 @@ export const ReadinessWorkspace = ({
         sections={[
           {
             id: "findings",
-            title: outcome?.startsWith("RETURN_TO_")
-              ? "Findings and return owner"
-              : "Findings",
+            title: outcome?.startsWith("RETURN_TO_") ? "Findings and return owner" : "Findings",
             content: (
               <>
                 {reviewNotice}
-                {outcome?.startsWith("RETURN_TO_") ? (
-                  <strong>{readinessOutcomeLabel(outcome)}</strong>
-                ) : null}
+                {outcome?.startsWith("RETURN_TO_") ? <strong>{readinessOutcomeLabel(outcome)}</strong> : null}
                 {reviewMaterial}
               </>
             ),
@@ -539,9 +564,19 @@ export const ReadinessWorkspace = ({
           {
             id: "governed-review",
             title: "Governed review",
-            content: readinessArtifact === null
-              ? <WorkbenchState kind="empty" title={latestRun === null ? "No governed review yet" : runIsActive(latestRun) ? "Readiness review is in progress" : "No governed review is available"} />
-              : (
+            content:
+              readinessArtifact === null ? (
+                <WorkbenchState
+                  kind="empty"
+                  title={
+                    latestRun === null
+                      ? "No governed review yet"
+                      : runIsActive(latestRun)
+                        ? "Readiness review is in progress"
+                        : "No governed review is available"
+                  }
+                />
+              ) : (
                 <WorkbenchAction
                   label="Read readiness review"
                   icon={<WorkbenchIcon name="document" />}
@@ -550,35 +585,50 @@ export const ReadinessWorkspace = ({
                     onSelectMaterial({
                       kind: "SUPPORTING_DOCUMENT",
                       artifactId: readinessArtifact.id,
-                    })}
+                    })
+                  }
                 />
               ),
           },
           {
             id: "package",
             title: beforeReview ? "Package documents before review" : "Package documents",
-            content: packageArtifacts === null
-              ? packagePending
-                ? <WorkbenchState kind="loading" title="Resolving exact reviewed package…" />
-                : <WorkbenchState kind="empty" title="Exact reviewed package unavailable"
-                    description="Package membership cannot be established for this Readiness result." />
-              : packageItems.length === 0
-                ? <WorkbenchState kind="empty" title="No package documents" />
-                : <WorkbenchResourceList items={packageItems} />,
+            content:
+              packageArtifacts === null ? (
+                packagePending ? (
+                  <WorkbenchState kind="loading" title="Resolving exact reviewed package…" />
+                ) : (
+                  <WorkbenchState
+                    kind="empty"
+                    title="Exact reviewed package unavailable"
+                    description="Package membership cannot be established for this Readiness result."
+                  />
+                )
+              ) : packageItems.length === 0 ? (
+                <WorkbenchState kind="empty" title="No package documents" />
+              ) : (
+                <WorkbenchResourceList items={packageItems} />
+              ),
           },
           {
             id: "evidence",
             title: "Evidence",
-            content: evidenceItems.length === 0
-              ? <WorkbenchState kind="empty" title="No readiness evidence" />
-              : <WorkbenchResourceList items={evidenceItems} />,
+            content:
+              evidenceItems.length === 0 ? (
+                <WorkbenchState kind="empty" title="No readiness evidence" />
+              ) : (
+                <WorkbenchResourceList items={evidenceItems} />
+              ),
           },
           {
             id: "attempts",
             title: "Readiness attempts",
-            content: attemptItems.length === 0
-              ? <WorkbenchState kind="empty" title="No readiness attempts" />
-              : <WorkbenchResourceList items={attemptItems} />,
+            content:
+              attemptItems.length === 0 ? (
+                <WorkbenchState kind="empty" title="No readiness attempts" />
+              ) : (
+                <WorkbenchResourceList items={attemptItems} />
+              ),
           },
         ]}
         decisions={reviewAction}

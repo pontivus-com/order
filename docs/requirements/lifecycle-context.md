@@ -387,7 +387,7 @@ Depending on the work, Design may create or amend applicable P4, P5, and P6 auth
 - P6 canonical contracts/specification;
 - scope/exclusions;
 - repository baseline;
-- declared module/boundary responsibilities and applicable architecture fitness gates;
+- declared semantic responsibility and effect boundaries with applicable validation obligations;
 - expected change surface;
 - required validation.
 
@@ -398,7 +398,7 @@ Execution context is selected from the verified signed Approval closure and immu
 **May decide:**
 
 - local implementation mechanics within the signed design and semantic scope;
-- the minimal same-layer physical decomposition required to preserve an already-resolved responsibility/effect boundary, provided it preserves canonical semantic ownership, public contracts, state meaning, dependency direction and authorized behavior and updates the architecture fitness sensor for any new production module.
+- the minimal same-layer physical decomposition required to preserve an already-resolved responsibility/effect boundary, provided it preserves canonical semantic ownership, public contracts, state meaning, dependency direction and authorized behavior. No source registration, module-count target or source-topology sensor applies; correctness is established by dependency direction, canonical ownership and independent review.
 
 IMPLEMENT does not return upstream merely because that architecture-preserving decomposition adds or moves files. It returns to DESIGN/PLAN when implementation evidence requires a new or changed semantic owner, public contract, state model, effect boundary, dependency direction, external dependency, validation contract, or behavior outside the signed task. It must not preserve nominal file scope by accumulating a second responsibility in an existing module.
 
@@ -412,7 +412,7 @@ IMPLEMENT does not return upstream merely because that architecture-preserving d
 - scope;
 - validation requirements.
 
-During implementation, any P7-defined internal checkpoint runs the applicable mechanical architecture fitness gates before the worker proceeds to the next architecture-affecting step. A failing checkpoint permits correction within the already-resolved design, including the architecture-preserving physical decomposition above. If correction requires a P1-P6 semantic decision, execution returns upstream. Checkpoint results are feedback and do not replace coordinator-owned V3/V5/V7 evidence.
+During implementation, any P7-defined internal checkpoint runs the applicable mechanical compilation, dependency and contract checks before the worker proceeds to the next architecture-affecting step. A failing checkpoint permits correction within the already-resolved design, including the architecture-preserving physical decomposition above. If correction requires a P1-P6 semantic decision, execution returns upstream. Checkpoint results are feedback and do not replace coordinator-owned V3/V5/V7 evidence.
 
 **Produces:**
 
@@ -430,7 +430,7 @@ During implementation, any P7-defined internal checkpoint runs the applicable me
 Examples:
 
 - functional validation -> P3 acceptance + relevant P6 contract;
-- architecture fitness function -> P1/P4/P5 rule plus the project manifest's resolved fitness-gate binding;
+- mechanical validation proposition -> P1/P4/P5 rule plus the applicable resolved verification binding;
 - contract/state validation -> P6;
 - task regression -> P7;
 - anti-bloat validation -> P1 minimum-change rule + P7 forecast + actual diff.

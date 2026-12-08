@@ -9,9 +9,7 @@ export type WorkbenchResourceItem = Readonly<{
   action?: ReactNode;
 }>;
 
-export const WorkbenchResourceRow = ({
-  id, label, detail, meta, action,
-}: WorkbenchResourceItem) => (
+export const WorkbenchResourceRow = ({ id, label, detail, meta, action }: WorkbenchResourceItem) => (
   <ListItem
     itemKey={id}
     label={<span className="order-workbench-resource-label">{label}</span>}

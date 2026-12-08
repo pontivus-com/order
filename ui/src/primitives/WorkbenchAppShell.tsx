@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
 import { AppShell } from "@astryxdesign/core/AppShell";
+import type { ReactNode } from "react";
 
 export const WorkbenchAppShell = ({
   toolbar,
@@ -13,10 +13,7 @@ export const WorkbenchAppShell = ({
     variant="section"
     data-testid="workbench-app-shell"
   >
-    <main
-      className="order-workbench-destination"
-      data-testid="workbench-app-destination"
-    >
+    <main className="order-workbench-destination" data-testid="workbench-app-destination">
       {destination}
     </main>
   </AppShell>

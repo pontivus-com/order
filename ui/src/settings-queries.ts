@@ -2,16 +2,9 @@ import type { useQueryClient } from "@tanstack/react-query";
 
 import { workbenchQueryKeys } from "./query-keys.ts";
 
-export type SettingsSection =
-  | "repositories"
-  | "opencode"
-  | "model"
-  | "skills"
-  | "workflows";
+export type SettingsSection = "repositories" | "opencode" | "model" | "skills" | "workflows";
 
-export const invalidateSettings = async (
-  queryClient: ReturnType<typeof useQueryClient>,
-): Promise<void> => {
+export const invalidateSettings = async (queryClient: ReturnType<typeof useQueryClient>): Promise<void> => {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemDocumentationGitStatusRoot }),
     queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemRoot }),

@@ -1,14 +1,31 @@
-import { closeSync, constants, fchmodSync, fsyncSync, fstatSync, lstatSync, linkSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fchmodSync,
+  fstatSync,
+  fsyncSync,
+  linkSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 
-import { ExpectedHashWriteResultSchema, RunEventIdSchema, Sha256Schema, type ExpectedHashWriteResult, type RunEventId, type Sha256 } from "../core/contracts.ts";
+import {
+  type ExpectedHashWriteResult,
+  ExpectedHashWriteResultSchema,
+  type RunEventId,
+  RunEventIdSchema,
+  type Sha256,
+  Sha256Schema,
+} from "../core/contracts.ts";
 import { byteEqual, sha256 } from "./runtime.ts";
 
 const enoent = (error: unknown): boolean =>
-  typeof error === "object" &&
-  error !== null &&
-  "code" in error &&
-  (error as { code?: unknown }).code === "ENOENT";
+  typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === "ENOENT";
 
 const removeIfPresent = (path: string): void => {
   try {
@@ -41,7 +58,9 @@ const afterPublicationEffect = <T>(effect: () => T): T => {
 };
 
 export const isFilePublicationUncertain = (error: unknown): boolean =>
-  typeof error === "object" && error !== null && "orderCode" in error &&
+  typeof error === "object" &&
+  error !== null &&
+  "orderCode" in error &&
   error.orderCode === "FILE_PUBLICATION_UNCERTAIN";
 
 const verifyParentDirectory = (target: string): void => {
@@ -59,16 +78,8 @@ const verifyRegularTarget = (target: string): Readonly<{ bytes: Uint8Array; mode
   return { bytes: new Uint8Array(readFileSync(target)), mode: stat.mode & 0o777 };
 };
 
-const writeTemporary = (
-  target: string,
-  bytes: Uint8Array,
-  mode: number,
-  intentTemporary?: string,
-): string => {
-  const temporary = intentTemporary ?? join(
-    dirname(target),
-    `.order-write-${process.pid}-${crypto.randomUUID()}.tmp`,
-  );
+const writeTemporary = (target: string, bytes: Uint8Array, mode: number, intentTemporary?: string): string => {
+  const temporary = intentTemporary ?? join(dirname(target), `.order-write-${process.pid}-${crypto.randomUUID()}.tmp`);
   const descriptor = openSync(
     temporary,
     constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
@@ -83,15 +94,25 @@ const writeTemporary = (
       fsyncSync(descriptor);
       const held = fstatSync(descriptor);
       const named = lstatSync(temporary);
-      if (!named.isFile() || named.isSymbolicLink() || named.dev !== held.dev ||
-          named.ino !== held.ino || named.nlink !== 1 || held.nlink !== 1 ||
-          (named.mode & 0o777) !== mode) {
+      if (
+        !named.isFile() ||
+        named.isSymbolicLink() ||
+        named.dev !== held.dev ||
+        named.ino !== held.ino ||
+        named.nlink !== 1 ||
+        held.nlink !== 1 ||
+        (named.mode & 0o777) !== mode
+      ) {
         throw new TypeError("proposal intent staging identity changed during write");
       }
     }
   } catch (error) {
     if (intentTemporary === undefined) {
-      try { removeIfPresent(temporary); } catch { /* preserve the original failure */ }
+      try {
+        removeIfPresent(temporary);
+      } catch {
+        /* preserve the original failure */
+      }
     }
     throw error;
   } finally {
@@ -100,11 +121,7 @@ const writeTemporary = (
   return temporary;
 };
 
-const replaceFromTemporary = (
-  target: string,
-  temporary: string,
-  expectedSha256: Sha256,
-): Sha256 => {
+const replaceFromTemporary = (target: string, temporary: string, expectedSha256: Sha256): Sha256 => {
   try {
     renameSync(temporary, target);
   } catch (error) {
@@ -121,11 +138,7 @@ const replaceFromTemporary = (
   }
 };
 
-export const createRegularFileExclusive = (
-  target: string,
-  bytes: Uint8Array,
-  mode = 0o600,
-): Sha256 => {
+export const createRegularFileExclusive = (target: string, bytes: Uint8Array, mode = 0o600): Sha256 => {
   verifyParentDirectory(target);
   const temporary = writeTemporary(target, bytes, mode);
   try {
@@ -202,12 +215,16 @@ export const requireProposalTemporaryAbsent = (target: string, intentId: RunEven
   }
 };
 
-const gitMode = (mode: number): "100644" | "100755" =>
-  (mode & 0o111) === 0 ? "100644" : "100755";
+const gitMode = (mode: number): "100644" | "100755" => ((mode & 0o111) === 0 ? "100644" : "100755");
 
 const inspectProposalTemporary = (
-  target: string, temporary: string, bytes: Uint8Array, mode: number,
-  published: boolean, remove: boolean, requireComplete = false,
+  target: string,
+  temporary: string,
+  bytes: Uint8Array,
+  mode: number,
+  published: boolean,
+  remove: boolean,
+  requireComplete = false,
 ): "ABSENT" | "PREFIX" | "COMPLETE" | "PUBLISHED" => {
   const initial = lstatSync(temporary, { throwIfNoEntry: false });
   if (initial === undefined) {
@@ -217,31 +234,48 @@ const inspectProposalTemporary = (
     return "ABSENT";
   }
   const uid = process.getuid?.();
-  if (uid === undefined || !initial.isFile() || initial.isSymbolicLink() ||
-      initial.uid !== uid || ![0o600, mode].includes(initial.mode & 0o777)) {
-    throw new TypeError(`proposal intent staging custody is unproved: ${JSON.stringify({ uid, initialUid: initial.uid, isFile: initial.isFile(), isSymlink: initial.isSymbolicLink(), initialMode: initial.mode & 0o777, expectedMode: mode })}`);
+  if (
+    uid === undefined ||
+    !initial.isFile() ||
+    initial.isSymbolicLink() ||
+    initial.uid !== uid ||
+    ![0o600, mode].includes(initial.mode & 0o777)
+  ) {
+    throw new TypeError(
+      `proposal intent staging custody is unproved: ${JSON.stringify({ uid, initialUid: initial.uid, isFile: initial.isFile(), isSymlink: initial.isSymbolicLink(), initialMode: initial.mode & 0o777, expectedMode: mode })}`,
+    );
   }
   const descriptor = openSync(temporary, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const before = fstatSync(descriptor);
-    if (before.dev !== initial.dev || before.ino !== initial.ino ||
-        before.uid !== uid || before.mode !== initial.mode || before.nlink !== initial.nlink) {
+    if (
+      before.dev !== initial.dev ||
+      before.ino !== initial.ino ||
+      before.uid !== uid ||
+      before.mode !== initial.mode ||
+      before.nlink !== initial.nlink
+    ) {
       throw new TypeError("proposal intent staging identity changed");
     }
     const observed = new Uint8Array(readFileSync(descriptor));
     if (observed.length > bytes.length || !byteEqual(observed, bytes.subarray(0, observed.length))) {
       throw new TypeError("proposal intent staging bytes are not an admitted prefix");
     }
-    const complete = before.nlink === 1 && (before.mode & 0o777) === mode &&
-      byteEqual(observed, bytes);
+    const complete = before.nlink === 1 && (before.mode & 0o777) === mode && byteEqual(observed, bytes);
     if (requireComplete && !complete) {
       throw new TypeError("proposal intent staging is not the complete admitted postimage");
     }
     if (before.nlink !== 1) {
       const actual = lstatSync(target, { throwIfNoEntry: false });
-      if (!published || before.nlink !== 2 || actual === undefined ||
-          actual.dev !== before.dev || actual.ino !== before.ino ||
-          (before.mode & 0o777) !== mode || !byteEqual(observed, bytes)) {
+      if (
+        !published ||
+        before.nlink !== 2 ||
+        actual === undefined ||
+        actual.dev !== before.dev ||
+        actual.ino !== before.ino ||
+        (before.mode & 0o777) !== mode ||
+        !byteEqual(observed, bytes)
+      ) {
         throw new TypeError("proposal intent staging link custody is unproved");
       }
     }
@@ -250,11 +284,18 @@ const inspectProposalTemporary = (
     if (requireComplete) fsyncSync(descriptor);
     const after = lstatSync(temporary);
     const held = fstatSync(descriptor);
-    if (after.dev !== before.dev || after.ino !== before.ino || after.mode !== before.mode ||
-        after.uid !== uid || after.nlink !== before.nlink || after.size !== before.size ||
-        held.size !== before.size || held.mtimeMs !== before.mtimeMs ||
-        held.ctimeMs !== before.ctimeMs ||
-        !byteEqual(new Uint8Array(readFileSync(temporary)), observed)) {
+    if (
+      after.dev !== before.dev ||
+      after.ino !== before.ino ||
+      after.mode !== before.mode ||
+      after.uid !== uid ||
+      after.nlink !== before.nlink ||
+      after.size !== before.size ||
+      held.size !== before.size ||
+      held.mtimeMs !== before.mtimeMs ||
+      held.ctimeMs !== before.ctimeMs ||
+      !byteEqual(new Uint8Array(readFileSync(temporary)), observed)
+    ) {
       throw new TypeError("proposal intent staging changed before settlement");
     }
     if (remove) {
@@ -272,13 +313,16 @@ const inspectProposalTemporary = (
 // durable intent. Unknown staging is never removed. Re-observation of an
 // admitted postimage does not repeat the publication effect.
 export const settleProposalFilePublication = (
-  target: string, intentId: RunEventId, baseSha256: Sha256 | null,
-  baseGitMode: "100644" | "100755" | null, postimageSha256: Sha256,
-  bytes: Uint8Array, dispositionOnly: boolean,
+  target: string,
+  intentId: RunEventId,
+  baseSha256: Sha256 | null,
+  baseGitMode: "100644" | "100755" | null,
+  postimageSha256: Sha256,
+  bytes: Uint8Array,
+  dispositionOnly: boolean,
 ): Sha256 => {
   verifyParentDirectory(target);
-  if ((baseSha256 === null) !== (baseGitMode === null) ||
-      sha256(bytes) !== Sha256Schema.parse(postimageSha256)) {
+  if ((baseSha256 === null) !== (baseGitMode === null) || sha256(bytes) !== Sha256Schema.parse(postimageSha256)) {
     throw new TypeError("proposal publication does not match durable intent");
   }
   const expectedMode = baseGitMode ?? "100644";
@@ -309,9 +353,7 @@ export const settleProposalFilePublication = (
   if (current.published) {
     inspectProposalTemporary(target, temporary, bytes, current.mode, true, true);
   } else {
-    const staged = inspectProposalTemporary(
-      target, temporary, bytes, current.mode, false, false,
-    );
+    const staged = inspectProposalTemporary(target, temporary, bytes, current.mode, false, false);
     if (staged === "PREFIX") {
       inspectProposalTemporary(target, temporary, bytes, current.mode, false, true);
     }
@@ -341,15 +383,9 @@ export const settleProposalFilePublication = (
   return postimageSha256;
 };
 
-export type ExpectedHashRemovalResult = Readonly<
-  | { tag: "REMOVED" }
-  | { tag: "STALE"; currentSha256: Sha256 }
->;
+export type ExpectedHashRemovalResult = Readonly<{ tag: "REMOVED" } | { tag: "STALE"; currentSha256: Sha256 }>;
 
-export const removeRegularFileExpectedHash = (
-  target: string,
-  expectedSha256: Sha256,
-): ExpectedHashRemovalResult => {
+export const removeRegularFileExpectedHash = (target: string, expectedSha256: Sha256): ExpectedHashRemovalResult => {
   verifyParentDirectory(target);
   const expected = Sha256Schema.parse(expectedSha256);
   const current = verifyRegularTarget(target);

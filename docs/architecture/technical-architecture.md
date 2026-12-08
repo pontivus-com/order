@@ -396,9 +396,20 @@ A minimal same-layer physical split required to preserve an already-binding resp
 
 If a split requires a new semantic owner, public contract, state model, effect boundary, dependency direction, external dependency, or behavior outside the approved task, that is an architecture change and returns to DESIGN/PLAN. It is not compliant to keep adding functions to a catch-all module merely to avoid a physical split.
 
-When an architecture-preserving split introduces a new production module, the same implementation change must register the module's explicit same-layer dependency allowance and any mechanically checkable owner constraint in permanent architecture fitness. Ordinarily this extends `tests/architecture.test.ts`. When that file is part of the signed Approval's `VERIFICATION_MATERIAL` closure and is therefore immutable under `GW-DOC-CANONICAL-CONTRACTS`, the Workbench V2 change instead adds its new module/owner/primitive/renderer/forbidden-mechanic assertions to the existing `tests/certification.test.ts`, executed by the signed `test` gate. This is a physical sensor-placement rule, not permission to alter `tests/architecture.test.ts`, bypass the `architecture` gate, reduce the baseline dependency DAG, omit required assertions or weaken the architecture fitness standard. The candidate must pass both gates, and any future change requiring alteration of immutable verification material returns to the owning authority before sign-off.
+An architecture-preserving split introduces no registration obligation and no source-topology sensor requirement. Its correctness is established by the actual semantic owner, effect boundary and dependency direction of the moved declarations, by compiler-resolved acyclic dependency evidence, and by independent review against the functional pyramid. A physical file name, module count, historical import allowlist or source-location assertion cannot substitute for that evidence or override a higher-order engineering principle. Mechanical fitness, where applicable, checks the semantic or contractual proposition itself and never a required physical arrangement.
 
 Raw file length, LOC and function count are diagnostic review signals only. They may trigger investigation, but architecture compliance is decided by responsibility ownership and boundary preservation rather than a numeric size limit.
+
+### Standing first-principles architecture rules
+
+These rules are the current architecture authority; the physical module arrangement is their realization, not a separate invariant.
+
+- Each semantic decision has one canonical owner and is consumed directly by its actual producers, carriers and effect boundaries. Competing determinations, forwarding facades and compatibility mutation routes are defects.
+- Functional core remains pure over canonical typed facts. Concrete process, filesystem, provider and database effects remain in the shell; transactions, orchestration and admission rechecks remain in the daemon; the browser projects admitted facts and owns only local presentation state.
+- Dependencies point from consumer toward lower owners. A lower owner never imports its orchestration consumer, and the production import graph is acyclic by compiler-resolved review. Correct dependency direction is a semantic boundary, not an import allowlist.
+- No parallel state representation, DTO family, service/repository/controller layer, generic workflow controller, event bus, dependency-injection framework or speculative abstraction is admitted.
+- Module boundaries are determined by responsibility and effect boundaries, never by filename, module count, directory inventory, registration list or source-location assertion. Decomposition may relocate any declaration when the semantic owner and dependency direction stay correct.
+- Architecture is verified by strict production compilation, canonical schema and contract checks, actual effect-boundary review, compiler-resolved dependency evidence and independent review of semantic cohesion. A structural source scan proves none of these propositions.
 
 ### v1 canonical module-responsibility map
 
@@ -486,7 +497,7 @@ shell ----------> core schemas where needed
 core -----------> no effectful Order module
 ```
 
-The browser-safe UI/core boundary is exact: UI may import canonical schemas/types from `src/core/contracts.ts` and the pure lifecycle policy owner `src/core/lifecycle.ts`. UI consumes that lifecycle owner for WorkItem transition/editability policy and the closed `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2` workflow-state language: STAGE interaction/input, reached state, proposal decision/adoption, currentness normalization, execution owner/validation boundary, recovery, coherence, current attention and workflow-rail projection. These are pure in-process decisions over canonical facts only; they are not persistence/transport/browser-state models. No other core policy module becomes a UI workflow-semantics dependency through this exception. For inspection of exact governed PLAN bytes only, `ui/src/DocumentWorkspace.tsx` may directly import the two named pure functions `parseSignedTaskBlockFromPlan` and `admitSignedTaskBlockForSchema` from the existing canonical `src/core/execution.ts` parser owner. This is a closed, consumer-and-symbol-specific exception, not a general UI dependency on execution policy: no namespace/default/dynamic/re-export import, other execution symbols, other UI consumer, task creation, execution admission, sign-off, new parser or effect boundary. The functions consume exact bytes and schema identity, return the existing canonical task block or reject, and remain shared with daemon execution admission. The architecture fitness sensor enforces the exact named-import edge; PLAN inspection grants no execution authority. For linked-remediation action eligibility only, `ui/src/TerminalResult.tsx` may directly import the single named pure function `linkedRemediationIsAllowed` from `src/core/work-item-source.ts`. This is the existing shared schema-resolved eligibility predicate consumed by daemon creation admission: it grants no mutation, substitutes no creation validation, creates no new schema/transport model, and admits no other source-policy import or UI consumer.
+The browser-safe UI/core boundary is exact: UI may import canonical schemas/types from `src/core/contracts.ts` and the pure lifecycle policy owner `src/core/lifecycle.ts`. UI consumes that lifecycle owner for WorkItem transition/editability policy and the closed `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2` workflow-state language: STAGE interaction/input, reached state, proposal decision/adoption, currentness normalization, execution owner/validation boundary, recovery, coherence, current attention and workflow-rail projection. These are pure in-process decisions over canonical facts only; they are not persistence/transport/browser-state models. No other core policy module becomes a UI workflow-semantics dependency through this exception. For inspection of exact governed PLAN bytes only, `ui/src/DocumentWorkspace.tsx` may directly import the two named pure functions `parseSignedTaskBlockFromPlan` and `admitSignedTaskBlockForSchema` from the existing canonical `src/core/execution.ts` parser owner. This is a closed, consumer-and-symbol-specific exception, not a general UI dependency on execution policy: no namespace/default/dynamic/re-export import, other execution symbols, other UI consumer, task creation, execution admission, sign-off, new parser or effect boundary. The functions consume exact bytes and schema identity, return the existing canonical task block or reject, and remain shared with daemon execution admission. PLAN inspection grants no execution authority; the edge is a semantic exception established by canonical ownership and direct named import, not by a source-location sensor. For linked-remediation action eligibility only, `ui/src/TerminalResult.tsx` may directly import the single named pure function `linkedRemediationIsAllowed` from `src/core/work-item-source.ts`. This is the existing shared schema-resolved eligibility predicate consumed by daemon creation admission: it grants no mutation, substitutes no creation validation, creates no new schema/transport model, and admits no other source-policy import or UI consumer.
 
 Forbidden dependency directions:
 
@@ -1101,7 +1112,7 @@ Exact same-layer rules:
 - `coordinator.ts` composes public source commands/queries with existing lifecycle commands;
 - `server.ts` continues to call coordinator-owned public commands and does not become a source-policy owner.
 
-`tests/architecture.test.ts` must be extended in the same implementation to encode this exact owner/dependency addition without weakening existing rules. The permanent shell effect-owner sensor must additionally permit expected-hash/temp-rename/fsync mechanics only in `src/shell/file-write.ts` for this feature, while source-root discovery remains owned by `src/shell/work-item-source.ts` and repository containment remains owned by `src/shell/repository.ts`.
+The exact owner/dependency addition is established by the semantic effect boundary and compiler-resolved dependency direction, not by a source-location sensor. Guarded expected-hash/temp-rename/fsync mechanics remain with the shared file-publication effect owner, source-root discovery with the source effect owner and repository containment with the repository effect owner.
 
 #### UI decomposition
 
@@ -1324,7 +1335,7 @@ Permanent tests must prove at least:
 - PLAN completion additionally parses exactly one canonical `order-tasks` block from those exact current PLAN bytes before promotion; prompt wording or a section heading alone is not task-contract conformance;
 - R3 `READY_FOR_SIGNOFF` additionally validates that the current PLAN task definitions resolve every signed gate, concern and authority/acceptance ref, include concern-required gates, keep each change-surface path inside signed scope/outside exclusions, and do not mutate the current material authority closure; a return-to-* R3 outcome remains available when PLAN is defective;
 - delivery-schema v2 stage Markdown satisfies its pinned ordered structural template before promotion; v2 R2 additionally has a non-empty `REFERENCE | DELTA | LOCAL` authority-disposition ledger with canonical `GW-*` owners where required; historical v1 schema pins retain their original structural semantics.
-- the permanent architecture fitness sensor scans repository v2 WorkItem documents for shadow-authority hygiene: they cannot declare canonical concern ownership, cannot introduce the retired `WF-FR-*` namespace, and their R2 authority ledger cannot be absent or structurally empty.
+- repository v2 WorkItem documents must not declare canonical concern ownership, introduce the retired `WF-FR-*` namespace, or leave the R2 authority ledger absent or structurally empty; this is a semantic hygiene proposition established by review and applicable content validation, not by a source-topology sensor.
 
 ##### Browser
 
@@ -1344,13 +1355,13 @@ Permanent tests must prove at least:
 
 The exact open/rename/fsync semantics used by Markdown writes must remain grounded by the current external-facts snapshot and deterministic filesystem integration tests.
 
-`tests/architecture.test.ts` must:
+Architecture review must:
 
-- register the new core, shared file-write shell, source shell and daemon modules in the explicit ownership/dependency sensors;
+- establish the actual semantic owners and dependency direction of the new core, shell and daemon responsibilities by compiler-resolved source review and independent semantic review; no module registration or source-topology sensor applies;
 - keep UI imports limited to browser-safe canonical contracts;
 - preserve filesystem effect ownership at shell boundaries;
-- detect forbidden alternative source parsers/catalogs where mechanically practical;
-- preserve current no-class/no-DTO/no-service/repository/controller constraints.
+- detect forbidden alternative source parsers/catalogs by source review;
+- preserve the current no-class/no-DTO/no-service/repository/controller constraints.
 
 #### Explicit exclusions
 

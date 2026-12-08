@@ -1,16 +1,25 @@
 import { List, ListItem } from "@astryxdesign/core/List";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { WorkbenchAction } from "./WorkbenchAction.tsx";
-import { WorkbenchChoiceField, WorkbenchCommandAction, type WorkbenchControlledChoice, type WorkbenchCommand } from "./WorkbenchForm.tsx";
+import {
+  WorkbenchChoiceField,
+  type WorkbenchCommand,
+  WorkbenchCommandAction,
+  type WorkbenchControlledChoice,
+} from "./WorkbenchForm.tsx";
 import { WorkbenchIcon, type WorkbenchIconName } from "./WorkbenchIcon.tsx";
 import type { WorkbenchStatusTone } from "./WorkbenchStatus.tsx";
 
 export type WorkbenchTimelineIdentity = Readonly<{ id: string; title: string; detail?: string }>;
 export type WorkbenchTimelineItem = Readonly<{
-  id: string; group?: string; heading: string;
-  icon?: WorkbenchIconName; tone?: WorkbenchStatusTone;
+  id: string;
+  group?: string;
+  heading: string;
+  icon?: WorkbenchIconName;
+  tone?: WorkbenchStatusTone;
   timestamp: Readonly<{ iso: string; label: string; detail: string }>;
-  subject?: string; summary?: string;
+  subject?: string;
+  summary?: string;
   actions?: readonly WorkbenchCommand[];
 }>;
 
@@ -20,7 +29,12 @@ export type WorkbenchTimelineLiveEdge = "start" | "end";
 type ScrollAnchor = Readonly<{ id: string; offset: number }>;
 
 export const WorkbenchTimeline = ({
-  label, identity, selectionControls, empty, items, liveEdge,
+  label,
+  identity,
+  selectionControls,
+  empty,
+  items,
+  liveEdge,
 }: Readonly<{
   label: string;
   identity?: WorkbenchTimelineIdentity;
@@ -35,7 +49,8 @@ export const WorkbenchTimeline = ({
     const top = node.getBoundingClientRect().top;
     const header = headerRef.current;
     return header !== null && getComputedStyle(header).position === "sticky"
-      ? Math.max(top, header.getBoundingClientRect().bottom) : top;
+      ? Math.max(top, header.getBoundingClientRect().bottom)
+      : top;
   };
   const scrollTop = useRef(0);
   const anchor = useRef<ScrollAnchor | null>(null);
@@ -73,8 +88,12 @@ export const WorkbenchTimeline = ({
   useLayoutEffect(() => {
     const node = scrollport.current;
     if (node === null) return;
-    const selection = JSON.stringify(selectionControls?.map(control => control.value) ?? []);
-    if (previousIdentity.current !== identity?.id || previousEdge.current !== liveEdge || previousSelection.current !== selection) {
+    const selection = JSON.stringify(selectionControls?.map((control) => control.value) ?? []);
+    if (
+      previousIdentity.current !== identity?.id ||
+      previousEdge.current !== liveEdge ||
+      previousSelection.current !== selection
+    ) {
       previousSelection.current = selection;
       previousIdentity.current = identity?.id;
       previousEdge.current = liveEdge;
@@ -94,8 +113,7 @@ export const WorkbenchTimeline = ({
     if (saved !== null) {
       for (const row of node.querySelectorAll<HTMLElement>("[data-timeline-item-id]")) {
         if (row.dataset.timelineItemId !== saved.id) continue;
-        const delta = row.getBoundingClientRect().top
-          - visibleTop(node) - saved.offset;
+        const delta = row.getBoundingClientRect().top - visibleTop(node) - saved.offset;
         node.scrollTop += delta;
         restored = true;
         break;
@@ -110,9 +128,8 @@ export const WorkbenchTimeline = ({
     const node = scrollport.current;
     if (node === null) return;
     captureScroll(node);
-    const atEdge = liveEdge === "end"
-      ? node.scrollHeight - node.scrollTop - node.clientHeight <= 8
-      : node.scrollTop <= 8;
+    const atEdge =
+      liveEdge === "end" ? node.scrollHeight - node.scrollTop - node.clientHeight <= 8 : node.scrollTop <= 8;
     atLiveEdge.current = atEdge;
     if (atEdge && rowsChangedAwayFromEdge) setRowsChangedAwayFromEdge(false);
   };
@@ -129,12 +146,18 @@ export const WorkbenchTimeline = ({
         )}
         {selectionControls === undefined ? null : (
           <div className="order-workbench-timeline-controls">
-            {selectionControls.map(control => <WorkbenchChoiceField key={control.label} {...control} />)}
+            {selectionControls.map((control) => (
+              <WorkbenchChoiceField key={control.label} {...control} />
+            ))}
           </div>
         )}
         {rowsChangedAwayFromEdge ? (
-          <WorkbenchAction label="Return to latest activity" tone="ghost"
-            testId="timeline-return-live-edge" onClick={moveToLiveEdge} />
+          <WorkbenchAction
+            label="Return to latest activity"
+            tone="ghost"
+            testId="timeline-return-live-edge"
+            onClick={moveToLiveEdge}
+          />
         ) : null}
       </header>
       <List density="compact" hasDividers edge="flush" className="order-workbench-timeline-list">
@@ -143,29 +166,62 @@ export const WorkbenchTimeline = ({
             {empty.label}
             {empty.action === undefined ? null : <WorkbenchCommandAction command={empty.action} />}
           </li>
-        ) : items.map((item, index) => (
-          <Fragment key={item.id}>
-            {item.group !== undefined && items[index - 1]?.group !== item.group ? (
-              <li className="order-workbench-timeline-group" role="presentation">{item.group}</li>
-            ) : null}
-            <ListItem itemKey={item.id} data-timeline-item-id={item.id} align="first-line"
-              startContent={item.icon === undefined ? undefined : <span className="order-workbench-timeline-icon" data-tone={item.tone ?? "neutral"}><WorkbenchIcon name={item.icon} /></span>}
-              label={<span className="order-workbench-timeline-label">
-                <span className="order-workbench-timeline-heading" data-tone={item.tone ?? "neutral"}>{item.heading}</span>
-                <time className="order-workbench-timeline-meta" dateTime={item.timestamp.iso} title={item.timestamp.detail}>{item.timestamp.label}</time>
-              </span>}
-              description={item.subject === undefined && item.summary === undefined && !item.actions?.length ? undefined : (
-                <span className="order-workbench-timeline-description">
-                  {item.subject === undefined ? null : <span className="order-workbench-timeline-subject">{item.subject}</span>}
-                  {item.summary === undefined ? null : <span className="order-workbench-timeline-body">{item.summary}</span>}
-                  {!item.actions?.length ? null : <span className="order-workbench-timeline-actions">
-                    {item.actions.map(command => <WorkbenchCommandAction key={command.id} command={command} />)}
-                  </span>}
-                </span>
-              )}
-            />
-          </Fragment>
-        ))}
+        ) : (
+          items.map((item, index) => (
+            <Fragment key={item.id}>
+              {item.group !== undefined && items[index - 1]?.group !== item.group ? (
+                <li className="order-workbench-timeline-group" role="presentation">
+                  {item.group}
+                </li>
+              ) : null}
+              <ListItem
+                itemKey={item.id}
+                data-timeline-item-id={item.id}
+                align="first-line"
+                startContent={
+                  item.icon === undefined ? undefined : (
+                    <span className="order-workbench-timeline-icon" data-tone={item.tone ?? "neutral"}>
+                      <WorkbenchIcon name={item.icon} />
+                    </span>
+                  )
+                }
+                label={
+                  <span className="order-workbench-timeline-label">
+                    <span className="order-workbench-timeline-heading" data-tone={item.tone ?? "neutral"}>
+                      {item.heading}
+                    </span>
+                    <time
+                      className="order-workbench-timeline-meta"
+                      dateTime={item.timestamp.iso}
+                      title={item.timestamp.detail}
+                    >
+                      {item.timestamp.label}
+                    </time>
+                  </span>
+                }
+                description={
+                  item.subject === undefined && item.summary === undefined && !item.actions?.length ? undefined : (
+                    <span className="order-workbench-timeline-description">
+                      {item.subject === undefined ? null : (
+                        <span className="order-workbench-timeline-subject">{item.subject}</span>
+                      )}
+                      {item.summary === undefined ? null : (
+                        <span className="order-workbench-timeline-body">{item.summary}</span>
+                      )}
+                      {!item.actions?.length ? null : (
+                        <span className="order-workbench-timeline-actions">
+                          {item.actions.map((command) => (
+                            <WorkbenchCommandAction key={command.id} command={command} />
+                          ))}
+                        </span>
+                      )}
+                    </span>
+                  )
+                }
+              />
+            </Fragment>
+          ))
+        )}
       </List>
     </section>
   );

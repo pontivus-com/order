@@ -2,7 +2,12 @@ import { Link } from "@astryxdesign/core/Link";
 import type { MouseEvent, ReactNode } from "react";
 
 export const WorkbenchUtilityLink = ({
-  label, detail, icon, href, testId, onNavigate,
+  label,
+  detail,
+  icon,
+  href,
+  testId,
+  onNavigate,
 }: Readonly<{
   label: string;
   detail?: ReactNode;

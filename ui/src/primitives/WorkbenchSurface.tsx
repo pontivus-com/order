@@ -8,9 +8,7 @@ export const WorkbenchSurface = ({
   material: ReactNode;
 }>) => (
   <section className="order-workbench-surface">
-    {attention === undefined ? null : (
-      <div className="order-workbench-surface-attention">{attention}</div>
-    )}
+    {attention === undefined ? null : <div className="order-workbench-surface-attention">{attention}</div>}
     <div className="order-workbench-surface-material">{material}</div>
   </section>
 );

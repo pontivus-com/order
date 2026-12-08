@@ -1,20 +1,53 @@
 import { randomUUID } from "node:crypto";
 
-import { ActivateOpenCodeAccountSchema, OpenCodeAccountIdSchema, OpenCodeAccountLabelSchema, OpenCodeAccountLoginAttemptIdSchema, OpenCodeAccountLoginAttemptSchema, OpenCodeAccountStateSchema, RemoveOpenCodeAccountSchema, RenameOpenCodeAccountSchema, StartOpenCodeAccountLoginSchema, type ActivateOpenCodeAccount, type OpenCodeAccount, type OpenCodeAccountId, type OpenCodeAccountLoginAttempt, type OpenCodeAccountLoginAttemptId, type OpenCodeAccountMutationBlocker, type OpenCodeAccountState, type RemoveOpenCodeAccount, type RenameOpenCodeAccount, type StartOpenCodeAccountLogin } from "../core/contracts.ts";
-import { listOpenCodeAccounts, withDeadlineSignal, type OpenCodeProviderProcess } from "../shell/opencode.ts";
+import {
+  type ActivateOpenCodeAccount,
+  ActivateOpenCodeAccountSchema,
+  type OpenCodeAccount,
+  type OpenCodeAccountId,
+  OpenCodeAccountIdSchema,
+  OpenCodeAccountLabelSchema,
+  type OpenCodeAccountLoginAttempt,
+  type OpenCodeAccountLoginAttemptId,
+  OpenCodeAccountLoginAttemptIdSchema,
+  OpenCodeAccountLoginAttemptSchema,
+  type OpenCodeAccountMutationBlocker,
+  type OpenCodeAccountState,
+  OpenCodeAccountStateSchema,
+  type RemoveOpenCodeAccount,
+  RemoveOpenCodeAccountSchema,
+  type RenameOpenCodeAccount,
+  RenameOpenCodeAccountSchema,
+  type StartOpenCodeAccountLogin,
+  StartOpenCodeAccountLoginSchema,
+} from "../core/contracts.ts";
+import { listOpenCodeAccounts, type OpenCodeProviderProcess, withDeadlineSignal } from "../shell/opencode.ts";
+import {
+  activateOpenCodeAccount,
+  cancelOpenCodeAccountOAuth,
+  pollOpenCodeAccountOAuth,
+  removeOpenCodeAccount,
+  renameOpenCodeAccount,
+  startOpenCodeAccountControl,
+  startOpenCodeAccountOAuth,
+  stopOpenCodeAccountControl,
+} from "../shell/opencode-account";
 import { loadRunsForWorkItem, loadWorkItems } from "../shell/sqlite.ts";
-import { retainUnprovedProcessSettlement, requireRuntimeInfrastructureSound, type CoordinatorRuntime, type OpenCodeAccountLoginControl } from "./runtime.ts";
-import { activateOpenCodeAccount, cancelOpenCodeAccountOAuth, pollOpenCodeAccountOAuth, removeOpenCodeAccount, renameOpenCodeAccount, startOpenCodeAccountControl, startOpenCodeAccountOAuth, stopOpenCodeAccountControl } from "../shell/opencode-account";
+import {
+  type CoordinatorRuntime,
+  type OpenCodeAccountLoginControl,
+  requireRuntimeInfrastructureSound,
+  retainUnprovedProcessSettlement,
+} from "./runtime.ts";
 
 const activeRunExists = (runtime: CoordinatorRuntime): boolean =>
   loadWorkItems(runtime.database).some((workItem) =>
-    loadRunsForWorkItem(runtime.database, workItem.id)
-      .some((run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT")
+    loadRunsForWorkItem(runtime.database, workItem.id).some(
+      (run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT",
+    ),
   );
 
-const mutationBlockers = (
-  runtime: CoordinatorRuntime,
-): readonly OpenCodeAccountMutationBlocker[] => {
+const mutationBlockers = (runtime: CoordinatorRuntime): readonly OpenCodeAccountMutationBlocker[] => {
   const blockers: OpenCodeAccountMutationBlocker[] = [];
   if (activeRunExists(runtime)) blockers.push("ACTIVE_RUN");
   if (runtime.openCodeAccountLogin !== null) blockers.push("LOGIN_ATTEMPT_ACTIVE");
@@ -22,10 +55,7 @@ const mutationBlockers = (
   return blockers;
 };
 
-const stateFromAccounts = (
-  runtime: CoordinatorRuntime,
-  accounts: readonly OpenCodeAccount[],
-): OpenCodeAccountState =>
+const stateFromAccounts = (runtime: CoordinatorRuntime, accounts: readonly OpenCodeAccount[]): OpenCodeAccountState =>
   OpenCodeAccountStateSchema.parse({
     accounts,
     activeAccountId: accounts.find((account) => account.active)?.id ?? null,
@@ -53,7 +83,10 @@ const startOwnedAccountControl = async (
   }
 };
 
-const stopOwnedAccountControl = async (runtime: CoordinatorRuntime, control: OpenCodeProviderProcess): Promise<void> => {
+const stopOwnedAccountControl = async (
+  runtime: CoordinatorRuntime,
+  control: OpenCodeProviderProcess,
+): Promise<void> => {
   try {
     await stopOpenCodeAccountControl(control);
     runtime.activeAccountControls.delete(control);
@@ -80,40 +113,24 @@ const withAccountControl = async <T>(
       await stopOwnedAccountControl(runtime, control);
     } catch (error) {
       if (operationFailure !== null) {
-        throw new AggregateError(
-          [operationFailure, error],
-          "OpenCode account control custody could not be settled",
-        );
+        throw new AggregateError([operationFailure, error], "OpenCode account control custody could not be settled");
       }
       throw error;
     }
   }
 };
 
-export const openCodeAccountState = async (
-  runtime: CoordinatorRuntime,
-): Promise<OpenCodeAccountState> => {
-  const accounts = await withAccountControl(
-    runtime,
-    (control) => listOpenCodeAccounts(
-      control,
-      withDeadlineSignal(
-        control.deadline,
-        Math.max(1, control.deadline - Date.now()),
-      ),
-    ),
+export const openCodeAccountState = async (runtime: CoordinatorRuntime): Promise<OpenCodeAccountState> => {
+  const accounts = await withAccountControl(runtime, (control) =>
+    listOpenCodeAccounts(control, withDeadlineSignal(control.deadline, Math.max(1, control.deadline - Date.now()))),
   );
   return stateFromAccounts(runtime, accounts);
 };
 
-const requireMutationAdmission = (
-  runtime: CoordinatorRuntime,
-): void => {
+const requireMutationAdmission = (runtime: CoordinatorRuntime): void => {
   const blockers = mutationBlockers(runtime);
   if (blockers.length !== 0) {
-    throw new TypeError(
-      "OpenCode account mutation is blocked: " + blockers.join(","),
-    );
+    throw new TypeError(`OpenCode account mutation is blocked: ${blockers.join(",")}`);
   }
 };
 
@@ -121,14 +138,10 @@ const beginMutation = (runtime: CoordinatorRuntime): void => {
   requireRuntimeInfrastructureSound(runtime);
   requireMutationAdmission(runtime);
   if (runtime.tickActive || runtime.operatorMutations.size !== 0) {
-    throw new TypeError(
-      "OpenCode account mutation is blocked while coordinator work is being admitted",
-    );
+    throw new TypeError("OpenCode account mutation is blocked while coordinator work is being admitted");
   }
   if (runtime.activeAccountControls.size !== 0 || runtime.pendingAccountControlOperations !== 0) {
-    throw new TypeError(
-      "OpenCode account mutation is blocked while account control is active",
-    );
+    throw new TypeError("OpenCode account mutation is blocked while account control is active");
   }
   runtime.openCodeAccountMutationActive = true;
 };
@@ -146,10 +159,7 @@ const repeatMutationAdmission = (runtime: CoordinatorRuntime): void => {
   }
 };
 
-const requireAccount = (
-  accounts: readonly OpenCodeAccount[],
-  accountId: OpenCodeAccountId,
-): OpenCodeAccount => {
+const requireAccount = (accounts: readonly OpenCodeAccount[], accountId: OpenCodeAccountId): OpenCodeAccount => {
   const account = accounts.find((candidate) => candidate.id === accountId);
   if (account === undefined) throw new TypeError("OpenCode account does not exist");
   return account;
@@ -160,9 +170,7 @@ const requireUniqueLabel = (
   label: string,
   exceptAccountId: OpenCodeAccountId | null,
 ): void => {
-  if (accounts.some((account) =>
-    account.id !== exceptAccountId && account.label === label
-  )) {
+  if (accounts.some((account) => account.id !== exceptAccountId && account.label === label)) {
     throw new TypeError("OpenCode account label already exists");
   }
 };
@@ -177,21 +185,25 @@ export const activateSavedOpenCodeAccount = async (
   beginMutation(runtime);
   let accounts: readonly OpenCodeAccount[];
   try {
-    accounts = await withAccountControl(runtime, async (control) => {
-      const before = await listOpenCodeAccounts(control);
-      const current = before.find((account) => account.active)?.id ?? null;
-      if (current !== command.expectedActiveAccountId) {
-        throw new TypeError("OpenCode active account changed");
-      }
-      const target = requireAccount(before, id);
-      repeatMutationAdmission(runtime);
-      if (!target.active) await activateOpenCodeAccount(control, id);
-      const after = await listOpenCodeAccounts(control);
-      if (!requireAccount(after, id).active) {
-        throw new TypeError("OpenCode account activation was not retained");
-      }
-      return after;
-    }, true);
+    accounts = await withAccountControl(
+      runtime,
+      async (control) => {
+        const before = await listOpenCodeAccounts(control);
+        const current = before.find((account) => account.active)?.id ?? null;
+        if (current !== command.expectedActiveAccountId) {
+          throw new TypeError("OpenCode active account changed");
+        }
+        const target = requireAccount(before, id);
+        repeatMutationAdmission(runtime);
+        if (!target.active) await activateOpenCodeAccount(control, id);
+        const after = await listOpenCodeAccounts(control);
+        if (!requireAccount(after, id).active) {
+          throw new TypeError("OpenCode account activation was not retained");
+        }
+        return after;
+      },
+      true,
+    );
   } finally {
     runtime.openCodeAccountMutationActive = false;
   }
@@ -208,18 +220,22 @@ export const renameSavedOpenCodeAccount = async (
   beginMutation(runtime);
   let accounts: readonly OpenCodeAccount[];
   try {
-    accounts = await withAccountControl(runtime, async (control) => {
-      const before = await listOpenCodeAccounts(control);
-      requireAccount(before, id);
-      requireUniqueLabel(before, command.label, id);
-      repeatMutationAdmission(runtime);
-      await renameOpenCodeAccount(control, id, command.label);
-      const after = await listOpenCodeAccounts(control);
-      if (requireAccount(after, id).label !== command.label) {
-        throw new TypeError("OpenCode account rename was not retained");
-      }
-      return after;
-    }, true);
+    accounts = await withAccountControl(
+      runtime,
+      async (control) => {
+        const before = await listOpenCodeAccounts(control);
+        requireAccount(before, id);
+        requireUniqueLabel(before, command.label, id);
+        repeatMutationAdmission(runtime);
+        await renameOpenCodeAccount(control, id, command.label);
+        const after = await listOpenCodeAccounts(control);
+        if (requireAccount(after, id).label !== command.label) {
+          throw new TypeError("OpenCode account rename was not retained");
+        }
+        return after;
+      },
+      true,
+    );
   } finally {
     runtime.openCodeAccountMutationActive = false;
   }
@@ -236,30 +252,32 @@ export const removeSavedOpenCodeAccount = async (
   beginMutation(runtime);
   let accounts: readonly OpenCodeAccount[];
   try {
-    accounts = await withAccountControl(runtime, async (control) => {
-      const before = await listOpenCodeAccounts(control);
-      const current = before.find((account) => account.active)?.id ?? null;
-      if (current !== command.expectedActiveAccountId) {
-        throw new TypeError("OpenCode active account changed");
-      }
-      requireAccount(before, id);
-      repeatMutationAdmission(runtime);
-      await removeOpenCodeAccount(control, id);
-      const after = await listOpenCodeAccounts(control);
-      if (after.some((account) => account.id === id)) {
-        throw new TypeError("OpenCode account removal was not retained");
-      }
-      return after;
-    }, true);
+    accounts = await withAccountControl(
+      runtime,
+      async (control) => {
+        const before = await listOpenCodeAccounts(control);
+        const current = before.find((account) => account.active)?.id ?? null;
+        if (current !== command.expectedActiveAccountId) {
+          throw new TypeError("OpenCode active account changed");
+        }
+        requireAccount(before, id);
+        repeatMutationAdmission(runtime);
+        await removeOpenCodeAccount(control, id);
+        const after = await listOpenCodeAccounts(control);
+        if (after.some((account) => account.id === id)) {
+          throw new TypeError("OpenCode account removal was not retained");
+        }
+        return after;
+      },
+      true,
+    );
   } finally {
     runtime.openCodeAccountMutationActive = false;
   }
   return stateFromAccounts(runtime, accounts);
 };
 
-const pendingAttempt = (
-  control: OpenCodeAccountLoginControl,
-): OpenCodeAccountLoginAttempt =>
+const pendingAttempt = (control: OpenCodeAccountLoginControl): OpenCodeAccountLoginAttempt =>
   OpenCodeAccountLoginAttemptSchema.parse({
     id: control.id,
     authorizationUrl: control.authorizationUrl,
@@ -274,8 +292,7 @@ const releaseLogin = async (
   terminal: OpenCodeAccountLoginAttempt,
 ): Promise<OpenCodeAccountLoginAttempt> => {
   const control = runtime.openCodeAccountLogin;
-  if (control === null || control.id !== terminal.id)
-    throw new TypeError("OpenCode login terminal ownership changed");
+  if (control === null || control.id !== terminal.id) throw new TypeError("OpenCode login terminal ownership changed");
   await stopOwnedAccountControl(runtime, control.process);
   if (runtime.openCodeAccountLogin !== control)
     throw new TypeError("OpenCode login terminal ownership changed during settlement");
@@ -336,102 +353,94 @@ const requireLogin = (
 
 const withLoginOperation = async <T>(runtime: CoordinatorRuntime, operation: () => Promise<T>): Promise<T> => {
   requireRuntimeInfrastructureSound(runtime);
-  if (runtime.openCodeAccountMutationActive) throw new TypeError("OpenCode account mutation is blocked: ACCOUNT_MUTATION_ACTIVE");
+  if (runtime.openCodeAccountMutationActive)
+    throw new TypeError("OpenCode account mutation is blocked: ACCOUNT_MUTATION_ACTIVE");
   runtime.openCodeAccountMutationActive = true;
-  try { return await operation(); }
-  finally { runtime.openCodeAccountMutationActive = false; }
+  try {
+    return await operation();
+  } finally {
+    runtime.openCodeAccountMutationActive = false;
+  }
 };
 
 export const pollSavedOpenCodeAccountLogin = async (
   runtime: CoordinatorRuntime,
   attemptId: OpenCodeAccountLoginAttemptId,
-): Promise<OpenCodeAccountLoginAttempt> => withLoginOperation(runtime, async () => {
-  const id = OpenCodeAccountLoginAttemptIdSchema.parse(attemptId);
-  if (runtime.openCodeAccountLoginTerminal?.id === id) {
-    return runtime.openCodeAccountLoginTerminal;
-  }
-  const control = requireLogin(runtime, id);
-  const status = await pollOpenCodeAccountOAuth(
-    control.process,
-    control.providerAttemptId,
-  );
-  if (status.status === "PENDING") return pendingAttempt(control);
-
-  if (status.status === "COMPLETED") {
-    const accounts = await listOpenCodeAccounts(control.process);
-    const completedAccount = accounts.find((account) =>
-      account.label === control.label && account.active
-    );
-    if (completedAccount === undefined) {
-      throw new TypeError(
-        "OpenCode login completed before the new account became the active safe projection",
-      );
+): Promise<OpenCodeAccountLoginAttempt> =>
+  withLoginOperation(runtime, async () => {
+    const id = OpenCodeAccountLoginAttemptIdSchema.parse(attemptId);
+    if (runtime.openCodeAccountLoginTerminal?.id === id) {
+      return runtime.openCodeAccountLoginTerminal;
     }
-  }
+    const control = requireLogin(runtime, id);
+    const status = await pollOpenCodeAccountOAuth(control.process, control.providerAttemptId);
+    if (status.status === "PENDING") return pendingAttempt(control);
 
-  const terminal = OpenCodeAccountLoginAttemptSchema.parse({
-    id: control.id,
-    authorizationUrl: control.authorizationUrl,
-    instructions: control.instructions,
-    expiresAt: control.expiresAt,
-    status: status.status,
-    message: status.message,
-  });
-  return releaseLogin(runtime, terminal);
-});
-
-export const cancelSavedOpenCodeAccountLogin = async (
-  runtime: CoordinatorRuntime,
-  attemptId: OpenCodeAccountLoginAttemptId,
-): Promise<void> => withLoginOperation(runtime, async () => {
-  const id = OpenCodeAccountLoginAttemptIdSchema.parse(attemptId);
-  if (runtime.openCodeAccountLoginTerminal?.id === id) return;
-
-  const control = requireLogin(runtime, id);
-  const status = await pollOpenCodeAccountOAuth(
-    control.process,
-    control.providerAttemptId,
-  );
-  if (status.status !== "PENDING") {
     if (status.status === "COMPLETED") {
       const accounts = await listOpenCodeAccounts(control.process);
-      if (!accounts.some((account) =>
-        account.label === control.label && account.active
-      )) {
-        throw new TypeError(
-          "OpenCode login completed before the new account became the active safe projection",
-        );
+      const completedAccount = accounts.find((account) => account.label === control.label && account.active);
+      if (completedAccount === undefined) {
+        throw new TypeError("OpenCode login completed before the new account became the active safe projection");
       }
     }
-    await releaseLogin(runtime, OpenCodeAccountLoginAttemptSchema.parse({
+
+    const terminal = OpenCodeAccountLoginAttemptSchema.parse({
       id: control.id,
       authorizationUrl: control.authorizationUrl,
       instructions: control.instructions,
       expiresAt: control.expiresAt,
       status: status.status,
       message: status.message,
-    }));
-    return;
-  }
+    });
+    return releaseLogin(runtime, terminal);
+  });
 
-  await cancelOpenCodeAccountOAuth(
-    control.process,
-    control.providerAttemptId,
-  );
-  await releaseLogin(runtime, OpenCodeAccountLoginAttemptSchema.parse({
-    id: control.id,
-    authorizationUrl: control.authorizationUrl,
-    instructions: control.instructions,
-    expiresAt: control.expiresAt,
-    status: "CANCELLED",
-    message: null,
-  }));
-});
-
-
-export const stopSavedOpenCodeAccountControl = async (
+export const cancelSavedOpenCodeAccountLogin = async (
   runtime: CoordinatorRuntime,
-): Promise<void> => {
+  attemptId: OpenCodeAccountLoginAttemptId,
+): Promise<void> =>
+  withLoginOperation(runtime, async () => {
+    const id = OpenCodeAccountLoginAttemptIdSchema.parse(attemptId);
+    if (runtime.openCodeAccountLoginTerminal?.id === id) return;
+
+    const control = requireLogin(runtime, id);
+    const status = await pollOpenCodeAccountOAuth(control.process, control.providerAttemptId);
+    if (status.status !== "PENDING") {
+      if (status.status === "COMPLETED") {
+        const accounts = await listOpenCodeAccounts(control.process);
+        if (!accounts.some((account) => account.label === control.label && account.active)) {
+          throw new TypeError("OpenCode login completed before the new account became the active safe projection");
+        }
+      }
+      await releaseLogin(
+        runtime,
+        OpenCodeAccountLoginAttemptSchema.parse({
+          id: control.id,
+          authorizationUrl: control.authorizationUrl,
+          instructions: control.instructions,
+          expiresAt: control.expiresAt,
+          status: status.status,
+          message: status.message,
+        }),
+      );
+      return;
+    }
+
+    await cancelOpenCodeAccountOAuth(control.process, control.providerAttemptId);
+    await releaseLogin(
+      runtime,
+      OpenCodeAccountLoginAttemptSchema.parse({
+        id: control.id,
+        authorizationUrl: control.authorizationUrl,
+        instructions: control.instructions,
+        expiresAt: control.expiresAt,
+        status: "CANCELLED",
+        message: null,
+      }),
+    );
+  });
+
+export const stopSavedOpenCodeAccountControl = async (runtime: CoordinatorRuntime): Promise<void> => {
   for (const control of [...runtime.activeAccountControls]) {
     await stopOwnedAccountControl(runtime, control);
   }

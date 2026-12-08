@@ -7,22 +7,19 @@ const argv = process.argv.slice(2);
 
 const argument = (name: string): string | null => {
   const index = argv.indexOf(name);
-  return index === -1 ? null : argv[index + 1] ?? null;
+  return index === -1 ? null : (argv[index + 1] ?? null);
 };
 
 const fail = (message: string): never => {
   throw new TypeError(message);
 };
 
-const git = (...args: readonly string[]): string =>
-  execFileSync("git", args, { encoding: "utf8" }).trim();
+const git = (...args: readonly string[]): string => execFileSync("git", args, { encoding: "utf8" }).trim();
 
 const publishedTagExists = (version: string): boolean => {
-  const result = spawnSync(
-    "git",
-    ["ls-remote", "--exit-code", "--tags", "origin", `refs/tags/v${version}`],
-    { encoding: "utf8" },
-  );
+  const result = spawnSync("git", ["ls-remote", "--exit-code", "--tags", "origin", `refs/tags/v${version}`], {
+    encoding: "utf8",
+  });
   if (result.status === 0) return true;
   if (result.status === 2) return false;
   return fail(`could not determine whether v${version} is already published`);
@@ -57,8 +54,7 @@ const packageVersionFromText = (text: string): string => {
   return version;
 };
 
-const escapeRegExp = (value: string): string =>
-  value.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
 
 const packageVersion = packageVersionFromText(readFileSync("package.json", "utf8"));
 const changelog = readFileSync("CHANGELOG.md", "utf8");
@@ -68,13 +64,10 @@ if (!/^## \[Unreleased\]$/m.test(changelog)) {
 }
 
 const releasedSectionExists = (version: string): boolean =>
-  new RegExp(
-    `^## \\[${escapeRegExp(version)}\\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$`,
-    "m",
-  ).test(changelog);
+  new RegExp(`^## \\[${escapeRegExp(version)}\\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$`, "m").test(changelog);
 
 const sectionBody = (text: string, heading: string): string | null => {
-  const marker = heading + "\n";
+  const marker = `${heading}\n`;
   const start = text.indexOf(marker);
   if (start === -1) return null;
   const bodyStart = start + marker.length;
@@ -82,10 +75,7 @@ const sectionBody = (text: string, heading: string): string | null => {
   return text.slice(bodyStart, next === -1 ? text.length : next).trim();
 };
 
-const minimumTargetForImpact = (
-  baseVersion: Version,
-  impact: "patch" | "minor" | "major",
-): Version => {
+const minimumTargetForImpact = (baseVersion: Version, impact: "patch" | "minor" | "major"): Version => {
   if (impact === "patch") return [baseVersion[0], baseVersion[1], baseVersion[2] + 1] as const;
   if (impact === "minor") return [baseVersion[0], baseVersion[1] + 1, 0] as const;
   return [baseVersion[0] + 1, 0, 0] as const;
@@ -143,11 +133,13 @@ if (mode === "pr") {
       if (publishedTagExists(packageVersion)) {
         fail("published versions cannot be replaced");
       }
-      const baseChangelog = git("show", `${base}:CHANGELOG.md`) + "\n";
+      const baseChangelog = `${git("show", `${base}:CHANGELOG.md`)}\n`;
       const baseUnreleased = sectionBody(baseChangelog, "## [Unreleased]");
       const currentUnreleased = sectionBody(changelog, "## [Unreleased]");
       if (baseUnreleased === null || baseUnreleased === "" || currentUnreleased !== "") {
-        fail("unpublished same-version release replacement must move non-empty [Unreleased] content into the release section");
+        fail(
+          "unpublished same-version release replacement must move non-empty [Unreleased] content into the release section",
+        );
       }
     }
     if (!releasedSectionExists(packageVersion)) {
@@ -165,29 +157,19 @@ if (mode === "pr") {
     if (!changedFiles.includes("CHANGELOG.md")) {
       fail("ordinary work PRs must update CHANGELOG.md [Unreleased]");
     }
-    const baseChangelog = git("show", `${base}:CHANGELOG.md`) + "\n";
+    const baseChangelog = `${git("show", `${base}:CHANGELOG.md`)}\n`;
     const currentUnreleased = sectionBody(changelog, "## [Unreleased]");
     const baseUnreleased = sectionBody(baseChangelog, "## [Unreleased]");
-    if (
-      currentUnreleased === null ||
-      baseUnreleased === null ||
-      currentUnreleased === baseUnreleased
-    ) {
+    if (currentUnreleased === null || baseUnreleased === null || currentUnreleased === baseUnreleased) {
       fail("ordinary work PRs must change the CHANGELOG.md [Unreleased] section");
     }
 
     const body = pullRequestBody();
-    const impactValue = /SemVer impact:\s*\*\*(patch|minor|major)\*\*/i
-      .exec(body)?.[1]?.toLowerCase();
-    if (
-      impactValue !== "patch" &&
-      impactValue !== "minor" &&
-      impactValue !== "major"
-    ) {
+    const impactValue = /SemVer impact:\s*\*\*(patch|minor|major)\*\*/i.exec(body)?.[1]?.toLowerCase();
+    if (impactValue !== "patch" && impactValue !== "minor" && impactValue !== "major") {
       throw new TypeError("PR body must declare SemVer impact: **patch|minor|major**");
     }
-    const target = /Target release:\s*\*\*([0-9]+\.[0-9]+\.[0-9]+)\*\*/i
-      .exec(body)?.[1];
+    const target = /Target release:\s*\*\*([0-9]+\.[0-9]+\.[0-9]+)\*\*/i.exec(body)?.[1];
     if (target === undefined) {
       throw new TypeError("PR body must declare Target release: **X.Y.Z**");
     }
@@ -207,11 +189,13 @@ if (mode === "pr") {
     if (publishedTagExists(packageVersion)) {
       fail("published versions cannot be replaced");
     }
-    const baseChangelog = git("show", `${base}:CHANGELOG.md`) + "\n";
+    const baseChangelog = `${git("show", `${base}:CHANGELOG.md`)}\n`;
     const baseUnreleased = sectionBody(baseChangelog, "## [Unreleased]");
     const currentUnreleased = sectionBody(changelog, "## [Unreleased]");
     if (baseUnreleased === null || baseUnreleased === "" || currentUnreleased !== "") {
-      fail("unpublished same-version release replacement must move non-empty [Unreleased] content into the release section");
+      fail(
+        "unpublished same-version release replacement must move non-empty [Unreleased] content into the release section",
+      );
     }
   }
   if (!releasedSectionExists(packageVersion)) {

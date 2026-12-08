@@ -1,19 +1,24 @@
-import { type GitCommit, GitCommitSchema, type RepositoryPath, RepositoryPathSchema, type Sha256, Sha256Schema } from "../core/contracts.ts";
 import { existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
-import { sha256 } from "./runtime.ts";
-import { createFreshCheckout, proveRepositoryRoot, resolveHeadCommit, runGit, utf8 } from "./repository.ts";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import {
+  type GitCommit,
+  GitCommitSchema,
+  type RepositoryPath,
+  RepositoryPathSchema,
+  type Sha256,
+  Sha256Schema,
+} from "../core/contracts.ts";
 import { patchPaths } from "./proposal-patch.ts";
+import { createFreshCheckout, proveRepositoryRoot, resolveHeadCommit, runGit, utf8 } from "./repository.ts";
+import { sha256 } from "./runtime.ts";
 
 export type CandidateCapture = Readonly<{
   patch: Uint8Array;
   patchSha256: Sha256;
   changedPaths: readonly RepositoryPath[];
 }>;
-export const captureCandidate = async (
-  workspace: string,
-): Promise<CandidateCapture> => {
+export const captureCandidate = async (workspace: string): Promise<CandidateCapture> => {
   const directory = mkdtempSync(join(tmpdir(), "order-index-"));
   const index = join(directory, "index");
 
@@ -23,19 +28,11 @@ export const captureCandidate = async (
     // Stage the full candidate in the private index before diffing against
     // HEAD. Intent-to-add hides tracked deletions from a working-tree diff,
     // which would silently drop removed material from the proposal patch.
-    await runGit(
-      workspace,
-      ["add", "--all", "--", "."],
-      undefined,
-      { GIT_INDEX_FILE: index },
-    );
+    await runGit(workspace, ["add", "--all", "--", "."], undefined, { GIT_INDEX_FILE: index });
     if (opaquePaths.length > 0) {
-      await runGit(
-        workspace,
-        ["--literal-pathspecs", "reset", "--", ...opaquePaths],
-        undefined,
-        { GIT_INDEX_FILE: index },
-      );
+      await runGit(workspace, ["--literal-pathspecs", "reset", "--", ...opaquePaths], undefined, {
+        GIT_INDEX_FILE: index,
+      });
     }
     const patch = await runGit(
       workspace,
@@ -56,9 +53,7 @@ export const captureCandidate = async (
       undefined,
       { GIT_INDEX_FILE: index },
     );
-    const changedPaths = patch.byteLength === 0
-      ? []
-      : await patchPaths(workspace, patch);
+    const changedPaths = patch.byteLength === 0 ? [] : await patchPaths(workspace, patch);
     return {
       patch,
       patchSha256: sha256(patch),
@@ -102,7 +97,7 @@ export const materializeStageInspectionWorkspace = async (
   if (!candidateCaptureIdentityMatches(admitted, sourceAfterMaterialization)) {
     throw new TypeError("STAGE source repository drifted while materializing the inspection workspace");
   }
-  if (await resolveHeadCommit(source) !== baseline) {
+  if ((await resolveHeadCommit(source)) !== baseline) {
     throw new TypeError("STAGE source HEAD drifted while materializing the inspection workspace");
   }
 
@@ -112,9 +107,7 @@ const pathIsInside = (root: string, target: string): boolean => {
   const delta = relative(root, target);
   return delta === "" || (delta !== ".." && !delta.startsWith(`..${sep}`) && !delta.startsWith("/"));
 };
-export const workspaceSymlinkPaths = (
-  workspace: string,
-): readonly RepositoryPath[] => {
+export const workspaceSymlinkPaths = (workspace: string): readonly RepositoryPath[] => {
   const root = realpathSync(workspace);
   const paths: RepositoryPath[] = [];
 
@@ -123,11 +116,7 @@ export const workspaceSymlinkPaths = (
       const absolute = join(directory, entry.name);
       const stat = lstatSync(absolute);
       if (stat.isSymbolicLink()) {
-        paths.push(
-          RepositoryPathSchema.parse(
-            relative(root, absolute).replaceAll("\\", "/"),
-          ),
-        );
+        paths.push(RepositoryPathSchema.parse(relative(root, absolute).replaceAll("\\", "/")));
         continue;
       }
       if (stat.isDirectory()) visit(absolute);
@@ -137,10 +126,7 @@ export const workspaceSymlinkPaths = (
   visit(root);
   return [...new Set(paths)].sort();
 };
-export const proveWorkspaceEscapeConstraints = (
-  workspace: string,
-  editPaths: readonly RepositoryPath[] = [],
-): void => {
+export const proveWorkspaceEscapeConstraints = (workspace: string, editPaths: readonly RepositoryPath[] = []): void => {
   const root = realpathSync(workspace);
 
   const visit = (directory: string): void => {
@@ -209,32 +195,27 @@ export const replayAndVerifyCandidate = async (
   }
 };
 export const prepareCandidateTestCopy = async (
-  sourceRepositoryRoot: string, baselineCommit: GitCommit,
-  expected: Readonly<{patch: Uint8Array; patchSha256: Sha256; changedPaths: readonly RepositoryPath[]}>,
+  sourceRepositoryRoot: string,
+  baselineCommit: GitCommit,
+  expected: Readonly<{ patch: Uint8Array; patchSha256: Sha256; changedPaths: readonly RepositoryPath[] }>,
 ): Promise<string> => {
-  const parent = mkdtempSync(join(tmpdir(),"order-acceptance-"));
-  const workspace = join(parent,"candidate");
+  const parent = mkdtempSync(join(tmpdir(), "order-acceptance-"));
+  const workspace = join(parent, "candidate");
   try {
-    await replayAndVerifyCandidate(sourceRepositoryRoot,workspace,baselineCommit,expected);
+    await replayAndVerifyCandidate(sourceRepositoryRoot, workspace, baselineCommit, expected);
     return realpathSync(workspace);
   } catch (error) {
-    rmSync(parent,{recursive:true,force:true});
+    rmSync(parent, { recursive: true, force: true });
     throw error;
   }
 };
-const opaqueRepositoryPaths = async (
-  workspace: string,
-  index: string,
-): Promise<readonly string[]> => {
-  const output = await runGit(workspace, [
-    "status",
-    "--porcelain=v1",
-    "-z",
-    "--untracked-files=all",
-    "--no-renames",
-  ]);
+const opaqueRepositoryPaths = async (workspace: string, index: string): Promise<readonly string[]> => {
+  const output = await runGit(workspace, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]);
   const paths = new Set<string>();
-  const statusRecords = utf8.decode(output).split("\0").filter((record) => record.length > 0);
+  const statusRecords = utf8
+    .decode(output)
+    .split("\0")
+    .filter((record) => record.length > 0);
   for (const record of statusRecords) {
     if (record.length < 4 || record[2] !== " ") {
       throw new TypeError("invalid git status porcelain record");
@@ -243,12 +224,10 @@ const opaqueRepositoryPaths = async (
     if (path.endsWith("/")) paths.add(path.slice(0, -1));
   }
 
-  const indexRecords = utf8.decode(await runGit(
-    workspace,
-    ["ls-files", "--stage", "-z"],
-    undefined,
-    { GIT_INDEX_FILE: index },
-  )).split("\0").filter((record) => record.length > 0);
+  const indexRecords = utf8
+    .decode(await runGit(workspace, ["ls-files", "--stage", "-z"], undefined, { GIT_INDEX_FILE: index }))
+    .split("\0")
+    .filter((record) => record.length > 0);
   for (const record of indexRecords) {
     const tab = record.indexOf("\t");
     if (tab < 0) throw new TypeError("invalid git ls-files index record");

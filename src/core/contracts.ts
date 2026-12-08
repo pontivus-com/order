@@ -74,16 +74,14 @@ const isoDateTimeIsCanonical = (value: string): boolean => {
   return Number.isFinite(epoch) && new Date(epoch).toISOString() === value;
 };
 
-const unique = (values: readonly string[]): boolean =>
-  new Set(values).size === values.length;
+const unique = (values: readonly string[]): boolean => new Set(values).size === values.length;
 
 export const ProjectIdSchema = z.string().regex(projectIdPattern);
 export const ConcernIdSchema = z.string().regex(projectIdPattern);
 export const GateIdSchema = z.string().regex(projectIdPattern);
 export const AuthorityRefSchema = z.string();
 export const RepositoryPathSchema = z.string().refine(isRepositoryPath, "invalid RepositoryPath");
-export const repositoryPathNamesAgentInstruction = (value: string): boolean =>
-  value.split("/").at(-1) === "AGENTS.md";
+export const repositoryPathNamesAgentInstruction = (value: string): boolean => value.split("/").at(-1) === "AGENTS.md";
 const ChangeSurfacePathSchema = RepositoryPathSchema.refine(
   (value) => !repositoryPathNamesAgentInstruction(value),
   "changeSurface must not name AGENTS.md",
@@ -102,10 +100,10 @@ export type CommittedTreeEntry = Readonly<{
 }>;
 
 export const EvidencePathSchema = z.string().refine(isEvidencePath, "invalid EvidencePath");
-const NonEmptyNoNulStringSchema = z.string().min(1).refine(
-  (value) => !value.includes("\\0"),
-  "value must not contain NUL",
-);
+const NonEmptyNoNulStringSchema = z
+  .string()
+  .min(1)
+  .refine((value) => !value.includes("\\0"), "value must not contain NUL");
 export const AbsoluteDirectoryPathSchema = NonEmptyNoNulStringSchema.refine(
   (value) => value.startsWith("/"),
   "directory root must be absolute",
@@ -115,18 +113,17 @@ export const OpenCodeModelRefSchema = z.strictObject({
   id: NonEmptyNoNulStringSchema,
 });
 
-export const OpenCodeAccountIdSchema = z.string()
+export const OpenCodeAccountIdSchema = z
+  .string()
   .min(1)
   .refine((value) => !value.includes("\0"), "account id must not contain NUL");
-export const OpenCodeAccountLabelSchema = z.string()
+export const OpenCodeAccountLabelSchema = z
+  .string()
   .min(1)
   .max(320)
   .refine((value) => value === value.trim(), "account label must not have outer whitespace")
   .refine((value) => !value.includes("\0"), "account label must not contain NUL")
-  .refine(
-    (value) => !value.includes("\n") && !value.includes("\r"),
-    "account label must be one line",
-  );
+  .refine((value) => !value.includes("\n") && !value.includes("\r"), "account label must be one line");
 export const OpenCodeAccountStatusSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("READY") }),
   z.strictObject({
@@ -175,49 +172,42 @@ export const OpenCodeAccountLoginAttemptSchema = z.strictObject({
 export const LegacyPredecessorConfigV1Schema = z.strictObject({
   version: z.literal(1),
   model: OpenCodeModelRefSchema,
-  repositoryRoots: z.array(AbsoluteDirectoryPathSchema)
+  repositoryRoots: z
+    .array(AbsoluteDirectoryPathSchema)
     .min(1)
     .refine(unique, "repositoryRoots must be unique")
     .readonly(),
-  referenceRoots: z.array(AbsoluteDirectoryPathSchema)
-    .refine(unique, "referenceRoots must be unique")
-    .readonly(),
+  referenceRoots: z.array(AbsoluteDirectoryPathSchema).refine(unique, "referenceRoots must be unique").readonly(),
 });
 
 export const LegacyOrderConfigV2Schema = z.strictObject({
   version: z.literal(2),
   model: OpenCodeModelRefSchema,
-  repositoryRoots: z.array(AbsoluteDirectoryPathSchema)
+  repositoryRoots: z
+    .array(AbsoluteDirectoryPathSchema)
     .min(1)
     .refine(unique, "repositoryRoots must be unique")
     .readonly(),
-  referenceRoots: z.array(AbsoluteDirectoryPathSchema)
-    .refine(unique, "referenceRoots must be unique")
-    .readonly(),
+  referenceRoots: z.array(AbsoluteDirectoryPathSchema).refine(unique, "referenceRoots must be unique").readonly(),
   workItemRoot: AbsoluteDirectoryPathSchema,
 });
 
 export const LegacyOrderConfigV3Schema = z.strictObject({
   version: z.literal(3),
   model: OpenCodeModelRefSchema,
-  repositoryRoots: z.array(AbsoluteDirectoryPathSchema)
+  repositoryRoots: z
+    .array(AbsoluteDirectoryPathSchema)
     .min(1)
     .refine(unique, "repositoryRoots must be unique")
     .readonly(),
-  referenceRoots: z.array(AbsoluteDirectoryPathSchema)
-    .refine(unique, "referenceRoots must be unique")
-    .readonly(),
+  referenceRoots: z.array(AbsoluteDirectoryPathSchema).refine(unique, "referenceRoots must be unique").readonly(),
 });
 
 export const OrderConfigSchema = z.strictObject({
   version: z.literal(4),
   model: OpenCodeModelRefSchema.nullable(),
-  repositoryRoots: z.array(AbsoluteDirectoryPathSchema)
-    .refine(unique, "repositoryRoots must be unique")
-    .readonly(),
-  referenceRoots: z.array(AbsoluteDirectoryPathSchema)
-    .refine(unique, "referenceRoots must be unique")
-    .readonly(),
+  repositoryRoots: z.array(AbsoluteDirectoryPathSchema).refine(unique, "repositoryRoots must be unique").readonly(),
+  referenceRoots: z.array(AbsoluteDirectoryPathSchema).refine(unique, "referenceRoots must be unique").readonly(),
 });
 
 export const OrderConfigStateSchema = z.strictObject({
@@ -230,18 +220,27 @@ export const RepositoryGitIdentitySchema = z.strictObject({
   authorEmailValues: z.array(z.string()).readonly(),
 });
 export type RepositoryGitIdentity = Readonly<z.infer<typeof RepositoryGitIdentitySchema>>;
-export const GitIdentityValueSchema = z.string().min(1).refine(
-  value => value === value.trim() && !/[\u0000-\u001f\u007f-\u009f]/.test(value),
-  "Git identity requires a nonempty trimmed value without control characters",
-);
+export const GitIdentityValueSchema = z
+  .string()
+  .min(1)
+  .refine(
+    (value) => value === value.trim() && !/[\u0000-\u001f\u007f-\u009f]/.test(value),
+    "Git identity requires a nonempty trimmed value without control characters",
+  );
 export const gitIdentityValueStatus = (values: readonly string[]): "MISSING" | "VALID" | "INVALID" | "AMBIGUOUS" =>
-  values.length > 1 ? "AMBIGUOUS" :
-  values.length === 0 ? "MISSING" :
-  /[\u0000-\u001f\u007f-\u009f]/.test(values[0]!) ? "INVALID" :
-  values[0]!.trim().length === 0 ? "MISSING" :
-  !GitIdentityValueSchema.safeParse(values[0]!.trim()).success ? "INVALID" : "VALID";
+  values.length > 1
+    ? "AMBIGUOUS"
+    : values.length === 0
+      ? "MISSING"
+      : /[\u0000-\u001f\u007f-\u009f]/.test(values[0]!)
+        ? "INVALID"
+        : values[0]?.trim().length === 0
+          ? "MISSING"
+          : !GitIdentityValueSchema.safeParse(values[0]?.trim()).success
+            ? "INVALID"
+            : "VALID";
 export const admittedGitIdentityValue = (values: readonly string[]): string | null =>
-  gitIdentityValueStatus(values) === "VALID" ? values[0]!.trim() : null;
+  gitIdentityValueStatus(values) === "VALID" ? values[0]?.trim() : null;
 
 export const ConnectedRepositoryStateSchema = z.strictObject({
   repositoryRoot: AbsoluteDirectoryPathSchema,
@@ -251,13 +250,17 @@ export const ConnectedRepositoryStateSchema = z.strictObject({
   manifestSha256: Sha256Schema.nullable(),
   gitIdentity: RepositoryGitIdentitySchema.nullable(),
   bootstrapManifestSha256: Sha256Schema.nullable(),
-  attention: z.array(z.enum([
-    "REPOSITORY_UNAVAILABLE",
-    "REPOSITORY_IDENTITY_INVALID",
-    "PROJECT_MANIFEST_MISSING",
-    "PROJECT_MANIFEST_INVALID",
-    "WORKITEM_ROOT_INVALID",
-  ])).readonly(),
+  attention: z
+    .array(
+      z.enum([
+        "REPOSITORY_UNAVAILABLE",
+        "REPOSITORY_IDENTITY_INVALID",
+        "PROJECT_MANIFEST_MISSING",
+        "PROJECT_MANIFEST_INVALID",
+        "WORKITEM_ROOT_INVALID",
+      ]),
+    )
+    .readonly(),
 });
 
 export const InstallationReadinessBlockerSchema = z.enum([
@@ -272,25 +275,31 @@ export const InstallationReadinessBlockerSchema = z.enum([
   "OPENCODE_MODEL_OBSERVATION_FAILED",
 ]);
 
-export const InstallationReadinessSchema = z.strictObject({
-  ready: z.boolean(),
-  blockers: z.array(InstallationReadinessBlockerSchema).readonly(),
-}).superRefine((value, ctx) => {
-  if (value.ready !== (value.blockers.length === 0)) {
-    ctx.addIssue({ code: "custom", message: "ready must equal blockers.length === 0" });
-  }
-});
+export const InstallationReadinessSchema = z
+  .strictObject({
+    ready: z.boolean(),
+    blockers: z.array(InstallationReadinessBlockerSchema).readonly(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.ready !== (value.blockers.length === 0)) {
+      ctx.addIssue({ code: "custom", message: "ready must equal blockers.length === 0" });
+    }
+  });
 
-export const ConnectRepositorySchema = z.strictObject({
-  expectedConfigSha256: Sha256Schema,
-  repositoryRoot: AbsoluteDirectoryPathSchema,
-  expectedManifestSha256: Sha256Schema.nullable(),
-  createManifestSha256: Sha256Schema.nullable(),
-  expectedGitIdentity: RepositoryGitIdentitySchema,
-  authorName: GitIdentityValueSchema,
-  authorEmail: GitIdentityValueSchema,
-}).refine(value => (value.expectedManifestSha256 === null) !== (value.createManifestSha256 === null),
-  "connect requires exactly one existing or explicitly consented bootstrap manifest hash");
+export const ConnectRepositorySchema = z
+  .strictObject({
+    expectedConfigSha256: Sha256Schema,
+    repositoryRoot: AbsoluteDirectoryPathSchema,
+    expectedManifestSha256: Sha256Schema.nullable(),
+    createManifestSha256: Sha256Schema.nullable(),
+    expectedGitIdentity: RepositoryGitIdentitySchema,
+    authorName: GitIdentityValueSchema,
+    authorEmail: GitIdentityValueSchema,
+  })
+  .refine(
+    (value) => (value.expectedManifestSha256 === null) !== (value.createManifestSha256 === null),
+    "connect requires exactly one existing or explicitly consented bootstrap manifest hash",
+  );
 
 export const UpdateRepositoryGitIdentitySchema = z.strictObject({
   repositoryRoot: AbsoluteDirectoryPathSchema,
@@ -313,9 +322,7 @@ export const UpdateConfiguredModelSchema = z.strictObject({
 
 export const UpdateReferenceRootsSchema = z.strictObject({
   expectedConfigSha256: Sha256Schema,
-  referenceRoots: z.array(AbsoluteDirectoryPathSchema)
-    .refine(unique, "referenceRoots must be unique")
-    .readonly(),
+  referenceRoots: z.array(AbsoluteDirectoryPathSchema).refine(unique, "referenceRoots must be unique").readonly(),
 });
 
 export const MigrateWorkItemDocumentRootSchema = z.strictObject({
@@ -323,10 +330,10 @@ export const MigrateWorkItemDocumentRootSchema = z.strictObject({
   expectedManifestSha256: Sha256Schema,
   targetWorkItemsRoot: RepositoryPathSchema,
 });
-const UnifiedDiffSchema = z.string().min(1).refine(
-  (value) => value.endsWith("\n"),
-  "unifiedDiff must end with LF",
-);
+const UnifiedDiffSchema = z
+  .string()
+  .min(1)
+  .refine((value) => value.endsWith("\n"), "unifiedDiff must end with LF");
 
 export const WorkItemIdSchema = z.string().regex(new RegExp(`^work_${uuidV4}$`));
 export const ArtifactRefIdSchema = z.string().regex(new RegExp(`^artifact_${uuidV4}$`));
@@ -380,13 +387,7 @@ export type RunId = z.infer<typeof RunIdSchema>;
 export type RunEventId = z.infer<typeof RunEventIdSchema>;
 export type CandidateReviewEventId = z.infer<typeof CandidateReviewEventIdSchema>;
 
-
-export const WorkItemKindSchema = z.enum([
-  "CHANGE",
-  "DEFECT",
-  "INVESTIGATION",
-  "AUDIT",
-]);
+export const WorkItemKindSchema = z.enum(["CHANGE", "DEFECT", "INVESTIGATION", "AUDIT"]);
 export const WorkItemSchemaIdSchema = z.enum([
   "change-v1",
   "defect-v1",
@@ -413,18 +414,17 @@ export const isWorkItemSourcePath = (value: string): boolean => {
   return !value.split("/").some((segment) => segment === "" || segment === "." || segment === "..");
 };
 
-export const WorkItemSourcePathSchema = z.string().refine(
-  isWorkItemSourcePath,
-  "invalid WorkItemSourcePath",
-);
+export const WorkItemSourcePathSchema = z.string().refine(isWorkItemSourcePath, "invalid WorkItemSourcePath");
 
-export const WorkItemTitleSchema = z.string()
+export const WorkItemTitleSchema = z
+  .string()
   .min(1)
   .refine((value) => value === value.trim(), "title must not have outer whitespace")
   .refine((value) => !value.includes("\0"), "title must not contain NUL")
   .refine((value) => !value.includes("\n") && !value.includes("\r"), "title must be one line");
 
-export const MarkdownTextSchema = z.string()
+export const MarkdownTextSchema = z
+  .string()
   .refine((value) => !value.includes("\0"), "Markdown must not contain NUL")
   .refine((value) => !value.startsWith("\uFEFF"), "Markdown must not contain a BOM")
   .refine((value) => !value.includes("\r"), "Markdown must use LF line endings");
@@ -433,7 +433,8 @@ export const WorkItemSourceMetadataSchema = z.strictObject({
   formatVersion: z.literal(1),
   id: WorkItemIdSchema,
   projectId: ProjectIdSchema,
-  concernIds: z.array(ConcernIdSchema)
+  concernIds: z
+    .array(ConcernIdSchema)
     .refine(unique, "duplicate concernIds")
     .refine(
       (values) => values.every((value, index) => index === 0 || values[index - 1]! < value),
@@ -553,29 +554,24 @@ export const WorkItemSourceDiagnosticCodeSchema = z.enum([
   "SOURCE_SETTLEMENT_REQUIRED",
 ]);
 
-export const WorkItemSourceDiagnosticSchema = z.strictObject({
-  projectId: ProjectIdSchema,
-  path: WorkItemSourcePathSchema.nullable(),
-  workItemId: WorkItemIdSchema.nullable(),
-  code: WorkItemSourceDiagnosticCodeSchema,
-  detail: z.string().min(1),
-}).superRefine((value, ctx) => {
-  if (value.code === "SOURCE_SETTLEMENT_REQUIRED" &&
-      (value.path === null || value.workItemId === null)) {
-    ctx.addIssue({
-      code: "custom",
-      message: "source settlement requires exact path and WorkItem identity",
-    });
-  }
-});
+export const WorkItemSourceDiagnosticSchema = z
+  .strictObject({
+    projectId: ProjectIdSchema,
+    path: WorkItemSourcePathSchema.nullable(),
+    workItemId: WorkItemIdSchema.nullable(),
+    code: WorkItemSourceDiagnosticCodeSchema,
+    detail: z.string().min(1),
+  })
+  .superRefine((value, ctx) => {
+    if (value.code === "SOURCE_SETTLEMENT_REQUIRED" && (value.path === null || value.workItemId === null)) {
+      ctx.addIssue({
+        code: "custom",
+        message: "source settlement requires exact path and WorkItem identity",
+      });
+    }
+  });
 
-export const UpstreamReturnStageSchema = z.enum([
-  "R1",
-  "R2",
-  "DESIGN",
-  "PLAN",
-  "R3",
-]);
+export const UpstreamReturnStageSchema = z.enum(["R1", "R2", "DESIGN", "PLAN", "R3"]);
 
 // P6 §§18/35.8: the settled authoring-turn fence travels with the body-only
 // source write as one whole strict branch, never as optional keys.
@@ -636,43 +632,47 @@ export const ReconcileWorkItemSourcesCommandSchema = z.union([
   }),
 ]);
 
-export const StableHttpErrorCodeSchema = z.string()
-  .regex(/^[A-Z][A-Z0-9_]*$/);
+export const StableHttpErrorCodeSchema = z.string().regex(/^[A-Z][A-Z0-9_]*$/);
 
-export const OrderHttpErrorSchema = z.strictObject({
-  code: StableHttpErrorCodeSchema,
-  message: z.string().min(1),
-  sourceDiagnostic: WorkItemSourceDiagnosticSchema.nullable(),
-  staleAuthorityOwner: UpstreamReturnStageSchema.nullable(),
-}).superRefine((value, ctx) => {
-  if ((value.code === "STALE_AUTHORITY") !== (value.staleAuthorityOwner !== null)) {
-    ctx.addIssue({
-      code: "custom",
-      message: "STALE_AUTHORITY requires staleAuthorityOwner and other errors forbid it",
-    });
-  }
-  if (value.staleAuthorityOwner !== null && value.sourceDiagnostic !== null) {
-    ctx.addIssue({
-      code: "custom",
-      message: "stale authority and source diagnostic recovery owners are mutually exclusive",
-    });
-  }
-  if ((value.code === "WORK_ITEM_SOURCE_CONFLICT") !== (value.sourceDiagnostic !== null)) {
-    ctx.addIssue({
-      code: "custom",
-      message: "source diagnostics require and only belong to the source-conflict error boundary",
-    });
-  }
-  if (value.sourceDiagnostic?.code === "SOURCE_SETTLEMENT_REQUIRED" &&
-      (value.code !== "WORK_ITEM_SOURCE_CONFLICT" || value.staleAuthorityOwner !== null)) {
-    ctx.addIssue({
-      code: "custom",
-      message: "source settlement requires the source-conflict error boundary",
-    });
-  }
-});
+export const OrderHttpErrorSchema = z
+  .strictObject({
+    code: StableHttpErrorCodeSchema,
+    message: z.string().min(1),
+    sourceDiagnostic: WorkItemSourceDiagnosticSchema.nullable(),
+    staleAuthorityOwner: UpstreamReturnStageSchema.nullable(),
+  })
+  .superRefine((value, ctx) => {
+    if ((value.code === "STALE_AUTHORITY") !== (value.staleAuthorityOwner !== null)) {
+      ctx.addIssue({
+        code: "custom",
+        message: "STALE_AUTHORITY requires staleAuthorityOwner and other errors forbid it",
+      });
+    }
+    if (value.staleAuthorityOwner !== null && value.sourceDiagnostic !== null) {
+      ctx.addIssue({
+        code: "custom",
+        message: "stale authority and source diagnostic recovery owners are mutually exclusive",
+      });
+    }
+    if ((value.code === "WORK_ITEM_SOURCE_CONFLICT") !== (value.sourceDiagnostic !== null)) {
+      ctx.addIssue({
+        code: "custom",
+        message: "source diagnostics require and only belong to the source-conflict error boundary",
+      });
+    }
+    if (
+      value.sourceDiagnostic?.code === "SOURCE_SETTLEMENT_REQUIRED" &&
+      (value.code !== "WORK_ITEM_SOURCE_CONFLICT" || value.staleAuthorityOwner !== null)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message: "source settlement requires the source-conflict error boundary",
+      });
+    }
+  });
 
-export const WorkItemSourceDiagnosticsSchema = z.array(WorkItemSourceDiagnosticSchema)
+export const WorkItemSourceDiagnosticsSchema = z
+  .array(WorkItemSourceDiagnosticSchema)
   .readonly()
   .superRefine((values, ctx) => {
     if (values.some((value) => value.code === "SOURCE_SETTLEMENT_REQUIRED")) {
@@ -776,17 +776,7 @@ export type WorkStatus = z.infer<typeof WorkStatusSchema>;
 export type WorkOutcome = z.infer<typeof WorkOutcomeSchema>;
 export type WorkItem = Readonly<z.infer<typeof WorkItemSchema>>;
 
-export const AuthorityLayerSchema = z.enum([
-  "P0",
-  "P1",
-  "P2",
-  "P3",
-  "P4",
-  "P5",
-  "P6",
-  "P7",
-  "P8",
-]);
+export const AuthorityLayerSchema = z.enum(["P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8"]);
 export const ArtifactRoleSchema = z.enum([
   "R1",
   "R2",
@@ -803,50 +793,82 @@ export const ArtifactRoleSchema = z.enum([
 export const OrderAuthoritySourceSchema = z.strictObject({
   ref: AuthorityRefSchema.min(1),
   ownerVersion: AuthorityRefSchema.regex(/^GW-DOC-.+-V[1-9]\d*$/),
-  ranges: z.array(z.tuple([z.number().int().nonnegative(), z.number().int().positive()]).readonly())
-    .min(1).readonly().refine(ranges => ranges.every(([start, end], index) =>
-      Number.isSafeInteger(start) && Number.isSafeInteger(end) && start < end &&
-      (index === 0 || ranges[index - 1]![1] < start)),
-      "Order authority ranges must be sorted, nonempty and coalesced"),
+  ranges: z
+    .array(z.tuple([z.number().int().nonnegative(), z.number().int().positive()]).readonly())
+    .min(1)
+    .readonly()
+    .refine(
+      (ranges) =>
+        ranges.every(
+          ([start, end], index) =>
+            Number.isSafeInteger(start) &&
+            Number.isSafeInteger(end) &&
+            start < end &&
+            (index === 0 || ranges[index - 1]?.[1] < start),
+        ),
+      "Order authority ranges must be sorted, nonempty and coalesced",
+    ),
 });
 
 // Derived distribution catalog; the semantic carrier remains ArtifactRef.
-export const OrderAuthorityCatalogSchema = z.strictObject({
-  version: z.literal(1),
-  gitCommit: GitCommitSchema,
-  entries: z.array(z.strictObject({
-    repositoryPath: RepositoryPathSchema,
-    authorityLayer: z.enum(["P1","P3","P4","P6"]),
-    sha256: Sha256Schema,
-    orderSource: OrderAuthoritySourceSchema,
-    conditional: z.array(z.strictObject({
-      requiresDefaults: z.array(z.enum(defaultRuleIds)).min(1).readonly(),
-      ranges: OrderAuthoritySourceSchema.shape.ranges,
-    })).readonly(),
-  })).min(1).readonly(),
-}).refine(catalog => unique(catalog.entries.map(entry=>entry.orderSource.ref)),
-  "duplicate Order catalog reference");
+export const OrderAuthorityCatalogSchema = z
+  .strictObject({
+    version: z.literal(1),
+    gitCommit: GitCommitSchema,
+    entries: z
+      .array(
+        z.strictObject({
+          repositoryPath: RepositoryPathSchema,
+          authorityLayer: z.enum(["P1", "P3", "P4", "P6"]),
+          sha256: Sha256Schema,
+          orderSource: OrderAuthoritySourceSchema,
+          conditional: z
+            .array(
+              z.strictObject({
+                requiresDefaults: z.array(z.enum(defaultRuleIds)).min(1).readonly(),
+                ranges: OrderAuthoritySourceSchema.shape.ranges,
+              }),
+            )
+            .readonly(),
+        }),
+      )
+      .min(1)
+      .readonly(),
+  })
+  .refine(
+    (catalog) => unique(catalog.entries.map((entry) => entry.orderSource.ref)),
+    "duplicate Order catalog reference",
+  );
 export type OrderAuthorityCatalog = Readonly<z.infer<typeof OrderAuthorityCatalogSchema>>;
 
-export const ArtifactRefSchema = z.strictObject({
-  id: ArtifactRefIdSchema,
-  workItemId: WorkItemIdSchema,
-  repositoryPath: RepositoryPathSchema,
-  role: ArtifactRoleSchema,
-  authorityLayer: AuthorityLayerSchema.nullable(),
-  sha256: Sha256Schema,
-  gitCommit: GitCommitSchema.nullable(),
-  orderSource: OrderAuthoritySourceSchema.optional(),
-}).superRefine((artifact, ctx) => {
-  if (Object.hasOwn(artifact, "orderSource") && artifact.orderSource === undefined) {
-    ctx.addIssue({ code: "custom", message: "absent Order source must be omitted" });
-  }
-  if (artifact.orderSource !== undefined &&
-      (artifact.role !== "GOVERNANCE" || artifact.gitCommit === null ||
-       artifact.authorityLayer === null || !["P1", "P3", "P4", "P6"].includes(artifact.authorityLayer))) {
-    ctx.addIssue({ code: "custom", message: "Order authority requires governance role, source commit and admitted layer" });
-  }
-});
+export const ArtifactRefSchema = z
+  .strictObject({
+    id: ArtifactRefIdSchema,
+    workItemId: WorkItemIdSchema,
+    repositoryPath: RepositoryPathSchema,
+    role: ArtifactRoleSchema,
+    authorityLayer: AuthorityLayerSchema.nullable(),
+    sha256: Sha256Schema,
+    gitCommit: GitCommitSchema.nullable(),
+    orderSource: OrderAuthoritySourceSchema.optional(),
+  })
+  .superRefine((artifact, ctx) => {
+    if (Object.hasOwn(artifact, "orderSource") && artifact.orderSource === undefined) {
+      ctx.addIssue({ code: "custom", message: "absent Order source must be omitted" });
+    }
+    if (
+      artifact.orderSource !== undefined &&
+      (artifact.role !== "GOVERNANCE" ||
+        artifact.gitCommit === null ||
+        artifact.authorityLayer === null ||
+        !["P1", "P3", "P4", "P6"].includes(artifact.authorityLayer))
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Order authority requires governance role, source commit and admitted layer",
+      });
+    }
+  });
 
 export type AuthorityLayer = z.infer<typeof AuthorityLayerSchema>;
 export type ArtifactRole = z.infer<typeof ArtifactRoleSchema>;
@@ -870,11 +892,14 @@ type ArtifactProposalCreated = Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSA
 export const artifactProposalMatchesAdmittedTuple = (
   proposal: ArtifactProposalCreated,
   admitted: readonly AdmittedArtifactProposalTuple[],
-): boolean => admitted.some((tuple) =>
-  proposal.role === tuple.role &&
-  proposal.authorityLayer === tuple.authorityLayer &&
-  proposal.targetPath === tuple.targetPath &&
-  proposal.baseSha256 === tuple.baseSha256);
+): boolean =>
+  admitted.some(
+    (tuple) =>
+      proposal.role === tuple.role &&
+      proposal.authorityLayer === tuple.authorityLayer &&
+      proposal.targetPath === tuple.targetPath &&
+      proposal.baseSha256 === tuple.baseSha256,
+  );
 
 export const ApprovalSchema = z.strictObject({
   id: ApprovalIdSchema,
@@ -884,7 +909,8 @@ export const ApprovalSchema = z.strictObject({
   planArtifactRefId: ArtifactRefIdSchema,
   r3ArtifactRefId: ArtifactRefIdSchema,
   sourceSha256: Sha256Schema,
-  approvedBy: z.string()
+  approvedBy: z
+    .string()
     .trim()
     .min(1, "approvedBy must be non-empty")
     .refine((value) => !value.includes("\0"), "approvedBy must not contain NUL"),
@@ -893,13 +919,7 @@ export const ApprovalSchema = z.strictObject({
 
 export type Approval = Readonly<z.infer<typeof ApprovalSchema>>;
 
-export const ExecutionTaskStateSchema = z.enum([
-  "TODO",
-  "RUNNING",
-  "CANDIDATE_DONE",
-  "ALREADY_SATISFIED",
-  "BLOCKED",
-]);
+export const ExecutionTaskStateSchema = z.enum(["TODO", "RUNNING", "CANDIDATE_DONE", "ALREADY_SATISFIED", "BLOCKED"]);
 
 export const ExecutionTaskSchema = z.strictObject({
   id: ExecutionTaskIdSchema,
@@ -922,14 +942,7 @@ export type ExecutionTask = Readonly<z.infer<typeof ExecutionTaskSchema>>;
 
 export const RunModeSchema = z.enum(["INTERACTIVE", "UNATTENDED"]);
 export const RunRoleSchema = z.enum(["STAGE", "BUILDER", "REVIEWER", "REMEDIATOR"]);
-export const RunStatusSchema = z.enum([
-  "RUNNING",
-  "WAITING_FOR_INPUT",
-  "COMPLETED",
-  "BLOCKED",
-  "FAILED",
-  "CANCELLED",
-]);
+export const RunStatusSchema = z.enum(["RUNNING", "WAITING_FOR_INPUT", "COMPLETED", "BLOCKED", "FAILED", "CANCELLED"]);
 export const ValidationClassificationSchema = z.enum([
   "TEST_FAILURE",
   "REVIEW_FAILURE",
@@ -944,12 +957,7 @@ export const ValidationClassificationSchema = z.enum([
 ]);
 export const RunTerminalClassificationSchema = z.union([
   ValidationClassificationSchema,
-  z.enum([
-    "PRECONDITION_FAILED",
-    "BLOCKED_FOR_REANALYSIS",
-    "COORDINATOR_INTERRUPTED",
-    "CANDIDATE_DONE",
-  ]),
+  z.enum(["PRECONDITION_FAILED", "BLOCKED_FOR_REANALYSIS", "COORDINATOR_INTERRUPTED", "CANDIDATE_DONE"]),
 ]);
 
 // P6 §18 keeps the three Start branches and the two Resume branches
@@ -1004,7 +1012,7 @@ export const RunSchema = z
     if (terminal !== (value.endedAt !== null)) {
       ctx.addIssue({ code: "custom", message: "terminal run status and endedAt must agree" });
     }
-    if ((value.status === "WAITING_FOR_INPUT") && !(value.mode === "INTERACTIVE" && value.role === "STAGE")) {
+    if (value.status === "WAITING_FOR_INPUT" && !(value.mode === "INTERACTIVE" && value.role === "STAGE")) {
       ctx.addIssue({ code: "custom", message: "WAITING_FOR_INPUT is valid only for INTERACTIVE/STAGE" });
     }
     if (value.role === "STAGE") {
@@ -1059,12 +1067,13 @@ export const canonicalEvidenceMediaTypeIsRenderable = (mediaType: string): boole
   mediaType.startsWith("text/") || mediaType === "application/json";
 
 /** All required refs are canonical, text-renderable and unambiguous by path. */
-export const canonicalEvidenceRefsAreRenderable = (
-  refs: readonly EvidenceRef[],
-): boolean => refs.length > 0 && refs.every((ref) =>
-  EvidenceRefSchema.safeParse(ref).success && canonicalEvidenceMediaTypeIsRenderable(ref.mediaType)) &&
+export const canonicalEvidenceRefsAreRenderable = (refs: readonly EvidenceRef[]): boolean =>
+  refs.length > 0 &&
+  refs.every(
+    (ref) => EvidenceRefSchema.safeParse(ref).success && canonicalEvidenceMediaTypeIsRenderable(ref.mediaType),
+  ) &&
   new Set(refs.map((ref) => ref.relativePath)).size ===
-    new Set(refs.map((ref) => ref.relativePath + "\0" + ref.sha256)).size;
+    new Set(refs.map((ref) => `${ref.relativePath}\0${ref.sha256}`)).size;
 
 export type CanonicalEvidenceSelectionInput = Readonly<{
   run: Pick<Run, "id">;
@@ -1074,9 +1083,8 @@ export type CanonicalEvidenceSelectionInput = Readonly<{
 }>;
 
 /** Exact event/Run/path/hash refinement: no foreign Run or ambiguous path. */
-export const canonicalEvidenceSelectionIsExact = (
-  input: CanonicalEvidenceSelectionInput,
-): boolean => input.event.runId === input.run.id &&
+export const canonicalEvidenceSelectionIsExact = (input: CanonicalEvidenceSelectionInput): boolean =>
+  input.event.runId === input.run.id &&
   input.allowedRunIds.has(input.run.id) &&
   canonicalEvidenceRefsAreRenderable(input.refs);
 
@@ -1090,49 +1098,80 @@ export const decodeCanonicalEvidenceUtf8 = (bytes: Uint8Array): string | null =>
 };
 
 /** Exact media/UTF-8/hash proof of one selected reference's bytes. */
-export const canonicalEvidenceBytesAreExact = (input: Readonly<{
-  ref: EvidenceRef;
-  bytes: Uint8Array;
-  sha256Text: (text: string) => Sha256;
-}>): boolean => {
+export const canonicalEvidenceBytesAreExact = (
+  input: Readonly<{
+    ref: EvidenceRef;
+    bytes: Uint8Array;
+    sha256Text: (text: string) => Sha256;
+  }>,
+): boolean => {
   const text = decodeCanonicalEvidenceUtf8(input.bytes);
-  return text !== null && canonicalEvidenceMediaTypeIsRenderable(input.ref.mediaType) &&
-    input.sha256Text(text) === input.ref.sha256;
+  return (
+    text !== null &&
+    canonicalEvidenceMediaTypeIsRenderable(input.ref.mediaType) &&
+    input.sha256Text(text) === input.ref.sha256
+  );
 };
 
 // P6 §38: one canonical append-only human/coordinator review stream.
-const qaText = z.string().refine(value => value.trim().length > 0 && !value.includes("\0"), "nonblank QA text without NUL required");
-const qaActor = z.string().trim().min(1).refine(value => !value.includes("\0"), "actor must not contain NUL");
+const qaText = z
+  .string()
+  .refine((value) => value.trim().length > 0 && !value.includes("\0"), "nonblank QA text without NUL required");
+const qaActor = z
+  .string()
+  .trim()
+  .min(1)
+  .refine((value) => !value.includes("\0"), "actor must not contain NUL");
 const qaEvidenceIds = z.array(RunEventIdSchema).refine(unique, "duplicate evidence IDs").readonly();
 const qaFindingIds = z.array(CandidateReviewEventIdSchema).min(1).refine(unique, "duplicate finding IDs").readonly();
 const qaRefs = z.array(AuthorityRefSchema).refine(unique, "duplicate criteria").readonly();
 export const CandidateMemberSchema = z.tuple([ExecutionTaskIdSchema, RunEventIdSchema]).readonly();
-export const CandidateMembersSchema = z.array(CandidateMemberSchema).min(1).refine(
-  members => members.every((member, index) => index === 0 || members[index - 1]![0] < member[0]) &&
-    unique(members.map(member => member[1])),
-  "candidate membership must be task-ID ordered, unique and exact",
-).readonly();
+export const CandidateMembersSchema = z
+  .array(CandidateMemberSchema)
+  .min(1)
+  .refine(
+    (members) =>
+      members.every((member, index) => index === 0 || members[index - 1]?.[0] < member[0]) &&
+      unique(members.map((member) => member[1])),
+    "candidate membership must be task-ID ordered, unique and exact",
+  )
+  .readonly();
 export type CandidateMembers = z.infer<typeof CandidateMembersSchema>;
 
 const reportFields = {
-  taskId: ExecutionTaskIdSchema, candidateEventId: RunEventIdSchema,
-  acceptanceRefs: qaRefs, expected: qaText, observed: qaText,
-  reproduction: qaText, impact: qaText, evidence: qaEvidenceIds,
+  taskId: ExecutionTaskIdSchema,
+  candidateEventId: RunEventIdSchema,
+  acceptanceRefs: qaRefs,
+  expected: qaText,
+  observed: qaText,
+  reproduction: qaText,
+  impact: qaText,
+  evidence: qaEvidenceIds,
 };
 const retestFailedFields = {
-  findingId: CandidateReviewEventIdSchema, observed: qaText, rationale: qaText, evidence: qaEvidenceIds,
+  findingId: CandidateReviewEventIdSchema,
+  observed: qaText,
+  rationale: qaText,
+  evidence: qaEvidenceIds,
 };
 const dispositionFields = {
-  findingId: CandidateReviewEventIdSchema, outcome: z.enum(["RESOLVED", "WITHDRAWN"]),
-  rationale: qaText, followupWorkItemId: WorkItemIdSchema.nullable(),
+  findingId: CandidateReviewEventIdSchema,
+  outcome: z.enum(["RESOLVED", "WITHDRAWN"]),
+  rationale: qaText,
+  followupWorkItemId: WorkItemIdSchema.nullable(),
   withdrawalAttestation: z.literal("NOT_A_KNOWN_UNMET_OBLIGATION").nullable(),
 };
 const dispositionAttestationAgrees = (value: {
-  outcome: "RESOLVED" | "WITHDRAWN"; withdrawalAttestation: "NOT_A_KNOWN_UNMET_OBLIGATION" | null;
+  outcome: "RESOLVED" | "WITHDRAWN";
+  withdrawalAttestation: "NOT_A_KNOWN_UNMET_OBLIGATION" | null;
 }): boolean => (value.outcome === "WITHDRAWN") === (value.withdrawalAttestation !== null);
 const reanalysisFields = { owner: z.literal("PLAN"), rationale: qaText };
 const noOpReanalysis = { reason: z.literal("NO_OP_CHALLENGE"), findingIds: qaFindingIds, ...reanalysisFields };
-const proofReanalysis = { reason: z.literal("CANDIDATE_PROOF_UNAVAILABLE"), findingIds: z.tuple([]).readonly(), ...reanalysisFields };
+const proofReanalysis = {
+  reason: z.literal("CANDIDATE_PROOF_UNAVAILABLE"),
+  findingIds: z.tuple([]).readonly(),
+  ...reanalysisFields,
+};
 
 export const CandidateReviewEventPayloadSchema = z.discriminatedUnion("tag", [
   z.strictObject({ tag: z.literal("OPENED"), candidateHash: Sha256Schema }),
@@ -1144,52 +1183,82 @@ export const CandidateReviewEventPayloadSchema = z.discriminatedUnion("tag", [
     z.strictObject({ tag: z.literal("REANALYSIS_REQUESTED"), candidateHash: z.null(), ...proofReanalysis }),
   ]),
   z.strictObject({ tag: z.literal("REVIEW_STARTED"), submissionId: CandidateReviewEventIdSchema, runId: RunIdSchema }),
-  z.strictObject({ tag: z.literal("REVIEW_COMPLETED"), submissionId: CandidateReviewEventIdSchema,
-    candidateHash: Sha256Schema, candidateEventId: RunEventIdSchema }),
-  z.strictObject({ tag: z.literal("DISPOSITION"), candidateHash: Sha256Schema, ...dispositionFields })
+  z.strictObject({
+    tag: z.literal("REVIEW_COMPLETED"),
+    submissionId: CandidateReviewEventIdSchema,
+    candidateHash: Sha256Schema,
+    candidateEventId: RunEventIdSchema,
+  }),
+  z
+    .strictObject({ tag: z.literal("DISPOSITION"), candidateHash: Sha256Schema, ...dispositionFields })
     .refine(dispositionAttestationAgrees, "disposition requires its exact attestation"),
   z.strictObject({ tag: z.literal("ACCEPT"), candidateHash: Sha256Schema, candidateMembers: CandidateMembersSchema }),
   // P6 §38: coordinator-only (actor null) current QA settlement stream.
   z.strictObject({
     tag: z.literal("QA_REVIEW_REQUESTED"),
-    roundEventId: CandidateReviewEventIdSchema, candidateHash: Sha256Schema,
-    taskId: ExecutionTaskIdSchema, candidateEventId: RunEventIdSchema,
-    acceptanceRefs: qaRefs, evidence: qaEvidenceIds, rationale: qaText,
+    roundEventId: CandidateReviewEventIdSchema,
+    candidateHash: Sha256Schema,
+    taskId: ExecutionTaskIdSchema,
+    candidateEventId: RunEventIdSchema,
+    acceptanceRefs: qaRefs,
+    evidence: qaEvidenceIds,
+    rationale: qaText,
   }),
   z.strictObject({
     tag: z.literal("VERIFIED"),
-    roundEventId: CandidateReviewEventIdSchema, candidateHash: Sha256Schema,
+    roundEventId: CandidateReviewEventIdSchema,
+    candidateHash: Sha256Schema,
     candidateMembers: CandidateMembersSchema,
-    resolvedLegacyFindings: z.array(z.strictObject({
-      findingId: CandidateReviewEventIdSchema, assessmentEventId: RunEventIdSchema,
-    })).readonly(),
+    resolvedLegacyFindings: z
+      .array(
+        z.strictObject({
+          findingId: CandidateReviewEventIdSchema,
+          assessmentEventId: RunEventIdSchema,
+        }),
+      )
+      .readonly(),
   }),
   z.strictObject({
     tag: z.literal("VERIFICATION_HELD"),
-    roundEventId: CandidateReviewEventIdSchema, candidateHash: Sha256Schema,
+    roundEventId: CandidateReviewEventIdSchema,
+    candidateHash: Sha256Schema,
     cause: z.enum(["CANDIDATE_PROOF_UNAVAILABLE", "PRECONDITION_FAILED", "ENVIRONMENT_BLOCKED"]),
     detail: qaText,
   }),
   z.strictObject({
     tag: z.literal("VERIFICATION_RESUMED"),
-    roundEventId: CandidateReviewEventIdSchema, candidateHash: Sha256Schema,
+    roundEventId: CandidateReviewEventIdSchema,
+    candidateHash: Sha256Schema,
     holdEventId: CandidateReviewEventIdSchema,
   }),
 ]);
 export type CandidateReviewEventPayload = Readonly<z.infer<typeof CandidateReviewEventPayloadSchema>>;
 
-export const CandidateReviewEventSchema = z.strictObject({
-  id: CandidateReviewEventIdSchema, approvalId: ApprovalIdSchema, sequence: z.number().int().positive(),
-  occurredAt: IsoDateTimeSchema, actor: qaActor.nullable(), event: CandidateReviewEventPayloadSchema,
-}).superRefine((value, ctx) => {
-  const coordinator = value.event.tag === "OPENED" || value.event.tag === "REVIEW_STARTED" ||
-    value.event.tag === "REVIEW_COMPLETED" || value.event.tag === "QA_REVIEW_REQUESTED" ||
-    value.event.tag === "VERIFIED" || value.event.tag === "VERIFICATION_HELD" ||
-    value.event.tag === "VERIFICATION_RESUMED";
-  if (coordinator !== (value.actor === null)) {
-    ctx.addIssue({ code: "custom", message: "QA coordinator events require null actor; human decisions require actor" });
-  }
-});
+export const CandidateReviewEventSchema = z
+  .strictObject({
+    id: CandidateReviewEventIdSchema,
+    approvalId: ApprovalIdSchema,
+    sequence: z.number().int().positive(),
+    occurredAt: IsoDateTimeSchema,
+    actor: qaActor.nullable(),
+    event: CandidateReviewEventPayloadSchema,
+  })
+  .superRefine((value, ctx) => {
+    const coordinator =
+      value.event.tag === "OPENED" ||
+      value.event.tag === "REVIEW_STARTED" ||
+      value.event.tag === "REVIEW_COMPLETED" ||
+      value.event.tag === "QA_REVIEW_REQUESTED" ||
+      value.event.tag === "VERIFIED" ||
+      value.event.tag === "VERIFICATION_HELD" ||
+      value.event.tag === "VERIFICATION_RESUMED";
+    if (coordinator !== (value.actor === null)) {
+      ctx.addIssue({
+        code: "custom",
+        message: "QA coordinator events require null actor; human decisions require actor",
+      });
+    }
+  });
 export type CandidateReviewEvent = Readonly<z.infer<typeof CandidateReviewEventSchema>>;
 
 const qaExpected = { expectedCandidateHash: Sha256Schema, expectedReviewSequence: z.number().int().nonnegative() };
@@ -1197,7 +1266,8 @@ const qaHuman = { ...qaExpected, actor: qaActor };
 export const QaReportCommandSchema = z.strictObject({ ...qaHuman, ...reportFields });
 export const QaSubmitCommandSchema = z.strictObject({ ...qaHuman, findingIds: qaFindingIds });
 export const QaRetestFailedCommandSchema = z.strictObject({ ...qaHuman, ...retestFailedFields });
-export const QaDispositionCommandSchema = z.strictObject({ ...qaHuman, ...dispositionFields })
+export const QaDispositionCommandSchema = z
+  .strictObject({ ...qaHuman, ...dispositionFields })
   .refine(dispositionAttestationAgrees, "disposition requires its exact attestation");
 export const QaReanalysisCommandSchema = z.union([
   z.strictObject({ ...qaHuman, ...noOpReanalysis }),
@@ -1205,40 +1275,59 @@ export const QaReanalysisCommandSchema = z.union([
 ]);
 export const QaAcceptCommandSchema = z.strictObject(qaHuman);
 export const QaPrepareTestCopyCommandSchema = z.strictObject({
-  ...qaExpected, taskId: ExecutionTaskIdSchema, candidateEventId: RunEventIdSchema,
+  ...qaExpected,
+  taskId: ExecutionTaskIdSchema,
+  candidateEventId: RunEventIdSchema,
 });
 
 // P6 §38: coordinator-only current settlement commands. The actor is supplied
 // by the daemon owner (never by a human/provider), so these bodies carry no actor.
 const qaCoordinator = { ...qaExpected, roundEventId: CandidateReviewEventIdSchema };
 export const QaVerifyCommandSchema = z.strictObject({
-  ...qaCoordinator, candidateMembers: CandidateMembersSchema,
-  resolvedLegacyFindings: z.array(z.strictObject({
-    findingId: CandidateReviewEventIdSchema, assessmentEventId: RunEventIdSchema,
-  })).readonly(),
+  ...qaCoordinator,
+  candidateMembers: CandidateMembersSchema,
+  resolvedLegacyFindings: z
+    .array(
+      z.strictObject({
+        findingId: CandidateReviewEventIdSchema,
+        assessmentEventId: RunEventIdSchema,
+      }),
+    )
+    .readonly(),
 });
 export const QaHoldCommandSchema = z.strictObject({
-  ...qaCoordinator, candidateHash: Sha256Schema,
+  ...qaCoordinator,
+  candidateHash: Sha256Schema,
   cause: z.enum(["CANDIDATE_PROOF_UNAVAILABLE", "PRECONDITION_FAILED", "ENVIRONMENT_BLOCKED"]),
   detail: qaText,
 });
 export const QaResumeCommandSchema = z.strictObject({
-  ...qaCoordinator, holdEventId: CandidateReviewEventIdSchema,
-  expectedApprovalId: ApprovalIdSchema, expectedRunEventSequence: z.number().int().nonnegative(),
+  ...qaCoordinator,
+  holdEventId: CandidateReviewEventIdSchema,
+  expectedApprovalId: ApprovalIdSchema,
+  expectedRunEventSequence: z.number().int().nonnegative(),
 });
 export const QaReviewRequestCommandSchema = z.strictObject({
-  ...qaCoordinator, taskId: ExecutionTaskIdSchema, candidateEventId: RunEventIdSchema,
-  acceptanceRefs: qaRefs, evidence: qaEvidenceIds, rationale: qaText,
+  ...qaCoordinator,
+  taskId: ExecutionTaskIdSchema,
+  candidateEventId: RunEventIdSchema,
+  acceptanceRefs: qaRefs,
+  evidence: qaEvidenceIds,
+  rationale: qaText,
 });
 
 export const QaFindingAssessmentSchema = z.strictObject({
   findingId: CandidateReviewEventIdSchema,
   verdict: z.enum(["SATISFIED", "NOT_REPRODUCED", "FAIL_REPAIRABLE", "UPSTREAM"]),
-  rationale: qaText, evidence: z.array(EvidenceRefSchema).readonly(),
+  rationale: qaText,
+  evidence: z.array(EvidenceRefSchema).readonly(),
 });
 export type QaFindingAssessment = Readonly<z.infer<typeof QaFindingAssessmentSchema>>;
-const qaAssessments = z.array(QaFindingAssessmentSchema).min(1)
-  .refine(values => unique(values.map(value => value.findingId)), "duplicate QA finding assessments").readonly();
+const qaAssessments = z
+  .array(QaFindingAssessmentSchema)
+  .min(1)
+  .refine((values) => unique(values.map((value) => value.findingId)), "duplicate QA finding assessments")
+  .readonly();
 
 // P6 §38.3/§10: the exact QA result projection. One shared pure owner is used
 // by runtime batch admission and by the contextual provider schema projection;
@@ -1251,15 +1340,20 @@ export const qaAssessmentsAreAdmitted = (
   if (submitted === null) return payload.qaAssessments === undefined;
   const assessments = payload.qaAssessments;
   if (
-    submitted.length === 0 || new Set(submitted).size !== submitted.length ||
-    !Array.isArray(assessments) || assessments.length !== submitted.length
-  ) return false;
+    submitted.length === 0 ||
+    new Set(submitted).size !== submitted.length ||
+    !Array.isArray(assessments) ||
+    assessments.length !== submitted.length
+  )
+    return false;
   const ids = assessments.map((value) =>
-    value !== null && typeof value === "object" && "findingId" in value ? value.findingId : undefined);
+    value !== null && typeof value === "object" && "findingId" in value ? value.findingId : undefined,
+  );
   if (ids.some((id) => typeof id !== "string" || !submitted.includes(id as CandidateReviewEventId))) return false;
   if (new Set(ids).size !== ids.length) return false;
   const verdicts = assessments.map((value) =>
-    value !== null && typeof value === "object" && "verdict" in value ? value.verdict : undefined);
+    value !== null && typeof value === "object" && "verdict" in value ? value.verdict : undefined,
+  );
   const upstream = verdicts.includes("UPSTREAM");
   const repairable = verdicts.includes("FAIL_REPAIRABLE");
   if (payload.tag === "REVIEW_PASSED") return !upstream && !repairable;
@@ -1287,14 +1381,7 @@ export const ProviderDiagnosticRecordSchema = z.strictObject({
   outcome: ProviderTurnOutcomeSchema,
   formatRepairAttempted: z.boolean(),
   formatRepairSucceeded: z.boolean().nullable(),
-  failurePhase: z.enum([
-    "ADMISSION",
-    "TRANSPORT",
-    "PROVIDER",
-    "COMPLETION",
-    "PARSE",
-    "FORMAT_REPAIR",
-  ]).nullable(),
+  failurePhase: z.enum(["ADMISSION", "TRANSPORT", "PROVIDER", "COMPLETION", "PARSE", "FORMAT_REPAIR"]).nullable(),
   exceptionMessage: z.string().min(1).nullable(),
 });
 
@@ -1322,14 +1409,16 @@ export const AgentActivityCategorySchema = z.enum([
   "WAITING_EXTERNAL",
 ]);
 
-const AgentActivitySummarySchema = z.string()
+const AgentActivitySummarySchema = z
+  .string()
   .min(1)
   .max(160)
   .refine((value) => !value.includes("\0"), "activity summary must not contain NUL");
 
-const AgentActivityResourceSchema = RepositoryPathSchema
-  .refine((value) => value.length <= 240, "activity resource must be at most 240 characters")
-  .nullable();
+const AgentActivityResourceSchema = RepositoryPathSchema.refine(
+  (value) => value.length <= 240,
+  "activity resource must be at most 240 characters",
+).nullable();
 
 export const StageProviderBatchRejectionCodeSchema = z.enum([
   "EMPTY_BATCH",
@@ -1415,7 +1504,8 @@ export const StageDecisionCommandSchema = StageDecisionCommandBodySchema;
 export type StageDecisionCommand = Readonly<z.infer<typeof StageDecisionCommandBodySchema>>;
 
 const evidenceArray = z.array(EvidenceRefSchema).readonly();
-const ContinuationFailureSummarySchema = z.string()
+const ContinuationFailureSummarySchema = z
+  .string()
   .trim()
   .min(1)
   .refine((value) => !value.includes("\0"), "continuation summary must not contain NUL");
@@ -1440,7 +1530,11 @@ const RunEventPayloadBaseSchema = z.union([
   }),
   z.strictObject({ tag: z.literal("AGENT_MESSAGE_FINAL"), text: z.string(), evidence: evidenceArray }),
   z.strictObject({ tag: z.literal("HUMAN_INPUT_REQUESTED"), category: HumanInputCategorySchema, question: z.string() }),
-  z.strictObject({ tag: z.literal("HUMAN_INPUT_RECEIVED"), requestEventId: RunEventIdSchema.nullable(), text: z.string() }),
+  z.strictObject({
+    tag: z.literal("HUMAN_INPUT_RECEIVED"),
+    requestEventId: RunEventIdSchema.nullable(),
+    text: z.string(),
+  }),
   z.strictObject({
     tag: z.literal("AGENT_ACTIVITY_RECORDED"),
     category: AgentActivityCategorySchema,
@@ -1487,17 +1581,23 @@ const RunEventPayloadBaseSchema = z.union([
     postimageSha256: Sha256Schema,
     stageDecisionEventId: RunEventIdSchema.nullable(),
   }),
+  z
+    .strictObject({
+      tag: z.literal("ARTIFACT_PROPOSAL_DISPOSITIONED"),
+      proposalEventId: RunEventIdSchema,
+      disposition: ProposalDispositionSchema,
+      adoptedArtifactRefId: ArtifactRefIdSchema.nullable(),
+    })
+    .superRefine((value, ctx) => {
+      if ((value.disposition === "ADOPTED") !== (value.adoptedArtifactRefId !== null)) {
+        ctx.addIssue({ code: "custom", message: "proposal disposition and adoptedArtifactRefId must agree" });
+      }
+    }),
   z.strictObject({
-    tag: z.literal("ARTIFACT_PROPOSAL_DISPOSITIONED"),
-    proposalEventId: RunEventIdSchema,
-    disposition: ProposalDispositionSchema,
-    adoptedArtifactRefId: ArtifactRefIdSchema.nullable(),
-  }).superRefine((value, ctx) => {
-    if ((value.disposition === "ADOPTED") !== (value.adoptedArtifactRefId !== null)) {
-      ctx.addIssue({ code: "custom", message: "proposal disposition and adoptedArtifactRefId must agree" });
-    }
+    tag: z.literal("STAGE_COMPLETED"),
+    completion: StageCompletionSchema,
+    artifactRefIds: z.array(ArtifactRefIdSchema).readonly(),
   }),
-  z.strictObject({ tag: z.literal("STAGE_COMPLETED"), completion: StageCompletionSchema, artifactRefIds: z.array(ArtifactRefIdSchema).readonly() }),
   // Nonterminal typed outcome proposed by the provider before human consent.
   z.strictObject({ tag: z.literal("STAGE_OUTCOME_PROPOSED"), completion: StageCompletionSchema }),
   // Human-command-owned progression decision; never provider-emittable.
@@ -1529,48 +1629,45 @@ const RunEventPayloadBaseSchema = z.union([
     detail: NonEmptyNoNulStringSchema,
     evidence: evidenceArray,
   }),
-  z.strictObject({
-    tag: z.literal("EXECUTION_CONTINUATION_FAILED"),
-    nextRole: z.enum(["BUILDER", "REVIEWER", "REMEDIATOR"]),
-    triggerEventId: RunEventIdSchema.nullable(),
-    classification: z.enum([
-      "PRECONDITION_FAILED",
-      "ENVIRONMENT_BLOCKED",
-      "SPEC_INVALID",
-      "APPROVAL_STALE",
-    ]),
-    returnTo: z.enum(["R1", "R2", "DESIGN", "PLAN", "R3"]).nullable(),
-    summary: ContinuationFailureSummarySchema,
-    evidence: evidenceArray,
-  }).superRefine((value, ctx) => {
-    if ((value.nextRole === "BUILDER") !== (value.triggerEventId === null)) {
-      ctx.addIssue({
-        code: "custom",
-        message: "BUILDER continuation failure requires a null trigger and later roles require a trigger",
-      });
-    }
-    if (
-      (value.classification === "PRECONDITION_FAILED" || value.classification === "ENVIRONMENT_BLOCKED") &&
-      value.returnTo !== null
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        message: `${value.classification} continuation failure cannot return upstream`,
-      });
-    }
-    if (value.classification === "SPEC_INVALID" && value.returnTo !== "PLAN") {
-      ctx.addIssue({
-        code: "custom",
-        message: "SPEC_INVALID continuation failure must return to PLAN",
-      });
-    }
-    if (value.classification === "APPROVAL_STALE" && value.returnTo === null) {
-      ctx.addIssue({
-        code: "custom",
-        message: "APPROVAL_STALE continuation failure requires a material owner",
-      });
-    }
-  }),
+  z
+    .strictObject({
+      tag: z.literal("EXECUTION_CONTINUATION_FAILED"),
+      nextRole: z.enum(["BUILDER", "REVIEWER", "REMEDIATOR"]),
+      triggerEventId: RunEventIdSchema.nullable(),
+      classification: z.enum(["PRECONDITION_FAILED", "ENVIRONMENT_BLOCKED", "SPEC_INVALID", "APPROVAL_STALE"]),
+      returnTo: z.enum(["R1", "R2", "DESIGN", "PLAN", "R3"]).nullable(),
+      summary: ContinuationFailureSummarySchema,
+      evidence: evidenceArray,
+    })
+    .superRefine((value, ctx) => {
+      if ((value.nextRole === "BUILDER") !== (value.triggerEventId === null)) {
+        ctx.addIssue({
+          code: "custom",
+          message: "BUILDER continuation failure requires a null trigger and later roles require a trigger",
+        });
+      }
+      if (
+        (value.classification === "PRECONDITION_FAILED" || value.classification === "ENVIRONMENT_BLOCKED") &&
+        value.returnTo !== null
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          message: `${value.classification} continuation failure cannot return upstream`,
+        });
+      }
+      if (value.classification === "SPEC_INVALID" && value.returnTo !== "PLAN") {
+        ctx.addIssue({
+          code: "custom",
+          message: "SPEC_INVALID continuation failure must return to PLAN",
+        });
+      }
+      if (value.classification === "APPROVAL_STALE" && value.returnTo === null) {
+        ctx.addIssue({
+          code: "custom",
+          message: "APPROVAL_STALE continuation failure requires a material owner",
+        });
+      }
+    }),
   z.strictObject({ tag: z.literal("PROVIDER_FAILED"), detail: z.string(), evidence: evidenceArray }),
   z.strictObject({ tag: z.literal("GATE_CHECKPOINT_REQUESTED"), gateId: GateIdSchema }),
   z.strictObject({ tag: z.literal("GATE_PASSED"), gateId: GateIdSchema, evidence: evidenceArray }),
@@ -1580,47 +1677,40 @@ const RunEventPayloadBaseSchema = z.union([
     classification: ValidationClassificationSchema,
     evidence: evidenceArray,
   }),
-  z.strictObject({
-    tag: z.literal("REVIEW_PASSED"),
-    minimumChange: z.enum(["MINIMUM_SUFFICIENT", "CHANGE_BLOAT"]).optional(),
-    minimumChangeSummary: z.string().min(1).nullable().optional(),
-    qaAssessments: qaAssessments.optional(),
-    evidence: evidenceArray,
-  }).superRefine((value, ctx) => {
-    const historical =
-      value.minimumChange === undefined &&
-      value.minimumChangeSummary === undefined;
-    if (historical) return;
-    if (
-      value.minimumChange === undefined ||
-      value.minimumChangeSummary === undefined
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        message: "REVIEW_PASSED minimum-change fields must be supplied together",
-      });
-      return;
-    }
-    if (
-      value.minimumChange === "MINIMUM_SUFFICIENT" &&
-      value.minimumChangeSummary !== null
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        message: "MINIMUM_SUFFICIENT requires null minimumChangeSummary",
-      });
-    }
-    if (
-      value.minimumChange === "CHANGE_BLOAT" &&
-      (value.minimumChangeSummary === null ||
-        value.minimumChangeSummary.trim().length === 0)
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        message: "CHANGE_BLOAT requires a non-empty minimumChangeSummary",
-      });
-    }
-  }),
+  z
+    .strictObject({
+      tag: z.literal("REVIEW_PASSED"),
+      minimumChange: z.enum(["MINIMUM_SUFFICIENT", "CHANGE_BLOAT"]).optional(),
+      minimumChangeSummary: z.string().min(1).nullable().optional(),
+      qaAssessments: qaAssessments.optional(),
+      evidence: evidenceArray,
+    })
+    .superRefine((value, ctx) => {
+      const historical = value.minimumChange === undefined && value.minimumChangeSummary === undefined;
+      if (historical) return;
+      if (value.minimumChange === undefined || value.minimumChangeSummary === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          message: "REVIEW_PASSED minimum-change fields must be supplied together",
+        });
+        return;
+      }
+      if (value.minimumChange === "MINIMUM_SUFFICIENT" && value.minimumChangeSummary !== null) {
+        ctx.addIssue({
+          code: "custom",
+          message: "MINIMUM_SUFFICIENT requires null minimumChangeSummary",
+        });
+      }
+      if (
+        value.minimumChange === "CHANGE_BLOAT" &&
+        (value.minimumChangeSummary === null || value.minimumChangeSummary.trim().length === 0)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          message: "CHANGE_BLOAT requires a non-empty minimumChangeSummary",
+        });
+      }
+    }),
   z.strictObject({
     tag: z.literal("REVIEW_FAILED"),
     classification: z.literal("REVIEW_FAILURE"),
@@ -1659,23 +1749,39 @@ const RunEventPayloadBaseSchema = z.union([
   z.strictObject({
     tag: z.literal("CANDIDATE_STATE_RECORDED"),
     patch: EvidenceRefSchema,
-    changedPaths: z.array(RepositoryPathSchema).refine(
-      (paths) => unique(paths) && paths.every((path, index) => index === 0 || paths[index - 1]! < path),
-      "changedPaths must be unique and canonically sorted",
-    ).readonly(),
+    changedPaths: z
+      .array(RepositoryPathSchema)
+      .refine(
+        (paths) => unique(paths) && paths.every((path, index) => index === 0 || paths[index - 1]! < path),
+        "changedPaths must be unique and canonically sorted",
+      )
+      .readonly(),
   }),
   z.strictObject({
     tag: z.literal("CANDIDATE_RECORDED"),
     candidateStateEventId: RunEventIdSchema,
-    validationEventIds: z.array(RunEventIdSchema).length(8).refine(unique, "validationEventIds must be unique").readonly(),
+    validationEventIds: z
+      .array(RunEventIdSchema)
+      .length(8)
+      .refine(unique, "validationEventIds must be unique")
+      .readonly(),
   }),
   z.strictObject({
     tag: z.literal("AUTHORITY_CHANGED"),
     priorArtifactRefId: ArtifactRefIdSchema,
     newArtifactRefId: ArtifactRefIdSchema,
   }),
-  z.strictObject({ tag: z.literal("REPOSITORY_DRIFTED"), expectedCommit: GitCommitSchema, actualCommit: GitCommitSchema }),
-  z.strictObject({ tag: z.literal("OBSERVATION_RECORDED"), title: z.string(), detail: z.string(), evidence: evidenceArray }),
+  z.strictObject({
+    tag: z.literal("REPOSITORY_DRIFTED"),
+    expectedCommit: GitCommitSchema,
+    actualCommit: GitCommitSchema,
+  }),
+  z.strictObject({
+    tag: z.literal("OBSERVATION_RECORDED"),
+    title: z.string(),
+    detail: z.string(),
+    evidence: evidenceArray,
+  }),
 ]);
 
 export const RunEventPayloadSchema = RunEventPayloadBaseSchema.superRefine((value, ctx) => {
@@ -1690,27 +1796,14 @@ export const RunEventPayloadSchema = RunEventPayloadBaseSchema.superRefine((valu
 
 export type RunEventPayloadTag = RunEventPayload["tag"];
 
-export const evidenceRefsInPayload = (
-  event: RunEventPayload,
-): readonly EvidenceRef[] => {
+export const evidenceRefsInPayload = (event: RunEventPayload): readonly EvidenceRef[] => {
   if (event.tag === "REVIEW_PASSED" || event.tag === "REVIEW_FAILED") {
-    return [
-      ...event.evidence,
-      ...(event.qaAssessments ?? []).flatMap(
-        (assessment) => assessment.evidence,
-      ),
-    ];
+    return [...event.evidence, ...(event.qaAssessments ?? []).flatMap((assessment) => assessment.evidence)];
   }
-  if ("evidence" in event && Array.isArray(event.evidence))
-    return event.evidence;
+  if ("evidence" in event && Array.isArray(event.evidence)) return event.evidence;
   if (event.tag === "CANDIDATE_STATE_RECORDED") return [event.patch];
   return [];
 };
-
-
-
-
-
 
 export const RunEventSchema = z.strictObject({
   id: RunEventIdSchema,
@@ -1725,7 +1818,9 @@ export type ProposalDisposition = z.infer<typeof ProposalDispositionSchema>;
 export type ValidationStage = z.infer<typeof ValidationStageSchema>;
 export type AgentActivityCategory = z.infer<typeof AgentActivityCategorySchema>;
 export type StageProviderBatchRejectionCode = z.infer<typeof StageProviderBatchRejectionCodeSchema>;
-export type StageProviderBatchAdmissionDiagnostic = Readonly<z.infer<typeof StageProviderBatchAdmissionDiagnosticSchema>>;
+export type StageProviderBatchAdmissionDiagnostic = Readonly<
+  z.infer<typeof StageProviderBatchAdmissionDiagnosticSchema>
+>;
 export type StageCompletion = z.infer<typeof StageCompletionSchema>;
 export type RunEventPayload = z.infer<typeof RunEventPayloadSchema>;
 export type RunEvent = Readonly<z.infer<typeof RunEventSchema>>;
@@ -1849,7 +1944,10 @@ const VerificationSchema = z.strictObject({
   argv: z.array(z.string()).min(1).readonly(),
   cwd: RepositoryPathSchema.default("."),
   timeoutSeconds: z.number().int().min(1).max(86400),
-  inheritEnv: z.array(z.string().regex(envNamePattern)).refine(unique, "duplicate inherited environment names").readonly(),
+  inheritEnv: z
+    .array(z.string().regex(envNamePattern))
+    .refine(unique, "duplicate inherited environment names")
+    .readonly(),
   materialRefs: z.array(RepositoryPatternSchema).readonly(),
 });
 
@@ -1862,8 +1960,7 @@ export const ProjectWorkItemsSchema = z.strictObject({
   root: ProjectWorkItemsRootSchema.default("docs/order/work-items"),
 });
 
-const AuthorityRefListSchema = z.array(AuthorityRefSchema)
-  .refine(unique, "duplicate authority refs").readonly();
+const AuthorityRefListSchema = z.array(AuthorityRefSchema).refine(unique, "duplicate authority refs").readonly();
 
 export const ProjectManifestSchema = z
   .strictObject({
@@ -1871,13 +1968,16 @@ export const ProjectManifestSchema = z
     projectId: ProjectIdSchema,
     authority: z.strictObject(authorityShape),
     refs: z.record(AuthorityRefSchema, RepositoryPathSchema).optional().default({}),
-    stageAuthorityRefs: z.strictObject({
-      R1: AuthorityRefListSchema.optional(),
-      R2: AuthorityRefListSchema.optional(),
-      DESIGN: AuthorityRefListSchema.optional(),
-      PLAN: AuthorityRefListSchema.optional(),
-      R3: AuthorityRefListSchema.optional(),
-    }).optional().default({}),
+    stageAuthorityRefs: z
+      .strictObject({
+        R1: AuthorityRefListSchema.optional(),
+        R2: AuthorityRefListSchema.optional(),
+        DESIGN: AuthorityRefListSchema.optional(),
+        PLAN: AuthorityRefListSchema.optional(),
+        R3: AuthorityRefListSchema.optional(),
+      })
+      .optional()
+      .default({}),
     refDependencies: z.record(AuthorityRefSchema, AuthorityRefListSchema).optional().default({}),
     precedence: z.strictObject(precedenceShape).optional().default({}),
     governance: z
@@ -1890,8 +1990,7 @@ export const ProjectManifestSchema = z
       .default({ overrides: [], extensions: [], fitness: {} }),
     concerns: z.record(ConcernIdSchema, ConcernSchema).optional().default({}),
     verification: z.record(GateIdSchema, VerificationSchema).optional().default({}),
-    workItems: ProjectWorkItemsSchema.optional()
-      .default({ root: "docs/order/work-items" }),
+    workItems: ProjectWorkItemsSchema.optional().default({ root: "docs/order/work-items" }),
   })
   .superRefine((value, ctx) => {
     // Existence of stage/dependency refs is resolved against the admitted
@@ -1918,9 +2017,13 @@ export type Verification = Readonly<z.infer<typeof VerificationSchema>>;
 // tool/permission grant. It is validated with the same strict P6 discipline as
 // canonical contracts and stored as one complete, atomically saved document.
 
-const InstructionMarkdownSchema = z.string()
+const InstructionMarkdownSchema = z
+  .string()
   .min(1)
-  .refine((value) => value.trim().length > 0 && !value.includes("\0"), "method markdown must be nonblank UTF-8 without NUL");
+  .refine(
+    (value) => value.trim().length > 0 && !value.includes("\0"),
+    "method markdown must be nonblank UTF-8 without NUL",
+  );
 
 export const InstructionSkillSchema = z.strictObject({
   id: NonEmptyNoNulStringSchema,
@@ -2006,10 +2109,7 @@ type InstructionConfigFields = Readonly<{
   modelSelection?: z.infer<typeof InstructionModelSelectionSchema>;
 }>;
 
-const refineInstructionConfig = (
-  value: InstructionConfigFields,
-  ctx: z.RefinementCtx,
-): void => {
+const refineInstructionConfig = (value: InstructionConfigFields, ctx: z.RefinementCtx): void => {
   const skillIds = new Set(value.skills.map((s) => s.id));
   const promptIds = new Set(value.prompts.map((p) => p.id));
   if (skillIds.size !== value.skills.length) {
@@ -2054,24 +2154,29 @@ const refineInstructionConfig = (
   }
 };
 
-const AgentInstructionsConfigV1Schema = z.strictObject({
-  version: z.literal(1),
-  skills: z.array(InstructionSkillSchema).readonly(),
-  prompts: z.array(InstructionPromptSchema).readonly(),
-  assignments: z.array(InstructionAssignmentSchema).readonly(),
-  modelSelection: InstructionModelSelectionSchema.optional(),
-}).superRefine(refineInstructionConfig);
+const AgentInstructionsConfigV1Schema = z
+  .strictObject({
+    version: z.literal(1),
+    skills: z.array(InstructionSkillSchema).readonly(),
+    prompts: z.array(InstructionPromptSchema).readonly(),
+    assignments: z.array(InstructionAssignmentSchema).readonly(),
+    modelSelection: InstructionModelSelectionSchema.optional(),
+  })
+  .superRefine(refineInstructionConfig);
 
-const AgentInstructionsConfigV2Schema = z.strictObject({
-  version: z.literal(2),
-  skills: z.array(InstructionSkillV2Schema).readonly(),
-  prompts: z.array(InstructionPromptSchema).readonly(),
-  assignments: z.array(InstructionAssignmentSchema).readonly(),
-  modelSelection: InstructionModelSelectionSchema.optional(),
-}).superRefine(refineInstructionConfig);
+const AgentInstructionsConfigV2Schema = z
+  .strictObject({
+    version: z.literal(2),
+    skills: z.array(InstructionSkillV2Schema).readonly(),
+    prompts: z.array(InstructionPromptSchema).readonly(),
+    assignments: z.array(InstructionAssignmentSchema).readonly(),
+    modelSelection: InstructionModelSelectionSchema.optional(),
+  })
+  .superRefine(refineInstructionConfig);
 
 export const AgentInstructionsConfigSchema = z.union([
-  AgentInstructionsConfigV1Schema, AgentInstructionsConfigV2Schema,
+  AgentInstructionsConfigV1Schema,
+  AgentInstructionsConfigV2Schema,
 ]);
 export type AgentInstructionsConfig = Readonly<z.infer<typeof AgentInstructionsConfigSchema>>;
 export type AgentInstructionsConfigV1 = Readonly<z.infer<typeof AgentInstructionsConfigV1Schema>>;
@@ -2097,20 +2202,32 @@ export const CuratedSkillSourceRecordSchema = z.strictObject({
   originalBlob: GitCommitSchema,
   license: NonEmptyNoNulStringSchema,
   notices: z.array(NonEmptyNoNulStringSchema).readonly(),
-  includedReferences: z.array(z.strictObject({
-    path: NonEmptyNoNulStringSchema, blob: GitCommitSchema,
-  })).readonly(),
-  omissions: z.array(z.strictObject({
-    path: NonEmptyNoNulStringSchema, reason: NonEmptyNoNulStringSchema,
-  })).readonly(),
+  includedReferences: z
+    .array(
+      z.strictObject({
+        path: NonEmptyNoNulStringSchema,
+        blob: GitCommitSchema,
+      }),
+    )
+    .readonly(),
+  omissions: z
+    .array(
+      z.strictObject({
+        path: NonEmptyNoNulStringSchema,
+        reason: NonEmptyNoNulStringSchema,
+      }),
+    )
+    .readonly(),
 });
 export type CuratedSkillSourceRecord = Readonly<z.infer<typeof CuratedSkillSourceRecordSchema>>;
 
 export const SkillLibrarySourceCatalogSchema = z.strictObject({
   version: z.literal(1),
-  records: z.array(CuratedSkillSourceRecordSchema).min(1).readonly()
-    .refine((records) => unique(records.map((record) => record.sourceId)),
-      "duplicate curated source id"),
+  records: z
+    .array(CuratedSkillSourceRecordSchema)
+    .min(1)
+    .readonly()
+    .refine((records) => unique(records.map((record) => record.sourceId)), "duplicate curated source id"),
 });
 export type SkillLibrarySourceCatalog = Readonly<z.infer<typeof SkillLibrarySourceCatalogSchema>>;
 
@@ -2157,97 +2274,126 @@ export const AgentInstructionsPutSchema = z.strictObject({
 });
 export type AgentInstructionsPut = Readonly<z.infer<typeof AgentInstructionsPutSchema>>;
 
-export const InstructionMethodSchema = z.strictObject({
-  kind: WorkItemKindSchema,
-  stage: InstructionStageSchema,
-  role: InstructionRoleSchema,
-  qa: z.boolean(),
-  model: OpenCodeModelRefSchema.optional(),
-  modelOrigin: z.union([InstructionModelOriginSchema, z.literal("LEGACY_PROVEN")]).optional(),
-  prompt: z.strictObject({ id: NonEmptyNoNulStringSchema, sha256: Sha256Schema, markdown: InstructionMarkdownSchema }),
-  skills: z.array(z.strictObject({
-    id: NonEmptyNoNulStringSchema,
-    sha256: Sha256Schema,
-    markdown: InstructionMarkdownSchema,
-    // v1 methods omit origin; v2 methods bind the immutable curated identity.
-    origin: InstructionSkillOriginSchema.optional(),
-    selection: z.enum(["REQUIRED", "CONDITIONAL"]),
-    matches: z.array(z.strictObject({ projectId: ProjectIdSchema, concernId: ConcernIdSchema })).readonly(),
-  })).readonly(),
-}).refine(
-  method => (method.model === undefined) === (method.modelOrigin === undefined),
-  "retained model and origin must be present together",
-);
+export const InstructionMethodSchema = z
+  .strictObject({
+    kind: WorkItemKindSchema,
+    stage: InstructionStageSchema,
+    role: InstructionRoleSchema,
+    qa: z.boolean(),
+    model: OpenCodeModelRefSchema.optional(),
+    modelOrigin: z.union([InstructionModelOriginSchema, z.literal("LEGACY_PROVEN")]).optional(),
+    prompt: z.strictObject({
+      id: NonEmptyNoNulStringSchema,
+      sha256: Sha256Schema,
+      markdown: InstructionMarkdownSchema,
+    }),
+    skills: z
+      .array(
+        z.strictObject({
+          id: NonEmptyNoNulStringSchema,
+          sha256: Sha256Schema,
+          markdown: InstructionMarkdownSchema,
+          // v1 methods omit origin; v2 methods bind the immutable curated identity.
+          origin: InstructionSkillOriginSchema.optional(),
+          selection: z.enum(["REQUIRED", "CONDITIONAL"]),
+          matches: z.array(z.strictObject({ projectId: ProjectIdSchema, concernId: ConcernIdSchema })).readonly(),
+        }),
+      )
+      .readonly(),
+  })
+  .refine(
+    (method) => (method.model === undefined) === (method.modelOrigin === undefined),
+    "retained model and origin must be present together",
+  );
 export type InstructionMethod = Readonly<z.infer<typeof InstructionMethodSchema>>;
 
 export const InstructionBindingOriginSchema = z.enum(["NEW_STAGE", "NEW_TASK", "LEGACY_FIRST_ADMISSION"]);
-export const InstructionBindingSchema = z.strictObject({
-  version: z.union([z.literal(1), z.literal(2)]),
-  workItemId: WorkItemIdSchema,
-  approvalId: ApprovalIdSchema.nullable(),
-  executionTaskId: ExecutionTaskIdSchema.nullable(),
-  runId: RunIdSchema,
-  baselineCommit: GitCommitSchema,
-  configurationSha256: Sha256Schema,
-  origin: InstructionBindingOriginSchema,
-  legacyPredecessorRunId: RunIdSchema.nullable(),
-  legacyTriggerEventId: RunEventIdSchema.nullable(),
-  methods: z.array(InstructionMethodSchema).min(1).readonly(),
-}).refine(binding =>
-  binding.methods.every(method => method.model !== undefined) ||
-  (binding.version === 1 && binding.methods.every(method => method.model === undefined)),
-  "new bindings require complete model custody; historical bindings must not mix bound and unbound methods",
-).refine(
-  binding => binding.methods.every(method => method.modelOrigin !== "LEGACY_PROVEN" ||
-    (binding.version === 2 && binding.origin === "NEW_STAGE" && binding.approvalId === null &&
-      binding.executionTaskId === null && binding.legacyPredecessorRunId !== null &&
-      method.role === "STAGE" && binding.methods.length === 1)),
-  "legacy proof origin is restricted to linked STAGE bindings",
-).refine(
-  binding => unique(binding.methods.map(instructionAssignmentKey)),
-  "duplicate retained instruction method key",
-);
+export const InstructionBindingSchema = z
+  .strictObject({
+    version: z.union([z.literal(1), z.literal(2)]),
+    workItemId: WorkItemIdSchema,
+    approvalId: ApprovalIdSchema.nullable(),
+    executionTaskId: ExecutionTaskIdSchema.nullable(),
+    runId: RunIdSchema,
+    baselineCommit: GitCommitSchema,
+    configurationSha256: Sha256Schema,
+    origin: InstructionBindingOriginSchema,
+    legacyPredecessorRunId: RunIdSchema.nullable(),
+    legacyTriggerEventId: RunEventIdSchema.nullable(),
+    methods: z.array(InstructionMethodSchema).min(1).readonly(),
+  })
+  .refine(
+    (binding) =>
+      binding.methods.every((method) => method.model !== undefined) ||
+      (binding.version === 1 && binding.methods.every((method) => method.model === undefined)),
+    "new bindings require complete model custody; historical bindings must not mix bound and unbound methods",
+  )
+  .refine(
+    (binding) =>
+      binding.methods.every(
+        (method) =>
+          method.modelOrigin !== "LEGACY_PROVEN" ||
+          (binding.version === 2 &&
+            binding.origin === "NEW_STAGE" &&
+            binding.approvalId === null &&
+            binding.executionTaskId === null &&
+            binding.legacyPredecessorRunId !== null &&
+            method.role === "STAGE" &&
+            binding.methods.length === 1),
+      ),
+    "legacy proof origin is restricted to linked STAGE bindings",
+  )
+  .refine(
+    (binding) => unique(binding.methods.map(instructionAssignmentKey)),
+    "duplicate retained instruction method key",
+  );
 export type InstructionBinding = Readonly<z.infer<typeof InstructionBindingSchema>>;
 
 export const ProviderRequestKindSchema = z.enum(["PRODUCTIVE", "FORMAT_REPAIR"]);
-const ProviderPreparedRequestV1Schema = z.strictObject({
-  version: z.literal(1),
-  runId: RunIdSchema,
-  triggeringRunEventId: RunEventIdSchema,
-  providerSessionId: z.string().min(1),
-  promptId: z.string().min(1),
-  kind: ProviderRequestKindSchema,
-  rootRunId: RunIdSchema,
-  bindingSha256: Sha256Schema,
-  model: OpenCodeModelRefSchema.optional(),
-  modelOrigin: InstructionModelOriginSchema.optional(),
-  request: EvidenceRefSchema,
-}).refine(
-  value => (value.model === undefined) === (value.modelOrigin === undefined),
-  "prepared request model and origin must be present together",
-);
+const ProviderPreparedRequestV1Schema = z
+  .strictObject({
+    version: z.literal(1),
+    runId: RunIdSchema,
+    triggeringRunEventId: RunEventIdSchema,
+    providerSessionId: z.string().min(1),
+    promptId: z.string().min(1),
+    kind: ProviderRequestKindSchema,
+    rootRunId: RunIdSchema,
+    bindingSha256: Sha256Schema,
+    model: OpenCodeModelRefSchema.optional(),
+    modelOrigin: InstructionModelOriginSchema.optional(),
+    request: EvidenceRefSchema,
+  })
+  .refine(
+    (value) => (value.model === undefined) === (value.modelOrigin === undefined),
+    "prepared request model and origin must be present together",
+  );
 
-const ProviderPreparedRequestV2Schema = z.strictObject({
-  version: z.literal(2),
-  runId: RunIdSchema,
-  triggeringRunEventId: RunEventIdSchema,
-  providerSessionId: z.string().min(1),
-  promptId: z.string().min(1),
-  kind: ProviderRequestKindSchema,
-  rootRunId: RunIdSchema,
-  bindingSha256: Sha256Schema,
-  model: OpenCodeModelRefSchema.optional(),
-  modelOrigin: ModelSelectionOriginSchema.optional(),
-  admittedModel: OpenCodeModelRefSchema,
-  request: EvidenceRefSchema,
-}).refine(
-  value => (value.model === undefined) === (value.modelOrigin === undefined),
-  "prepared request model and origin must be present together",
-).refine(
-  value => value.model === undefined ||
-    (value.model.providerID === value.admittedModel.providerID && value.model.id === value.admittedModel.id),
-  "admitted model must match retained selection",
-);
+const ProviderPreparedRequestV2Schema = z
+  .strictObject({
+    version: z.literal(2),
+    runId: RunIdSchema,
+    triggeringRunEventId: RunEventIdSchema,
+    providerSessionId: z.string().min(1),
+    promptId: z.string().min(1),
+    kind: ProviderRequestKindSchema,
+    rootRunId: RunIdSchema,
+    bindingSha256: Sha256Schema,
+    model: OpenCodeModelRefSchema.optional(),
+    modelOrigin: ModelSelectionOriginSchema.optional(),
+    admittedModel: OpenCodeModelRefSchema,
+    request: EvidenceRefSchema,
+  })
+  .refine(
+    (value) => (value.model === undefined) === (value.modelOrigin === undefined),
+    "prepared request model and origin must be present together",
+  )
+  .refine(
+    (value) =>
+      value.model === undefined ||
+      (value.model.providerID === value.admittedModel.providerID && value.model.id === value.admittedModel.id),
+    "admitted model must match retained selection",
+  );
 
 export const ProviderPreparedRequestSchema = z.union([
   ProviderPreparedRequestV1Schema,
@@ -2256,18 +2402,20 @@ export const ProviderPreparedRequestSchema = z.union([
 export type ProviderPreparedRequest = Readonly<z.infer<typeof ProviderPreparedRequestSchema>>;
 
 export const ProviderSubmissionStatusSchema = z.enum(["CONFIRMED", "UNCONFIRMED"]);
-const ProviderSubmissionV1Schema = z.strictObject({
-  version: z.literal(1),
-  runId: RunIdSchema,
-  promptId: z.string().min(1),
-  status: ProviderSubmissionStatusSchema,
-  preparedSha256: Sha256Schema,
-  model: OpenCodeModelRefSchema.optional(),
-  modelOrigin: InstructionModelOriginSchema.optional(),
-}).refine(
-  value => (value.model === undefined) === (value.modelOrigin === undefined),
-  "provider submission model and origin must be present together",
-);
+const ProviderSubmissionV1Schema = z
+  .strictObject({
+    version: z.literal(1),
+    runId: RunIdSchema,
+    promptId: z.string().min(1),
+    status: ProviderSubmissionStatusSchema,
+    preparedSha256: Sha256Schema,
+    model: OpenCodeModelRefSchema.optional(),
+    modelOrigin: InstructionModelOriginSchema.optional(),
+  })
+  .refine(
+    (value) => (value.model === undefined) === (value.modelOrigin === undefined),
+    "provider submission model and origin must be present together",
+  );
 
 const ProviderSubmissionV2Schema = z.strictObject({
   version: z.literal(2),
@@ -2277,10 +2425,7 @@ const ProviderSubmissionV2Schema = z.strictObject({
   preparedSha256: Sha256Schema,
 });
 
-export const ProviderSubmissionSchema = z.union([
-  ProviderSubmissionV1Schema,
-  ProviderSubmissionV2Schema,
-]);
+export const ProviderSubmissionSchema = z.union([ProviderSubmissionV1Schema, ProviderSubmissionV2Schema]);
 export type ProviderSubmission = Readonly<z.infer<typeof ProviderSubmissionSchema>>;
 
 const InstructionBindingReferenceV1Schema = z.strictObject({
@@ -2302,6 +2447,7 @@ const InstructionBindingReferenceV2Schema = InstructionBindingReferenceV1Schema.
   modelOrigin: LegacyModelOriginSchema,
 });
 export const InstructionBindingReferenceSchema = z.union([
-  InstructionBindingReferenceV1Schema, InstructionBindingReferenceV2Schema,
+  InstructionBindingReferenceV1Schema,
+  InstructionBindingReferenceV2Schema,
 ]);
 export type InstructionBindingReference = Readonly<z.infer<typeof InstructionBindingReferenceSchema>>;

@@ -2,14 +2,16 @@ import { MultiSelector } from "@astryxdesign/core/MultiSelector";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { WorkItemSchemaIdSchema, type ProjectManifest, type WorkItem, type WorkItemSchemaCatalogEntry, type WorkItemSchemaId } from "../../src/core/contracts.ts";
+import {
+  type ProjectManifest,
+  type WorkItem,
+  type WorkItemSchemaCatalogEntry,
+  type WorkItemSchemaId,
+  WorkItemSchemaIdSchema,
+} from "../../src/core/contracts.ts";
 
-const humanKindLabel = (
-  kind: WorkItemSchemaCatalogEntry["kind"] | undefined,
-): string =>
-  kind === undefined
-    ? "Work item"
-    : kind.charAt(0) + kind.slice(1).toLowerCase();
+const humanKindLabel = (kind: WorkItemSchemaCatalogEntry["kind"] | undefined): string =>
+  kind === undefined ? "Work item" : kind.charAt(0) + kind.slice(1).toLowerCase();
 
 export const CreateWorkItem = ({
   projects,
@@ -40,24 +42,16 @@ export const CreateWorkItem = ({
 }>) => {
   const eligibleSchemas = schemas.filter(
     (schema) =>
-      schema.authoringDefault &&
-      (
-        derivedFromWorkItem === null ||
-        schema.kind === "CHANGE" ||
-        schema.kind === "DEFECT"
-      ),
+      schema.authoringDefault && (derivedFromWorkItem === null || schema.kind === "CHANGE" || schema.kind === "DEFECT"),
   );
-  const selectedProject =
-    projects.find((project) => project.projectId === projectId) ?? null;
-  const parentKind = derivedFromWorkItem === null
-    ? null
-    : humanKindLabel(
-      schemas.find((schema) => schema.schemaId === derivedFromWorkItem.schemaId)
-        ?.kind,
-    );
+  const selectedProject = projects.find((project) => project.projectId === projectId) ?? null;
+  const parentKind =
+    derivedFromWorkItem === null
+      ? null
+      : humanKindLabel(schemas.find((schema) => schema.schemaId === derivedFromWorkItem.schemaId)?.kind);
 
   return (
-<div className="order-create-form-fields">
+    <div className="order-create-form-fields">
       {derivedFromWorkItem === null ? (
         <Selector
           label="Project"
@@ -72,13 +66,10 @@ export const CreateWorkItem = ({
         />
       ) : (
         <>
-          <section
-            className="order-create-context"
-            aria-label="Linked remediation parent"
-          >
+          <section className="order-create-context" aria-label="Linked remediation parent">
             <strong>Parent</strong>
             <span>{derivedFromWorkItem.title}</span>
-            <small>{"Completed parent " + parentKind + " · same project"}</small>
+            <small>{`Completed parent ${parentKind} · same project`}</small>
           </section>
           <section
             className="order-create-context"
@@ -93,10 +84,7 @@ export const CreateWorkItem = ({
       )}
 
       {selectedProject === null ? null : (
-        <div
-          className="order-create-supporting"
-          data-testid="create-work-item-location"
-        >
+        <div className="order-create-supporting" data-testid="create-work-item-location">
           <strong>Repository documentation root</strong>
           <code>{selectedProject.workItems.root}</code>
         </div>
@@ -114,21 +102,11 @@ export const CreateWorkItem = ({
         isRequired
       >
         {eligibleSchemas.map((schema) => (
-          <RadioListItem
-            key={schema.schemaId}
-            value={schema.schemaId}
-            label={humanKindLabel(schema.kind)}
-          />
+          <RadioListItem key={schema.schemaId} value={schema.schemaId} label={humanKindLabel(schema.kind)} />
         ))}
       </RadioList>
 
-      <TextInput
-        label="Title"
-        value={title}
-        onChange={onTitleChange}
-        isRequired
-        width="100%"
-      />
+      <TextInput label="Title" value={title} onChange={onTitleChange} isRequired width="100%" />
 
       <MultiSelector
         label="Concerns"
@@ -145,16 +123,14 @@ export const CreateWorkItem = ({
         <section className="order-create-context" aria-label="Derived WorkItem fields">
           <strong>Derived fields are not editable</strong>
           <span>
-            WorkItem identity, schema version, lifecycle stage/status and
-            artifact roles are assigned from canonical contracts after creation.
+            WorkItem identity, schema version, lifecycle stage/status and artifact roles are assigned from canonical
+            contracts after creation.
           </span>
         </section>
       ) : (
         <section className="order-create-context" aria-label="Canonical lineage">
           <strong>Canonical lineage</strong>
-          <span>
-            Parent linkage is system-owned and cannot be changed to another WorkItem.
-          </span>
+          <span>Parent linkage is system-owned and cannot be changed to another WorkItem.</span>
         </section>
       )}
     </div>

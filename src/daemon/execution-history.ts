@@ -1,26 +1,23 @@
-import { type Approval, type ExecutionTask, type ExecutionTaskId, type Run, type WorkItem } from "../core/contracts.ts";
+import type { Approval, ExecutionTask, ExecutionTaskId, Run, WorkItem } from "../core/contracts.ts";
 import { executionCapacityAvailable } from "../core/execution.ts";
-import { signedPlanBytes } from "./approval-authority.ts";
-import { getRunEvent } from "./run.ts";
-import { loadRunningExecutionTaskLinks, loadRunningRunForExecutionTask, reconstructExecutionTask } from "../shell/sqlite.ts";
-import { type CoordinatorRuntime } from "./runtime.ts";
-import { getApproval, getWorkItem } from "./authority";
 import { loadRunsForExecutionTask } from "../shell/sqlite";
+import {
+  loadRunningExecutionTaskLinks,
+  loadRunningRunForExecutionTask,
+  reconstructExecutionTask,
+} from "../shell/sqlite.ts";
+import { signedPlanBytes } from "./approval-authority.ts";
+import { getApproval, getWorkItem } from "./authority";
+import { getRunEvent } from "./run.ts";
+import type { CoordinatorRuntime } from "./runtime.ts";
 
-export const activeExecutionRun = (
-  runtime: CoordinatorRuntime,
-  taskId: ExecutionTaskId,
-): Run | null => loadRunningRunForExecutionTask(runtime.database, taskId);
+export const activeExecutionRun = (runtime: CoordinatorRuntime, taskId: ExecutionTaskId): Run | null =>
+  loadRunningRunForExecutionTask(runtime.database, taskId);
 
-export const runHistoryForTask = (
-  runtime: CoordinatorRuntime,
-  taskId: ExecutionTaskId,
-): readonly Run[] => loadRunsForExecutionTask(runtime.database, taskId);
+export const runHistoryForTask = (runtime: CoordinatorRuntime, taskId: ExecutionTaskId): readonly Run[] =>
+  loadRunsForExecutionTask(runtime.database, taskId);
 
-export const latestRunForTask = (
-  runtime: CoordinatorRuntime,
-  taskId: ExecutionTaskId,
-): Run | null => {
+export const latestRunForTask = (runtime: CoordinatorRuntime, taskId: ExecutionTaskId): Run | null => {
   const rows = runHistoryForTask(runtime, taskId);
   return rows.at(-1) ?? null;
 };
@@ -66,8 +63,7 @@ export const runningTaskById = async (
   runtime: CoordinatorRuntime,
   taskId: ExecutionTaskId,
 ): Promise<RunningExecutionTask | null> => {
-  const row = loadRunningExecutionTaskLinks(runtime.database)
-    .find(([candidateId]) => candidateId === taskId);
+  const row = loadRunningExecutionTaskLinks(runtime.database).find(([candidateId]) => candidateId === taskId);
   if (row === undefined) return null;
   const [, approvalId, workItemId] = row;
   const approval = getApproval(runtime, approvalId);
@@ -79,12 +75,8 @@ export const runningTaskById = async (
   };
 };
 
-export const runningTaskIds = (
-  runtime: CoordinatorRuntime,
-): readonly ExecutionTaskId[] =>
+export const runningTaskIds = (runtime: CoordinatorRuntime): readonly ExecutionTaskId[] =>
   loadRunningExecutionTaskLinks(runtime.database).map(([taskId]) => taskId);
 
-export const executionAdmissionHasCapacity = (
-  runtime: CoordinatorRuntime,
-): boolean =>
+export const executionAdmissionHasCapacity = (runtime: CoordinatorRuntime): boolean =>
   !runtime.schedulerStopped && executionCapacityAvailable([], [...runtime.executionDrives.keys()]);

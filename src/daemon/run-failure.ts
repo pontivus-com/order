@@ -1,23 +1,11 @@
-import { type AgentActivityCategory, type AgentInstructionsConfig, type ApprovalId, type CandidateReviewEvent, type ArtifactRef, EvidencePathSchema, evidenceRefsInPayload, type EvidenceRef, type ExecutionTaskId, type InstructionBinding, InstructionBindingSchema, type InstructionBindingReference, InstructionBindingReferenceSchema, type InstructionMethod, type InstructionStage, type InstructionModelOrigin, ModelSelectionOriginSchema, type ModelSelectionOrigin, OpenCodeModelRefSchema, type OpenCodeModelRef, ProviderDiagnosticRecordSchema, type ProviderDiagnosticRecord, ProviderPreparedRequestSchema, ProviderSubmissionSchema, type Sha256, StageProviderBatchAdmissionDiagnosticSchema, type StageProviderBatchRejectionCode, type Run, type RunEvent, type RunEventId, type RunEventPayload, RunEventPayloadSchema, RunEventSchema, type RunId, type RunRole, RunSchema, type WorkItem, type WorkItemId, type WorkItemKind, type WorkStage } from "../core/contracts.ts";
-import { canonicalJson } from "../core/canonical.ts";
-
-import { findBoundInstructionMethod, resolveEffectiveInstructionModel } from "../core/agent-instructions.ts";
-import { readArtifactBytes, verifyOrderAuthorityBytes } from "../shell/authority-bytes.ts";
-import { productiveInvocationFailure, productiveInvocationFailureClassification, stopOpenCodeServer } from "../shell/opencode.ts";
-import { formatRepairPrompt, formatRepairPromptId, openCodePromptId, productiveRequestText, providerFailureDetailText, type ProviderInvocationCapture, type ProviderOutputProjection, type ProviderTurnFailureDetail } from "../shell/opencode-turn.ts";import {
-  newRunEventId,
-  nowIsoDateTime,
-  observeRunEvidenceBytes,
-  sha256,
-  writeRunEvidenceBytes,
-} from "../shell/runtime.ts";
-import { loadRun, loadApprovalsForWorkItem, loadCandidateReviewEvents, loadTaskStatesForApproval, loadCurrentApprovalForWorkItem, loadRunningExecutionTaskLinks, loadRunsForExecutionTask, loadRunEvent, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItems, nextRunAttempt, nextRunEventSequence, storeRun, storeRunEvent, updateStoredRun, withTransaction } from "../shell/sqlite.ts";
-import { latchRuntimeInfrastructureFault, requireRuntimeInfrastructureSound, type CoordinatorRuntime } from "./runtime.ts";
-
-import { activeRunStatuses, getRun, appendRunEvent, updateRun, listRunEvents } from "./run.ts";
+import type { EvidenceRef, Run, RunEvent, RunEventPayload, RunId } from "../core/contracts.ts";
+import { productiveInvocationFailureClassification } from "../shell/opencode.ts";
+import { type ProviderTurnFailureDetail, providerFailureDetailText } from "../shell/opencode-turn.ts";
+import { nowIsoDateTime } from "../shell/runtime.ts";
+import { withTransaction } from "../shell/sqlite.ts";
+import { activeRunStatuses, appendRunEvent, getRun, listRunEvents, updateRun } from "./run.ts";
 import { readEvidenceRef, validatePayloadEvidence } from "./run-evidence.ts";
-import { isDurableDecisionRequest } from "../core/stage-admission";
-import { linkedSubmission } from "../core/candidate-verification";
+import type { CoordinatorRuntime } from "./runtime.ts";
 
 export const latestProviderDiagnosticEvidence = (
   runtime: CoordinatorRuntime,
@@ -38,10 +26,7 @@ export const latestProviderDiagnosticEvidence = (
   return diagnostic.event.evidence;
 };
 
-export type RunFailurePayload = Extract<
-  RunEventPayload,
-  { tag: "PROVIDER_FAILED" | "PRODUCTIVE_INVOCATION_FAILED" }
->;
+export type RunFailurePayload = Extract<RunEventPayload, { tag: "PROVIDER_FAILED" | "PRODUCTIVE_INVOCATION_FAILED" }>;
 
 const runFailureDetailLimit = 16 * 1024;
 
@@ -56,19 +41,15 @@ export const boundedRunFailureDetail = (detail: string): string => {
 // Synchronous writer for an existing mutation transaction. Execution alone
 // owns the corresponding task/budget/aggregate settlement.
 
-export const persistRunFailure = (
-  runtime: CoordinatorRuntime,
-  runId: RunId,
-  payload: RunFailurePayload,
-): Run => {
+export const persistRunFailure = (runtime: CoordinatorRuntime, runId: RunId, payload: RunFailurePayload): Run => {
   const current = getRun(runtime, runId);
   if (!activeRunStatuses.has(current.status)) return current;
   const diagnosticEvidence =
-    payload.tag === "PROVIDER_FAILED"
-      ? latestProviderDiagnosticEvidence(runtime, runId)
-      : null;
-  const candidate = diagnosticEvidence !== null && payload.evidence.length === 0
-    ? { ...payload, evidence: diagnosticEvidence } : payload;
+    payload.tag === "PROVIDER_FAILED" ? latestProviderDiagnosticEvidence(runtime, runId) : null;
+  const candidate =
+    diagnosticEvidence !== null && payload.evidence.length === 0
+      ? { ...payload, evidence: diagnosticEvidence }
+      : payload;
   const verified: EvidenceRef[] = [];
   const unavailable: string[] = [];
   for (const ref of candidate.evidence) {
@@ -82,30 +63,28 @@ export const persistRunFailure = (
   }
   // Keep historical diagnostic events immutable. Never attach a known-broken
   // reference to a new failure event or hide the reason it cannot be attached.
-  const persistedPayload: RunFailurePayload = unavailable.length === 0 ? candidate : {
-    ...candidate, evidence: verified,
-    detail: boundedRunFailureDetail([candidate.detail, ...unavailable].join("\n")),
-  };
+  const persistedPayload: RunFailurePayload =
+    unavailable.length === 0
+      ? candidate
+      : {
+          ...candidate,
+          evidence: verified,
+          detail: boundedRunFailureDetail([candidate.detail, ...unavailable].join("\n")),
+        };
   validatePayloadEvidence(runtime, runId, persistedPayload);
   appendRunEvent(runtime, runId, persistedPayload);
   return updateRun(runtime, runId, {
     status: "FAILED",
     terminalClassification:
-      persistedPayload.tag === "PROVIDER_FAILED"
-        ? "PROVIDER_FAILURE"
-        : persistedPayload.classification,
+      persistedPayload.tag === "PROVIDER_FAILED" ? "PROVIDER_FAILURE" : persistedPayload.classification,
     endedAt: nowIsoDateTime(),
   });
 };
 
-export const providerFailureDetailFrom = (
-  error: unknown,
-): ProviderTurnFailureDetail | null => {
+export const providerFailureDetailFrom = (error: unknown): ProviderTurnFailureDetail | null => {
   if (error === null || typeof error !== "object") return null;
-  const candidate = (error as { providerFailureDetail?: unknown })
-    .providerFailureDetail;
-  if (candidate === null || typeof candidate !== "object" || candidate === undefined)
-    return null;
+  const candidate = (error as { providerFailureDetail?: unknown }).providerFailureDetail;
+  if (candidate === null || typeof candidate !== "object" || candidate === undefined) return null;
   const detail = candidate as Record<string, unknown>;
   const { promptId, providerSessionId, message } = detail;
   const { code, status, retry } = detail;
@@ -140,9 +119,7 @@ export const runFailurePayload = (
   evidence: readonly EvidenceRef[] = [],
 ): RunFailurePayload => {
   if (classification !== null) {
-    const detail = boundedRunFailureDetail(
-      error instanceof Error ? error.message : String(error),
-    );
+    const detail = boundedRunFailureDetail(error instanceof Error ? error.message : String(error));
     return {
       tag: "PRODUCTIVE_INVOCATION_FAILED",
       classification,
@@ -172,19 +149,12 @@ export const runFailurePayload = (
 export const failRunForProductiveInvocation = (
   runtime: CoordinatorRuntime,
   runId: RunId,
-  classification: Extract<
-    NonNullable<Run["terminalClassification"]>,
-    "PRECONDITION_FAILED" | "ENVIRONMENT_BLOCKED"
-  >,
+  classification: Extract<NonNullable<Run["terminalClassification"]>, "PRECONDITION_FAILED" | "ENVIRONMENT_BLOCKED">,
   error: unknown,
   evidence: readonly EvidenceRef[] = [],
 ): Run =>
   withTransaction(runtime.database, () =>
-    persistRunFailure(
-      runtime,
-      runId,
-      runFailurePayload(classification, error, evidence),
-    ),
+    persistRunFailure(runtime, runId, runFailurePayload(classification, error, evidence)),
   );
 
 export const failRunForProvider = (
@@ -193,9 +163,7 @@ export const failRunForProvider = (
   error: unknown,
   evidence: readonly EvidenceRef[] = [],
 ): Run =>
-  withTransaction(runtime.database, () =>
-    persistRunFailure(runtime, runId, runFailurePayload(null, error, evidence)),
-  );
+  withTransaction(runtime.database, () => persistRunFailure(runtime, runId, runFailurePayload(null, error, evidence)));
 
 /* ------------------------------------------------------------------------ *
  * D06.4 — read-only affected-work readiness projection

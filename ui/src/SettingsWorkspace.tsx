@@ -1,26 +1,25 @@
-import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Link } from "@astryxdesign/core/Link";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
 
 import * as api from "./http.ts";
-import { SkillsSettings } from "./SkillsSettings.tsx";
-import { WorkflowsSettings } from "./WorkflowsSettings.tsx";
-import { OpenCodeAccountSettings } from "./OpenCodeAccountSettings.tsx";
-import { workbenchQueryKeys } from "./query-keys.ts";
-import { invalidateSettings, type SettingsSection } from "./settings-queries.ts";
-import { RepositorySettings } from "./RepositorySettings.tsx";
 import { ModelRuntimeSettings } from "./ModelRuntimeSettings.tsx";
-import { SettingsDiagnostics } from "./SettingsDiagnostics.tsx";
-import { installationReadinessBlockerText, settingsDestinationForReadinessBlocker } from "./workbench-presentation.ts";
+import { OpenCodeAccountSettings } from "./OpenCodeAccountSettings.tsx";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchSection } from "./primitives/WorkbenchSection.tsx";
 import { WorkbenchSettingsLayout } from "./primitives/WorkbenchSettingsLayout.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchUtilityLink } from "./primitives/WorkbenchUtilityLink.tsx";
+import { workbenchQueryKeys } from "./query-keys.ts";
+import { RepositorySettings } from "./RepositorySettings.tsx";
+import { SettingsDiagnostics } from "./SettingsDiagnostics.tsx";
+import { SkillsSettings } from "./SkillsSettings.tsx";
+import type { SettingsSection } from "./settings-queries.ts";
+import { WorkflowsSettings } from "./WorkflowsSettings.tsx";
+import { installationReadinessBlockerText, settingsDestinationForReadinessBlocker } from "./workbench-presentation.ts";
 
-const errorText = (value: unknown): string =>
-  value instanceof Error ? value.message : String(value);
+const errorText = (value: unknown): string => (value instanceof Error ? value.message : String(value));
 
 const SettingsNavigation = ({
   section,
@@ -32,19 +31,24 @@ const SettingsNavigation = ({
   hrefForSection: (section: SettingsSection) => string;
 }>) => (
   <nav className="order-settings-nav" aria-label="Settings sections">
-    {([
-      ["repositories", "Repositories"],
-      ["opencode", "OpenCode"],
-      ["model", "Model & runtime"],
-      ["skills", "Skills"],
-      ["workflows", "Workflows"],
-    ] as const).map(([id, label]) => (
+    {(
+      [
+        ["repositories", "Repositories"],
+        ["opencode", "OpenCode"],
+        ["model", "Model & runtime"],
+        ["skills", "Skills"],
+        ["workflows", "Workflows"],
+      ] as const
+    ).map(([id, label]) => (
       <div key={id} className="order-settings-nav-item" aria-current={section === id ? "page" : undefined}>
-        <WorkbenchUtilityLink label={label} href={hrefForSection(id)}
+        <WorkbenchUtilityLink
+          label={label}
+          href={hrefForSection(id)}
           onNavigate={(event) => {
             event.preventDefault();
             onNavigate(id);
-          }} />
+          }}
+        />
       </div>
     ))}
   </nav>
@@ -65,8 +69,13 @@ export const SettingsWorkspace = ({
 }>) => {
   const pendingRef = useRef(false);
   const [selectedSubject, setSelectedSubject] = useState<string | null>(null);
-  const changePending = (pending: boolean): void => { pendingRef.current = pending; onPendingChange?.(pending); };
-  const navigate = (destination: SettingsSection): void => { if (!pendingRef.current) onNavigate(destination); };
+  const changePending = (pending: boolean): void => {
+    pendingRef.current = pending;
+    onPendingChange?.(pending);
+  };
+  const navigate = (destination: SettingsSection): void => {
+    if (!pendingRef.current) onNavigate(destination);
+  };
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const readinessQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsReadiness,
@@ -84,10 +93,7 @@ export const SettingsWorkspace = ({
       description={errorText(readinessQuery.error)}
     />
   ) : readinessQuery.isPending ? (
-    <WorkbenchState
-      kind="loading"
-      title="Checking installation readiness…"
-    />
+    <WorkbenchState kind="loading" title="Checking installation readiness…" />
   ) : readinessQuery.data?.ready === true ? (
     <WorkbenchNotice
       tone="success"
@@ -108,9 +114,7 @@ export const SettingsWorkspace = ({
                 isStandalone
                 onClick={(event) => {
                   event.preventDefault();
-                  navigate(
-                    settingsDestinationForReadinessBlocker(blocker),
-                  );
+                  navigate(settingsDestinationForReadinessBlocker(blocker));
                 }}
               >
                 {installationReadinessBlockerText(blocker)}
@@ -129,9 +133,17 @@ export const SettingsWorkspace = ({
     ) : section === "opencode" ? (
       <OpenCodeAccountSettings />
     ) : section === "skills" ? (
-      <SkillsSettings onDirtyChange={onDirtyChange} onPendingChange={changePending} onSelectionChange={setSelectedSubject} />
+      <SkillsSettings
+        onDirtyChange={onDirtyChange}
+        onPendingChange={changePending}
+        onSelectionChange={setSelectedSubject}
+      />
     ) : section === "workflows" ? (
-      <WorkflowsSettings onDirtyChange={onDirtyChange} onPendingChange={changePending} onSelectionChange={setSelectedSubject} />
+      <WorkflowsSettings
+        onDirtyChange={onDirtyChange}
+        onPendingChange={changePending}
+        onSelectionChange={setSelectedSubject}
+      />
     ) : (
       <ModelRuntimeSettings onDirtyChange={onDirtyChange} />
     );
@@ -144,13 +156,7 @@ export const SettingsWorkspace = ({
       </header>
       <WorkbenchSettingsLayout
         boundedContent={editorDestination}
-        navigation={
-          <SettingsNavigation
-            hrefForSection={hrefForSection}
-            section={section}
-            onNavigate={navigate}
-          />
-        }
+        navigation={<SettingsNavigation hrefForSection={hrefForSection} section={section} onNavigate={navigate} />}
         content={
           <div className="order-settings-primary">
             {editorDestination && readinessQuery.data?.ready === true ? null : readiness}
@@ -158,24 +164,25 @@ export const SettingsWorkspace = ({
             <div aria-label="Settings diagnostics">
               <WorkbenchSection
                 title="Settings diagnostics"
-                description={editorDestination ? undefined : "Inspect exact configuration and integration identity only when needed."}
+                description={
+                  editorDestination
+                    ? undefined
+                    : "Inspect exact configuration and integration identity only when needed."
+                }
                 action={
                   <WorkbenchAction
-                    label={
-                      diagnosticsOpen
-                        ? "Hide settings diagnostics"
-                        : "Inspect settings diagnostics"
-                    }
+                    label={diagnosticsOpen ? "Hide settings diagnostics" : "Inspect settings diagnostics"}
                     ariaExpanded={diagnosticsOpen}
-                    onClick={() =>
-                      setDiagnosticsOpen((open) => !open)}
+                    onClick={() => setDiagnosticsOpen((open) => !open)}
                   />
                 }
-                content={diagnosticsOpen ? (
-                  <div data-testid="settings-diagnostics">
-                    <SettingsDiagnostics section={section} selectedSubject={selectedSubject} />
-                  </div>
-                ) : null}
+                content={
+                  diagnosticsOpen ? (
+                    <div data-testid="settings-diagnostics">
+                      <SettingsDiagnostics section={section} selectedSubject={selectedSubject} />
+                    </div>
+                  ) : null
+                }
               />
             </div>
           </div>

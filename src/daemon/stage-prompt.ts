@@ -1,11 +1,22 @@
-import { type AdmittedArtifactProposalTuple, type ArtifactRef, type InstructionMethod, type RunEvent, SignedTaskBlockJsonSchemaText, type StageCompletion, type WorkItem } from "../core/contracts.ts";
-import { type PreSignoffStage } from "../core/governance.ts";
-import { type ResolvedContext } from "./authority.ts";
-import { loadValidatedProjectManifest } from "../shell/project.ts";
-import { allowedR1CompletionsForSchema, stageTemplateForSchema, workItemDocumentPath } from "../core/work-item-source.ts";
-import { canonicalJson } from "../core/canonical.ts";
-
 import { renderInstructionMethod } from "../core/agent-instructions.ts";
+import { canonicalJson } from "../core/canonical.ts";
+import {
+  type AdmittedArtifactProposalTuple,
+  type ArtifactRef,
+  type InstructionMethod,
+  type RunEvent,
+  SignedTaskBlockJsonSchemaText,
+  type StageCompletion,
+  type WorkItem,
+} from "../core/contracts.ts";
+import type { PreSignoffStage } from "../core/governance.ts";
+import {
+  allowedR1CompletionsForSchema,
+  stageTemplateForSchema,
+  workItemDocumentPath,
+} from "../core/work-item-source.ts";
+import { loadValidatedProjectManifest } from "../shell/project.ts";
+import type { ResolvedContext } from "./authority.ts";
 import { renderArtifacts } from "./run-evidence";
 import { renderStageFeedbackEvidence } from "./stage-feedback";
 
@@ -24,17 +35,15 @@ export const stagePrompt = async (
   admittedProposals: readonly AdmittedProposalTuple[] = [],
 ): Promise<string> => {
   const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
-  const expectedOutputPath = workItemDocumentPath(
-    manifest.workItems.root,
-    workItem.id,
-    stage,
-  );
+  const expectedOutputPath = workItemDocumentPath(manifest.workItems.root, workItem.id, stage);
   // Current output material can be unchanged from an earlier adoption.
   // Render exact bound bytes as well as changed drafts; IDs alone cannot
   // support the owning-stage decision-coverage question.
-  const reviewArtifacts = [...new Map(
-    [...currentStageDrafts, ...completionArtifacts].map((artifact) => [artifact.id, artifact] as const),
-  ).values()];
+  const reviewArtifacts = [
+    ...new Map(
+      [...currentStageDrafts, ...completionArtifacts].map((artifact) => [artifact.id, artifact] as const),
+    ).values(),
+  ];
   const completionBindings = completionArtifacts.map((artifact) => ({
     id: artifact.id,
     repositoryPath: artifact.repositoryPath,
@@ -49,7 +58,7 @@ export const stagePrompt = async (
       ? "Admitted artifact proposal tuples: none are currently resolvable; do not emit ARTIFACT_PROPOSAL_CREATED."
       : [
           "Admitted artifact proposal tuples (exact role, layer, target and current base hash or absence; a null layer is distinct from an empty-file hash):",
-          ...admittedProposals.map((tuple) => "- " + canonicalJson(tuple)),
+          ...admittedProposals.map((tuple) => `- ${canonicalJson(tuple)}`),
           "An ARTIFACT_PROPOSAL_CREATED must match one tuple exactly in every field. A valid-shaped but different role, layer, target or base is inadmissible and is not a format-repair opportunity. Every tuple is re-resolved immediately before adoption; late drift refuses.",
         ].join("\n"),
     `WorkItem: ${canonicalJson(workItem)}`,
@@ -58,9 +67,7 @@ export const stagePrompt = async (
       "Only each precedence list is semantic same-layer precedence; remaining source ordering is deterministic processing order only.",
       canonicalJson(context.authority),
     ].join("\n"),
-    stage === "R1" || stage === "R2"
-      ? `Canonical WorkItem source Markdown:\n${context.source.markdown}`
-      : "",
+    stage === "R1" || stage === "R2" ? `Canonical WorkItem source Markdown:\n${context.source.markdown}` : "",
     `Canonical stage template:\n${stageTemplateForSchema(workItem.schemaId, stage) ?? "(no later stage is authorized for this WorkItem schema)"}`,
     stage === "R1"
       ? `Allowed successful R1 completion outcomes for schema ${workItem.schemaId}: ${allowedR1CompletionsForSchema(workItem.schemaId).join(", ")}`
@@ -68,12 +75,14 @@ export const stagePrompt = async (
     signedTaskBlockPromptContract(stage, workItem.schemaId),
     [
       "Stage conformance questions:",
-      ...stageConformanceQuestions[stage].map((question) => "- " + question),
+      ...stageConformanceQuestions[stage].map((question) => `- ${question}`),
       "- For every selected input, identify the exact input/request identity and explain its disposition in the final-message rationale accompanying completion. Distinguish nonmaterial explanatory feedback, material intent already represented in the exact current canonical source or adopted authority (cite current path/hash), and explicit supersession using current durable authority. A new attempt, unrelated adoption or prior chat answer alone is not coverage. Do not complete while material coverage is absent; seek governed correction or clarification.",
-      ...(workItem.schemaId.endsWith("-v2") ? [
-        "- Does the exact pinned first-line authority declaration include every materially governing ref, encoded canonically, plus all required refs? Structured R2/PLAN references are also governing inputs. Never rely on prose mentions.",
-        "- If a newly declared governing input was absent from the producing Run's context, do not claim conformance until a fresh productive turn resolves that input.",
-      ] : []),
+      ...(workItem.schemaId.endsWith("-v2")
+        ? [
+            "- Does the exact pinned first-line authority declaration include every materially governing ref, encoded canonically, plus all required refs? Structured R2/PLAN references are also governing inputs. Never rely on prose mentions.",
+            "- If a newly declared governing input was absent from the producing Run's context, do not claim conformance until a fresh productive turn resolves that input.",
+          ]
+        : []),
     ].join("\n"),
     reviewArtifacts.length === 0
       ? [
@@ -83,22 +92,26 @@ export const stagePrompt = async (
       : [
           "Current stage draft for review (own-stage output, not higher authority):",
           await renderArtifacts(workItem, reviewArtifacts, stateRoot),
-          "Coordinator-owned completion bindings: " + canonicalJson(completionBindings),
+          `Coordinator-owned completion bindings: ${canonicalJson(completionBindings)}`,
           completionBindings.length === 0
             ? "Completion is not yet admissible: no exact current completion binding exists."
             : "If and only if the stage is conformant, STAGE_COMPLETED.artifactRefIds must contain exactly one id from the binding above for the canonical output path.",
         ].join("\n"),
-    causalFeedback.length === 0 && decisionEvidence.length === 0 ? "" : [
-      renderStageFeedbackEvidence(causalFeedback, decisionEvidence),
-      "Historical adoption identities do not prove current bytes or semantic coverage.",
-      "Exact historical adopted ArtifactRefs:",
-      canonicalJson(adoptedDecisionArtifacts),
-      "Current canonical material identities for coverage:",
-      canonicalJson([...context.artifacts, ...reviewArtifacts]),
-      stage === "R1" || stage === "R2" ? "" :
-        "Current canonical WorkItem source for decision coverage (evidence only, not additional stage authority):\n" + context.source.markdown,
-      "Use the current source and artifact bytes below/above to evaluate coverage, including explicit canonical Save followed by a fresh Run. INFORMATION/EVIDENCE replies are not durable decisions.",
-    ].join("\n"),
+    causalFeedback.length === 0 && decisionEvidence.length === 0
+      ? ""
+      : [
+          renderStageFeedbackEvidence(causalFeedback, decisionEvidence),
+          "Historical adoption identities do not prove current bytes or semantic coverage.",
+          "Exact historical adopted ArtifactRefs:",
+          canonicalJson(adoptedDecisionArtifacts),
+          "Current canonical material identities for coverage:",
+          canonicalJson([...context.artifacts, ...reviewArtifacts]),
+          stage === "R1" || stage === "R2"
+            ? ""
+            : "Current canonical WorkItem source for decision coverage (evidence only, not additional stage authority):\n" +
+              context.source.markdown,
+          "Use the current source and artifact bytes below/above to evaluate coverage, including explicit canonical Save followed by a fresh Run. INFORMATION/EVIDENCE replies are not durable decisions.",
+        ].join("\n"),
     stage === "R3" && context.upstreamConformance !== undefined
       ? [
           "Compact admitted upstream conformance/input projection (review evidence, not new authority):",
@@ -115,22 +128,20 @@ export const stagePrompt = async (
         ].join("\n"),
     "Resolved canonical sources:",
     await renderArtifacts(workItem, context.promptArtifacts ?? context.artifacts, stateRoot),
-  ].filter((value) => value.length > 0).join("\n\n");
-  return method === null
-    ? prompt
-    : `${prompt}\n\n${renderInstructionMethod(method)}`;
+  ]
+    .filter((value) => value.length > 0)
+    .join("\n\n");
+  return method === null ? prompt : `${prompt}\n\n${renderInstructionMethod(method)}`;
 };
 export const stageDecisionText: Record<PreSignoffStage, string> = {
   R1: "Establish facts/root cause only. Do not invent product behavior, architecture, or implementation.",
   R2: "Resolve product intent/functional requirements only. Reconcile every material requirement to canonical P3 authority; do not create a shadow specification or decide architecture/implementation.",
-  DESIGN: "Resolve technical architecture/decisions/contracts within higher authority. Prove every design decision traces to accepted functional authority; do not change product intent.",
+  DESIGN:
+    "Resolve technical architecture/decisions/contracts within higher authority. Prove every design decision traces to accepted functional authority; do not change product intent.",
   PLAN: "Define the exact minimum repository transition. Prove every task traces to resolved requirement/design authority; do not invent requirements or architecture.",
   R3: "Independently evaluate readiness, including canonical authority ownership, shadow-specification risk and complete P1-P7 traceability. Do not rewrite requirements, design, or plan.",
 };
-const signedTaskBlockPromptContract = (
-  stage: PreSignoffStage,
-  schemaId: WorkItem["schemaId"],
-): string => {
+const signedTaskBlockPromptContract = (stage: PreSignoffStage, schemaId: WorkItem["schemaId"]): string => {
   const currentV2NonVacuity =
     schemaId === "change-v2" || schemaId === "defect-v2"
       ? [
@@ -148,18 +159,21 @@ const signedTaskBlockPromptContract = (
         "Do not rename fields or replace the outer object with a bare task array.",
         currentV2NonVacuity,
         `Canonical SignedTaskBlock JSON Schema: ${SignedTaskBlockJsonSchemaText}`,
-      ].filter((value) => value.length > 0).join("\n")
+      ]
+        .filter((value) => value.length > 0)
+        .join("\n")
     : stage === "R3"
       ? [
           "R3 task-contract check:",
           "Before READY_FOR_SIGNOFF, verify the PLAN contains exactly one ```order-tasks fenced JSON object satisfying the canonical SignedTaskBlock JSON Schema below.",
           currentV2NonVacuity,
           `Canonical SignedTaskBlock JSON Schema: ${SignedTaskBlockJsonSchemaText}`,
-        ].filter((value) => value.length > 0).join("\n")
+        ]
+          .filter((value) => value.length > 0)
+          .join("\n")
       : "";
 };
-const generatedConformanceQuestion = (key: string, text: string): string =>
-  `[${key}] ${text}`;
+const generatedConformanceQuestion = (key: string, text: string): string => `[${key}] ${text}`;
 const planConcurrencyQuestionKeys = Object.freeze({
   independentBaselineExecution: "PLAN-TASK-INDEPENDENT-EXECUTION",
   taskLocalAuthorityScope: "PLAN-TASK-LOCAL-AUTHORITY-SCOPE",
@@ -178,17 +192,20 @@ export const stageCompletionOutcomes = (
   schemaId: WorkItem["schemaId"],
 ): readonly StageCompletion["outcome"][] => {
   switch (stage) {
-    case "R1": return allowedR1CompletionsForSchema(schemaId);
+    case "R1":
+      return allowedR1CompletionsForSchema(schemaId);
     case "R2":
     case "DESIGN":
-    case "PLAN": return ["ACCEPTED"];
-    case "R3": return [
-      "READY_FOR_SIGNOFF",
-      "RETURN_TO_RESEARCH",
-      "RETURN_TO_REQUIREMENTS",
-      "RETURN_TO_DESIGN",
-      "RETURN_TO_PLAN",
-    ];
+    case "PLAN":
+      return ["ACCEPTED"];
+    case "R3":
+      return [
+        "READY_FOR_SIGNOFF",
+        "RETURN_TO_RESEARCH",
+        "RETURN_TO_REQUIREMENTS",
+        "RETURN_TO_DESIGN",
+        "RETURN_TO_PLAN",
+      ];
   }
 };
 const stageConformanceQuestions: Record<PreSignoffStage, readonly string[]> = {

@@ -1,21 +1,34 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
-import { OpenCode, type OpenCodeClient, type PermissionRule, type SessionInfo, type SessionMessageInfo } from "@opencode/client";
-import { IsoDateTimeSchema, OpenCodeAccountIdSchema, OpenCodeAccountSchema, OpenCodeModelRefSchema, ModelSelectionOriginSchema, type ModelSelectionOrigin, ProviderDiagnosticRecordSchema, ProviderTurnOutcomeSchema, type ArtifactRef, type ExecutionTask, type OpenCodeAccount, type OpenCodeAccountId, type OpenCodeModelRef, type ProviderDiagnosticRecord, type ProviderTurnOutcome, repositoryPathNamesAgentInstruction, RepositoryPatternSchema, type RepositoryPath, type RepositoryPattern, type Run, type RunEventId, type RunEventPayload, RunEventPayloadSchema, type RunEventPayloadTag, type RunRole } from "../core/contracts.ts";
+import { OpenCode, type OpenCodeClient, type PermissionRule, type SessionInfo } from "@opencode/client";
 import { canonicalJson } from "../core/canonical.ts";
-
-import { enumerateAgentInstructions, readWorkingTreeFile } from "./repository.ts";
-import { processOutputLimitBytes, runProcess, runTerminalProcess, startManagedProcess, type ManagedProcess, type TerminalProcessResult } from "./process.ts";
-import { nowIsoDateTime, secureTokenHex, sha256, sha256TextHex } from "./runtime.ts";
-import { type RunEventPayloadJsonSchemaOptions } from "../core/provider-contract";
-import { providerEventJsonSchemaTextForRole, providerEventSchemaForRole, providerTagsForRole } from "../core/execution";
+import {
+  type ArtifactRef,
+  type ExecutionTask,
+  type ModelSelectionOrigin,
+  ModelSelectionOriginSchema,
+  type OpenCodeAccount,
+  type OpenCodeAccountId,
+  OpenCodeAccountIdSchema,
+  OpenCodeAccountSchema,
+  type OpenCodeModelRef,
+  OpenCodeModelRefSchema,
+  type RepositoryPath,
+  type RepositoryPattern,
+  RepositoryPatternSchema,
+  type Run,
+  type RunRole,
+  repositoryPathNamesAgentInstruction,
+} from "../core/contracts.ts";
 import { proveWorkspaceEscapeConstraints, workspaceSymlinkPaths } from "./candidate-workspace";
-
+import { type ManagedProcess, processOutputLimitBytes, runProcess, startManagedProcess } from "./process.ts";
+import { enumerateAgentInstructions, readWorkingTreeFile } from "./repository.ts";
+import { secureTokenHex, sha256 } from "./runtime.ts";
 
 const openCodeVersion = "2.4.4";
 
-const openCodeVersionOutput = `opencode v${openCodeVersion}`;
+const _openCodeVersionOutput = `opencode v${openCodeVersion}`;
 // The installed productive binary and generated client are one exact audited
 // OpenCode release; a version family or newer binary is not admissible.
 
@@ -25,17 +38,12 @@ const minimumOpenCodeVersion: OpenCodeSemver = [2, 4, 4];
 
 const parseOpenCodeVersion = (value: string): OpenCodeSemver | null => {
   const match = /^(?:opencode v)?(\d+)\.(\d+)\.(\d+)$/.exec(value.trim());
-  return match === null
-    ? null
-    : [Number(match[1]), Number(match[2]), Number(match[3])];
+  return match === null ? null : [Number(match[1]), Number(match[2]), Number(match[3])];
 };
 
 const supportedOpenCodeVersion = (value: string): boolean => {
   const parsed = parseOpenCodeVersion(value);
-  return (
-    parsed !== null &&
-    parsed.every((part, index) => part === minimumOpenCodeVersion[index])
-  );
+  return parsed?.every((part, index) => part === minimumOpenCodeVersion[index]) as boolean;
 };
 
 export const startupTimeoutMillis = 60_000;
@@ -52,14 +60,11 @@ const diagnosticStderrTailBytes = 8 * 1024;
 
 export const diagnosticLineCharacterLimit = 16 * 1024;
 
-const diagnosticTruncationMarker = new TextEncoder().encode(
-  "\n...[stderr truncated]...\n",
-);
+const diagnosticTruncationMarker = new TextEncoder().encode("\n...[stderr truncated]...\n");
 
 const diagnosticEncoder = new TextEncoder();
 
-const sensitiveEnvironmentName =
-  /(?:TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL|AUTH)/i;
+const sensitiveEnvironmentName = /(?:TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL|AUTH)/i;
 
 const runtimeEnvironmentNames = [
   "PATH",
@@ -122,14 +127,8 @@ export const requireSelectedInstructionModel = (
 ): VerifiedInstructionModel | null => {
   if (value === undefined || value === null) return null;
   const model = OpenCodeModelRefSchema.parse(value.model);
-  const origin = ModelSelectionOriginSchema.parse(
-    value.modelOrigin ?? value.origin,
-  );
-  if (
-    value.modelOrigin !== undefined &&
-    value.origin !== undefined &&
-    value.modelOrigin !== value.origin
-  ) {
+  const origin = ModelSelectionOriginSchema.parse(value.modelOrigin ?? value.origin);
+  if (value.modelOrigin !== undefined && value.origin !== undefined && value.modelOrigin !== value.origin) {
     throw new TypeError("retained instruction model origins disagree");
   }
   return Object.freeze({ model, modelOrigin: origin });
@@ -142,35 +141,21 @@ const concatBytes = (left: Uint8Array, right: Uint8Array): Uint8Array => {
   return result;
 };
 
-const knownDiagnosticSecrets = (
-  sourceEnvironment: NodeJS.ProcessEnv,
-  password: string,
-): readonly string[] =>
+const knownDiagnosticSecrets = (sourceEnvironment: NodeJS.ProcessEnv, password: string): readonly string[] =>
   [
     ...new Set([
       password,
       basicAuthorization(password),
       ...Object.entries(sourceEnvironment).flatMap(([name, value]) =>
-        sensitiveEnvironmentName.test(name) &&
-        value !== undefined &&
-        value.length > 0
-          ? [value]
-          : [],
+        sensitiveEnvironmentName.test(name) && value !== undefined && value.length > 0 ? [value] : [],
       ),
     ]),
   ].filter((value) => value.length > 0);
 
-const redactDiagnosticText = (
-  text: string,
-  secrets: readonly string[],
-): string =>
+const redactDiagnosticText = (text: string, secrets: readonly string[]): string =>
   text
     .split(/\r?\n/)
-    .map((line) =>
-      secrets.some((secret) => line.includes(secret))
-        ? "[REDACTED SECRET LINE]"
-        : line,
-    )
+    .map((line) => (secrets.some((secret) => line.includes(secret)) ? "[REDACTED SECRET LINE]" : line))
     .join("\n");
 
 export const boundedDiagnosticLine = (line: string): string => {
@@ -179,9 +164,7 @@ export const boundedDiagnosticLine = (line: string): string => {
   return `${line.slice(0, half)}...[line truncated]...${line.slice(-half)}`;
 };
 
-const createDiagnosticStderrCapture = (
-  secrets: readonly string[],
-): DiagnosticStderrCapture => {
+const createDiagnosticStderrCapture = (secrets: readonly string[]): DiagnosticStderrCapture => {
   let complete: Uint8Array = new Uint8Array();
   let head: Uint8Array = new Uint8Array();
   let tail: Uint8Array = new Uint8Array();
@@ -196,13 +179,10 @@ const createDiagnosticStderrCapture = (
 
   const record = (line: string): void => {
     const redacted = redactDiagnosticText(boundedDiagnosticLine(line), secrets);
-    const chunk = diagnosticEncoder.encode(redacted + "\n");
+    const chunk = diagnosticEncoder.encode(`${redacted}\n`);
     if (!truncated) {
       const combined = concatBytes(complete, chunk);
-      if (
-        combined.byteLength <=
-        diagnosticStderrHeadBytes + diagnosticStderrTailBytes
-      ) {
+      if (combined.byteLength <= diagnosticStderrHeadBytes + diagnosticStderrTailBytes) {
         complete = combined;
         return;
       }
@@ -216,9 +196,7 @@ const createDiagnosticStderrCapture = (
   };
 
   const snapshot = (): Uint8Array | null => {
-    const bytes = truncated
-      ? concatBytes(concatBytes(head, diagnosticTruncationMarker), tail)
-      : complete;
+    const bytes = truncated ? concatBytes(concatBytes(head, diagnosticTruncationMarker), tail) : complete;
     return bytes.byteLength === 0 ? null : bytes.slice();
   };
 
@@ -234,8 +212,7 @@ export const sleep = (milliseconds: number): Promise<void> =>
   new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds));
 
 export const requireAbsoluteStateRoot = (stateRoot: string): string => {
-  if (!isAbsolute(stateRoot))
-    throw new TypeError("OpenCode state root must be absolute");
+  if (!isAbsolute(stateRoot)) throw new TypeError("OpenCode state root must be absolute");
   return stateRoot;
 };
 
@@ -246,18 +223,12 @@ export const requireNonEmpty = (name: string, value: string | undefined): string
   return value;
 };
 
-export const resolveOpenCodeBinary = (
-  environment: NodeJS.ProcessEnv = process.env,
-): string => {
+export const resolveOpenCodeBinary = (environment: NodeJS.ProcessEnv = process.env): string => {
   const value = environment.PONTIVUS_ORDER_OPENCODE_BIN;
-  return value === undefined
-    ? "opencode"
-    : requireNonEmpty("PONTIVUS_ORDER_OPENCODE_BIN", value);
+  return value === undefined ? "opencode" : requireNonEmpty("PONTIVUS_ORDER_OPENCODE_BIN", value);
 };
 
-const copyRuntimeEnvironment = (
-  source: NodeJS.ProcessEnv,
-): Record<string, string> => {
+const copyRuntimeEnvironment = (source: NodeJS.ProcessEnv): Record<string, string> => {
   const result: Record<string, string> = {};
   for (const name of runtimeEnvironmentNames) {
     const value = source[name];
@@ -299,14 +270,8 @@ export const buildOpenCodeEnvironment = (
   inlineConfig?: string,
 ): Readonly<Record<string, string>> => {
   const paths = prepareOpenCodeState(stateRoot);
-  const home =
-    processPrivateRoot === undefined
-      ? paths.home
-      : join(processPrivateRoot, "home");
-  const config =
-    processPrivateRoot === undefined
-      ? paths.config
-      : join(processPrivateRoot, "config");
+  const home = processPrivateRoot === undefined ? paths.home : join(processPrivateRoot, "home");
+  const config = processPrivateRoot === undefined ? paths.config : join(processPrivateRoot, "config");
   if (processPrivateRoot !== undefined) {
     mkdirSync(home, { recursive: true, mode: 0o700 });
     mkdirSync(config, { recursive: true, mode: 0o700 });
@@ -323,20 +288,13 @@ export const buildOpenCodeEnvironment = (
     OPENCODE_DISABLE_CLAUDE_CODE: "1",
     OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: "1",
     OPENCODE_DISABLE_AUTOUPDATE: "1",
-    ...(processPrivateRoot === undefined
-      ? {}
-      : { OPENCODE_CONFIG_DIR: config }),
-    ...(inlineConfig === undefined
-      ? {}
-      : { OPENCODE_CONFIG_CONTENT: inlineConfig }),
+    ...(processPrivateRoot === undefined ? {} : { OPENCODE_CONFIG_DIR: config }),
+    ...(inlineConfig === undefined ? {} : { OPENCODE_CONFIG_CONTENT: inlineConfig }),
     ...(password === undefined ? {} : { OPENCODE_PASSWORD: password }),
   };
 };
 
-export const productiveOpenCodeConfig = (
-  role: RunRole,
-  referenceRoots: readonly string[],
-): string =>
+export const productiveOpenCodeConfig = (role: RunRole, referenceRoots: readonly string[]): string =>
   canonicalJson(
     role === "STAGE"
       ? {
@@ -345,8 +303,7 @@ export const productiveOpenCodeConfig = (
               `order-reference-${String(index + 1).padStart(3, "0")}`,
               {
                 path,
-                description:
-                  "Order STAGE external reference; non-authoritative read-only evidence.",
+                description: "Order STAGE external reference; non-authoritative read-only evidence.",
               },
             ]),
           ),
@@ -360,8 +317,7 @@ export const assertNoOpenCodeSystemConfig = (path = "/etc/opencode"): void => {
   }
 };
 
-const decodeText = (bytes: Uint8Array): string =>
-  new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+const decodeText = (bytes: Uint8Array): string => new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 
 export const assertOpenCodeBinaryVersion = async (
   binary: string,
@@ -373,9 +329,7 @@ export const assertOpenCodeBinaryVersion = async (
     throw new TypeError("OpenCode binary version probe failed");
   }
   if (!supportedOpenCodeVersion(decodeText(result.stdout))) {
-    throw new TypeError(
-      `OpenCode binary must be exact version ${openCodeVersion}`,
-    );
+    throw new TypeError(`OpenCode binary must be exact version ${openCodeVersion}`);
   }
 };
 
@@ -383,9 +337,7 @@ const basicAuthorization = (password: string): string =>
   `Basic ${Buffer.from(`opencode:${password}`, "utf8").toString("base64")}`;
 
 const parseLoopbackEndpoint = (line: string): string | null => {
-  const match = /^server listening on (http:\/\/127\.0\.0\.1:[0-9]+)$/.exec(
-    line,
-  );
+  const match = /^server listening on (http:\/\/127\.0\.0\.1:[0-9]+)$/.exec(line);
   const endpoint = match?.[1];
   if (endpoint === undefined) return null;
   const url = new URL(endpoint);
@@ -415,10 +367,7 @@ const requireReadable = (
   return stream;
 };
 
-const consumeTextStream = async (
-  stream: ReadableStream<Uint8Array>,
-  onLine: (line: string) => void,
-): Promise<void> => {
+const consumeTextStream = async (stream: ReadableStream<Uint8Array>, onLine: (line: string) => void): Promise<void> => {
   const reader = stream.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let total = 0;
@@ -431,9 +380,7 @@ const consumeTextStream = async (
       if (!value) continue;
       total += value.byteLength;
       if (total > processOutputLimitBytes) {
-        throw new TypeError(
-          "OpenCode output exceeded the bounded process-output limit",
-        );
+        throw new TypeError("OpenCode output exceeded the bounded process-output limit");
       }
       pending += decoder.decode(value, { stream: true });
       while (true) {
@@ -463,21 +410,15 @@ const startOutputDrain = (
     rejectEndpoint = rejectPromise;
   });
 
-  const stdout = consumeTextStream(
-    requireReadable(child.stdout, "stdout"),
-    (line) => {
-      if (settled) return;
-      const parsed = parseLoopbackEndpoint(line);
-      if (parsed !== null) {
-        settled = true;
-        resolveEndpoint(parsed);
-      }
-    },
-  );
-  const stderr = consumeTextStream(
-    requireReadable(child.stderr, "stderr"),
-    diagnosticStderr.record,
-  );
+  const stdout = consumeTextStream(requireReadable(child.stdout, "stdout"), (line) => {
+    if (settled) return;
+    const parsed = parseLoopbackEndpoint(line);
+    if (parsed !== null) {
+      settled = true;
+      resolveEndpoint(parsed);
+    }
+  });
+  const stderr = consumeTextStream(requireReadable(child.stderr, "stderr"), diagnosticStderr.record);
 
   const fail = (error: unknown): void => {
     if (!settled) {
@@ -487,32 +428,22 @@ const startOutputDrain = (
     void child.terminate().catch(() => undefined);
   };
   void stdout.then(() => {
-    if (!settled)
-      fail(new TypeError("OpenCode stdout closed before readiness"));
+    if (!settled) fail(new TypeError("OpenCode stdout closed before readiness"));
   }, fail);
   void stderr.catch(fail);
   void child.exited.then((exitCode) => {
-    if (!settled)
-      fail(
-        new TypeError(`OpenCode exited before readiness with code ${exitCode}`),
-      );
+    if (!settled) fail(new TypeError(`OpenCode exited before readiness with code ${exitCode}`));
   });
 
   return { endpoint };
 };
 
-export const withDeadlineSignal = (
-  deadline: number,
-  maximumMillis: number,
-): AbortSignal => {
+export const withDeadlineSignal = (deadline: number, maximumMillis: number): AbortSignal => {
   const remaining = Math.max(1, deadline - Date.now());
   return AbortSignal.timeout(Math.min(remaining, maximumMillis));
 };
 
-const waitForServerInfo = async (
-  client: OpenCodeClient,
-  deadline: number,
-): Promise<void> => {
+const waitForServerInfo = async (client: OpenCodeClient, deadline: number): Promise<void> => {
   let lastError: unknown;
   while (Date.now() < deadline) {
     try {
@@ -520,18 +451,12 @@ const waitForServerInfo = async (
         signal: withDeadlineSignal(deadline, 2_000),
       });
       if (!supportedOpenCodeVersion(info.version)) {
-        throw new TypeError(
-          `OpenCode server version ${info.version} is not exact version ${openCodeVersion}`,
-        );
+        throw new TypeError(`OpenCode server version ${info.version} is not exact version ${openCodeVersion}`);
       }
       return;
     } catch (error) {
       lastError = error;
-      if (
-        error instanceof TypeError &&
-        error.message.includes("is not a supported 2.x release")
-      )
-        throw error;
+      if (error instanceof TypeError && error.message.includes("is not a supported 2.x release")) throw error;
       await sleep(100);
     }
   }
@@ -555,18 +480,12 @@ export const requireConfiguredModel = async (
     const result = await client.model.list(
       { location: { directory: workspace } },
       {
-        signal: withDeadlineSignal(
-          deadline,
-          Math.max(1, deadline - Date.now()),
-        ),
+        signal: withDeadlineSignal(deadline, Math.max(1, deadline - Date.now())),
       },
     );
     if (
       result.data.some(
-        (candidate) =>
-          candidate.enabled &&
-          candidate.providerID === model.providerID &&
-          candidate.id === model.id,
+        (candidate) => candidate.enabled && candidate.providerID === model.providerID && candidate.id === model.id,
       )
     ) {
       return;
@@ -579,9 +498,11 @@ export const requireConfiguredModel = async (
     }
     await sleep(100);
   }
-  throw new TypeError(observedCatalogue
-    ? `configured OpenCode model is unavailable: ${model.providerID}/${model.id}`
-    : `OpenCode model binding deadline expired before catalogue observation: ${model.providerID}/${model.id}`);
+  throw new TypeError(
+    observedCatalogue
+      ? `configured OpenCode model is unavailable: ${model.providerID}/${model.id}`
+      : `OpenCode model binding deadline expired before catalogue observation: ${model.providerID}/${model.id}`,
+  );
 };
 
 /** Wait briefly for plugin-provided capabilities to load. OpenCode 2.4 returns
@@ -599,10 +520,7 @@ export const awaitPluginReadiness = async (
       const plugins = await client.plugin.list(
         { location: { directory: workspace } },
         {
-          signal: withDeadlineSignal(
-            deadline,
-            Math.max(1, deadline - Date.now()),
-          ),
+          signal: withDeadlineSignal(deadline, Math.max(1, deadline - Date.now())),
         },
       );
       if (plugins.data.length > 0) return;
@@ -623,10 +541,7 @@ export type OpenCodeProviderProcess = Readonly<{
 }>;
 
 /** Pure request rule for the pinned provider control API. */
-export const providerControlRequestHeaders = (
-  pathname: string,
-  original?: HeadersInit,
-): Headers => {
+export const providerControlRequestHeaders = (pathname: string, original?: HeadersInit): Headers => {
   const headers = new Headers(original);
   // The pinned provider advertises Brotli on JSON control endpoints that the
   // pinned Bun client cannot reconstruct. Event streams are excluded because
@@ -635,17 +550,8 @@ export const providerControlRequestHeaders = (
   return headers;
 };
 
-export const providerControlFetch = (
-  input: RequestInfo | URL,
-  init?: RequestInit,
-): Promise<Response> => {
-  const url = new URL(
-    input instanceof Request
-      ? input.url
-      : input instanceof URL
-        ? input.href
-        : input,
-  );
+export const providerControlFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const url = new URL(input instanceof Request ? input.url : input instanceof URL ? input.href : input);
   if (url.pathname === "/api/event") return globalThis.fetch(input, init);
   const headers = providerControlRequestHeaders(
     url.pathname,
@@ -665,17 +571,8 @@ export const startOpenCodeProviderProcess = async (
   const password = secureTokenHex();
   const persistentRoot = join(requireAbsoluteStateRoot(stateRoot), "opencode");
   mkdirSync(persistentRoot, { recursive: true, mode: 0o700 });
-  const processRoot =
-    productiveConfig === undefined
-      ? undefined
-      : mkdtempSync(join(persistentRoot, "productive-"));
-  const environment = buildOpenCodeEnvironment(
-    stateRoot,
-    sourceEnvironment,
-    password,
-    processRoot,
-    productiveConfig,
-  );
+  const processRoot = productiveConfig === undefined ? undefined : mkdtempSync(join(persistentRoot, "productive-"));
+  const environment = buildOpenCodeEnvironment(stateRoot, sourceEnvironment, password, processRoot, productiveConfig);
   await assertOpenCodeBinaryVersion(binary, workspace, environment);
 
   const child = startManagedProcess(
@@ -683,9 +580,7 @@ export const startOpenCodeProviderProcess = async (
     workspace,
     environment,
   );
-  const diagnosticStderr = createDiagnosticStderrCapture(
-    knownDiagnosticSecrets(sourceEnvironment, password),
-  );
+  const diagnosticStderr = createDiagnosticStderrCapture(knownDiagnosticSecrets(sourceEnvironment, password));
   const drain = startOutputDrain(child, diagnosticStderr);
   const deadline = Date.now() + startupTimeoutMillis;
 
@@ -695,10 +590,7 @@ export const startOpenCodeProviderProcess = async (
       drain.endpoint,
       new Promise<never>((_, reject) => {
         const delay = Math.max(1, deadline - Date.now());
-        startupTimer = setTimeout(
-          () => reject(new TypeError("OpenCode startup timed out")),
-          delay,
-        );
+        startupTimer = setTimeout(() => reject(new TypeError("OpenCode startup timed out")), delay);
       }),
     ]).finally(() => {
       if (startupTimer !== undefined) clearTimeout(startupTimer);
@@ -718,8 +610,7 @@ export const startOpenCodeProviderProcess = async (
     if (processRoot === undefined) {
       return { client, process: child, workspace, deadline, diagnosticStderr };
     }
-    const cleanup = (): void =>
-      rmSync(processRoot, { recursive: true, force: true });
+    const cleanup = (): void => rmSync(processRoot, { recursive: true, force: true });
     const process: ManagedProcess = {
       ...child,
       terminate: async () => {
@@ -733,13 +624,9 @@ export const startOpenCodeProviderProcess = async (
     try {
       await child.terminate();
     } catch (settlement) {
-      throw new AggregateError(
-        [error, settlement],
-        "OpenCode startup and process settlement failed",
-      );
+      throw new AggregateError([error, settlement], "OpenCode startup and process settlement failed");
     }
-    if (processRoot !== undefined)
-      rmSync(processRoot, { recursive: true, force: true });
+    if (processRoot !== undefined) rmSync(processRoot, { recursive: true, force: true });
     throw error;
   }
 };
@@ -759,8 +646,7 @@ export const listOpenCodeAccounts = async (
   const activeCredentialId = first?.type === "credential" ? first.id : null;
   return result.data.connections
     .flatMap((connection) => {
-      if (connection.type !== "credential" || connection.method !== "oauth")
-        return [];
+      if (connection.type !== "credential" || connection.method !== "oauth") return [];
       return [
         OpenCodeAccountSchema.parse({
           id: OpenCodeAccountIdSchema.parse(connection.id),
@@ -778,12 +664,8 @@ export const listOpenCodeAccounts = async (
     );
 };
 
-export const usableActiveOpenCodeAccount = (
-  accounts: readonly OpenCodeAccount[],
-): OpenCodeAccount | undefined =>
-  accounts.find(
-    (account) => account.active && account.status.status === "READY",
-  );
+export const usableActiveOpenCodeAccount = (accounts: readonly OpenCodeAccount[]): OpenCodeAccount | undefined =>
+  accounts.find((account) => account.active && account.status.status === "READY");
 
 export const startOpenCodeServer = async (
   stateRoot: string,
@@ -793,20 +675,10 @@ export const startOpenCodeServer = async (
   productiveConfig = canonicalJson({}),
 ): Promise<OpenCodeServer> => {
   const configuredModel = OpenCodeModelRefSchema.parse(model);
-  const provider = await startOpenCodeProviderProcess(
-    stateRoot,
-    workspace,
-    sourceEnvironment,
-    productiveConfig,
-  );
+  const provider = await startOpenCodeProviderProcess(stateRoot, workspace, sourceEnvironment, productiveConfig);
   try {
     await waitForOpenCodeLocationIntegration(provider);
-    await requireConfiguredModel(
-      provider.client,
-      workspace,
-      configuredModel,
-      provider.deadline,
-    );
+    await requireConfiguredModel(provider.client, workspace, configuredModel, provider.deadline);
     return {
       client: provider.client,
       process: provider.process,
@@ -820,18 +692,13 @@ export const startOpenCodeServer = async (
     try {
       await provider.process.terminate();
     } catch (settlement) {
-      throw new AggregateError(
-        [error, settlement],
-        "OpenCode server startup and process settlement failed",
-      );
+      throw new AggregateError([error, settlement], "OpenCode server startup and process settlement failed");
     }
     throw error;
   }
 };
 
-export const stopOpenCodeServer = async (
-  server: OpenCodeServer,
-): Promise<void> => {
+export const stopOpenCodeServer = async (server: OpenCodeServer): Promise<void> => {
   await server.process.terminate();
 };
 
@@ -841,12 +708,9 @@ export const denyAllRule = (): PermissionRule => ({
   effect: "deny",
 });
 
-export const normalizeOpenCodeMcpNamespace = (serverName: string): string =>
-  serverName.replace(/[^A-Za-z0-9_-]/g, "_");
+export const normalizeOpenCodeMcpNamespace = (serverName: string): string => serverName.replace(/[^A-Za-z0-9_-]/g, "_");
 
-const repositoryScopeCapabilityResource = (
-  pattern: RepositoryPattern,
-): string => {
+const repositoryScopeCapabilityResource = (pattern: RepositoryPattern): string => {
   const canonical = RepositoryPatternSchema.parse(pattern);
   const globMeta = "*?{}[]!()+@";
   let firstMeta = -1;
@@ -857,7 +721,7 @@ const repositoryScopeCapabilityResource = (
     }
   }
   if (firstMeta < 0) return canonical;
-  return canonical.slice(0, firstMeta) + "*";
+  return `${canonical.slice(0, firstMeta)}*`;
 };
 
 export const openCodePermissionRules = (
@@ -870,9 +734,7 @@ export const openCodePermissionRules = (
   symlinkPaths: readonly RepositoryPath[] = [],
 ): readonly PermissionRule[] => {
   if (role !== "STAGE" && task === null) {
-    throw new TypeError(
-      "post-signoff OpenCode permissions require an ExecutionTask",
-    );
+    throw new TypeError("post-signoff OpenCode permissions require an ExecutionTask");
   }
 
   const rules: PermissionRule[] = [
@@ -888,7 +750,7 @@ export const openCodePermissionRules = (
     for (const root of referenceRoots) {
       rules.push({
         action: "external_directory",
-        resource: root === "/" ? "/*" : root + "/*",
+        resource: root === "/" ? "/*" : `${root}/*`,
         effect: "allow",
       });
     }
@@ -896,29 +758,17 @@ export const openCodePermissionRules = (
 
   if (role === "BUILDER" || role === "REMEDIATOR") {
     if (task === null) {
-      throw new TypeError(
-        "mutating OpenCode permissions require an ExecutionTask",
-      );
+      throw new TypeError("mutating OpenCode permissions require an ExecutionTask");
     }
-    const scopeResources = [
-      ...new Set(
-        task.scope.map((pattern) => repositoryScopeCapabilityResource(pattern)),
-      ),
-    ].sort();
+    const scopeResources = [...new Set(task.scope.map((pattern) => repositoryScopeCapabilityResource(pattern)))].sort();
     for (const resource of scopeResources) {
       rules.push({ action: "edit", resource, effect: "allow" });
     }
 
-    const immutableResources = new Set<string>([
-      ".git",
-      ".git/*",
-      "AGENTS.md",
-      "*/AGENTS.md",
-      ...protectedPaths,
-    ]);
+    const immutableResources = new Set<string>([".git", ".git/*", "AGENTS.md", "*/AGENTS.md", ...protectedPaths]);
     for (const path of symlinkPaths) {
       immutableResources.add(path);
-      immutableResources.add(path + "/*");
+      immutableResources.add(`${path}/*`);
     }
     for (const resource of [...immutableResources].sort()) {
       rules.push({ action: "edit", resource, effect: "deny" });
@@ -928,23 +778,17 @@ export const openCodePermissionRules = (
   for (const skillId of [...new Set(skillIds)].sort()) {
     rules.push({ action: "skill", resource: skillId, effect: "allow" });
   }
-  const namespaces = [...new Set(mcpServerNames)]
-    .map(normalizeOpenCodeMcpNamespace)
-    .sort();
+  const namespaces = [...new Set(mcpServerNames)].map(normalizeOpenCodeMcpNamespace).sort();
   for (let i = 0; i < namespaces.length; i++) {
     const namespace = namespaces[i]!;
     if (
       namespace.length === 0 ||
-      namespaces
-        .slice(i + 1)
-        .some(
-          (other) => other === namespace || other.startsWith(namespace + "_"),
-        )
+      namespaces.slice(i + 1).some((other) => other === namespace || other.startsWith(`${namespace}_`))
     ) {
       throw new TypeError("ambiguous OpenCode MCP action namespace");
     }
     rules.push({
-      action: namespace + "_*",
+      action: `${namespace}_*`,
       resource: "*",
       effect: "allow",
     });
@@ -952,10 +796,8 @@ export const openCodePermissionRules = (
   return rules;
 };
 
-const samePermissions = (
-  actual: readonly PermissionRule[] | undefined,
-  expected: readonly PermissionRule[],
-): boolean => canonicalJson(actual ?? []) === canonicalJson(expected);
+const samePermissions = (actual: readonly PermissionRule[] | undefined, expected: readonly PermissionRule[]): boolean =>
+  canonicalJson(actual ?? []) === canonicalJson(expected);
 
 export const assertAgentInstructionsResolved = async (
   workspace: string,
@@ -974,37 +816,26 @@ export const assertAgentInstructionsResolved = async (
     )
       continue;
     if (resolved.has(artifact.repositoryPath))
-      throw new TypeError(
-        "ambiguous resolved P1 repository instruction: " +
-          artifact.repositoryPath,
-      );
+      throw new TypeError(`ambiguous resolved P1 repository instruction: ${artifact.repositoryPath}`);
     resolved.set(artifact.repositoryPath, artifact);
   }
   for (const path of instructions) {
     const artifact = resolved.get(path);
     if (artifact === undefined) {
-      throw new TypeError(
-        `repository instruction is not resolved material P1 authority: ${path}`,
-      );
+      throw new TypeError(`repository instruction is not resolved material P1 authority: ${path}`);
     }
     if (sha256(readWorkingTreeFile(workspace, path)) !== artifact.sha256) {
-      throw new TypeError(
-        `repository instruction bytes do not match resolved P1 authority: ${path}`,
-      );
+      throw new TypeError(`repository instruction bytes do not match resolved P1 authority: ${path}`);
     }
   }
   for (const path of resolved.keys()) {
     if (!actual.has(path)) {
-      throw new TypeError(
-        `resolved P1 repository instruction is absent from admitted workspace: ${path}`,
-      );
+      throw new TypeError(`resolved P1 repository instruction is absent from admitted workspace: ${path}`);
     }
   }
   for (const path of task?.changeSurface ?? []) {
     if (repositoryPathNamesAgentInstruction(path)) {
-      throw new TypeError(
-        `ExecutionTask changeSurface contains signed repository instruction: ${path}`,
-      );
+      throw new TypeError(`ExecutionTask changeSurface contains signed repository instruction: ${path}`);
     }
   }
 };
@@ -1014,18 +845,11 @@ export const requireSessionBinding = (
   model: OpenCodeModelRef,
   permissions: readonly PermissionRule[],
 ): OpenCodeModelRef => {
-  if (
-    session.model?.providerID !== model.providerID ||
-    session.model.id !== model.id
-  ) {
-    throw new TypeError(
-      "OpenCode session did not retain the exact configured model",
-    );
+  if (session.model?.providerID !== model.providerID || session.model.id !== model.id) {
+    throw new TypeError("OpenCode session did not retain the exact configured model");
   }
   if (!samePermissions(session.permissions, permissions)) {
-    throw new TypeError(
-      "OpenCode session did not retain the exact permission profile",
-    );
+    throw new TypeError("OpenCode session did not retain the exact permission profile");
   }
   return { providerID: session.model.providerID, id: session.model.id };
 };
@@ -1041,13 +865,9 @@ export const readAdmittedSessionModel = async (
     throw new TypeError("legacy model readback has no exact admitted session");
   }
   const timeout = AbortSignal.timeout(startupTimeoutMillis);
-  const signal =
-    cancellationSignal === undefined
-      ? timeout
-      : AbortSignal.any([timeout, cancellationSignal]);
+  const signal = cancellationSignal === undefined ? timeout : AbortSignal.any([timeout, cancellationSignal]);
   const observed = await server.client.session.get({ sessionID }, { signal });
-  if (observed.id !== sessionID)
-    throw new TypeError("legacy model readback belongs to another session");
+  if (observed.id !== sessionID) throw new TypeError("legacy model readback belongs to another session");
   return requireSessionBinding(observed, server.model, binding.permissions);
 };
 
@@ -1065,20 +885,17 @@ export const productiveInvocationFailure = (
   classification: ProductiveInvocationClassification,
   error: unknown,
 ): ProductiveInvocationError =>
-  Object.assign(
-    new TypeError(error instanceof Error ? error.message : String(error), { cause: error }),
-    { productiveInvocationClassification: classification } as const,
-  );
+  Object.assign(new TypeError(error instanceof Error ? error.message : String(error), { cause: error }), {
+    productiveInvocationClassification: classification,
+  } as const);
 
-export const productiveInvocationFailureClassification = (
-  error: unknown,
-): ProductiveInvocationClassification | null =>
+export const productiveInvocationFailureClassification = (error: unknown): ProductiveInvocationClassification | null =>
   error instanceof TypeError &&
   "productiveInvocationClassification" in error &&
-  ((error as { productiveInvocationClassification?: unknown })
-    .productiveInvocationClassification === "PRECONDITION_FAILED" ||
-    (error as { productiveInvocationClassification?: unknown })
-      .productiveInvocationClassification === "ENVIRONMENT_BLOCKED")
+  ((error as { productiveInvocationClassification?: unknown }).productiveInvocationClassification ===
+    "PRECONDITION_FAILED" ||
+    (error as { productiveInvocationClassification?: unknown }).productiveInvocationClassification ===
+      "ENVIRONMENT_BLOCKED")
     ? (error as ProductiveInvocationError).productiveInvocationClassification
     : null;
 
@@ -1108,25 +925,15 @@ const productiveIntegrationAdmission = async (
   if (active === undefined) {
     throw productiveInvocationFailure(
       "ENVIRONMENT_BLOCKED",
-      new TypeError(
-        "productive OpenCode admission requires a usable active Console account",
-      ),
+      new TypeError("productive OpenCode admission requires a usable active Console account"),
     );
   }
-  const skills = await server.client.skill.list(
-    { location: { directory: server.workspace } },
-    { signal },
-  );
-  const mcps = await server.client.mcp.list(
-    { location: { directory: server.workspace } },
-    { signal },
-  );
+  const skills = await server.client.skill.list({ location: { directory: server.workspace } }, { signal });
+  const mcps = await server.client.mcp.list({ location: { directory: server.workspace } }, { signal });
   return {
     trustedAccountId: active.id,
     skillIds: [...new Set(skills.data.map((skill) => skill.id))].sort(),
-    mcpServerNames: [
-      ...new Set(mcps.data.map((serverInfo) => serverInfo.name)),
-    ].sort(),
+    mcpServerNames: [...new Set(mcps.data.map((serverInfo) => serverInfo.name))].sort(),
   };
 };
 
@@ -1134,10 +941,7 @@ const createBoundOpenCodeSession = async (
   server: OpenCodeServer,
   permissions: readonly PermissionRule[],
 ): Promise<string> => {
-  const signal = withDeadlineSignal(
-    server.startupDeadline,
-    startupTimeoutMillis,
-  );
+  const signal = withDeadlineSignal(server.startupDeadline, startupTimeoutMillis);
   const created = await server.client.session.create(
     {
       location: { directory: server.workspace },
@@ -1158,10 +962,7 @@ const createBoundOpenCodeSession = async (
     },
     { signal },
   );
-  const rebound = await server.client.session.get(
-    { sessionID: created.id },
-    { signal },
-  );
+  const rebound = await server.client.session.get({ sessionID: created.id }, { signal });
   requireSessionBinding(rebound, server.model, permissions);
   return created.id;
 };
@@ -1178,13 +979,8 @@ const resolveAdmittedModel = (
 ): OpenCodeModelRef => {
   const requestedModel = OpenCodeModelRefSchema.parse(requested);
   const retainedModel = requireSelectedInstructionModel(retained);
-  if (
-    retainedModel !== null &&
-    canonicalJson(retainedModel.model) !== canonicalJson(requestedModel)
-  ) {
-    throw new TypeError(
-      "productive OpenCode model does not match the retained instruction binding",
-    );
+  if (retainedModel !== null && canonicalJson(retainedModel.model) !== canonicalJson(requestedModel)) {
+    throw new TypeError("productive OpenCode model does not match the retained instruction binding");
   }
   return retainedModel?.model ?? requestedModel;
 };
@@ -1212,15 +1008,7 @@ export const admitProductiveOpenCode = async (
   try {
     await assertAgentInstructionsResolved(workspace, resolvedArtifacts, task);
     symlinkPaths = workspaceSymlinkPaths(workspace);
-    basePermissions = openCodePermissionRules(
-      role,
-      task,
-      referenceRoots,
-      [],
-      [],
-      protectedPaths,
-      symlinkPaths,
-    );
+    basePermissions = openCodePermissionRules(role, task, referenceRoots, [], [], protectedPaths, symlinkPaths);
   } catch (error) {
     throw productiveInvocationFailure("PRECONDITION_FAILED", error);
   }
@@ -1252,9 +1040,7 @@ export const admitProductiveOpenCode = async (
         ...server,
         binding: Object.freeze({
           sessionId,
-          permissions: Object.freeze(
-            permissions.map((rule) => Object.freeze({ ...rule })),
-          ),
+          permissions: Object.freeze(permissions.map((rule) => Object.freeze({ ...rule }))),
           mcpServerNames: Object.freeze([...integration.mcpServerNames]),
         }),
       },
@@ -1270,9 +1056,7 @@ export const admitProductiveOpenCode = async (
 export const openCodeAccountIntegrationId = "opencode";
 
 export const accountStatus = (
-  status:
-    | Readonly<{ status: "needs_auth"; message: string; url?: string }>
-    | undefined,
+  status: Readonly<{ status: "needs_auth"; message: string; url?: string }> | undefined,
 ): OpenCodeAccount["status"] =>
   status === undefined
     ? { status: "READY" }
@@ -1282,31 +1066,20 @@ export const accountStatus = (
         url: status.url ?? null,
       };
 
-export const waitForOpenCodeLocationIntegration = async (
-  control: OpenCodeProviderProcess,
-): Promise<void> => {
+export const waitForOpenCodeLocationIntegration = async (control: OpenCodeProviderProcess): Promise<void> => {
   let lastError: unknown = null;
   while (Date.now() < control.deadline) {
     try {
       const result = await control.client.integration.list(
         { location: { directory: control.workspace } },
         {
-          signal: withDeadlineSignal(
-            control.deadline,
-            Math.max(1, control.deadline - Date.now()),
-          ),
+          signal: withDeadlineSignal(control.deadline, Math.max(1, control.deadline - Date.now())),
         },
       );
-      if (
-        result.data.some(
-          (integration) => integration.id === openCodeAccountIntegrationId,
-        )
-      ) {
+      if (result.data.some((integration) => integration.id === openCodeAccountIntegrationId)) {
         return;
       }
-      lastError = new TypeError(
-        "OpenCode account integration is not registered yet",
-      );
+      lastError = new TypeError("OpenCode account integration is not registered yet");
     } catch (error) {
       lastError = error;
     }
