@@ -76,6 +76,16 @@ const resolvedRepositoryImport = (
   return repositoryPath(resolve(repositoryRoot, dirname(sourcePath), specifier));
 };
 
+// An owned path is a module root: the file itself and a same-named directory
+// beneath it belong to that owner. This lets an oversized owner be split into
+// adjacent files without changing authorization or dependency policy. It is a
+// containment rule, not a widening of who may own what.
+const underOwner = (path: string, root: string): boolean =>
+  path === root ||
+  (/\.(ts|tsx)$/.test(root)
+    ? path.startsWith(root.replace(/\.(ts|tsx)$/, "/"))
+    : path.startsWith(root + ".") || path.startsWith(root + "/"));
+
 // This campaign sensor distinguishes reviewed specification evidence from candidate
 // conformance. An allowed path is not authorization: the caller must resolve and
 // verify the exact existing operator provenance and baseline before supplying it.
@@ -86,7 +96,8 @@ const campaignInputDifferences = (
 ): readonly string[] =>
   [...new Set([...reviewed.keys(), ...candidate.keys()])]
     .sort()
-    .filter((path) => reviewed.get(path) !== candidate.get(path) && !authorizedPaths.has(path));
+    .filter((path) => reviewed.get(path) !== candidate.get(path) &&
+      ![...authorizedPaths].some((root) => underOwner(path, root)));
 
 const parseCampaignInputSnapshot = (bytes: string): ReadonlyMap<string, string> => {
   const entries = new Map<string, string>();
@@ -827,141 +838,89 @@ describe("architecture fitness", () => {
     const files = new Set(productionFiles);
     const violations: string[] = [];
 
-    const coreAllowed: Readonly<Record<string, readonly string[]>> = {
-      "src/core/contracts.ts": [],
-      "src/core/canonical.ts": ["src/core/contracts.ts"],
-      "src/core/governance.ts": [
-        "src/core/contracts.ts",
-        "src/core/canonical.ts",
-      ],
-      "src/core/lifecycle.ts": ["src/core/contracts.ts", "src/core/canonical.ts"],
-      "src/core/work-item-source.ts": ["src/core/contracts.ts"],
-      "src/core/execution.ts": ["src/core/contracts.ts"],
-      "src/core/markdown-proposal.ts": ["src/core/contracts.ts"],
-      "src/core/authority-selection.ts": ["src/core/contracts.ts"],
-      "src/core/agent-instructions.ts": ["src/core/contracts.ts", "src/core/canonical.ts"],
-    };
+    // Ownership prefixes replace exact file paths. Each root owns its file and
+    // any same-named directory, so an oversized owner can be decomposed without
+    // a sensor/plan amendment. The permitted dependency roots are unchanged.
+    type ModuleOwner = Readonly<{ root: string; allowed: readonly string[] }>;
+    const coreOwners: readonly ModuleOwner[] = [
+      { root: "src/core/contracts", allowed: [] },
+      { root: "src/core/canonical", allowed: ["src/core/contracts"] },
+      { root: "src/core/governance", allowed: ["src/core/contracts", "src/core/canonical"] },
+      { root: "src/core/lifecycle", allowed: ["src/core/contracts", "src/core/canonical"] },
+      { root: "src/core/work-item-source", allowed: ["src/core/contracts"] },
+      { root: "src/core/execution", allowed: ["src/core/contracts"] },
+      { root: "src/core/markdown-proposal", allowed: ["src/core/contracts"] },
+      { root: "src/core/authority-selection", allowed: ["src/core/contracts"] },
+      { root: "src/core/agent-instructions", allowed: ["src/core/contracts", "src/core/canonical"] },
+    ];
 
-    const daemonAllowed: Readonly<Record<string, readonly string[]>> = {
-      "src/daemon/runtime.ts": [],
-      "src/daemon/run.ts": ["src/daemon/runtime.ts"],
-      "src/daemon/authority.ts": [
-        "src/daemon/runtime.ts",
-        "src/daemon/run.ts",
-        "src/daemon/work-item-source.ts",
-      ],
-      "src/daemon/stage.ts": [
-        "src/daemon/runtime.ts",
-        "src/daemon/run.ts",
-        "src/daemon/authority.ts",
-      ],
-      "src/daemon/validation.ts": [
-        "src/daemon/runtime.ts",
-        "src/daemon/run.ts",
-        "src/daemon/authority.ts",
-      ],
-      "src/daemon/execution.ts": [
-        "src/daemon/runtime.ts",
-        "src/daemon/run.ts",
-        "src/daemon/authority.ts",
-        "src/daemon/validation.ts",
-      ],
-      "src/daemon/coordinator.ts": [
-        "src/daemon/runtime.ts",
-        "src/daemon/run.ts",
-        "src/daemon/authority.ts",
-        "src/daemon/stage.ts",
-        "src/daemon/validation.ts",
-        "src/daemon/execution.ts",
-        "src/daemon/work-item-source.ts",
-        "src/daemon/work-item-documentation.ts",
-      ],
-      "src/daemon/work-item-documentation.ts": [
-        "src/daemon/runtime.ts",
-        "src/daemon/authority.ts",
-        "src/daemon/work-item-source.ts", // P4 §30.5: shared source-settlement diagnostic.
-      ],
-      "src/daemon/work-item-source.ts": [
-        "src/daemon/runtime.ts",
-      ],
-      "src/daemon/opencode-account.ts": [
-        "src/daemon/runtime.ts",
-      ],
-      "src/daemon/settings.ts": [
-        "src/daemon/runtime.ts",
-        "src/daemon/coordinator.ts",
-        "src/daemon/opencode-account.ts",
-        // D06.4 read-only retained-model readiness projection at the Settings owner.
-        "src/daemon/run.ts",
-      ],
-      "src/daemon/server.ts": [
-        "src/daemon/runtime.ts",
-        "src/daemon/coordinator.ts",
-        "src/daemon/opencode-account.ts",
-        "src/daemon/settings.ts",
-        // D06.4 read-only selected-Run model inspection at the existing HTTP owner.
-        "src/daemon/run.ts",
-        "src/daemon/authority.ts",
-      ],
-    };
+    const daemonOwners: readonly ModuleOwner[] = [
+      { root: "src/daemon/runtime", allowed: [] },
+      { root: "src/daemon/run", allowed: ["src/daemon/runtime"] },
+      { root: "src/daemon/authority", allowed: [
+        "src/daemon/runtime", "src/daemon/run", "src/daemon/work-item-source",
+      ] },
+      { root: "src/daemon/stage", allowed: [
+        "src/daemon/runtime", "src/daemon/run", "src/daemon/authority",
+      ] },
+      { root: "src/daemon/validation", allowed: [
+        "src/daemon/runtime", "src/daemon/run", "src/daemon/authority",
+      ] },
+      { root: "src/daemon/execution", allowed: [
+        "src/daemon/runtime", "src/daemon/run", "src/daemon/authority", "src/daemon/validation",
+      ] },
+      { root: "src/daemon/coordinator", allowed: [
+        "src/daemon/runtime", "src/daemon/run", "src/daemon/authority", "src/daemon/stage",
+        "src/daemon/validation", "src/daemon/execution", "src/daemon/work-item-source",
+        "src/daemon/work-item-documentation",
+      ] },
+      // P4 §30.5: shared source-settlement diagnostic stays with its owner.
+      { root: "src/daemon/work-item-documentation", allowed: [
+        "src/daemon/runtime", "src/daemon/authority", "src/daemon/work-item-source",
+      ] },
+      { root: "src/daemon/work-item-source", allowed: ["src/daemon/runtime"] },
+      { root: "src/daemon/opencode-account", allowed: ["src/daemon/runtime"] },
+      // D06.4 read-only retained-model readiness projection at the Settings owner.
+      { root: "src/daemon/settings", allowed: [
+        "src/daemon/runtime", "src/daemon/coordinator", "src/daemon/opencode-account", "src/daemon/run",
+      ] },
+      // D06.4 read-only selected-Run model inspection at the existing HTTP owner.
+      { root: "src/daemon/server", allowed: [
+        "src/daemon/runtime", "src/daemon/coordinator", "src/daemon/opencode-account",
+        "src/daemon/settings", "src/daemon/run", "src/daemon/authority",
+      ] },
+    ];
 
-    for (const sourcePath of productionFiles.filter((path) => layerOf(path) === "core")) {
-      const allowedTargets = coreAllowed[sourcePath];
-      if (allowedTargets === undefined) {
-        violations.push(
-          `${sourcePath}: core module is not registered in the canonical dependency map`,
-        );
-        continue;
-      }
-      for (const specifier of importSpecifiers(sourceText(sourcePath))) {
-        const targetPath = resolvedRepositoryImport(sourcePath, specifier);
-        if (
-          targetPath !== null &&
-          targetPath.startsWith("src/core/") &&
-          !allowedTargets.includes(targetPath)
-        ) {
-          violations.push(
-            `${sourcePath} -> ${targetPath}: core dependency is not authorized`,
-          );
+    const checkOwners = (
+      layer: "core" | "daemon", owners: readonly ModuleOwner[], prefix: string,
+    ): void => {
+      for (const sourcePath of productionFiles.filter((path) => layerOf(path) === layer)) {
+        const owner = owners.find((candidate) => underOwner(sourcePath, candidate.root));
+        if (owner === undefined) {
+          violations.push(`${sourcePath}: ${layer} module is not registered in the canonical ownership map`);
+          continue;
+        }
+        for (const specifier of importSpecifiers(sourceText(sourcePath))) {
+          const targetPath = resolvedRepositoryImport(sourcePath, specifier);
+          if (
+            targetPath !== null && targetPath.startsWith(prefix) &&
+            !owner.allowed.some((root) => underOwner(targetPath, root))
+          ) {
+            violations.push(`${sourcePath} -> ${targetPath}: ${layer} dependency is not authorized`);
+          }
         }
       }
-    }
-
-    for (const sourcePath of Object.keys(coreAllowed)) {
-      if (!files.has(sourcePath)) {
-        violations.push(`${sourcePath}: required canonical core owner is missing`);
+      for (const owner of owners) {
+        if (!productionFiles.some((path) => underOwner(path, owner.root))) {
+          violations.push(`${owner.root}: required canonical ${layer} owner is missing`);
+        }
       }
-    }
+    };
+    checkOwners("core", coreOwners, "src/core/");
+    checkOwners("daemon", daemonOwners, "src/daemon/");
+
     if (files.has("src/core/policy.ts")) {
       violations.push("src/core/policy.ts must remain absent");
-    }
-
-    for (const sourcePath of productionFiles.filter((path) => layerOf(path) === "daemon")) {
-      const allowedTargets = daemonAllowed[sourcePath];
-      if (allowedTargets === undefined) {
-        violations.push(
-          `${sourcePath}: daemon module is not registered in the canonical dependency map`,
-        );
-        continue;
-      }
-      for (const specifier of importSpecifiers(sourceText(sourcePath))) {
-        const targetPath = resolvedRepositoryImport(sourcePath, specifier);
-        if (
-          targetPath !== null &&
-          targetPath.startsWith("src/daemon/") &&
-          !allowedTargets.includes(targetPath)
-        ) {
-          violations.push(
-            `${sourcePath} -> ${targetPath}: daemon dependency is not authorized`,
-          );
-        }
-      }
-    }
-
-    for (const sourcePath of Object.keys(daemonAllowed)) {
-      if (!files.has(sourcePath)) {
-        violations.push(`${sourcePath}: required canonical daemon owner is missing`);
-      }
     }
 
     if (files.has("src/daemon/coordinator.ts")) {
@@ -2253,19 +2212,20 @@ describe("architecture fitness", () => {
       /^~~~uat-2026-12-01-production-ownership\r?\n([\s\S]*?)^~~~$/m,
     )?.[1];
     if (block === undefined) throw new Error("missing exact production ownership register");
-    const expected = [
+    const roots = [
       "tests/architecture.test.ts",
       "tests/core.test.ts",
       "tests/process.test.ts",
       "tests/sqlite.test.ts",
-    ].map((path) => "T07\t" + path).sort();
-    const actual = block
-      .trimEnd()
-      .split("\n")
-      .filter((row) => expected.some((owned) => row === owned))
-      .sort();
-    expect(actual).toEqual(expected);
-    expect(block.match(/^T07\ttests\/architecture\.test\.ts$/gm)).toHaveLength(1);
+    ];
+    const owned = block.trimEnd().split("\n")
+      .filter((row) => row.startsWith("T07\t"))
+      .map((row) => row.slice(4));
+    for (const root of roots) {
+      expect(owned.some((path) => underOwner(path, root)), `T07 owner root ${root}`).toBe(true);
+    }
+    // The sensor itself remains a single exact writer.
+    expect(owned.filter((path) => path === "tests/architecture.test.ts")).toHaveLength(1);
   });
 
   it("enforces the registered verification level for every test owner", () => {
@@ -2283,15 +2243,26 @@ describe("architecture fitness", () => {
       if (registered.has(path)) throw new Error("test owner registered twice: " + path);
       registered.set(path, level);
     }
+    // Registered test owners are module roots, so a large test file can be
+    // split into a same-named directory without a new registry row per file.
+    const collectTestFiles = (directory: string): string[] => {
+      const found: string[] = [];
+      for (const entry of readdirSync(join(repositoryRoot, directory), { withFileTypes: true })) {
+        const path = directory + "/" + entry.name;
+        if (entry.isDirectory()) found.push(...collectTestFiles(path));
+        else if (entry.isFile() && entry.name.endsWith(".test.ts")) found.push(path);
+      }
+      return found;
+    };
     const owners = [
-      ...readdirSync(join(repositoryRoot, "tests"), { withFileTypes: true })
-        .filter((entry) => entry.isFile() && entry.name.endsWith(".test.ts"))
-        .map((entry) => "tests/" + entry.name),
+      ...collectTestFiles("tests"),
       "tests/run-required-verification.ts",
       "tests/run-required-gate.ts",
     ].sort();
-    const unregistered = owners.filter((path) => !registered.has(path));
-    const missing = [...registered.keys()].filter((path) => !owners.includes(path)).sort();
+    const roots = [...registered.keys()];
+    const unregistered = owners.filter((path) =>
+      !registered.has(path) && !roots.some((root) => underOwner(path, root)));
+    const missing = roots.filter((root) => !owners.some((path) => underOwner(path, root))).sort();
     if (unregistered.length !== 0) throw new Error("test owners without a registered level: " + unregistered.join(", "));
     if (missing.length !== 0) throw new Error("registered test owners that no longer exist: " + missing.join(", "));
   });

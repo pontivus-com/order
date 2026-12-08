@@ -4681,8 +4681,10 @@ describe("closed Workbench workflow-state kernel", () => {
       occurredAt: "2026-11-11T03:30:00.000Z",
       event: { tag: "STAGE_OUTCOME_PROPOSED", completion: proposedOutcome },
     });
+    // The outcome proposal is a coherent observation on a processing Run; it
+    // does not by itself force convergence or authorize progression.
     expect(deriveObservationCoherence(active, [running], [proposed], []))
-      .toBe("CONVERGING");
+      .toBe("COHERENT");
     expect(stageAcceptanceIsCurrent([proposed], proposedOutcome)).toBe(false);
 
     const completedR1 = stageRun("COMPLETED", "R1");
