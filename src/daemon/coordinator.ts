@@ -2379,6 +2379,7 @@ export {
   readArtifactProposalTarget,
   rejectArtifactProposal,
   startStageRun,
+  startAcceptedConformanceRun,
   submitRunInput,
   submitStageDecision,
   observeStageAuthorityCurrentness,

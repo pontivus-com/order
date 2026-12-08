@@ -683,7 +683,8 @@ export const proposalSupersessionIsAdmitted = (
   if (currentHead.event.tag !== "ARTIFACT_PROPOSAL_CREATED") return false;
   if (proposal.supersedesProposalEventId !== currentHead.id) return false;
   const head = currentHead.event;
-  return currentHeadRun.workItemId === run.workItemId &&
+  return currentHeadRun.id === run.id &&
+    currentHeadRun.workItemId === run.workItemId &&
     currentHeadRun.stage === run.stage &&
     head.role === proposal.role &&
     head.authorityLayer === proposal.authorityLayer &&

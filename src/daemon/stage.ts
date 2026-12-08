@@ -1513,6 +1513,7 @@ type CreateStageRunInput = Readonly<{
   predecessor: Run | null;
   linked: boolean;
   expectedAdoptedArtifactRefId: ArtifactRefId | null;
+  acceptedDecisionEventId: RunEventId | null;
 }>;
 
 const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunEvent } => {
@@ -1529,6 +1530,7 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
     predecessor,
     linked,
     expectedAdoptedArtifactRefId,
+    acceptedDecisionEventId,
   } = input;
   const predecessorContext: StageStartPredecessorContext = {
     runtime,
@@ -1587,6 +1589,7 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
       mode,
       contextHash: context.contextHash,
       ...(linked && predecessor !== null ? { continuedFromRunId: predecessor.id } : {}),
+      ...(acceptedDecisionEventId !== null ? { acceptedDecisionEventId } : {}),
     });
     recordInstructionBinding(runtime, value, {
       workItemId: workItem.id,
@@ -1698,6 +1701,8 @@ const startStageRunUnlocked = async (
     predecessor,
     linked,
     expectedAdoptedArtifactRefId: linked ? start.expectedAdoptedArtifactRefId : null,
+    acceptedDecisionEventId: "acceptedDecisionEventId" in start
+      ? start.acceptedDecisionEventId ?? null : null,
   });
 
   if (linked && predecessor !== null) {
@@ -1858,7 +1863,7 @@ const submitStageDecisionUnlocked = async (
       if (artifact.workItemId !== workItemId)
         throw new TypeError("ACCEPT requires an exact ArtifactRef of this WorkItem");
     }
-    return withTransaction(runtime.database, () => {
+    const recorded = withTransaction(runtime.database, () => {
       const current = listRunEvents(runtime, run.id);
       if ((current.at(-1)?.sequence ?? 0) !== command.expectedRunEventSequence)
         throw new TypeError("stage decision owner changed before commit");
@@ -1868,6 +1873,11 @@ const submitStageDecisionUnlocked = async (
         decision,
       });
     });
+    // The decision durably precedes its internal effect. If conformance
+    // admission fails, the recorded ACCEPT is recovered by the existing
+    // reconciliation owner; it is never re-recorded or faked.
+    await startAcceptedConformanceRunUnlocked(runtime, recorded.id);
+    return recorded;
   }
 
   if (returnTo === null)
@@ -1912,6 +1922,66 @@ export const submitStageDecision = (
     workItemId,
     () => submitStageDecisionUnlocked(runtime, workItemId, command),
   );
+
+/**
+ * P6 §11.1: the one internally admitted conformance turn after ACCEPT. It is
+ * a linked STAGE Run whose trigger identifies the exact human decision and the
+ * exact published output; it is never a synthetic HUMAN_INPUT_RECEIVED and it
+ * never asks the operator to press Continue.
+ */
+const startAcceptedConformanceRunUnlocked = async (
+  runtime: CoordinatorRuntime,
+  decisionEventId: RunEventId,
+): Promise<Run> => {
+  const decision = getRunEvent(runtime, decisionEventId);
+  if (decision.event.tag !== "STAGE_DECISION_RECORDED" ||
+      decision.event.decision.tag !== "ACCEPT") {
+    throw new TypeError("conformance requires the exact human ACCEPT decision");
+  }
+  const predecessor = getRun(runtime, decision.runId);
+  const workItem = getWorkItem(runtime, predecessor.workItemId);
+  if (workItem.stage !== decision.event.owningStage || workItem.status !== "ACTIVE" ||
+      !isPreSignoffStage(workItem.stage)) {
+    throw new TypeError("conformance requires the current ACTIVE owning stage");
+  }
+  const target = decision.event.decision.target;
+  let artifactRefId: ArtifactRefId;
+  if (target.tag === "ARTIFACT") {
+    artifactRefId = target.artifactRefId;
+    if (getArtifact(runtime, artifactRefId).workItemId !== workItem.id) {
+      throw new TypeError("conformance ArtifactRef is foreign to the WorkItem");
+    }
+  } else {
+    const disposition = listRunEvents(runtime, predecessor.id).find((event) =>
+      event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+      event.event.proposalEventId === target.proposalEventId &&
+      event.event.disposition === "ADOPTED");
+    if (disposition?.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
+        disposition.event.adoptedArtifactRefId === null) {
+      throw new TypeError("conformance requires the exact adopted output of the accepted draft");
+    }
+    artifactRefId = disposition.event.adoptedArtifactRefId;
+  }
+  if (runtime.stageTurnTasks.has(predecessor.id)) {
+    throw new TypeError("the accepted predecessor still owns a turn");
+  }
+  return startStageRunUnlocked(runtime, workItem.id, {
+    mode: "INTERACTIVE",
+    continueFromRunId: predecessor.id,
+    expectedAdoptedArtifactRefId: artifactRefId,
+    acceptedDecisionEventId: decision.id,
+  });
+};
+
+export const startAcceptedConformanceRun = (
+  runtime: CoordinatorRuntime,
+  decisionEventId: RunEventId,
+): Promise<Run> => {
+  const decision = getRunEvent(runtime, decisionEventId);
+  const workItemId = getRun(runtime, decision.runId).workItemId;
+  return withWorkItemOperatorMutation(runtime, workItemId, () =>
+    startAcceptedConformanceRunUnlocked(runtime, decisionEventId));
+};
 
 export const proposalDisposition = (
   runtime: CoordinatorRuntime,

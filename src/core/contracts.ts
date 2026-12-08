@@ -935,6 +935,9 @@ export const StartWorkItemRunSchema = z.union([
     mode: z.literal("INTERACTIVE"),
     continueFromRunId: RunIdSchema,
     expectedAdoptedArtifactRefId: ArtifactRefIdSchema.nullable(),
+    // P6 §11.1: an internal conformance turn names the exact human decision
+    // it continues. Ordinary linked Continue omits it.
+    acceptedDecisionEventId: RunEventIdSchema.optional(),
   }),
   z.strictObject({
     mode: z.literal("INTERACTIVE"),
