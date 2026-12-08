@@ -309,10 +309,7 @@ export const candidateSubmissionEvents = (
     );
     if (retest !== undefined) input.push(retest);
   }
-  if (
-    taskIds.size !== 1 ||
-    (submission.event.tag === "QA_REVIEW_REQUESTED" && !taskIds.has(submission.event.taskId))
-  )
+  if (taskIds.size !== 1 || (submission.event.tag === "QA_REVIEW_REQUESTED" && !taskIds.has(submission.event.taskId)))
     throw new TypeError("submission must own one task");
   return input;
 };
@@ -1262,7 +1259,9 @@ const retainedReviewInput = (
     )
       return null;
     for (const ref of report.acceptanceRefs) acceptanceRefs.add(ref);
-    const retest = history.findLast((value) => value.event.tag === "RETEST_FAILED" && value.event.findingId === entry.id);
+    const retest = history.findLast(
+      (value) => value.event.tag === "RETEST_FAILED" && value.event.findingId === entry.id,
+    );
     const evidenceIds =
       retest?.event.tag === "RETEST_FAILED" ? [...report.evidence, ...retest.event.evidence] : report.evidence;
     for (const id of evidenceIds) {
