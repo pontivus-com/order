@@ -1804,6 +1804,52 @@ const projectRunEventPayloadJsonSchema = (
         properties.owningStage, options.stageBlockedOwningStage, "owningStage");
     }
 
+    // P6 §10/§11.1: a proposed (nonterminal) outcome is bound to the same exact
+    // owning stage and permitted outcomes. It carries no ArtifactRef and never
+    // promotes on its own; the human decision consumes it later.
+    if (tag === "STAGE_OUTCOME_PROPOSED" && options.stageCompletion !== undefined) {
+      const binding = options.stageCompletion;
+      if (binding.outcomes.length === 0) return [];
+      const completionSchema = properties.completion;
+      if (!isJsonSchemaObject(completionSchema)) {
+        throw new TypeError("STAGE_OUTCOME_PROPOSED JSON Schema must expose completion branches");
+      }
+      const completionAlternatives = completionSchema.anyOf ?? completionSchema.oneOf;
+      if (!Array.isArray(completionAlternatives)) {
+        throw new TypeError("STAGE_OUTCOME_PROPOSED JSON Schema must expose completion branches");
+      }
+      const outcomes = new Set<string>(binding.outcomes);
+      const completionBranches = completionAlternatives.flatMap((candidate) => {
+        if (!isJsonSchemaObject(candidate)) return [];
+        if (constOf(candidate.properties?.stage) !== binding.stage) return [];
+        const outcomeSchema = candidate.properties?.outcome;
+        if (!isJsonSchemaObject(outcomeSchema)) return [];
+        const values = constOf(outcomeSchema) !== null
+          ? [constOf(outcomeSchema)!]
+          : Array.isArray(outcomeSchema.enum)
+            ? outcomeSchema.enum.filter((value): value is string => typeof value === "string")
+            : [];
+        const kept = values.filter((value) => outcomes.has(value));
+        if (kept.length === 0) return [];
+        return [{
+          ...candidate,
+          properties: {
+            ...candidate.properties,
+            outcome: enumField(outcomeSchema, kept, "completion.outcome"),
+          },
+        }] as z.core.JSONSchema.JSONSchema[];
+      });
+      if (completionBranches.length === 0) return [];
+      return [{
+        ...branch,
+        properties: {
+          ...projectedProperties,
+          completion: { ...completionSchema, anyOf: undefined, oneOf: undefined,
+            [Array.isArray(completionSchema.oneOf) ? "oneOf" : "anyOf"]: completionBranches },
+        },
+      }];
+    }
+
     // SD06 M04: the completion branch is bound to the exact owning stage, the
     // WorkItem-schema-permitted outcomes and one offered ArtifactRef identity.
     // The offered set includes lawful R3 return documents; no offered output

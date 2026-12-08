@@ -120,6 +120,7 @@ const roleProviderTags: Readonly<Record<RunRole, readonly RunEventPayloadTag[]>>
     "AGENT_MESSAGE_FINAL",
     "HUMAN_INPUT_REQUESTED",
     "ARTIFACT_PROPOSAL_CREATED",
+    "STAGE_OUTCOME_PROPOSED",
     "STAGE_COMPLETED",
     "STAGE_BLOCKED",
     "OBSERVATION_RECORDED",
