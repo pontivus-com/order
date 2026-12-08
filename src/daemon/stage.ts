@@ -1931,7 +1931,10 @@ const submitStageDecisionUnlocked = async (
     }
     // A sign-off return uses the already terminal R3 Run; it must not be
     // rewritten or fabricated as an active attempt.
-    if (!signoffOwner) updateRun(runtime, run.id, { status: "CANCELLED" });
+    if (!signoffOwner) updateRun(runtime, run.id, {
+      status: "CANCELLED", terminalClassification: null,
+      endedAt: nowIsoDateTime(), providerSessionId: null,
+    });
     updateWorkItemLifecycle(runtime.database, workItemId,
       transitionWorkItem(workItem, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner: target }));
     return recorded;
