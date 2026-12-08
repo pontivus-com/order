@@ -1,41 +1,36 @@
-import { type Approval, type CandidateReviewEvent, type CandidateReviewEventId, type CandidateMembers, type Run, type RunEvent, type RunEventId, ApprovalSchema, type AuthorityRef, type OrderAuthorityCatalog, type ArtifactRef, type ArtifactRefId, ArtifactRefSchema, type ExecutionTask, type ExecutionTaskId, type GitCommit, type ProjectManifest, type RepositoryPath, repositoryPathNamesAgentInstruction, type RunRole, type Sha256, type EvidenceRef, type SignoffPackage, SignoffPackageSchema, type UpstreamReturnStage, UpstreamReturnStageSchema, type WorkItemSourceSnapshot, type WorkItem, type WorkItemId } from "../core/contracts.ts";
+import { type Approval, type CandidateReviewEvent, type Run, type RunEvent, type RunEventId, type AuthorityRef, type OrderAuthorityCatalog, type ArtifactRef, type ArtifactRefId, ArtifactRefSchema, type GitCommit, type ProjectManifest, type RepositoryPath, repositoryPathNamesAgentInstruction, type Sha256, type EvidenceRef, type UpstreamReturnStage, UpstreamReturnStageSchema, type WorkItemSourceSnapshot, type WorkItem, type WorkItemId } from "../core/contracts.ts";
 
-import { artifactSemanticIdentityKey, canonicalApprovalPackageJson, canonicalJson, signedArtifactIdentity, normalizeRepositoryPath } from "../core/canonical.ts";
+import { canonicalJson, normalizeRepositoryPath } from "../core/canonical.ts";
 
-import { artifactReturnOwner, routeApprovalStale, transitionWorkItem } from "../core/lifecycle.ts";
+import { artifactRoleForStage, authorityLayerForManifestLayer, deduplicateArtifacts, deduplicateArtifactsPreservingOrder, projectAuthorityForSources, resolveProjectAuthority, resolveSourceAwareAuthorityRefs, type PreSignoffStage, type ResolvedProjectAuthority, priorStagesForStage, sortedMaterialProjection } from "../core/governance.ts";
 
-import { approvalMaterialIsFresh, artifactRoleForStage, authorityLayerForManifestLayer, deduplicateArtifacts, deduplicateArtifactsPreservingOrder, projectAuthorityForSources, projectAuthorityLayers, resolveProjectAuthority, type ExpandedAuthoritySources, resolveSourceAwareAuthorityRefs, selectSignedAuthorityMember, type PreSignoffStage, type ResolvedProjectAuthority, priorStagesForStage, sortedMaterialProjection, materialIdentity } from "../core/governance.ts";
-
-import { admitSignedTaskBlockForSchema, aggregateTaskCompletion, deterministicTaskBlockFailure, materializeExecutionTasks, parseSignedTaskBlockFromPlan, parseSignedPlan } from "../core/execution.ts";
+import { parseSignedTaskBlockFromPlan, parseSignedPlan } from "../core/execution.ts";
 
 import { allowedR1CompletionsForSchema, stageTemplateForSchema, stageDocumentAuthorityRefs, authorityDispositionOwnerRefs, workItemDocumentPath } from "../core/work-item-source.ts";
 
-import { expandRepositoryPatterns, loadValidatedProjectManifest, parseProjectManifestText, repositoryPatternMatches, resolveAuthoritySources, resolveConcernAuthoritySources, resolveConcernGateIds, validateProjectManifestResolution } from "../shell/project.ts";
+import { expandRepositoryPatterns, loadValidatedProjectManifest, resolveAuthoritySources, resolveConcernAuthoritySources } from "../shell/project.ts";
 
-import { applicableOrderSource, mandatoryOrderRuntimeRefs, signedV4RuntimeRefs, selectOrderAuthorityRanges } from "../core/authority-selection.ts";
+import { applicableOrderSource, mandatoryOrderRuntimeRefs } from "../core/authority-selection.ts";
 
 import { readCurrentOrderAuthorityCatalog, readCurrentOrderAuthoritySource } from "../shell/authority-catalog.ts";
 
-import { readArtifactBytes, readRetainedOrderAuthority, retainOrderAuthority, verifyOrderAuthorityBytes } from "../shell/authority-bytes.ts";
+import { retainOrderAuthority, verifyOrderAuthorityBytes } from "../shell/authority-bytes.ts";
 
-import { enumerateCommittedTree, readCommittedFile, readWorkingTreeFile, resolveHeadCommit } from "../shell/repository.ts";
-import { type CommittedTreeEntry } from "../core/contracts.ts";
+import { readCommittedFile, readWorkingTreeFile, resolveHeadCommit } from "../shell/repository.ts";
 
-import { byteEqual, newApprovalId, newArtifactRefId, newExecutionTaskId, nowIsoDateTime, sha256, sha256Text } from "../shell/runtime.ts";
+import { byteEqual, newArtifactRefId, sha256, sha256Text } from "../shell/runtime.ts";
 
-import { findArtifactSnapshot, blockExecutionTasksForApproval, loadApproval, loadApprovalsForWorkItem, loadCandidateReviewEvents, loadArtifact, loadArtifactDependencyEdges, loadArtifactDependencyEdgesForOwners, loadArtifactsForWorkItem, loadCurrentApprovalForWorkItem, loadTaskStatesForApproval, loadWorkItem, loadWorkItems, requireOrderDatabaseIntegrity, reconstructExecutionTasksForApproval, storeApproval, storeArtifact, storeArtifactDependency, storeExecutionTask, updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
+import { findArtifactSnapshot, loadApproval, loadArtifact, loadArtifactsForWorkItem, loadCurrentApprovalForWorkItem, loadWorkItem, storeArtifact } from "../shell/sqlite.ts";
 
-import { type CoordinatorRuntime, requireRepositorySourceAvailable, withWorkItemOperatorMutation } from "./runtime.ts";
+import { type CoordinatorRuntime, requireRepositorySourceAvailable } from "./runtime.ts";
 
-import { getRun, getRunEvent, listRunEvents, listRuns } from "./run.ts";
+import { getRun, listRunEvents, listRuns } from "./run.ts";
 
-import { currentWorkItemSource, revalidateWorkItemSource } from "./work-item-source.ts";
-import { admittedStageCompletion, admittedTerminalR1Artifact, signoffOwnerIsAdmitted, signoffPackageIsAdmitted } from "../core/stage-admission";
-import { candidateFindingDispositions, deriveAcceptanceDecision, candidateMembershipCanonicalJson, verifyCandidateRoundHashes, orderedCandidateReviewEvents, admitCurrentAcceptanceIdentity, admitHeldAcceptanceIdentity, candidateEvidenceLineage, currentQaReviewRequest, candidateSubmissionEvents, linkedSubmission, reconstructCandidateRounds, terminalExecutionMembers } from "../core/candidate-verification";
+import { revalidateWorkItemSource } from "./work-item-source.ts";
+import { admittedStageCompletion } from "../core/stage-admission";
 import { readStageConformanceFeedback } from "./stage-feedback";
-import { renderRequiredQaEvidence, validatePayloadEvidence } from "./run-evidence";
 import { stageContinuationChain } from "./run-history";
-import { requireSelectedRepositorySourcePaths, isSourceBoundaryFailure } from "./source-observation";
+import { requireSelectedRepositorySourcePaths } from "./source-observation";
 
 export { requireSelectedRepositorySourcePaths };
 

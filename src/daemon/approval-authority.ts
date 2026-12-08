@@ -1,5 +1,5 @@
 import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
-import { type Approval, ApprovalSchema, type ArtifactRef, type ArtifactRefId, ArtifactRefSchema, type AuthorityRef, type CandidateReviewEvent, type CandidateReviewEventId, type ExecutionTask, type ExecutionTaskId, type GitCommit, type ProjectManifest, type RepositoryPath, type Run, type RunEvent, type RunEventId, type RunRole, type Sha256, type SignoffPackage, SignoffPackageSchema, type UpstreamReturnStage, UpstreamReturnStageSchema, type WorkItem, type WorkItemId } from "../core/contracts.ts";
+import { type Approval, ApprovalSchema, type ArtifactRef, type ArtifactRefId, ArtifactRefSchema, type AuthorityRef, type CandidateReviewEvent, type CandidateReviewEventId, type ExecutionTask, type ExecutionTaskId, type GitCommit, type ProjectManifest, type Run, type RunEvent, type RunEventId, type RunRole, type Sha256, type SignoffPackage, SignoffPackageSchema, type UpstreamReturnStage, UpstreamReturnStageSchema, type WorkItem, type WorkItemId } from "../core/contracts.ts";
 import { getRun, getRunEvent, listRunEvents, listRuns } from "./run.ts";
 import { artifactReturnOwner, routeApprovalStale, transitionWorkItem } from "../core/lifecycle.ts";
 import { allowedR1CompletionsForSchema } from "../core/work-item-source.ts";
@@ -88,7 +88,7 @@ export const observeApprovalHistory = (
 };
 export const signedManifestForClosure = async (
   runtime: CoordinatorRuntime,
-  approval: Approval,
+  approval: Pick<Approval, "workItemId" | "baselineCommit">,
   closure: SignedClosure,
 ): Promise<Readonly<{manifest:ProjectManifest;signed:readonly ArtifactRef[]}>> => {
   const workItem = getWorkItem(runtime, approval.workItemId);
@@ -115,7 +115,7 @@ export const signedManifestForClosure = async (
 };
 export const signedCriterionResolver = async (
   runtime: CoordinatorRuntime,
-  approval: Approval,
+  approval: Pick<Approval, "workItemId" | "baselineCommit">,
   closure: SignedClosure,
 ): Promise<(ref: AuthorityRef) => ArtifactRef> => {
   const { manifest, signed } = await signedManifestForClosure(runtime, approval, closure);
@@ -431,7 +431,10 @@ export const validateTaskDefinitions = async (
   await validateProjectManifestResolution(workItem.repositoryRoot, manifest);
   const block = admitSignedTaskBlockForSchema(workItem.schemaId, parseSignedTaskBlockFromPlan(planBytes));
   for (const task of block.tasks) validateSignedTaskDefinition(task, manifest, closureArtifacts);
-  assertCriterionVerificationSufficiency(block.tasks);
+  // Criterion sufficiency is not decided by gate counts or changeSurface
+  // overlap. It is proved at sign-off against the exact signed R3/PLAN closure
+  // by verifySignoffCriterionAdequacy; mechanical grammar/ref/gate resolution
+  // above remains the only deterministic task-definition proof here.
   return block;
 };
 export const signedTaskSpecificationFailure = (error: unknown): boolean =>
@@ -873,6 +876,59 @@ export const rematerializeCommittedApprovalClosure = async (
     .filter((artifact): artifact is ArtifactRef => artifact !== undefined);
   return { plan, r3, material };
 };
+/** RF07: R3 and PLAN are the authority for criterion verification/review
+ * adequacy and the single cumulative implementation/verification boundary.
+ * Every acceptanceRef is bound by the existing signed resolver to its exact
+ * applicable authority; no gate-count, path-overlap proxy or criterion
+ * registry decides sufficiency. D's final-settlement proof consumes the same
+ * bound identities at QA settlement. */
+const verifySignoffCriterionAdequacy = async (
+  runtime: CoordinatorRuntime,
+  workItem: WorkItem,
+  closure: SignedClosure,
+  manifest: ProjectManifest,
+  taskBlock: ReturnType<typeof parseSignedTaskBlockFromPlan>,
+  r3: ArtifactRef,
+  plan: ArtifactRef,
+  conformanceOutputArtifactRefIds: readonly ArtifactRefId[],
+  workItemSourceBound: boolean,
+): Promise<void> => {
+  if (plan.workItemId !== workItem.id || plan.role !== "PLAN" ||
+      r3.workItemId !== workItem.id || r3.role !== "R3")
+    throw new TypeError("sign-off criterion authority requires exact PLAN and R3 identities");
+  if (plan.gitCommit === null || r3.gitCommit !== plan.gitCommit)
+    throw new TypeError("sign-off criterion authority is not committed at one baseline");
+  const resolve = await signedCriterionResolver(runtime, {
+    workItemId: workItem.id,
+    baselineCommit: plan.gitCommit,
+  }, closure);
+  const resolvedAcceptanceRefs = new Set<AuthorityRef>();
+  for (const task of taskBlock.tasks) {
+    for (const ref of task.acceptanceRefs) {
+      const artifact = resolve(ref);
+      if (artifact.workItemId !== workItem.id)
+        throw new TypeError(`acceptanceRef ${ref} resolves outside the signed WorkItem`);
+      resolvedAcceptanceRefs.add(ref);
+    }
+    for (const gateId of task.gateIds) {
+      if (manifest.verification[gateId] === undefined)
+        throw new TypeError(`signed task ${task.id} references unresolved verification gate ${gateId}`);
+    }
+  }
+  // The canonical pure owner decides adequacy from exact current identities.
+  // No gate-count/path-overlap proxy or criterion registry is introduced here.
+  assertCriterionVerificationSufficiency({
+    tasks: taskBlock.tasks.map((task) => ({
+      id: task.id, acceptanceRefs: task.acceptanceRefs, gateIds: task.gateIds,
+    })),
+    plan: { id: plan.id, role: plan.role, sha256: plan.sha256 },
+    r3: { id: r3.id, role: r3.role, sha256: r3.sha256 },
+    r3ConformanceOutputArtifactRefIds: conformanceOutputArtifactRefIds,
+    resolvedAcceptanceRefs,
+    workItemSourceBound,
+  });
+};
+
 export const computeSignoffPackage = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
@@ -999,6 +1055,13 @@ export const computeSignoffPackage = async (
     manifest,
     [plan, r3, ...material],
     planBytes,
+  );
+  if (currentR3.admission === undefined)
+    throw new TypeError("sign-off requires admitted R3 conformance output");
+  await verifySignoffCriterionAdequacy(
+    runtime, workItem, { plan, r3, material }, manifest, taskBlock, r3, plan,
+    conformedClosure.map((artifact) => artifact.id),
+    sha256(committedSource) === workItem.sourceSha256,
   );
   const packageHash = sha256Text(
     canonicalApprovalPackageJson({
@@ -1160,6 +1223,8 @@ const signOffWorkItemUnlocked = async (
 
   withTransaction(runtime.database, () => {
     const current = getWorkItem(runtime, workItemId);
+    if (current.stage !== "AWAITING_SIGNOFF" || current.status !== "ACTIVE")
+      throw new TypeError("sign-off owner changed before commit");
     if (current.sourceSha256 !== prepared.sourceSha256) {
       throw new TypeError("WorkItem source authority changed before sign-off commit");
     }
@@ -1316,9 +1381,3 @@ export const observeCandidateReviewHistory = (
   if (approval.workItemId !== workItemId) throw new TypeError("Approval does not exist for WorkItem");
   return orderedCandidateReviewEvents(approvalId, loadCandidateReviewEvents(runtime.database, approvalId));
 };
-type SignedTaskForSufficiency = Readonly<{
-  id: string;
-  acceptanceRefs: readonly AuthorityRef[];
-  gateIds: readonly string[];
-  changeSurface: readonly RepositoryPath[];
-}>;

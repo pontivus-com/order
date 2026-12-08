@@ -3,7 +3,6 @@ import { type PreSignoffStage } from "../core/governance.ts";
 import { type ResolvedContext } from "./authority.ts";
 import { loadValidatedProjectManifest } from "../shell/project.ts";
 import { allowedR1CompletionsForSchema, stageTemplateForSchema, workItemDocumentPath } from "../core/work-item-source.ts";
-import { sha256 } from "../shell/runtime.ts";
 import { canonicalJson } from "../core/canonical.ts";
 
 import { renderInstructionMethod } from "../core/agent-instructions.ts";

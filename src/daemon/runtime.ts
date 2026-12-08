@@ -5,7 +5,10 @@ import { type OpenCodeProviderProcess, type OpenCodeServer } from "../shell/open
 import { processSettlementUnproved } from "../shell/process.ts";
 import { loadWorkItems, loadRunsForWorkItem, loadRunEvents, transactionRollbackProved, transactionSettlementUnproved } from "../shell/sqlite.ts";
 import { deriveProposalDecision } from "../core/stage-admission";
+import type { AdmittedDraftStage } from "../core/stage-admission";
 
+const isAdmittedDraftStage = (stage: string): stage is AdmittedDraftStage =>
+  stage === "R1" || stage === "R2" || stage === "DESIGN" || stage === "PLAN" || stage === "R3";
 
 export type ActiveProvider = Readonly<{
   server: OpenCodeServer;
@@ -184,11 +187,15 @@ export const overlappingDurableAdoption = (
   try {
     for (const workItem of loadWorkItems(runtime.database)) {
       if (workItem.repositoryRoot !== repositoryRoot) continue;
-      for (const run of loadRunsForWorkItem(runtime.database, workItem.id)) {
-        if (run.role !== "STAGE") continue;
-        const events = loadRunEvents(runtime.database, run.id);
+      const allRuns = loadRunsForWorkItem(runtime.database, workItem.id);
+      const allEvents = allRuns.flatMap(value => loadRunEvents(runtime.database, value.id));
+      for (const run of allRuns) {
+        if (run.role !== "STAGE" || !isAdmittedDraftStage(run.stage)) continue;
+        const events = allEvents.filter(event => event.runId === run.id);
         if (!events.some(event => event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED")) continue;
-        const decision = deriveProposalDecision(events);
+        const decision = deriveProposalDecision({
+          workItemId: workItem.id, stage: run.stage, runs: allRuns, events: allEvents,
+        });
         if (decision.tag !== "ADOPTION_IN_PROGRESS" || decision.proposalEventId === exactProposalEventId) continue;
         const proposal = events.find(event => event.id === decision.proposalEventId);
         if (proposal?.event.tag !== "ARTIFACT_PROPOSAL_CREATED")

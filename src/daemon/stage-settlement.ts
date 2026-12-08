@@ -1,7 +1,7 @@
-import { type CoordinatorRuntime, withRepositoryMutation, withWorkItemOperatorMutation } from "./runtime.ts";
-import { type ArtifactRef, type AuthorityLayer, type EvidenceRef, type Run, type RunEvent, type RunEventPayload, type StageDecisionCommand, type WorkItemId, evidenceRefsInPayload } from "../core/contracts.ts";
+import { type CoordinatorRuntime, withRepositoryMutation } from "./runtime.ts";
+import { type ArtifactRef, type ArtifactRefId, type AuthorityLayer, type EvidenceRef, type Run, type RunEvent, type RunEventId, type RunEventPayload, type RunMode, type StageDecisionCommand, type StartWorkItemRun, type WorkItemId, evidenceRefsInPayload } from "../core/contracts.ts";
 import { type PreSignoffStage, evaluateStageConformance, isPreSignoffStage } from "../core/governance.ts";
-import { currentStageCompletionArtifacts, getArtifact, getWorkItem, resolveStageContextState } from "./authority.ts";
+import { currentStageCompletionArtifacts, getArtifact, getWorkItem, listArtifacts, resolveStageContextState } from "./authority.ts";
 import { validateTaskDefinitions } from "./approval-authority.ts";
 import { loadValidatedProjectManifest, repositoryPatternMatches } from "../shell/project.ts";
 import { allowedR1CompletionsForSchema, authorityDispositionOwnerRefs, validateStageDocumentStructure, workItemDocumentPath } from "../core/work-item-source.ts";
@@ -10,14 +10,19 @@ import { readWorkingTreeFile, readWorkingTreeFileIfPresent } from "../shell/repo
 import { nowIsoDateTime, sha256 } from "../shell/runtime.ts";
 import { isDeterministicTaskBlockFailure, parseSignedTaskBlockFromPlan } from "../core/execution.ts";
 import { productiveInvocationFailure } from "../shell/opencode.ts";
-import { appendRunEvent, getRun, listRunEvents, updateRun } from "./run.ts";
+import { appendRunEvent, getRun, getRunEvent, listRunEvents, listRuns, updateRun } from "./run.ts";
 import { storeArtifactDependency, updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
-import { transitionWorkItem } from "../core/lifecycle.ts";
+import { stageRank, transitionWorkItem } from "../core/lifecycle.ts";
 import { stageSessionMaterialIsCurrent } from "./stage-currentness.ts";
 import { adoptArtifactProposalUnlocked, proposalDisposition } from "./proposal-publication.ts";
-import { preSignoffRank, startAcceptedConformanceRunUnlocked } from "./stage.ts";
 import { persistProviderEvents } from "./run-evidence";
-import { deriveProposalDecision, durableDecisionCompletionIsAdmitted, stageRunInteraction } from "../core/stage-admission";
+import { type StageDecisionInput, deriveProposalDecision, durableDecisionCompletionIsAdmitted, stageAcceptanceIsCurrent, stageDecisionIsAdmitted, stageReturnIsAdmitted, unresolvedInputRequests } from "../core/stage-admission";
+
+type StageRunWake = (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  command: RunMode | StartWorkItemRun,
+) => Promise<Run>;
 
 export const persistStageCompletionBatch = async (
   runtime: CoordinatorRuntime,
@@ -407,10 +412,59 @@ export const persistStageCompletionBatch = async (
     };
   });
 };
-const submitStageDecisionUnlocked = async (
+/** Post-ACCEPT internal conformance admission. The scheduling wake is the
+ * existing stage.ts owner's startStageRunUnlocked, passed explicitly so this
+ * lower settlement owner never imports its orchestration consumer. */
+export const startAcceptedConformanceRunUnlocked = async (
+  runtime: CoordinatorRuntime,
+  decisionEventId: RunEventId,
+  startStageRunUnlocked: StageRunWake,
+): Promise<Run> => {
+  const decision = getRunEvent(runtime, decisionEventId);
+  if (decision.event.tag !== "STAGE_DECISION_RECORDED" ||
+      decision.event.decision.tag !== "ACCEPT") {
+    throw new TypeError("conformance requires the exact human ACCEPT decision");
+  }
+  const predecessor = getRun(runtime, decision.runId);
+  const workItem = getWorkItem(runtime, predecessor.workItemId);
+  if (workItem.stage !== decision.event.owningStage || workItem.status !== "ACTIVE" ||
+      !isPreSignoffStage(workItem.stage)) {
+    throw new TypeError("conformance requires the current ACTIVE owning stage");
+  }
+  const target = decision.event.decision.target;
+  let artifactRefId: ArtifactRefId;
+  if (target.tag === "ARTIFACT") {
+    artifactRefId = target.artifactRefId;
+    if (getArtifact(runtime, artifactRefId).workItemId !== workItem.id) {
+      throw new TypeError("conformance ArtifactRef is foreign to the WorkItem");
+    }
+  } else {
+    const disposition = listRunEvents(runtime, predecessor.id).find((event) =>
+      event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+      event.event.proposalEventId === target.proposalEventId &&
+      event.event.disposition === "ADOPTED");
+    if (disposition?.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
+        disposition.event.adoptedArtifactRefId === null) {
+      throw new TypeError("conformance requires the exact adopted output of the accepted draft");
+    }
+    artifactRefId = disposition.event.adoptedArtifactRefId;
+  }
+  if (runtime.stageTurnTasks.has(predecessor.id)) {
+    throw new TypeError("the accepted predecessor still owns a turn");
+  }
+  return startStageRunUnlocked(runtime, workItem.id, {
+    mode: "INTERACTIVE",
+    continueFromRunId: predecessor.id,
+    expectedAdoptedArtifactRefId: artifactRefId,
+    acceptedDecisionEventId: decision.id,
+  });
+};
+
+export const submitStageDecisionUnlocked = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   command: StageDecisionCommand,
+  startStageRunUnlocked: StageRunWake,
 ): Promise<RunEvent> => {
   const run = getRun(runtime, command.expectedRunId);
   if (run.workItemId !== workItemId || run.role !== "STAGE")
@@ -431,45 +485,46 @@ const submitStageDecisionUnlocked = async (
   const latest = events.at(-1)?.sequence ?? 0;
   if (command.expectedRunEventSequence !== latest)
     throw new TypeError("stage decision event sequence is stale");
-  if (!signoffOwner && stageRunInteraction(run, events).tag !== "OPEN")
-    throw new TypeError("stage decision requires a settled OPEN interaction");
   if (runtime.stageTurnTasks.has(run.id))
     throw new TypeError("stage decision cannot precede an owning turn");
-  if (deriveProposalDecision(events).tag === "ADOPTION_IN_PROGRESS")
-    throw new TypeError("a durable publication intent must be reconciled before a stage decision");
-  // A still-open required question must be answered before acceptance.
-  if (events.some((event) => event.event.tag === "HUMAN_INPUT_REQUESTED" &&
-      !events.some((answer) => answer.sequence > event.sequence &&
-        answer.event.tag === "HUMAN_INPUT_RECEIVED" &&
-        (answer.event.requestEventId === null || answer.event.requestEventId === event.id))))
-    throw new TypeError("stage decision requires the outstanding question to be answered");
 
+  const runs = listRuns(runtime, workItemId);
+  const allEvents = runs.flatMap((value) => listRunEvents(runtime, value.id));
+  const preSignoff = !signoffOwner && isPreSignoffStage(workItem.stage);
+  const draftInput = preSignoff
+    ? { workItemId, stage: workItem.stage, runs, events: allEvents }
+    : undefined;
   const decision = command.decision;
   const acceptedTarget = decision.tag === "ACCEPT" ? decision.target : null;
-  const returnTo = decision.tag === "RETURN" ? decision.returnTo : null;
+  const outcomeEvent = events.findLast((event) => event.event.tag === "STAGE_OUTCOME_PROPOSED");
   if (decision.tag === "ACCEPT" && signoffOwner)
     throw new TypeError("sign-off is the only authorization at AWAITING_SIGNOFF");
+  // RF03: one canonical pure admission over exact current facts; no local
+  // question/outcome/draft/return reconstruction remains in this owner.
+  if (preSignoff && draftInput !== undefined && outcomeEvent?.event.tag === "STAGE_OUTCOME_PROPOSED") {
+    const input: StageDecisionInput = {
+      workItem, run, runs, events: allEvents,
+      artifacts: listArtifacts(runtime, workItemId),
+      completion: outcomeEvent.event.completion,
+      expectedRunEventSequence: command.expectedRunEventSequence,
+      draftInput,
+    };
+    const admitted = decision.tag === "ACCEPT"
+      ? stageDecisionIsAdmitted(input, decision)
+      : decision.tag === "RETURN" && stageReturnIsAdmitted(input, decision);
+    if (!admitted) throw new TypeError("stage decision is not admitted by the current owner");
+  } else if (preSignoff) {
+    if (draftInput !== undefined && deriveProposalDecision(draftInput).tag === "ADOPTION_IN_PROGRESS")
+      throw new TypeError("a durable publication intent must be reconciled before a stage decision");
+    if (unresolvedInputRequests(allEvents).length !== 0)
+      throw new TypeError("stage decision requires the outstanding question to be answered");
+  }
+
   if (decision.tag === "ACCEPT" && acceptedTarget !== null) {
     const outcome = events.find((event) => event.id === decision.outcomeEventId);
     if (outcome?.event.tag !== "STAGE_OUTCOME_PROPOSED" || outcome.runId !== run.id ||
         outcome.event.completion.stage !== workItem.stage)
       throw new TypeError("ACCEPT requires the still-current typed outcome of this stage");
-    if (events.some((event) => event.sequence > outcome.sequence && (
-        event.event.tag === "ARTIFACT_PROPOSAL_CREATED" ||
-        event.event.tag === "HUMAN_INPUT_RECEIVED" ||
-        event.event.tag === "STAGE_DECISION_RECORDED")))
-      throw new TypeError("the accepted outcome was superseded by later material");
-    if (acceptedTarget.tag === "PROPOSAL") {
-      const proposalId = acceptedTarget.proposalEventId;
-      const proposal = events.find((event) => event.id === proposalId);
-      if (proposal?.event.tag !== "ARTIFACT_PROPOSAL_CREATED" || proposal.runId !== run.id)
-        throw new TypeError("ACCEPT requires an exact current draft of this Run");
-    } else {
-      const artifactId = acceptedTarget.artifactRefId;
-      const artifact = getArtifact(runtime, artifactId);
-      if (artifact.workItemId !== workItemId)
-        throw new TypeError("ACCEPT requires an exact ArtifactRef of this WorkItem");
-    }
     const recorded = withTransaction(runtime.database, () => {
       const current = listRunEvents(runtime, run.id);
       if ((current.at(-1)?.sequence ?? 0) !== command.expectedRunEventSequence)
@@ -499,15 +554,28 @@ const submitStageDecisionUnlocked = async (
     // The decision durably precedes its internal effect. If conformance
     // admission fails, the recorded ACCEPT is recovered by the existing
     // reconciliation owner; it is never re-recorded or faked.
-    await startAcceptedConformanceRunUnlocked(runtime, recorded.id);
+    const conformance = await startAcceptedConformanceRunUnlocked(
+      runtime, recorded.id, startStageRunUnlocked);
+    const settledEvents = listRunEvents(runtime, run.id);
+    if (!stageAcceptanceIsCurrent(settledEvents, outcome.event.completion))
+      throw new TypeError("accepted outcome is no longer current after conformance admission");
+    if (conformance.workItemId !== workItemId || !isPreSignoffStage(conformance.stage))
+      throw new TypeError("conformance Run is not the exact admitted successor");
+    const started = getRun(runtime, conformance.id);
+    const startEvent = listRunEvents(runtime, started.id).find((event) =>
+      event.event.tag === "STAGE_STARTED");
+    if (startEvent?.event.tag !== "STAGE_STARTED" ||
+        startEvent.event.continuedFromRunId !== run.id ||
+        !("acceptedDecisionEventId" in startEvent.event) ||
+        startEvent.event.acceptedDecisionEventId !== recorded.id)
+      throw new TypeError("conformance Run does not consume the exact recorded ACCEPT");
     return recorded;
   }
 
-  if (returnTo === null)
+  if (decision.tag !== "RETURN")
     throw new TypeError("stage decision requires an ACCEPT or RETURN outcome");
-  const target: "R1" | "R2" | "DESIGN" | "PLAN" | "R3" = returnTo;
-  if (!signoffOwner &&
-      preSignoffRank[target] >= preSignoffRank[workItem.stage as keyof typeof preSignoffRank])
+  const target: "R1" | "R2" | "DESIGN" | "PLAN" | "R3" = decision.returnTo;
+  if (!signoffOwner && stageRank(target) >= stageRank(workItem.stage))
     throw new TypeError("RETURN requires an exact earlier reached owner");
   return withTransaction(runtime.database, () => {
     const current = listRunEvents(runtime, run.id);
@@ -540,16 +608,6 @@ const submitStageDecisionUnlocked = async (
     return recorded;
   });
 };
-export const submitStageDecision = (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-  command: StageDecisionCommand,
-): Promise<RunEvent> =>
-  withWorkItemOperatorMutation(
-    runtime,
-    workItemId,
-    () => submitStageDecisionUnlocked(runtime, workItemId, command),
-  );
 type ConformanceOwnerFailure = Readonly<{
   owner: PreSignoffStage;
   defectiveLayer: AuthorityLayer | null;

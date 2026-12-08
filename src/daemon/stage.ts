@@ -1,54 +1,48 @@
-import { type ArtifactRefId, type ArtifactRef, type AuthorityLayer, ArtifactRefSchema, type EvidenceRef, evidenceRefsInPayload, type InstructionMethod, type Run, type RunEvent, type RunEventId, type RunEventPayload, type RunId, type RunMode, type AdmittedArtifactProposalTuple, artifactProposalMatchesAdmittedTuple, type ReconcileWorkItemAuthority, type RepositoryPath, type StartWorkItemRun, RunSchema, type Sha256, type StageCompletion, type StageDecisionCommand, SignedTaskBlockJsonSchemaText, type WorkItem, type WorkItemId } from "../core/contracts.ts";
+import { type ArtifactRefId, type ArtifactRef, type EvidenceRef, type InstructionMethod, type Run, type RunEvent, type RunEventId, type RunEventPayload, type RunId, type RunMode, type StartWorkItemRun, RunSchema, type Sha256, type StageDecisionCommand, type WorkItem, type WorkItemId } from "../core/contracts.ts";
 
 import { canonicalJson } from "../core/canonical.ts";
 
-import { authorityLayerForManifestLayer, artifactRoleForStage, authorityLayersForStage, evaluateStageConformance, isPreSignoffStage, permanentAuthorityProposalIsAdmitted, permanentAuthorityProposalLayerIsAdmitted, type PreSignoffStage, type ResolvedProjectAuthority, resolvedAuthoritySourcePaths } from "../core/governance.ts";
+import { isPreSignoffStage, permanentAuthorityProposalIsAdmitted, type PreSignoffStage } from "../core/governance.ts";
 
-import { isDeterministicTaskBlockFailure, parseSignedTaskBlockFromPlan } from "../core/execution.ts";
+import { transitionWorkItem } from "../core/lifecycle.ts";
 
-import { artifactReturnOwner, transitionWorkItem } from "../core/lifecycle.ts";
+import { workItemKindForSchema } from "../core/work-item-source.ts";
 
-import { allowedR1CompletionsForSchema, authorityDispositionOwnerRefs, stageTemplateForSchema, validateStageDocumentStructure, workItemDocumentPath, workItemKindForSchema } from "../core/work-item-source.ts";
-
-import { renderInstructionMethod, resolveEffectiveInstructionModel, resolveInstructionMethod } from "../core/agent-instructions.ts";
+import { resolveEffectiveInstructionModel, resolveInstructionMethod } from "../core/agent-instructions.ts";
 
 import { readAgentInstructionsState } from "../shell/agent-instructions-config.ts";
 
-import { loadValidatedProjectManifest, repositoryPatternMatches } from "../shell/project.ts";
+import { loadValidatedProjectManifest } from "../shell/project.ts";
 
-import { readWorkingTreeFile, readWorkingTreeFileIfPresent, resolveHeadCommit } from "../shell/repository.ts";
-
-import { adoptProposalPatch, readProposalBase, requireProposalIntentStagingAbsent, requireProposalIntentPostimage, verifyProposalPatchAdoption, type ProposalPatchVerification } from "../shell/proposal-patch.ts";
+import { resolveHeadCommit } from "../shell/repository.ts";
 
 import { captureCandidate, materializeStageInspectionWorkspace } from "../shell/candidate-workspace.ts";
 
 import { admitProductiveOpenCode, productiveInvocationFailure, productiveInvocationFailureClassification, readAdmittedSessionModel, stopOpenCodeServer } from "../shell/opencode.ts";
 
-import { newArtifactRefId, newRunEventId, newRunId, nowIsoDateTime, sha256, sha256Text, freshStageWorkspacePath } from "../shell/runtime.ts";
+import { newRunId, nowIsoDateTime, sha256Text, freshStageWorkspacePath } from "../shell/runtime.ts";
 
-import { loadWorkItems, storeArtifact, storeArtifactDependency, updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
+import { updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
 
-import { type CoordinatorRuntime, latchRuntimeInfrastructureFault, rethrowUnprovedInfrastructureFailure, requireRepositoryMutationAvailable, withRepositoryMutation, overlappingDurableAdoption, withWorkItemOperatorMutation, withWorkItemOperatorMutationSync } from "./runtime.ts";
+import { type CoordinatorRuntime, latchRuntimeInfrastructureFault, rethrowUnprovedInfrastructureFailure, overlappingDurableAdoption, withWorkItemOperatorMutation } from "./runtime.ts";
 
 import { activeRunStatuses, appendRunEvent, getRun, getRunEvent, insertRun, listRunEvents, listRuns, nextAttempt, stopActiveProvider, updateRun } from "./run.ts";
 
 import { currentStageCompletionArtifacts, currentStageDraftArtifacts, getArtifact, getWorkItem, linkedR3OutputArtifact, resolveCurrentStageAuthority, resolveStageContextState, staleAuthorityFailure, type ResolvedContext } from "./authority.ts";
 
-import { validateTaskDefinitions } from "./approval-authority.ts";
-
 import { stageContinuationFailure, stageMaterialIdentity, stageSessionMaterialIsCurrent, observeStageAuthorityCurrentness } from "./stage-currentness.ts";
 import { stageCompletionOutcomes, stagePrompt } from "./stage-prompt.ts";
 import { admittedProposalTuples, verifyStageProposalApplicability } from "./proposal-publication.ts";
-import { persistStageCompletionBatch } from "./stage-settlement.ts";
+import { persistStageCompletionBatch, startAcceptedConformanceRunUnlocked, submitStageDecisionUnlocked } from "./stage-settlement.ts";
 import { type RunEventPayloadJsonSchemaOptions } from "../core/provider-contract";
-import { deriveProposalDecision, stageRunInputRefusal, proposalDecisionMatchesPhase, stageProposalDecisionIsCurrent, stageStartOwnerIsAdmitted, ordinaryStageStartIsAdmitted, authorityReturnIsAdmitted, stagePredecessorInteractionIsAdmitted, stageProviderBatchRejectionCode, stageRunInteraction, durableDecisionCompletionIsAdmitted, validateStageProviderTurn, stageAcceptanceIsCurrent } from "../core/stage-admission";
+import { deriveProposalDecision, stageRunInputRefusal, stageStartOwnerIsAdmitted, ordinaryStageStartIsAdmitted, stagePredecessorInteractionIsAdmitted, stageProviderBatchRejectionCode, stageRunInteraction, validateStageProviderTurn } from "../core/stage-admission";
 import { latestCurrentStageRun } from "../core/canonical";
 import { providerOutputProjectionForRole, type ProviderOutputProjection, runOpenCodeTurn } from "../shell/opencode-turn";
-import { createAgentActivityRecorder, confirmProviderResultEvidence, offeredProviderEvidence, persistProviderEvents, recordProviderDiagnostics, recordStageProviderBatchAdmissionDiagnostic, renderArtifacts } from "./run-evidence";
+import { createAgentActivityRecorder, confirmProviderResultEvidence, offeredProviderEvidence, persistProviderEvents, recordProviderDiagnostics, recordStageProviderBatchAdmissionDiagnostic } from "./run-evidence";
 import { createInvocationEvidenceSink, readConfirmedProviderTurnEvidence } from "./provider-invocation";
 import { failRunForProductiveInvocation, failRunForProvider } from "./run-failure";
 import { hasInstructionBinding, instructionBindingEvidenceForRun, recordInstructionBinding, readInstructionBindingRoot, resolveBoundInstructionMethod, resolveRetainedModelForRun } from "./instruction-binding";
-import { stageDecisionEvidence, renderStageFeedbackEvidence } from "./stage-feedback";
+import { stageDecisionEvidence } from "./stage-feedback";
 
 const cancelledStageRun = (
   runtime: CoordinatorRuntime,
@@ -564,8 +558,14 @@ const assertPredecessorInteraction = (
       : "terminal stage Start requires a settled terminal predecessor");
 };
 
-const assertPredecessorHasNoProposalAttention = (events: readonly RunEvent[]): void => {
-  if (deriveProposalDecision(events).tag !== "NONE") {
+const assertPredecessorHasNoProposalAttention = (
+  context: StageStartPredecessorContext,
+): void => {
+  const runs = listRuns(context.runtime, context.workItemId);
+  if (deriveProposalDecision({
+    workItemId: context.workItemId, stage: context.targetStage, runs,
+    events: runs.flatMap(run => listRunEvents(context.runtime, run.id)),
+  }).tag !== "NONE") {
     throw new TypeError("stage Start predecessor retains unresolved proposal attention");
   }
 };
@@ -610,7 +610,7 @@ const assertPredecessor = (
   assertPredecessorIsSettled(context, candidate);
   const events = listRunEvents(context.runtime, candidate.id);
   assertPredecessorInteraction(context, candidate, events);
-  assertPredecessorHasNoProposalAttention(events);
+  assertPredecessorHasNoProposalAttention(context);
   if (context.linked) assertExpectedAdoptedArtifact(context, events);
 };
 
@@ -927,54 +927,8 @@ export const submitRunInput = (
   );
 };
 
-export const preSignoffRank: Readonly<Record<"R1" | "R2" | "DESIGN" | "PLAN" | "R3", number>> = {
-  R1: 0, R2: 1, DESIGN: 2, PLAN: 3, R3: 4,
-};
-
-export const startAcceptedConformanceRunUnlocked = async (
-  runtime: CoordinatorRuntime,
-  decisionEventId: RunEventId,
-): Promise<Run> => {
-  const decision = getRunEvent(runtime, decisionEventId);
-  if (decision.event.tag !== "STAGE_DECISION_RECORDED" ||
-      decision.event.decision.tag !== "ACCEPT") {
-    throw new TypeError("conformance requires the exact human ACCEPT decision");
-  }
-  const predecessor = getRun(runtime, decision.runId);
-  const workItem = getWorkItem(runtime, predecessor.workItemId);
-  if (workItem.stage !== decision.event.owningStage || workItem.status !== "ACTIVE" ||
-      !isPreSignoffStage(workItem.stage)) {
-    throw new TypeError("conformance requires the current ACTIVE owning stage");
-  }
-  const target = decision.event.decision.target;
-  let artifactRefId: ArtifactRefId;
-  if (target.tag === "ARTIFACT") {
-    artifactRefId = target.artifactRefId;
-    if (getArtifact(runtime, artifactRefId).workItemId !== workItem.id) {
-      throw new TypeError("conformance ArtifactRef is foreign to the WorkItem");
-    }
-  } else {
-    const disposition = listRunEvents(runtime, predecessor.id).find((event) =>
-      event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-      event.event.proposalEventId === target.proposalEventId &&
-      event.event.disposition === "ADOPTED");
-    if (disposition?.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
-        disposition.event.adoptedArtifactRefId === null) {
-      throw new TypeError("conformance requires the exact adopted output of the accepted draft");
-    }
-    artifactRefId = disposition.event.adoptedArtifactRefId;
-  }
-  if (runtime.stageTurnTasks.has(predecessor.id)) {
-    throw new TypeError("the accepted predecessor still owns a turn");
-  }
-  return startStageRunUnlocked(runtime, workItem.id, {
-    mode: "INTERACTIVE",
-    continueFromRunId: predecessor.id,
-    expectedAdoptedArtifactRefId: artifactRefId,
-    acceptedDecisionEventId: decision.id,
-  });
-};
-
+/** The orchestration owner composes the exact scheduling wake that lower
+ * stage-settlement invokes after a durable ACCEPT/publication. */
 export const startAcceptedConformanceRun = (
   runtime: CoordinatorRuntime,
   decisionEventId: RunEventId,
@@ -982,8 +936,19 @@ export const startAcceptedConformanceRun = (
   const decision = getRunEvent(runtime, decisionEventId);
   const workItemId = getRun(runtime, decision.runId).workItemId;
   return withWorkItemOperatorMutation(runtime, workItemId, () =>
-    startAcceptedConformanceRunUnlocked(runtime, decisionEventId));
+    startAcceptedConformanceRunUnlocked(runtime, decisionEventId, startStageRunUnlocked));
 };
+
+export const submitStageDecision = (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  command: StageDecisionCommand,
+): Promise<RunEvent> =>
+  withWorkItemOperatorMutation(
+    runtime,
+    workItemId,
+    () => submitStageDecisionUnlocked(runtime, workItemId, command, startStageRunUnlocked),
+  );
 
 export const resumeStageAfterSourceWrite = async (
   runtime: CoordinatorRuntime,

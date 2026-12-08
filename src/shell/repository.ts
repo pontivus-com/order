@@ -1,20 +1,14 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
-
-import { tmpdir } from "node:os";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 
 import { dirname, join, relative, resolve, sep } from "node:path";
 
-import { GitCommitSchema, GitIdentityValueSchema, RepositoryGitIdentitySchema, admittedGitIdentityValue, gitIdentityValueStatus, type RepositoryGitIdentity, MarkdownTextSchema, RepositoryPathSchema, Sha256Schema, type ExpectedHashWriteResult, type GitCommit, type CommittedTreeEntry, type RepositoryPath, type RunEvent, type RunEventId, type Sha256, type WorkItemDocumentGitPathStatus, type WorkItemDocumentationExpectedPath } from "../core/contracts.ts";
+import { GitCommitSchema, MarkdownTextSchema, RepositoryPathSchema, Sha256Schema, type ExpectedHashWriteResult, type GitCommit, type CommittedTreeEntry, type RepositoryPath, type Sha256 } from "../core/contracts.ts";
 
-import { interpretMarkdownProposal } from "../core/markdown-proposal.ts";
-
-import { createRegularFileExclusive, replaceRegularFileExpectedHash, requireProposalTemporaryAbsent, settleProposalFilePublication } from "./file-write.ts";
+import { createRegularFileExclusive, replaceRegularFileExpectedHash } from "./file-write.ts";
 
 export { isFilePublicationUncertain } from "./file-write.ts";
 
 import { runProcess } from "./process.ts";
-
-import { byteEqual, sha256 } from "./runtime.ts";
 
 export const utf8 = new TextDecoder("utf-8", { fatal: true });
 

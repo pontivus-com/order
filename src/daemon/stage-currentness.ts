@@ -22,6 +22,15 @@ export const stageMaterialIdentity = (
 }));
 export const stageContinuationFailure = (detail: string): TypeError =>
   Object.assign(new TypeError(detail), {orderCode:"STAGE_CONTINUATION_REQUIRED" as const});
+const draftDecisionForStage = (
+  runtime: CoordinatorRuntime, workItemId: WorkItemId, stage: PreSignoffStage,
+): ReturnType<typeof deriveProposalDecision> => {
+  const runs = listRuns(runtime, workItemId);
+  return deriveProposalDecision({
+    workItemId, stage, runs,
+    events: runs.flatMap(run => listRunEvents(runtime, run.id)),
+  });
+};
 export const stageSessionMaterialIsCurrent = async (
   runtime: CoordinatorRuntime, workItem: WorkItem, run: Run, context: ResolvedContext,
 ): Promise<boolean> => {
@@ -50,7 +59,8 @@ export const observeStageAuthorityCurrentness = async (
   const resolution = await resolveStageContextState(runtime,before.workItem,stage,false);
   const interaction = before.run === null ? null : stageRunInteraction(before.run,before.events);
   const settled = before.run !== null && (interaction?.tag === "OPEN" || interaction?.tag === "REQUIRED_INPUT") &&
-    deriveProposalDecision(before.events).tag === "NONE" && !runtime.stageTurnTasks.has(before.run.id);
+    draftDecisionForStage(runtime, workItemId, stage).tag === "NONE" &&
+    !runtime.stageTurnTasks.has(before.run.id);
   const sessionCurrent = resolution.staleStage !== null || !settled || before.run === null ||
     await stageSessionMaterialIsCurrent(runtime,before.workItem,before.run,resolution.context);
   if (canonicalJson(stageAuthorityIdentity(runtime,workItemId,stage,expectedRunId)) !== canonicalJson(before))
@@ -70,7 +80,7 @@ export const reconcileStageAuthority = (
     const now = stageAuthorityIdentity(runtime,workItemId,expectedStage,expectedRunId);
     const runs = listRuns(runtime, workItemId);
     if (canonicalJson(now) !== canonicalJson(before) ||
-        !authorityReturnIsAdmitted(now.workItem, runs, deriveProposalDecision(now.events),
+        !authorityReturnIsAdmitted(now.workItem, runs, draftDecisionForStage(runtime, workItemId, expectedStage),
           now.run === null ? null : stageRunInteraction(now.run, now.events), false) ||
         runs.some(run => activeRunStatuses.has(run.status) && run.id !== now.run?.id) ||
         (now.run !== null && (runtime.stageTurnTasks.has(now.run.id) || runtime.activeProviderDrains.has(now.run.id))))

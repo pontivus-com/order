@@ -5,7 +5,7 @@ import { listRunEvents, listRuns } from "./run.ts";
 import { loadCandidateReviewEvents } from "../shell/sqlite.ts";
 import { routeApprovalStale } from "../core/lifecycle.ts";
 import { canonicalJson } from "../core/canonical.ts";
-import { sha256, sha256Text } from "../shell/runtime.ts";
+import { sha256Text } from "../shell/runtime.ts";
 import { type ResolvedContext, currentApprovalForWorkItem, getApproval, getWorkItem, staleAuthorityFailure, staleAuthorityOwnerForFailure } from "./authority.ts";
 import { approvalContext, approvalFreshness, canonicalTasksForApproval, observeCandidateReviewHistory, signedCriterionResolver, taskRowsForApproval, verifyApprovalClosureBytes, verifyRetainedCandidateEvidence } from "./approval-authority.ts";
 import { isSourceBoundaryFailure } from "./source-observation";

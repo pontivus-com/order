@@ -4,31 +4,31 @@ import { fileURLToPath } from "node:url";
 import { extname, resolve, sep } from "node:path";
 
 import { orderVersion } from "../version.ts";
-import { AgentInstructionsPutSchema, AgentInstructionsStateSchema, ApprovalIdSchema, AuthorityRefSchema, QaReanalysisCommandSchema, QaResumeCommandSchema, QaPrepareTestCopyCommandSchema, ArtifactRefIdSchema, CommitWorkItemDocumentationSchema, ConnectRepositorySchema, UpdateRepositoryGitIdentitySchema, DisconnectRepositorySchema, MigrateWorkItemDocumentRootSchema, CreateWorkItemSourceSchema, ExpectedHashMarkdownWriteSchema, ExpectedHashWorkItemBodyWriteSchema, ExecutionTaskIdSchema, ExecutionTaskActionSchema, type ExecutionTaskAction, ActivateOpenCodeAccountSchema, OpenCodeAccountIdSchema, OpenCodeAccountLoginAttemptIdSchema, OrderHttpErrorSchema, ReconcileWorkItemAuthoritySchema, UpstreamReturnStageSchema, ReconcileWorkItemSourcesCommandSchema, RemoveOpenCodeAccountSchema, RenameOpenCodeAccountSchema, StartOpenCodeAccountLoginSchema, UpdateConfiguredModelSchema, UpdateReferenceRootsSchema, SetWorkItemArchivedSchema, UpdateWorkItemTitleSchema, RunEventIdSchema, RunIdSchema, ResumeWorkItemSchema, StartWorkItemRunSchema, StageDecisionCommandSchema, Sha256Schema, WorkItemIdSchema, type WorkItemId, WorkItemSourceDiagnosticsSchema } from "../core/contracts.ts";
+import { AgentInstructionsPutSchema, AgentInstructionsStateSchema, ApprovalIdSchema, AuthorityRefSchema, QaResumeCommandSchema, ArtifactRefIdSchema, CommitWorkItemDocumentationSchema, ConnectRepositorySchema, UpdateRepositoryGitIdentitySchema, DisconnectRepositorySchema, MigrateWorkItemDocumentRootSchema, CreateWorkItemSourceSchema, ExpectedHashMarkdownWriteSchema, ExpectedHashWorkItemBodyWriteSchema, ExecutionTaskIdSchema, ExecutionTaskActionSchema, type ExecutionTaskAction, ActivateOpenCodeAccountSchema, OpenCodeAccountIdSchema, OpenCodeAccountLoginAttemptIdSchema, OrderHttpErrorSchema, ReconcileWorkItemAuthoritySchema, UpstreamReturnStageSchema, ReconcileWorkItemSourcesCommandSchema, RemoveOpenCodeAccountSchema, RenameOpenCodeAccountSchema, StartOpenCodeAccountLoginSchema, UpdateConfiguredModelSchema, UpdateReferenceRootsSchema, SetWorkItemArchivedSchema, UpdateWorkItemTitleSchema, RunEventIdSchema, RunIdSchema, ResumeWorkItemSchema, StageDecisionCommandSchema, Sha256Schema, WorkItemIdSchema, type WorkItemId, WorkItemSourceDiagnosticsSchema } from "../core/contracts.ts";
 import { readOrderConfig } from "../shell/config.ts";
 import { claimDaemonStateRootCustody, isoDateTimeFromEpochMillis, loadOrCreateDaemonToken, resolveStateRoot, settleStateRootCustody, secureTokenHex } from "../shell/runtime.ts";
 import { closeOrderDatabase, openOrderDatabase } from "../shell/sqlite.ts";
 import { gitVersion } from "../shell/repository.ts";
 import { processSettlementUnproved } from "../shell/process.ts";
 import { retainUnprovedInfrastructureFailure, retainUnprovedProcessSettlement, requireRuntimeProcessSettlement, requireRepositorySourceAvailable, createCoordinatorRuntimeOwner, type CoordinatorRuntimeOwner } from "./runtime.ts";
-import { commitDocumentation, createCoordinatorRuntime, createWorkItem, getDocumentationGitStatus, getRun, getWorkItem, getWorkItemSource, getWorkItemSourceDiagnostics, listArtifacts, listCurrentLifecycleArtifacts, listProjects, listWorkItemSchemas, listRunEvents, listRuns, listWorkItems, readReferencedEvidence, recoverInterruptedRuns, reconcileSources, reconcileAcceptanceSource, resumeWorkItem, saveSource, saveSourceBody, resumeStageAfterSourceWrite, staleAuthorityOwnerForFailure, setArchived, startCurrentExecutionTask, startStageRun, pauseCoordinatorScheduler, stopCoordinatorScheduler, submitRunInput, updateTitle, requestCoalescedRefill, type CoordinatorRuntime } from "./coordinator.ts";
+import { commitDocumentation, createCoordinatorRuntime, createWorkItem, getDocumentationGitStatus, getRun, getWorkItem, getWorkItemSource, getWorkItemSourceDiagnostics, listArtifacts, listCurrentLifecycleArtifacts, listProjects, listWorkItemSchemas, listRunEvents, listRuns, listWorkItems, readReferencedEvidence, recoverInterruptedRuns, reconcileSources, reconcileAcceptanceSource, resumeWorkItem, saveSource, saveSourceBody, resumeStageAfterSourceWrite, staleAuthorityOwnerForFailure, setArchived, pauseCoordinatorScheduler, stopCoordinatorScheduler, submitRunInput, updateTitle, requestCoalescedRefill, type CoordinatorRuntime } from "./coordinator.ts";
 import { activateSavedOpenCodeAccount, cancelSavedOpenCodeAccountLogin, openCodeAccountState, pollSavedOpenCodeAccountLogin, removeSavedOpenCodeAccount, renameSavedOpenCodeAccount, startSavedOpenCodeAccountLogin, stopSavedOpenCodeAccountControl } from "./opencode-account.ts";
 import { agentInstructionsModelReadiness, agentInstructionsState, saveAgentInstructionsExpected, connectRepository, updateRepositoryGitIdentity, disconnectRepository, migrateWorkItemDocumentRoot, orderConfigState, reconcileCoherentRepositorySources, reconcileExactRepositorySources, resumeSchedulerForReadiness, runReadyCoordinatorTick, updateConfiguredModel, updateReferenceRoots } from "./settings.ts";
 
 import { connectedRepositoryStates } from "./settings-readiness.ts";
 import { sourceDiagnosticForFailure } from "./source-observation.ts";
 import { requireDurableCoordinatorOwnership } from "./approval-authority.ts";
-import { adoptArtifactProposal, observeProposalAdoptionEligibility, readArtifactProposalTarget, rejectArtifactProposal } from "./proposal-publication.ts";
+import { observeProposalAdoptionEligibility, readArtifactProposalTarget } from "./proposal-publication.ts";
 import { listExecutionTasks, observeApprovalArtifacts, observeApprovalHistory, observeCurrentApproval, observeExecutionAuthorityCurrentness, observeSignoffPackageArtifacts, signOffWorkItem, signoffPackageForWorkItem } from "./approval-authority.ts";
 import { acceptanceObservationCodeForFailure, observeCandidateReviewEvents } from "./candidate-proof.ts";
 import { reconcileWorkItemAuthority } from "./authority-reconciliation.ts";
 import { observeStageAuthorityCurrentness, reconcileStageAuthority } from "./stage-currentness.ts";
-import { submitStageDecision } from "./stage-settlement.ts";
+import { submitStageDecision } from "./stage.ts";
 import { cancelRun } from "./run-control";
-import { recordCandidateReviewDecision, resumeQaVerification, prepareAcceptanceTestCopy } from "./qa-settlement";
+import { resumeQaVerification } from "./qa-settlement";
 import { readArtifactContent, saveArtifactContent } from "./artifact-commands";
 import { reconcileExecutionAuthority, observeExecutionTaskActionEligibility } from "./execution-actions";
-import { availableOpenCodeModels, inspectRepositoryCandidate, installationReadiness, readyRepositoryRoots, requireExecutionReadiness, requireStageRunReadiness } from "./settings-readiness";
+import { availableOpenCodeModels, inspectRepositoryCandidate, installationReadiness, readyRepositoryRoots, requireExecutionReadiness } from "./settings-readiness";
 import { originalInstructionApprovalId, readRunModelSelection } from "./instruction-binding";
 
 const connectTokenLifetimeMillis = 60_000;
@@ -568,22 +568,6 @@ const actionEligibilityResponse = async (
   ));
 };
 
-const startStageRunResponse = async (
-  owner: CoordinatorRuntimeOwner,
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-  request: Request,
-): Promise<Response> => {
-  const command = await parseRequest(async () =>
-    StartWorkItemRunSchema.parse(await readJsonBody(request))
-  );
-  requireOpenCodeAccountStableForRunStart(owner);
-  await requireStageRunReadiness(owner, workItemId);
-  requireOpenCodeAccountStableForRunStart(owner);
-  if (owner.current !== runtime) throw new TypeError("Order configuration changed before Run start");
-  return jsonResponse(await startStageRun(runtime, workItemId, command), 201);
-};
-
 const resumeWorkItemResponse = async (
   owner: CoordinatorRuntimeOwner,
   runtime: CoordinatorRuntime,
@@ -1016,27 +1000,9 @@ const routeApi = async (
       }
       return jsonResponse(await observeCandidateReviewEvents(runtime, workItemId, approvalId, sequence));
     }
-    if(parts[3]==="approvals"&&parts[5]==="qa"&&parts.length===7&&request.method==="POST") {
-      const approvalId=await parseRequest(()=>ApprovalIdSchema.parse(parts[4]));
-      const body=await readJsonBody(request);
-      // Historical REPORT/SUBMIT/RETEST_FAILED/DISPOSITION/ACCEPT have no
-      // current productive ingress; stale clients refuse without writes.
-      switch(parts[6]) {
-        case "reanalysis": {
-          const command=await parseRequest(()=>QaReanalysisCommandSchema.parse(body));
-          const {actor,expectedReviewSequence,expectedCandidateHash}=command;
-          const payload=command.reason==="NO_OP_CHALLENGE"
-            ? {tag:"REANALYSIS_REQUESTED" as const,reason:command.reason,candidateHash:command.expectedCandidateHash,findingIds:command.findingIds,owner:command.owner,rationale:command.rationale}
-            : {tag:"REANALYSIS_REQUESTED" as const,reason:command.reason,candidateHash:null,findingIds:command.findingIds,owner:command.owner,rationale:command.rationale};
-          return jsonResponse(await recordCandidateReviewDecision(runtime,workItemId,approvalId,expectedCandidateHash,expectedReviewSequence,actor,payload,requestCoalescedRefill));
-        }
-        case "prepare-test-copy": {
-          const {expectedCandidateHash,expectedReviewSequence,taskId,candidateEventId}=await parseRequest(()=>QaPrepareTestCopyCommandSchema.parse(body));
-          return jsonResponse(await prepareAcceptanceTestCopy(runtime,workItemId,approvalId,expectedCandidateHash,expectedReviewSequence,taskId,candidateEventId));
-        }
-        default: throw badRequest("unknown QA command");
-      }
-    }
+    // Ordinary human QA/report/submit/retest/accept and candidate-acceptance
+    // routes are retired. Exact QA Resume/Hold, read-only QA evidence and the
+    // coordinator-owned correction loop remain at their canonical owners.
     if (parts[3] === "stage-decision" && parts.length === 4 && request.method === "POST") {
       const body = await readJsonBody(request);
       const command = await parseRequest(() => StageDecisionCommandSchema.parse(body));
@@ -1069,13 +1035,11 @@ const routeApi = async (
     if (parts[3] === "signoff-package" && parts.length === 4 && request.method === "GET") {
       return jsonResponse(await signoffPackageForWorkItem(runtime, workItemId));
     }
-    if (parts[3] === "runs" && parts.length === 4) {
-      if (request.method === "GET") {
-        return jsonResponse(listRuns(runtime, workItemId));
-      }
-      if (request.method === "POST") {
-        return startStageRunResponse(owner, runtime, workItemId, request);
-      }
+    // The manual productive Start route is retired. Stage Runs are admitted
+    // only through exact internal continuation, conformance and scheduler law;
+    // historical Run inspection remains read-only on GET.
+    if (parts[3] === "runs" && parts.length === 4 && request.method === "GET") {
+      return jsonResponse(listRuns(runtime, workItemId));
     }
     if (parts[3] === "resume" && parts.length === 4 && request.method === "POST") {
       return resumeWorkItemResponse(owner, runtime, workItemId, request);
@@ -1182,24 +1146,6 @@ const routeApi = async (
       throw badRequest("unsupported proposal-target query");
     }
     return rawResponse(readArtifactProposalTarget(runtime, proposalEventId));
-  }
-
-  if (
-    parts[0] === "api" &&
-    parts[1] === "run-events" &&
-    parts[2] &&
-    parts.length === 4 &&
-    request.method === "POST"
-  ) {
-    const proposalEventId = await parseRequest(() => RunEventIdSchema.parse(parts[2]));
-    const body = await readJsonBody(request);
-    requireKeys(body, []);
-    if (parts[3] === "adopt") {
-      return jsonResponse(await adoptArtifactProposal(runtime, proposalEventId));
-    }
-    if (parts[3] === "reject") {
-      return jsonResponse(rejectArtifactProposal(runtime, proposalEventId));
-    }
   }
 
   if (
