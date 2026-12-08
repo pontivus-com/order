@@ -300,8 +300,7 @@ export type AcceptanceDecision =
   | Readonly<{ tag: "PROCESSING" }>
   | Readonly<{ tag: "QUEUED"; submissionId: CandidateReviewEventId }>
   | Readonly<{ tag: "HELD"; roundEventId: CandidateReviewEventId; holdEventId: CandidateReviewEventId }>
-  | Readonly<{ tag: "REANALYSE_NO_OP" | "SUBMIT_FINDINGS" | "RETEST"; findingIds: readonly CandidateReviewEventId[] }>
-  | Readonly<{ tag: "ACCEPT" }>;
+  | Readonly<{ tag: "REANALYSE_NO_OP"; findingIds: readonly CandidateReviewEventId[] }>;
 
 type FindingDisposition = "OPEN" | "RETEST_REQUIRED" | "RETEST_FAILED" | "DISPOSED";
 
@@ -393,15 +392,9 @@ const foldCandidateReview = (
     }
     return null;
   };
-  const currentReviewerRuns = (): ReadonlySet<Run["id"]> => {
-    const allowed = new Set<Run["id"]>();
-    for (const [, id] of members ?? []) {
-      const member = runEvents.find(event => event.id === id);
-      if (member === undefined) continue;
-      for (const runId of candidateEvidenceLineage(member, runs, runEvents)) allowed.add(runId);
-    }
-    return allowed;
-  };
+  // One canonical current-round lineage derivation, shared with proof settlement.
+  const currentReviewerRuns = (): ReadonlySet<Run["id"]> =>
+    reviewerRunIdsForRound(history, rounds, runs, runEvents);
   for (const entry of history) {
     const event = entry.event;
     if (terminal) throw new TypeError("review history cannot follow a terminal decision");
@@ -565,9 +558,10 @@ const foldCandidateReview = (
           const match = assessmentEvent.qaAssessments?.find(value => value.findingId === binding.findingId);
           if (match === undefined || match.evidence.length === 0)
             throw new TypeError("retained finding lacks an admitted current assessment with evidence");
-          if (findings.get(binding.findingId) !== "DISPOSED" &&
-              match.verdict !== "SATISFIED" && match.verdict !== "NOT_REPRODUCED")
-            throw new TypeError("unresolved retained finding prevents verification");
+          // The positive verdict is mandatory even for a finding whose fold
+          // state is DISPOSED: a disposition is not independent proof.
+          if (match.verdict !== "SATISFIED" && match.verdict !== "NOT_REPRODUCED")
+            throw new TypeError("retained finding lacks independent positive verification");
         }
         break;
       }
@@ -697,54 +691,9 @@ const currentAcceptanceReview = (input: AcceptanceDecisionInput) => {
   return review.terminal ? null : { history, ...review };
 };
 
-// Per-action admission is independent of the primary decision; a historical
-// selection cannot exercise current authority even if the primary action exists.
-export const candidateMemberActionIsAdmitted = (
-  input: AcceptanceDecisionInput, selectedCurrent: boolean,
-  action: "REPORT" | "PREPARE_TEST_COPY", taskId: ExecutionTaskId, candidateEventId: RunEventId,
-): boolean => {
-  if (!selectedCurrent) return false;
-  const review = currentAcceptanceReview(input);
-  if (review === null || review.submission !== null ||
-      !review.members?.some(([task, event]) => task === taskId && event === candidateEventId)) return false;
-  const member = requireUnique(input.runEvents.filter(value => value.id === candidateEventId), "exact current member proof missing");
-  return action === "REPORT"
-    ? member.event.tag === "CANDIDATE_RECORDED" || member.event.tag === "TASK_ALREADY_SATISFIED"
-    : member.event.tag === "CANDIDATE_RECORDED";
-};
-
-export const candidateFindingActionIsAdmitted = (
-  input: AcceptanceDecisionInput, selectedCurrent: boolean,
-  action: "WITHDRAW" | "RETEST", findingId: CandidateReviewEventId,
-): boolean => {
-  if (!selectedCurrent) return false;
-  const review = currentAcceptanceReview(input);
-  if (review === null || review.submission !== null) return false;
-  return action === "WITHDRAW" ? review.withdrawalIsAdmitted(findingId) : review.findings.get(findingId) === "RETEST_REQUIRED";
-};
-
-export const candidateSubmitIsAdmitted = (
-  input: AcceptanceDecisionInput, selectedCurrent: boolean, findingIds: readonly CandidateReviewEventId[],
-): boolean => {
-  if (!selectedCurrent || findingIds.length === 0 || new Set(findingIds).size !== findingIds.length) return false;
-  const review = currentAcceptanceReview(input);
-  if (review === null || review.submission !== null) return false;
-  const reportTasks = new Set<ExecutionTaskId>();
-  for (const id of findingIds) {
-    const state = review.findings.get(id);
-    if (state !== "OPEN" && state !== "RETEST_FAILED") return false;
-    const report = review.history.find(value => value.id === id);
-    if (report?.event.tag !== "REPORT") return false;
-    const taskId = report.event.taskId;
-    const member = review.members?.find(([task]) => task === taskId);
-    if (member === undefined || !input.runEvents.some(value => value.id === member[1] && value.event.tag === "CANDIDATE_RECORDED")) return false;
-    reportTasks.add(taskId);
-  }
-  // The no-op challenge is the higher primary decision, so the ordinary
-  // submission action cannot bypass the exact required PLAN return.
-  const decision = deriveAcceptanceDecision(input);
-  return decision.tag === "SUBMIT_FINDINGS" && reportTasks.size === 1 && findingIds.every(id => decision.findingIds.includes(id));
-};
+// CL-R06: REPORT/SUBMIT/RETEST/WITHDRAW/ACCEPT are retained historical event
+// meanings only. They have no current human QA ingress; no ordinary QA/candidate
+// acceptance action predicate exists in the current flow.
 
 // The observation is supplied by the existing typed HTTP/authority boundary.
 // History alone never grants a current operator action.
@@ -776,11 +725,11 @@ export const deriveAcceptanceDecision = (input: AcceptanceDecisionInput): Accept
     return input.runEvents.some(value => value.id === memberId && value.event.tag === "TASK_ALREADY_SATISFIED");
   });
   if (noOps.length > 0) return { tag: "REANALYSE_NO_OP", findingIds: noOps.map(entry => entry.id) };
-  const open = unresolved.filter(entry => findings.get(entry.id) === "OPEN" || findings.get(entry.id) === "RETEST_FAILED");
-  if (open.length > 0) return { tag: "SUBMIT_FINDINGS", findingIds: open.map(entry => entry.id) };
-  const retest = unresolved.filter(entry => findings.get(entry.id) === "RETEST_REQUIRED");
-  if (retest.length > 0) return { tag: "RETEST", findingIds: retest.map(entry => entry.id) };
-  return { tag: "ACCEPT" };
+  // Retained OPEN/RETEST findings are drained under their original human event
+  // law, not by a new ordinary QA command. Current settlement is coordinator-
+  // owned VERIFIED / VERIFICATION_HELD / QA_REVIEW_REQUESTED only.
+  void findings;
+  return { tag: "NONE" };
 };
 
 // Exact canonical facts supplying the current QA proof. Callers pass the
@@ -799,21 +748,6 @@ type QaRoundEvent = Readonly<Omit<CandidateReviewEvent, "event"> & {
   event: Extract<CandidateReviewEvent["event"], { tag: "OPENED" | "REVIEW_COMPLETED" }>;
 }>;
 
-// The current reviewer lineage is the union of exact current member lineages.
-// A retained finding may be discharged only by an admitted assessment inside
-// that lineage, never by a historical label or a different candidate.
-const currentReviewerRunIds = (proof: CandidateProofFacts): ReadonlySet<Run["id"]> => {
-  const allowed = new Set<Run["id"]>();
-  for (const round of proof.rounds.values()) {
-    for (const [, eventId] of round) {
-      const member = proof.runEvents.find(value => value.id === eventId);
-      if (member === undefined) continue;
-      for (const runId of candidateEvidenceLineage(member, proof.runs, proof.runEvents)) allowed.add(runId);
-    }
-  }
-  return allowed;
-};
-
 export const currentQaRound = (proof: CandidateProofFacts): Readonly<{
   round: QaRoundEvent;
   members: CandidateMembers;
@@ -829,6 +763,33 @@ export const currentQaRound = (proof: CandidateProofFacts): Readonly<{
   return { round: { ...round, event: roundEvent }, members };
 };
 
+/** P6 §38: one canonical current reviewer-lineage derivation over the exact
+ * current candidate round only. Historical rounds stay inspectable but carry
+ * no current authority. RunEvent and CandidateReviewEvent sequences are
+ * independent domains and are never compared to one another. */
+export const reviewerRunIdsForRound = (
+  history: readonly CandidateReviewEvent[],
+  rounds: ReadonlyMap<CandidateReviewEventId, CandidateMembers>,
+  runs: readonly Run[],
+  runEvents: readonly RunEvent[],
+): ReadonlySet<Run["id"]> => {
+  const current = history.findLast(value =>
+    value.event.tag === "OPENED" || value.event.tag === "REVIEW_COMPLETED");
+  if (current === undefined) throw new TypeError("current QA round missing");
+  const members = rounds.get(current.id);
+  if (members === undefined) throw new TypeError("current QA membership missing");
+  const allowed = new Set<Run["id"]>();
+  for (const [, eventId] of members) {
+    const member = runEvents.find(value => value.id === eventId);
+    if (member === undefined) continue;
+    for (const runId of candidateEvidenceLineage(member, runs, runEvents)) allowed.add(runId);
+  }
+  return allowed;
+};
+
+export const currentReviewerRunIds = (proof: CandidateProofFacts): ReadonlySet<Run["id"]> =>
+  reviewerRunIdsForRound(proof.history, proof.rounds, proof.runs, proof.runEvents);
+
 // Bind every retained REPORT to one admitted independent assessment in the
 // exact current reviewer lineage. An unresolved or stale obligation returns
 // null so settlement cannot fabricate a disposition or waive a signed finding.
@@ -840,11 +801,16 @@ export const verifiedLegacyFindingsForProof = (
   const allowed = currentReviewerRunIds(proof);
   const bindings: { findingId: CandidateReviewEventId; assessmentEventId: RunEventId }[] = [];
   for (const findingId of findingIds) {
+    // §38.2/38.3: only an exact independent positive verdict with applicable
+    // evidence on the same assessment discharges a retained finding. Negative,
+    // foreign, stale, superseded or inapplicable assessments cannot prove it.
     const admitted = proof.runEvents.filter(value =>
       (value.event.tag === "REVIEW_PASSED" || value.event.tag === "REVIEW_FAILED") &&
       allowed.has(value.runId) &&
       value.event.qaAssessments?.some(assessment =>
-        assessment.findingId === findingId && assessment.evidence.length > 0));
+        assessment.findingId === findingId &&
+        (assessment.verdict === "SATISFIED" || assessment.verdict === "NOT_REPRODUCED") &&
+        assessment.evidence.length > 0));
     if (admitted.length === 0) return null;
     bindings.push({ findingId, assessmentEventId: admitted.at(-1)!.id });
   }
@@ -862,36 +828,45 @@ export const repairableQaDefect = (proof: CandidateProofFacts): Readonly<{
   evidence: readonly RunEventId[];
   rationale: string;
 }> | null => {
-  if (currentQaReviewRequest(proof.approval.id, proof.history, proof.rounds,
-      proof.tasks, proof.runs, proof.runEvents) !== null) return null;
+  const request = currentQaReviewRequest(proof.approval.id, proof.history, proof.rounds,
+    proof.tasks, proof.runs, proof.runEvents);
+  if (request === null || request.event.tag !== "QA_REVIEW_REQUESTED") return null;
   const allowed = currentReviewerRunIds(proof);
   const { members } = currentQaRound(proof);
-  const failed = proof.runEvents.findLast(value => value.event.tag === "REVIEW_FAILED" &&
-    allowed.has(value.runId) &&
-    value.event.qaAssessments?.some(assessment => assessment.verdict === "FAIL_REPAIRABLE" &&
-      assessment.evidence.length > 0));
+  // Causality is exact: the failed assessment belongs to the direct REVIEWER
+  // Run started for this request, carries the request identity as its finding,
+  // replays the exact current member and has its own independent evidence.
+  const failed = proof.runEvents.findLast(value =>
+    value.event.tag === "REVIEW_FAILED" && allowed.has(value.runId) &&
+    value.event.qaAssessments?.some(assessment =>
+      assessment.findingId === request.id &&
+      assessment.verdict === "FAIL_REPAIRABLE" && assessment.evidence.length > 0));
   if (failed === undefined || failed.event.tag !== "REVIEW_FAILED") return null;
-  if (proof.history.some(value => value.event.tag === "REVIEW_COMPLETED" && value.sequence > failed.sequence))
-    return null;
-  const assessment = failed.event.qaAssessments?.find(value => value.verdict === "FAIL_REPAIRABLE");
+  const assessment = failed.event.qaAssessments?.find(value =>
+    value.findingId === request.id && value.verdict === "FAIL_REPAIRABLE" &&
+    value.evidence.length > 0);
   if (assessment === undefined) return null;
-  // A later independent passing assessment of the same issue in that exact
-  // reviewer lineage means the defect was already repaired and re-proved.
-  if (proof.runEvents.some(value => value.id !== failed.id && value.event.tag === "REVIEW_PASSED" &&
-      allowed.has(value.runId) &&
-      value.event.qaAssessments?.some(candidate => candidate.findingId === assessment.findingId &&
-        (candidate.verdict === "SATISFIED" || candidate.verdict === "NOT_REPRODUCED"))))
-    return null;
+  const started = proof.history.find(value => value.event.tag === "REVIEW_STARTED" &&
+    value.event.submissionId === request.id && value.event.runId === failed.runId);
+  if (started === undefined || started.event.tag !== "REVIEW_STARTED") return null;
+  // A genuinely superseding success is admitted only through its exact causal
+  // successor completion in the CandidateReviewEvent domain. No RunEvent
+  // chronology and no unrelated earlier success can suppress a needed repair.
+  if (proof.history.some(value => value.event.tag === "REVIEW_COMPLETED" &&
+      value.event.submissionId === request.id)) return null;
   const run = proof.runs.find(value => value.id === failed.runId);
-  if (run === undefined || run.role !== "REVIEWER" || run.executionTaskId === null) return null;
+  if (run === undefined || run.role !== "REVIEWER" || run.executionTaskId === null ||
+      run.triggerEventId === null) return null;
   const task = proof.tasks.find(value => value.id === run.executionTaskId);
   const member = members.find(value => value[0] === run.executionTaskId);
-  if (task === undefined || member === undefined || task.acceptanceRefs.length === 0) return null;
+  if (task === undefined || member === undefined || task.acceptanceRefs.length === 0 ||
+      member[1] !== run.triggerEventId ||
+      !request.event.acceptanceRefs.every(ref => task.acceptanceRefs.includes(ref))) return null;
   return {
     taskId: task.id,
     candidateEventId: member[1],
-    acceptanceRefs: task.acceptanceRefs,
-    evidence: [failed.id],
-    rationale: failed.event.summary,
+    acceptanceRefs: request.event.acceptanceRefs,
+    evidence: request.event.evidence,
+    rationale: request.event.rationale,
   };
 };

@@ -180,8 +180,6 @@ export type WorkItemTransitionCause =
       outcome: "CANDIDATE_DONE" | "ALREADY_SATISFIED";
     }>
   | Readonly<{ tag: "QA_REVIEW_STARTED" }>
-  // Retained historical human acceptance; never emitted by the current flow.
-  | Readonly<{ tag: "CANDIDATE_ACCEPTED" }>
   // P6 §38 current coordinator settlement (actor null).
   | Readonly<{ tag: "CANDIDATE_VERIFIED" }>
   | Readonly<{ tag: "QA_VERIFICATION_HELD" }>
@@ -267,9 +265,6 @@ export const transitionWorkItem = (
     case "QA_REVIEW_STARTED":
       if (workItem.stage !== "AWAITING_ACCEPTANCE" || workItem.status !== "ACTIVE") throw new TypeError("QA_REVIEW_STARTED requires active Acceptance");
       return lifecycleTuple("EXECUTION", "ACTIVE", null);
-    case "CANDIDATE_ACCEPTED":
-      if (workItem.stage !== "AWAITING_ACCEPTANCE" || workItem.status !== "ACTIVE") throw new TypeError("CANDIDATE_ACCEPTED requires active Acceptance");
-      return lifecycleTuple("COMPLETE", "COMPLETE", "CANDIDATE_DONE");
     case "CANDIDATE_VERIFIED":
       if (workItem.stage !== "AWAITING_ACCEPTANCE" || workItem.status !== "ACTIVE") throw new TypeError("CANDIDATE_VERIFIED requires active Acceptance");
       return lifecycleTuple("COMPLETE", "COMPLETE", "CANDIDATE_DONE");

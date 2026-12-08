@@ -1,5 +1,6 @@
-import { artifactProposalMatchesAdmittedTuple, type AdmittedArtifactProposalTuple, type ArtifactRef, type Run, type RunEvent, type RunId, type RunEventId, type RunEventPayload, type Sha256, type StageCompletion, type StageProviderBatchRejectionCode, type UpstreamReturnStage, type WorkItem } from "./contracts.ts";
+import { artifactProposalMatchesAdmittedTuple, type AdmittedArtifactProposalTuple, type ArtifactRef, type Run, type RunEvent, type RunId, type RunEventId, type RunEventPayload, type Sha256, type StageCompletion, type StageDecision, type StageProviderBatchRejectionCode, type UpstreamReturnStage, type WorkItem, type WorkItemId, type WorkStage } from "./contracts.ts";
 import { canonicalJson, latestCurrentStageRun, orderedEvents } from "./canonical.ts";
+import { stageRank } from "./lifecycle.ts";
 
 export type { UpstreamReturnStage } from "./contracts.ts";
 
@@ -166,138 +167,337 @@ const artifactProposalPayload = (
   }
   return true;
 };
-export const deriveProposalDecision = (
-  events: readonly RunEvent[],
-): ProposalDecision => {
-  const eventIds = new Set<RunEventId>();
-  let priorSequence = 0;
-  for (const event of events) {
-    if (eventIds.has(event.id) || event.sequence <= priorSequence) {
-      throw new TypeError("proposal history must be unique and ordered");
-    }
-    eventIds.add(event.id);
-    priorSequence = event.sequence;
-  }
-  const created = events.filter(
-    (event) => event.event.tag === "ARTIFACT_PROPOSAL_CREATED",
-  );
-  const dispositions = events.filter(
-    (event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED",
-  );
-  const adoptions = events.filter(
-    (event) => event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
-  );
-  const proposalById = new Map(created.map((proposal) => [proposal.id, proposal] as const));
-
-  for (const control of [...dispositions, ...adoptions]) {
-    const proposalEventId =
-      control.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
-      control.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"
-        ? control.event.proposalEventId
-        : null;
-    const proposal = proposalEventId === null
-      ? undefined
-      : proposalById.get(proposalEventId);
-    if (proposal === undefined) {
-      throw new TypeError("proposal control event references unknown proposal");
-    }
-    if (control.sequence <= proposal.sequence) {
-      throw new TypeError("proposal control event precedes its proposal");
-    }
-  }
-
-  for (const proposal of created) {
-    const proposalDispositions = dispositions.filter(
-      (event) =>
-        event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-        event.event.proposalEventId === proposal.id,
-    );
-    const proposalAdoptions = adoptions.filter(
-      (event) =>
-        event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
-        event.event.proposalEventId === proposal.id,
-    );
-    if (proposalDispositions.length > 1) {
-      throw new TypeError("proposal has duplicate disposition");
-    }
-    if (proposalAdoptions.length > 1) {
-      throw new TypeError("proposal has duplicate adoption intent");
-    }
-
-    const disposition = proposalDispositions[0];
-    const adoption = proposalAdoptions[0];
-    if (
-      disposition !== undefined &&
-      adoption !== undefined &&
-      adoption.sequence >= disposition.sequence
-    ) {
-      throw new TypeError("proposal adoption intent must precede disposition");
-    }
-    if (
-      disposition?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-      disposition.event.disposition === "ADOPTED" &&
-      adoption === undefined
-    ) {
-      throw new TypeError("adopted proposal requires durable adoption intent");
-    }
-    if (
-      disposition?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-      disposition.event.disposition === "REJECTED" &&
-      adoption !== undefined
-    ) {
-      throw new TypeError("rejected proposal cannot have adoption intent");
-    }
-  }
-
-  const unresolved = created.filter(
-    (proposal) =>
-      !dispositions.some(
-        (event) =>
-          event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-          event.event.proposalEventId === proposal.id,
-      ),
-  );
-  if (unresolved.length === 0) return { tag: "NONE" };
-  if (unresolved.length !== 1) {
-    throw new TypeError("Run has multiple unresolved lifecycle proposals");
-  }
-  const proposal = unresolved[0]!;
-  const adoption = adoptions.filter(
-    (event) =>
-      event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
-      event.event.proposalEventId === proposal.id,
-  );
-  return adoption.length === 1
-    ? { tag: "ADOPTION_IN_PROGRESS", proposalEventId: proposal.id }
-    : { tag: "PENDING", proposalEventId: proposal.id };
-};
 type WorkingDraft = Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }> & {
   readonly supersedesProposalEventId?: RunEventId | null;
 };
-/** P6 §10/§11.1: a replacement is a complete diff against the same proved base,
- * naming the exact current unaccepted head it supersedes. Retired encodings
- * (no supersedesProposalEventId) are historical and cannot be current heads. */
+const draftSupersedes = (event: RunEvent): RunEventId | null | undefined =>
+  event.event.tag === "ARTIFACT_PROPOSAL_CREATED"
+    ? (event.event as WorkingDraft).supersedesProposalEventId
+    : undefined;
+
+/** P6 §11: the one admitted current working-draft head over the exact linked
+ * STAGE lineage. Callers pass the admitted linked runs and their events; the
+ * derivation alone decides what is current, never a timestamp or a filename. */
+export type AdmittedDraftStage = Extract<WorkStage, "R1" | "R2" | "DESIGN" | "PLAN" | "R3">;
+export type DraftHeadInput = Readonly<{
+  workItemId: WorkItemId;
+  stage: AdmittedDraftStage;
+  runs: readonly Run[];
+  events: readonly RunEvent[];
+}>;
+export type CurrentDraftHead = Readonly<{
+  proposal: RunEvent & { event: WorkingDraft };
+  run: Run;
+}>;
+
+const admittedDraftChain = (input: DraftHeadInput): readonly Run[] => {
+  const byRun = new Map<RunId, RunEvent[]>();
+  const ids = new Set<RunEventId>();
+  for (const event of input.events) {
+    if (ids.has(event.id)) throw new TypeError("linked draft history has duplicate RunEvents");
+    ids.add(event.id);
+    const list = byRun.get(event.runId) ?? [];
+    list.push(event);
+    byRun.set(event.runId, list);
+  }
+  for (const [runId, list] of byRun) {
+    const ordered = [...list].sort((left, right) => left.sequence - right.sequence);
+    orderedEvents({ id: runId }, ordered);
+    byRun.set(runId, ordered);
+  }
+  const stageRuns = input.runs
+    .filter((run) => run.workItemId === input.workItemId && run.role === "STAGE" && run.stage === input.stage)
+    .sort((left, right) =>
+      right.attempt - left.attempt ||
+      right.startedAt.localeCompare(left.startedAt) ||
+      right.id.localeCompare(left.id));
+  const current = stageRuns[0];
+  if (current === undefined) return [];
+  const chain: Run[] = [];
+  const seen = new Set<RunId>();
+  let cursor: Run | undefined = current;
+  for (;;) {
+    if (cursor === undefined) break;
+    if (seen.has(cursor.id)) throw new TypeError("linked STAGE draft lineage is cyclic");
+    seen.add(cursor.id);
+    chain.push(cursor);
+    const start: RunEvent | undefined = (byRun.get(cursor.id) ?? [])
+      .find((event) => event.event.tag === "STAGE_STARTED");
+    const predecessorId: RunId | null | undefined =
+      start !== undefined && start.event.tag === "STAGE_STARTED"
+        ? start.event.continuedFromRunId : null;
+    if (predecessorId === null || predecessorId === undefined) break;
+    const predecessor: Run | undefined = stageRuns.find((run) => run.id === predecessorId);
+    if (predecessor === undefined || predecessor.attempt >= cursor.attempt) {
+      throw new TypeError("linked STAGE draft predecessor is missing or not earlier");
+    }
+    cursor = predecessor;
+  }
+  return chain;
+};
+
+/** P6 §11.1: one current unaccepted head, excluding superseded, disposed,
+ * foreign and retired drafts. Durable publication intent is a separate fact,
+ * consumed by the decision and by supersession admission; it never creates a
+ * second head. Candidate-review sequences are a different domain and are never
+ * compared here. */
+export const currentUnacceptedDraftHead = (input: DraftHeadInput): CurrentDraftHead | null => {
+  const chain = admittedDraftChain(input);
+  if (chain.length === 0) return null;
+  const admittedRunIds = new Set(chain.map((run) => run.id));
+  const events = input.events.filter((event) => admittedRunIds.has(event.runId));
+  const created = events.filter((event) => event.event.tag === "ARTIFACT_PROPOSAL_CREATED");
+  const controls = events.filter((event) =>
+    event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
+    event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED");
+  const proposalById = new Map(created.map((proposal) => [proposal.id, proposal] as const));
+  for (const control of controls) {
+    if (control.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+        control.event.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED") continue;
+    const proposal = proposalById.get(control.event.proposalEventId);
+    if (proposal === undefined || control.runId !== proposal.runId ||
+        control.sequence <= proposal.sequence) {
+      throw new TypeError("proposal control event lacks its exact prior proposal");
+    }
+  }
+  const disposed = new Set<RunEventId>();
+  for (const event of events) {
+    if (event.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED") continue;
+    if (disposed.has(event.event.proposalEventId)) {
+      throw new TypeError("proposal has duplicate disposition");
+    }
+    disposed.add(event.event.proposalEventId);
+  }
+  const adopted = new Set<RunEventId>();
+  const adoptionByProposal = new Map<RunEventId, RunEvent>();
+  for (const event of events) {
+    if (event.event.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED") continue;
+    if (adopted.has(event.event.proposalEventId)) {
+      throw new TypeError("proposal has duplicate adoption intent");
+    }
+    adopted.add(event.event.proposalEventId);
+    adoptionByProposal.set(event.event.proposalEventId, event);
+  }
+  for (const event of events) {
+    if (event.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED") continue;
+    const adoption = adoptionByProposal.get(event.event.proposalEventId);
+    if (adoption !== undefined && adoption.runId === event.runId && adoption.sequence >= event.sequence) {
+      throw new TypeError("proposal adoption intent must precede disposition");
+    }
+    if (event.event.disposition === "ADOPTED" && adoption === undefined) {
+      throw new TypeError("adopted proposal requires durable adoption intent");
+    }
+    if (event.event.disposition === "REJECTED" && adoption !== undefined) {
+      throw new TypeError("rejected proposal cannot have adoption intent");
+    }
+  }
+  const currentEncoding = created.filter((event) => draftSupersedes(event) !== undefined);
+  const superseded = new Set<RunEventId>();
+  for (const event of currentEncoding) {
+    const prior = draftSupersedes(event);
+    if (prior === null || prior === undefined) continue;
+    if (!proposalById.has(prior)) throw new TypeError("draft supersedes a foreign proposal");
+    superseded.add(prior);
+  }
+  const heads = currentEncoding.filter((event) =>
+    !superseded.has(event.id) && !disposed.has(event.id));
+  if (heads.length === 0) return null;
+  if (heads.length !== 1) throw new TypeError("linked draft lineage has multiple unaccepted heads");
+  const proposal = heads[0]!;
+  const run = chain.find((candidate) => candidate.id === proposal.runId);
+  if (run === undefined || run.workItemId !== input.workItemId || run.stage !== input.stage) {
+    throw new TypeError("draft head has foreign Run lineage");
+  }
+  // Every supersession step is one correlated identity over the admitted chain.
+  let cursor: RunEvent = proposal;
+  for (;;) {
+    const priorId = draftSupersedes(cursor);
+    if (priorId === undefined || priorId === null) break;
+    const prior = proposalById.get(priorId);
+    const head = cursor.event;
+    const previous = prior?.event;
+    if (prior === undefined || head.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
+        previous?.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
+        previous.role !== head.role ||
+        previous.authorityLayer !== head.authorityLayer ||
+        previous.targetPath !== head.targetPath ||
+        previous.baseSha256 !== head.baseSha256 ||
+        !chain.some((candidate) => candidate.id === prior.runId)) {
+      throw new TypeError("draft supersession breaks exact role/layer/path/base lineage");
+    }
+    cursor = prior;
+  }
+  return { proposal, run } as CurrentDraftHead;
+};
+
+/** The single decision phase derived from the one current head. */
+export const deriveProposalDecision = (input: DraftHeadInput): ProposalDecision => {
+  const head = currentUnacceptedDraftHead(input);
+  if (head === null) return { tag: "NONE" };
+  const chain = admittedDraftChain(input);
+  const admittedRunIds = new Set(chain.map((run) => run.id));
+  const pendingProposals = input.events.filter((event) =>
+    admittedRunIds.has(event.runId) && draftSupersedes(event) !== undefined &&
+    !input.events.some((control) => control.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+      control.event.proposalEventId === event.id));
+  if (pendingProposals.length !== 1 || pendingProposals[0]?.id !== head.proposal.id) {
+    throw new TypeError("linked draft lineage has multiple or inconsistent unresolved proposals");
+  }
+  const adoption = input.events.some((event) =>
+    event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
+    event.event.proposalEventId === head.proposal.id);
+  return adoption
+    ? { tag: "ADOPTION_IN_PROGRESS", proposalEventId: head.proposal.id }
+    : { tag: "PENDING", proposalEventId: head.proposal.id };
+};
+
+/** P6 §11.1: a replacement is one complete diff against the same proved base,
+ * naming the exact current unaccepted head. Retired encodings and durable
+ * publication intent are never superseded. */
 export const proposalSupersessionIsAdmitted = (
-  run: Run,
+  input: DraftHeadInput,
   proposal: WorkingDraft,
-  currentHead: RunEvent | null,
-  currentHeadRun: Run | null,
+  run: Run,
 ): boolean => {
   if (proposal.supersedesProposalEventId === undefined) return false;
-  if (currentHead === null || currentHeadRun === null) {
-    return proposal.supersedesProposalEventId === null;
-  }
-  if (currentHead.event.tag !== "ARTIFACT_PROPOSAL_CREATED") return false;
-  if (proposal.supersedesProposalEventId !== currentHead.id) return false;
-  const head = currentHead.event;
-  return currentHeadRun.id === run.id &&
-    currentHeadRun.workItemId === run.workItemId &&
-    currentHeadRun.stage === run.stage &&
-    head.role === proposal.role &&
-    head.authorityLayer === proposal.authorityLayer &&
-    head.targetPath === proposal.targetPath &&
-    head.baseSha256 === proposal.baseSha256;
+  if (deriveProposalDecision(input).tag === "ADOPTION_IN_PROGRESS") return false;
+  const head = currentUnacceptedDraftHead(input);
+  if (head === null) return proposal.supersedesProposalEventId === null;
+  if (head.proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") return false;
+  if (proposal.supersedesProposalEventId !== head.proposal.id) return false;
+  return head.run.id === run.id && head.run.workItemId === run.workItemId &&
+    head.run.stage === run.stage &&
+    head.proposal.event.role === proposal.role &&
+    head.proposal.event.authorityLayer === proposal.authorityLayer &&
+    head.proposal.event.targetPath === proposal.targetPath &&
+    head.proposal.event.baseSha256 === proposal.baseSha256;
 };
+/** P6 §§10/11.1/11: all exact facts one stage decision is admitted over.
+ * The caller resolves authority/material effects; this owner decides only
+ * whether the typed decision binds the exact current owner, run, outcome and
+ * reviewed target. Historical, superseded and foreign targets are refused. */
+export type StageDecisionInput = Readonly<{
+  workItem: Pick<WorkItem, "id" | "stage" | "status">;
+  run: Run;
+  runs: readonly Run[];
+  events: readonly RunEvent[];
+  artifacts: readonly ArtifactRef[];
+  completion: StageCompletion;
+  expectedRunEventSequence: number;
+  draftInput?: DraftHeadInput;
+  reachedStages?: readonly WorkStage[];
+}>;
+
+const owningStageRun = (input: StageDecisionInput): boolean =>
+  input.run.role === "STAGE" &&
+  (input.run.stage === input.workItem.stage ||
+    (input.workItem.stage === "AWAITING_SIGNOFF" && input.run.stage === "R3")) &&
+  input.run.workItemId === input.workItem.id &&
+  latestCurrentStageRun(input.workItem, input.runs)?.id === input.run.id;
+
+const exactLatestSequence = (input: StageDecisionInput): boolean =>
+  input.events.filter((event) => event.runId === input.run.id).at(-1)?.sequence ===
+    input.expectedRunEventSequence;
+
+const decisionTargetIsCurrent = (
+  input: StageDecisionInput,
+  target: Extract<StageDecision, { tag: "ACCEPT" }>["target"],
+): boolean => {
+  const draftInput = input.draftInput ?? draftInputForRun(input.run, input.events);
+  if (deriveProposalDecision(draftInput).tag === "ADOPTION_IN_PROGRESS") return false;
+  const head = currentUnacceptedDraftHead(draftInput);
+  switch (target.tag) {
+    case "PROPOSAL":
+      return head !== null && head.proposal.id === target.proposalEventId;
+    case "ARTIFACT": {
+      const artifact = input.artifacts.find((value) => value.id === target.artifactRefId);
+      return artifact !== undefined && artifact.workItemId === input.workItem.id &&
+        artifact.role === input.workItem.stage && head === null;
+    }
+  }
+};
+
+/** Only the exact current owning stage and Run may decide. A required question
+ * is discharged only by the exact non-null request identity. */
+export const stageDecisionIsAdmitted = (
+  input: StageDecisionInput,
+  decision: StageDecision,
+): boolean => {
+  if (!owningStageRun(input) || !exactLatestSequence(input)) return false;
+  if (input.workItem.status !== "ACTIVE" ||
+      (input.run.status !== "RUNNING" && input.run.status !== "WAITING_FOR_INPUT")) return false;
+  if (stageRunInteraction(input.run, input.events).tag !== "OPEN") return false;
+  if (unresolvedInputRequests(orderedEvents(input.run, input.events)).length !== 0) return false;
+  switch (decision.tag) {
+    case "ACCEPT": {
+      if (input.run.stage === "AWAITING_SIGNOFF") return false;
+      if (decision.outcomeEventId === null) return false;
+      const outcome = input.events.find((event) => event.id === decision.outcomeEventId);
+      if (outcome === undefined || outcome.runId !== input.run.id ||
+          outcome.event.tag !== "STAGE_OUTCOME_PROPOSED" ||
+          outcome.event.completion.stage !== input.workItem.stage ||
+          canonicalJson(outcome.event.completion) !== canonicalJson(input.completion)) return false;
+      if (!decisionTargetIsCurrent(input, decision.target)) return false;
+      return !input.events.some((event) => event.sequence > outcome.sequence && (
+        event.event.tag === "ARTIFACT_PROPOSAL_CREATED" ||
+        event.event.tag === "HUMAN_INPUT_REQUESTED" ||
+        event.event.tag === "STAGE_DECISION_RECORDED" ||
+        event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"));
+    }
+    case "RETURN":
+      return stageReturnIsAdmitted(input, decision);
+  }
+};
+
+/** RETURN binds the actual reached pre-signoff owner, ordered by the canonical
+ * stageRank, never an arbitrary jump or an inferred authority edit. */
+export const stageReturnIsAdmitted = (
+  input: StageDecisionInput,
+  decision: Extract<StageDecision, { tag: "RETURN" }>,
+): boolean => {
+  if (!owningStageRun(input) || !exactLatestSequence(input)) return false;
+  if (input.workItem.status !== "ACTIVE" && input.workItem.status !== "BLOCKED") return false;
+  if (stageRank(decision.returnTo) >= stageRank(input.workItem.stage)) return false;
+  if (input.reachedStages !== undefined && !input.reachedStages.includes(decision.returnTo)) return false;
+  if (decision.reason.trim().length === 0) return false;
+  return deriveProposalDecision(input.draftInput ?? draftInputForRun(input.run, input.events)).tag !== "ADOPTION_IN_PROGRESS";
+};
+
+/** Promotion requires proof of the exact still-current accepted outcome/target
+ * and the entitled conformance execution in the same admitted Run. */
+export const stageCompletionIsAdmitted = (input: StageDecisionInput): boolean => {
+  const history = orderedEvents(input.run, input.events.filter((event) => event.runId === input.run.id));
+  if (!owningStageRun(input) || input.run.status !== "COMPLETED") return false;
+  if (!stageAcceptanceIsCurrent(history, input.completion)) return false;
+  const accept = history.find((event) => event.event.tag === "STAGE_DECISION_RECORDED" &&
+    event.event.decision.tag === "ACCEPT");
+  if (accept === undefined || accept.event.tag !== "STAGE_DECISION_RECORDED" ||
+      accept.event.decision.tag !== "ACCEPT" ||
+      !decisionTargetIsCurrent(input, accept.event.decision.target)) return false;
+  if (history.some((event) => event.sequence > accept.sequence &&
+      (event.event.tag === "CONFORMANCE_FAILED" || event.event.tag === "STAGE_BLOCKED"))) return false;
+  const completion = history.find((event) => event.event.tag === "STAGE_COMPLETED");
+  const conformance = history.find((event) => event.event.tag === "CONFORMANCE_PASSED");
+  if (completion === undefined || conformance === undefined ||
+      completion.event.tag !== "STAGE_COMPLETED" || conformance.event.tag !== "CONFORMANCE_PASSED" ||
+      conformanceProofIsInvalid(input, completion, conformance)) return false;
+  return true;
+};
+const conformanceProofIsInvalid = (
+  input: StageDecisionInput,
+  completion: RunEvent,
+  conformance: RunEvent,
+): boolean =>
+  completion.sequence >= conformance.sequence ||
+  completion.event.tag !== "STAGE_COMPLETED" ||
+  conformance.event.tag !== "CONFORMANCE_PASSED" ||
+  completion.event.completion.stage !== input.run.stage ||
+  conformance.event.stage !== input.run.stage ||
+  completion.event.artifactRefIds.length !== 1 ||
+  conformance.event.outputArtifactRefIds.length !== 1 ||
+  completion.event.artifactRefIds[0] !== conformance.event.outputArtifactRefIds[0] ||
+  canonicalJson(completion.event.completion) !== canonicalJson(input.completion);
+
 /** No promotion without an exact, still-current human ACCEPT of the typed
  * outcome proposal. A later draft, question or competing decision invalidates
  * earlier consent; the entitled conformance turn itself does not. */
@@ -321,9 +521,17 @@ export const stageAcceptanceIsCurrent = (
     event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"
   ));
 };
+const draftInputForRun = (run: Run, events: readonly RunEvent[]): DraftHeadInput => ({
+  workItemId: run.workItemId,
+  stage: run.stage as AdmittedDraftStage,
+  runs: [run],
+  events,
+});
+
 /** One deterministic STAGE input decision; callers retain their own external proofs. */
 export const stageRunInputRefusal = (
   run: Run, events: readonly RunEvent[], requestEventId: RunEventId | null,
+  draftInput?: DraftHeadInput,
 ): string | null => {
   if (run.role !== "STAGE" || !["R1", "R2", "DESIGN", "PLAN", "R3"].includes(run.stage))
     return "human input is valid only for pre-signoff STAGE Runs";
@@ -332,7 +540,7 @@ export const stageRunInputRefusal = (
   // CL-SD02: an unaccepted working draft is material, not a turn-owning lock.
   // Questions, answers and revisions remain admitted while it is pending; only
   // a durable publication intent fences new input until it is reconciled.
-  if (deriveProposalDecision(events).tag === "ADOPTION_IN_PROGRESS")
+  if (deriveProposalDecision(draftInput ?? draftInputForRun(run, events)).tag === "ADOPTION_IN_PROGRESS")
     return "human input is unavailable while a publication intent owns the draft";
   const refusal = "human input is not admitted by the current STAGE interaction";
   if (!stageInputIsAdmitted(interaction, requestEventId)) return refusal;
@@ -364,6 +572,7 @@ export const proposalEligibilityMatchesCreated = (
 export const stageRunCancellationIsAdmitted = (
   run: Run,
   events: readonly RunEvent[],
+  draftInput?: DraftHeadInput,
 ): boolean => {
   if (
     run.role !== "STAGE" ||
@@ -375,7 +584,7 @@ export const stageRunCancellationIsAdmitted = (
   if (interaction.tag === "CLOSED") return false;
   // Cancellation settles/discards the exact unaccepted draft atomically, but
   // must never cancel away a durable accepted publication intent.
-  return deriveProposalDecision(orderedEvents(run, events)).tag !== "ADOPTION_IN_PROGRESS";
+  return deriveProposalDecision(draftInput ?? draftInputForRun(run, orderedEvents(run, events))).tag !== "ADOPTION_IN_PROGRESS";
 };
 export const stageProviderBatchRejectionCode = (
   run: Run,
@@ -384,6 +593,7 @@ export const stageProviderBatchRejectionCode = (
   permanentAuthorityProposalIsAdmitted: PermanentAuthorityProposalAdmission =
     () => false,
   admittedProposalTuples?: readonly AdmittedArtifactProposalTuple[],
+  draftInput?: DraftHeadInput,
 ): StageProviderBatchRejectionCode | null => {
   if (payloads.length === 0) return "EMPTY_BATCH";
 
@@ -429,16 +639,8 @@ export const stageProviderBatchRejectionCode = (
     // inspection history and cannot be superseded by a current turn.
     const draft = proposal as WorkingDraft;
     if (draft.supersedesProposalEventId !== undefined) {
-      if (deriveProposalDecision(priorEvents).tag === "ADOPTION_IN_PROGRESS") {
-        return "STALE_DRAFT_SUPERSESSION";
-      }
-      const created = priorEvents.filter((event) => event.event.tag === "ARTIFACT_PROPOSAL_CREATED");
-      const superseded = new Set(created.map((event) =>
-        (event.event as WorkingDraft).supersedesProposalEventId));
-      const head = created.findLast((event) => !superseded.has(event.id)) ?? null;
-      if (head === null) {
-        if (draft.supersedesProposalEventId !== null) return "STALE_DRAFT_SUPERSESSION";
-      } else if (draft.supersedesProposalEventId !== head.id) {
+      const input = draftInput ?? draftInputForRun(run, priorEvents);
+      if (!proposalSupersessionIsAdmitted(input, draft, run)) {
         return "STALE_DRAFT_SUPERSESSION";
       }
     }
@@ -602,6 +804,7 @@ export const validateStageProviderTurn = (
     () => false,
   historicalDecisionEvidence: readonly RunEvent[] = [],
   admittedProposalTuples?: readonly AdmittedArtifactProposalTuple[],
+  draftInput?: DraftHeadInput,
 ): void => {
   if (run.role !== "STAGE" || run.status !== "RUNNING") {
     throw new TypeError("provider turn requires RUNNING STAGE Run");
@@ -616,6 +819,7 @@ export const validateStageProviderTurn = (
     payloads,
     permanentAuthorityProposalIsAdmitted,
     admittedProposalTuples,
+    draftInput,
   );
   if (rejection !== null) {
     throw new TypeError(stageProviderBatchRejectionMessage(rejection));

@@ -1,4 +1,4 @@
-import { SignedTaskBlockSchema, qaAssessmentsAreAdmitted, type CandidateReviewEventId, type ApprovalId, type AuthorityRef, type ExecutionTask, type ExecutionTaskAction, type ExecutionTaskId, type ExecutionTaskState, type Run, type RunEvent, type RunEventId, type RunEventPayload, type RunEventPayloadTag, type RepositoryPath, type RunRole, type SignedTaskBlock, type ValidationClassification, type WorkItem, type WorkOutcome } from "./contracts.ts";
+import { SignedTaskBlockSchema, qaAssessmentsAreAdmitted, type ArtifactRef, type CandidateReviewEventId, type ApprovalId, type AuthorityRef, type EvidenceRef, type ExecutionTask, type ExecutionTaskAction, type ExecutionTaskId, type ExecutionTaskState, type Run, type RunEvent, type RunEventId, type RunEventPayload, type RunEventPayloadTag, type RunRole, type Sha256, type SignedTaskBlock, type ValidationClassification, type WorkItem, type WorkItemId, type WorkOutcome } from "./contracts.ts";
 import { runEventPayloadJsonSchemaTextForTags, runEventPayloadSchemaForTags, type RunEventPayloadJsonSchemaOptions } from "./provider-contract.ts";
 
 export const successfulTaskStates = new Set<ExecutionTaskState>([
@@ -566,7 +566,9 @@ export const admitSignedTaskBlockForSchema = (
   return block;
 };
 
-/** Only shared canonical owner/state conditions; execution entitlement and effects remain separate. */
+/** CL-R06: normal Start/Continue are scheduler-owned, not operator actions.
+ * Only genuine interruption/cancellation, resolved-hold Resume and exhausted
+ * entitlement recovery remain admitted operator predicates. */
 export const executionTaskActionIsAdmitted = (
   workItem: Pick<WorkItem, "stage" | "status">,
   task: Pick<ExecutionTask, "state">, action: ExecutionTaskAction,
@@ -574,40 +576,90 @@ export const executionTaskActionIsAdmitted = (
 ): boolean => {
   if (workItem.stage !== "EXECUTION") return false;
   switch (action) {
-    case "START": return workItem.status === "ACTIVE" && task.state === "TODO" && !active;
-    case "CONTINUE": return workItem.status === "ACTIVE" && task.state === "RUNNING" && latestRun !== null && !active;
+    case "START":
+    case "CONTINUE":
+      return false;
     case "CANCEL": return workItem.status === "ACTIVE" && task.state === "RUNNING" && latestRun !== null && active;
     case "RESUME": return task.state === "BLOCKED" && latestRun !== null && !active;
     case "RETURN_EXHAUSTED": return workItem.status === "BLOCKED" && task.state === "BLOCKED" && latestRun !== null && !active;
   }
 };
 
-type SignedTaskForSufficiency = Readonly<{
-  id: string;
-  acceptanceRefs: readonly AuthorityRef[];
-  gateIds: readonly string[];
-  changeSurface: readonly RepositoryPath[];
+/** P6 §38.1/§12: readiness and sign-off bind exact canonical identities. No
+ * criterion registry, gate-count proxy, change-surface overlap heuristic or
+ * inferred integration carrier is introduced. The resolver and material proof
+ * remain owned by C; this pure owner only admits what those exact inputs prove. */
+export type CriterionVerificationSignoff = Readonly<{
+  tasks: readonly Readonly<{
+    id: string;
+    acceptanceRefs: readonly AuthorityRef[];
+    gateIds: readonly string[];
+  }>[];
+  plan: Readonly<{ id: string; role: ArtifactRef["role"]; sha256: Sha256 }>;
+  r3: Readonly<{ id: string; role: ArtifactRef["role"]; sha256: Sha256 }>;
+  r3ConformanceOutputArtifactRefIds: readonly string[];
+  resolvedAcceptanceRefs: ReadonlySet<AuthorityRef>;
+  workItemSourceBound: boolean;
+  cumulativeBoundaries?: Readonly<Record<AuthorityRef, string>>;
 }>;
 
 export const assertCriterionVerificationSufficiency = (
-  tasks: readonly SignedTaskForSufficiency[],
+  input: CriterionVerificationSignoff,
 ): void => {
-  for (const task of tasks) {
+  if (input.plan.role !== "PLAN" || input.r3.role !== "R3" ||
+      input.plan.id.length === 0 || input.r3.id.length === 0 ||
+      input.plan.sha256.length === 0 || input.r3.sha256.length === 0 ||
+      !input.workItemSourceBound ||
+      !input.r3ConformanceOutputArtifactRefIds.includes(input.plan.id)) {
+    throw deterministicTaskBlockFailure(
+      "criterion verification requires exact current PLAN/R3, source and conformance binding");
+  }
+  const taskIds = new Set<string>();
+  const ownersByRef = new Map<AuthorityRef, string>();
+  for (const task of input.tasks) {
+    if (task.id.length === 0 || taskIds.has(task.id))
+      throw deterministicTaskBlockFailure("criterion verification requires unique signed task identities");
+    taskIds.add(task.id);
+    for (const ref of task.acceptanceRefs) {
+      // The existing canonical resolver is the sole admission authority for a
+      // criterion; an unresolved or ambiguous carrier cannot establish the
+      // proposition and refuses readiness/sign-off.
+      if (!input.resolvedAcceptanceRefs.has(ref))
+        throw deterministicTaskBlockFailure(`signed criterion ${ref} does not resolve through signed authority`);
+      const owner = ownersByRef.get(ref);
+      if (owner !== undefined && owner !== task.id) {
+        const boundary = input.cumulativeBoundaries?.[ref];
+        if (boundary === undefined || !taskIds.has(boundary))
+          throw deterministicTaskBlockFailure(`signed criterion ${ref} lacks one exact cumulative implementation boundary`);
+      } else {
+        ownersByRef.set(ref, task.id);
+      }
+    }
     if (task.acceptanceRefs.length > 0 && task.gateIds.length === 0)
       throw deterministicTaskBlockFailure(
         `signed task ${task.id} has acceptance criteria without an executable verification gate`);
   }
-  for (let index = 0; index < tasks.length; index++) {
-    for (let other = index + 1; other < tasks.length; other++) {
-      const left = tasks[index]!;
-      const right = tasks[other]!;
-      const shared = left.acceptanceRefs.filter(ref => right.acceptanceRefs.includes(ref));
-      if (shared.length === 0) continue;
-      const leftCumulative = right.changeSurface.every(path => left.changeSurface.includes(path));
-      const rightCumulative = left.changeSurface.every(path => right.changeSurface.includes(path));
-      if (!leftCumulative && !rightCumulative)
-        throw deterministicTaskBlockFailure(
-          `signed criterion ${shared[0]} has unproved cross-task integration`);
-    }
+  for (const [ref, boundary] of Object.entries(input.cumulativeBoundaries ?? {})) {
+    if (!taskIds.has(boundary))
+      throw deterministicTaskBlockFailure(`cumulative verification boundary names no signed task for ${ref}`);
+    if (!input.tasks.some(task => task.id === boundary && task.acceptanceRefs.includes(ref as AuthorityRef) && task.gateIds.length > 0))
+      throw deterministicTaskBlockFailure(`cumulative verification boundary lacks exact criterion/gate identity for ${ref}`);
   }
+};
+
+/** P6 §38.1/38.3: final settlement admits a criterion only from actual
+ * admitted independent proof inputs over exact existing canonical identities. */
+export const criterionProofIsAdmitted = (input: Readonly<{
+  task: Pick<ExecutionTask, "id" | "acceptanceRefs" | "gateIds">;
+  acceptanceRef: AuthorityRef;
+  gate: Readonly<{ gateId: string; evidence: readonly EvidenceRef[] }> | null;
+  review: Readonly<{ role: RunRole; workItemId: WorkItemId; executionTaskId: ExecutionTaskId | null; evidence: readonly EvidenceRef[] }> | null;
+}>): boolean => {
+  if (!input.task.acceptanceRefs.includes(input.acceptanceRef)) return false;
+  if (input.gate === null || !input.task.gateIds.includes(input.gate.gateId) ||
+      input.gate.evidence.length === 0) return false;
+  if (input.review === null || input.review.role !== "REVIEWER" ||
+      input.review.executionTaskId !== input.task.id ||
+      input.review.evidence.length === 0) return false;
+  return true;
 };
