@@ -27,9 +27,18 @@ import {
 } from "../core/contracts.ts";
 import { transitionWorkItem } from "../core/lifecycle.ts";
 import { recordStageEntry, stageEntryAnchor, writeStageEntryEvidence } from "./run-history.ts";
-import { settledStageWriteFenceIsAdmitted, type SettledStageWriteFence, type StageSaveRequest } from "../core/stage-admission";
 import {
-  abortStageSave, beginStageSave, commitStageSave, prepareAnchorlessStageSettlement, proveStageSaveReadback,
+  settledStageWriteFenceIsAdmitted,
+  type SettledStageWriteFence,
+  type StageSaveRequest,
+} from "../core/stage-admission";
+import {
+  abortStageSave,
+  beginStageSave,
+  commitStageSave,
+  type AnchorlessStageSettlement,
+  prepareAnchorlessStageSettlement,
+  proveStageSaveReadback,
 } from "./stage-save.ts";
 import {
   classifyExistingWorkItemSource,
@@ -217,16 +226,24 @@ const applyPlan = (runtime: CoordinatorRuntime, plan: QueuePlan): void => {
       const anchor = stageEntryAnchor(runtime, prior);
       if ((prior.stage === "EXECUTION" || prior.stage === "AWAITING_ACCEPTANCE") && approval !== null) {
         const evidence = writeStageEntryEvidence(runtime, anchor, {
-          approvalId: approval.id, priorSourceSha256: prior.sourceSha256, sourceSha256: plan.workItem.sourceSha256,
+          approvalId: approval.id,
+          priorSourceSha256: prior.sourceSha256,
+          sourceSha256: plan.workItem.sourceSha256,
         });
         recordStageEntry(runtime, anchor, prior.stage, "R1", {
-          tag: "SIGNED_RETURN", approvalId: approval.id, reason: "SOURCE_AUTHORITY_CHANGED",
-          controllingRunEventId: null, candidateReviewEventId: null, evidence: [evidence],
+          tag: "SIGNED_RETURN",
+          approvalId: approval.id,
+          reason: "SOURCE_AUTHORITY_CHANGED",
+          controllingRunEventId: null,
+          candidateReviewEventId: null,
+          evidence: [evidence],
         });
       } else {
         recordStageEntry(runtime, anchor, prior.stage, "R1", {
-          tag: "SOURCE_CHANGED", priorSourceSha256: prior.sourceSha256,
-          sourceSha256: plan.workItem.sourceSha256, saveRequestEventId: null,
+          tag: "SOURCE_CHANGED",
+          priorSourceSha256: prior.sourceSha256,
+          sourceSha256: plan.workItem.sourceSha256,
+          saveRequestEventId: null,
         });
       }
     }
@@ -276,7 +293,11 @@ export const reconcileWorkItemSources = async (
   for (const root of roots) {
     if (root !== heldRoot) {
       if (runtime.repositorySourceEffects.has(root)) throw new TypeError("repository source operation is active");
-      if (loadWorkItems(runtime.database).some((item) => item.repositoryRoot === root && pendingStageSave(runtime, item.id) !== null))
+      if (
+        loadWorkItems(runtime.database).some(
+          (item) => item.repositoryRoot === root && pendingStageSave(runtime, item.id) !== null,
+        )
+      )
         throw new TypeError("repository source reconciliation requires exact Save settlement");
       if (operator || runtime.repositoryPathMutations.has(root))
         requireRepositoryMutationAvailable(runtime, root, ["."]);
@@ -461,8 +482,12 @@ export const reconcileAcceptanceSource = (
         const anchor = stageEntryAnchor(runtime, current.workItem);
         const evidence = writeStageEntryEvidence(runtime, anchor, { approvalId, observations: [first, second] });
         recordStageEntry(runtime, anchor, current.workItem.stage, "R1", {
-          tag: "SIGNED_RETURN", approvalId, reason: "SOURCE_AUTHORITY_CHANGED",
-          controllingRunEventId: null, candidateReviewEventId: null, evidence: [evidence],
+          tag: "SIGNED_RETURN",
+          approvalId,
+          reason: "SOURCE_AUTHORITY_CHANGED",
+          controllingRunEventId: null,
+          candidateReviewEventId: null,
+          evidence: [evidence],
         });
         blockExecutionTasksForApproval(runtime.database, approvalId);
         updateWorkItemLifecycle(
@@ -724,12 +749,25 @@ const saveWorkItemSourceUnlocked = async (
   ) {
     throw new TypeError("WorkItem source manifest or target changed before write");
   }
-  const admission = await beginStageSave(runtime, existing, { tag: "SOURCE" }, command.expectedSha256, proposedHash, fence);
+  const admission = await beginStageSave(
+    runtime,
+    existing,
+    { tag: "SOURCE" },
+    command.expectedSha256,
+    proposedHash,
+    fence,
+  );
   const anchorless = admission !== null && "tag" in admission ? admission : null;
   const request: StageSaveRequest | null = admission !== null && !("tag" in admission) ? admission : null;
   let result: ExpectedHashWriteResult;
   try {
-    result = replaceWorkItemSourceFile(sourceRepositoryRoot, sourcePath, command.expectedSha256, command.markdown, request?.id);
+    result = replaceWorkItemSourceFile(
+      sourceRepositoryRoot,
+      sourcePath,
+      command.expectedSha256,
+      command.markdown,
+      request?.id,
+    );
   } catch (error) {
     if (request !== null || isFilePublicationUncertain(error))
       throw sourceSettlementFailure(runtime, existing.projectId, sourcePath, existing.id, error);
@@ -737,8 +775,11 @@ const saveWorkItemSourceUnlocked = async (
   }
   if (result.tag === "STALE") {
     if (request !== null) {
-      try { abortStageSave(runtime, existing, request); }
-      catch (error) { throw sourceSettlementFailure(runtime, existing.projectId, sourcePath, existing.id, error); }
+      try {
+        abortStageSave(runtime, existing, request);
+      } catch (error) {
+        throw sourceSettlementFailure(runtime, existing.projectId, sourcePath, existing.id, error);
+      }
     }
     return result;
   }
@@ -778,14 +819,25 @@ const saveWorkItemSourceUnlocked = async (
     ...lifecycle,
   });
   if (anchorless !== null) {
-    const preparation = await prepareAnchorlessStageSettlement(
-      runtime, existing, anchorless, next, "R1",
-      {
-        tag: "SOURCE_CHANGED", priorSourceSha256: existing.sourceSha256, sourceSha256: next.sourceSha256,
-        saveRequestEventId: null,
-      },
-      source,
-    );
+    let preparation: AnchorlessStageSettlement;
+    try {
+      preparation = await prepareAnchorlessStageSettlement(
+        runtime,
+        existing,
+        anchorless,
+        next,
+        "R1",
+        {
+          tag: "SOURCE_CHANGED",
+          priorSourceSha256: existing.sourceSha256,
+          sourceSha256: next.sourceSha256,
+          saveRequestEventId: null,
+        },
+        source,
+      );
+    } catch (error) {
+      throw sourceSettlementFailure(runtime, existing.projectId, sourcePath, existing.id, error);
+    }
     const schedule = settlePublishedSourceMutation(runtime, existing, "source Save", () => {
       if (canonicalJson(loadWorkItem(runtime.database, existing.id)) !== canonicalJson(existing))
         throw new TypeError("source Save owner changed before anchorless settlement");
@@ -796,7 +848,9 @@ const saveWorkItemSourceUnlocked = async (
         observed.metadata.id !== existing.id
       )
         throw new TypeError("source publication identity changed before anchorless settlement");
-      if (JSON.stringify(readProjectManifestSnapshot(sourceRepositoryRoot).manifest) !== JSON.stringify(project.manifest))
+      if (
+        JSON.stringify(readProjectManifestSnapshot(sourceRepositoryRoot).manifest) !== JSON.stringify(project.manifest)
+      )
         throw new TypeError("source manifest changed before anchorless settlement");
       if (sha256(readWorkingTreeFile(sourceRepositoryRoot, sourcePath)) !== source.sha256)
         throw new TypeError("source publication bytes changed before anchorless settlement");
@@ -821,10 +875,13 @@ const saveWorkItemSourceUnlocked = async (
       throw new TypeError("source publication identity changed before settlement");
     if (JSON.stringify(readProjectManifestSnapshot(sourceRepositoryRoot).manifest) !== JSON.stringify(project.manifest))
       throw new TypeError("source manifest changed before settlement");
-    if (request !== null) commitStageSave(runtime, existing, request, "R1", {
-      tag: "SOURCE_CHANGED", priorSourceSha256: existing.sourceSha256, sourceSha256: next.sourceSha256,
-      saveRequestEventId: request.id,
-    });
+    if (request !== null)
+      commitStageSave(runtime, existing, request, "R1", {
+        tag: "SOURCE_CHANGED",
+        priorSourceSha256: existing.sourceSha256,
+        sourceSha256: next.sourceSha256,
+        saveRequestEventId: request.id,
+      });
     updateWorkItemSourceProjection(runtime.database, next);
     if (classification.disposition === "UPDATED") {
       const approval = loadCurrentApprovalForWorkItem(runtime.database, existing.id);
@@ -834,8 +891,11 @@ const saveWorkItemSourceUnlocked = async (
   return result;
 };
 
-export const recoverSourceSaveUnlocked = async (runtime: CoordinatorRuntime, existing: WorkItem,
-  request: StageSaveRequest): Promise<void> => {
+export const recoverSourceSaveUnlocked = async (
+  runtime: CoordinatorRuntime,
+  existing: WorkItem,
+  request: StageSaveRequest,
+): Promise<void> => {
   if (request.event.target.tag !== "SOURCE" || existing.sourceSha256 !== request.event.baseSha256)
     throw new TypeError("source Save recovery identity changed");
   if (proveStageSaveReadback(runtime, existing, request) === "BASE") {
@@ -846,21 +906,34 @@ export const recoverSourceSaveUnlocked = async (runtime: CoordinatorRuntime, exi
   const project = await resolveSourceProject(runtime, source);
   requireResolvedConcerns(project, source.metadata.concernIds);
   const classification = classifyExistingWorkItemSource(existing, source, true);
-  if (classification.tag === "REJECT" || classification.disposition !== "UPDATED" ||
-      source.sha256 !== request.event.postimageSha256 || project.repositoryRoot !== existing.repositoryRoot ||
-      workItemDocumentPath(project.manifest.workItems.root, existing.id, "SOURCE") !== existing.sourcePath)
+  if (
+    classification.tag === "REJECT" ||
+    classification.disposition !== "UPDATED" ||
+    source.sha256 !== request.event.postimageSha256 ||
+    project.repositoryRoot !== existing.repositoryRoot ||
+    workItemDocumentPath(project.manifest.workItems.root, existing.id, "SOURCE") !== existing.sourcePath
+  )
     throw new TypeError("source Save recovery postimage is inadmissible");
   const next = WorkItemSchema.parse({
-    ...existing, projectId: source.metadata.projectId, repositoryRoot: project.repositoryRoot,
-    title: source.title, schemaId: source.metadata.schemaId, sourceSha256: source.sha256,
-    derivedFromWorkItemId: source.metadata.derivedFromWorkItemId ?? null, concernIds: source.metadata.concernIds,
+    ...existing,
+    projectId: source.metadata.projectId,
+    repositoryRoot: project.repositoryRoot,
+    title: source.title,
+    schemaId: source.metadata.schemaId,
+    sourceSha256: source.sha256,
+    derivedFromWorkItemId: source.metadata.derivedFromWorkItemId ?? null,
+    concernIds: source.metadata.concernIds,
     ...transitionWorkItem(existing, { tag: "SOURCE_AUTHORITY_CHANGED" }),
   });
   settlePublishedSourceMutation(runtime, existing, "source Save recovery", () => {
-    if (JSON.stringify(readProjectManifestSnapshot(existing.repositoryRoot).manifest) !== JSON.stringify(project.manifest))
+    if (
+      JSON.stringify(readProjectManifestSnapshot(existing.repositoryRoot).manifest) !== JSON.stringify(project.manifest)
+    )
       throw new TypeError("source manifest changed before recovery settlement");
     commitStageSave(runtime, existing, request, "R1", {
-      tag: "SOURCE_CHANGED", priorSourceSha256: existing.sourceSha256, sourceSha256: next.sourceSha256,
+      tag: "SOURCE_CHANGED",
+      priorSourceSha256: existing.sourceSha256,
+      sourceSha256: next.sourceSha256,
       saveRequestEventId: request.id,
     });
     updateWorkItemSourceProjection(runtime.database, next);

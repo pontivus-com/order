@@ -19,7 +19,12 @@ import { getArtifact, getWorkItem } from "./authority.ts";
 import { listRuns, listRunEvents } from "./run.ts";
 import { settledStageWriteFenceIsAdmitted, type StageSaveRequest } from "../core/stage-admission.ts";
 import {
-  abortStageSave, beginStageSave, commitStageSave, prepareAnchorlessStageSettlement, proveStageSaveReadback,
+  abortStageSave,
+  beginStageSave,
+  commitStageSave,
+  type AnchorlessStageSettlement,
+  prepareAnchorlessStageSettlement,
+  proveStageSaveReadback,
 } from "./stage-save.ts";
 import {
   type CoordinatorRuntime,
@@ -52,8 +57,14 @@ const saveArtifactContentUnlocked = async (
   const fence = "expectedStage" in command ? command : undefined;
   const admitted = (item: WorkItem): boolean => {
     const runs = listRuns(runtime, item.id);
-    return fence ? settledStageWriteFenceIsAdmitted(item, runs, runs.flatMap((run) => listRunEvents(runtime, run.id)), fence) :
-      !runs.some((run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT");
+    return fence
+      ? settledStageWriteFenceIsAdmitted(
+          item,
+          runs,
+          runs.flatMap((run) => listRunEvents(runtime, run.id)),
+          fence,
+        )
+      : !runs.some((run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT");
   };
   const artifact = getArtifact(runtime, artifactRefId);
   const validated = await revalidateWorkItemSource(runtime, artifact.workItemId);
@@ -95,8 +106,14 @@ const saveArtifactContentUnlocked = async (
 
   const postimage = sha256(new TextEncoder().encode(command.markdown));
   if (postimage === currentHash) return ExpectedHashWriteResultSchema.parse({ tag: "UPDATED", sha256: postimage });
-  const admission = await beginStageSave(runtime, workItem, { tag: "ARTIFACT", artifactRefId: artifact.id },
-    currentHash, postimage, fence);
+  const admission = await beginStageSave(
+    runtime,
+    workItem,
+    { tag: "ARTIFACT", artifactRefId: artifact.id },
+    currentHash,
+    postimage,
+    fence,
+  );
   const anchorless = admission !== null && "tag" in admission ? admission : null;
   const request: StageSaveRequest | null = admission !== null && !("tag" in admission) ? admission : null;
   let result: ExpectedHashWriteResult;
@@ -116,8 +133,11 @@ const saveArtifactContentUnlocked = async (
   }
   if (result.tag === "STALE") {
     if (request !== null) {
-      try { abortStageSave(runtime, workItem, request); }
-      catch (error) { throw sourceSettlementFailure(runtime, workItem.projectId, workItem.sourcePath, workItem.id, error, effect); }
+      try {
+        abortStageSave(runtime, workItem, request);
+      } catch (error) {
+        throw sourceSettlementFailure(runtime, workItem.projectId, workItem.sourcePath, workItem.id, error, effect);
+      }
     }
     return result;
   }
@@ -133,13 +153,17 @@ const saveArtifactContentUnlocked = async (
       ...workItem,
       ...transitionWorkItem(workItem, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner }),
     });
-    const preparation = await prepareAnchorlessStageSettlement(
-      runtime, workItem, anchorless, nextWorkItem, owner,
-      {
-        tag: "ARTIFACT_CHANGED", priorArtifactRefId: artifact.id, artifactRefId: nextArtifact.id,
+    let preparation: AnchorlessStageSettlement;
+    try {
+      preparation = await prepareAnchorlessStageSettlement(runtime, workItem, anchorless, nextWorkItem, owner, {
+        tag: "ARTIFACT_CHANGED",
+        priorArtifactRefId: artifact.id,
+        artifactRefId: nextArtifact.id,
         saveRequestEventId: null,
-      },
-    );
+      });
+    } catch (error) {
+      throw sourceSettlementFailure(runtime, workItem.projectId, workItem.sourcePath, workItem.id, error, effect);
+    }
     const transition = transitionWorkItem(workItem, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner });
     const schedule = settlePublishedSourceMutation(runtime, workItem, effect, () => {
       const current = getWorkItem(runtime, workItem.id);
@@ -147,12 +171,20 @@ const saveArtifactContentUnlocked = async (
         throw new TypeError("lifecycle Markdown owner changed before anchorless settlement");
       if (sha256(readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath)) !== nextArtifact.sha256)
         throw new TypeError("lifecycle Markdown publication identity changed before anchorless settlement");
-      if (canonicalJson(transitionWorkItem(current, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner })) !== canonicalJson(transition))
+      if (
+        canonicalJson(transitionWorkItem(current, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner })) !==
+        canonicalJson(transition)
+      )
         throw new TypeError("lifecycle Markdown owner transition changed before anchorless settlement");
       storeArtifact(runtime.database, nextArtifact);
-      updateWorkItemLifecycle(runtime.database, current.id, transitionWorkItem(current, {
-        tag: "LIFECYCLE_ARTIFACT_CHANGED", owner,
-      }));
+      updateWorkItemLifecycle(
+        runtime.database,
+        current.id,
+        transitionWorkItem(current, {
+          tag: "LIFECYCLE_ARTIFACT_CHANGED",
+          owner,
+        }),
+      );
       return preparation.commit();
     });
     schedule();
@@ -166,34 +198,60 @@ const saveArtifactContentUnlocked = async (
       tag: "LIFECYCLE_ARTIFACT_CHANGED",
       owner,
     });
-    if (request !== null) commitStageSave(runtime, workItem, request, owner, {
-      tag: "ARTIFACT_CHANGED", priorArtifactRefId: artifact.id, artifactRefId: nextArtifact.id, saveRequestEventId: request.id,
-    });
+    if (request !== null)
+      commitStageSave(runtime, workItem, request, owner, {
+        tag: "ARTIFACT_CHANGED",
+        priorArtifactRefId: artifact.id,
+        artifactRefId: nextArtifact.id,
+        saveRequestEventId: request.id,
+      });
     storeArtifact(runtime.database, nextArtifact);
     updateWorkItemLifecycle(runtime.database, current.id, transition);
   });
   return result;
 };
 
-export const recoverArtifactSaveUnlocked = (runtime: CoordinatorRuntime, item: WorkItem, request: StageSaveRequest): void => {
+export const recoverArtifactSaveUnlocked = (
+  runtime: CoordinatorRuntime,
+  item: WorkItem,
+  request: StageSaveRequest,
+): void => {
   if (request.event.target.tag !== "ARTIFACT") throw new TypeError("invalid artifact Save recovery target");
   const artifact = getArtifact(runtime, request.event.target.artifactRefId);
-  if (artifact.workItemId !== item.id || artifact.sha256 !== request.event.baseSha256 || !artifactDirectEditIsAllowed(item, artifact) ||
-      sha256(readWorkingTreeFile(item.repositoryRoot, item.sourcePath)) !== item.sourceSha256)
+  if (
+    artifact.workItemId !== item.id ||
+    artifact.sha256 !== request.event.baseSha256 ||
+    !artifactDirectEditIsAllowed(item, artifact) ||
+    sha256(readWorkingTreeFile(item.repositoryRoot, item.sourcePath)) !== item.sourceSha256
+  )
     throw new TypeError("artifact Save recovery owner changed");
   if (proveStageSaveReadback(runtime, item, request) === "BASE") {
     abortStageSave(runtime, item, request);
     return;
   }
-  MarkdownTextSchema.parse(new TextDecoder("utf-8", { fatal: true }).decode(readWorkingTreeFile(item.repositoryRoot, artifact.repositoryPath)));
+  MarkdownTextSchema.parse(
+    new TextDecoder("utf-8", { fatal: true }).decode(readWorkingTreeFile(item.repositoryRoot, artifact.repositoryPath)),
+  );
   const owner = artifactReturnOwner(artifact);
-  const next = ArtifactRefSchema.parse({ ...artifact, id: newArtifactRefId(), sha256: request.event.postimageSha256, gitCommit: null });
+  const next = ArtifactRefSchema.parse({
+    ...artifact,
+    id: newArtifactRefId(),
+    sha256: request.event.postimageSha256,
+    gitCommit: null,
+  });
   settlePublishedSourceMutation(runtime, item, "artifact Save recovery", () => {
     commitStageSave(runtime, item, request, owner, {
-      tag: "ARTIFACT_CHANGED", priorArtifactRefId: artifact.id, artifactRefId: next.id, saveRequestEventId: request.id,
+      tag: "ARTIFACT_CHANGED",
+      priorArtifactRefId: artifact.id,
+      artifactRefId: next.id,
+      saveRequestEventId: request.id,
     });
     storeArtifact(runtime.database, next);
-    updateWorkItemLifecycle(runtime.database, item.id, transitionWorkItem(item, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner }));
+    updateWorkItemLifecycle(
+      runtime.database,
+      item.id,
+      transitionWorkItem(item, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner }),
+    );
   });
 };
 

@@ -191,7 +191,7 @@ export type StageUpstreamConformance = Readonly<{
   feedback: readonly RunEvent[] | null;
 }>;
 
-const resolvedContext = (
+export const resolvedContext = (
   workItem: WorkItem,
   source: WorkItemSourceSnapshot,
   stage: PreSignoffStage,

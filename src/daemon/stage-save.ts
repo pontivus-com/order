@@ -10,16 +10,19 @@ import {
   type WorkItemSourceSnapshot,
   WorkItemSourceSnapshotSchema,
 } from "../core/contracts.ts";
-import { sortedMaterialProjection } from "../core/governance.ts";
 import { artifactDirectEditIsAllowed, artifactReturnOwner, transitionWorkItem } from "../core/lifecycle.ts";
 import {
-  currentUnacceptedDraftHead, deriveProposalDecision, settledStageWriteFenceIsAdmitted, currentStageContinuationHold,
-  type SettledStageWriteFence, type StageSaveRequest,
+  currentUnacceptedDraftHead,
+  deriveProposalDecision,
+  settledStageWriteFenceIsAdmitted,
+  currentStageContinuationHold,
+  type SettledStageWriteFence,
+  type StageSaveRequest,
 } from "../core/stage-admission.ts";
-import { type ResolvedContext, resolveStageContextState, staleAuthorityFailure } from "./authority.ts";
+import { type ResolvedContext, resolvedContext, resolveStageContextState, staleAuthorityFailure } from "./authority.ts";
 import { requireProposalTemporaryAbsent, settleStageSaveReadback } from "../shell/file-write.ts";
 import { ensureInsideRoot, readWorkingTreeFile, resolveHeadCommit } from "../shell/repository.ts";
-import { newRunEventId, newRunId, nowIsoDateTime, sha256, sha256Text } from "../shell/runtime.ts";
+import { newRunEventId, newRunId, nowIsoDateTime, sha256 } from "../shell/runtime.ts";
 import { loadArtifact, loadWorkItem, withTransaction } from "../shell/sqlite.ts";
 import { activeRunStatuses, appendRunEvent, getRun, stopActiveProvider, updateRun } from "./run.ts";
 import { recordStageEntry, stageEntryHistory } from "./run-history.ts";
@@ -29,7 +32,10 @@ import type { AnchorlessStageSaveCause } from "./stage.ts";
 import { requireSelectedRepositorySourcePaths } from "./source-observation.ts";
 
 type SavePayload = StageSaveRequest["event"];
-type SaveCause = Extract<Extract<RunEventPayload, { tag: "STAGE_ENTRY_RECORDED" }>["cause"], { tag: "SOURCE_CHANGED" | "ARTIFACT_CHANGED" }>;
+type SaveCause = Extract<
+  Extract<RunEventPayload, { tag: "STAGE_ENTRY_RECORDED" }>["cause"],
+  { tag: "SOURCE_CHANGED" | "ARTIFACT_CHANGED" }
+>;
 
 export type AnchorlessStageSave = Readonly<{
   tag: "ANCHORLESS";
@@ -71,12 +77,22 @@ const prepareAnchorlessAdmission = async (
 ): Promise<AnchorlessStageSave> => {
   const { runs, events, head } = stageEntryHistory(runtime, item.id);
   if (head !== null) throw new TypeError("anchorless Save requires retained history without a stage entry anchor");
-  if (pendingStageSave(runtime, item.id) !== null) throw new TypeError("anchorless Save cannot bypass an unresolved Save");
-  if (currentStageContinuationHold(item, runs, events, false) !== null ||
-      currentStageContinuationHold(item, runs, events, true) !== null)
+  if (pendingStageSave(runtime, item.id) !== null)
+    throw new TypeError("anchorless Save cannot bypass an unresolved Save");
+  if (
+    currentStageContinuationHold(item, runs, events, false) !== null ||
+    currentStageContinuationHold(item, runs, events, true) !== null
+  )
     throw new TypeError("anchorless Save cannot bypass a continuation hold");
-  if (runs.some((run) => activeRunStatuses.has(run.status) || runtime.activeProviders.has(run.id) ||
-      runtime.stageTurnTasks.has(run.id) || runtime.activeProviderDrains.has(run.id)))
+  if (
+    runs.some(
+      (run) =>
+        activeRunStatuses.has(run.status) ||
+        runtime.activeProviders.has(run.id) ||
+        runtime.stageTurnTasks.has(run.id) ||
+        runtime.activeProviderDrains.has(run.id),
+    )
+  )
     throw new TypeError("anchorless Save requires no active or undrained Run");
   const path = stageSaveTargetPath(runtime, item, target);
   const manifest = requireSelectedRepositorySourcePaths(runtime, item.repositoryRoot);
@@ -96,9 +112,10 @@ const prepareAnchorlessAdmission = async (
     throw new TypeError("anchorless Save requires a target owner without a producing Run");
   if (deriveProposalDecision({ workItemId: item.id, stage: to, runs, events }).tag !== "NONE")
     throw new TypeError("anchorless Save cannot discard unresolved proposal");
-  const transition = target.tag === "SOURCE"
-    ? transitionWorkItem(item, { tag: "SOURCE_AUTHORITY_CHANGED" })
-    : transitionWorkItem(item, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner: to });
+  const transition =
+    target.tag === "SOURCE"
+      ? transitionWorkItem(item, { tag: "SOURCE_AUTHORITY_CHANGED" })
+      : transitionWorkItem(item, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner: to });
   if (transition.stage !== to || transition.status !== "ACTIVE")
     throw new TypeError("anchorless Save has no lawful new owner transition");
   const next = WorkItemSchema.parse({
@@ -125,32 +142,6 @@ const prepareAnchorlessAdmission = async (
   };
 };
 
-/** The postimage context keeps the prepared authority/material identity and
- * replaces only the WorkItem source snapshot and its binding hash. */
-const postimageSourceContext = (
-  preview: ResolvedContext, next: WorkItem, source: WorkItemSourceSnapshot,
-): ResolvedContext => {
-  if (next.stage !== "R1") throw new TypeError("anchorless source successor must start R1");
-  const snapshot = WorkItemSourceSnapshotSchema.parse({
-    path: source.path,
-    sha256: source.sha256,
-    metadata: source.metadata,
-    markdown: source.markdown,
-    bodyMarkdown: source.bodyMarkdown,
-  });
-  return {
-    ...preview,
-    source: snapshot,
-    contextHash: sha256Text(canonicalJson({
-      stage: next.stage,
-      workItemId: next.id,
-      sourceSha256: next.sourceSha256,
-      resolvedAuthority: preview.authority,
-      materialArtifacts: sortedMaterialProjection(preview.artifacts),
-    })),
-  };
-};
-
 /** Resolve the successor context against published material and preallocate all
  * successor ids. The returned commit is a transaction-local primitive: the
  * caller invokes it after its exact readback and projection writes. */
@@ -163,21 +154,43 @@ export const prepareAnchorlessStageSettlement = async (
   cause: SaveCause,
   source?: WorkItemSourceSnapshot,
 ): Promise<AnchorlessStageSettlement> => {
-  if (admission.tag !== "ANCHORLESS" || to !== admission.to || cause.saveRequestEventId !== null ||
-      next.id !== item.id || next.stage !== to || next.status !== "ACTIVE")
+  if (
+    admission.tag !== "ANCHORLESS" ||
+    to !== admission.to ||
+    cause.saveRequestEventId !== null ||
+    next.id !== item.id ||
+    next.stage !== to ||
+    next.status !== "ACTIVE"
+  )
     throw new TypeError("anchorless Save settlement identity changed");
   if (canonicalJson(loadWorkItem(runtime.database, item.id)) !== canonicalJson(item))
     throw new TypeError("anchorless Save settlement owner changed");
   const binding = resolveAnchorlessStageBinding(runtime, next, to);
-  if (binding.configurationSha256 !== admission.configurationSha256 ||
-      canonicalJson(binding.boundMethod) !== canonicalJson(admission.boundMethod))
+  if (
+    binding.configurationSha256 !== admission.configurationSha256 ||
+    canonicalJson(binding.boundMethod) !== canonicalJson(admission.boundMethod)
+  )
     throw new TypeError("anchorless Save instruction binding changed before settlement");
   if ((await resolveHeadCommit(next.repositoryRoot)) !== admission.baselineCommit)
     throw new TypeError("anchorless Save baseline changed before settlement");
   let context = admission.context;
   if (cause.tag === "SOURCE_CHANGED") {
     if (source === undefined) throw new TypeError("anchorless source Save requires its exact published source");
-    context = postimageSourceContext(admission.context, next, source);
+    const snapshot = WorkItemSourceSnapshotSchema.parse({
+      path: source.path,
+      sha256: source.sha256,
+      metadata: source.metadata,
+      markdown: source.markdown,
+      bodyMarkdown: source.bodyMarkdown,
+    });
+    context = resolvedContext(
+      next,
+      snapshot,
+      to,
+      admission.context.authority,
+      admission.context.artifacts,
+      admission.context.upstreamConformance ?? [],
+    );
   } else {
     const observation = await resolveStageContextState(runtime, next, to, true);
     if (observation.staleStage !== null)
@@ -190,37 +203,56 @@ export const prepareAnchorlessStageSettlement = async (
   return {
     to,
     cause,
-    commit: () => prepareAnchorlessStageSuccessor({
-      runtime,
-      item,
-      next,
-      from: item.stage,
-      to,
-      cause,
-      entryEventId,
-      runId,
-      startedEventId,
-      context,
-      baselineCommit: admission.baselineCommit,
-      configurationSha256: admission.configurationSha256,
-      boundMethod: admission.boundMethod,
-    }).schedule,
+    commit: () =>
+      prepareAnchorlessStageSuccessor({
+        runtime,
+        item,
+        next,
+        from: item.stage,
+        to,
+        cause,
+        entryEventId,
+        runId,
+        startedEventId,
+        context,
+        baselineCommit: admission.baselineCommit,
+        configurationSha256: admission.configurationSha256,
+        boundMethod: admission.boundMethod,
+      }).schedule,
   };
 };
 
-const assertSettled = (runtime: CoordinatorRuntime, item: WorkItem, fence?: SettledStageWriteFence, request?: StageSaveRequest): Run | null => {
+const assertSettled = (
+  runtime: CoordinatorRuntime,
+  item: WorkItem,
+  fence?: SettledStageWriteFence,
+  request?: StageSaveRequest,
+): Run | null => {
   if (canonicalJson(loadWorkItem(runtime.database, item.id)) !== canonicalJson(item))
     throw new TypeError("stage Save owner changed");
   const { runs, events, head } = stageEntryHistory(runtime, item.id);
-  if (currentStageContinuationHold(item, runs, events) !== null ||
-      currentStageContinuationHold(item, runs, events, true) !== null)
+  if (
+    currentStageContinuationHold(item, runs, events) !== null ||
+    currentStageContinuationHold(item, runs, events, true) !== null
+  )
     throw new TypeError("stage Save cannot bypass a continuation hold");
-  if (runtime.unprovedProcessSettlement !== null || runs.some((run) =>
-    runtime.stageTurnTasks.has(run.id) || runtime.activeProviderDrains.has(run.id) ||
-    runtime.executionGateAborts.has(run.id) || (run.executionTaskId !== null && runtime.executionDrives.has(run.executionTaskId))))
+  if (
+    runtime.unprovedProcessSettlement !== null ||
+    runs.some(
+      (run) =>
+        runtime.stageTurnTasks.has(run.id) ||
+        runtime.activeProviderDrains.has(run.id) ||
+        runtime.executionGateAborts.has(run.id) ||
+        (run.executionTaskId !== null && runtime.executionDrives.has(run.executionTaskId)),
+    )
+  )
     throw new TypeError("stage Save requires drained effects");
-  if (request && (pendingStageSave(runtime, item.id)?.id !== request.id ||
-    request.event.owningStage !== item.stage || request.event.entryEventId !== (head?.id ?? null)))
+  if (
+    request &&
+    (pendingStageSave(runtime, item.id)?.id !== request.id ||
+      request.event.owningStage !== item.stage ||
+      request.event.entryEventId !== (head?.id ?? null))
+  )
     throw new TypeError("stage Save request owner or entry changed");
   if (fence) {
     const prefix = request ? events.filter((event) => event.id !== request.id) : events;
@@ -242,8 +274,12 @@ const assertSettled = (runtime: CoordinatorRuntime, item: WorkItem, fence?: Sett
 };
 
 export const beginStageSave = async (
-  runtime: CoordinatorRuntime, item: WorkItem, target: SavePayload["target"],
-  base: Sha256, postimage: Sha256, fence?: SettledStageWriteFence,
+  runtime: CoordinatorRuntime,
+  item: WorkItem,
+  target: SavePayload["target"],
+  base: Sha256,
+  postimage: Sha256,
+  fence?: SettledStageWriteFence,
 ): Promise<StageSaveAdmission | null> => {
   if (base === postimage || item.stage === "IDEA") return null;
   const stage = item.stage;
@@ -266,13 +302,22 @@ export const beginStageSave = async (
     if (sha256(readWorkingTreeFile(item.repositoryRoot, path)) !== base) throw new TypeError("stage Save base changed");
     requireProposalTemporaryAbsent(ensureInsideRoot(item.repositoryRoot, path, false), requestId);
     const { head } = stageEntryHistory(runtime, item.id);
-    const value = appendRunEvent(runtime, anchor.id, {
-      tag: "STAGE_SAVE_REQUESTED", entryEventId: head?.id ?? null,
-      owningStage: stage, target, baseSha256: base, postimageSha256: postimage,
-      expectedRunId: fence?.expectedRunId ?? null,
-      expectedRunEventSequence: fence?.expectedRunEventSequence ?? 0,
-      discardProposalEventId: fence?.discardProposalEventId ?? null,
-    }, requestId);
+    const value = appendRunEvent(
+      runtime,
+      anchor.id,
+      {
+        tag: "STAGE_SAVE_REQUESTED",
+        entryEventId: head?.id ?? null,
+        owningStage: stage,
+        target,
+        baseSha256: base,
+        postimageSha256: postimage,
+        expectedRunId: fence?.expectedRunId ?? null,
+        expectedRunEventSequence: fence?.expectedRunEventSequence ?? 0,
+        discardProposalEventId: fence?.discardProposalEventId ?? null,
+      },
+      requestId,
+    );
     if (value.event.tag !== "STAGE_SAVE_REQUESTED") throw new TypeError("Save request encoding changed");
     return { ...value, event: value.event };
   });
@@ -282,8 +327,12 @@ const requestFence = (request: StageSaveRequest): SettledStageWriteFence | undef
   const value = request.event;
   if (value.expectedRunId === null) return undefined;
   if (value.owningStage === "AWAITING_SIGNOFF") throw new TypeError("invalid fenced signoff Save");
-  return { expectedStage: value.owningStage, expectedRunId: value.expectedRunId,
-    expectedRunEventSequence: value.expectedRunEventSequence, discardProposalEventId: value.discardProposalEventId };
+  return {
+    expectedStage: value.owningStage,
+    expectedRunId: value.expectedRunId,
+    expectedRunEventSequence: value.expectedRunEventSequence,
+    discardProposalEventId: value.discardProposalEventId,
+  };
 };
 
 export const assertStageSave = (runtime: CoordinatorRuntime, item: WorkItem, request: StageSaveRequest): Run => {
@@ -296,29 +345,47 @@ export const assertStageSave = (runtime: CoordinatorRuntime, item: WorkItem, req
 
 export const proveStageSaveReadback = (runtime: CoordinatorRuntime, item: WorkItem, request: StageSaveRequest) => {
   assertStageSave(runtime, item, request);
-  return settleStageSaveReadback(ensureInsideRoot(item.repositoryRoot, stageSaveTargetPath(runtime, item, request.event.target), false),
-    request.id, request.event.baseSha256, request.event.postimageSha256);
+  return settleStageSaveReadback(
+    ensureInsideRoot(item.repositoryRoot, stageSaveTargetPath(runtime, item, request.event.target), false),
+    request.id,
+    request.event.baseSha256,
+    request.event.postimageSha256,
+  );
 };
 
 /** Called only inside the atomic projection settlement transaction. */
-export const commitStageSave = (runtime: CoordinatorRuntime, item: WorkItem, request: StageSaveRequest,
-  to: UpstreamReturnStage, cause: SaveCause): void => {
+export const commitStageSave = (
+  runtime: CoordinatorRuntime,
+  item: WorkItem,
+  request: StageSaveRequest,
+  to: UpstreamReturnStage,
+  cause: SaveCause,
+): void => {
   const anchor = assertStageSave(runtime, item, request);
   if (proveStageSaveReadback(runtime, item, request) !== "POSTIMAGE" || cause.saveRequestEventId !== request.id)
     throw new TypeError("stage Save settlement requires its durable postimage");
   const { runs, events } = stageEntryHistory(runtime, item.id);
   const fence = requestFence(request);
-  const draft = fence ? currentUnacceptedDraftHead({ workItemId: item.id, stage: fence.expectedStage, runs, events }) : null;
+  const draft = fence
+    ? currentUnacceptedDraftHead({ workItemId: item.id, stage: fence.expectedStage, runs, events })
+    : null;
   if ((draft?.proposal.id ?? null) !== request.event.discardProposalEventId)
     throw new TypeError("stage Save discard identity changed");
   recordStageEntry(runtime, anchor, item.stage, to, cause);
-  if (draft) appendRunEvent(runtime, draft.run.id, {
-    tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", proposalEventId: draft.proposal.id, disposition: "REJECTED",
-    adoptedArtifactRefId: null,
-  });
-  if (fence && activeRunStatuses.has(anchor.status)) updateRun(runtime, anchor.id, {
-    status: "CANCELLED", terminalClassification: null, endedAt: nowIsoDateTime(), providerSessionId: null,
-  });
+  if (draft)
+    appendRunEvent(runtime, draft.run.id, {
+      tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
+      proposalEventId: draft.proposal.id,
+      disposition: "REJECTED",
+      adoptedArtifactRefId: null,
+    });
+  if (fence && activeRunStatuses.has(anchor.status))
+    updateRun(runtime, anchor.id, {
+      status: "CANCELLED",
+      terminalClassification: null,
+      endedAt: nowIsoDateTime(),
+      providerSessionId: null,
+    });
 };
 
 export const abortStageSave = (runtime: CoordinatorRuntime, item: WorkItem, request: StageSaveRequest): void => {

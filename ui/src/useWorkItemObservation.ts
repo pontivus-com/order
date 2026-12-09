@@ -253,3 +253,63 @@ export const useWorkItemInspectionObservation = ({
     inspectionTasks,
   };
 };
+
+// The two later observation blocks keep their exact query definitions and
+// call positions; they are named here so the composition owner binds them
+// without repeating a useQuery declaration in the component body.
+export const useAuthorityCurrentnessObservation = ({
+  workItem,
+  authorityRequired,
+  runsQuery,
+  currentStageObservationPending,
+  authorityIdentity,
+  stageSequence,
+  currentStageStatus,
+  currentApproval,
+}: Readonly<{
+  workItem: WorkItem;
+  authorityRequired: boolean;
+  runsQuery: ReturnType<typeof useWorkItemCoreObservation>["runsQuery"];
+  currentStageObservationPending: boolean;
+  authorityIdentity: string | null;
+  stageSequence: number;
+  currentStageStatus: string | null;
+  currentApproval: Approval | null | undefined;
+}>) =>
+  useQuery({
+    queryKey: workbenchQueryKeys.authorityCurrentness(
+      workItem.id,
+      workItem.stage,
+      authorityIdentity,
+      stageSequence,
+      currentStageStatus,
+    ),
+    queryFn: () => api.observeWorkItemAuthorityCurrentness(workItem.id, workItem.stage, authorityIdentity),
+    enabled:
+      authorityRequired &&
+      runsQuery.isSuccess &&
+      !currentStageObservationPending &&
+      (workItem.stage !== "EXECUTION" || currentApproval != null),
+    retry: false,
+  });
+
+export const useQaProofObservation = ({
+  workItem,
+  currentApproval,
+  currentReviewSequence,
+}: Readonly<{
+  workItem: WorkItem;
+  currentApproval: Approval | null | undefined;
+  currentReviewSequence: number | null;
+}>) =>
+  useQuery({
+    queryKey: workbenchQueryKeys.qaProof(workItem.id, currentApproval?.id ?? null, currentReviewSequence),
+    queryFn: ({ signal }) => {
+      if (currentApproval == null || currentReviewSequence === null)
+        throw new TypeError("Current review identity required");
+      return api.listCandidateReviewEvents(workItem.id, currentApproval.id, currentReviewSequence, signal);
+    },
+    enabled: workItem.stage === "AWAITING_ACCEPTANCE" && currentApproval != null && currentReviewSequence !== null,
+    retry: false,
+    refetchInterval: 2000,
+  });

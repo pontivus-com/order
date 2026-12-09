@@ -1,5 +1,5 @@
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
 import { deriveAcceptanceDecision, reconstructCandidateRounds } from "../../src/core/candidate-verification";
 import { executionTaskRuns, latestCurrentStageRun } from "../../src/core/canonical";
@@ -60,7 +60,12 @@ import {
   createWorkItemMutationReporter,
   createWorkItemRefreshCommand,
 } from "./useWorkItemCommands.ts";
-import { useWorkItemCoreObservation, useWorkItemInspectionObservation } from "./useWorkItemObservation.ts";
+import {
+  useAuthorityCurrentnessObservation,
+  useQaProofObservation,
+  useWorkItemCoreObservation,
+  useWorkItemInspectionObservation,
+} from "./useWorkItemObservation.ts";
 import { WorkflowRail } from "./WorkflowRail.tsx";
 import { WorkItemIdentityRow } from "./WorkItemIdentityRow.tsx";
 import {
@@ -396,9 +401,10 @@ export const WorkItemWorkspace = ({
       pendingSave = unresolvedStageSaveRequest(allRunEvents);
       continuationHold = currentStageContinuationHold(workItem, runs, allRunEvents);
       resumedContinuation = currentStageContinuationHold(workItem, runs, allRunEvents, true);
-      settledWriteFence = continuationHold === null && resumedContinuation === null && pendingSave === null
-        ? currentSettledStageWriteFence(workItem, runs, allRunEvents)
-        : null;
+      settledWriteFence =
+        continuationHold === null && resumedContinuation === null && pendingSave === null
+          ? currentSettledStageWriteFence(workItem, runs, allRunEvents)
+          : null;
     }
     if (
       currentStageRun !== null &&
@@ -482,21 +488,15 @@ export const WorkItemWorkspace = ({
   const authorityRequired = stageAuthorityRequired || workItem.stage === "EXECUTION";
   const authorityIdentity =
     workItem.stage === "EXECUTION" ? (currentApproval?.id ?? null) : (currentStageRun?.id ?? null);
-  const authorityCurrentnessQuery = useQuery({
-    queryKey: workbenchQueryKeys.authorityCurrentness(
-      workItem.id,
-      workItem.stage,
-      authorityIdentity,
-      currentStageEvents.at(-1)?.sequence ?? 0,
-      currentStageRun?.status ?? workItem.status,
-    ),
-    queryFn: () => api.observeWorkItemAuthorityCurrentness(workItem.id, workItem.stage, authorityIdentity),
-    enabled:
-      authorityRequired &&
-      runsQuery.isSuccess &&
-      !currentStageObservationPending &&
-      (workItem.stage !== "EXECUTION" || currentApproval != null),
-    retry: false,
+  const authorityCurrentnessQuery = useAuthorityCurrentnessObservation({
+    workItem,
+    authorityRequired,
+    runsQuery,
+    currentStageObservationPending,
+    authorityIdentity,
+    stageSequence: currentStageEvents.at(-1)?.sequence ?? 0,
+    currentStageStatus: currentStageRun?.status ?? workItem.status,
+    currentApproval,
   });
   const authorityError = api.isOrderHttpRequestFailure(authorityCurrentnessQuery.error)
     ? authorityCurrentnessQuery.error.orderError
@@ -598,17 +598,7 @@ export const WorkItemWorkspace = ({
       : null) ??
     (workItem.stage === "AWAITING_SIGNOFF" && packageStaleOwner === null ? observedPackageError : null);
   const currentReviewSequence = currentReviewHistory.at(-1)?.sequence ?? null;
-  const qaProofQuery = useQuery({
-    queryKey: workbenchQueryKeys.qaProof(workItem.id, currentApproval?.id ?? null, currentReviewSequence),
-    queryFn: ({ signal }) => {
-      if (currentApproval == null || currentReviewSequence === null)
-        throw new TypeError("Current review identity required");
-      return api.listCandidateReviewEvents(workItem.id, currentApproval.id, currentReviewSequence, signal);
-    },
-    enabled: workItem.stage === "AWAITING_ACCEPTANCE" && currentApproval != null && currentReviewSequence !== null,
-    retry: false,
-    refetchInterval: 2000,
-  });
+  const qaProofQuery = useQaProofObservation({ workItem, currentApproval, currentReviewSequence });
   const acceptanceDiagnostic = api.isOrderHttpRequestFailure(qaProofQuery.error) ? qaProofQuery.error.orderError : null;
   // Three completed failed refreshes of the same selected observation produce
   // one stable notice. In-flight reads and isolated failures never do.
@@ -720,20 +710,29 @@ export const WorkItemWorkspace = ({
   const activeProcessingOwnsAuthoring = runs.some(
     (run) => runIsActive(run) && (run.id !== currentStageRun?.id || currentStageInteraction?.tag === "PROCESSING"),
   );
-  const sourceMutationsDisabled =
-    interactionMutationsDisabled || (activeRunOwnsAuthoring && settledWriteFence === null) ||
-    approvalMembershipUnresolved || sourceSettlement !== null || pendingSave !== null || continuationHold !== null;
+  const settledAuthoringDisabled =
+    interactionMutationsDisabled ||
+    (activeRunOwnsAuthoring && settledWriteFence === null) ||
+    approvalMembershipUnresolved ||
+    sourceSettlement !== null ||
+    pendingSave !== null ||
+    continuationHold !== null;
   const documentMutationsDisabled =
-    interactionMutationsDisabled || activeRunOwnsAuthoring || approvalMembershipUnresolved || sourceSettlement !== null || pendingSave !== null || continuationHold !== null;
-  const settledDocumentMutationsDisabled =
-    interactionMutationsDisabled || (activeRunOwnsAuthoring && settledWriteFence === null) ||
-    approvalMembershipUnresolved || sourceSettlement !== null || pendingSave !== null || continuationHold !== null;
-  const authoringBlockedReason = settledDocumentMutationsDisabled
+    interactionMutationsDisabled ||
+    activeRunOwnsAuthoring ||
+    approvalMembershipUnresolved ||
+    sourceSettlement !== null ||
+    pendingSave !== null ||
+    continuationHold !== null;
+  const authoringBlockedReason = settledAuthoringDisabled
     ? "Document authoring is unavailable until the current workflow state is reconciled."
     : undefined;
   const workflowMutationsDisabled =
     interactionMutationsDisabled ||
-    sourceSettlement !== null || pendingSave !== null || continuationHold !== null || resumedContinuation !== null ||
+    sourceSettlement !== null ||
+    pendingSave !== null ||
+    continuationHold !== null ||
+    resumedContinuation !== null ||
     (stageAuthorityRequired && !authorityReady && proposalDecision.tag === "NONE") ||
     (currentness.tag === "STALE" && !activeRunOwnsAuthoring) ||
     validationObservationError !== null;
@@ -1087,20 +1086,24 @@ export const WorkItemWorkspace = ({
     (continuationHold !== null || nonExecutionResumeIsAdmitted(workItem, runs));
   const canReconcile =
     !interactionMutationsDisabled &&
-    (pendingSave !== null || ((recovery.tag === "RECONCILE_AUTHORITY" || sourceSettlement !== null) &&
-    (sourceAuthorityRequiresReconciliation || packageStaleOwner !== null || authorityRecoveryReady) &&
-    authorityReturnIsAdmitted(
-      workItem,
-      runs,
-      proposalDecision,
-      currentStageInteraction,
-      sourceAuthorityRequiresReconciliation,
-    )));
+    (pendingSave !== null ||
+      ((recovery.tag === "RECONCILE_AUTHORITY" || sourceSettlement !== null) &&
+        (sourceAuthorityRequiresReconciliation || packageStaleOwner !== null || authorityRecoveryReady) &&
+        authorityReturnIsAdmitted(
+          workItem,
+          runs,
+          proposalDecision,
+          currentStageInteraction,
+          sourceAuthorityRequiresReconciliation,
+        )));
   // The continuation-required observation admits only the exact successor,
   // not ordinary activity mutations. Render and dispatch use the same gate.
   const stageStartReady =
     !interactionMutationsDisabled &&
-    sourceSettlement === null && pendingSave === null && continuationHold === null && resumedContinuation === null &&
+    sourceSettlement === null &&
+    pendingSave === null &&
+    continuationHold === null &&
+    resumedContinuation === null &&
     authorityRecoveryReady &&
     currentness.tag !== "STALE" &&
     validationObservationError === null;
@@ -1332,129 +1335,140 @@ export const WorkItemWorkspace = ({
   const currentProviderFailurePresentation =
     currentProviderFailure === undefined ? null : runEventPresentation(currentProviderFailure);
   const summaryBlocker =
-    pendingSave !== null ? {
-      status: "error" as const, title: "Save settlement requires reconciliation",
-      description: "Resolve the exact retained Save request before continuing.",
-    } : continuationHold !== null ? {
-      status: "error" as const, title: "Workflow continuation blocked",
-      description: continuationHold.event.detail,
-    } : resumedContinuation !== null ? {
-      status: "info" as const, title: "Workflow continuation pending",
-      description: "The exact resumed workflow operation is awaiting successor admission.",
-    } : sourceSettlement !== null
+    pendingSave !== null
       ? {
           status: "error" as const,
-          title: "Source settlement requires reconciliation",
-          description: sourceSettlement.detail,
+          title: "Save settlement requires reconciliation",
+          description: "Resolve the exact retained Save request before continuing.",
         }
-      : sourceDiagnostics[0]
+      : continuationHold !== null
         ? {
             status: "error" as const,
-            title: "Work request source needs attention",
-            description: sourceDiagnostics[0].detail,
+            title: "Workflow continuation blocked",
+            description: continuationHold.event.detail,
           }
-        : sourceAuthorityChanged
+        : resumedContinuation !== null
           ? {
-              status: "warning" as const,
-              title: "Work request source changed",
-              description: "Reconcile the current Work request before continuing this workflow.",
+              status: "info" as const,
+              title: "Workflow continuation pending",
+              description: "The exact resumed workflow operation is awaiting successor admission.",
             }
-          : stageObservationError !== null
+          : sourceSettlement !== null
             ? {
                 status: "error" as const,
-                title: "Workflow observation unavailable",
-                description: stageObservationError.message,
+                title: "Source settlement requires reconciliation",
+                description: sourceSettlement.detail,
               }
-            : authorityObservationFailed
+            : sourceDiagnostics[0]
               ? {
                   status: "error" as const,
-                  title: "Workflow authority observation unavailable",
-                  description:
-                    authorityCurrentnessQuery.error instanceof Error
-                      ? authorityCurrentnessQuery.error.message
-                      : String(authorityCurrentnessQuery.error),
+                  title: "Work request source needs attention",
+                  description: sourceDiagnostics[0].detail,
                 }
-              : currentAttention === "MUTATION_CONFLICT"
+              : sourceAuthorityChanged
                 ? {
-                    status: "error" as const,
-                    title: "Workflow state changed during the action",
-                    description: "Review the refreshed current workflow state before attempting another mutation.",
+                    status: "warning" as const,
+                    title: "Work request source changed",
+                    description: "Reconcile the current Work request before continuing this workflow.",
                   }
-                : start.error
+                : stageObservationError !== null
                   ? {
                       status: "error" as const,
-                      title: "Could not start current workflow step",
-                      description: start.error instanceof Error ? start.error.message : String(start.error),
+                      title: "Workflow observation unavailable",
+                      description: stageObservationError.message,
                     }
-                  : resumeCurrent.error
+                  : authorityObservationFailed
                     ? {
                         status: "error" as const,
-                        title: "Could not resume current workflow owner",
+                        title: "Workflow authority observation unavailable",
                         description:
-                          resumeCurrent.error instanceof Error
-                            ? resumeCurrent.error.message
-                            : String(resumeCurrent.error),
+                          authorityCurrentnessQuery.error instanceof Error
+                            ? authorityCurrentnessQuery.error.message
+                            : String(authorityCurrentnessQuery.error),
                       }
-                    : reconcileAuthority.error
+                    : currentAttention === "MUTATION_CONFLICT"
                       ? {
                           status: "error" as const,
-                          title: "Could not reconcile current authority",
+                          title: "Workflow state changed during the action",
                           description:
-                            reconcileAuthority.error instanceof Error
-                              ? reconcileAuthority.error.message
-                              : String(reconcileAuthority.error),
+                            "Review the refreshed current workflow state before attempting another mutation.",
                         }
-                      : workItem.stage === "AWAITING_ACCEPTANCE" &&
-                          acceptanceDiagnostic !== null &&
-                          acceptanceDecision.tag === "NONE"
+                      : start.error
                         ? {
                             status: "error" as const,
-                            title: "Review admission blocked",
-                            description: acceptanceDiagnostic.message,
+                            title: "Could not start current workflow step",
+                            description: start.error instanceof Error ? start.error.message : String(start.error),
                           }
-                        : currentAttention === "BLOCKER"
+                        : resumeCurrent.error
                           ? {
                               status: "error" as const,
-                              title: `${workflow.label} is blocked`,
+                              title: "Could not resume current workflow owner",
                               description:
-                                currentProviderFailurePresentation?.detail ??
-                                (currentStageEvents.findLast((event) => event.event.tag === "STAGE_BLOCKED")?.event
-                                  .tag === "STAGE_BLOCKED"
-                                  ? (currentStageEvents
-                                      .flatMap((event) =>
-                                        event.event.tag === "STAGE_BLOCKED" ? [event.event.reason] : [],
-                                      )
-                                      .at(-1) ?? "Resolve the current canonical blocker before continuing.")
-                                  : "Resolve the current canonical blocker before continuing."),
+                                resumeCurrent.error instanceof Error
+                                  ? resumeCurrent.error.message
+                                  : String(resumeCurrent.error),
                             }
-                          : currentAttention === "RECOVERY"
+                          : reconcileAuthority.error
                             ? {
-                                status: "warning" as const,
-                                title:
-                                  currentProviderFailurePresentation?.label ?? `${workflow.label} requires recovery`,
+                                status: "error" as const,
+                                title: "Could not reconcile current authority",
                                 description:
-                                  currentProviderFailurePresentation?.detail ??
-                                  "Use the current governed recovery action before continuing.",
+                                  reconcileAuthority.error instanceof Error
+                                    ? reconcileAuthority.error.message
+                                    : String(reconcileAuthority.error),
                               }
-                            : currentness.tag === "STALE"
+                            : workItem.stage === "AWAITING_ACCEPTANCE" &&
+                                acceptanceDiagnostic !== null &&
+                                acceptanceDecision.tag === "NONE"
                               ? {
-                                  status: "warning" as const,
-                                  title: "Approval authority is stale",
-                                  description:
-                                    "Return workflow ownership to " +
-                                    workflowPresentation(currentness.owner).label +
-                                    " before continuing.",
+                                  status: "error" as const,
+                                  title: "Review admission blocked",
+                                  description: acceptanceDiagnostic.message,
                                 }
-                              : workItem.stage === "AWAITING_SIGNOFF" && signoffPackageQuery.isError
+                              : currentAttention === "BLOCKER"
                                 ? {
                                     status: "error" as const,
-                                    title: "Approval package unavailable",
+                                    title: `${workflow.label} is blocked`,
                                     description:
-                                      signoffPackageQuery.error instanceof Error
-                                        ? signoffPackageQuery.error.message
-                                        : String(signoffPackageQuery.error),
+                                      currentProviderFailurePresentation?.detail ??
+                                      (currentStageEvents.findLast((event) => event.event.tag === "STAGE_BLOCKED")
+                                        ?.event.tag === "STAGE_BLOCKED"
+                                        ? (currentStageEvents
+                                            .flatMap((event) =>
+                                              event.event.tag === "STAGE_BLOCKED" ? [event.event.reason] : [],
+                                            )
+                                            .at(-1) ?? "Resolve the current canonical blocker before continuing.")
+                                        : "Resolve the current canonical blocker before continuing."),
                                   }
-                                : null;
+                                : currentAttention === "RECOVERY"
+                                  ? {
+                                      status: "warning" as const,
+                                      title:
+                                        currentProviderFailurePresentation?.label ??
+                                        `${workflow.label} requires recovery`,
+                                      description:
+                                        currentProviderFailurePresentation?.detail ??
+                                        "Use the current governed recovery action before continuing.",
+                                    }
+                                  : currentness.tag === "STALE"
+                                    ? {
+                                        status: "warning" as const,
+                                        title: "Approval authority is stale",
+                                        description:
+                                          "Return workflow ownership to " +
+                                          workflowPresentation(currentness.owner).label +
+                                          " before continuing.",
+                                      }
+                                    : workItem.stage === "AWAITING_SIGNOFF" && signoffPackageQuery.isError
+                                      ? {
+                                          status: "error" as const,
+                                          title: "Approval package unavailable",
+                                          description:
+                                            signoffPackageQuery.error instanceof Error
+                                              ? signoffPackageQuery.error.message
+                                              : String(signoffPackageQuery.error),
+                                        }
+                                      : null;
 
   const inspectingCurrentPackage =
     currentStepSelected &&
@@ -1886,7 +1900,7 @@ export const WorkItemWorkspace = ({
               onActivityDraftChange={setActivityDraft}
               mutationsDisabled={workflowMutationsDisabled}
               onRequiredInputFocused={setFocusedRequiredInputEventId}
-              authoringMutationsDisabled={settledDocumentMutationsDisabled}
+              authoringMutationsDisabled={settledAuthoringDisabled}
               settledWriteFence={settledWriteFence}
               authoringBlockedReason={authoringBlockedReason}
               onSelectMaterial={(nextMaterial) =>
@@ -2145,7 +2159,7 @@ export const WorkItemWorkspace = ({
                   }
                   mutationsDisabled={
                     selectedStep === "IDEA" || selectedStep === workItem.stage
-                      ? sourceMutationsDisabled
+                      ? settledAuthoringDisabled
                       : documentMutationsDisabled
                   }
                   authoringBlockedReason={authoringBlockedReason}
@@ -2168,7 +2182,7 @@ export const WorkItemWorkspace = ({
                       : undefined
                   }
                   settledWriteFence={settledWriteFence}
-                  mutationsDisabled={settledDocumentMutationsDisabled}
+                  mutationsDisabled={settledAuthoringDisabled}
                   authoringBlockedReason={authoringBlockedReason}
                   onDirtyChange={setDirtyState}
                   onOpenArtifactEvidence={openArtifactEvidence}
