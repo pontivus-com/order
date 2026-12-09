@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 
-import type { NestedQaEvidenceOutput } from "./daemon-native-qa-scenarios.ts";
+import { NestedQaEvidenceSchema, type NestedQaEvidenceOutput } from "./daemon-native-qa-contract.ts";
 import {
   createRepository,
   tempDir,
@@ -15,11 +15,11 @@ const scenarioModule = "tests/daemon-native-qa-scenarios.ts";
 /** Launch one Bun-only scenario child. The child owns every runtime effect and
  * prints canonical facts as JSON; this Node host keeps the case identities and
  * all assertions. */
-const runScenario = <T>(
+const runScenario = (
   name: string,
   args: readonly string[],
   environment: Record<string, string> = {},
-): T => {
+): NestedQaEvidenceOutput => {
   const result = spawnSync("bun", [scenarioModule, name, ...args], {
     cwd: process.cwd(),
     encoding: "utf8",
@@ -30,14 +30,14 @@ const runScenario = <T>(
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new TypeError("daemon native QA scenario did not return a canonical fact object");
   }
-  return value as T;
+  return NestedQaEvidenceSchema.parse(value);
 };
 
 describe("native QA assessment evidence", () => {
   it("EV-T05 distinguishes infrastructure evidence-read faults from absence or wrong digest", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-ev-t05-native-qa-");
-    const output = runScenario<NestedQaEvidenceOutput>("nested-review-evidence", [repository, state]);
+    const output = runScenario("nested-review-evidence", [repository, state]);
     expect(output.badRejected).toBe(true);
     expect(output.missingRejected).toBe(true);
     expect(output.unchanged).toBe(true);
@@ -50,7 +50,7 @@ describe("native QA assessment evidence", () => {
   it("validates nested review evidence before persistence and authorizes its exact persisted Run read", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-qa-evidence-");
-    const output = runScenario<NestedQaEvidenceOutput>(
+    const output = runScenario(
       "nested-review-evidence",
       [repository, state],
     );

@@ -20,45 +20,46 @@ import {
   tempDir,
   registerDaemonCleanup,
 } from "./daemon-support.ts";
-import type {
-  ActiveMixedScenarioOutput,
-  AggregateAtomicScenarioOutput,
-  ApprovalMembershipScenarioOutput,
-  AtomicSettlementScenarioOutput,
-  CancelIsolationScenarioOutput,
-  CancelResumeScenarioOutput,
-  CapacityRefillScenarioOutput,
-  ChangeBloatScenarioOutput,
-  CheckpointScenarioOutput,
-  CheckpointScopeScenarioOutput,
-  ColdReadinessScenarioOutput,
-  ConcurrentAdmissionScenarioOutput,
-  ExactRejectionScenarioOutput,
-  ExecutionV0V7ScenarioOutput,
-  FailedCheckpointScenarioOutput,
-  FailureIsolationScenarioOutput,
-  GateFenceScenarioOutput,
-  GateSettlementScenarioOutput,
-  GenuineContinuationScenarioOutput,
-  GovernanceBreachScenarioOutput,
-  HistoricalPackageScenarioOutput,
-  LateEvidenceScenarioOutput,
-  MissingEvidenceScenarioOutput,
-  NoopAcceptedScenarioOutput,
-  NoopRejectedScenarioOutput,
-  OperationalBlockScenarioOutput,
-  OperationalReplaceScenarioOutput,
-  OrphanCandidateScenarioOutput,
-  QaRepairScenarioOutput,
-  RefillOrderScenarioOutput,
-  RefillWakeScenarioOutput,
-  RepairExhaustionScenarioOutput,
-  RetireSiblingsScenarioOutput,
-  SettlementBatchScenarioOutput,
-  StaleRunningScenarioOutput,
-  UnsignedCheckpointScenarioOutput,
-  UnresolvedResumeScenarioOutput,
-} from "./daemon-execution-scenarios.ts";
+import {
+  ActiveMixedSchema,
+  AggregateAtomicSchema,
+  ApprovalMembershipSchema,
+  AtomicSettlementSchema,
+  CancelIsolationSchema,
+  CancelResumeSchema,
+  CapacityRefillSchema,
+  ChangeBloatSchema,
+  CheckpointSchema,
+  CheckpointScopeSchema,
+  ColdReadinessSchema,
+  ConcurrentAdmissionSchema,
+  ExactRejectionSchema,
+  ExecutionV0V7Schema,
+  FailedCheckpointSchema,
+  FailureIsolationSchema,
+  GateFenceSchema,
+  GateSettlementSchema,
+  GenuineContinuationSchema,
+  GovernanceBreachSchema,
+  HistoricalPackageSchema,
+  LateEvidenceSchema,
+  MissingEvidenceSchema,
+  NoopAcceptedSchema,
+  NoopRejectedSchema,
+  OperationalBlockSchema,
+  OperationalReplaceSchema,
+  OrphanCandidateSchema,
+  QaRepairSchema,
+  RefillOrderSchema,
+  RefillWakeSchema,
+  RepairExhaustionSchema,
+  RetireSiblingsSchema,
+  SettlementBatchSchema,
+  StaleRunningSchema,
+  UnsignedCheckpointSchema,
+  UnresolvedResumeSchema,
+} from "./daemon-execution-contract.ts";
+import type { ZodType } from "zod";
 
 registerDaemonCleanup();
 
@@ -75,6 +76,7 @@ type ScenarioName =
   | "genuine-continuation" | "cold-readiness" | "orphan-candidate" | "unresolved-resume";
 
 const runScenario = <T>(
+  schema: ZodType<T>,
   name: ScenarioName,
   args: readonly string[] = [],
   environment: Record<string, string> = {},
@@ -91,7 +93,7 @@ const runScenario = <T>(
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new TypeError("daemon scenario did not return a canonical fact object");
   }
-  return value as T;
+  return schema.parse(value);
 };
 
 describe("daemon control plane", () => {
@@ -106,7 +108,7 @@ describe("daemon control plane", () => {
     // Materialize an exact historical signed package at the persistence boundary.
     // Current Sign-off must reject it; this is not a successful Sign-off proof.
     const binary = createFakeOpenCode("fix");
-    const output = runScenario<HistoricalPackageScenarioOutput>(
+    const output = runScenario(HistoricalPackageSchema, 
       "u2-c07-02", [repository, state, binary], providerEnvironment(binary, state),
     );
     expect(output).toEqual({rejectedSignoff:true,readRefused:true,readUnchanged:true,
@@ -117,7 +119,7 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-approval-task-membership-");
     const binary = createFakeOpenCode("fix");
-    const output = runScenario<ApprovalMembershipScenarioOutput>(
+    const output = runScenario(ApprovalMembershipSchema, 
       "approval-membership", [repository, state, binary], providerEnvironment(binary, state),
     );
     expect(output).toEqual({
@@ -138,7 +140,7 @@ describe("daemon control plane", () => {
     const acceptedRepository = createRepository();
     const acceptedState = tempDir("order-daemon-explicit-noop-");
     const acceptedBinary = createFakeOpenCode("noop");
-    const accepted = runScenario<NoopAcceptedScenarioOutput>(
+    const accepted = runScenario(NoopAcceptedSchema, 
       "explicit-noop-accepted", [acceptedRepository, acceptedState, acceptedBinary],
       providerEnvironment(acceptedBinary, acceptedState),
     );
@@ -160,7 +162,7 @@ describe("daemon control plane", () => {
     const rejectedRepository = createRepository();
     const rejectedState = tempDir("order-daemon-silent-noop-");
     const rejectedBinary = createFakeOpenCode("empty");
-    const rejected = runScenario<NoopRejectedScenarioOutput>(
+    const rejected = runScenario(NoopRejectedSchema, 
       "silent-noop-rejected", [rejectedRepository, rejectedState, rejectedBinary],
       providerEnvironment(rejectedBinary, rejectedState),
     );
@@ -194,7 +196,7 @@ describe("daemon control plane", () => {
     runGit(repository, "add", "docs/plan.md");
     runGit(repository, "commit", "--amend", "--no-edit");
 
-    const output = runScenario<ConcurrentAdmissionScenarioOutput>(
+    const output = runScenario(ConcurrentAdmissionSchema, 
       "concurrent-admission", [repository, state, binary], providerEnvironment(binary, state),
     );
 
@@ -225,7 +227,7 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-refill-wake-");
     const binary = createFakeOpenCode("fix");
-    const output = runScenario<RefillWakeScenarioOutput>(
+    const output = runScenario(RefillWakeSchema, 
       "refill-wake", [repository, state, binary], providerEnvironment(binary, state),
     );
     expect(output).toEqual({ calls: 4, admittedRuns: 0, paused: false, stopped: true, timerCleared: true });
@@ -245,7 +247,7 @@ describe("daemon control plane", () => {
     runGit(repository, "add", "docs/plan.md");
     runGit(repository, "commit", "--amend", "--no-edit");
 
-    const output = runScenario<CapacityRefillScenarioOutput>(
+    const output = runScenario(CapacityRefillSchema, 
       "capacity-refill", [repository, state, binary], providerEnvironment(binary, state),
     );
 
@@ -278,7 +280,7 @@ describe("daemon control plane", () => {
     runGit(repository, "add", "docs/plan.md");
     runGit(repository, "commit", "--amend", "--no-edit");
 
-    const output = runScenario<ExactRejectionScenarioOutput>(
+    const output = runScenario(ExactRejectionSchema, 
       "exact-rejection", [repository, state, binary], providerEnvironment(binary, state),
     );
 
@@ -294,7 +296,7 @@ describe("daemon control plane", () => {
     const binary = createFakeOpenCode("qa-repair");
     const criterion = "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW";
     const plan = fixturePlan.replace('"acceptanceRefs":[]', `"acceptanceRefs":["${criterion}"]`);
-    const result = runScenario<QaRepairScenarioOutput>(
+    const result = runScenario(QaRepairSchema, 
       "qa-repair", [repository, state, binary, plan, criterion], providerEnvironment(binary, state),
     );
     expect(result).toMatchObject({roles:["BUILDER","REVIEWER","REVIEWER","REMEDIATOR","REVIEWER"],
@@ -308,7 +310,7 @@ describe("daemon control plane", () => {
     const state = tempDir("order-daemon-execution-");
     const binary = createFakeOpenCode("fix");
 
-    const output = runScenario<ExecutionV0V7ScenarioOutput>(
+    const output = runScenario(ExecutionV0V7Schema, 
       "execution-v0-v7", [repository, state, binary], providerEnvironment(binary, state),
     );
 
@@ -342,7 +344,7 @@ describe("daemon control plane", () => {
     const state = tempDir("order-daemon-checkpoint-");
     const binary = createFakeOpenCode("checkpoint");
 
-    const output = runScenario<CheckpointScenarioOutput>(
+    const output = runScenario(CheckpointSchema, 
       "checkpoint", [repository, state, binary], providerEnvironment(binary, state),
     );
 
@@ -371,7 +373,7 @@ describe("daemon control plane", () => {
     const state = tempDir("order-daemon-ev-t03-execution-");
     const scenario = "BUILDER-checkpoint";
     const binary = createFakeOpenCode("missing-evidence-" + scenario);
-    const output = runScenario<MissingEvidenceScenarioOutput>("missing-evidence",
+    const output = runScenario(MissingEvidenceSchema, "missing-evidence",
       [repository, state, binary, scenario], providerEnvironment(binary, state));
     expect(output.work).toMatchObject({stage:"EXECUTION",status:"BLOCKED"});
     expect(output.task).toBe("BLOCKED");
@@ -392,7 +394,7 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-execution-evidence-");
     const binary = createFakeOpenCode("missing-evidence-" + scenario);
-    const output = runScenario<MissingEvidenceScenarioOutput>(
+    const output = runScenario(MissingEvidenceSchema, 
       "missing-evidence", [repository, state, binary, scenario], providerEnvironment(binary, state),
     );
     expect(output.results.length).toBeGreaterThan(0);
@@ -419,7 +421,7 @@ describe("daemon control plane", () => {
     const repository=createRepository();
     const state=tempDir("order-daemon-late-evidence-");
     const binary=createFakeOpenCode(mode);
-    const output=runScenario<LateEvidenceScenarioOutput>(
+    const output=runScenario(LateEvidenceSchema, 
       "late-evidence", [repository, state, binary, role, mode, kind], providerEnvironment(binary, state),
     );
     expect(output.injected).toMatchObject({lookup:5,kind,outcome:"SUCCEEDED"});
@@ -442,7 +444,7 @@ describe("daemon control plane", () => {
     const mode = "evidence-review-pass";
     const kind = "nonregular";
     const binary = createFakeOpenCode(mode);
-    const output = runScenario<LateEvidenceScenarioOutput>(
+    const output = runScenario(LateEvidenceSchema, 
       "late-evidence", [repository, state, binary, role, mode, kind], providerEnvironment(binary, state),
     );
     expect(output.injected).toMatchObject({lookup:5,kind,outcome:"SUCCEEDED"});
@@ -459,7 +461,7 @@ describe("daemon control plane", () => {
     const state = tempDir("order-daemon-checkpoint-unsigned-");
     const binary = createFakeOpenCode("checkpoint-unsigned");
 
-    const output = runScenario<UnsignedCheckpointScenarioOutput>(
+    const output = runScenario(UnsignedCheckpointSchema, 
       "checkpoint-unsigned", [repository, state, binary], providerEnvironment(binary, state),
     );
 
@@ -489,7 +491,7 @@ describe("daemon control plane", () => {
 
     const state = tempDir("order-daemon-checkpoint-fail-");
     const binary = createFakeOpenCode("checkpoint-fail");
-    const output = runScenario<FailedCheckpointScenarioOutput>(
+    const output = runScenario(FailedCheckpointSchema, 
       "checkpoint-fail", [repository, state, binary], providerEnvironment(binary, state),
     );
 
@@ -510,7 +512,7 @@ describe("daemon control plane", () => {
     const state = tempDir("order-daemon-checkpoint-scope-");
     const binary = createFakeOpenCode("checkpoint-outside");
 
-    const output = runScenario<CheckpointScopeScenarioOutput>(
+    const output = runScenario(CheckpointScopeSchema, 
       "checkpoint-scope", [repository, state, binary], providerEnvironment(binary, state),
     );
 
@@ -537,7 +539,7 @@ describe("daemon control plane", () => {
     const state = tempDir("order-daemon-governance-breach-");
     const binary = createFakeOpenCode("fix");
 
-    const output = runScenario<GovernanceBreachScenarioOutput>(
+    const output = runScenario(GovernanceBreachSchema, 
       "governance-breach", [repository, state, binary], providerEnvironment(binary, state),
     );
 
@@ -564,7 +566,7 @@ describe("daemon control plane", () => {
 
     const state = tempDir("order-daemon-change-bloat-");
     const binary = createFakeOpenCode("bloat");
-    const output = runScenario<ChangeBloatScenarioOutput>(
+    const output = runScenario(ChangeBloatSchema, 
       "change-bloat", [repository, state, binary], providerEnvironment(binary, state),
     );
 
@@ -590,7 +592,7 @@ describe("daemon control plane", () => {
     const state = tempDir("order-daemon-repair-exhaustion-");
     const binary = createFakeOpenCode("no-fix");
 
-    const output = runScenario<RepairExhaustionScenarioOutput>(
+    const output = runScenario(RepairExhaustionSchema, 
       "repair-exhaustion", [repository, state, binary], providerEnvironment(binary, state),
     );
 
@@ -606,7 +608,7 @@ describe("daemon control plane", () => {
     const state = tempDir("order-daemon-operational-");
     const binary = createFakeOpenCode("fix");
 
-    const output = runScenario<OperationalReplaceScenarioOutput>(
+    const output = runScenario(OperationalReplaceSchema, 
       "operational-replace", [repository, state, binary], providerEnvironment(binary, state),
     );
 
@@ -616,7 +618,7 @@ describe("daemon control plane", () => {
 
     const repository2 = createRepository();
     const state2 = tempDir("order-daemon-operational-block-");
-    const output2 = runScenario<OperationalBlockScenarioOutput>(
+    const output2 = runScenario(OperationalBlockSchema, 
       "operational-block", [repository2, state2, binary], providerEnvironment(binary, state2),
     );
 
@@ -631,7 +633,7 @@ describe("daemon control plane", () => {
     const state = tempDir("order-daemon-cancel-");
     const binary = createFakeOpenCode("fix");
 
-    const output = runScenario<CancelResumeScenarioOutput>(
+    const output = runScenario(CancelResumeSchema, 
       "cancel-resume", [repository, state, binary], providerEnvironment(binary, state),
     );
 
@@ -655,7 +657,7 @@ describe("daemon control plane", () => {
     runGit(repository, "add", "docs/plan.md");
     runGit(repository, "commit", "--amend", "--no-edit");
 
-    const output = runScenario<CancelIsolationScenarioOutput>(
+    const output = runScenario(CancelIsolationSchema, 
       "cancel-isolation", [repository, state, binary], providerEnvironment(binary, state),
     );
 
@@ -683,7 +685,7 @@ describe("daemon control plane", () => {
     runGit(repository, "add", "docs/plan.md");
     runGit(repository, "commit", "--amend", "--no-edit");
 
-    const output = runScenario<FailureIsolationScenarioOutput>(
+    const output = runScenario(FailureIsolationSchema, 
       "failure-isolation", [repository, state, binary], providerEnvironment(binary, state),
     );
 
@@ -700,7 +702,7 @@ describe("daemon control plane", () => {
   });
 
   it("refills WorkItems with no admitted task before WorkItems that already own one", () => {
-    const output = runScenario<RefillOrderScenarioOutput>("refill-order");
+    const output = runScenario(RefillOrderSchema, "refill-order");
     expect(output.none).toEqual(["approval_a", "approval_b", "approval_c"]);
     expect(output.secondAdmitted).toEqual(["approval_a", "approval_c", "approval_b"]);
     expect(output.mixed).toEqual(["approval_b", "approval_a", "approval_c"]);
@@ -716,7 +718,7 @@ describe("daemon control plane", () => {
       { tag: "TASK_ALREADY_SATISFIED", summary: "conflicting no-op" },
     ]);
     const binary = createFakeOpenCodeWithOutputs([invalidBatch], "fix");
-    const output = runScenario<SettlementBatchScenarioOutput>(
+    const output = runScenario(SettlementBatchSchema, 
       "settlement-batch", [repository, state, binary], providerEnvironment(binary, state),
     );
     expect(output.controlling).toEqual([]);
@@ -744,7 +746,7 @@ describe("daemon control plane", () => {
     runGit(repository,"add","pontivus-order.toml");
     runGit(repository,"commit","--amend","--no-edit");
     const binary = createFakeOpenCode("fix");
-    const output = runScenario<GateFenceScenarioOutput>(
+    const output = runScenario(GateFenceSchema, 
       "gate-fence", [repository, state, binary], providerEnvironment(binary, state),
     );
     expect(output).toEqual({
@@ -757,7 +759,7 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-gate-settlement-");
     const binary = createFakeOpenCode("fix");
-    const output = runScenario<GateSettlementScenarioOutput>(
+    const output = runScenario(GateSettlementSchema, 
       "gate-settlement", [repository, state, binary], providerEnvironment(binary, state),
     );
     expect(output).toEqual({before:0,afterRollback:0,rollback:true,rollbackRun:"RUNNING",
@@ -771,7 +773,7 @@ describe("daemon control plane", () => {
     runGit(repository, "add", "docs/plan.md");
     runGit(repository, "commit", "--amend", "--no-edit");
     const binary = createFakeOpenCode("fix");
-    const output = runScenario<RetireSiblingsScenarioOutput>(
+    const output = runScenario(RetireSiblingsSchema, 
       "retire-siblings", [repository, state, binary], providerEnvironment(binary, state),
     );
     expect(output).toEqual({owner:"PLAN",tasks:["BLOCKED","BLOCKED"],
@@ -786,7 +788,7 @@ describe("daemon control plane", () => {
       multiTaskPlan([fixtureTask("T1"), fixtureTask("T2")]));
     runGit(repository, "add", "docs/plan.md");
     runGit(repository, "commit", "--amend", "--no-edit");
-    const output = runScenario<AggregateAtomicScenarioOutput>(
+    const output = runScenario(AggregateAtomicSchema, 
       "aggregate-atomic", [repository, state, binary], providerEnvironment(binary, state),
     );
     expect(output).toEqual({first:"ACTIVE",rolledBack:"ACTIVE",rollbackTask:"TODO",final:"BLOCKED"});
@@ -800,7 +802,7 @@ describe("daemon control plane", () => {
       multiTaskPlan([fixtureTask("T1"), fixtureTask("T2")]));
     runGit(repository, "add", "docs/plan.md");
     runGit(repository, "commit", "--amend", "--no-edit");
-    const output = runScenario<AtomicSettlementScenarioOutput>(
+    const output = runScenario(AtomicSettlementSchema, 
       "atomic-settlement", [repository, state, binary], providerEnvironment(binary, state),
     );
     expect(output.before).toEqual({work:{status:"ACTIVE",stage:"EXECUTION"},tasks:["RUNNING","RUNNING"],
@@ -828,7 +830,7 @@ describe("daemon control plane", () => {
     runGit(repository, "add", "docs/plan.md");
     runGit(repository, "commit", "--amend", "--no-edit");
 
-    const output = runScenario<ActiveMixedScenarioOutput>(
+    const output = runScenario(ActiveMixedSchema, 
       "active-mixed", [repository, state, binary], providerEnvironment(binary, state),
     );
 
@@ -845,14 +847,14 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-stale-running-");
     const binary = createFakeOpenCode("fix");
-    const stale = runScenario<StaleRunningScenarioOutput>(
+    const stale = runScenario(StaleRunningSchema, 
       "stale-running", [repository, state, binary], providerEnvironment(binary, state),
     );
     expect(stale).toMatchObject({ tick: { result: "NO_WORK" }, status: "BLOCKED" });
 
     const activeRepository = createRepository();
     const activeState = tempDir("order-daemon-genuine-continuation-");
-    const genuine = runScenario<GenuineContinuationScenarioOutput>(
+    const genuine = runScenario(GenuineContinuationSchema, 
       "genuine-continuation", [activeRepository, activeState, binary], providerEnvironment(binary, activeState),
     );
     expect(genuine.error).toMatch(/no Run history/);
@@ -862,7 +864,7 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-cold-readiness-");
     const binary = createFakeOpenCode("fix");
-    const output = runScenario<ColdReadinessScenarioOutput>(
+    const output = runScenario(ColdReadinessSchema, 
       "cold-readiness", [repository, state, binary], providerEnvironment(binary, state),
     );
     expect(output.cold.runs).toHaveLength(1);
@@ -878,7 +880,7 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-orphan-candidate-");
     const binary = createFakeOpenCode("fix");
-    const output = runScenario<OrphanCandidateScenarioOutput>(
+    const output = runScenario(OrphanCandidateSchema, 
       "orphan-candidate", [repository, state, binary], providerEnvironment(binary, state),
     );
     expect(output.deferred.result).toBe("NO_WORK");
@@ -893,7 +895,7 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-unresolved-resume-");
     const binary = createFakeOpenCode("fix");
-    const output = runScenario<UnresolvedResumeScenarioOutput>(
+    const output = runScenario(UnresolvedResumeSchema, 
       "unresolved-resume", [repository, state, binary], providerEnvironment(binary, state),
     );
     expect(output.error).toMatch(/preconditions are not satisfied/);

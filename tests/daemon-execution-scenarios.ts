@@ -19,7 +19,46 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import type { SQLQueryBindings } from "bun:sqlite";
-import { z } from "zod";
+import {
+  HistoricalPackageSchema,
+  ApprovalMembershipSchema,
+  NoopAcceptedSchema,
+  NoopRejectedSchema,
+  ConcurrentAdmissionSchema,
+  RefillWakeSchema,
+  CapacityRefillSchema,
+  ExactRejectionSchema,
+  QaRepairSchema,
+  ExecutionV0V7Schema,
+  CheckpointSchema,
+  MissingEvidenceSchema,
+  LateEvidenceSchema,
+  UnsignedCheckpointSchema,
+  FailedCheckpointSchema,
+  CheckpointScopeSchema,
+  GovernanceBreachSchema,
+  ChangeBloatSchema,
+  RepairExhaustionSchema,
+  OperationalReplaceSchema,
+  OperationalBlockSchema,
+  CancelResumeSchema,
+  CancelIsolationSchema,
+  FailureIsolationSchema,
+  RefillOrderSchema,
+  SettlementBatchSchema,
+  GateFenceSchema,
+  GateSettlementSchema,
+  RetireSiblingsSchema,
+  AggregateAtomicSchema,
+  AtomicSettlementSchema,
+  ActiveMixedSchema,
+  StaleRunningSchema,
+  GenuineContinuationSchema,
+  ColdReadinessSchema,
+  OrphanCandidateSchema,
+  UnresolvedResumeSchema,
+
+} from "./daemon-execution-contract.ts";
 
 import type {
   Approval,
@@ -292,28 +331,10 @@ const releaseProvider = (binary: string): void => {
   writeFileSync(join(dirname(binary), "provider-release"), "release");
 };
 
-const WorkItemShape = z.object({ stage: z.string(), status: z.string(), outcome: z.string().nullable() });
-const TerminalRunShape = z.object({
-  role: z.string(),
-  status: z.string(),
-  terminalClassification: z.string().nullable(),
-});
 
 // ---------------------------------------------------------------------------
 // 1. U2-C07.02: current Sign-off refuses an exact historical signed package.
 // ---------------------------------------------------------------------------
-const HistoricalPackageSchema = z.strictObject({
-  rejectedSignoff: z.boolean(),
-  readRefused: z.boolean(),
-  readUnchanged: z.boolean(),
-  staleUnchanged: z.boolean(),
-  missingUnchanged: z.boolean(),
-  returned: z.boolean(),
-  oldTaskBlocked: z.boolean(),
-  noRun: z.boolean(),
-  repeated: z.boolean(),
-});
-export type HistoricalPackageScenarioOutput = z.infer<typeof HistoricalPackageSchema>;
 
 const historicalPackageScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -421,19 +442,6 @@ const historicalPackageScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 2. U2-C07.01: exact Approval task membership boundaries.
 // ---------------------------------------------------------------------------
-const ApprovalMembershipSchema = z.strictObject({
-  empty: z.number().int(),
-  historical: z.array(z.string()),
-  unavailableRejected: z.boolean(),
-  unavailableTaskCount: z.number().int(),
-  foreignRejected: z.boolean(),
-  currentOnly: z.boolean(),
-  explicitCurrent: z.boolean(),
-  upstream: z.number().int(),
-  retained: z.boolean(),
-  workItemUnchanged: z.boolean(),
-});
-export type ApprovalMembershipScenarioOutput = z.infer<typeof ApprovalMembershipSchema>;
 
 const approvalMembershipScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -517,12 +525,6 @@ const approvalMembershipScenario = async (args: ScenarioArgs): Promise<void> => 
 // ---------------------------------------------------------------------------
 // 3/4. Zero-diff BUILDER success requires explicit semantic classification.
 // ---------------------------------------------------------------------------
-const NoopAcceptedSchema = z.strictObject({
-  workItem: WorkItemShape,
-  taskState: z.string().nullable(),
-  runs: z.array(TerminalRunShape),
-});
-export type NoopAcceptedScenarioOutput = z.infer<typeof NoopAcceptedSchema>;
 
 const noopAcceptedScenario = async (args: ScenarioArgs): Promise<void> => {
   const { database, runtime } = openRuntime(requireArg(args, 0), requireArg(args, 1), requireArg(args, 2));
@@ -547,15 +549,6 @@ const noopAcceptedScenario = async (args: ScenarioArgs): Promise<void> => {
   }
 };
 
-const NoopRejectedSchema = z.strictObject({
-  workItem: WorkItemShape,
-  taskState: z.string().nullable(),
-  failures: z.array(TerminalRunShape.extend({
-    diagnosticEvidence: z.array(z.string()),
-    failureEvidence: z.array(z.string()),
-  })),
-});
-export type NoopRejectedScenarioOutput = z.infer<typeof NoopRejectedSchema>;
 
 const noopRejectedScenario = async (args: ScenarioArgs): Promise<void> => {
   const { database, runtime } = openRuntime(requireArg(args, 0), requireArg(args, 1), requireArg(args, 2));
@@ -598,37 +591,6 @@ const noopRejectedScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 5. Two independent tasks are admitted without awaiting either provider turn.
 // ---------------------------------------------------------------------------
-const ConcurrentAdmissionSchema = z.strictObject({
-  beforeRelease: z.strictObject({
-    tick: z.object({ result: z.string(), executionTaskId: z.string().nullable(), runId: z.string().nullable() }),
-    taskIds: z.array(z.string()),
-    taskStates: z.array(z.string()),
-    distinctTaskIds: z.number().int(),
-    roles: z.array(z.string()),
-    statuses: z.array(z.string()),
-    activeProviders: z.number().int(),
-    drives: z.number().int(),
-    tickActive: z.boolean(),
-  }),
-  afterCompeting: z.strictObject({
-    executionTaskId: z.string().nullable(),
-    runId: z.string().nullable(),
-    result: z.string(),
-    runCount: z.number().int(),
-    drives: z.number().int(),
-    taskStates: z.array(z.string()),
-  }),
-  after: z.strictObject({
-    workItem: WorkItemShape,
-    taskStates: z.array(z.string()),
-    runResults: z.array(z.object({
-      taskId: z.string().nullable(),
-      status: z.string(),
-      terminalClassification: z.string().nullable(),
-    })),
-  }),
-});
-export type ConcurrentAdmissionScenarioOutput = z.infer<typeof ConcurrentAdmissionSchema>;
 
 const concurrentAdmissionScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -686,14 +648,6 @@ const concurrentAdmissionScenario = async (args: ScenarioArgs): Promise<void> =>
 // ---------------------------------------------------------------------------
 // 6. U2-P06-RECOVERY-REFILL: coalesced readiness passes after sign-off.
 // ---------------------------------------------------------------------------
-const RefillWakeSchema = z.strictObject({
-  calls: z.number().int(),
-  admittedRuns: z.number().int(),
-  paused: z.boolean(),
-  stopped: z.boolean(),
-  timerCleared: z.boolean(),
-});
-export type RefillWakeScenarioOutput = z.infer<typeof RefillWakeSchema>;
 
 const refillWakeScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -740,21 +694,6 @@ const refillWakeScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 7. Four-slot capacity is refilled on a later decision pass.
 // ---------------------------------------------------------------------------
-const CapacityRefillSchema = z.strictObject({
-  afterFirst: z.strictObject({
-    result: z.string(),
-    taskStates: z.array(z.string()),
-    runCount: z.number().int(),
-    workItem: z.object({ stage: z.string(), status: z.string() }),
-  }),
-  afterSecond: z.strictObject({
-    result: z.string(),
-    taskStates: z.array(z.string()),
-    runCount: z.number().int(),
-    workItem: WorkItemShape,
-  }),
-});
-export type CapacityRefillScenarioOutput = z.infer<typeof CapacityRefillSchema>;
 
 const capacityRefillScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -793,13 +732,6 @@ const capacityRefillScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 8. Ineligible and stale exact execution refusals are durably read-only.
 // ---------------------------------------------------------------------------
-const ExactRejectionSchema = z.strictObject({
-  ineligibleMessage: z.string(),
-  staleMessage: z.string(),
-  taskStates: z.array(z.string()),
-  runCount: z.number().int(),
-});
-export type ExactRejectionScenarioOutput = z.infer<typeof ExactRejectionSchema>;
 
 const exactRejectionScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -833,16 +765,6 @@ const exactRejectionScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 9. R04: QA repair is bound to the exact failed reviewer assessment.
 // ---------------------------------------------------------------------------
-const QaRepairSchema = z.strictObject({
-  roles: z.array(z.string()),
-  failed: z.boolean(),
-  exactRepair: z.boolean(),
-  exactRequest: z.boolean(),
-  positive: z.boolean(),
-  history: z.array(z.string()),
-  final: WorkItemShape,
-});
-export type QaRepairScenarioOutput = z.infer<typeof QaRepairSchema>;
 
 const qaRepairScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -942,41 +864,6 @@ const qaRepairScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 10. Full signed execution: BUILDER, one REMEDIATOR, final V0-V7 REVIEWER.
 // ---------------------------------------------------------------------------
-const ExecutionV0V7Schema = z.strictObject({
-  tick: z.object({ result: z.string() }),
-  workItem: WorkItemShape,
-  taskState: z.string(),
-  roles: z.array(z.string()),
-  candidateTrigger: z.string().nullable(),
-  recordedCandidate: z.string().nullable(),
-  passes: z.array(z.string()),
-  reviewPassBeforeV4: z.boolean(),
-  architectureGatePasses: z.number().int(),
-  providerDiagnostics: z.array(z.object({
-    providerId: z.string(),
-    modelId: z.string(),
-    providerSessionId: z.string(),
-    promptId: z.string(),
-    outcome: z.string(),
-    formatRepairAttempted: z.boolean(),
-    formatRepairSucceeded: z.boolean().nullable(),
-    failurePhase: z.string().nullable(),
-    exceptionMessage: z.string().nullable(),
-  })),
-  diagnosticsBeforeProviderEvents: z.boolean(),
-  remediationCount: z.number().int(),
-  acceptance: z.strictObject({
-    final: z.string(),
-    finalOutcome: z.string(),
-    verifiedActor: z.string().nullable(),
-    verifiedHash: z.string().nullable(),
-    expectedHash: z.string(),
-    finalApproval: z.boolean(),
-    history: z.array(z.string()),
-    noReplay: z.boolean(),
-  }),
-});
-export type ExecutionV0V7ScenarioOutput = z.infer<typeof ExecutionV0V7Schema>;
 
 const executionV0V7Scenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -1077,18 +964,6 @@ const executionV0V7Scenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 11. Signed BUILDER checkpoints continue the same Run/provider session.
 // ---------------------------------------------------------------------------
-const CheckpointSchema = z.strictObject({
-  workItem: WorkItemShape,
-  builder: z.object({ id: z.string(), status: z.string(), providerSessionId: z.string().nullable() }),
-  eventTags: z.array(z.string()),
-  checkpointGateIds: z.array(z.string().nullable()),
-  diagnosticSessions: z.array(z.string()),
-  diagnosticPrompts: z.array(z.string()),
-  returnedEvidence: z.array(z.unknown()),
-  checkpointEvidence: z.array(z.unknown()),
-  evidenceReadback: z.boolean(),
-});
-export type CheckpointScenarioOutput = z.infer<typeof CheckpointSchema>;
 
 const checkpointScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -1149,21 +1024,6 @@ const checkpointScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 12. EV-T03/04/05: missing productive evidence is refused at admission.
 // ---------------------------------------------------------------------------
-const MissingEvidenceSchema = z.strictObject({
-  results: z.array(z.strictObject({
-    id: z.string(),
-    status: z.string(),
-    classification: z.string(),
-    failure: z.object({ tag: z.string(), detail: z.string() }),
-    diagnostic: z.unknown(),
-    effects: z.array(z.string()),
-    verdict: z.unknown(),
-  })),
-  task: z.string(),
-  work: z.object({ stage: z.string(), status: z.string() }),
-  active: z.number().int(),
-});
-export type MissingEvidenceScenarioOutput = z.infer<typeof MissingEvidenceSchema>;
 
 const missingEvidenceScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -1237,17 +1097,6 @@ const missingEvidenceScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 13. EV-T04/06: late evidence faults refuse settlement at confirmation.
 // ---------------------------------------------------------------------------
-const LateEvidenceSchema = z.strictObject({
-  injected: z.object({ lookup: z.number().int(), kind: z.string(), outcome: z.string(), runId: z.string() }).passthrough(),
-  run: z.object({ status: z.string(), terminalClassification: z.string().nullable() }),
-  task: z.object({ state: z.string() }),
-  work: z.object({ stage: z.string(), status: z.string() }),
-  failure: z.object({ tag: z.string(), detail: z.string() }).nullable(),
-  active: z.boolean(),
-  effects: z.array(z.string()),
-  recovery: z.unknown(),
-});
-export type LateEvidenceScenarioOutput = z.infer<typeof LateEvidenceSchema>;
 
 const lateEvidenceScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -1316,13 +1165,6 @@ const lateEvidenceScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 14. Unsigned checkpoint is refused before any gate executes.
 // ---------------------------------------------------------------------------
-const UnsignedCheckpointSchema = z.strictObject({
-  run: z.object({ status: z.string(), terminalClassification: z.string().nullable() }),
-  tags: z.array(z.string()),
-  checkpointResults: z.number().int(),
-  providerFailure: z.object({ tag: z.string(), detail: z.string() }).nullable(),
-});
-export type UnsignedCheckpointScenarioOutput = z.infer<typeof UnsignedCheckpointSchema>;
 
 const unsignedCheckpointScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -1353,13 +1195,6 @@ const unsignedCheckpointScenario = async (args: ScenarioArgs): Promise<void> => 
 // ---------------------------------------------------------------------------
 // 15. A failed signed checkpoint continues only to an explicit block.
 // ---------------------------------------------------------------------------
-const FailedCheckpointSchema = z.strictObject({
-  workItem: WorkItemShape,
-  builder: z.object({ status: z.string(), terminalClassification: z.string().nullable() }),
-  tags: z.array(z.string()),
-  sessions: z.array(z.string()),
-});
-export type FailedCheckpointScenarioOutput = z.infer<typeof FailedCheckpointSchema>;
 
 const failedCheckpointScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -1401,12 +1236,6 @@ const failedCheckpointScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 16. Out-of-scope checkpoint diff is refused before the gate executes.
 // ---------------------------------------------------------------------------
-const CheckpointScopeSchema = z.strictObject({
-  workItem: z.object({ stage: z.string(), status: z.string() }),
-  gateResults: z.number().int(),
-  v2Failures: z.array(z.object({ tag: z.string(), stage: z.string(), classification: z.string() })),
-});
-export type CheckpointScopeScenarioOutput = z.infer<typeof CheckpointScopeSchema>;
 
 const checkpointScopeScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -1438,10 +1267,6 @@ const checkpointScopeScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 17. Failed V5 governance fitness is classified as GOVERNANCE_BREACH.
 // ---------------------------------------------------------------------------
-const GovernanceBreachSchema = z.strictObject({
-  failures: z.array(z.object({ tag: z.string(), stage: z.string(), classification: z.string() })),
-});
-export type GovernanceBreachScenarioOutput = z.infer<typeof GovernanceBreachSchema>;
 
 const governanceBreachScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -1466,14 +1291,6 @@ const governanceBreachScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 18. V6 reviewer-proven bloat is classified and reduced exactly once.
 // ---------------------------------------------------------------------------
-const ChangeBloatSchema = z.strictObject({
-  workItem: WorkItemShape,
-  task: z.object({ state: z.string() }),
-  roles: z.array(z.string()),
-  v6Bloat: z.array(z.object({ tag: z.string(), stage: z.string(), classification: z.string(), summary: z.string() })),
-  v6Passes: z.number().int(),
-});
-export type ChangeBloatScenarioOutput = z.infer<typeof ChangeBloatSchema>;
 
 const changeBloatScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -1510,14 +1327,6 @@ const changeBloatScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 19. A repeated semantic failure blocks instead of launching a 2nd repairer.
 // ---------------------------------------------------------------------------
-const RepairExhaustionSchema = z.strictObject({
-  workItem: z.object({ stage: z.string(), status: z.string() }),
-  taskState: z.string(),
-  roles: z.array(z.string()),
-  remediators: z.number().int(),
-  reviewFailures: z.number().int(),
-});
-export type RepairExhaustionScenarioOutput = z.infer<typeof RepairExhaustionSchema>;
 
 const repairExhaustionScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -1550,12 +1359,6 @@ const repairExhaustionScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 20/21. Task-local operational loss replaces one Run, then blocks the second.
 // ---------------------------------------------------------------------------
-const OperationalReplaceSchema = z.strictObject({
-  sameActionKey: z.boolean(),
-  firstTwoRoles: z.array(z.string()),
-  final: z.object({ status: z.string(), stage: z.string() }),
-});
-export type OperationalReplaceScenarioOutput = z.infer<typeof OperationalReplaceSchema>;
 
 const insertOperationalRun = (
   runtime: CoordinatorRuntime,
@@ -1602,13 +1405,6 @@ const operationalReplaceScenario = async (args: ScenarioArgs): Promise<void> => 
   }
 };
 
-const OperationalBlockSchema = z.strictObject({
-  tick: z.object({ result: z.string() }),
-  workItem: z.object({ status: z.string(), stage: z.string() }),
-  taskState: z.string(),
-  runCount: z.number().int(),
-});
-export type OperationalBlockScenarioOutput = z.infer<typeof OperationalBlockSchema>;
 
 const operationalBlockScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -1644,19 +1440,6 @@ const operationalBlockScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 22. Cancellation blocks execution; explicit Resume returns only the task.
 // ---------------------------------------------------------------------------
-const CancelResumeSchema = z.strictObject({
-  cancelled: z.object({ status: z.string() }),
-  afterCancel: z.strictObject({
-    workItem: z.object({ status: z.string() }),
-    task: z.object({ state: z.string() }),
-  }),
-  afterResume: z.strictObject({
-    workItem: z.object({ status: z.string() }),
-    task: z.object({ state: z.string() }),
-    runs: z.array(z.object({ status: z.string() })),
-  }),
-});
-export type CancelResumeScenarioOutput = z.infer<typeof CancelResumeSchema>;
 
 const cancelResumeScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -1707,21 +1490,6 @@ const cancelResumeScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 23. Cancelling one concurrent task leaves its sibling independently intact.
 // ---------------------------------------------------------------------------
-const CancelIsolationSchema = z.strictObject({
-  afterCancel: z.strictObject({
-    cancelled: z.string(),
-    siblingStatus: z.string(),
-    taskStates: z.array(z.string()),
-    siblingDrive: z.boolean(),
-  }),
-  afterDrain: z.strictObject({
-    cancelled: z.string(),
-    sibling: z.object({ status: z.string(), terminalClassification: z.string().nullable() }),
-    taskStates: z.array(z.string()),
-    workItem: z.object({ stage: z.string(), status: z.string() }),
-  }),
-});
-export type CancelIsolationScenarioOutput = z.infer<typeof CancelIsolationSchema>;
 
 const cancelIsolationScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -1764,16 +1532,6 @@ const cancelIsolationScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 24. A task-local operational block does not affect an independent sibling.
 // ---------------------------------------------------------------------------
-const FailureIsolationSchema = z.strictObject({
-  tick: z.object({ result: z.string(), executionTaskId: z.string().nullable(), runId: z.string().nullable() }),
-  siblingRun: z.string(),
-  taskIds: z.array(z.string()),
-  taskStates: z.array(z.string()),
-  sibling: z.object({ status: z.string(), terminalClassification: z.string().nullable() }),
-  siblingRunCount: z.number().int(),
-  blockedRunCount: z.number().int(),
-});
-export type FailureIsolationScenarioOutput = z.infer<typeof FailureIsolationSchema>;
 
 const failureIsolationScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -1822,12 +1580,6 @@ const failureIsolationScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 25. Refill ordering prefers WorkItems with no admitted task.
 // ---------------------------------------------------------------------------
-const RefillOrderSchema = z.strictObject({
-  none: z.array(z.string()),
-  secondAdmitted: z.array(z.string()),
-  mixed: z.array(z.string()),
-});
-export type RefillOrderScenarioOutput = z.infer<typeof RefillOrderSchema>;
 
 const refillOrderScenario = async (): Promise<void> => {
   // Full canonical Approval rows: the ordering owner reads only identity, but
@@ -1861,19 +1613,6 @@ const refillOrderScenario = async (): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 26. U2-DEC06: an invalid controlling batch fails atomically at the boundary.
 // ---------------------------------------------------------------------------
-const SettlementBatchSchema = z.strictObject({
-  controlling: z.array(z.string()),
-  gates: z.number().int(),
-  v4ToV7: z.number().int(),
-  failures: z.array(z.object({ classification: z.string(), detail: z.string() })),
-  status: z.string(),
-  terminal: z.string().nullable(),
-  taskState: z.string(),
-  attempts: z.array(z.number().int()),
-  otherRunsUnchanged: z.boolean(),
-  humanDecisionsUnchanged: z.boolean(),
-});
-export type SettlementBatchScenarioOutput = z.infer<typeof SettlementBatchSchema>;
 
 const settlementBatchScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -1939,23 +1678,6 @@ const settlementBatchScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 27. U2-P06-GATE-FENCE: a real signed gate cannot enter before admission.
 // ---------------------------------------------------------------------------
-const GateFenceSchema = z.strictObject({
-  preCancelled: z.boolean(),
-  preAbsent: z.boolean(),
-  foreignTaskRefused: z.boolean(),
-  wrongWorkspaceRefused: z.boolean(),
-  beforeEffects: z.boolean(),
-  exactCwd: z.boolean(),
-  aborted: z.boolean(),
-  late: z.unknown(),
-  run: z.string(),
-  task: z.string(),
-  work: z.string(),
-  events: z.array(z.string()),
-  drained: z.boolean(),
-  finished: z.boolean(),
-});
-export type GateFenceScenarioOutput = z.infer<typeof GateFenceSchema>;
 
 const gateFenceScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -2046,17 +1768,6 @@ const gateFenceScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 28. An actual failed signed gate settles atomically with its validation.
 // ---------------------------------------------------------------------------
-const GateSettlementSchema = z.strictObject({
-  before: z.number().int(),
-  afterRollback: z.number().int(),
-  rollback: z.boolean(),
-  rollbackRun: z.string(),
-  status: z.string(),
-  classification: z.string().nullable(),
-  task: z.string(),
-  events: z.array(z.string()),
-});
-export type GateSettlementScenarioOutput = z.infer<typeof GateSettlementSchema>;
 
 const gateSettlementScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -2117,13 +1828,6 @@ const gateSettlementScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 29. Only the old Approval's active sibling Runs are retired atomically.
 // ---------------------------------------------------------------------------
-const RetireSiblingsSchema = z.strictObject({
-  owner: z.string(),
-  tasks: z.array(z.string()),
-  runs: z.array(z.tuple([z.string(), z.string().nullable()])),
-  events: z.array(z.array(z.string())),
-});
-export type RetireSiblingsScenarioOutput = z.infer<typeof RetireSiblingsSchema>;
 
 const retireSiblingsScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -2172,13 +1876,6 @@ const retireSiblingsScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 30. Aggregate block settles from transaction-local task states and rolls back.
 // ---------------------------------------------------------------------------
-const AggregateAtomicSchema = z.strictObject({
-  first: z.string(),
-  rolledBack: z.string(),
-  rollbackTask: z.string(),
-  final: z.string(),
-});
-export type AggregateAtomicScenarioOutput = z.infer<typeof AggregateAtomicSchema>;
 
 const aggregateAtomicScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -2225,23 +1922,6 @@ const aggregateAtomicScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 31. U2-P06-ATOMIC-SETTLEMENT: abort at the final lifecycle write.
 // ---------------------------------------------------------------------------
-const AtomicSnapshotSchema = z.strictObject({
-  work: z.object({ status: z.string(), stage: z.string() }),
-  tasks: z.array(z.string()),
-  runs: z.array(z.tuple([z.string(), z.string().nullable()])),
-  events: z.array(z.array(z.string())),
-  activeProviders: z.number().int(),
-  activeProviderDrains: z.number().int(),
-});
-const AtomicSettlementSchema = z.strictObject({
-  before: AtomicSnapshotSchema,
-  rolledBack: z.boolean(),
-  afterRollback: AtomicSnapshotSchema,
-  rollbackUnchanged: z.boolean(),
-  settled: AtomicSnapshotSchema,
-  lateUnchanged: z.boolean(),
-});
-export type AtomicSettlementScenarioOutput = z.infer<typeof AtomicSettlementSchema>;
 
 const atomicSettlementScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -2322,16 +2002,6 @@ const atomicSettlementScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 32. An eligible sibling keeps the owner ACTIVE after a task-local block.
 // ---------------------------------------------------------------------------
-const ActiveMixedSchema = z.strictObject({
-  tick: z.object({ result: z.string(), executionTaskId: z.string().nullable() }),
-  afterBlock: z.strictObject({
-    workItem: z.object({ stage: z.string(), status: z.string() }),
-    taskStates: z.array(z.string()),
-  }),
-  taskIds: z.array(z.string()),
-  afterDrain: z.object({ stage: z.string(), status: z.string() }),
-});
-export type ActiveMixedScenarioOutput = z.infer<typeof ActiveMixedSchema>;
 
 const activeMixedScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -2377,11 +2047,6 @@ const activeMixedScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 33/34. Stale RUNNING link is tolerated; genuine continuation failures surface.
 // ---------------------------------------------------------------------------
-const StaleRunningSchema = z.strictObject({
-  tick: z.object({ result: z.string() }),
-  status: z.string(),
-});
-export type StaleRunningScenarioOutput = z.infer<typeof StaleRunningSchema>;
 
 const staleRunningScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -2407,8 +2072,6 @@ const staleRunningScenario = async (args: ScenarioArgs): Promise<void> => {
   }
 };
 
-const GenuineContinuationSchema = z.strictObject({ error: z.string().nullable() });
-export type GenuineContinuationScenarioOutput = z.infer<typeof GenuineContinuationSchema>;
 
 const genuineContinuationScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -2434,17 +2097,6 @@ const genuineContinuationScenario = async (args: ScenarioArgs): Promise<void> =>
 // ---------------------------------------------------------------------------
 // 35. U2-P06-RECOVERY-REFILL-COLD-READINESS: settle without productive roots.
 // ---------------------------------------------------------------------------
-const ColdReadinessSchema = z.strictObject({
-  cold: z.strictObject({
-    runs: z.array(z.object({ status: z.string(), terminalClassification: z.string().nullable() })),
-    task: z.unknown(),
-    drives: z.number().int(),
-    providers: z.number().int(),
-  }),
-  after: z.unknown(),
-  unready: z.object({ result: z.string() }),
-});
-export type ColdReadinessScenarioOutput = z.infer<typeof ColdReadinessSchema>;
 
 const coldReadinessScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -2483,15 +2135,6 @@ const coldReadinessScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 36. An unproved orphan candidate is deferred without relaunching its Run.
 // ---------------------------------------------------------------------------
-const OrphanCandidateSchema = z.strictObject({
-  deferred: z.object({ result: z.string() }),
-  preserved: z.object({ status: z.string() }),
-  before: z.number().int(),
-  resumed: z.object({ result: z.string(), runId: z.string().nullable() }),
-  interrupted: z.object({ terminalClassification: z.string().nullable() }),
-  original: z.string(),
-});
-export type OrphanCandidateScenarioOutput = z.infer<typeof OrphanCandidateSchema>;
 
 const orphanCandidateScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
@@ -2534,12 +2177,6 @@ const orphanCandidateScenario = async (args: ScenarioArgs): Promise<void> => {
 // ---------------------------------------------------------------------------
 // 37. Resume refuses a blocker class from an exhausted repair budget.
 // ---------------------------------------------------------------------------
-const UnresolvedResumeSchema = z.strictObject({
-  error: z.string().nullable(),
-  status: z.string(),
-  taskState: z.string(),
-});
-export type UnresolvedResumeScenarioOutput = z.infer<typeof UnresolvedResumeSchema>;
 
 const unresolvedResumeScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);

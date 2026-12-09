@@ -8,12 +8,11 @@
  */
 import { unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { z } from "zod";
+import { NestedQaEvidenceSchema } from "./daemon-native-qa-contract.ts";
 
 import {
   evidenceRefsInPayload,
   type EvidenceRef,
-  EvidenceRefSchema,
   type ExecutionTask,
   type QaFindingAssessment,
   type RunEventPayload,
@@ -91,20 +90,6 @@ const STAGE_LAYERS = {
   R3: "P7",
 } as const;
 
-const NestedQaEvidenceSchema = z.strictObject({
-  badRejected: z.boolean(),
-  missingRejected: z.boolean(),
-  unchanged: z.boolean(),
-  read: z.string(),
-  refs: z.array(EvidenceRefSchema),
-  evidence: EvidenceRefSchema,
-  unsupportedRejected: z.boolean(),
-  malformedRejected: z.boolean(),
-  nestedRendered: z.boolean(),
-  hashFailure: z.string(),
-  missingFailure: z.string(),
-});
-export type NestedQaEvidenceOutput = z.infer<typeof NestedQaEvidenceSchema>;
 
 const nestedReviewEvidenceScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);

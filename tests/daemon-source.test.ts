@@ -11,29 +11,30 @@ import {
   tempDir,
   registerDaemonCleanup,
 } from "./daemon-support.ts";
-import type {
-  ApprovalStalenessOutput,
-  CompletedSourceOutput,
-  DeterministicOutput,
-  DocumentationGitOutput,
-  DuplicateOutput,
-  IdenticalByteOutput,
-  MissingSourceOutput,
-  MutationConsumersOutput,
-  PublicationOutput,
-  ReclassificationOutput,
-  RegistrationOutput,
-  RemediationOutput,
-  ResolutionOutput,
-  ResumedStageOutput,
-  RootRecoveryOutput,
-  SettlementOutput,
-  SourceDiscoveryOutput,
-  SourceShellOutput,
-  StaleSaveOutput,
-  TitleArchiveOutput,
-  WaitingRunOutput,
-} from "./daemon-source-scenarios.ts";
+import {
+  ApprovalStalenessOutputSchema,
+  CompletedSourceOutputSchema,
+  DeterministicOutputSchema,
+  DocumentationGitOutputSchema,
+  DuplicateOutputSchema,
+  IdenticalByteOutputSchema,
+  MissingSourceOutputSchema,
+  MutationConsumersOutputSchema,
+  PublicationOutputSchema,
+  ReclassificationOutputSchema,
+  RegistrationOutputSchema,
+  RemediationOutputSchema,
+  ResolutionOutputSchema,
+  ResumedStageOutputSchema,
+  RootRecoveryOutputSchema,
+  SettlementOutputSchema,
+  SourceDiscoveryOutputSchema,
+  SourceShellOutputSchema,
+  StaleSaveOutputSchema,
+  TitleArchiveOutputSchema,
+  WaitingRunOutputSchema,
+} from "./daemon-source-contract.ts";
+import type { ZodType } from "zod";
 
 registerDaemonCleanup();
 
@@ -43,6 +44,7 @@ const scenarioModule = join(process.cwd(), "tests", "daemon-source-scenarios.ts"
  * facts and ids are returned across the process boundary; the parent keeps the
  * Node setup, case identities and assertions and never touches a Bun global. */
 const runScenario = <T>(
+  schema: ZodType<T>,
   name: string,
   args: readonly string[] = [],
   environment: Record<string, string> = {},
@@ -59,13 +61,13 @@ const runScenario = <T>(
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new TypeError("daemon source scenario did not return a canonical fact object");
   }
-  return value as T;
+  return schema.parse(value);
 };
 
 describe("daemon control plane", () => {
   it("U2-P02-PUBLICATION", () => {
     const repository = createRepository();
-    const output = runScenario<PublicationOutput>("u2-p02-publication", [repository]);
+    const output = runScenario(PublicationOutputSchema, "u2-p02-publication", [repository]);
     expect(output.mode).toBe(0o600);
     expect(output.duplicate).toContain("already exists");
     expect(output.stale).toEqual({
@@ -80,7 +82,7 @@ describe("daemon control plane", () => {
 
   it("U2-P08-SOURCE-SHELL", () => {
     const repository = createRepository();
-    const output = runScenario<SourceShellOutput>("u2-p08-source-shell", [repository]);
+    const output = runScenario(SourceShellOutputSchema, "u2-p08-source-shell", [repository]);
     expect(output.archived).toBe(true);
     expect(output.restored).toBe(false);
     expect(output.currentSha256).toBe(output.created.sha256);
@@ -101,7 +103,7 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const unrelated = createRepository("unrelated-settlement");
     const state = tempDir("order-source-settlement-");
-    const output = runScenario<SettlementOutput>("u2-c02-settlement", [repository, unrelated, state, effect]);
+    const output = runScenario(SettlementOutputSchema, "u2-c02-settlement", [repository, unrelated, state, effect]);
     expect(output).toEqual({
       afterFailure:{
         exactDiagnostic:true,rowsUnchanged:true,publishedExact:true,markerExact:true,notLatched:true,guardsReleased:true,
@@ -115,7 +117,7 @@ describe("daemon control plane", () => {
     const selected = createRepository("root-recovery-selected");
     const other = createRepository("root-recovery-other");
     const state = tempDir("order-root-recovery-");
-    const output = runScenario<RootRecoveryOutput>("u2-c02-root-recovery", [selected, other, state]);
+    const output = runScenario(RootRecoveryOutputSchema, "u2-c02-root-recovery", [selected, other, state]);
     expect(output.isolated).toBe(true);
     expect(output.attention).toEqual(["WORKITEM_ROOT_INVALID"]);
     expect(String(output.stale)).toContain("manifest");
@@ -148,7 +150,7 @@ describe("daemon control plane", () => {
     mkdirSync(workItemRoot, { recursive: true });
     const binary = createFakeOpenCode("fix");
 
-    const output = runScenario<ReclassificationOutput>(
+    const output = runScenario(ReclassificationOutputSchema, 
       "reclassification-refusal",
       [originalRepository, reclassifiedRepository, state, binary],
       providerEnvironment(binary, state),
@@ -176,7 +178,7 @@ describe("daemon control plane", () => {
       const workItemRoot = join(repository, "docs", "order", "work-items");
       mkdirSync(workItemRoot, { recursive: true });
 
-      const output = runScenario<RemediationOutput>("remediation-lineage", [
+      const output = runScenario(RemediationOutputSchema, "remediation-lineage", [
         repository,
         state,
         parentSchemaId,
@@ -193,7 +195,7 @@ describe("daemon control plane", () => {
   it("U2-P03-MUTATION-CONSUMERS", () => {
     const repository = createRepository();
     const state = tempDir("order-mutation-consumers-");
-    const output = runScenario<MutationConsumersOutput>("u2-p03-mutation-consumers", [repository, state]);
+    const output = runScenario(MutationConsumersOutputSchema, "u2-p03-mutation-consumers", [repository, state]);
     expect(output).toEqual({
       refused: Array(5).fill("REPOSITORY_MUTATION_IN_PROGRESS"),
       independent: "UPDATED",
@@ -208,7 +210,7 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-documentation-git-");
 
-    const output = runScenario<DocumentationGitOutput>("documentation-git", [repository, state]);
+    const output = runScenario(DocumentationGitOutputSchema, "documentation-git", [repository, state]);
 
     expect(output.sourceStatus.blockers).toEqual([]);
     expect(output.sourceStatus.paths).toEqual([
@@ -245,7 +247,7 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-title-archive-");
 
-    const output = runScenario<TitleArchiveOutput>("title-archive", [repository, state]);
+    const output = runScenario(TitleArchiveOutputSchema, "title-archive", [repository, state]);
 
     expect(output.titleWrite.tag).toBe("UPDATED");
     expect(output.renamed.title).toBe("Renamed title");
@@ -272,7 +274,7 @@ describe("daemon control plane", () => {
     const workItemRoot = join(repository, "docs", "order", "work-items");
     mkdirSync(workItemRoot, { recursive: true });
 
-    const output = runScenario<SourceDiscoveryOutput>("source-discovery", [repository, state]);
+    const output = runScenario(SourceDiscoveryOutputSchema, "source-discovery", [repository, state]);
 
     expect(output.registered).toHaveLength(1);
     expect(output.origin).toBe("DISCOVERED");
@@ -293,7 +295,7 @@ describe("daemon control plane", () => {
     const workItemRoot = join(repository, "docs", "order", "work-items");
     mkdirSync(workItemRoot, { recursive: true });
 
-    const output = runScenario<MissingSourceOutput>("missing-source-boundary", [repository, state]);
+    const output = runScenario(MissingSourceOutputSchema, "missing-source-boundary", [repository, state]);
 
     expect(output).toEqual({
       rejected: true,
@@ -309,7 +311,7 @@ describe("daemon control plane", () => {
     const workItemRoot = join(repository, "docs", "order", "work-items");
     mkdirSync(workItemRoot, { recursive: true });
 
-    const output = runScenario<CompletedSourceOutput>("completed-source", [repository, state]);
+    const output = runScenario(CompletedSourceOutputSchema, "completed-source", [repository, state]);
 
     expect(output.write.tag).toBe("UPDATED");
     expect(output.codes).toContain("COMPLETED_SOURCE_CHANGED");
@@ -325,7 +327,7 @@ describe("daemon control plane", () => {
     const workItemRoot = join(repository, "docs", "order", "work-items");
     mkdirSync(workItemRoot, { recursive: true });
 
-    const output = runScenario<IdenticalByteOutput>("identical-byte-save", [repository, state]);
+    const output = runScenario(IdenticalByteOutputSchema, "identical-byte-save", [repository, state]);
 
     expect(output.saved.tag).toBe("UPDATED");
     expect(output.beforeStage).toBe("PLAN");
@@ -339,7 +341,7 @@ describe("daemon control plane", () => {
     const workItemRoot = join(repository, "docs", "order", "work-items");
     mkdirSync(workItemRoot, { recursive: true });
 
-    const output = runScenario<StaleSaveOutput>("stale-save-buffer", [repository, state]);
+    const output = runScenario(StaleSaveOutputSchema, "stale-save-buffer", [repository, state]);
 
     expect(output.external.tag).toBe("UPDATED");
     expect(output.stale).toEqual({
@@ -356,7 +358,7 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-r2-clarification-");
     const settled = WorkItemSchema.parse(
-      runScenario<unknown>("r2-clarification-source", [repository, state]),
+      runScenario(WorkItemSchema, "r2-clarification-source", [repository, state]),
     );
     expect(settled.stage).toBe("R1");
     expect(settled.status).toBe("ACTIVE");
@@ -366,7 +368,7 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-resume-source-freshness-");
 
-    const output = runScenario<WaitingRunOutput>("waiting-run-revalidation", [repository, state]);
+    const output = runScenario(WaitingRunOutputSchema, "waiting-run-revalidation", [repository, state]);
 
     expect(output.rejected).toBe(true);
     expect(output.beforeRecovery.workItem).toMatchObject({
@@ -386,7 +388,7 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-stage-head-freshness-");
 
-    const output = runScenario<ResumedStageOutput>("resumed-stage-head-advance", [repository, state]);
+    const output = runScenario(ResumedStageOutputSchema, "resumed-stage-head-advance", [repository, state]);
 
     expect(output.status).toBe("FAILED");
     expect(output.classification).toBe("PRECONDITION_FAILED");
@@ -406,7 +408,7 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-source-stale-");
 
-    const output = runScenario<ApprovalStalenessOutput>("approval-staleness-r1", [repository, state]);
+    const output = runScenario(ApprovalStalenessOutputSchema, "approval-staleness-r1", [repository, state]);
 
     expect(output.before).toEqual({ fresh: true, changedOwners: [] });
     expect(output.write.tag).toBe("UPDATED");
@@ -421,7 +423,7 @@ describe("daemon control plane", () => {
   it("converges created and discovered sources through the same registered WorkItem semantics", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-source-registration-owner-");
-    const output = runScenario<RegistrationOutput>("source-registration-owner", [repository, state]);
+    const output = runScenario(RegistrationOutputSchema, "source-registration-owner", [repository, state]);
 
     expect(output.createdOrigin).toBe("CREATED");
     expect(output.discoveredOrigin).toBe("DISCOVERED");
@@ -435,7 +437,7 @@ describe("daemon control plane", () => {
     const workItemRoot = join(repository, "docs", "order", "work-items");
     mkdirSync(workItemRoot, { recursive: true });
 
-    const output = runScenario<ResolutionOutput>("source-resolution", [repository, state]);
+    const output = runScenario(ResolutionOutputSchema, "source-resolution", [repository, state]);
 
     expect(output.codes).toEqual(["UNRESOLVED_CONCERN", "UNRESOLVED_PROJECT"]);
     expect(output.count).toBe(0);
@@ -447,7 +449,7 @@ describe("daemon control plane", () => {
     const workItemRoot = join(repository, "docs", "order", "work-items");
     mkdirSync(workItemRoot, { recursive: true });
 
-    const output = runScenario<DeterministicOutput>("deterministic-source-boundary", [repository, state]);
+    const output = runScenario(DeterministicOutputSchema, "deterministic-source-boundary", [repository, state]);
 
     expect(output.rejected).toBe(true);
     expect(output.runCount).toBe(0);
@@ -462,7 +464,7 @@ describe("daemon control plane", () => {
     const repositoryB = createRepository("duplicate-b");
     const state = tempDir("order-daemon-source-duplicate-");
 
-    const output = runScenario<DuplicateOutput>("duplicate-work-item-id", [repositoryA, repositoryB, state]);
+    const output = runScenario(DuplicateOutputSchema, "duplicate-work-item-id", [repositoryA, repositoryB, state]);
 
     expect(
       output.codes.filter((code) => code === "DUPLICATE_WORK_ITEM_ID"),
