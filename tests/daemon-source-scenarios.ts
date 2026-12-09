@@ -1636,6 +1636,7 @@ const r2ClarificationSource = async (args: readonly string[]): Promise<void> => 
     const history = listRunEventsOwner(runtime, run.id);
     assert.deepEqual(history.map(event => event.event.tag), [
       "STAGE_STARTED", "HUMAN_INPUT_REQUESTED", "HUMAN_INPUT_RECEIVED", "AGENT_MESSAGE_FINAL",
+      "STAGE_SAVE_REQUESTED", "STAGE_ENTRY_RECORDED",
     ]);
     assert.equal(
       history.find(event => event.event.tag === "HUMAN_INPUT_RECEIVED")?.event.tag,

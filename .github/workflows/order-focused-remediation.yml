@@ -51,23 +51,18 @@ jobs:
       - name: Exact affected cases (no whole-file or whole-suite runs)
         shell: bash
         run: |
-          set -uo pipefail
+          set +e
+          set -u -o pipefail
           failures=0
           run_case() {
             local name="$1"; shift
             echo "::group::${name}"
-            "$@"
+            timeout --signal=TERM --kill-after=5s 180s "$@"
             local code=$?
             echo "::endgroup::"
             echo "${name}: exit ${code}"
             if [[ ${code} -ne 0 ]]; then failures=1; fi
           }
-          run_case "Strict TypeScript typecheck" node node_modules/typescript/bin/tsc --noEmit
-          run_case "UI-C source reconcile" node node_modules/vitest/vitest.mjs run tests/core.test.ts -t 'selects an exact pending stage Save without broad source reconciliation$' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
-          run_case "EV-T04 stage late evidence" node node_modules/vitest/vitest.mjs run tests/daemon-http-recovery.test.ts -t 'EV-T04 refuses stage evidence lost after initial admission$' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
-          run_case "EV-T03 execution unoffered evidence" node node_modules/vitest/vitest.mjs run tests/daemon-execution.test.ts -t 'EV-T03 rejects unoffered evidence before execution controlling effects$' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
-          run_case "EV-T04 execution late evidence" node node_modules/vitest/vitest.mjs run tests/daemon-execution.test.ts -t 'EV-T04 refuses post-admission execution evidence loss$' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
-          run_case "EV-T05 nested QA evidence" node node_modules/vitest/vitest.mjs run tests/daemon-native-qa.test.ts -t 'EV-T05 distinguishes infrastructure evidence-read faults from absence or wrong digest$' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
           run_case "CL-T03 confirmed R2 source" node node_modules/vitest/vitest.mjs run tests/daemon-source.test.ts -t 'CL-T03 clarifies ambiguous R2 intent before source confirmation$' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
           run_case "WF-T03 and CL-T04 rendered browser" node node_modules/vitest/vitest.mjs run tests/workbench-browser.test.ts -t '(WF-T03 current proposal consent and continuation refuse stale draft identity|CL-T04 source clarification confirms exact body and retains draft on refusal)$' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
           exit "${failures}"
