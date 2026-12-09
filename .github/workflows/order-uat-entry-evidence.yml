@@ -1,0 +1,123 @@
+name: Temporary Order UAT-entry affected proof
+on:
+  push:
+    branches: [release/v0.6.0]
+    paths: [.github/workflows/order-uat-entry-evidence.yml]
+permissions:
+  contents: read
+jobs:
+  mechanical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install exact Node and Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/node"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${RUNNER_TEMP}/node" --strip-components=1
+          echo "${RUNNER_TEMP}/node/bin" >> "${GITHUB_PATH}"
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+      - run: bun ci
+      - name: Verify exact mechanical and UAT handoff build
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun run format:check
+          bun run lint
+          node node_modules/typescript/bin/tsc --noEmit
+          node node_modules/vite/bin/vite.js build
+          bun scripts/package-release.ts
+          test -s release/pontivus-order.tar.gz
+          (cd release && sha256sum -c pontivus-order.tar.gz.sha256)
+          echo ORDER_UAT_MECHANICAL_PASS
+  api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install exact Node and Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/node"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${RUNNER_TEMP}/node" --strip-components=1
+          echo "${RUNNER_TEMP}/node/bin" >> "${GITHUB_PATH}"
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+      - run: bun ci
+      - name: Selected actual API and settling boundary proofs
+        shell: bash
+        run: |
+          set -euo pipefail
+          case_run() {
+            printf 'ORDER_SELECTED_START %s :: %s\n' "$1" "$2"
+            timeout --signal=TERM --kill-after=5s 420s node node_modules/vitest/vitest.mjs run "$1" -t "$2" --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+            printf 'ORDER_SELECTED_PASS %s :: %s\n' "$1" "$2"
+          }
+          case_run tests/daemon-http-recovery.test.ts 'API-T01 admits only initial Start and exact stage recovery over HTTP$'
+          case_run tests/daemon-http-recovery.test.ts 'API-T02 enforces exact proposal consent and discard over HTTP$'
+          case_run tests/core/s9-daemon-decision.test.ts 'API-T03 derives exactly one successor across promotion return and restart$'
+          case_run tests/daemon-http-recovery.test.ts 'API-T04 settles exact source artifact authority and pre-signoff Resume commands$'
+          case_run tests/daemon-http-recovery.test.ts 'API-T05 enforces disjoint Resume and isolated candidate inspection over HTTP$'
+          case_run tests/daemon-http-recovery.test.ts 'API-T06 preserves observational lifecycle reads and rejects inadmissible HTTP commands$'
+          case_run tests/daemon-http-recovery.test.ts 'EV-T05 preserves local R1 sqlite failure origin at actual confirmation$'
+          case_run tests/daemon-native-qa.test.ts 'EV-T05 distinguishes infrastructure evidence-read faults from absence or wrong digest$'
+          case_run tests/daemon-source.test.ts 'CL-T03 clarifies ambiguous R2 intent before source confirmation$'
+          case_run tests/daemon-authority.test.ts 'CL-T03 real R2 provider question, human answer and confirmed source return$'
+          case_run tests/core/s9-qa-settlement.test.ts 'R04 admits QA review requests only from exact retained signed obligations$'
+          case_run tests/core/s9-qa-settlement.test.ts 'holds on unavailable proof, consumes only its hold, then settles without task replay$'
+  ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install exact Node and Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/node"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${RUNNER_TEMP}/node" --strip-components=1
+          echo "${RUNNER_TEMP}/node/bin" >> "${GITHUB_PATH}"
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+      - run: bun ci
+      - run: node node_modules/@playwright/test/cli.js install --with-deps chromium
+      - name: Selected current rendered Workbench behavior
+        shell: bash
+        run: |
+          set -euo pipefail
+          case_run() {
+            printf 'ORDER_SELECTED_START %s\n' "$1"
+            timeout --signal=TERM --kill-after=5s 420s node node_modules/vitest/vitest.mjs run tests/workbench-browser.test.ts -t "$1" --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+            printf 'ORDER_SELECTED_PASS %s\n' "$1"
+          }
+          case_run 'P08/P09 creates a local skill, bounds the editor and preserves exact inactive conditional bindings$'
+          case_run 'P01 Research Start renders the new Run before its linked start event and restores cancellation after convergence$'
+          case_run 'WF-T03 current proposal consent and continuation refuse stale draft identity$'
+          case_run 'CL-T04 source clarification confirms exact body and retains draft on refusal$'
+          case_run 'UI-C dispatches the exact pending Save reconciliation, never a project-wide command$'
+          case_run 'WF adjacent sign-off and execution dispatch require current exact observation$'
