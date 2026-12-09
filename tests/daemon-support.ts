@@ -657,6 +657,84 @@ export const providerEnvironment = (
   PONTIVUS_ORDER_OPENCODE_MODEL: "opencode/glm-5.3-flash-free",
 });
 
+export const seedCandidateScript = (
+  repository: string,
+  state: string,
+  planMarkdown: string | null = null,
+  criterionRef: string | null = null,
+  realPatch = false,
+): string => `
+${seedSignoffScript(repository, state, "", "human", "change-v1", planMarkdown)}
+const fs = await import("node:fs");
+const execution = await import("./src/daemon/execution.ts");
+const qaSettlement = await import("./src/daemon/qa-settlement.ts");
+const runEvidence = await import("./src/daemon/run-evidence.ts");
+const candidateVerification = await import("./src/core/candidate-verification.ts");
+const task = (await coord.listExecutionTasks(runtime, work))[0];
+sql.setExecutionTaskState(database, task.id, "RUNNING");
+const running = { ...task, state: "RUNNING" };
+const workItem = coord.getWorkItem(runtime, work);
+const ordinary = await approvalAuthority.approvalContext(runtime, approval, running, "BUILDER");
+const builder = execution.createExecutionRun(runtime, workItem, running, approval, "BUILDER", null, ordinary.contextHash);
+let patchBytes = new TextEncoder().encode("patch");
+if (${JSON.stringify(realPatch)}) {
+  const repo = await import("./src/shell/repository.ts");
+  const workspace = await import("./src/shell/candidate-workspace.ts");
+  const path = runtime.stateRoot + "/fixture-candidate-capture";
+  await repo.createFreshCheckout(repositoryRoot, path, approval.baselineCommit);
+  try {
+    fs.writeFileSync(path+"/src/target.ts", "fixed\\n");
+    const capture = await workspace.captureCandidate(path);
+    patchBytes = capture.patch;
+  } finally { fs.rmSync(path, {recursive:true,force:true}); }
+}
+const patch = runEvidence.writeRunEvidence(runtime, builder.id, "candidate/patch.diff", patchBytes, "text/x-diff");
+const candidateState = runStore.appendRunEvent(runtime, builder.id, { tag: "CANDIDATE_STATE_RECORDED", patch, changedPaths: ["src/target.ts"] });
+runStore.updateRun(runtime, builder.id, { status: "COMPLETED", endedAt: timestamp });
+const ordinaryReview = await approvalAuthority.approvalContext(runtime, approval, running, "REVIEWER");
+const reviewer = execution.createExecutionRun(runtime, workItem, running, approval, "REVIEWER", candidateState.id, ordinaryReview.contextHash);
+const criterionRef = ${JSON.stringify(criterionRef)};
+let criterionEvidence = [];
+if (criterionRef !== null) {
+  const gate = runEvidence.writeRunEvidence(runtime, reviewer.id, "validation/v3-gate-1-test.json",
+    new TextEncoder().encode(JSON.stringify({ gateId: "test", exitCode: 0, timedOut: false, cancelled: false,
+      stdout: "fixture verification passed", stderr: "" })), "application/json");
+  criterionEvidence = [runEvidence.writeRunEvidence(runtime, reviewer.id, "validation/independent-review.txt",
+    new TextEncoder().encode("Independent assessment of " + criterionRef + " against the fixture candidate and gate result."),
+    "text/plain")];
+  runStore.appendRunEvent(runtime, reviewer.id, { tag: "GATE_PASSED", gateId: "test", evidence: [gate] });
+}
+const validations = [];
+for (const stage of ["V0","V1","V2","V3","V4","V5","V6","V7"]) {
+  if (stage === "V4") runStore.appendRunEvent(runtime, reviewer.id, { tag: "REVIEW_PASSED", minimumChange: "MINIMUM_SUFFICIENT", minimumChangeSummary: null, evidence: criterionEvidence });
+  validations.push(runStore.appendRunEvent(runtime, reviewer.id, { tag: "VALIDATION_PASSED", stage, evidence: [] }));
+}
+const member = runStore.appendRunEvent(runtime, reviewer.id, { tag: "CANDIDATE_RECORDED", candidateStateEventId: candidateState.id, validationEventIds: validations.map(value => value.id) });
+runStore.updateRun(runtime, reviewer.id, { status: "COMPLETED", terminalClassification: "CANDIDATE_DONE", endedAt: timestamp });
+sql.setExecutionTaskState(database, task.id, "CANDIDATE_DONE");
+const members = [[task.id, member.id]];
+for (const noOpTask of (await coord.listExecutionTasks(runtime, work)).filter(value => value.id !== task.id)) {
+  sql.setExecutionTaskState(database, noOpTask.id, "RUNNING");
+  const noOpRunning = {...noOpTask, state:"RUNNING"};
+  const context = await approvalAuthority.approvalContext(runtime,approval,noOpRunning,"BUILDER");
+  const noOpRun = execution.createExecutionRun(runtime,workItem,noOpRunning,approval,"BUILDER",null,context.contextHash);
+  const noOp = runStore.appendRunEvent(runtime,noOpRun.id,{tag:"TASK_ALREADY_SATISFIED",summary:"fixture baseline already satisfies the second signed task"});
+  runStore.updateRun(runtime,noOpRun.id,{status:"COMPLETED",terminalClassification:"ALREADY_SATISFIED",endedAt:timestamp});
+  sql.setExecutionTaskState(database,noOpTask.id,"ALREADY_SATISFIED");
+  members.push([noOpTask.id,noOp.id]);
+}
+members.sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);
+const hash = rt.sha256Text(candidateVerification.candidateMembershipCanonicalJson(approval.id, members));
+const append = (sequence, event) => {
+  const value = { id: rt.newCandidateReviewEventId(), approvalId: approval.id, sequence, occurredAt: timestamp, actor: null, event };
+  sql.storeCandidateReviewEvent(database, value);
+  return value;
+};
+const opened = append(1, { tag: "OPENED", candidateHash: hash });
+sql.updateWorkItemLifecycle(database, work, { stage: "AWAITING_ACCEPTANCE", status: "ACTIVE", outcome: null });
+const patchPath = rt.statePaths(runtime.stateRoot).evidence + "/" + builder.id + "/candidate/patch.diff";
+`;
+
 export const seedSignoffScript = (
   repositoryRoot: string,
   stateRoot: string,

@@ -11,6 +11,7 @@ import {
   evidenceConfirmationFault,
   providerEnvironment,
   seedSignoffScript,
+  seedCandidateScript,
   tempDir,
   registerDaemonCleanup,
 } from "./daemon-support.ts";
@@ -372,6 +373,64 @@ var candidateWorkspace = candidateWorkspace ?? await import("./src/shell/candida
       status: "COMPLETED",
       terminalClassification: null,
       candidateEvents: 1,
+    });
+  });
+
+  it("API-T05 enforces disjoint Resume and isolated candidate inspection over HTTP", () => {
+    const repository = createRepository();
+    const state = tempDir("order-http-candidate-inspection-");
+    ensureFixtureDist();
+    const output = bunEval(`
+${seedCandidateScript(repository,state,null,null,true)}
+const server = await import("./src/daemon/server.ts");
+const runtimeOwner = await import("./src/daemon/runtime.ts");
+const lifecycle = await import("./src/daemon/qa-settlement.ts");
+const snapshot = () => JSON.stringify({
+  item:coord.getWorkItem(runtime,work), history:sql.loadCandidateReviewEvents(database,approval.id),
+  tasks:sql.loadTaskStatesForApproval(database,approval.id), runs:coord.listRuns(runtime,work),
+  events:coord.listRuns(runtime,work).flatMap(run=>runStore.listRunEvents(runtime,run.id)),
+  source:fs.readFileSync(repositoryRoot+"/src/target.ts","utf8"),
+  patch:fs.readFileSync(patchPath).toString("base64"),
+});
+const initial=snapshot();
+const probe=Bun.serve({hostname:"127.0.0.1",port:0,fetch:()=>new Response("probe")});
+const port=probe.port; await probe.stop(true);
+const token="a".repeat(64);
+const http=server.startDaemonServer(runtimeOwner.createCoordinatorRuntimeOwner(runtime),token,server.resolveDaemonBind("127.0.0.1:"+port));
+try {
+  const minted=await fetch(http.bind.origin+"/api/auth/connect-token",{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},body:"{}"});
+  const {token:connect}=await minted.json();
+  const connected=await fetch(http.bind.origin+"/connect?token="+connect,{redirect:"manual"});
+  const cookie=connected.headers.get("set-cookie").split(";")[0];
+  const post=(path,body)=>fetch(http.bind.origin+"/api/work-items/"+work+path,{method:"POST",headers:{cookie,origin:http.bind.origin,"content-type":"application/json"},body:JSON.stringify(body)});
+  const path="/approvals/"+approval.id+"/qa/prepare-test-copy";
+  const command={expectedCandidateHash:hash,expectedReviewSequence:1,taskId:task.id,candidateEventId:member.id};
+  const refused=[
+    (await post(path,{...command,expectedReviewSequence:2})).status,
+    (await post(path,{...command,expectedCandidateHash:rt.sha256Text("foreign")})).status,
+    (await post(path,{...command,candidateEventId:candidateState.id})).status,
+    (await post(path,{...command,unknown:true})).status,
+    (await post("/resume",{})).status,
+    (await post("/resume",{executionTaskId:task.id,expectedApprovalId:approval.id,expectedRunId:reviewer.id})).status,
+  ];
+  const refusalUnchanged=snapshot()===initial;
+  const prepared=await post(path,command);
+  const copy=await prepared.json();
+  const copyBytes=prepared.status===200?fs.readFileSync(copy+"/src/target.ts","utf8"):null;
+  const isolated=prepared.status===200&&copy!==repositoryRoot&&snapshot()===initial;
+  if(prepared.status===200) {
+    const workspace=await import("./src/shell/candidate-workspace.ts");
+    workspace.discardCandidateTestCopy(copy);
+  }
+  await lifecycle.settleCandidateVerification(runtime,work,approval.id,1,()=>false);
+  const terminal=snapshot();
+  const terminalRefused=(await post(path,command)).status;
+  console.log(JSON.stringify({refused,refusalUnchanged,status:prepared.status,copyBytes,isolated,terminalRefused,terminalUnchanged:snapshot()===terminal}));
+} finally {await http.stop();database.close();}
+`);
+    expect(output).toEqual({
+      refused:[409,409,409,400,409,409], refusalUnchanged:true,
+      status:200,copyBytes:"fixed\n",isolated:true,terminalRefused:409,terminalUnchanged:true,
     });
   });
 

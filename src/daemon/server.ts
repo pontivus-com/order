@@ -22,6 +22,7 @@ import {
   OpenCodeAccountIdSchema,
   OpenCodeAccountLoginAttemptIdSchema,
   OrderHttpErrorSchema,
+  QaPrepareTestCopyCommandSchema,
   QaReanalysisCommandSchema,
   QaResumeCommandSchema,
   ReconcileWorkItemAuthoritySchema,
@@ -71,7 +72,7 @@ import {
 } from "./approval-authority.ts";
 import { readArtifactContent, saveArtifactContent } from "./artifact-commands";
 import { reconcileWorkItemAuthority } from "./authority-reconciliation.ts";
-import { acceptanceObservationCodeForFailure, observeCandidateReviewEvents } from "./candidate-proof.ts";
+import { acceptanceObservationCodeForFailure, observeCandidateReviewEvents, prepareCandidateTestCopy } from "./candidate-proof.ts";
 import {
   type CoordinatorRuntime,
   commitDocumentation,
@@ -1049,11 +1050,16 @@ const routeApi = async (
       }
       return jsonResponse(await observeCandidateReviewEvents(runtime, workItemId, approvalId, sequence));
     }
-    // The only retained human QA action is genuine reanalysis (unavailable
-    // proof or an unresolved no-op set). Ordinary report/submit/retest/accept,
-    // candidate-acceptance and test-copy routes are retired. Exact QA
-    // Resume/Hold, read-only QA evidence and the coordinator-owned correction
-    // loop remain at their canonical owners.
+    // Inspection is isolated and subordinate; it cannot settle or accept QA.
+    if (parts[3] === "approvals" && parts.length === 7 &&
+        parts[5] === "qa" && parts[6] === "prepare-test-copy" && request.method === "POST") {
+      if (url.searchParams.size !== 0) throw badRequest("unsupported candidate inspection query");
+      const approvalId = await parseRequest(() => ApprovalIdSchema.parse(parts[4]));
+      const command = await parseRequest(async () => QaPrepareTestCopyCommandSchema.parse(await readJsonBody(request)));
+      return jsonResponse(await prepareCandidateTestCopy(runtime, workItemId, approvalId, command));
+    }
+    // Genuine reanalysis remains the only human QA decision; ordinary
+    // report/submit/retest/accept and candidate acceptance are retired.
     if (
       parts[3] === "approvals" &&
       parts.length === 7 &&

@@ -1090,6 +1090,25 @@ const currentAcceptanceReview = (input: AcceptanceDecisionInput) => {
   return review.terminal ? null : { history, ...review };
 };
 
+/** Inspection is subordinate to exact current independently proved membership,
+ * never a QA decision or a prerequisite for settlement. */
+export const candidateTestCopyIsAdmitted = (
+  workItem: Pick<WorkItem, "id" | "stage" | "status">,
+  input: AcceptanceDecisionInput,
+  taskId: ExecutionTaskId,
+  candidateEventId: RunEventId,
+): boolean => {
+  if (workItem.stage !== "AWAITING_ACCEPTANCE" || workItem.status !== "ACTIVE" ||
+      input.approval?.workItemId !== workItem.id) return false;
+  const review = currentAcceptanceReview(input);
+  if (review === null || review.hold !== null || review.request !== null || review.submission !== null ||
+      input.runs.some((run) => run.workItemId === workItem.id &&
+        (run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT"))) return false;
+  return review.members?.some(([id, eventId]) => id === taskId && eventId === candidateEventId) === true &&
+    input.tasks.some((task) => task.id === taskId && task.approvalId === input.approval?.id && task.state === "CANDIDATE_DONE") &&
+    input.runEvents.some((event) => event.id === candidateEventId && event.event.tag === "CANDIDATE_RECORDED");
+};
+
 // CL-R06: REPORT/SUBMIT/RETEST/WITHDRAW/ACCEPT are retained historical event
 // meanings only. They have no current human QA ingress; no ordinary QA/candidate
 // acceptance action predicate exists in the current flow.

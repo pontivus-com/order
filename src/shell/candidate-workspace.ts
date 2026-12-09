@@ -209,6 +209,15 @@ export const prepareCandidateTestCopy = async (
     throw error;
   }
 };
+/** Only the disposable directory created by prepareCandidateTestCopy is passed here. */
+export const discardCandidateTestCopy = (workspace: string): void => {
+  const parent = dirname(workspace);
+  if (dirname(parent) !== realpathSync(tmpdir()) || !parent.slice(dirname(parent).length + 1).startsWith("order-acceptance-") ||
+      workspace !== join(parent, "candidate"))
+    throw new TypeError("invalid disposable candidate checkout");
+  rmSync(parent, { recursive: true, force: true });
+};
+
 const opaqueRepositoryPaths = async (workspace: string, index: string): Promise<readonly string[]> => {
   const output = await runGit(workspace, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]);
   const paths = new Set<string>();

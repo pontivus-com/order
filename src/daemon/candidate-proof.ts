@@ -4,6 +4,7 @@ import {
   candidateFindingDispositions,
   candidateMembershipCanonicalJson,
   candidateSubmissionEvents,
+  candidateTestCopyIsAdmitted,
   type CandidateProofFacts,
   currentQaReviewRequest,
   currentQaRound,
@@ -14,7 +15,8 @@ import {
   verifyCandidateRoundHashes,
 } from "../core/candidate-verification";
 import { canonicalJson } from "../core/canonical.ts";
-import type { Approval, AuthorityRef, CandidateReviewEvent, WorkItemId } from "../core/contracts.ts";
+import { AbsoluteDirectoryPathSchema, type Approval, type AuthorityRef, type CandidateReviewEvent, QaPrepareTestCopyCommandSchema, type WorkItemId } from "../core/contracts.ts";
+import { discardCandidateTestCopy, prepareCandidateTestCopy as replayTestCopy } from "../shell/candidate-workspace.ts";
 import { criterionProofIsAdmitted } from "../core/execution.ts";
 import { routeApprovalStale } from "../core/lifecycle.ts";
 import { sha256Text } from "../shell/runtime.ts";
@@ -38,7 +40,8 @@ import {
   staleAuthorityOwnerForFailure,
 } from "./authority.ts";
 import { listRunEvents, listRuns } from "./run.ts";
-import type { CoordinatorRuntime } from "./runtime.ts";
+import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
+import { loadCandidateCapture } from "./execution-candidate.ts";
 import { isSourceBoundaryFailure } from "./source-observation";
 import { currentWorkItemSource } from "./work-item-source.ts";
 
@@ -340,6 +343,57 @@ export const prepareQueuedCandidateReviewContext = async (
       throw new TypeError("queued QA admission changed");
   }
 };
+export const prepareCandidateTestCopy = (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  approvalId: Approval["id"],
+  command: ReturnType<typeof QaPrepareTestCopyCommandSchema.parse>,
+): Promise<string> => withWorkItemOperatorMutation(runtime, workItemId, async () => {
+  const input = QaPrepareTestCopyCommandSchema.parse(command);
+  const before = requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, input.expectedReviewSequence);
+  const assertDrained = () => {
+    if (runtime.unprovedProcessSettlement !== null || before.runs.some((run) =>
+      runtime.activeProviders.has(run.id) || runtime.activeProviderDrains.has(run.id) ||
+      runtime.stageTurnTasks.has(run.id) || runtime.executionGateAborts.has(run.id) ||
+      (run.executionTaskId !== null && runtime.executionDrives.has(run.executionTaskId))))
+      throw new TypeError("candidate inspection requires drained effects");
+  };
+  const events = before.runs.flatMap((run) => listRunEvents(runtime, run.id));
+  const assertIdentity = () => {
+    const current = requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, input.expectedReviewSequence);
+    if (canonicalJson(current) !== canonicalJson(before) ||
+        canonicalJson(current.runs.flatMap((run) => listRunEvents(runtime, run.id))) !== canonicalJson(events))
+      throw new TypeError("candidate inspection identity changed");
+    assertDrained();
+  };
+  const prove = async () => {
+    assertIdentity();
+    const proof = await observeCurrentCandidateReview(runtime, workItemId, approvalId, input.expectedReviewSequence);
+    assertIdentity();
+    const { round } = currentQaRound(proof);
+    if (round.event.candidateHash !== input.expectedCandidateHash ||
+        !candidateTestCopyIsAdmitted(before.workItem, {
+          ...proof, current: true, coherent: true, mutationConflict: false, currentProof: proof.history, diagnostic: null,
+        }, input.taskId, input.candidateEventId))
+      throw new TypeError("candidate inspection requires exact current verified member");
+    return proof;
+  };
+  const proof = await prove();
+  const member = proof.runEvents.find((event) => event.id === input.candidateEventId);
+  if (member?.event.tag !== "CANDIDATE_RECORDED") throw new TypeError("candidate member missing");
+  const stateId = member.event.candidateStateEventId;
+  const state = proof.runEvents.find((event) => event.id === stateId);
+  if (state?.event.tag !== "CANDIDATE_STATE_RECORDED") throw new TypeError("candidate capture missing");
+  const copy = await replayTestCopy(before.workItem.repositoryRoot, proof.approval.baselineCommit, loadCandidateCapture(runtime, state));
+  try {
+    await prove();
+    return AbsoluteDirectoryPathSchema.parse(copy);
+  } catch (error) {
+    discardCandidateTestCopy(copy);
+    throw error;
+  }
+});
+
 export const observeCandidateReviewEvents = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
