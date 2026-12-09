@@ -2,7 +2,7 @@
  * Bun-only scenario fixture module. It is imported inside real Bun scenario
  * children: bun:sqlite, DaemonServer, Response and CoordinatorRuntime values
  * must never cross a process boundary back into the Node-hosted vitest parent.
- * The parent keeps using the injected program strings in daemon-support.ts.
+ * The Node parent runs named typed children and never evaluates injected programs.
  */
 import {
   chmodSync,

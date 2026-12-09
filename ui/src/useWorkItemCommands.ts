@@ -2,6 +2,8 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import type {
   ReconcileWorkItemAuthority,
+  ReconcileWorkItemSourcesCommand,
+  ResumeWorkItem,
   RunEvent,
   StartWorkItemRun,
   WorkItem,
@@ -203,16 +205,18 @@ export const createStartMutationConfig = ({
 export const createResumeMutationConfig = ({
   workItem,
   canResume,
+  command,
   invalidate,
   reportMutationError,
 }: Readonly<{
   workItem: WorkItem;
   canResume: boolean;
+  command: ResumeWorkItem | null;
   invalidate: () => Promise<void>;
   reportMutationError: (error: unknown) => void;
 }>) => ({
   mutationFn: () => {
-    if (!canResume) {
+    if (!canResume || command === null) {
       throw new TypeError("workflow observation is not ready for Resume");
     }
     return api.resumeWorkItem(workItem.id);
@@ -229,9 +233,8 @@ export const createResumeMutationConfig = ({
 export const createReconcileAuthorityMutationConfig = ({
   workItem,
   canReconcile,
-  sourceAuthorityRequiresReconciliation,
+  sourceCommand,
   sourceSettlement,
-  pendingSaveRequestId,
   authorityCommand,
   titleMutation,
   archiveMutation,
@@ -244,9 +247,8 @@ export const createReconcileAuthorityMutationConfig = ({
 }: Readonly<{
   workItem: WorkItem;
   canReconcile: boolean;
-  sourceAuthorityRequiresReconciliation: boolean;
+  sourceCommand: ReconcileWorkItemSourcesCommand | null;
   sourceSettlement: import("../../src/core/contracts.ts").WorkItemSourceDiagnostic | null;
-  pendingSaveRequestId: RunEvent["id"] | null;
   authorityCommand: ReconcileWorkItemAuthority | null;
   titleMutation: {
     error: unknown;
@@ -269,11 +271,11 @@ export const createReconcileAuthorityMutationConfig = ({
     if (!canReconcile) {
       throw new TypeError("workflow observation is not ready for reconciliation");
     }
-    if (sourceAuthorityRequiresReconciliation) {
+    if (sourceCommand !== null) {
       const result =
-        pendingSaveRequestId === null
-          ? await api.reconcileProjectSources(workItem.projectId, workItem.repositoryRoot)
-          : await api.reconcileStageSave(workItem.id, pendingSaveRequestId);
+        "expectedSaveRequestEventId" in sourceCommand
+          ? await api.reconcileStageSave(sourceCommand.workItemId, sourceCommand.expectedSaveRequestEventId)
+          : await api.reconcileProjectSources(workItem.projectId, workItem.repositoryRoot);
       if (sourceSettlement !== null) {
         const current = await api.readReconciledWorkItem(
           workItem.projectId,

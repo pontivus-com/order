@@ -34,6 +34,19 @@ const runScenario = <T>(
 };
 
 describe("native QA assessment evidence", () => {
+  it("EV-T05 distinguishes infrastructure evidence-read faults from absence or wrong digest", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-ev-t05-native-qa-");
+    const output = runScenario<NestedQaEvidenceOutput>("nested-review-evidence", [repository, state]);
+    expect(output.badRejected).toBe(true);
+    expect(output.missingRejected).toBe(true);
+    expect(output.unchanged).toBe(true);
+    expect(output.hashFailure).toContain("hash does not match");
+    expect(output.missingFailure).toContain("referenced evidence does not exist");
+    expect(output.hashFailure).not.toBe(output.missingFailure);
+    expect(output.refs).toEqual([output.evidence]);
+  });
+
   it("validates nested review evidence before persistence and authorizes its exact persisted Run read", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-qa-evidence-");

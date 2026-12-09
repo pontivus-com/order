@@ -334,6 +334,26 @@ describe("daemon control plane", () => {
     },
   );
 
+  it("EV-T04 refuses stage evidence lost after initial admission", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-ev-t04-stage-");
+    const mode = "stage-corrupt-proof";
+    const binary = createFakeOpenCodeWithOutputs([
+      JSON.stringify([{tag:"AGENT_MESSAGE_FINAL",text:"Confirmed R1 evidence",evidence:[]}]),
+    ], mode);
+    writeFileSync(join(binary, "../evidence-root"), join(state, "evidence"));
+    const output = runScenario<StageEvidenceOutput>("stage-evidence",
+      [repository, state, binary, mode], providerEnvironment(binary, state));
+    expect(output.status).toBe("FAILED");
+    expect(output.classification).toBe("PRECONDITION_FAILED");
+    expect(output.failure).toMatchObject({tag:"PRODUCTIVE_INVOCATION_FAILED",detail:expect.stringContaining("hash does not match")});
+    expect(output.diagnostic).toMatchObject({outcome:"SUCCEEDED",formatRepairAttempted:false});
+    expect(output.rejectedEffects).toBe(0);
+    expect(output.preserved).toBe(true);
+    expect(output.retryTags).toContain("AGENT_MESSAGE_FINAL");
+    expect(output.retryStatus).not.toBe("FAILED");
+  });
+
   it.each(["sqlite", "nonregular", "unreadable"] as const)(
     "EV-T05 preserves local R1 %s failure origin at actual confirmation",
     (kind) => {

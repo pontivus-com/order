@@ -27,6 +27,7 @@ import {
   StageDecisionSchema,
   SignedTaskBlockSchema,
   WorkItemSchema,
+  WorkItemIdSchema,
   WorkItemSourceDiagnosticCodeSchema,
   WorkItemSourceDiagnosticSchema,
   WorkItemSourceReconciliationSchema,
@@ -99,6 +100,7 @@ import {
   durableDecisionCompletionIsAdmitted,
   nonExecutionResumeIsAdmitted,
   ordinaryStageStartIsAdmitted,
+  selectAdmittedSourceReconciliation,
   proposalDecisionMatchesPhase,
   proposalEligibilityMatchesCreated,
   proposalSupersessionIsAdmitted,
@@ -5130,6 +5132,21 @@ describe("source-aware material purpose and legacy identity", () => {
     expect(()=>selectSignedAuthorityMember("SHARED",undefined,[],[order,order])).toThrow("exact authority ArtifactRef");
     expect(()=>selectSignedAuthorityMember("MISSING",undefined,[],[project,order])).toThrow("unresolved explicit AuthorityRef");
     expect(selectSignedAuthorityMember("LEGACY",project.repositoryPath,["P3"],[project])).toBe(project);
+  });
+});
+
+describe("UI-C canonical command selection", () => {
+  it("selects an exact pending stage Save without broad source reconciliation", () => {
+    const id = WorkItemIdSchema.parse("work_11111111-1111-4111-8111-111111111111");
+    const requestId = RunEventIdSchema.parse("event_11111111-1111-4111-8111-111111111111");
+    expect(selectAdmittedSourceReconciliation(id, requestId, false)).toEqual({
+      workItemId: id, expectedSaveRequestEventId: requestId,
+    });
+    expect(selectAdmittedSourceReconciliation(id, requestId, true)).toEqual({
+      workItemId: id, expectedSaveRequestEventId: requestId,
+    });
+    expect(selectAdmittedSourceReconciliation(id, null, true)).toEqual({});
+    expect(selectAdmittedSourceReconciliation(id, null, false)).toBeNull();
   });
 });
 

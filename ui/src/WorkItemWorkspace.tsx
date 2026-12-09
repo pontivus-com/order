@@ -20,6 +20,7 @@ import {
   currentSettledStageWriteFence,
   currentStageContinuationHold,
   selectAdmittedAuthorityReconciliation,
+  selectAdmittedSourceReconciliation,
   selectAdmittedResumeCommand,
   selectAdmittedStartCommand,
   unresolvedStageSaveRequest,
@@ -1101,11 +1102,15 @@ export const WorkItemWorkspace = ({
     interaction: currentStageInteraction,
     sourceReconciliation: sourceAuthorityRequiresReconciliation,
   });
+  const sourceCommand = selectAdmittedSourceReconciliation(
+    workItem.id,
+    pendingSave?.id ?? null,
+    (recovery.tag === "RECONCILE_AUTHORITY" || sourceSettlement !== null) && sourceAuthorityRequiresReconciliation,
+  );
   const canReconcile =
     !interactionMutationsDisabled &&
-    (pendingSave !== null ||
-      ((recovery.tag === "RECONCILE_AUTHORITY" || sourceSettlement !== null) &&
-        (sourceAuthorityRequiresReconciliation || authorityCommand !== null)));
+    (sourceCommand !== null ||
+      ((recovery.tag === "RECONCILE_AUTHORITY" || sourceSettlement !== null) && authorityCommand !== null));
   // The continuation-required observation admits only the exact successor,
   // not ordinary activity mutations. Render and dispatch use the same command.
   const stageStartReady =
@@ -1156,6 +1161,7 @@ export const WorkItemWorkspace = ({
     createResumeMutationConfig({
       workItem,
       canResume,
+      command: resumeCommand,
       invalidate,
       reportMutationError,
     }),
@@ -1165,9 +1171,8 @@ export const WorkItemWorkspace = ({
     createReconcileAuthorityMutationConfig({
       workItem,
       canReconcile,
-      sourceAuthorityRequiresReconciliation,
+      sourceCommand,
       sourceSettlement,
-      pendingSaveRequestId: pendingSave?.id ?? null,
       authorityCommand,
       titleMutation,
       archiveMutation,

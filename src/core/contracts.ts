@@ -642,6 +642,8 @@ export const ReconcileWorkItemSourcesCommandSchema = z.union([
   }),
 ]);
 
+export type ReconcileWorkItemSourcesCommand = Readonly<z.infer<typeof ReconcileWorkItemSourcesCommandSchema>>;
+
 export const StableHttpErrorCodeSchema = z.string().regex(/^[A-Z][A-Z0-9_]*$/);
 
 export const OrderHttpErrorSchema = z

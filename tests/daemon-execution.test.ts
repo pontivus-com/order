@@ -366,6 +366,26 @@ describe("daemon control plane", () => {
     expect(output.evidenceReadback).toBe(true);
   });
 
+  it("EV-T03 rejects unoffered evidence before execution controlling effects", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-ev-t03-execution-");
+    const scenario = "BUILDER-checkpoint";
+    const binary = createFakeOpenCode("missing-evidence-" + scenario);
+    const output = runScenario<MissingEvidenceScenarioOutput>("missing-evidence",
+      [repository, state, binary, scenario], providerEnvironment(binary, state));
+    expect(output.work).toMatchObject({stage:"EXECUTION",status:"BLOCKED"});
+    expect(output.task).toBe("BLOCKED");
+    expect(output.active).toBe(0);
+    expect(output.results.length).toBeGreaterThan(0);
+    for (const run of output.results) {
+      expect(run).toMatchObject({status:"FAILED",classification:"PROVIDER_FAILURE"});
+      expect(run.failure).toMatchObject({tag:"PROVIDER_FAILED",detail:expect.stringContaining("not offered")});
+      expect(run.diagnostic).toMatchObject({outcome:"INVALID_OUTPUT",failurePhase:"ADMISSION",formatRepairAttempted:false});
+      expect(run.effects).toEqual([]);
+      expect(run.verdict).toBeNull();
+    }
+  });
+
   it.each([
     "BUILDER-checkpoint", "BUILDER-noop", "REVIEWER-pass", "REVIEWER-fail", "REMEDIATOR",
   ])("EV-T03/04/05: verifies evidence admission and settlement for %s", (scenario) => {
@@ -413,6 +433,25 @@ describe("daemon control plane", () => {
       eligible:true,newRun:true,classification:"ALREADY_SATISFIED",task:"ALREADY_SATISFIED",
       work:{stage:"COMPLETE"},preserved:true,noops:1,
     });
+  });
+
+  it("EV-T04 refuses post-admission execution evidence loss", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-ev-t04-execution-");
+    const role = "REVIEWER";
+    const mode = "evidence-review-pass";
+    const kind = "nonregular";
+    const binary = createFakeOpenCode(mode);
+    const output = runScenario<LateEvidenceScenarioOutput>(
+      "late-evidence", [repository, state, binary, role, mode, kind], providerEnvironment(binary, state),
+    );
+    expect(output.injected).toMatchObject({lookup:5,kind,outcome:"SUCCEEDED"});
+    expect(output.run).toMatchObject({status:"FAILED",terminalClassification:"PRECONDITION_FAILED"});
+    expect(output.failure).toMatchObject({tag:"PRODUCTIVE_INVOCATION_FAILED",detail:expect.stringContaining("prepared.json")});
+    expect(output.task.state).toBe("BLOCKED");
+    expect(output.work).toMatchObject({stage:"EXECUTION",status:"BLOCKED"});
+    expect(output.active).toBe(false);
+    expect(output.effects).toEqual([]);
   });
 
   it("rejects an unsigned BUILDER checkpoint before executing the gate", () => {

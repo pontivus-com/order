@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { WorkItemSchema } from "../src/core/contracts.ts";
 
 import {
   createFakeOpenCode,
@@ -349,6 +350,16 @@ describe("daemon control plane", () => {
     expect(output.exact).not.toContain("not valid");
     expect(output.title).toBe("newer source");
     expect(output.stage).toBe("IDEA");
+  });
+
+  it("CL-T03 clarifies ambiguous R2 intent before source confirmation", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-r2-clarification-");
+    const settled = WorkItemSchema.parse(
+      runScenario<unknown>("r2-clarification-source", [repository, state]),
+    );
+    expect(settled.stage).toBe("R1");
+    expect(settled.status).toBe("ACTIVE");
   });
 
   it("revalidates a waiting STAGE Run before recording human input", () => {

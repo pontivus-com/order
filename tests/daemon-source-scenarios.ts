@@ -19,6 +19,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
+import { strict as assert } from "node:assert";
 import { dirname, join } from "node:path";
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
@@ -1575,6 +1576,78 @@ export type DeterministicOutput = z.infer<typeof DeterministicOutputSchema>;
 export const DuplicateOutputSchema = z.object({ codes: z.array(z.string()), count: z.number() });
 export type DuplicateOutput = z.infer<typeof DuplicateOutputSchema>;
 
+/** CL-T03: a confirmed R2 clarification produces a real source Save and R1 return.
+ * The synthetic completed R2 history is fixture setup, not a claim that the
+ * provider itself resolved the ambiguous question. Only the Save is under test. */
+const r2ClarificationSource = async (args: readonly string[]): Promise<void> => {
+  const repository = requireArg(args, 0);
+  const state = requireArg(args, 1);
+  const database = openOrderDatabase(state);
+  try {
+    const runtime = runtimeFor(database, state, [repository]);
+    const created = await createWorkItem(runtime, createInput("fixture", "ambiguous R2 intent"));
+    updateWorkItemLifecycle(database, created.id, { stage: "R2", status: "ACTIVE", outcome: null });
+    const current = getWorkItem(runtime, created.id);
+    const source = readWorkItemSource(repository, current.sourcePath);
+    const baseline = await resolveHeadCommit(repository);
+    const run = insertRun(runtime, RunSchema.parse({
+      id: newRunId(), workItemId: current.id, executionTaskId: null, stage: "R2",
+      mode: "INTERACTIVE", role: "STAGE", triggerEventId: null, status: "COMPLETED",
+      attempt: nextAttempt(runtime, current.id, "R2", null), baselineCommit: baseline,
+      contextHash: sha256Text("R2 clarification fixture"),
+      providerSessionId: null, terminalClassification: null,
+      startedAt: nowIsoDateTime(), endedAt: nowIsoDateTime(),
+    }));
+    appendRunEvent(runtime, run.id, RunEventPayloadSchema.parse({
+      tag: "STAGE_STARTED", stage: "R2", mode: "INTERACTIVE", contextHash: run.contextHash,
+    }));
+    const request = appendRunEvent(runtime, run.id, RunEventPayloadSchema.parse({
+      tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION",
+      question: "Which exact source text and observable acceptance criterion should be used?",
+    }));
+    const answer = appendRunEvent(runtime, run.id, RunEventPayloadSchema.parse({
+      tag: "HUMAN_INPUT_RECEIVED", requestEventId: request.id,
+      text: "Target the Work request: an observable LOCAL criterion and specific outcome.",
+    }));
+    appendRunEvent(runtime, run.id, RunEventPayloadSchema.parse({
+      tag: "AGENT_MESSAGE_FINAL", evidence: [],
+      text: "Proposed source revision; human confirmation is required before any Save.",
+    }));
+    const amendment = "\n## Confirmed clarification\n\nThe R2 target is the Work request.\n\n| Criterion | Class | Observable outcome |\n| --- | --- | --- |\n| Confirmed requirement | LOCAL | The source contains the operator-confirmed target and outcome. |\n";
+    const nextMarkdown = source.markdown + amendment;
+    const stale = await saveSource(runtime, current.id, {
+      expectedSha256: sha256Text("unconfirmed source revision"),
+      markdown: nextMarkdown,
+    });
+    assert.equal(stale.tag, "STALE");
+    assert.equal(readWorkItemSource(repository, current.sourcePath).sha256, source.sha256);
+    const saved = await saveSource(runtime, current.id, {
+      expectedSha256: source.sha256,
+      markdown: nextMarkdown,
+    });
+    assert.equal(saved.tag, "UPDATED");
+    const settled = WorkItemSchema.parse(getWorkItem(runtime, current.id));
+    const readback = readWorkItemSource(repository, current.sourcePath);
+    assert.equal(settled.stage, "R1");
+    assert.equal(settled.status, "ACTIVE");
+    assert.equal(settled.sourceSha256, readback.sha256);
+    assert.equal(readback.markdown, nextMarkdown);
+    assert.ok(readback.markdown.includes("Confirmed requirement | LOCAL |"));
+    const history = listRunEventsOwner(runtime, run.id);
+    assert.deepEqual(history.map(event => event.event.tag), [
+      "STAGE_STARTED", "HUMAN_INPUT_REQUESTED", "HUMAN_INPUT_RECEIVED", "AGENT_MESSAGE_FINAL",
+    ]);
+    assert.equal(
+      history.find(event => event.event.tag === "HUMAN_INPUT_RECEIVED")?.event.tag,
+      "HUMAN_INPUT_RECEIVED",
+    );
+    assert.notEqual(answer.id, request.id);
+    console.log(JSON.stringify(settled));
+  } finally {
+    database.close();
+  }
+};
+
 type ScenarioName =
   | "u2-p02-publication"
   | "u2-p08-source-shell"
@@ -1591,6 +1664,7 @@ type ScenarioName =
   | "identical-byte-save"
   | "stale-save-buffer"
   | "waiting-run-revalidation"
+  | "r2-clarification-source"
   | "resumed-stage-head-advance"
   | "approval-staleness-r1"
   | "source-registration-owner"
@@ -1632,6 +1706,8 @@ const main = async (): Promise<void> => {
       return staleSaveBuffer(args);
     case "waiting-run-revalidation":
       return waitingRunRevalidation(args);
+    case "r2-clarification-source":
+      return r2ClarificationSource(args);
     case "resumed-stage-head-advance":
       return resumedStageHeadAdvance(args);
     case "approval-staleness-r1":

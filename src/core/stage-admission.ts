@@ -6,6 +6,7 @@ import {
   type ArtifactRefId,
   artifactProposalMatchesAdmittedTuple,
   type ReconcileWorkItemAuthority,
+  type ReconcileWorkItemSourcesCommand,
   type ResumeWorkItem,
   type Run,
   type RunEvent,
@@ -1561,6 +1562,17 @@ export const selectAdmittedResumeCommand = (
     runs: readonly Run[];
   }>,
 ): ResumeWorkItem | null => (nonExecutionResumeIsAdmitted(input.workItem, input.runs) ? {} : null);
+
+/** Select the existing source-reconciliation command, prioritizing an exact pending Save.
+ * Never widen an unresolved Save request into project-wide source reconciliation. */
+export const selectAdmittedSourceReconciliation = (
+  workItemId: WorkItemId,
+  pendingSaveRequestId: RunEventId | null,
+  sourceReconciliationRequired: boolean,
+): ReconcileWorkItemSourcesCommand | null =>
+  pendingSaveRequestId !== null
+    ? { workItemId, expectedSaveRequestEventId: pendingSaveRequestId }
+    : sourceReconciliationRequired ? {} : null;
 
 /** Pure browser-command selection: the one admitted authority-reconciliation
  * command. Mirrors the browser reconciliation factory as a decision over the
