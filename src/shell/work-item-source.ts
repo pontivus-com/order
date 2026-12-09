@@ -6,6 +6,7 @@ import {
   MarkdownTextSchema,
   type ProjectId,
   type RepositoryPath,
+  type RunEventId,
   type Sha256,
   WorkItemIdSchema,
   type WorkItemSourceDiagnostic,
@@ -338,8 +339,9 @@ export const replaceWorkItemSourceFile = (
   path: WorkItemSourcePath,
   expectedSha256: Sha256,
   markdown: string,
+  requestId?: RunEventId,
 ): ExpectedHashWriteResult => {
   const target = absoluteSourcePath(root, path, true);
   const bytes = new TextEncoder().encode(MarkdownTextSchema.parse(markdown));
-  return replaceRegularFileExpectedHash(target, expectedSha256, bytes);
+  return replaceRegularFileExpectedHash(target, expectedSha256, bytes, requestId);
 };

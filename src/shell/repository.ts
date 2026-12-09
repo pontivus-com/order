@@ -10,6 +10,7 @@ import {
   MarkdownTextSchema,
   type RepositoryPath,
   RepositoryPathSchema,
+  type RunEventId,
   type Sha256,
   Sha256Schema,
 } from "../core/contracts.ts";
@@ -327,6 +328,7 @@ export const replaceWorkingTreeMarkdown = (
   path: RepositoryPath,
   expectedSha256: Sha256,
   markdown: string,
+  requestId?: RunEventId,
 ): ExpectedHashWriteResult => {
   const canonicalPath = RepositoryPathSchema.parse(path);
   const canonicalMarkdown = MarkdownTextSchema.parse(markdown);
@@ -336,6 +338,7 @@ export const replaceWorkingTreeMarkdown = (
     target,
     Sha256Schema.parse(expectedSha256),
     new TextEncoder().encode(canonicalMarkdown),
+    requestId,
   );
 };
 

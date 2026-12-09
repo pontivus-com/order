@@ -16,6 +16,7 @@ import {
   type ExecutionTaskAction,
   ExecutionTaskActionSchema,
   ExecutionTaskIdSchema,
+  ExpectedHashArtifactWriteSchema,
   ExpectedHashMarkdownWriteSchema,
   ExpectedHashWorkItemBodyWriteSchema,
   MigrateWorkItemDocumentRootSchema,
@@ -70,7 +71,7 @@ import {
   signOffWorkItem,
   signoffPackageForWorkItem,
 } from "./approval-authority.ts";
-import { readArtifactContent, saveArtifactContent } from "./artifact-commands";
+import { readArtifactContent } from "./artifact-commands";
 import { reconcileWorkItemAuthority } from "./authority-reconciliation.ts";
 import { acceptanceObservationCodeForFailure, observeCandidateReviewEvents, prepareCandidateTestCopy } from "./candidate-proof.ts";
 import {
@@ -93,11 +94,12 @@ import {
   pauseCoordinatorScheduler,
   readReferencedEvidence,
   reconcileAcceptanceSource,
+  reconcileStageSave,
   reconcileSources,
   recoverInterruptedRuns,
   requestCoalescedRefill,
-  resumeStageAfterSourceWrite,
   resumeWorkItem,
+  saveArtifactContent,
   saveSource,
   saveSourceBody,
   setArchived,
@@ -914,7 +916,9 @@ const routeApi = async (
       ReconcileWorkItemSourcesCommandSchema.parse(await readJsonBody(request)),
     );
     return jsonResponse(
-      "workItemId" in body
+      "expectedSaveRequestEventId" in body
+        ? await reconcileStageSave(runtime, body.workItemId, body.expectedSaveRequestEventId)
+        : "workItemId" in body
         ? await reconcileAcceptanceSource(
             runtime,
             body.workItemId,
@@ -984,13 +988,7 @@ const routeApi = async (
       const body = await parseRequest(async () =>
         ExpectedHashWorkItemBodyWriteSchema.parse(await readJsonBody(request)),
       );
-      const result = await saveSourceBody(runtime, workItemId, body);
-      // CL-SD05: a confirmed fenced source write retires the authoring attempt
-      // and internally resumes R1. Ordinary two-field writes keep old law.
-      if (result.tag !== "STALE" && "expectedRunId" in body) {
-        await resumeStageAfterSourceWrite(runtime, workItemId, RunIdSchema.parse(body.expectedRunId));
-      }
-      return jsonResponse(result);
+      return jsonResponse(await saveSourceBody(runtime, workItemId, body));
     }
     if (parts[3] === "title" && parts.length === 4 && request.method === "PATCH") {
       const body = await parseRequest(async () => UpdateWorkItemTitleSchema.parse(await readJsonBody(request)));
@@ -1264,7 +1262,7 @@ const routeApi = async (
     parts.length === 4 &&
     request.method === "PUT"
   ) {
-    const body = await parseRequest(async () => ExpectedHashMarkdownWriteSchema.parse(await readJsonBody(request)));
+    const body = await parseRequest(async () => ExpectedHashArtifactWriteSchema.parse(await readJsonBody(request)));
     return jsonResponse(
       await saveArtifactContent(runtime, await parseRequest(() => ArtifactRefIdSchema.parse(parts[2])), body),
     );

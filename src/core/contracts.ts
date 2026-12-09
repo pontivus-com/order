@@ -592,6 +592,12 @@ export const ExpectedHashWorkItemBodyWriteSchema = z.union([
   z.strictObject({ ...sourceBodyWriteFields, ...settledStageWriteFenceFields }),
 ]);
 
+export const ExpectedHashArtifactWriteSchema = z.union([
+  ExpectedHashMarkdownWriteSchema,
+  ExpectedHashMarkdownWriteSchema.extend(settledStageWriteFenceFields),
+]);
+export type ExpectedHashArtifactWrite = Readonly<z.infer<typeof ExpectedHashArtifactWriteSchema>>;
+
 export const ExecutionTaskActionSchema = z.enum(["CONTINUE", "RESUME", "START", "CANCEL", "RETURN_EXHAUSTED"]);
 export type ExecutionTaskAction = z.infer<typeof ExecutionTaskActionSchema>;
 
@@ -621,6 +627,10 @@ export const ReconcileWorkItemAuthoritySchema = z.union([
 
 export const ReconcileWorkItemSourcesCommandSchema = z.union([
   z.strictObject({}),
+  z.strictObject({
+    workItemId: WorkItemIdSchema,
+    expectedSaveRequestEventId: RunEventIdSchema,
+  }),
   z.strictObject({
     repositoryRoot: AbsoluteDirectoryPathSchema,
     expectedManifestSha256: Sha256Schema,

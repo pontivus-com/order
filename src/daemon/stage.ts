@@ -99,7 +99,7 @@ import { draftInputForStageRun, pendingStageEntry, stageChainEventHistory, stage
 import {
   type CoordinatorRuntime,
   latchRuntimeInfrastructureFault,
-  overlappingDurableAdoption,
+  requireRepositoryMutationAvailable,
   rethrowUnprovedInfrastructureFailure,
   withWorkItemOperatorMutation,
 } from "./runtime.ts";
@@ -902,9 +902,7 @@ const startStageRunUnlocked = async (
   if (!isPreSignoffStage(targetStage) || !stageStartOwnerIsAdmitted(workItem)) {
     throw new TypeError("WorkItem cannot start a lifecycle Run in its current state");
   }
-  if (overlappingDurableAdoption(runtime, workItem.repositoryRoot, ["."], null)) {
-    throw new TypeError("repository has an unresolved artifact adoption intent");
-  }
+  requireRepositoryMutationAvailable(runtime, workItem.repositoryRoot, ["."]);
   const predecessorId =
     "continueFromRunId" in start
       ? start.continueFromRunId
@@ -1139,25 +1137,3 @@ export const submitStageDecision = (
     return decision;
   });
 
-export const resumeStageAfterSourceWrite = async (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-  expectedRunId: RunId,
-): Promise<Run | null> => {
-  const workItem = getWorkItem(runtime, workItemId);
-  if (workItem.stage !== "R1" || workItem.status !== "ACTIVE") return null;
-  const owning = getRun(runtime, expectedRunId);
-  if (owning.workItemId !== workItemId || owning.role !== "STAGE")
-    throw new TypeError("source write resume requires the exact authoring Run");
-  for (const run of listRuns(runtime, workItemId)) {
-    if (run.role !== "STAGE" || !activeRunStatuses.has(run.status)) continue;
-    await stopActiveProvider(runtime, run.id);
-    updateRun(runtime, run.id, {
-      status: "CANCELLED",
-      terminalClassification: null,
-      endedAt: nowIsoDateTime(),
-      providerSessionId: null,
-    });
-  }
-  return wakePendingStageEntryUnlocked(runtime, workItemId);
-};

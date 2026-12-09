@@ -15,10 +15,11 @@ import {
   type WorkItemId,
 } from "../core/contracts.ts";
 import type { AdmittedDraftStage } from "../core/stage-admission";
-import { deriveProposalDecision } from "../core/stage-admission";
+import { deriveProposalDecision, unresolvedStageSaveRequest } from "../core/stage-admission";
 import type { OpenCodeProviderProcess, OpenCodeServer } from "../shell/opencode.ts";
 import { processSettlementUnproved } from "../shell/process.ts";
 import {
+  loadArtifact,
   loadRunEvents,
   loadRunsForWorkItem,
   loadWorkItems,
@@ -245,11 +246,16 @@ export const overlappingDurableAdoption = (
   }
 };
 
+export const pendingStageSave = (runtime: CoordinatorRuntime, workItemId: WorkItemId) =>
+  unresolvedStageSaveRequest(loadRunsForWorkItem(runtime.database, workItemId)
+    .flatMap((run) => loadRunEvents(runtime.database, run.id)));
+
 export const requireRepositoryMutationAvailable = (
   runtime: CoordinatorRuntime,
   repositoryRoot: string,
   paths: readonly RepositoryPath[],
   exactProposalEventId: RunEventId | null = null,
+  exactSaveRequestEventId: RunEventId | null = null,
 ): readonly RepositoryPath[] => {
   requireRuntimeInfrastructureSound(runtime);
   if (!runtime.config.repositoryRoots.includes(repositoryRoot))
@@ -264,6 +270,15 @@ export const requireRepositoryMutationAvailable = (
     throw new TypeError("REPOSITORY_MUTATION_IN_PROGRESS");
   if (overlappingDurableAdoption(runtime, repositoryRoot, requested, exactProposalEventId))
     throw new TypeError("REPOSITORY_ADOPTION_INTENT_IN_PROGRESS");
+  for (const item of loadWorkItems(runtime.database)) {
+    if (item.repositoryRoot !== repositoryRoot) continue;
+    const request = pendingStageSave(runtime, item.id);
+    if (!request || request.id === exactSaveRequestEventId) continue;
+    const target = request.event.target.tag === "SOURCE" ? item.sourcePath :
+      loadArtifact(runtime.database, request.event.target.artifactRefId).repositoryPath;
+    if (requested.some((path) => repositoryPathsOverlap(path, target)))
+      throw new TypeError("REPOSITORY_SAVE_INTENT_IN_PROGRESS");
+  }
   return requested;
 };
 
@@ -273,8 +288,9 @@ const withRepositoryPathClaim = async <T>(
   paths: readonly RepositoryPath[],
   operation: () => Promise<T> | T,
   exactProposalEventId: RunEventId | null,
+  exactSaveRequestEventId: RunEventId | null = null,
 ): Promise<T> => {
-  const requested = requireRepositoryMutationAvailable(runtime, repositoryRoot, paths, exactProposalEventId);
+  const requested = requireRepositoryMutationAvailable(runtime, repositoryRoot, paths, exactProposalEventId, exactSaveRequestEventId);
   // Check and acquire the whole path set before yielding. No partial claim,
   // wait queue, provider-lifetime reservation or persisted shadow state.
   const current = runtime.repositoryPathMutations.get(repositoryRoot);
@@ -312,6 +328,14 @@ export const withRepositorySourceReconciliation = async <T>(
   return withRepositoryPathClaim(runtime, repositoryRoot, ["."], operation, null);
 };
 
+export const withRepositorySaveRecovery = <T>(
+  runtime: CoordinatorRuntime, repositoryRoot: string, path: RepositoryPath,
+  requestId: RunEventId, operation: () => Promise<T> | T,
+): Promise<T> => {
+  if (runtime.repositorySourceEffects.has(repositoryRoot)) throw new TypeError("repository source operation is active");
+  return withRepositoryPathClaim(runtime, repositoryRoot, [path], operation, null, requestId);
+};
+
 const requireWorkItemMutationRoot = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
@@ -332,9 +356,12 @@ export const withWorkItemOperatorMutation = async <T>(
   workItemId: WorkItemId,
   operation: () => Promise<T> | T,
   ownedRoots?: ReadonlySet<string>,
+  exactSaveRequestEventId: RunEventId | null = null,
 ): Promise<T> => {
   if (runtime.schedulerStopped && ownedRoots === undefined) throw new TypeError("SCHEDULER_STOPPED");
   requireWorkItemMutationRoot(runtime, workItemId, ownedRoots);
+  if ((pendingStageSave(runtime, workItemId)?.id ?? null) !== exactSaveRequestEventId)
+    throw new TypeError("WORKITEM_SAVE_INTENT_IN_PROGRESS");
   if (runtime.operatorMutations.has(workItemId)) {
     throw new TypeError("WORKITEM_MUTATION_IN_PROGRESS");
   }
@@ -353,6 +380,7 @@ export const withWorkItemOperatorMutationSync = <T>(
 ): T => {
   if (runtime.schedulerStopped) throw new TypeError("SCHEDULER_STOPPED");
   requireWorkItemMutationRoot(runtime, workItemId);
+  if (pendingStageSave(runtime, workItemId) !== null) throw new TypeError("WORKITEM_SAVE_INTENT_IN_PROGRESS");
   if (runtime.operatorMutations.has(workItemId)) {
     throw new TypeError("WORKITEM_MUTATION_IN_PROGRESS");
   }

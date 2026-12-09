@@ -1156,6 +1156,80 @@ export const stageEntryIsConsumed = (events: readonly RunEvent[], entryEventId: 
     event.event.initialEntry,
   );
 
+export type StageSaveRequest = RunEvent & { event: Extract<RunEventPayload, { tag: "STAGE_SAVE_REQUESTED" }> };
+
+export const stageSaveSettlementRequestId = (payload: RunEventPayload): RunEventId | null => {
+  if (payload.tag === "STAGE_SAVE_ABORTED") return payload.requestEventId;
+  if (payload.tag === "STAGE_ENTRY_RECORDED" &&
+      (payload.cause.tag === "SOURCE_CHANGED" || payload.cause.tag === "ARTIFACT_CHANGED"))
+    return payload.cause.saveRequestEventId;
+  return null;
+};
+
+/** Save custody is retained in the exact WorkItem's Run history. */
+export const unresolvedStageSaveRequest = (events: readonly RunEvent[]): StageSaveRequest | null => {
+  const requests = events.filter((event): event is StageSaveRequest => event.event.tag === "STAGE_SAVE_REQUESTED");
+  const settled = new Set<RunEventId>();
+  for (const event of events) {
+    const id = stageSaveSettlementRequestId(event.event);
+    if (id === null) continue;
+    const request = requests.find((candidate) => candidate.id === id);
+    if (!request || request.runId !== event.runId || request.sequence >= event.sequence || settled.has(id))
+      throw new TypeError("invalid stage Save settlement lineage");
+    if (event.event.tag === "STAGE_ENTRY_RECORDED") {
+      const cause = event.event.cause;
+      if (event.event.previousEntryEventId !== request.event.entryEventId || event.event.from !== request.event.owningStage ||
+          (cause.tag === "SOURCE_CHANGED" && (request.event.target.tag !== "SOURCE" ||
+            cause.priorSourceSha256 !== request.event.baseSha256 || cause.sourceSha256 !== request.event.postimageSha256)) ||
+          (cause.tag === "ARTIFACT_CHANGED" && (request.event.target.tag !== "ARTIFACT" ||
+            cause.priorArtifactRefId !== request.event.target.artifactRefId)))
+        throw new TypeError("stage Save settlement differs from admitted request");
+    }
+    settled.add(id);
+  }
+  const pending = requests.filter((request) => !settled.has(request.id));
+  if (pending.length > 1) throw new TypeError("multiple unresolved stage Save requests");
+  const request = pending[0];
+  if (request && events.some((event) => event.runId === request.runId && event.sequence > request.sequence))
+    throw new TypeError("unresolved stage Save lost its exact event fence");
+  return request ?? null;
+};
+
+export type SettledStageWriteFence = Readonly<{
+  expectedStage: UpstreamReturnStage;
+  expectedRunId: RunId;
+  expectedRunEventSequence: number;
+  discardProposalEventId: RunEventId | null;
+}>;
+
+export const settledStageWriteFenceIsAdmitted = (
+  workItem: Pick<WorkItem, "id" | "stage" | "status">,
+  runs: readonly Run[],
+  events: readonly RunEvent[],
+  fence: SettledStageWriteFence,
+): boolean => {
+  if (workItem.status !== "ACTIVE" || workItem.stage !== fence.expectedStage || fence.expectedStage === "R3")
+    return false;
+  const run = latestCurrentStageRun(workItem, runs);
+  if (!run || run.id !== fence.expectedRunId ||
+      runs.some((other) => other.id !== run.id && activeLifecycleRun(other))) return false;
+  try {
+    const own = orderedEvents(run, events.filter((event) => event.runId === run.id));
+    if ((own.at(-1)?.sequence ?? 0) !== fence.expectedRunEventSequence || stageRunInteraction(run, own).tag !== "OPEN")
+      return false;
+    const draft = { workItemId: workItem.id, stage: fence.expectedStage, runs, events };
+    const decision = deriveProposalDecision(draft);
+    if (decision.tag === "ADOPTION_IN_PROGRESS" ||
+        (decision.tag === "PENDING" ? decision.proposalEventId : null) !== fence.discardProposalEventId) return false;
+    const chainIds = new Set(admittedDraftChain(draft).map((member) => member.id));
+    if (events.some((event) => chainIds.has(event.runId) && event.event.tag === "STAGE_DECISION_RECORDED" &&
+        event.event.decision.tag === "ACCEPT")) return false;
+    const trigger = own.findLast((event) => event.event.tag === "STAGE_STARTED" || event.event.tag === "HUMAN_INPUT_RECEIVED");
+    return trigger !== undefined && own.some((event) => event.sequence > trigger.sequence &&
+      event.event.tag === "AGENT_MESSAGE_FINAL" && event.event.text.trim().length > 0);
+  } catch { return false; }
+};
+
 const activeLifecycleRun = (run: Run): boolean => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT";
 export const stageStartOwnerIsAdmitted = (workItem: Pick<WorkItem, "stage" | "status">): boolean =>
   workItem.status === "ACTIVE" &&

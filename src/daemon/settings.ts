@@ -56,6 +56,7 @@ import {
   requestCoalescedRefill,
   requireSelectedRepositorySourcePaths,
   runCoordinatorTick,
+  recoverStageSavesForRepository,
   startCoordinatorScheduler,
   stopCoordinatorScheduler,
   type TickResult,
@@ -67,6 +68,7 @@ import {
   type CoordinatorRuntimeOwner,
   createCoordinatorRuntime,
   latchRuntimeInfrastructureFault,
+  pendingStageSave,
   requireRepositoryMutationAvailable,
   requireRepositorySourceAvailable,
   requireRuntimeInfrastructureSound,
@@ -334,6 +336,8 @@ const beginSettingsMutation = (owner: CoordinatorRuntimeOwner): CoordinatorRunti
   if (runtime.tickActive || runtime.operatorMutations.size !== 0 || runtime.repositorySourceEffects.size !== 0) {
     throw new TypeError("Settings configuration mutation is blocked while coordinator work is being admitted");
   }
+  if (loadWorkItems(runtime.database).some((item) => pendingStageSave(runtime, item.id) !== null))
+    throw new TypeError("Settings configuration mutation is blocked by unresolved stage Save");
   if (activeRunExists(runtime)) {
     throw new TypeError("Settings configuration mutation is blocked while an Order Run is active");
   }
@@ -776,6 +780,7 @@ export const reconcileCoherentRepositorySources = async (
   }
   for (const root of roots) {
     try {
+      await recoverStageSavesForRepository(runtime, root);
       await reconcileSources(runtime, [root]);
       requireSelectedRepositorySourcePaths(runtime, root);
       runtime.repositorySourceAttention.delete(root);

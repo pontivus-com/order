@@ -27,6 +27,8 @@ import {
   type ExecutionTaskAction,
   type ExecutionTaskId,
   ExecutionTaskSchema,
+  type ExpectedHashArtifactWrite,
+  ExpectedHashArtifactWriteSchema,
   type ExpectedHashMarkdownWrite,
   ExpectedHashMarkdownWriteSchema,
   type ExpectedHashWorkItemBodyWrite,
@@ -400,6 +402,12 @@ export const prepareCandidateTestCopy = async (
     ),
   );
 
+export const reconcileStageSave = async (
+  workItemId: WorkItemId, expectedSaveRequestEventId: RunEventId,
+): Promise<WorkItemSourceReconciliation> =>
+  WorkItemSourceReconciliationSchema.parse(await json("/api/work-item-sources/reconcile",
+    mutation("POST", ReconcileWorkItemSourcesCommandSchema.parse({ workItemId, expectedSaveRequestEventId }))));
+
 export const reconcileAcceptanceSource = async (
   workItemId: WorkItemId,
   expectedApprovalId: Approval["id"],
@@ -641,12 +649,12 @@ export const readArtifactContent = async (artifactId: ArtifactRef["id"]): Promis
 
 export const saveArtifactContent = async (
   artifactId: ArtifactRef["id"],
-  input: ExpectedHashMarkdownWrite,
+  input: ExpectedHashArtifactWrite,
 ): Promise<ExpectedHashWriteResult> =>
   ExpectedHashWriteResultSchema.parse(
     await json(
       `/api/artifacts/${encodeURIComponent(artifactId)}/content`,
-      mutation("PUT", ExpectedHashMarkdownWriteSchema.parse(input)),
+      mutation("PUT", ExpectedHashArtifactWriteSchema.parse(input)),
     ),
   );
 

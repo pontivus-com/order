@@ -11,6 +11,7 @@ import {
   type WorkItemId,
   type WorkStage,
 } from "../core/contracts.ts";
+import { stageSaveSettlementRequestId } from "../core/stage-admission.ts";
 import { stopOpenCodeServer } from "../shell/opencode.ts";
 import { newRunEventId, nowIsoDateTime } from "../shell/runtime.ts";
 import {
@@ -31,6 +32,7 @@ import {
 import {
   type CoordinatorRuntime,
   latchRuntimeInfrastructureFault,
+  pendingStageSave,
   requireRuntimeInfrastructureSound,
 } from "./runtime.ts";
 
@@ -73,6 +75,12 @@ export const appendRunEvent = (
   eventId: RunEventId = newRunEventId(),
 ): RunEvent => {
   requireRuntimeInfrastructureSound(runtime);
+  const pending = pendingStageSave(runtime, getRun(runtime, runId).workItemId);
+  const settles = stageSaveSettlementRequestId(event);
+  if (pending !== null && (settles !== pending.id || runId !== pending.runId))
+    throw new TypeError("unresolved stage Save forbids Run event append");
+  if (settles !== null && pending?.id !== settles)
+    throw new TypeError("stage Save settlement requires exact unresolved request");
   const value = RunEventSchema.parse({
     id: eventId,
     runId,

@@ -2,7 +2,9 @@ import { candidateReviewEventIsTerminal } from "../core/candidate-verification.t
 import type {
   Approval,
   ArtifactRef,
+  ArtifactRefId,
   ExecutionTaskId,
+  RunEventId,
   Run,
   RunId,
   Sha256,
@@ -19,8 +21,10 @@ import {
   loadWorkItems,
   withTransaction,
 } from "../shell/sqlite.ts";
+import { saveArtifactContent as writeArtifactContent, recoverArtifactSaveUnlocked } from "./artifact-commands.ts";
+import { stageSaveTargetPath } from "./stage-save.ts";
 import { signOffWorkItem as commitSignOffWorkItem } from "./approval-authority.ts";
-import { currentLifecycleArtifacts, getWorkItem, staleAuthorityOwnerForFailure } from "./authority.ts";
+import { currentLifecycleArtifacts, getArtifact, getWorkItem, staleAuthorityOwnerForFailure } from "./authority.ts";
 import { candidateReviewObservationBlocksAdmission } from "./candidate-proof.ts";
 import { continuationForRunningTask, executePostSignoffRun, startEligibleTask } from "./execution.ts";
 import { resumeWorkItemUnlocked } from "./execution-actions.ts";
@@ -38,19 +42,23 @@ import { stopActiveProvider } from "./run.ts";
 import {
   type CoordinatorRuntime,
   latchRuntimeInfrastructureFault,
+  pendingStageSave,
   requireRuntimeInfrastructureSound,
   rethrowUnprovedInfrastructureFailure,
   withWorkItemOperatorMutation,
+  withRepositorySaveRecovery,
 } from "./runtime.ts";
 import { requireSelectedRepositorySourcePaths, workItemSourceDiagnostics } from "./source-observation.ts";
 import { wakePendingStageEntry } from "./stage.ts";
-import { pendingStageEntry } from "./run-history.ts";
+import { pendingStageEntry, stageEntryHistory } from "./run-history.ts";
 import { commitWorkItemDocumentation, documentationGitStatus } from "./work-item-documentation.ts";
 import {
   createWorkItemFromSource,
   currentWorkItemSource,
   reconcileAcceptanceSource,
   reconcileWorkItemSources,
+  recoverSourceSaveUnlocked,
+  sourceSettlementFailure,
   saveWorkItemSource,
   saveWorkItemSourceBody,
   setWorkItemArchived,
@@ -91,9 +99,51 @@ export const getWorkItemSource = currentWorkItemSource;
 export const getWorkItemSourceDiagnostics = workItemSourceDiagnostics;
 export const reconcileSources = reconcileWorkItemSources;
 export { reconcileAcceptanceSource, requireSelectedRepositorySourcePaths };
-export const saveSource = saveWorkItemSource;
-export const saveSourceBody = saveWorkItemSourceBody;
-export const updateTitle = updateWorkItemTitle;
+const wakeAfterStageSave = async <T>(runtime: CoordinatorRuntime, workItemId: WorkItemId, operation: () => Promise<T>): Promise<T> => {
+  const before = stageEntryHistory(runtime, workItemId).head?.id ?? null;
+  const result = await operation();
+  const entry = pendingStageEntry(runtime, getWorkItem(runtime, workItemId));
+  if (entry !== null && entry.id !== before) requestCoalescedRefill(runtime);
+  return result;
+};
+
+export const saveSource = (runtime: CoordinatorRuntime, workItemId: WorkItemId, input: Parameters<typeof saveWorkItemSource>[2]) =>
+  wakeAfterStageSave(runtime, workItemId, () => saveWorkItemSource(runtime, workItemId, input));
+export const saveSourceBody = (runtime: CoordinatorRuntime, workItemId: WorkItemId, input: Parameters<typeof saveWorkItemSourceBody>[2]) =>
+  wakeAfterStageSave(runtime, workItemId, () => saveWorkItemSourceBody(runtime, workItemId, input));
+export const updateTitle = (runtime: CoordinatorRuntime, workItemId: WorkItemId, input: Parameters<typeof updateWorkItemTitle>[2]) =>
+  wakeAfterStageSave(runtime, workItemId, () => updateWorkItemTitle(runtime, workItemId, input));
+export const saveArtifactContent = (runtime: CoordinatorRuntime, artifactId: ArtifactRefId, input: Parameters<typeof writeArtifactContent>[2]) =>
+  wakeAfterStageSave(runtime, getArtifact(runtime, artifactId).workItemId, () => writeArtifactContent(runtime, artifactId, input));
+
+export const reconcileStageSave = async (runtime: CoordinatorRuntime, workItemId: WorkItemId, requestId: RunEventId) => {
+  const item = getWorkItem(runtime, workItemId);
+  const previousEntry = stageEntryHistory(runtime, workItemId).head?.id ?? null;
+  const request = pendingStageSave(runtime, workItemId);
+  if (!request || request.id !== requestId) throw new TypeError("exact unresolved Save request required");
+  try {
+    await withWorkItemOperatorMutation(runtime, workItemId, () =>
+      withRepositorySaveRecovery(runtime, item.repositoryRoot, stageSaveTargetPath(runtime, item, request.event.target),
+        requestId, async () => {
+          if (request.event.target.tag === "SOURCE") await recoverSourceSaveUnlocked(runtime, item, request);
+          else recoverArtifactSaveUnlocked(runtime, item, request);
+        }), new Set([item.repositoryRoot]), requestId);
+  } catch (error) {
+    throw sourceSettlementFailure(runtime, item.projectId, item.sourcePath, item.id, error, "stage Save recovery");
+  }
+  const entry = pendingStageEntry(runtime, getWorkItem(runtime, workItemId));
+  const changed = entry !== null && entry.id !== previousEntry;
+  if (changed) requestCoalescedRefill(runtime);
+  return { registered: [], updated: changed ? [workItemId] : [], unchanged: changed ? [] : [workItemId], diagnostics: [] };
+};
+
+export const recoverStageSavesForRepository = async (runtime: CoordinatorRuntime, repositoryRoot: string): Promise<void> => {
+  for (const item of loadWorkItems(runtime.database)) {
+    if (item.repositoryRoot !== repositoryRoot) continue;
+    const request = pendingStageSave(runtime, item.id);
+    if (request !== null) await reconcileStageSave(runtime, item.id, request.id);
+  }
+};
 export const setArchived = setWorkItemArchived;
 export const getDocumentationGitStatus = documentationGitStatus;
 export const commitDocumentation = commitWorkItemDocumentation;
@@ -708,7 +758,6 @@ export {
   rejectArtifactProposal,
 } from "./proposal-publication.ts";
 export {
-  resumeStageAfterSourceWrite,
   startAcceptedConformanceRun,
   startStageRun,
   submitRunInput,

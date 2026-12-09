@@ -58,6 +58,7 @@ import { appendRunEvent, getRun, getRunEvent, listRunEvents, listRuns, updateRun
 import {
   type CoordinatorRuntime,
   requireRepositoryMutationAvailable,
+  pendingStageSave,
   rethrowUnprovedInfrastructureFailure,
   withRepositoryMutation,
   withWorkItemOperatorMutation,
@@ -626,6 +627,7 @@ export const settleInterruptedStageRun = (runtime: CoordinatorRuntime, runId: Ru
     run.role !== "STAGE" ||
     run.status !== "RUNNING" ||
     hasUnresolvedArtifactProposal(runtime, run.id) ||
+    pendingStageSave(runtime, run.workItemId) !== null ||
     runtime.stageTurnTasks.has(run.id) ||
     runtime.activeProviders.has(run.id) ||
     runtime.activeProviderDrains.has(run.id)

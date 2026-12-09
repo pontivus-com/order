@@ -168,6 +168,7 @@ export const replaceRegularFileExpectedHash = (
   target: string,
   expectedSha256: Sha256,
   bytes: Uint8Array,
+  requestId?: RunEventId,
 ): ExpectedHashWriteResult => {
   const expected = Sha256Schema.parse(expectedSha256);
   verifyParentDirectory(target);
@@ -181,7 +182,10 @@ export const replaceRegularFileExpectedHash = (
   }
 
   const nextHash = sha256(bytes);
-  const temporary = writeTemporary(target, bytes, current.mode);
+  if (nextHash === currentHash) return ExpectedHashWriteResultSchema.parse({ tag: "UPDATED", sha256: nextHash });
+  if (requestId !== undefined) requireProposalTemporaryAbsent(target, requestId);
+  const temporary = writeTemporary(target, bytes, current.mode,
+    requestId === undefined ? undefined : proposalTemporary(target, requestId));
   try {
     // Recheck after staging and immediately before the atomic replacement.
     // A concurrent same-process Order write therefore returns STALE without
@@ -312,6 +316,36 @@ const inspectProposalTemporary = (
 // Publish or settle only the exact postimage and Git mode admitted by the
 // durable intent. Unknown staging is never removed. Re-observation of an
 // admitted postimage does not repeat the publication effect.
+/** Recover only observed bytes; never republish a Save from its hashes. */
+export const settleStageSaveReadback = (
+  target: string, requestId: RunEventId, base: Sha256, postimage: Sha256,
+): "BASE" | "POSTIMAGE" => {
+  verifyParentDirectory(target);
+  const current = verifyRegularTarget(target);
+  const observed = sha256(current.bytes);
+  if (observed !== base && observed !== postimage) throw new TypeError("unproved stage Save target bytes");
+  const temporary = proposalTemporary(target, requestId);
+  if (lstatSync(temporary, { throwIfNoEntry: false }) !== undefined) {
+    const staged = verifyRegularTarget(temporary);
+    if (sha256(staged.bytes) !== postimage) throw new TypeError("unproved stage Save staging bytes");
+    inspectProposalTemporary(target, temporary, staged.bytes, current.mode, observed === postimage, true, false);
+  }
+  requireProposalTemporaryAbsent(target, requestId);
+  const descriptor = openSync(target, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const held = fstatSync(descriptor);
+    const named = lstatSync(target);
+    if (!held.isFile() || held.dev !== named.dev || held.ino !== named.ino ||
+        sha256(new Uint8Array(readFileSync(descriptor))) !== observed)
+      throw new TypeError("stage Save readback changed");
+    fsyncSync(descriptor);
+    fsyncParent(target);
+    if (sha256(verifyRegularTarget(target).bytes) !== observed)
+      throw new TypeError("stage Save readback changed after synchronization");
+  } finally { closeSync(descriptor); }
+  return observed === base ? "BASE" : "POSTIMAGE";
+};
+
 export const settleProposalFilePublication = (
   target: string,
   intentId: RunEventId,
