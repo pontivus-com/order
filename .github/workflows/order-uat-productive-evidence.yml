@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [PV-PROPOSAL, PV-QA, PV-UI]
+        case: [PV-QA, PV-UI, PV-MIGRATION]
     env:
       CI: "1"
       PONTIVUS_ORDER_OPENCODE_BIN: /tmp/pontivus-order-opencode/bin/opencode
@@ -66,3 +66,5 @@ jobs:
           echo "ORDER_PRODUCTIVE_BEGIN ${{ matrix.case }} ${GITHUB_SHA}"
           timeout --signal=TERM --kill-after=10s 4200s bun tests/run-required-verification.ts --case tests/productive-certification.test.ts "Order required certification ${{ matrix.case }}"
           echo "ORDER_PRODUCTIVE_PASS ${{ matrix.case }} ${GITHUB_SHA}"
+      - name: Typecheck exact corrected certification assertion
+        run: node node_modules/typescript/bin/tsc --noEmit

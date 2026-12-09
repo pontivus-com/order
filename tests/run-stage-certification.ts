@@ -5309,7 +5309,7 @@ CREATE TABLE candidateReviewEvents (
       }
       if (
         terminalRefusal !==
-        "WorkItem cannot start a lifecycle Run in its current state"
+        "ordinary Start requires stored IDEA without a prior STAGE Run"
       )
         throw new Error(
           "terminal WorkItem was reopened: " + String(terminalRefusal),

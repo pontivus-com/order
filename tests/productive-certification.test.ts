@@ -4512,7 +4512,7 @@ describe(mandatoryTitle, () => {
       terminal.every((row) => row.sourceSha256.startsWith("sha256:")),
     ).toBe(true);
     expect(proof.terminalRefusal).toBe(
-      "WorkItem cannot start a lifecycle Run in its current state",
+      "ordinary Start requires stored IDEA without a prior STAGE Run",
     );
     const idea = byStage("IDEA");
     expect(idea).toHaveLength(1);
