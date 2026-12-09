@@ -1,6 +1,7 @@
 import {
   candidateFindingDispositions,
   currentQaRound,
+  currentVerificationHold,
   deriveAcceptanceDecision,
   retainedReviewRequestForCurrentRound,
   verifiedLegacyFindingsForProof,
@@ -31,7 +32,7 @@ import {
   requireCurrentAcceptanceIdentity,
   requireHeldAcceptanceIdentity,
 } from "./candidate-proof.ts";
-import { listRunEvents, listRuns } from "./run.ts";
+import { listRunEvents } from "./run.ts";
 import {
   type CoordinatorRuntime,
   rethrowUnprovedInfrastructureFailure,
@@ -136,6 +137,7 @@ const appendQaEvent = (
   sequence: number,
   event: CandidateReviewEventPayload,
   cause: WorkItemTransitionCause | null,
+  recheck?: (current: ReturnType<typeof requireCurrentAcceptanceIdentity>) => void,
 ): CandidateReviewEvent =>
   withTransaction(runtime.database, () => {
     const held = cause?.tag === "QA_VERIFICATION_RESUMED";
@@ -148,6 +150,7 @@ const appendQaEvent = (
     );
     if (current.workItem.status !== (held ? "BLOCKED" : "ACTIVE"))
       throw new TypeError("QA lifecycle status changed before effect");
+    recheck?.(current);
     const recorded = CandidateReviewEventSchema.parse({
       id: newCandidateReviewEventId(),
       approvalId,
@@ -359,9 +362,23 @@ export const resumeQaVerification = (
       hold.event.candidateHash !== command.expectedCandidateHash
     )
       throw new TypeError("QA Resume does not bind the exact unresolved hold and sequence");
-    const latestRunEventSequence = listRuns(runtime, workItemId)
-      .flatMap((run) => listRunEvents(runtime, run.id))
-      .reduce((max, event) => Math.max(max, event.sequence), 0);
+    const requireDrained = (identity: typeof before): void => {
+      if (
+        runtime.unprovedProcessSettlement !== null ||
+        identity.runs.some(
+          (run) =>
+            runtime.activeProviders.has(run.id) ||
+            runtime.activeProviderDrains.has(run.id) ||
+            runtime.executionGateAborts.has(run.id) ||
+            runtime.stageTurnTasks.has(run.id) ||
+            (run.executionTaskId !== null && runtime.executionDrives.has(run.executionTaskId)),
+        )
+      )
+        throw new TypeError("QA Resume requires drained effects");
+    };
+    requireDrained(before);
+    const beforeEvents = before.runs.flatMap((run) => listRunEvents(runtime, run.id));
+    const latestRunEventSequence = beforeEvents.reduce((max, event) => Math.max(max, event.sequence), 0);
     if (command.expectedRunEventSequence !== latestRunEventSequence)
       throw new TypeError("QA Resume expected run event sequence changed");
     const proof = await observeCurrentCandidateReview(
@@ -372,8 +389,21 @@ export const resumeQaVerification = (
       "BLOCKED",
     );
     const { round } = currentQaRound(proof);
-    if (round.id !== command.roundEventId || round.event.candidateHash !== command.expectedCandidateHash)
-      throw new TypeError("QA hold round or candidate hash changed during proof");
+    const provedHold = currentVerificationHold(
+      proof.approval.id,
+      proof.history,
+      proof.rounds,
+      proof.tasks,
+      proof.runs,
+      proof.runEvents,
+    );
+    if (
+      round.id !== command.roundEventId ||
+      round.event.candidateHash !== command.expectedCandidateHash ||
+      canonicalJson(provedHold) !== canonicalJson(hold) ||
+      canonicalJson(proof.runEvents) !== canonicalJson(beforeEvents)
+    )
+      throw new TypeError("QA Resume identity or Run history changed during proof");
     const event: CandidateReviewEventPayload = {
       tag: "VERIFICATION_RESUMED",
       roundEventId: round.id,
@@ -387,6 +417,16 @@ export const resumeQaVerification = (
       command.expectedReviewSequence,
       event,
       { tag: "QA_VERIFICATION_RESUMED" },
+      (current) => {
+        requireDrained(current);
+        const events = current.runs.flatMap((run) => listRunEvents(runtime, run.id));
+        if (
+          canonicalJson(current) !== canonicalJson(before) ||
+          canonicalJson(events) !== canonicalJson(beforeEvents) ||
+          events.reduce((max, value) => Math.max(max, value.sequence), 0) !== command.expectedRunEventSequence
+        )
+          throw new TypeError("QA Resume identity or Run history changed before commit");
+      },
     );
     if (recorded.event.tag !== "VERIFICATION_RESUMED") throw new TypeError("QA Resume event was not admitted");
     return getWorkItem(runtime, workItemId);

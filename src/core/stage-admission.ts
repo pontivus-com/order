@@ -17,7 +17,7 @@ import {
   type WorkItemId,
   type WorkStage,
 } from "./contracts.ts";
-import { stageRank } from "./lifecycle.ts";
+import { preSignoffResumeOwnerIsAdmitted, stageRank } from "./lifecycle.ts";
 
 export type { UpstreamReturnStage } from "./contracts.ts";
 
@@ -1103,8 +1103,7 @@ export const nonExecutionResumeIsAdmitted = (
   workItem: Pick<WorkItem, "id" | "stage" | "status">,
   runs: readonly Run[],
 ): boolean =>
-  workItem.stage !== "EXECUTION" &&
-  workItem.status === "BLOCKED" &&
+  preSignoffResumeOwnerIsAdmitted(workItem) &&
   !runs.some((run) => run.workItemId === workItem.id && activeLifecycleRun(run));
 export const authorityReturnIsAdmitted = (
   workItem: Pick<WorkItem, "id" | "stage">,

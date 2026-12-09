@@ -8,6 +8,7 @@ import {
   bunEval,
   fixturePlan,
   fixtureTask,
+  ensureFixtureDist,
   multiTaskPlan,
   registerDaemonCleanup,
   seedSignoffScript,
@@ -281,6 +282,12 @@ type HoldOutput = {
   taskState: string;
   runsBefore: string;
   staleResume: boolean;
+  wrongResumeBranches: number[];
+  wrongResumeUnchanged: boolean;
+  genericTransitionRefused: boolean;
+  raceRefused: boolean;
+  raceMaxUnchanged: boolean;
+  raceHoldUnchanged: boolean;
   resume: { stage: string; status: string };
   resumeEvent: { actor: string | null; roundEventId: string; candidateHash: string; holdEventId: string };
   duplicateResume: boolean;
@@ -315,6 +322,39 @@ const stale = async value => {
   catch { return true; }
 };
 const staleResume = await stale({ ...command, holdEventId: rt.newCandidateReviewEventId() });
+const server = await import("./src/daemon/server.ts");
+const runtimeOwner = await import("./src/daemon/runtime.ts");
+const lifecycle = await import("./src/core/lifecycle.ts");
+const snapshot = () => JSON.stringify({
+  item: coord.getWorkItem(runtime, work), history: sql.loadCandidateReviewEvents(database, approval.id),
+  tasks: sql.loadTaskStatesForApproval(database, approval.id), runs: coord.listRuns(runtime, work),
+  events: coord.listRuns(runtime, work).flatMap(run => runStore.listRunEvents(runtime, run.id)),
+  source: fs.readFileSync(repositoryRoot + "/" + heldItem.sourcePath, "utf8"),
+});
+const beforeWrongResume = snapshot();
+let genericTransitionRefused = false;
+try { lifecycle.transitionWorkItem(heldItem, {tag:"RESUME_CURRENT_OWNER"}); }
+catch { genericTransitionRefused = true; }
+const probe = Bun.serve({hostname:"127.0.0.1",port:0,fetch:()=>new Response("probe")});
+const port = probe.port; await probe.stop(true);
+const token = "a".repeat(64);
+const http = server.startDaemonServer(runtimeOwner.createCoordinatorRuntimeOwner(runtime),token,server.resolveDaemonBind("127.0.0.1:"+port));
+let wrongResumeBranches;
+try {
+  const minted = await fetch(http.bind.origin+"/api/auth/connect-token",{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},body:"{}"});
+  const {token:connect} = await minted.json();
+  const connected = await fetch(http.bind.origin+"/connect?token="+connect,{redirect:"manual"});
+  const cookie = connected.headers.get("set-cookie").split(";")[0];
+  const resumeHttp = body => fetch(http.bind.origin+"/api/work-items/"+work+"/resume",{method:"POST",headers:{cookie,origin:http.bind.origin,"content-type":"application/json"},body:JSON.stringify(body)});
+  wrongResumeBranches = [(await resumeHttp({})).status, (await resumeHttp({executionTaskId:task.id,expectedApprovalId:approval.id,expectedRunId:reviewer.id})).status];
+} finally { await http.stop(); }
+const wrongResumeUnchanged = snapshot() === beforeWrongResume;
+const beforeRace = JSON.stringify(sql.loadCandidateReviewEvents(database, approval.id));
+const racing = stale(command);
+runStore.appendRunEvent(runtime, builder.id, {tag:"OBSERVATION_RECORDED",title:"Concurrent retained evidence",detail:"Changed lower sequence during proof",evidence:[]});
+const raceRefused = await racing;
+const raceMaxUnchanged = coord.listRuns(runtime, work).flatMap(run => runStore.listRunEvents(runtime, run.id)).reduce((max,event)=>Math.max(max,event.sequence),0) === expectedRunEventSequence;
+const raceHoldUnchanged = JSON.stringify(sql.loadCandidateReviewEvents(database,approval.id)) === beforeRace && coord.getWorkItem(runtime,work).status === "BLOCKED";
 const resumed = await qaSettlement.resumeQaVerification(runtime, work, command, () => false);
 const duplicateResume = await stale(command);
 const resumeHistory = await coord.observeCandidateReviewEvents(runtime, work, approval.id);
@@ -327,7 +367,7 @@ console.log(JSON.stringify({
   held, hold: hold === undefined ? null : { actor: hold.actor, ...hold.event },
   heldHistory: heldHistory.map(value => value.event.tag),
   heldItem: { stage: heldItem.stage, status: heldItem.status }, taskState, runsBefore,
-  staleResume,
+  staleResume, wrongResumeBranches, wrongResumeUnchanged, genericTransitionRefused, raceRefused, raceMaxUnchanged, raceHoldUnchanged,
   resume: { stage: resumed.stage, status: resumed.status },
   resumeEvent: resumeEvent === undefined ? null : { actor: resumeEvent.actor, ...resumeEvent.event },
   duplicateResume, settled,
@@ -342,6 +382,7 @@ describe("§9 held QA and exact Resume", () => {
   it("holds on unavailable proof, consumes only its hold, then settles without task replay", () => {
     const repository = createRepository();
     const state = tempDir("order-s9-hold-resume-");
+    ensureFixtureDist();
     const output = bunEval(holdResumeScript(repository, state)) as HoldOutput;
     expect(output.held).toBe(false); // settlement refuses while proof is unavailable
     expect(output.heldHistory).toEqual(["OPENED", "VERIFICATION_HELD"]);
@@ -353,6 +394,12 @@ describe("§9 held QA and exact Resume", () => {
       .toEqual({ stage: "AWAITING_ACCEPTANCE", status: "BLOCKED" });
     expect(output.taskState).toBe("CANDIDATE_DONE");
     expect(output.staleResume).toBe(true);
+    expect(output.wrongResumeBranches).toEqual([409, 409]);
+    expect(output.wrongResumeUnchanged).toBe(true);
+    expect(output.genericTransitionRefused).toBe(true);
+    expect(output.raceRefused).toBe(true);
+    expect(output.raceMaxUnchanged).toBe(true);
+    expect(output.raceHoldUnchanged).toBe(true);
     expect(output.resume).toEqual({ stage: "AWAITING_ACCEPTANCE", status: "ACTIVE" });
     expect(output.resumeEvent.actor).toBe(null);
     expect(output.resumeEvent.roundEventId).toBe(output.hold.roundEventId);

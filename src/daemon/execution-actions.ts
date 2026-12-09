@@ -23,7 +23,7 @@ import {
   executionTaskIsEligible,
   isPostSignoffRole,
 } from "../core/execution.ts";
-import { routeApprovalStale, transitionWorkItem } from "../core/lifecycle.ts";
+import { preSignoffResumeOwnerIsAdmitted, routeApprovalStale, transitionWorkItem } from "../core/lifecycle.ts";
 import { nonExecutionResumeIsAdmitted } from "../core/stage-admission.ts";
 import { workItemKindForSchema } from "../core/work-item-source.ts";
 import { newCandidateReviewEventId, nowIsoDateTime } from "../shell/runtime.ts";
@@ -307,20 +307,24 @@ export const resumeWorkItemUnlocked = async (
   releaseDecision: ReleaseDecision,
 ): Promise<WorkItem> => {
   const stored = getWorkItem(runtime, workItemId);
-  const workItem =
-    stored.stage === "EXECUTION" ? stored : (await revalidateWorkItemSource(runtime, workItemId)).workItem;
-  if (workItem.stage !== "EXECUTION") {
-    if (workItem.status !== "BLOCKED") throw new TypeError("WorkItem is not blocked");
-    if (executionTaskId !== undefined) {
+  if (stored.stage !== "EXECUTION") {
+    if (executionTaskId !== undefined || expected !== undefined) {
       throw new TypeError("non-execution Resume cannot select an execution task");
     }
-    if (!nonExecutionResumeIsAdmitted(workItem, listRuns(runtime, workItem.id))) {
+    if (!preSignoffResumeOwnerIsAdmitted(stored)) {
+      throw new TypeError("pre-signoff Resume requires an eligible blocked owner");
+    }
+    if (!nonExecutionResumeIsAdmitted(stored, listRuns(runtime, stored.id))) {
       throw new TypeError("WorkItem cannot resume while a Run is active");
     }
+    const { workItem } = await revalidateWorkItemSource(runtime, workItemId);
     return withTransaction(runtime.database, () => {
       const current = getWorkItem(runtime, workItem.id);
-      if (!nonExecutionResumeIsAdmitted(current, listRuns(runtime, current.id))) {
-        throw new TypeError("a Run became active before Resume commit");
+      if (
+        canonicalJson(current) !== canonicalJson(stored) ||
+        !nonExecutionResumeIsAdmitted(current, listRuns(runtime, current.id))
+      ) {
+        throw new TypeError("pre-signoff Resume owner changed before commit");
       }
       const transition = transitionWorkItem(current, {
         tag: "RESUME_CURRENT_OWNER",
@@ -333,7 +337,7 @@ export const resumeWorkItemUnlocked = async (
   if (executionTaskId === undefined) {
     throw new TypeError("execution Resume requires an exact execution task identity");
   }
-  return resumeExecutionWorkItemUnlocked(runtime, workItem, executionTaskId, expected, trackDrive, releaseDecision);
+  return resumeExecutionWorkItemUnlocked(runtime, stored, executionTaskId, expected, trackDrive, releaseDecision);
 };
 type ExecutionTaskActionContext = Readonly<{
   runtime: CoordinatorRuntime;

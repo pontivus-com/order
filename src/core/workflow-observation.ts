@@ -22,7 +22,7 @@ import type {
   WorkItem,
   WorkStage,
 } from "./contracts.ts";
-import { earliestStage, stageOrder, stageRank } from "./lifecycle.ts";
+import { earliestStage, preSignoffResumeOwnerIsAdmitted, stageOrder, stageRank } from "./lifecycle.ts";
 import {
   admittedStageCompletion,
   type MaterialCurrentness,
@@ -463,7 +463,9 @@ export const deriveRecoveryDisposition = (
   continuationRequired = false,
 ): RecoveryDisposition => {
   if (currentness.tag === "STALE") return { tag: "RECONCILE_AUTHORITY" };
-  if (workItem.status === "BLOCKED") return { tag: "RESUME_CURRENT_OWNER" };
+  if (workItem.stage === "AWAITING_ACCEPTANCE") return { tag: "NONE" };
+  if (preSignoffResumeOwnerIsAdmitted(workItem) || (workItem.stage === "EXECUTION" && workItem.status === "BLOCKED"))
+    return { tag: "RESUME_CURRENT_OWNER" };
   if (continuationRequired) return { tag: "CONTINUE_CURRENT_STAGE" };
   const latest = latestCurrentStageRun(workItem, runs);
   if (latest !== null && workItem.status === "ACTIVE" && (latest.status === "FAILED" || latest.status === "BLOCKED")) {

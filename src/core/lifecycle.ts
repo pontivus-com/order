@@ -69,6 +69,11 @@ export const stageOrder: readonly WorkStage[] = [
 
 export const stageRank = (stage: WorkStage): number => stageOrder.indexOf(stage);
 
+export const preSignoffResumeOwnerIsAdmitted = (workItem: Pick<WorkItem, "stage" | "status">): boolean =>
+  workItem.status === "BLOCKED" &&
+  stageRank(workItem.stage) >= stageRank("R1") &&
+  stageRank(workItem.stage) <= stageRank("AWAITING_SIGNOFF");
+
 /** P6 §6/§18: sign-off is owned by AWAITING_SIGNOFF / ACTIVE. This stage-order
  * policy stays with the canonical transition law that consumes it; stage
  * admission and authority consumers import it downward. */
@@ -227,8 +232,11 @@ export const transitionWorkItem = (
       return lifecycleTuple(workItem.stage, "BLOCKED", null);
     case "RESUME_CURRENT_OWNER":
       requireActiveOwner(workItem);
-      if (workItem.status !== "BLOCKED") {
-        throw new TypeError("RESUME_CURRENT_OWNER requires BLOCKED owner");
+      if (
+        !preSignoffResumeOwnerIsAdmitted(workItem) &&
+        !(workItem.stage === "EXECUTION" && workItem.status === "BLOCKED")
+      ) {
+        throw new TypeError("RESUME_CURRENT_OWNER requires a blocked pre-signoff or execution owner");
       }
       return lifecycleTuple(workItem.stage, "ACTIVE", null);
     case "SIGN_OFF":

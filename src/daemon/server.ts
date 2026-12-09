@@ -666,11 +666,10 @@ const resumeWorkItemResponse = async (
   }
   const executionTaskId = await parseRequest(() => ExecutionTaskIdSchema.parse(command.executionTaskId));
   const selected = getWorkItem(runtime, workItemId);
-  if (selected.stage === "EXECUTION") {
-    requireOpenCodeAccountStableForRunStart(owner);
-    await requireExecutionReadiness(owner);
-    if (owner.current !== runtime) throw new TypeError("Order configuration changed before Resume");
-  }
+  if (selected.stage !== "EXECUTION") throw new TypeError("execution Resume requires the EXECUTION owner");
+  requireOpenCodeAccountStableForRunStart(owner);
+  await requireExecutionReadiness(owner);
+  if (owner.current !== runtime) throw new TypeError("Order configuration changed before Resume");
   return jsonResponse(
     await resumeWorkItem(runtime, workItemId, executionTaskId, {
       approvalId: command.expectedApprovalId,
