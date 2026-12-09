@@ -87,6 +87,15 @@ export const runEventDisposition = (event: RunEvent, role: RunRole): RunEventDis
       return technicalOnly("Provider diagnostics");
     case "STAGE_STARTED":
       return chronological("Workflow step started", "WORKFLOW");
+    case "STAGE_ENTRY_RECORDED":
+      return chronological("Workflow step entered", "WORKFLOW");
+    case "STAGE_CONTINUATION_HELD":
+      return chronological("Workflow continuation held", "WORKFLOW", "ISSUES");
+    case "STAGE_CONTINUATION_RESUMED":
+      return chronological("Workflow continuation resumed", "WORKFLOW");
+    case "STAGE_SAVE_REQUESTED":
+    case "STAGE_SAVE_ABORTED":
+      return technicalOnly("Document Save custody");
     case "STAGE_OUTCOME_PROPOSED":
       // A nonterminal typed outcome awaiting the one human decision. It is
       // authority material, not a conversational substitute.
@@ -191,6 +200,16 @@ export const runEventPresentation = (
       : undefined;
   };
   switch (payload.tag) {
+    case "STAGE_ENTRY_RECORDED":
+      return { label: "Workflow step entered", subject: workflowPresentation(payload.to).label, detail: payload.cause.tag, tone: "neutral" };
+    case "STAGE_CONTINUATION_HELD":
+      return { label: "Workflow continuation held", detail: payload.detail, tone: "warning" };
+    case "STAGE_CONTINUATION_RESUMED":
+      return { label: "Workflow continuation resumed", detail: "", tone: "neutral" };
+    case "STAGE_SAVE_REQUESTED":
+      return { label: "Document Save requested", detail: payload.target.tag, tone: "neutral" };
+    case "STAGE_SAVE_ABORTED":
+      return { label: "Document Save aborted", detail: "", tone: "warning" };
     case "STAGE_STARTED":
       return {
         label: "Workflow step started",

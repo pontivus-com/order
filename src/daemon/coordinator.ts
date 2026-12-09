@@ -43,6 +43,8 @@ import {
   withWorkItemOperatorMutation,
 } from "./runtime.ts";
 import { requireSelectedRepositorySourcePaths, workItemSourceDiagnostics } from "./source-observation.ts";
+import { wakePendingStageEntry } from "./stage.ts";
+import { pendingStageEntry } from "./run-history.ts";
 import { commitWorkItemDocumentation, documentationGitStatus } from "./work-item-documentation.ts";
 import {
   createWorkItemFromSource,
@@ -420,6 +422,19 @@ export const runCoordinatorTick = async (
       runtime,
       reconciliationRoots.filter((root) => !repositoryRoots.includes(root)),
     );
+    // Consume only committed unconsumed stage entries on ready roots.
+    // This is the same wake used by live stage settlement.
+    for (const workItem of loadWorkItems(runtime.database)) {
+      if (runtime.schedulerStopped) break;
+      if (!repositoryRoots.includes(workItem.repositoryRoot) || workItem.archived ||
+          runtime.operatorMutations.has(workItem.id) || pendingStageEntry(runtime, workItem) === null) continue;
+      try {
+        await wakePendingStageEntry(runtime, workItem.id);
+      } catch (error) {
+        rethrowUnprovedInfrastructureFailure(runtime, error);
+        console.error("Order deferred exact stage entry", workItem.id, error);
+      }
+    }
     // §23: settle exact current QA owners even when no task is runnable.
     await settleAcceptanceOwners(runtime);
     if (runtime.schedulerStopped || repositoryRoots.length === 0)

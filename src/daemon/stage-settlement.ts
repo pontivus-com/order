@@ -48,7 +48,7 @@ import {
 } from "./authority.ts";
 import { adoptArtifactProposalUnlocked, proposalDisposition } from "./proposal-publication.ts";
 import { appendRunEvent, getRun, getRunEvent, listRunEvents, listRuns, updateRun } from "./run.ts";
-import { draftInputForStageRun } from "./run-history.ts";
+import { draftInputForStageRun, recordStageEntry } from "./run-history.ts";
 import { persistProviderEvents } from "./run-evidence";
 import { type CoordinatorRuntime, withRepositoryMutation } from "./runtime.ts";
 import { stageSessionMaterialIsCurrent } from "./stage-currentness.ts";
@@ -378,13 +378,22 @@ export const persistStageCompletionBatch = async (
         storeArtifactDependency(runtime.database, output.id, dependency.id);
       }
     }
-    appendRunEvent(runtime, run.id, {
+    const conformance = appendRunEvent(runtime, run.id, {
       tag: "CONFORMANCE_PASSED",
       stage: run.stage,
       outputArtifactRefIds: outputArtifacts.map((artifact) => artifact.id),
       contextHash: current.context.contextHash,
       evidence: completionEvidence,
     });
+    if (isPreSignoffStage(transition.stage)) {
+      const completed = persisted.find((event) => event.event.tag === "STAGE_COMPLETED");
+      if (completed === undefined) throw new TypeError("stage promotion lacks persisted completion");
+      recordStageEntry(runtime, run, currentWorkItem.stage, transition.stage, {
+        tag: "CONFORMANCE",
+        completionEventId: completed.id,
+        conformanceEventId: conformance.id,
+      });
+    }
     updateWorkItemLifecycle(runtime.database, workItem.id, transition);
     return {
       persisted,
@@ -599,6 +608,10 @@ export const submitStageDecisionUnlocked = async (
         endedAt: nowIsoDateTime(),
         providerSessionId: null,
       });
+    recordStageEntry(runtime, run, workItem.stage, target, {
+      tag: "RETURN",
+      decisionEventId: recorded.id,
+    });
     updateWorkItemLifecycle(
       runtime.database,
       workItemId,

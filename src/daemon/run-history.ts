@@ -1,8 +1,44 @@
 import { orderedEvents } from "../core/canonical.ts";
-import type { Run, RunEvent, RunEventId, RunId } from "../core/contracts.ts";
-import { unresolvedInputRequests, type AdmittedDraftStage } from "../core/stage-admission";
-import { getRun, getRunEvent, listRunEvents, listRuns } from "./run.ts";
+import type { Run, RunEvent, RunEventId, RunEventPayload, RunId, WorkItem, WorkItemId, WorkStage } from "../core/contracts.ts";
+import { stageEntryHead, stageEntryIsConsumed, unresolvedInputRequests, type AdmittedDraftStage } from "../core/stage-admission";
+import { loadWorkItem } from "../shell/sqlite.ts";
+import { appendRunEvent, getRun, getRunEvent, listRunEvents, listRuns } from "./run.ts";
 import type { CoordinatorRuntime } from "./runtime.ts";
+
+export const stageEntryHistory = (runtime: CoordinatorRuntime, workItemId: WorkItemId) => {
+  const runs = listRuns(runtime, workItemId);
+  const events = runs.flatMap((run) => listRunEvents(runtime, run.id));
+  const head = stageEntryHead(loadWorkItem(runtime.database, workItemId), runs, events);
+  return { runs, events, head };
+};
+
+export const pendingStageEntry = (runtime: CoordinatorRuntime, workItem: WorkItem): RunEvent | null => {
+  const { head, events } = stageEntryHistory(runtime, workItem.id);
+  return workItem.status === "ACTIVE" &&
+    head?.event.tag === "STAGE_ENTRY_RECORDED" &&
+    head.event.to === workItem.stage &&
+    !stageEntryIsConsumed(events, head.id)
+    ? head
+    : null;
+};
+
+/** Transaction-owned annotation for an already admitted lifecycle transition. */
+export const recordStageEntry = (
+  runtime: CoordinatorRuntime,
+  anchor: Run,
+  from: WorkStage,
+  to: Extract<RunEventPayload, { tag: "STAGE_ENTRY_RECORDED" }>["to"],
+  cause: Extract<RunEventPayload, { tag: "STAGE_ENTRY_RECORDED" }>["cause"],
+): RunEvent => {
+  const { head } = stageEntryHistory(runtime, anchor.workItemId);
+  return appendRunEvent(runtime, anchor.id, {
+    tag: "STAGE_ENTRY_RECORDED",
+    previousEntryEventId: head?.id ?? null,
+    from,
+    to,
+    cause,
+  });
+};
 
 /** Only canonical productive-turn triggers can identify provider evidence. */
 export const isProviderTurnTrigger = (run: Run, event: RunEvent): boolean =>

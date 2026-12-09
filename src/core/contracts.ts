@@ -1506,7 +1506,69 @@ const ContinuationFailureSummarySchema = z
   .min(1)
   .refine((value) => !value.includes("\0"), "continuation summary must not contain NUL");
 
+const StageEntryCauseSchema = z.discriminatedUnion("tag", [
+  z.strictObject({ tag: z.literal("CONFORMANCE"), completionEventId: RunEventIdSchema, conformanceEventId: RunEventIdSchema }),
+  z.strictObject({ tag: z.literal("CONFORMANCE_RETURN"), failureEventId: RunEventIdSchema, evidence: evidenceArray }),
+  z.strictObject({ tag: z.literal("RETURN"), decisionEventId: RunEventIdSchema }),
+  z.strictObject({ tag: z.literal("SOURCE_CHANGED"), priorSourceSha256: Sha256Schema, sourceSha256: Sha256Schema, saveRequestEventId: RunEventIdSchema.nullable() }),
+  z.strictObject({ tag: z.literal("ARTIFACT_CHANGED"), priorArtifactRefId: ArtifactRefIdSchema, artifactRefId: ArtifactRefIdSchema, saveRequestEventId: RunEventIdSchema.nullable() }),
+  z.strictObject({ tag: z.literal("AUTHORITY_CHANGED"), dispositionEventId: RunEventIdSchema.nullable(), evidence: evidenceArray }),
+  z.strictObject({
+    tag: z.literal("SIGNED_RETURN"),
+    approvalId: ApprovalIdSchema,
+    reason: z.enum(["SPEC_INVALID", "SCOPE_BREACH", "GOVERNANCE_BREACH", "BLOCKED_FOR_REANALYSIS", "APPROVAL_STALE", "EXHAUSTED_ENTITLEMENT", "CANDIDATE_PROOF_UNAVAILABLE", "NO_OP_CHALLENGE", "SOURCE_AUTHORITY_CHANGED"]),
+    controllingRunEventId: RunEventIdSchema.nullable(),
+    candidateReviewEventId: CandidateReviewEventIdSchema.nullable(),
+    evidence: evidenceArray,
+  }),
+]);
+const StageContinuationOperationSchema = z.discriminatedUnion("tag", [
+  z.strictObject({ tag: z.literal("ENTRY"), entryEventId: RunEventIdSchema }),
+  z.strictObject({ tag: z.literal("ACCEPT"), decisionEventId: RunEventIdSchema }),
+  z.strictObject({ tag: z.literal("LINKED"), predecessorRunId: RunIdSchema, predecessorEventId: RunEventIdSchema }),
+]);
+
 const RunEventPayloadBaseSchema = z.union([
+  z.strictObject({
+    tag: z.literal("STAGE_STARTED"),
+    stage: WorkStageSchema,
+    mode: RunModeSchema,
+    contextHash: Sha256Schema,
+    continuedFromRunId: RunIdSchema.optional(),
+    acceptedDecisionEventId: RunEventIdSchema.optional(),
+    entryEventId: RunEventIdSchema.nullable(),
+    initialEntry: z.boolean(),
+  }),
+  z.strictObject({
+    tag: z.literal("STAGE_ENTRY_RECORDED"),
+    previousEntryEventId: RunEventIdSchema.nullable(),
+    from: WorkStageSchema,
+    to: UpstreamReturnStageSchema,
+    cause: StageEntryCauseSchema,
+  }),
+  z.strictObject({
+    tag: z.literal("STAGE_SAVE_REQUESTED"),
+    entryEventId: RunEventIdSchema.nullable(),
+    owningStage: z.enum(["R1", "R2", "DESIGN", "PLAN", "R3", "AWAITING_SIGNOFF"]),
+    target: z.discriminatedUnion("tag", [
+      z.strictObject({ tag: z.literal("SOURCE") }),
+      z.strictObject({ tag: z.literal("ARTIFACT"), artifactRefId: ArtifactRefIdSchema }),
+    ]),
+    baseSha256: Sha256Schema,
+    postimageSha256: Sha256Schema,
+    expectedRunId: RunIdSchema.nullable(),
+    expectedRunEventSequence: z.number().int().nonnegative(),
+    discardProposalEventId: RunEventIdSchema.nullable(),
+  }),
+  z.strictObject({ tag: z.literal("STAGE_SAVE_ABORTED"), requestEventId: RunEventIdSchema }),
+  z.strictObject({
+    tag: z.literal("STAGE_CONTINUATION_HELD"),
+    operation: StageContinuationOperationSchema,
+    classification: z.enum(["PRECONDITION_FAILED", "ENVIRONMENT_BLOCKED"]),
+    detail: NonEmptyNoNulStringSchema,
+    evidence: evidenceArray,
+  }),
+  z.strictObject({ tag: z.literal("STAGE_CONTINUATION_RESUMED"), holdEventId: RunEventIdSchema }),
   z.strictObject({
     tag: z.literal("STAGE_STARTED"),
     stage: WorkStageSchema,
@@ -1781,6 +1843,28 @@ const RunEventPayloadBaseSchema = z.union([
 ]);
 
 export const RunEventPayloadSchema = RunEventPayloadBaseSchema.superRefine((value, ctx) => {
+  if (value.tag === "STAGE_STARTED" && "entryEventId" in value) {
+    if (
+      (value.initialEntry && (value.entryEventId === null || value.continuedFromRunId !== undefined || value.acceptedDecisionEventId !== undefined)) ||
+      (value.acceptedDecisionEventId !== undefined && value.continuedFromRunId === undefined)
+    )
+      ctx.addIssue({ code: "custom", message: "contradictory stage entry admission" });
+  }
+  if (value.tag === "STAGE_SAVE_REQUESTED" && (
+    value.baseSha256 === value.postimageSha256 ||
+    (value.expectedRunId === null && (value.expectedRunEventSequence !== 0 || value.discardProposalEventId !== null))
+  ))
+    ctx.addIssue({ code: "custom", message: "invalid stage Save custody" });
+  if (value.tag === "STAGE_ENTRY_RECORDED") {
+    const cause = value.cause;
+    if (
+      (cause.tag === "SOURCE_CHANGED" && cause.priorSourceSha256 === cause.sourceSha256) ||
+      (cause.tag === "ARTIFACT_CHANGED" && cause.priorArtifactRefId === cause.artifactRefId) ||
+      ((cause.tag === "AUTHORITY_CHANGED" || cause.tag === "CONFORMANCE_RETURN") && cause.evidence.length === 0) ||
+      (cause.tag === "SIGNED_RETURN" && cause.controllingRunEventId === null && cause.candidateReviewEventId === null && cause.evidence.length === 0)
+    )
+      ctx.addIssue({ code: "custom", message: "stage entry requires positive causal evidence" });
+  }
   if (
     value.tag === "VALIDATION_FAILED" &&
     value.classification === "PRECONDITION_FAILED" &&
@@ -1797,6 +1881,7 @@ export const evidenceRefsInPayload = (event: RunEventPayload): readonly Evidence
     return [...event.evidence, ...(event.qaAssessments ?? []).flatMap((assessment) => assessment.evidence)];
   }
   if ("evidence" in event && Array.isArray(event.evidence)) return event.evidence;
+  if (event.tag === "STAGE_ENTRY_RECORDED" && "evidence" in event.cause) return event.cause.evidence;
   if (event.tag === "CANDIDATE_STATE_RECORDED") return [event.patch];
   return [];
 };

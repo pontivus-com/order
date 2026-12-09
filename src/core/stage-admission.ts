@@ -17,7 +17,8 @@ import {
   type WorkItemId,
   type WorkStage,
 } from "./contracts.ts";
-import { preSignoffResumeOwnerIsAdmitted, stageRank } from "./lifecycle.ts";
+import { evaluateStageCompletion, preSignoffResumeOwnerIsAdmitted, stageRank } from "./lifecycle.ts";
+import { allowedR1CompletionsForSchema } from "./work-item-source.ts";
 
 export type { UpstreamReturnStage } from "./contracts.ts";
 
@@ -115,7 +116,14 @@ export const stageRunInteraction = (run: Run, events: readonly RunEvent[]): Stag
   const result = history
     .slice(triggerIndex + 1)
     .filter(
-      (event) => event.event.tag !== "PROVIDER_DIAGNOSTICS_RECORDED" && event.event.tag !== "AGENT_ACTIVITY_RECORDED",
+      (event) =>
+        event.event.tag !== "PROVIDER_DIAGNOSTICS_RECORDED" &&
+        event.event.tag !== "AGENT_ACTIVITY_RECORDED" &&
+        event.event.tag !== "STAGE_ENTRY_RECORDED" &&
+        event.event.tag !== "STAGE_SAVE_REQUESTED" &&
+        event.event.tag !== "STAGE_SAVE_ABORTED" &&
+        event.event.tag !== "STAGE_CONTINUATION_HELD" &&
+        event.event.tag !== "STAGE_CONTINUATION_RESUMED",
     );
   if (result.length === 0) return { tag: "PROCESSING" };
   if (result.some((event) => event.event.tag === "STAGE_BLOCKED" || event.event.tag === "STAGE_COMPLETED")) {
@@ -1048,6 +1056,106 @@ export const admittedTerminalR1Artifact = (
   }
   return matches[0]!;
 };
+/** P6 §10: stage entry identity is a causal chain, never a sort by Run time,
+ * attempt, stage, or material hash. Legacy starts cannot consume an entry. */
+export const stageEntryHead = (
+  workItem: Pick<WorkItem, "id" | "schemaId">,
+  runs: readonly Run[],
+  events: readonly RunEvent[],
+): RunEvent | null => {
+  const owned = new Map(runs.filter((run) => run.workItemId === workItem.id).map((run) => [run.id, run]));
+  const history = events.filter((event) => owned.has(event.runId));
+  const entries = new Map<RunEventId, RunEvent>();
+  const children = new Map<RunEventId, RunEventId>();
+  const roots: RunEvent[] = [];
+  const consumers = new Set<RunEventId>();
+  for (const event of history) {
+    const payload = event.event;
+    const run = owned.get(event.runId)!;
+    if (payload.tag === "STAGE_STARTED" && "entryEventId" in payload) {
+      if (run.role !== "STAGE" || run.stage !== payload.stage) throw new TypeError("foreign stage Start binding");
+      if (payload.initialEntry && payload.entryEventId === event.id) {
+        if (payload.stage !== "R1") throw new TypeError("atomic IDEA entry must start R1");
+        entries.set(event.id, event);
+        roots.push(event);
+      }
+    } else if (payload.tag === "STAGE_ENTRY_RECORDED") {
+      const cause = payload.cause;
+      const prior = (id: RunEventId): RunEvent | undefined =>
+        history.find((candidate) => candidate.id === id && candidate.runId === event.runId && candidate.sequence < event.sequence);
+      if (cause.tag === "CONFORMANCE") {
+        const completion = prior(cause.completionEventId);
+        const proof = prior(cause.conformanceEventId);
+        if (completion?.event.tag !== "STAGE_COMPLETED" || proof?.event.tag !== "CONFORMANCE_PASSED" ||
+            run.role !== "STAGE" || run.stage !== payload.from || completion.event.completion.stage !== payload.from ||
+            proof.event.stage !== payload.from || proof.sequence <= completion.sequence)
+          throw new TypeError("stage entry lacks its controlling completion and conformance");
+        const expected = evaluateStageCompletion(
+          { stage: payload.from, schemaId: workItem.schemaId },
+          completion.event.completion,
+          allowedR1CompletionsForSchema(workItem.schemaId),
+        ).stage;
+        if (expected !== payload.to) throw new TypeError("stage entry target does not follow the controlling completion");
+      } else if (cause.tag === "RETURN") {
+        const decision = prior(cause.decisionEventId);
+        if (decision?.event.tag !== "STAGE_DECISION_RECORDED" || decision.event.decision.tag !== "RETURN" ||
+            decision.event.owningStage !== payload.from || decision.event.decision.returnTo !== payload.to)
+          throw new TypeError("stage entry does not bind the exact human Return");
+      }
+      if (entries.has(event.id)) throw new TypeError("duplicate stage entry identity");
+      entries.set(event.id, event);
+      if (payload.previousEntryEventId === null) roots.push(event);
+      else {
+        if (children.has(payload.previousEntryEventId)) throw new TypeError("forked stage entry chain");
+        children.set(payload.previousEntryEventId, event.id);
+      }
+    }
+  }
+  if (entries.size === 0) {
+    if (history.some((event) => event.event.tag === "STAGE_STARTED" && "entryEventId" in event.event && event.event.entryEventId !== null))
+      throw new TypeError("missing stage entry binding");
+    return null;
+  }
+  if (roots.length !== 1) throw new TypeError("stage entry requires one causal root");
+  let head = roots[0]!;
+  const visited = new Set<RunEventId>();
+  for (;;) {
+    if (visited.has(head.id)) throw new TypeError("cyclic stage entry chain");
+    visited.add(head.id);
+    const childId = children.get(head.id);
+    if (childId === undefined) break;
+    const child = entries.get(childId);
+    if (child === undefined) throw new TypeError("missing stage entry link");
+    head = child;
+  }
+  if (visited.size !== entries.size) throw new TypeError("disconnected stage entry chain");
+  for (const event of history) {
+    const payload = event.event;
+    if (payload.tag !== "STAGE_STARTED" || !("entryEventId" in payload)) continue;
+    if (payload.entryEventId === null) {
+      if (payload.initialEntry) throw new TypeError("initial entry requires identity");
+      continue;
+    }
+    const entry = entries.get(payload.entryEventId);
+    if (entry === undefined) throw new TypeError("unknown stage entry binding");
+    const target = entry.event.tag === "STAGE_ENTRY_RECORDED" ? entry.event.to : entry.event.tag === "STAGE_STARTED" ? entry.event.stage : null;
+    if (target !== payload.stage) throw new TypeError("wrong stage entry target");
+    if (payload.initialEntry) {
+      if (consumers.has(entry.id)) throw new TypeError("stage entry consumed twice");
+      consumers.add(entry.id);
+    }
+  }
+  return head;
+};
+
+export const stageEntryIsConsumed = (events: readonly RunEvent[], entryEventId: RunEventId): boolean =>
+  events.some((event) =>
+    event.event.tag === "STAGE_STARTED" &&
+    "entryEventId" in event.event &&
+    event.event.entryEventId === entryEventId &&
+    event.event.initialEntry,
+  );
+
 const activeLifecycleRun = (run: Run): boolean => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT";
 export const stageStartOwnerIsAdmitted = (workItem: Pick<WorkItem, "stage" | "status">): boolean =>
   workItem.status === "ACTIVE" &&

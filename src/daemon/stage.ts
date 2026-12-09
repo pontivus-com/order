@@ -30,6 +30,7 @@ import {
   stageProviderBatchRejectionCode,
   stageRunInputRefusal,
   stageRunInteraction,
+  stageEntryIsConsumed,
   stageStartOwnerIsAdmitted,
   validateStageProviderTurn,
 } from "../core/stage-admission";
@@ -50,7 +51,7 @@ import {
 } from "../shell/opencode-turn";
 import { loadValidatedProjectManifest } from "../shell/project.ts";
 import { resolveHeadCommit } from "../shell/repository.ts";
-import { freshStageWorkspacePath, newRunId, nowIsoDateTime, sha256Text } from "../shell/runtime.ts";
+import { freshStageWorkspacePath, newRunEventId, newRunId, nowIsoDateTime, sha256Text } from "../shell/runtime.ts";
 import { updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
 import {
   currentStageCompletionArtifacts,
@@ -94,7 +95,7 @@ import {
   recordStageProviderBatchAdmissionDiagnostic,
 } from "./run-evidence";
 import { failRunForProductiveInvocation, failRunForProvider } from "./run-failure";
-import { draftInputForStageRun, stageChainEventHistory } from "./run-history.ts";
+import { draftInputForStageRun, pendingStageEntry, stageChainEventHistory, stageEntryHistory } from "./run-history.ts";
 import {
   type CoordinatorRuntime,
   latchRuntimeInfrastructureFault,
@@ -566,6 +567,12 @@ const scheduleStageTurn = (
   void task.then(
     () => {
       runtime.stageTurnTasks.delete(run.id);
+      if (!runtime.schedulerStopped && runtime.infrastructureFault === null) {
+        void wakePendingStageEntry(runtime, run.workItemId).catch((error) => {
+          rethrowUnprovedInfrastructureFailure(runtime, error);
+          console.error("Order deferred exact stage entry", run.workItemId, error);
+        });
+      }
     },
     (error: unknown) => {
       try {
@@ -738,22 +745,30 @@ const assertNoConflictingActiveRun = (
   }
 };
 
-const assertPlainStageStart = (runtime: CoordinatorRuntime, workItemId: WorkItemId, stage: PreSignoffStage): void => {
-  const current = getWorkItem(runtime, workItemId);
-  const runs = listRuns(runtime, workItemId);
-  if (current.stage === "IDEA") {
-    if (!ordinaryStageStartIsAdmitted(current, runs)) throw new TypeError("initial Start is not admitted");
-    return;
+const stageStartEntry = (
+  runtime: CoordinatorRuntime,
+  workItem: WorkItem,
+  predecessor: Run | null,
+  requestedEntryEventId: RunEventId | null,
+): Readonly<{ entryEventId: RunEventId | null; initialEntry: boolean }> => {
+  const { head, runs, events } = stageEntryHistory(runtime, workItem.id);
+  if (workItem.stage === "IDEA") {
+    if (requestedEntryEventId !== null || predecessor !== null || head !== null || !ordinaryStageStartIsAdmitted(workItem, runs))
+      throw new TypeError("initial Start is not admitted");
+    return { entryEventId: null, initialEntry: true };
   }
-  // Existing source-write wake is internal; this is not public Start authority.
-  const latest = latestCurrentStageRun({ ...current, stage }, runs);
-  if (
-    current.stage !== stage ||
-    !stageStartOwnerIsAdmitted(current) ||
-    runs.some((run) => activeRunStatuses.has(run.status)) ||
-    (latest !== null && ["FAILED", "BLOCKED", "CANCELLED"].includes(latest.status))
-  )
-    throw new TypeError("terminal stage recovery requires an explicit predecessor");
+  if (requestedEntryEventId !== null) {
+    if (predecessor !== null || head?.id !== requestedEntryEventId || pendingStageEntry(runtime, workItem)?.id !== requestedEntryEventId)
+      throw new TypeError("stage entry is absent, superseded or consumed");
+    return { entryEventId: requestedEntryEventId, initialEntry: true };
+  }
+  if (predecessor === null) throw new TypeError("non-IDEA initial admission requires an exact stage entry");
+  const start = events.find((event) => event.runId === predecessor.id && event.event.tag === "STAGE_STARTED");
+  if (start?.event.tag !== "STAGE_STARTED") throw new TypeError("recovery predecessor has no Start evidence");
+  const entryEventId = "entryEventId" in start.event ? start.event.entryEventId : null;
+  if (entryEventId !== (head?.id ?? null) || (entryEventId !== null && !stageEntryIsConsumed(events, entryEventId)))
+    throw new TypeError("stage recovery predecessor does not bind the current consumed entry");
+  return { entryEventId, initialEntry: false };
 };
 
 type CreateStageRunInput = Readonly<{
@@ -770,6 +785,7 @@ type CreateStageRunInput = Readonly<{
   linked: boolean;
   expectedAdoptedArtifactRefId: ArtifactRefId | null;
   acceptedDecisionEventId: RunEventId | null;
+  requestedEntryEventId: RunEventId | null;
 }>;
 
 const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunEvent } => {
@@ -787,6 +803,7 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
     linked,
     expectedAdoptedArtifactRefId,
     acceptedDecisionEventId,
+    requestedEntryEventId,
   } = input;
   const predecessorContext: StageStartPredecessorContext = {
     runtime,
@@ -801,6 +818,7 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
     if (canonicalJson(recheckedWorkItem) !== canonicalJson(storedWorkItem))
       throw new TypeError("WorkItem changed during stage Start preparation");
     assertNoConflictingActiveRun(runtime, workItem.id, predecessor?.id ?? null);
+    const entry = stageStartEntry(runtime, recheckedWorkItem, predecessor, requestedEntryEventId);
     if (predecessor !== null) {
       const currentPredecessor = getRun(runtime, predecessor.id);
       if (canonicalJson(currentPredecessor) !== canonicalJson(predecessor))
@@ -814,8 +832,6 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
           providerSessionId: null,
         });
       }
-    } else {
-      assertPlainStageStart(runtime, workItem.id, targetStage);
     }
     if (storedWorkItem.stage === "IDEA") {
       const transition = transitionWorkItem(recheckedWorkItem, {
@@ -845,6 +861,7 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
         endedAt: null,
       }),
     );
+    const startedId = newRunEventId();
     const started = appendRunEvent(runtime, value.id, {
       tag: "STAGE_STARTED",
       stage: workItem.stage,
@@ -852,7 +869,9 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
       contextHash: context.contextHash,
       ...(linked && predecessor !== null ? { continuedFromRunId: predecessor.id } : {}),
       ...(acceptedDecisionEventId !== null ? { acceptedDecisionEventId } : {}),
-    });
+      entryEventId: storedWorkItem.stage === "IDEA" ? startedId : entry.entryEventId,
+      initialEntry: entry.initialEntry,
+    }, startedId);
     recordInstructionBinding(runtime, value, {
       workItemId: workItem.id,
       approvalId: null,
@@ -873,6 +892,7 @@ const startStageRunUnlocked = async (
   workItemId: WorkItemId,
   command: RunMode | StartWorkItemRun,
   acceptedDecisionEventId: RunEventId | null = null,
+  requestedEntryEventId: RunEventId | null = null,
 ): Promise<Run> => {
   const start = StartWorkItemRunSchema.parse(typeof command === "string" ? { mode: command } : command);
   const mode: RunMode = start.mode;
@@ -903,7 +923,7 @@ const startStageRunUnlocked = async (
   };
   assertNoConflictingActiveRun(runtime, workItem.id, predecessorId);
   if (predecessor !== null) assertPredecessor(predecessorContext, predecessor);
-  else assertPlainStageStart(runtime, workItem.id, targetStage);
+  stageStartEntry(runtime, storedWorkItem, predecessor, requestedEntryEventId);
   const retainedBinding =
     linked && predecessor !== null ? readInstructionBindingRoot(runtime, predecessor, null) : null;
 
@@ -984,6 +1004,7 @@ const startStageRunUnlocked = async (
     linked,
     expectedAdoptedArtifactRefId: linked ? start.expectedAdoptedArtifactRefId : null,
     acceptedDecisionEventId,
+    requestedEntryEventId,
   });
 
   if (linked && predecessor !== null) {
@@ -997,6 +1018,22 @@ const startStageRunUnlocked = async (
   scheduleStageTurn(runtime, run.value, run.started.id, context);
   return run.value;
 };
+
+/** Wake only the committed, unconsumed causal entry after its predecessor's
+ * productive effects have drained. Restart and normal settlement share it. */
+const wakePendingStageEntryUnlocked = async (runtime: CoordinatorRuntime, workItemId: WorkItemId): Promise<Run | null> => {
+  const owner = getWorkItem(runtime, workItemId);
+  if (runtime.schedulerStopped || runtime.infrastructureFault !== null || owner.archived) return null;
+  const entry = pendingStageEntry(runtime, owner);
+  if (entry === null) return null;
+  const runs = listRuns(runtime, workItemId);
+  if (runs.some((run) => activeRunStatuses.has(run.status) || runtime.stageTurnTasks.has(run.id) ||
+      runtime.activeProviders.has(run.id) || runtime.activeProviderDrains.has(run.id))) return null;
+  return startStageRunUnlocked(runtime, workItemId, { mode: "INTERACTIVE" }, null, entry.id);
+};
+
+export const wakePendingStageEntry = (runtime: CoordinatorRuntime, workItemId: WorkItemId): Promise<Run | null> =>
+  withWorkItemOperatorMutation(runtime, workItemId, () => wakePendingStageEntryUnlocked(runtime, workItemId));
 
 export const startStageRun = (
   runtime: CoordinatorRuntime,
@@ -1093,9 +1130,14 @@ export const submitStageDecision = (
   workItemId: WorkItemId,
   command: StageDecisionCommand,
 ): Promise<RunEvent> =>
-  withWorkItemOperatorMutation(runtime, workItemId, () =>
-    submitStageDecisionUnlocked(runtime, workItemId, command, startStageRunUnlocked),
-  );
+  withWorkItemOperatorMutation(runtime, workItemId, async () => {
+    const decision = await submitStageDecisionUnlocked(runtime, workItemId, command, startStageRunUnlocked);
+    if (command.decision.tag === "RETURN") {
+      await stopActiveProvider(runtime, decision.runId);
+      await wakePendingStageEntryUnlocked(runtime, workItemId);
+    }
+    return decision;
+  });
 
 export const resumeStageAfterSourceWrite = async (
   runtime: CoordinatorRuntime,
@@ -1117,5 +1159,5 @@ export const resumeStageAfterSourceWrite = async (
       providerSessionId: null,
     });
   }
-  return startStageRunUnlocked(runtime, workItemId, { mode: "INTERACTIVE" });
+  return wakePendingStageEntryUnlocked(runtime, workItemId);
 };

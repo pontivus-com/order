@@ -92,7 +92,7 @@ export const earliestStage = (stages: readonly WorkStage[]): WorkStage | null =>
 };
 
 export const evaluateStageCompletion = (
-  workItem: WorkItem,
+  workItem: Pick<WorkItem, "stage" | "schemaId">,
   completion: StageCompletion,
   allowedR1Completions: readonly StageCompletion["outcome"][] | null,
 ): Readonly<Pick<WorkItem, "stage" | "status" | "outcome">> => {
