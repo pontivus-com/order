@@ -1612,7 +1612,7 @@ Workflow mutations use one shared WorkItem-observation invalidation/refetch func
 
 Explicit historical selection is presentation state only and is never used as the source of current blocker/action ownership.
 
-`ActivityWorkspace.tsx` / `ActivityComposer.tsx` use the shared interaction derivation; Send is admitted only for OPEN or exact REQUIRED_INPUT, is suppressed while a lifecycle proposal awaits disposition, proposal/input/control states cannot coexist contrary to the P3 turn grammar, and mutation error ownership is singular.
+`ActivityWorkspace.tsx` / `ActivityComposer.tsx` consume the shared canonical interaction/admission decision under GW-DOC-CANONICAL-CONTRACTS §§10–11.1/18 and GW-DOC-WORKBENCH-UX-V2 §6; render the current draft and admitted dialogue together, including exact question identity. No component-owned admission rule; mutation error ownership is singular.
 
 ### Required same-layer UI decomposition
 
@@ -1624,7 +1624,7 @@ The target ownership is:
 - `WorkItemIdentityRow.tsx` — pure WorkItem adapter over `WorkbenchIdentity`; title/status/utilities and mutations/state are supplied by the parent, while three-group geometry remains primitive-owned;
 - `WorkflowRail.tsx` — pure adapter from the canonical `deriveWorkflowRail(...)` projection into `WorkbenchRail`; it owns labels/accessibility wiring only and contains no reach/current-marker policy;
 - `WorkflowStepFrame.tsx` / `WorkflowMaterialSelector.tsx` — required absent; their generic workflow-summary/material-selection responsibilities are superseded and may not be recreated under another name;
-- `ActivityWorkspace.tsx` / `ActivityComposer.tsx` — dialogue content/policy adapters over `WorkbenchDialogue`; transcript/composer geometry remains primitive-owned;
+- `ActivityWorkspace.tsx` / `ActivityComposer.tsx` — dialogue content/admitted-interaction adapters over `WorkbenchDialogue`; transcript/composer geometry remains primitive-owned;
 - `RunEventTimeline.tsx` — RunEvent presentation adapter over `WorkbenchTimeline`;
 - Queue/Settings/Create/Account renderers remain cohesive feature/service adapters, but all structure/forms/status/notices/tables/overlays resolve through the §8.12 primitives and §8.17 matrix.
 
