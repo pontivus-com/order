@@ -1371,6 +1371,25 @@ describe("OpenCode shell", () => {
           sha256: runtime.sha256(repository.readWorkingTreeFile(${JSON.stringify(workspace)}, "AGENTS.md")) }],
         [],
       );
+      const fs = await import("node:fs");
+      const noPrompt = () => !fs.existsSync(${JSON.stringify(promptRecordPath)});
+      const run = { id: "run_11111111-1111-4111-8111-111111111111", contextHash: "sha256:" + "a".repeat(64) };
+      const trigger = "event_22222222-2222-4222-8222-222222222222";
+      const refuse = async capture => {
+        try {
+          await turn.runOpenCodeTurn(admission.server, admission.sessionId, run, trigger,
+            "STAGE", null, [], "Return the canonical event array.", null, () => {}, undefined,
+            capture, () => {});
+          return null;
+        } catch (error) { return String(error); }
+      };
+      const missingCapture = await refuse(undefined);
+      const missingNoPrompt = noPrompt();
+      const rejectedCapture = await refuse(async event => {
+        if (event.phase === "PREPARED") throw new TypeError("PREPARED acknowledgment rejected");
+      });
+      const rejectedNoPrompt = noPrompt();
+      let delayedNoPrompt = false;
       let owned = true;
       const cancellation = new AbortController();
       const captures = [];
@@ -1384,18 +1403,29 @@ describe("OpenCode shell", () => {
           "Return the canonical event array.", null, value => { diagnostic = value; }, undefined,
           async event => {
             captures.push(event.phase);
-            if (event.phase === "PREPARED") { await Promise.resolve(); owned = false; cancellation.abort(new TypeError("owner retired during PREPARED")); }
+            if (event.phase === "PREPARED") {
+              await Bun.sleep(25);
+              delayedNoPrompt = noPrompt();
+              owned = false;
+              cancellation.abort(new TypeError("owner retired during PREPARED"));
+            }
           },
           () => { if (!owned) throw new TypeError("owner retired during PREPARED"); },
           cancellation.signal,
         );
       } catch (error) { failure = String(error); }
       finally { await o.stopOpenCodeServer(admission.server); }
-      console.log(JSON.stringify({ captures, diagnostic, failure }));
+      console.log(JSON.stringify({ captures, diagnostic, failure, missingCapture, missingNoPrompt,
+        rejectedCapture, rejectedNoPrompt, delayedNoPrompt }));
     `,
       providerEnvironment(binary),
     ) as {
       captures: string[];
+      missingCapture: string | null;
+      missingNoPrompt: boolean;
+      rejectedCapture: string | null;
+      rejectedNoPrompt: boolean;
+      delayedNoPrompt: boolean;
       diagnostic: {
         outcome: string;
         failurePhase: string;
@@ -1403,6 +1433,11 @@ describe("OpenCode shell", () => {
       } | null;
       failure: string | null;
     };
+    expect(output.missingCapture).toContain("STAGE requires durable PREPARED capture");
+    expect(output.missingNoPrompt).toBe(true);
+    expect(output.rejectedCapture).toContain("PREPARED acknowledgment rejected");
+    expect(output.rejectedNoPrompt).toBe(true);
+    expect(output.delayedNoPrompt).toBe(true);
     expect(output.captures).toEqual(["PREPARED"]);
     expect(output.failure).toContain("owner retired during PREPARED");
     // Owner retirement is an aborted cancellation, classified as INTERRUPTED.

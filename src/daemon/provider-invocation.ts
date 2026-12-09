@@ -10,6 +10,7 @@ import {
   type RunEventId,
   type RunId,
 } from "../core/contracts.ts";
+import { withTransaction } from "../shell/sqlite.ts";
 import {
   formatRepairPrompt,
   formatRepairPromptId,
@@ -94,6 +95,17 @@ export const createInvocationEvidenceSink = (
   return async (event) => {
     assertCaptureBinding(event);
     if (event.phase === "PREPARED") {
+      const requireCurrentPreparation = (): void => {
+        const latest = getRun(runtime, run.id);
+        if (
+          canonicalJson(latest) !== canonicalJson(current) ||
+          latest.status !== "RUNNING" ||
+          latest.providerSessionId !== expectedProviderSessionId
+        )
+          throw new TypeError("provider PREPARED owner changed before acknowledgment");
+        admittedProviderTurnTrigger(runtime, latest, trigger);
+      };
+      requireCurrentPreparation();
       if (preparedRefs.has(event.promptId)) {
         throw new TypeError("provider request was prepared more than once");
       }
@@ -125,11 +137,18 @@ export const createInvocationEvidenceSink = (
         new TextEncoder().encode(`${canonicalJson(prepared)}\n`),
         "application/json",
       );
-      preparedRefs.set(event.promptId, preparedRef);
-      appendRunEvent(runtime, run.id, {
-        tag: "PROVIDER_DIAGNOSTICS_RECORDED",
-        evidence: [request, preparedRef],
+      readEvidenceRef(runtime, run.id, request);
+      const readback = parseStrictJson(readEvidenceRef(runtime, run.id, preparedRef), ProviderPreparedRequestSchema);
+      if (canonicalJson(readback) !== canonicalJson(prepared))
+        throw new TypeError("provider PREPARED readback differs from admitted request");
+      withTransaction(runtime.database, () => {
+        requireCurrentPreparation();
+        appendRunEvent(runtime, run.id, {
+          tag: "PROVIDER_DIAGNOSTICS_RECORDED",
+          evidence: [request, preparedRef],
+        });
       });
+      preparedRefs.set(event.promptId, preparedRef);
       return;
     }
     const preparedRef = preparedRefs.get(event.promptId);

@@ -851,6 +851,11 @@ export const runOpenCodeTurn = async (
   let formatRepairSucceeded: boolean | null = null;
 
   try {
+    // A daemon-owned STAGE turn cannot use the capture-free direct shell
+    // integration path. PREPARED must be acknowledged before either prompt.
+    if (role === "STAGE" && assertAdmittedOwner !== undefined && onCapture === undefined) {
+      throw productiveInvocationFailure("PRECONDITION_FAILED", new TypeError("STAGE requires durable PREPARED capture"));
+    }
     // Provider readback must equal the immutable envelope admitted for this
     // session; an unexpectedly broadened live profile is not a restoration source.
     const binding = server.binding;
