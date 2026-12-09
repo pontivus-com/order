@@ -3,7 +3,7 @@
 **Date:** 2026-12-09  
 **Scope:** Existing December 1 UAT WorkItem; verification architecture, browser architecture and outstanding production implementation.  
 **Delivery:** `release/v0.6.0` only; patch impact within 0.6.0, no version increment in this tranche.  
-**Dispatch:** Sole current closure execution plan; [predecessor PLAN](implementation-plan.md) retains exact admitted functional/effect/proof obligations and historical evidence, not an alternative execution sequence. This is an operator-directed repository-native remediation plan, not a fabricated signed WorkItem or release acceptance.
+**Dispatch:** Implementation ready (operator determination, 2026-12-09). Sole current closure execution plan; commence R0 and observe the mandatory review and phase gates in §1.2. [Predecessor PLAN](implementation-plan.md) retains exact admitted functional/effect/proof obligations and historical evidence, not an alternative execution sequence. This is an operator-directed repository-native remediation plan, not a signed WorkItem or release acceptance.
 
 ## 1. Authority and candidate custody
 
