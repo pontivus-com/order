@@ -1,0 +1,68 @@
+name: Temporary Order targeted productive UAT proof
+on:
+  push:
+    branches: [release/v0.6.0]
+    paths: [.github/workflows/order-uat-productive-evidence.yml]
+permissions:
+  contents: read
+jobs:
+  selected-productive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [PV-PROPOSAL, PV-QA, PV-UI]
+    env:
+      CI: "1"
+      PONTIVUS_ORDER_OPENCODE_BIN: /tmp/pontivus-order-opencode/bin/opencode
+      PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT: /tmp/pontivus-order-opencode-drive
+      PONTIVUS_ORDER_TEST_STATE_ROOT: /tmp/pontivus-order-uat-${{ github.run_id }}-${{ matrix.case }}
+      ORDER_REQUIRED_CANDIDATE_SHA: ${{ github.sha }}
+    steps:
+      - name: Checkout exact UAT candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install exact Node and Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/node"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${RUNNER_TEMP}/node" --strip-components=1
+          echo "${RUNNER_TEMP}/node/bin" >> "${GITHUB_PATH}"
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+      - name: Install locked dependencies
+        run: bun ci
+      - name: Install exact OpenCode 2.4.4
+        run: |
+          rm -rf /tmp/pontivus-order-opencode
+          BUN_INSTALL=/tmp/pontivus-order-opencode bun install -g --trust @opencode/cli@2.4.4
+          test "$(/tmp/pontivus-order-opencode/bin/opencode --version)" = "opencode v2.4.4"
+      - name: Install exact Drive verification dependencies
+        run: |
+          set -euo pipefail
+          rm -rf "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
+          mkdir -p "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
+          cd "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
+          printf '{"private":true,"type":"module"}\n' > package.json
+          bun add --exact opencode-drive@2.4.1 effect@4.0.1
+          test "$(node -p "require('${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}/node_modules/opencode-drive/package.json').version")" = "2.4.1"
+          test "$(node -p "require('${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}/node_modules/effect/package.json').version")" = "4.0.1"
+      - name: Install exact Chromium
+        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
+      - name: Execute exactly one inventory-selected productive case
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v26.13.0"
+          test "$(bun --version)" = "1.4.4"
+          echo "ORDER_PRODUCTIVE_BEGIN ${{ matrix.case }} ${GITHUB_SHA}"
+          timeout --signal=TERM --kill-after=10s 4200s bun tests/run-required-verification.ts --case tests/productive-certification.test.ts "Order required certification ${{ matrix.case }}"
+          echo "ORDER_PRODUCTIVE_PASS ${{ matrix.case }} ${GITHUB_SHA}"
