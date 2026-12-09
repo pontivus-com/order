@@ -379,6 +379,7 @@ var candidateWorkspace = candidateWorkspace ?? await import("./src/shell/candida
     const repository = createRepository();
     const state = tempDir("order-daemon-stage-start-visibility-");
     const binary = createFakeOpenCode("stage-delay");
+    ensureFixtureDist();
     const providerStarted = join(binary, "..", "provider-started");
     const providerRelease = join(binary, "..", "provider-release");
 
@@ -404,7 +405,27 @@ var candidateWorkspace = candidateWorkspace ?? await import("./src/shell/candida
         title: "stage start visibility",
         concernIds: ["shell"],
       });
-      const startPromise = coord.startStageRun(runtime, created.id, "INTERACTIVE");
+      const server = await import("./src/daemon/server.ts");
+      const {createCoordinatorRuntimeOwner} = await import("./src/daemon/runtime.ts");
+      const probe = Bun.serve({hostname:"127.0.0.1",port:0,fetch:()=>new Response("probe")});
+      const port = probe.port; await probe.stop(true);
+      const token = "a".repeat(64);
+      const http = server.startDaemonServer(createCoordinatorRuntimeOwner(runtime), token, server.resolveDaemonBind("127.0.0.1:"+port));
+      const minted = await fetch(http.bind.origin+"/api/auth/connect-token",{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},body:"{}"});
+      const {token:connect} = await minted.json();
+      const connected = await fetch(http.bind.origin+"/connect?token="+connect,{redirect:"manual"});
+      const cookie = connected.headers.get("set-cookie").split(";")[0];
+      const postStart = body => fetch(http.bind.origin+"/api/work-items/"+created.id+"/runs",{
+        method:"POST",headers:{cookie,origin:http.bind.origin,"content-type":"application/json"},body:JSON.stringify(body)
+      });
+      const forbidden = await postStart({mode:"AUTOMATIC"});
+      const smuggled = await postStart({mode:"INTERACTIVE",acceptedDecisionEventId:"event_22222222-2222-4222-8222-222222222222"});
+      const rejectedWithoutRun = coord.listRuns(runtime,created.id).length === 0;
+      const startPromise = postStart({mode:"INTERACTIVE"}).then(async response => {
+        const body = await response.json();
+        if(response.status!==201) throw new Error("Start HTTP "+response.status+" "+JSON.stringify(body));
+        return body;
+      });
       const result = await Promise.race([
         startPromise.then((run) => ({ returnedBeforeRelease: true, runId: run.id })),
         Bun.sleep(15_000).then(() => ({ returnedBeforeRelease: false, runId: null })),
@@ -426,17 +447,28 @@ var candidateWorkspace = candidateWorkspace ?? await import("./src/shell/candida
       if (current.status === "RUNNING" || current.status === "WAITING_FOR_INPUT") {
         await runControl.cancelRun(runtime, run.id);
       }
+      const duplicate = await postStart({mode:"INTERACTIVE"});
+      await http.stop();
       console.log(JSON.stringify({
+        rejectedStatuses: [forbidden.status,smuggled.status],
+        rejectedWithoutRun,
+        duplicateStatus:duplicate.status,
         returnedBeforeRelease: result.returnedBeforeRelease,
         startedEvent: startedEvent ?? coord.listRunEvents(runtime, run.id)[0]?.event.tag ?? null,
       }));
       database.close();
     `, providerEnvironment(binary, state)) as {
+      rejectedStatuses: number[];
+      rejectedWithoutRun: boolean;
+      duplicateStatus: number;
       returnedBeforeRelease: boolean;
       startedEvent: string | null;
     };
 
     expect(output).toEqual({
+      rejectedStatuses: [400, 400],
+      rejectedWithoutRun: true,
+      duplicateStatus: 409,
       returnedBeforeRelease: true,
       startedEvent: "STAGE_STARTED",
     });

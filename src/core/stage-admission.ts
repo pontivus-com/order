@@ -509,7 +509,13 @@ const decisionTargetIsCurrent = (
   const head = currentUnacceptedDraftHead(draftInput);
   switch (target.tag) {
     case "PROPOSAL":
-      return head !== null && head.proposal.id === target.proposalEventId;
+      return (
+        head !== null &&
+        head.proposal.id === target.proposalEventId &&
+        head.proposal.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
+        head.proposal.event.role === input.workItem.stage &&
+        head.proposal.event.authorityLayer === null
+      );
     case "ARTIFACT": {
       // Resolve the reviewed target through the existing stage material owner,
       // not through a WorkItem-wide artifact scan. A historical same-stage
@@ -1055,13 +1061,11 @@ export const ordinaryStageStartIsAdmitted = (
   workItem: Pick<WorkItem, "id" | "stage" | "status">,
   runs: readonly Run[],
 ): boolean => {
-  if (
-    !stageStartOwnerIsAdmitted(workItem) ||
-    runs.some((run) => run.workItemId === workItem.id && activeLifecycleRun(run))
-  )
-    return false;
-  const latest = latestCurrentStageRun({ ...workItem, stage: workItem.stage === "IDEA" ? "R1" : workItem.stage }, runs);
-  return latest === null || !["FAILED", "BLOCKED", "CANCELLED"].includes(latest.status);
+  return (
+    workItem.stage === "IDEA" &&
+    workItem.status === "ACTIVE" &&
+    !runs.some((run) => run.workItemId === workItem.id && run.role === "STAGE")
+  );
 };
 export const stagePredecessorInteractionIsAdmitted = (
   run: Run,

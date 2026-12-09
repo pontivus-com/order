@@ -960,19 +960,14 @@ export const RunTerminalClassificationSchema = z.union([
   z.enum(["PRECONDITION_FAILED", "BLOCKED_FOR_REANALYSIS", "COORDINATOR_INTERRUPTED", "CANDIDATE_DONE"]),
 ]);
 
-// P6 §18 keeps the three Start branches and the two Resume branches
-// distinguishable at ingress.  The first Start branch is deliberately broad
-// only in `mode`; strict objects prevent a linked or terminal-attempt key from
-// being smuggled into an ordinary admission.
+// P6 §18: public Start admits only initial IDEA Start or exact recovery.
+// Accepted-decision continuation is internal, not a public command field.
 export const StartWorkItemRunSchema = z.union([
-  z.strictObject({ mode: RunModeSchema }),
+  z.strictObject({ mode: z.literal("INTERACTIVE") }),
   z.strictObject({
     mode: z.literal("INTERACTIVE"),
     continueFromRunId: RunIdSchema,
     expectedAdoptedArtifactRefId: ArtifactRefIdSchema.nullable(),
-    // P6 §11.1: an internal conformance turn names the exact human decision
-    // it continues. Ordinary linked Continue omits it.
-    acceptedDecisionEventId: RunEventIdSchema.optional(),
   }),
   z.strictObject({
     mode: z.literal("INTERACTIVE"),

@@ -57,6 +57,7 @@ type StageRunWake = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   command: RunMode | StartWorkItemRun,
+  acceptedDecisionEventId?: RunEventId | null,
 ) => Promise<Run>;
 
 export const persistStageCompletionBatch = async (
@@ -444,8 +445,7 @@ export const startAcceptedConformanceRunUnlocked = async (
     mode: "INTERACTIVE",
     continueFromRunId: predecessor.id,
     expectedAdoptedArtifactRefId: artifactRefId,
-    acceptedDecisionEventId: decision.id,
-  });
+  }, decision.id);
 };
 
 export const submitStageDecisionUnlocked = async (
@@ -539,7 +539,7 @@ export const submitStageDecisionUnlocked = async (
       if (proposalEvent?.event.tag !== "ARTIFACT_PROPOSAL_CREATED")
         throw new TypeError("ACCEPT target is not the current reviewed draft");
       await withRepositoryMutation(runtime, workItem.repositoryRoot, [proposalEvent.event.targetPath], () =>
-        adoptArtifactProposalUnlocked(runtime, proposalId, false),
+        adoptArtifactProposalUnlocked(runtime, proposalId, false, recorded.id),
       );
     }
     // The decision durably precedes its internal effect. If conformance

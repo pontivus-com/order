@@ -16,6 +16,7 @@ import {
   type Sha256,
   type StageDecisionCommand,
   type StartWorkItemRun,
+  StartWorkItemRunSchema,
   type WorkItem,
   type WorkItemId,
 } from "../core/contracts.ts";
@@ -738,7 +739,20 @@ const assertNoConflictingActiveRun = (
 };
 
 const assertPlainStageStart = (runtime: CoordinatorRuntime, workItemId: WorkItemId, stage: PreSignoffStage): void => {
-  if (!ordinaryStageStartIsAdmitted({ ...getWorkItem(runtime, workItemId), stage }, listRuns(runtime, workItemId)))
+  const current = getWorkItem(runtime, workItemId);
+  const runs = listRuns(runtime, workItemId);
+  if (current.stage === "IDEA") {
+    if (!ordinaryStageStartIsAdmitted(current, runs)) throw new TypeError("initial Start is not admitted");
+    return;
+  }
+  // Existing source-write wake is internal; this is not public Start authority.
+  const latest = latestCurrentStageRun({ ...current, stage }, runs);
+  if (
+    current.stage !== stage ||
+    !stageStartOwnerIsAdmitted(current) ||
+    runs.some((run) => activeRunStatuses.has(run.status)) ||
+    (latest !== null && ["FAILED", "BLOCKED", "CANCELLED"].includes(latest.status))
+  )
     throw new TypeError("terminal stage recovery requires an explicit predecessor");
 };
 
@@ -784,6 +798,8 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
   };
   return withTransaction(runtime.database, () => {
     const recheckedWorkItem = getWorkItem(runtime, workItem.id);
+    if (canonicalJson(recheckedWorkItem) !== canonicalJson(storedWorkItem))
+      throw new TypeError("WorkItem changed during stage Start preparation");
     assertNoConflictingActiveRun(runtime, workItem.id, predecessor?.id ?? null);
     if (predecessor !== null) {
       const currentPredecessor = getRun(runtime, predecessor.id);
@@ -856,8 +872,9 @@ const startStageRunUnlocked = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   command: RunMode | StartWorkItemRun,
+  acceptedDecisionEventId: RunEventId | null = null,
 ): Promise<Run> => {
-  const start = typeof command === "string" ? { mode: command } : command;
+  const start = StartWorkItemRunSchema.parse(typeof command === "string" ? { mode: command } : command);
   const mode: RunMode = start.mode;
   const storedWorkItem = getWorkItem(runtime, workItemId);
   const targetStage = storedWorkItem.stage === "IDEA" ? "R1" : storedWorkItem.stage;
@@ -882,7 +899,7 @@ const startStageRunUnlocked = async (
     targetStage,
     linked,
     expectedAdoptedArtifactRefId: linked ? start.expectedAdoptedArtifactRefId : null,
-    acceptedDecisionEventId: "acceptedDecisionEventId" in start ? (start.acceptedDecisionEventId ?? null) : null,
+    acceptedDecisionEventId,
   };
   assertNoConflictingActiveRun(runtime, workItem.id, predecessorId);
   if (predecessor !== null) assertPredecessor(predecessorContext, predecessor);
@@ -966,7 +983,7 @@ const startStageRunUnlocked = async (
     predecessor,
     linked,
     expectedAdoptedArtifactRefId: linked ? start.expectedAdoptedArtifactRefId : null,
-    acceptedDecisionEventId: "acceptedDecisionEventId" in start ? (start.acceptedDecisionEventId ?? null) : null,
+    acceptedDecisionEventId,
   });
 
   if (linked && predecessor !== null) {
@@ -986,7 +1003,16 @@ export const startStageRun = (
   workItemId: WorkItemId,
   command: RunMode | StartWorkItemRun,
 ): Promise<Run> =>
-  withWorkItemOperatorMutation(runtime, workItemId, () => startStageRunUnlocked(runtime, workItemId, command));
+  withWorkItemOperatorMutation(runtime, workItemId, () => {
+    const start = StartWorkItemRunSchema.parse(typeof command === "string" ? { mode: command } : command);
+    if (
+      !("continueFromRunId" in start) &&
+      !("expectedTerminalRunId" in start) &&
+      !ordinaryStageStartIsAdmitted(getWorkItem(runtime, workItemId), listRuns(runtime, workItemId))
+    )
+      throw new TypeError("ordinary Start requires stored IDEA without a prior STAGE Run");
+    return startStageRunUnlocked(runtime, workItemId, start);
+  });
 
 const submitRunInputUnlocked = async (
   runtime: CoordinatorRuntime,

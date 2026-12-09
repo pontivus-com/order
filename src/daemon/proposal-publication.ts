@@ -29,6 +29,7 @@ import {
   currentUnacceptedDraftHead,
   deriveProposalDecision,
   proposalDecisionMatchesPhase,
+  stageAcceptanceIsCurrent,
   stageProposalDecisionIsCurrent,
   stageRunInteraction,
 } from "../core/stage-admission";
@@ -375,10 +376,62 @@ export const observeProposalAdoptionEligibility = async (
   requireRepositoryMutationAvailable(runtime, admission.workItem.repositoryRoot, [targetPath], proposal.id);
   return proposal;
 };
+const currentProposalAcceptance = (
+  runtime: CoordinatorRuntime,
+  proposal: RunEvent,
+  run: Run,
+): RunEventId | null => {
+  const operatorRun = operatorStageRunFor(runtime, run);
+  const events = draftInputForStageRun(runtime, operatorRun).events;
+  const decision = events.findLast(
+    (event) => event.event.tag === "STAGE_DECISION_RECORDED" && event.event.decision.tag === "ACCEPT",
+  );
+  if (
+    decision?.event.tag !== "STAGE_DECISION_RECORDED" ||
+    decision.event.decision.tag !== "ACCEPT" ||
+    decision.runId !== operatorRun.id ||
+    decision.event.owningStage !== operatorRun.stage ||
+    decision.event.decision.target.tag !== "PROPOSAL" ||
+    decision.event.decision.target.proposalEventId !== proposal.id
+  )
+    return null;
+  const outcomeEventId = decision.event.decision.outcomeEventId;
+  const outcome = events.find((event) => event.id === outcomeEventId);
+  if (
+    outcome?.event.tag !== "STAGE_OUTCOME_PROPOSED" ||
+    outcome.runId !== operatorRun.id ||
+    outcome.event.completion.stage !== operatorRun.stage ||
+    !stageAcceptanceIsCurrent(events, outcome.event.completion)
+  )
+    return null;
+  return decision.id;
+};
+
+const requireProposalPublicationConsent = (
+  runtime: CoordinatorRuntime,
+  proposal: RunEvent,
+  run: Run,
+  stageDecisionEventId: RunEventId | null,
+): void => {
+  if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") throw new TypeError("invalid proposal");
+  if (proposal.event.role === "GOVERNANCE") {
+    if (stageDecisionEventId !== null) throw new TypeError("GOVERNANCE adoption requires its separate decision");
+    return;
+  }
+  if (
+    stageDecisionEventId === null ||
+    proposal.event.role !== run.stage ||
+    proposal.event.authorityLayer !== null ||
+    currentProposalAcceptance(runtime, proposal, run) !== stageDecisionEventId
+  )
+    throw new TypeError("lifecycle publication requires the exact current stage ACCEPT");
+};
+
 export const adoptArtifactProposalUnlocked = async (
   runtime: CoordinatorRuntime,
   proposalEventId: RunEventId,
   recovering: boolean,
+  stageDecisionEventId: RunEventId | null = null,
 ): Promise<ArtifactRef> => {
   const proposal = getRunEvent(runtime, proposalEventId);
   if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
@@ -404,6 +457,7 @@ export const adoptArtifactProposalUnlocked = async (
 
   let verification: ProposalPatchVerification | undefined;
   if (!adoptionRequested) {
+    requireProposalPublicationConsent(runtime, proposal, run, stageDecisionEventId);
     // One pending-adoption applicability meaning, shared with the read-only
     // eligibility observer. Durable intent reconciliation does not repeat it:
     // its authority is the intent, and the original base need not be readable.
@@ -423,6 +477,7 @@ export const adoptArtifactProposalUnlocked = async (
       if (proposalAdoptionRequest(runtime, proposal) !== null) {
         throw new TypeError("artifact proposal adoption intent was already recorded");
       }
+      requireProposalPublicationConsent(runtime, proposal, currentRun, stageDecisionEventId);
       return appendRunEvent(
         runtime,
         currentRun.id,
@@ -431,6 +486,7 @@ export const adoptArtifactProposalUnlocked = async (
           proposalEventId: proposal.id,
           baseGitMode: admitted.baseGitMode,
           postimageSha256: admitted.postimageSha256,
+          stageDecisionEventId,
         },
         intentId,
       );
@@ -439,6 +495,11 @@ export const adoptArtifactProposalUnlocked = async (
 
   if (adoptionRequest === null) throw new TypeError("proposal adoption lacks durable intent");
   const admittedIntent = adoptionRequest;
+  if (
+    admittedIntent.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
+    "stageDecisionEventId" in admittedIntent.event
+  )
+    requireProposalPublicationConsent(runtime, proposal, run, admittedIntent.event.stageDecisionEventId);
   const resultingHash = await adoptProposalPatch(
     workItem.repositoryRoot,
     proposal.event.targetPath,
@@ -473,6 +534,11 @@ export const adoptArtifactProposalUnlocked = async (
     if (!proposalDecisionMatchesPhase(currentDecision, proposal.id, "ADOPTION_IN_PROGRESS")) {
       throw new TypeError("proposal adoption is no longer the current decision");
     }
+    if (
+      admittedIntent.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
+      "stageDecisionEventId" in admittedIntent.event
+    )
+      requireProposalPublicationConsent(runtime, proposal, currentRun, admittedIntent.event.stageDecisionEventId);
     requireProposalIntentPostimage(workItem.repositoryRoot, artifact.repositoryPath, admittedIntent);
     const currentWorkItem = getWorkItem(runtime, workItem.id);
     const transition = transitionWorkItem(currentWorkItem, {
@@ -594,6 +660,8 @@ const rejectArtifactProposalUnlocked = (runtime: CoordinatorRuntime, proposalEve
     if (!proposalDecisionMatchesPhase(currentDecision, proposal.id, "PENDING")) {
       throw new TypeError("proposal is no longer pending before rejection commit");
     }
+    if (currentProposalAcceptance(runtime, proposal, currentRun) !== null)
+      throw new TypeError("accepted lifecycle draft cannot be rejected");
     return appendRunEvent(runtime, proposal.runId, {
       tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
       proposalEventId: proposal.id,

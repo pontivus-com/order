@@ -35,6 +35,7 @@ import {
   Sha256Schema,
   StageDecisionCommandSchema,
   StartOpenCodeAccountLoginSchema,
+  StartWorkItemRunSchema,
   UpdateConfiguredModelSchema,
   UpdateReferenceRootsSchema,
   UpdateRepositoryGitIdentitySchema,
@@ -116,7 +117,12 @@ import {
   startSavedOpenCodeAccountLogin,
   stopSavedOpenCodeAccountControl,
 } from "./opencode-account.ts";
-import { observeProposalAdoptionEligibility, readArtifactProposalTarget } from "./proposal-publication.ts";
+import {
+  adoptArtifactProposal,
+  observeProposalAdoptionEligibility,
+  readArtifactProposalTarget,
+  rejectArtifactProposal,
+} from "./proposal-publication.ts";
 import { requestAcceptanceReanalysis, resumeQaVerification } from "./qa-settlement";
 import { cancelRun } from "./run-control";
 import {
@@ -152,7 +158,7 @@ import {
 } from "./settings-readiness";
 import { connectedRepositoryStates } from "./settings-readiness.ts";
 import { sourceDiagnosticForFailure } from "./source-observation.ts";
-import { submitStageDecision } from "./stage.ts";
+import { startStageRun, submitStageDecision } from "./stage.ts";
 import { observeStageAuthorityCurrentness, reconcileStageAuthority } from "./stage-currentness.ts";
 
 const connectTokenLifetimeMillis = 60_000;
@@ -1120,11 +1126,18 @@ const routeApi = async (
     if (parts[3] === "signoff-package" && parts.length === 4 && request.method === "GET") {
       return jsonResponse(await signoffPackageForWorkItem(runtime, workItemId));
     }
-    // The manual productive Start route is retired. Stage Runs are admitted
-    // only through exact internal continuation, conformance and scheduler law;
-    // historical Run inspection remains read-only on GET.
     if (parts[3] === "runs" && parts.length === 4 && request.method === "GET") {
       return jsonResponse(listRuns(runtime, workItemId));
+    }
+    if (parts[3] === "runs" && parts.length === 4 && request.method === "POST") {
+      if (url.searchParams.size !== 0) throw badRequest("unsupported Start query");
+      const command = await parseRequest(async () => StartWorkItemRunSchema.parse(await readJsonBody(request)));
+      requireOpenCodeAccountStableForRunStart(owner);
+      const roots = await requireExecutionReadiness(owner);
+      requireOpenCodeAccountStableForRunStart(owner);
+      if (owner.current !== runtime || !roots.includes(getWorkItem(runtime, workItemId).repositoryRoot))
+        throw new TypeError("stage owner readiness unavailable");
+      return jsonResponse(await startStageRun(runtime, workItemId, command), 201);
     }
     if (parts[3] === "resume" && parts.length === 4 && request.method === "POST") {
       return resumeWorkItemResponse(owner, runtime, workItemId, request);
@@ -1185,6 +1198,24 @@ const routeApi = async (
       requireKeys(body, []);
       return jsonResponse(await cancelRun(runtime, runId));
     }
+  }
+
+  if (
+    parts[0] === "api" &&
+    parts[1] === "run-events" &&
+    parts[2] &&
+    (parts[3] === "adopt" || parts[3] === "reject") &&
+    parts.length === 4 &&
+    request.method === "POST"
+  ) {
+    if (url.searchParams.size !== 0) throw badRequest("unsupported proposal decision query");
+    requireKeys(await readJsonBody(request), []);
+    const proposalEventId = await parseRequest(() => RunEventIdSchema.parse(parts[2]));
+    return jsonResponse(
+      parts[3] === "adopt"
+        ? await adoptArtifactProposal(runtime, proposalEventId)
+        : rejectArtifactProposal(runtime, proposalEventId),
+    );
   }
 
   if (

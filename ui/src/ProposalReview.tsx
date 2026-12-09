@@ -137,6 +137,7 @@ export const ProposalReview = ({
       selection.eventId,
     );
   const decisionOpen = ownsDecision && proposalDecisionMatchesPhase(currentDecision, selection.eventId, "PENDING");
+  const directAdoptionOpen = decisionOpen && proposal?.role === "GOVERNANCE";
   const adoptionRetryOpen =
     ownsDecision && proposalDecisionMatchesPhase(currentDecision, selection.eventId, "ADOPTION_IN_PROGRESS");
   // Authoritative, read-only pending-adoption proof. Raw target inspection is
@@ -178,8 +179,8 @@ export const ProposalReview = ({
       if (action === "REJECT") {
         await api.rejectProposal(selection.eventId);
       } else {
-        if (action === "ADOPT" && eligibilityProof === null)
-          throw new TypeError("authoritative proposal applicability is not proved");
+        if (action === "ADOPT" && (!directAdoptionOpen || eligibilityProof === null))
+          throw new TypeError("separate GOVERNANCE adoption is not admitted");
         await api.adoptProposal(selection.eventId);
       }
     },
@@ -358,13 +359,15 @@ export const ProposalReview = ({
                   disabled={mutationsDisabled || decision.isPending}
                   onClick={() => decision.mutate("REJECT")}
                 />
-                <WorkbenchAction
-                  label="Adopt"
-                  tone="primary"
-                  loading={decision.isPending}
-                  disabled={mutationsDisabled || decision.isPending || eligibilityProof === null}
-                  onClick={() => decision.mutate("ADOPT")}
-                />
+                {directAdoptionOpen ? (
+                  <WorkbenchAction
+                    label="Adopt"
+                    tone="primary"
+                    loading={decision.isPending}
+                    disabled={mutationsDisabled || decision.isPending || eligibilityProof === null}
+                    onClick={() => decision.mutate("ADOPT")}
+                  />
+                ) : null}
               </>
             ) : null}
             {adoptionRetryOpen ? (
