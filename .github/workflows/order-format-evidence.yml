@@ -1,4 +1,5 @@
 name: Temporary Order 0.6.0 format evidence
+# Execute formatter on exact pushed branch; outputs are evidence, never a commit.
 on:
   push:
     branches: [release/v0.6.0]
