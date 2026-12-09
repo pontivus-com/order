@@ -15,14 +15,14 @@ import type {
   WorkItemSourceDiagnostic,
 } from "../../src/core/contracts.ts";
 import {
-  authorityReturnIsAdmitted,
   deriveProposalDecision,
-  nonExecutionResumeIsAdmitted,
   ordinaryStageStartIsAdmitted,
   currentSettledStageWriteFence,
   currentStageContinuationHold,
+  selectAdmittedAuthorityReconciliation,
+  selectAdmittedResumeCommand,
+  selectAdmittedStartCommand,
   unresolvedStageSaveRequest,
-  stageRecoveryStartIsAdmitted,
   stageRunCancellationIsAdmitted,
   stageRunInteraction,
 } from "../../src/core/stage-admission";
@@ -1019,12 +1019,16 @@ export const WorkItemWorkspace = ({
   };
 
   // CL-SD05: the proposed wording is opened in the one existing body-only
-  // source editor for explicit operator review and confirmation. No write,
-  // synthetic proposal or second editor is created by this navigation.
+  // source editor for explicit operator review and confirmation. Route through
+  // the source-authoring step so the editable SOURCE_DOCUMENT branch renders
+  // instead of a pre-signoff stage's read-only inspection; followCurrentMaterial
+  // restores the current stage when the write settles. No write, synthetic
+  // proposal or second editor is created by this navigation.
   const openSourceClarification = (body: string): void => {
     setSourceClarificationDraft(body);
     setReturnSelection(null);
     setReturnFocusName(null);
+    setSelectedStep("IDEA");
     setExplicitMaterial({ kind: "SOURCE_DOCUMENT" });
   };
 
@@ -1076,6 +1080,7 @@ export const WorkItemWorkspace = ({
     commitSelection(next, nextReturnSelection);
   };
 
+  const resumeCommand = selectAdmittedResumeCommand({ workItem, runs });
   const canResume =
     !interactionMutationsDisabled &&
     sourceSettlement === null &&
@@ -1083,21 +1088,26 @@ export const WorkItemWorkspace = ({
     authorityReady &&
     pendingSave === null &&
     recovery.tag === "RESUME_CURRENT_OWNER" &&
-    (continuationHold !== null || nonExecutionResumeIsAdmitted(workItem, runs));
+    (continuationHold !== null || resumeCommand !== null);
+  const authorityCommand = selectAdmittedAuthorityReconciliation({
+    workItem,
+    recoveryReady: authorityRecoveryReady,
+    observedStaleOwner,
+    packageStaleOwner,
+    currentApproval,
+    currentStageRun,
+    runs,
+    proposal: proposalDecision,
+    interaction: currentStageInteraction,
+    sourceReconciliation: sourceAuthorityRequiresReconciliation,
+  });
   const canReconcile =
     !interactionMutationsDisabled &&
     (pendingSave !== null ||
       ((recovery.tag === "RECONCILE_AUTHORITY" || sourceSettlement !== null) &&
-        (sourceAuthorityRequiresReconciliation || packageStaleOwner !== null || authorityRecoveryReady) &&
-        authorityReturnIsAdmitted(
-          workItem,
-          runs,
-          proposalDecision,
-          currentStageInteraction,
-          sourceAuthorityRequiresReconciliation,
-        )));
+        (sourceAuthorityRequiresReconciliation || authorityCommand !== null)));
   // The continuation-required observation admits only the exact successor,
-  // not ordinary activity mutations. Render and dispatch use the same gate.
+  // not ordinary activity mutations. Render and dispatch use the same command.
   const stageStartReady =
     !interactionMutationsDisabled &&
     sourceSettlement === null &&
@@ -1107,25 +1117,34 @@ export const WorkItemWorkspace = ({
     authorityRecoveryReady &&
     currentness.tag !== "STALE" &&
     validationObservationError === null;
+  const startCommand = selectAdmittedStartCommand({
+    workItem,
+    runs,
+    events: allRunEvents,
+    recovery,
+    interaction: currentStageInteraction,
+    proposal: proposalDecision,
+    currentness,
+    independentPredecessor,
+  });
   const canStart =
     stageStartReady &&
     authorityReady &&
     currentAttention === "ACTIONABLE" &&
-    ordinaryStageStartIsAdmitted(workItem, runs);
+    startCommand !== null &&
+    !("expectedTerminalRunId" in startCommand) &&
+    !("continueFromRunId" in startCommand);
   const canRetry =
     stageStartReady &&
-    stageRecoveryStartIsAdmitted(workItem, runs, currentStageInteraction, proposalDecision, recovery, currentness);
+    startCommand !== null &&
+    ("expectedTerminalRunId" in startCommand || "continueFromRunId" in startCommand);
 
   const start = useMutation(
     createStartMutationConfig({
       queryClient,
       workItem,
-      canStart,
-      canRetry,
+      command: startCommand,
       dirty,
-      recovery,
-      currentStageRun,
-      currentStageEvents,
       followCurrentMaterial,
       setIndependentPredecessor,
       invalidate,
@@ -1149,11 +1168,7 @@ export const WorkItemWorkspace = ({
       sourceAuthorityRequiresReconciliation,
       sourceSettlement,
       pendingSaveRequestId: pendingSave?.id ?? null,
-      observedStaleOwner,
-      authorityRecoveryReady,
-      packageStaleOwner,
-      currentApproval,
-      currentStageRun,
+      authorityCommand,
       titleMutation,
       archiveMutation,
       setTitleEditing,
@@ -2165,7 +2180,6 @@ export const WorkItemWorkspace = ({
                   authoringBlockedReason={authoringBlockedReason}
                   onDirtyChange={(value) => {
                     setDirtyState(value);
-                    if (!value) setSourceClarificationDraft(null);
                   }}
                   onContextDocumentChange={onContextDocumentChange}
                   onMutationError={reportMutationError}

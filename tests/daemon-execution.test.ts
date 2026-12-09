@@ -1,45 +1,98 @@
-import {
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
+// Node-hosted assertions for real daemon execution effects. Every scenario is
+// executed by the Bun-only typed child in daemon-execution-scenarios.ts; no
+// injected program string, hand-written result DTO or Bun value crosses back
+// into this process. Case identities and assertions remain unchanged.
+import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
-  bunEval,
   createFakeOpenCode,
   createFakeOpenCodeWithOutputs,
   createRepository,
   fixtureManifest,
-  evidenceConfirmationFault,
   fixturePlan,
   fixtureTask,
   multiTaskPlan,
   providerEnvironment,
   runGit,
-  seedSignoffScript,
   tempDir,
   registerDaemonCleanup,
 } from "./daemon-support.ts";
+import type {
+  ActiveMixedScenarioOutput,
+  AggregateAtomicScenarioOutput,
+  ApprovalMembershipScenarioOutput,
+  AtomicSettlementScenarioOutput,
+  CancelIsolationScenarioOutput,
+  CancelResumeScenarioOutput,
+  CapacityRefillScenarioOutput,
+  ChangeBloatScenarioOutput,
+  CheckpointScenarioOutput,
+  CheckpointScopeScenarioOutput,
+  ColdReadinessScenarioOutput,
+  ConcurrentAdmissionScenarioOutput,
+  ExactRejectionScenarioOutput,
+  ExecutionV0V7ScenarioOutput,
+  FailedCheckpointScenarioOutput,
+  FailureIsolationScenarioOutput,
+  GateFenceScenarioOutput,
+  GateSettlementScenarioOutput,
+  GenuineContinuationScenarioOutput,
+  GovernanceBreachScenarioOutput,
+  HistoricalPackageScenarioOutput,
+  LateEvidenceScenarioOutput,
+  MissingEvidenceScenarioOutput,
+  NoopAcceptedScenarioOutput,
+  NoopRejectedScenarioOutput,
+  OperationalBlockScenarioOutput,
+  OperationalReplaceScenarioOutput,
+  OrphanCandidateScenarioOutput,
+  QaRepairScenarioOutput,
+  RefillOrderScenarioOutput,
+  RefillWakeScenarioOutput,
+  RepairExhaustionScenarioOutput,
+  RetireSiblingsScenarioOutput,
+  SettlementBatchScenarioOutput,
+  StaleRunningScenarioOutput,
+  UnsignedCheckpointScenarioOutput,
+  UnresolvedResumeScenarioOutput,
+} from "./daemon-execution-scenarios.ts";
 
 registerDaemonCleanup();
 
-// The runtime excludes a second admission while a drive owns a task. The
-// fixture has no scheduler timer, so advance its actual decision passes
-// until quiescence rather than assuming a single tick runs every role.
-const driveExecutionFixture = `
-  const driveExecutionFixture = async () => {
-    const first = await coord.runCoordinatorTick(runtime);
-    await coord.waitForExecutionDrains(runtime);
-    let last = first;
-    for (let pass = 0; last.result === "STARTED" && pass < 12; pass++) {
-      last = await coord.runCoordinatorTick(runtime);
-      await coord.waitForExecutionDrains(runtime);
-    }
-    if (last.result !== "NO_WORK") throw new Error("Execution fixture did not reach quiescence");
-    return first;
-  };
-`;
+const scenarioModule = "tests/daemon-execution-scenarios.ts";
+type ScenarioName =
+  | "u2-c07-02" | "approval-membership" | "explicit-noop-accepted" | "silent-noop-rejected"
+  | "concurrent-admission" | "refill-wake" | "capacity-refill" | "exact-rejection"
+  | "qa-repair" | "execution-v0-v7" | "checkpoint" | "missing-evidence" | "late-evidence"
+  | "checkpoint-unsigned" | "checkpoint-fail" | "checkpoint-scope" | "governance-breach"
+  | "change-bloat" | "repair-exhaustion" | "operational-replace" | "operational-block"
+  | "cancel-resume" | "cancel-isolation" | "failure-isolation" | "refill-order"
+  | "settlement-batch" | "gate-fence" | "gate-settlement" | "retire-siblings"
+  | "aggregate-atomic" | "atomic-settlement" | "active-mixed" | "stale-running"
+  | "genuine-continuation" | "cold-readiness" | "orphan-candidate" | "unresolved-resume";
+
+const runScenario = <T>(
+  name: ScenarioName,
+  args: readonly string[] = [],
+  environment: Record<string, string> = {},
+): T => {
+  const result = spawnSync("bun", [scenarioModule, name, ...args], {
+    cwd: process.cwd(),
+    encoding: "utf8",
+    env: { ...process.env, ...environment },
+  });
+  if (result.status !== 0) {
+    throw new Error(result.stderr || result.stdout);
+  }
+  const value: unknown = JSON.parse(result.stdout.trim());
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TypeError("daemon scenario did not return a canonical fact object");
+  }
+  return value as T;
+};
 
 describe("daemon control plane", () => {
   it("U2-C07.02 scheduler returns only positively proved invalid initial specification", () => {
@@ -52,74 +105,10 @@ describe("daemon control plane", () => {
 
     // Materialize an exact historical signed package at the persistence boundary.
     // Current Sign-off must reject it; this is not a successful Sign-off proof.
-    const seed = seedSignoffScript(repository, state);
-    const signoff = seed.indexOf("  const prepared = await approvalAuthority.computeSignoffPackage(runtime, work);");
-    if (signoff < 0) throw new Error("fixture sign-off boundary missing");
-    const output = bunEval(seed.slice(0,signoff) + `var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
-var executionActions = executionActions ?? await import("./src/daemon/execution-actions.ts");
-
-      const fs = await import("node:fs");
-      const exec = await import("./src/daemon/execution.ts");
-      const core = await import("./src/core/execution.ts");
-      const canon = await import("./src/core/canonical.ts");
-      const beforeSignoff = JSON.stringify(coord.getWorkItem(runtime,work));
-      let rejectedSignoff = false;
-      try { await approvalAuthority.computeSignoffPackage(runtime,work); }
-      catch(error) { rejectedSignoff = error.message.includes("unresolved gate: missing"); }
-      if (!rejectedSignoff || beforeSignoff !== JSON.stringify(coord.getWorkItem(runtime,work)))
-        throw new Error("current sign-off must reject invalid fixture specification");
-      const closure = await approvalAuthority.rematerializeCommittedApprovalClosure(runtime,seedWorkItem,baseline,outputs.R3);
-      const existing = new Set(authority.listArtifacts(runtime,work).map(value=>value.id));
-      for (const artifact of [closure.plan,closure.r3,...closure.material]) {
-        if (!existing.has(artifact.id)) sql.storeArtifact(database,artifact);
-      }
-      for (const artifact of [closure.plan,...closure.material]) sql.storeArtifactDependency(database,closure.r3.id,artifact.id);
-      const approval = {
-        id:rt.newApprovalId(),workItemId:work,baselineCommit:baseline,sourceSha256:source.sha256,
-        packageHash:rt.sha256Text(canon.canonicalApprovalPackageJson({
-          workItemId:work,baselineCommit:baseline,sourceSha256:source.sha256,
-          plan:closure.plan,r3:closure.r3,materialArtifacts:closure.material
-        })),
-        planArtifactRefId:closure.plan.id,r3ArtifactRefId:closure.r3.id,approvedAt:timestamp,approvedBy:"historical fixture"
-      };
-      const taskBlock = core.parseSignedTaskBlockFromPlan(await repo.readCommittedFile(repositoryRoot,baseline,closure.plan.repositoryPath));
-      const [task] = core.materializeExecutionTasks(approval.id,taskBlock,[rt.newExecutionTaskId()]);
-      sql.withTransaction(database,()=>{
-        sql.storeApproval(database,approval);
-        sql.storeExecutionTask(database,task);
-        sql.updateWorkItemLifecycle(database,work,{stage:"EXECUTION",status:"ACTIVE",outcome:null});
-      });
-      await approvalAuthority.verifyApprovalClosureBytes(runtime,approval);
-      const snapshot=()=>JSON.stringify({
-        owner:coord.getWorkItem(runtime,work),rows:sql.loadTaskStatesForApproval(database,approval.id),
-        runs:coord.listRuns(runtime,work),review:sql.loadCandidateReviewEvents(database,approval.id)
-      });
-      const before=snapshot();
-      const reject=async fn=>{try{await fn();return false;}catch(error){return approvalAuthority.signedTaskSpecificationFailure(error);}};
-      const readRefused=await reject(()=>executionActions.observeExecutionTaskActionEligibility(runtime,work,task.id,"START",approval.id,null,0));
-      const readUnchanged=snapshot()===before;
-      const sourcePath=repositoryRoot+"/"+source.path;
-      const bytes=fs.readFileSync(sourcePath);
-      fs.appendFileSync(sourcePath,"\\nExternal source drift.\\n");
-      const stale=await exec.startEligibleTask(runtime);
-      const staleUnchanged=stale===null&&snapshot()===before;
-      fs.writeFileSync(sourcePath,bytes);
-      const git=repositoryRoot+"/.git";
-      fs.renameSync(git,git+".hidden");
-      let missingUnchanged=false;
-      try { missingUnchanged=(await exec.startEligibleTask(runtime))===null&&snapshot()===before; }
-      finally { fs.renameSync(git+".hidden",git); }
-      const result=await exec.startEligibleTask(runtime);
-      const after=coord.getWorkItem(runtime,work);
-      const oldRows=sql.loadTaskStatesForApproval(database,approval.id);
-      const noRun=coord.listRuns(runtime,work).every(run=>run.executionTaskId===null);
-      const repeated=await exec.startEligibleTask(runtime);
-      console.log(JSON.stringify({rejectedSignoff,readRefused,readUnchanged,staleUnchanged,missingUnchanged,
-        returned:result===null&&after.stage==="PLAN"&&after.status==="ACTIVE",
-        oldTaskBlocked:oldRows.length===1&&oldRows[0][0]===task.id&&oldRows[0][1]==="BLOCKED",
-        noRun,repeated:repeated===null&&coord.getWorkItem(runtime,work).stage==="PLAN"}));
-      database.close();
-    `);
+    const binary = createFakeOpenCode("fix");
+    const output = runScenario<HistoricalPackageScenarioOutput>(
+      "u2-c07-02", [repository, state, binary], providerEnvironment(binary, state),
+    );
     expect(output).toEqual({rejectedSignoff:true,readRefused:true,readUnchanged:true,
       staleUnchanged:true,missingUnchanged:true,returned:true,oldTaskBlocked:true,noRun:true,repeated:true});
   });
@@ -127,85 +116,10 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
   it("U2-C07.01 exact Approval task membership preserves current and historical boundaries", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-approval-task-membership-");
-    const output = bunEval(`
-      ${seedSignoffScript(repository, state)}
-      const original = await coord.listExecutionTasks(runtime, work);
-      const historic = {
-        ...approval,
-        id: rt.newApprovalId(),
-        packageHash: rt.sha256Text("historic-package"),
-        approvedAt: "2020-01-01T00:00:00.000Z",
-      };
-      sql.storeApproval(database, historic);
-      const empty = await coord.listExecutionTasks(runtime, work, historic.id);
-      sql.storeExecutionTask(database, {
-        ...original[0],
-        id: rt.newExecutionTaskId(),
-        approvalId: historic.id,
-        state: "BLOCKED",
-      });
-      const historical = await coord.listExecutionTasks(runtime, work, historic.id);
-      const unavailable = {
-        ...historic,
-        id: rt.newApprovalId(),
-        packageHash: rt.sha256Text("unavailable-package"),
-        baselineCommit: "0".repeat(40),
-      };
-      sql.storeApproval(database, unavailable);
-      sql.storeExecutionTask(database, {
-        ...original[0],
-        id: rt.newExecutionTaskId(),
-        approvalId: unavailable.id,
-      });
-      const beforeRejectedObservations = JSON.stringify(coord.getWorkItem(runtime, work));
-      let unavailableRejected = false;
-      try {
-        await coord.listExecutionTasks(runtime, work, unavailable.id);
-      } catch {
-        unavailableRejected = true;
-      }
-      const other = await coord.createWorkItem(runtime, {
-        projectId: "fixture",
-        schemaId: "change-v1",
-        title: "foreign approval owner",
-        concernIds: ["shell"],
-      });
-      const foreign = {
-        ...historic,
-        id: rt.newApprovalId(),
-        packageHash: rt.sha256Text("foreign-package"),
-        workItemId: other.id,
-      };
-      sql.storeApproval(database, foreign);
-      let foreignRejected = false;
-      try {
-        await coord.listExecutionTasks(runtime, work, foreign.id);
-      } catch {
-        foreignRejected = true;
-      }
-      const rejectedWorkItemUnchanged = beforeRejectedObservations === JSON.stringify(coord.getWorkItem(runtime, work));
-      const current = await coord.listExecutionTasks(runtime, work);
-      const explicitCurrent = await coord.listExecutionTasks(runtime, work, approval.id);
-      sql.updateWorkItemLifecycle(database, work, { stage: "PLAN", status: "ACTIVE", outcome: null });
-      const upstream = await coord.listExecutionTasks(runtime, work);
-      const retained = await coord.listExecutionTasks(runtime, work, approval.id);
-      const unavailableTaskCount = database
-        .query("SELECT COUNT(*) AS count FROM executionTasks WHERE approvalId = ?1")
-        .get(unavailable.id) as { count: number };
-      console.log(JSON.stringify({
-        empty: empty.length,
-        historical: historical.map(task => task.state),
-        unavailableRejected,
-        unavailableTaskCount: unavailableTaskCount.count,
-        foreignRejected,
-        currentOnly: JSON.stringify(current) === JSON.stringify(original),
-        explicitCurrent: JSON.stringify(explicitCurrent) === JSON.stringify(original),
-        upstream: upstream.length,
-        retained: JSON.stringify(retained) === JSON.stringify(original),
-        workItemUnchanged: rejectedWorkItemUnchanged,
-      }));
-      database.close();
-    `);
+    const binary = createFakeOpenCode("fix");
+    const output = runScenario<ApprovalMembershipScenarioOutput>(
+      "approval-membership", [repository, state, binary], providerEnvironment(binary, state),
+    );
     expect(output).toEqual({
       empty: 0,
       historical: ["BLOCKED"],
@@ -224,28 +138,10 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     const acceptedRepository = createRepository();
     const acceptedState = tempDir("order-daemon-explicit-noop-");
     const acceptedBinary = createFakeOpenCode("noop");
-    const accepted = bunEval(`
-      ${seedSignoffScript(acceptedRepository, acceptedState)}
-      await coord.runCoordinatorTick(runtime);
-      await coord.waitForExecutionDrains(runtime);
-      const tasks = await coord.listExecutionTasks(runtime, work);
-      console.log(JSON.stringify({
-        workItem: coord.getWorkItem(runtime, work),
-        taskState: tasks[0]?.state ?? null,
-        runs: coord.listRuns(runtime, work)
-          .filter((run) => run.executionTaskId !== null)
-          .map((run) => ({
-            role: run.role,
-            status: run.status,
-            terminalClassification: run.terminalClassification,
-          })),
-      }));
-      database.close();
-    `, providerEnvironment(acceptedBinary, acceptedState)) as {
-      workItem: { stage: string; status: string; outcome: string | null };
-      taskState: string | null;
-      runs: Array<{ role: string; status: string; terminalClassification: string | null }>;
-    };
+    const accepted = runScenario<NoopAcceptedScenarioOutput>(
+      "explicit-noop-accepted", [acceptedRepository, acceptedState, acceptedBinary],
+      providerEnvironment(acceptedBinary, acceptedState),
+    );
 
     expect(accepted.workItem).toMatchObject({
       stage: "COMPLETE",
@@ -264,51 +160,10 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     const rejectedRepository = createRepository();
     const rejectedState = tempDir("order-daemon-silent-noop-");
     const rejectedBinary = createFakeOpenCode("empty");
-    const rejected = bunEval(`
-      ${seedSignoffScript(rejectedRepository, rejectedState)}
-      await coord.runCoordinatorTick(runtime);
-      await coord.waitForExecutionDrains(runtime);
-      const tasks = await coord.listExecutionTasks(runtime, work);
-      const postRuns = coord.listRuns(runtime, work)
-        .filter((run) => run.executionTaskId !== null);
-      console.log(JSON.stringify({
-        workItem: coord.getWorkItem(runtime, work),
-        taskState: tasks[0]?.state ?? null,
-        failures: postRuns.map((run) => {
-          const events = coord.listRunEvents(runtime, run.id);
-          const diagnostics = events.find(
-            (event) => event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED",
-          );
-          const providerFailure = events.find(
-            (event) => event.event.tag === "PROVIDER_FAILED",
-          );
-          return {
-            role: run.role,
-            status: run.status,
-            terminalClassification: run.terminalClassification,
-            diagnosticEvidence:
-              diagnostics?.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED"
-                ? diagnostics.event.evidence.map((ref) => ref.relativePath)
-                : [],
-            failureEvidence:
-              providerFailure?.event.tag === "PROVIDER_FAILED"
-                ? providerFailure.event.evidence.map((ref) => ref.relativePath)
-                : [],
-          };
-        }),
-      }));
-      database.close();
-    `, providerEnvironment(rejectedBinary, rejectedState)) as {
-      workItem: { stage: string; status: string; outcome: string | null };
-      taskState: string | null;
-      failures: Array<{
-        role: string;
-        status: string;
-        terminalClassification: string | null;
-        diagnosticEvidence: string[];
-        failureEvidence: string[];
-      }>;
-    };
+    const rejected = runScenario<NoopRejectedScenarioOutput>(
+      "silent-noop-rejected", [rejectedRepository, rejectedState, rejectedBinary],
+      providerEnvironment(rejectedBinary, rejectedState),
+    );
 
     expect(rejected.workItem).toMatchObject({
       stage: "EXECUTION",
@@ -332,7 +187,6 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     const repository = createRepository();
     const state = tempDir("order-daemon-concurrent-admission-");
     const binary = createFakeOpenCode("noop-delay");
-    const providerRelease = join(binary, "..", "provider-release");
     writeFileSync(
       join(repository, "docs", "plan.md"),
       multiTaskPlan([fixtureTask("T1"), fixtureTask("T2")]),
@@ -340,84 +194,9 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     runGit(repository, "add", "docs/plan.md");
     runGit(repository, "commit", "--amend", "--no-edit");
 
-    const output = bunEval(`
-      ${seedSignoffScript(repository, state)}
-      const tick = await coord.runCoordinatorTick(runtime);
-      for (
-        let attempt = 0;
-        attempt < 1500 && runtime.activeProviders.size < 2;
-        attempt += 1
-      ) {
-        await Bun.sleep(10);
-      }
-      const tasks = await coord.listExecutionTasks(runtime, work);
-      const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
-      const beforeRelease = {
-        tick,
-        taskIds: tasks.map((task) => task.id),
-        taskStates: tasks.map((task) => task.state),
-        distinctTaskIds: new Set(runs.map((run) => run.executionTaskId)).size,
-        roles: runs.map((run) => run.role),
-        statuses: runs.map((run) => run.status),
-        activeProviders: runtime.activeProviders.size,
-        drives: runtime.executionDrives.size,
-        tickActive: runtime.tickActive,
-      };
-      const competing = await coord.runCoordinatorTick(runtime);
-      const afterCompeting = {
-        executionTaskId: competing.executionTaskId,
-        runId: competing.runId,
-        result: competing.result,
-        runCount: coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null).length,
-        drives: runtime.executionDrives.size,
-        taskStates: (await coord.listExecutionTasks(runtime, work)).map((task) => task.state),
-      };
-      const fs = await import("node:fs");
-      fs.writeFileSync(${JSON.stringify(providerRelease)}, "release");
-      await coord.waitForExecutionDrains(runtime);
-      const after = {
-        workItem: coord.getWorkItem(runtime, work),
-        taskStates: (await coord.listExecutionTasks(runtime, work)).map((task) => task.state),
-        runResults: coord.listRuns(runtime, work)
-          .filter((run) => run.executionTaskId !== null)
-          .map((run) => ({
-            taskId: run.executionTaskId,
-            status: run.status,
-            terminalClassification: run.terminalClassification,
-          })),
-      };
-      console.log(JSON.stringify({ beforeRelease, afterCompeting, after }));
-      database.close();
-    `, providerEnvironment(binary, state)) as {
-      beforeRelease: {
-        tick: { result: string; executionTaskId: string | null; runId: string | null };
-        taskIds: string[];
-        taskStates: string[];
-        distinctTaskIds: number;
-        roles: string[];
-        statuses: string[];
-        activeProviders: number;
-        drives: number;
-        tickActive: boolean;
-      };
-      afterCompeting: {
-        executionTaskId: string | null;
-        runId: string | null;
-        result: string;
-        runCount: number;
-        drives: number;
-        taskStates: string[];
-      };
-      after: {
-        workItem: { stage: string; status: string; outcome: string | null };
-        taskStates: string[];
-        runResults: Array<{
-          taskId: string | null;
-          status: string;
-          terminalClassification: string | null;
-        }>;
-      };
-    };
+    const output = runScenario<ConcurrentAdmissionScenarioOutput>(
+      "concurrent-admission", [repository, state, binary], providerEnvironment(binary, state),
+    );
 
     expect(output.beforeRelease.tick.result).toBe("STARTED");
     expect(output.beforeRelease.taskStates).toEqual(["RUNNING", "RUNNING"]);
@@ -445,40 +224,10 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
   it("U2-P06-RECOVERY-REFILL coalesces ready decision passes after sign-off and in-flight admission", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-refill-wake-");
-    const output = bunEval(`
-      ${seedSignoffScript(repository, state, `
-        let calls = 0;
-        let releaseSecond;
-        const secondGate = new Promise(resolve => { releaseSecond = resolve; });
-        const readyTick = async () => {
-          calls += 1;
-          if (calls === 2) await secondGate;
-          return { result: "NO_WORK", executionTaskId: null, runId: null };
-        };
-        await coord.startCoordinatorScheduler(runtime, readyTick);
-      `)}
-      const waitFor = async (predicate) => {
-        for (let i = 0; i < 1000 && !predicate(); i++) await Bun.sleep(5);
-        if (!predicate()) throw new Error("coalesced scheduler pass did not converge");
-      };
-      await waitFor(() => calls === 2);
-      if (runtime.schedulerTimer !== null) throw new Error("second timer during active decision pass");
-      coord.requestCoalescedRefill(runtime);
-      coord.requestCoalescedRefill(runtime);
-      await Bun.sleep(10);
-      if (calls !== 2) throw new Error("overlapping readiness-aware decision pass");
-      releaseSecond();
-      await waitFor(() => calls === 3 && runtime.schedulerTimer !== null);
-      const admittedRuns = coord.listRuns(runtime, work).filter(run => run.executionTaskId !== null).length;
-      coord.pauseCoordinatorScheduler(runtime);
-      if (runtime.schedulerTimer !== null) throw new Error("paused scheduler retained a timer");
-      const paused = coord.requestCoalescedRefill(runtime);
-      await coord.startCoordinatorScheduler(runtime, readyTick);
-      await coord.stopCoordinatorScheduler(runtime);
-      console.log(JSON.stringify({ calls, admittedRuns, paused, stopped: runtime.schedulerStopped,
-        timerCleared: runtime.schedulerTimer === null }));
-      database.close();
-    `) as { calls: number; admittedRuns: number; paused: boolean; stopped: boolean; timerCleared: boolean };
+    const binary = createFakeOpenCode("fix");
+    const output = runScenario<RefillWakeScenarioOutput>(
+      "refill-wake", [repository, state, binary], providerEnvironment(binary, state),
+    );
     expect(output).toEqual({ calls: 4, admittedRuns: 0, paused: false, stopped: true, timerCleared: true });
   });
 
@@ -486,7 +235,6 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     const repository = createRepository();
     const state = tempDir("order-daemon-capacity-refill-");
     const binary = createFakeOpenCode("noop-delay");
-    const providerRelease = join(binary, "..", "provider-release");
     writeFileSync(
       join(repository, "docs", "plan.md"),
       multiTaskPlan([
@@ -497,49 +245,9 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     runGit(repository, "add", "docs/plan.md");
     runGit(repository, "commit", "--amend", "--no-edit");
 
-    const output = bunEval(`
-      ${seedSignoffScript(repository, state)}
-      const first = await coord.runCoordinatorTick(runtime);
-      for (
-        let attempt = 0;
-        attempt < 1500 && runtime.activeProviders.size < 4;
-        attempt += 1
-      ) {
-        await Bun.sleep(10);
-      }
-      const afterFirst = {
-        result: first.result,
-        taskStates: (await coord.listExecutionTasks(runtime, work)).map((task) => task.state),
-        runCount: coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null).length,
-        workItem: coord.getWorkItem(runtime, work),
-      };
-      const fs = await import("node:fs");
-      fs.writeFileSync(${JSON.stringify(providerRelease)}, "release");
-      await coord.waitForExecutionDrains(runtime);
-      const second = await coord.runCoordinatorTick(runtime);
-      await coord.waitForExecutionDrains(runtime);
-      const afterSecond = {
-        result: second.result,
-        taskStates: (await coord.listExecutionTasks(runtime, work)).map((task) => task.state),
-        runCount: coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null).length,
-        workItem: coord.getWorkItem(runtime, work),
-      };
-      console.log(JSON.stringify({ afterFirst, afterSecond }));
-      database.close();
-    `, providerEnvironment(binary, state)) as {
-      afterFirst: {
-        result: string;
-        taskStates: string[];
-        runCount: number;
-        workItem: { stage: string; status: string };
-      };
-      afterSecond: {
-        result: string;
-        taskStates: string[];
-        runCount: number;
-        workItem: { stage: string; status: string; outcome: string | null };
-      };
-    };
+    const output = runScenario<CapacityRefillScenarioOutput>(
+      "capacity-refill", [repository, state, binary], providerEnvironment(binary, state),
+    );
 
     expect(output.afterFirst.result).toBe("STARTED");
     expect(output.afterFirst.taskStates.slice(0, 4)).toEqual([
@@ -562,6 +270,7 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
   it("refuses ineligible and stale exact execution eligibility without mutating tasks", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-exact-rejection-");
+    const binary = createFakeOpenCode("fix");
     writeFileSync(
       join(repository, "docs", "plan.md"),
       multiTaskPlan([fixtureTask("T1"), fixtureTask("T2", ["T1"])]),
@@ -569,31 +278,9 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     runGit(repository, "add", "docs/plan.md");
     runGit(repository, "commit", "--amend", "--no-edit");
 
-    const output = bunEval(seedSignoffScript(repository, state) + `var executionActions = executionActions ?? await import("./src/daemon/execution-actions.ts");
-
-      const tasks = await coord.listExecutionTasks(runtime, work);
-      let ineligibleProof = false;
-      try { await executionActions.observeExecutionTaskActionEligibility(runtime, work, tasks[1].id, "START", approval.id, null, 0); }
-      catch { ineligibleProof = true; }
-      if (!ineligibleProof) throw new Error("ineligible task observed as eligible");
-      await Bun.write(repositoryRoot + "/AGENTS.md", "# changed after signoff\\n");
-      let staleProof = false;
-      try { await executionActions.observeExecutionTaskActionEligibility(runtime, work, tasks[0].id, "START", approval.id, null, 0); }
-      catch { staleProof = true; }
-      if (!staleProof) throw new Error("stale task observed as eligible");
-      console.log(JSON.stringify({
-        ineligibleProof,
-        staleProof,
-        taskStates: (await coord.listExecutionTasks(runtime, work)).map((task) => task.state),
-        runCount: coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null).length,
-      }));
-      database.close();
-    `) as {
-      ineligibleMessage: string;
-      staleMessage: string;
-      taskStates: string[];
-      runCount: number;
-    };
+    const output = runScenario<ExactRejectionScenarioOutput>(
+      "exact-rejection", [repository, state, binary], providerEnvironment(binary, state),
+    );
 
     expect(output.ineligibleMessage).toContain("not currently eligible");
     expect(output.staleMessage).toContain("stale");
@@ -607,54 +294,9 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     const binary = createFakeOpenCode("qa-repair");
     const criterion = "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW";
     const plan = fixturePlan.replace('"acceptanceRefs":[]', `"acceptanceRefs":["${criterion}"]`);
-    const result = bunEval(`
-      ${seedSignoffScript(repository,state,"","human","change-v1",plan)}
-      const execution = await import("./src/daemon/execution.ts");
-      const cv = await import("./src/core/candidate-verification.ts");
-      const first = await execution.startEligibleTask(runtime);
-      if (first === null || first.run.role !== "BUILDER") throw new Error("initial builder not admitted");
-      await execution.executePostSignoffRun(runtime, first.run, first.task, first.approval);
-      const currentTask = (await coord.listExecutionTasks(runtime,work))[0];
-      const reviewer = await execution.continuationForRunningTask(runtime, coord.getWorkItem(runtime,work), currentTask, approval);
-      if (reviewer === null || reviewer.role !== "REVIEWER") throw new Error("initial reviewer not admitted");
-      await execution.executePostSignoffRun(runtime,reviewer,currentTask,approval);
-      const original = coord.getWorkItem(runtime,work);
-      if (original.stage !== "AWAITING_ACCEPTANCE") throw new Error("initial candidate did not open QA");
-      const history = sql.loadCandidateReviewEvents(database,approval.id);
-      const opened = history[0];
-      const originalEvents = runStore.listRunEvents(runtime,reviewer.id);
-      const member = originalEvents.find(value=>value.event.tag==="CANDIDATE_RECORDED");
-      const independentEvidence = originalEvents.find(value=>value.event.tag==="REVIEW_PASSED");
-      if (!member || !independentEvidence || !independentEvidence.event.evidence.length) throw new Error("initial candidate proof missing");
-      // A retained REPORT is a historical verification obligation, not proof of failure.
-      // The production settlement owner must admit the first targeted request.
-      const report = {id:rt.newCandidateReviewEventId(),approvalId:approval.id,sequence:2,occurredAt:timestamp,actor:"legacy human",
-        event:{tag:"REPORT",candidateHash:opened.event.candidateHash,
-          taskId:currentTask.id,candidateEventId:member.id,acceptanceRefs:[${JSON.stringify(criterion)}],
-          expected:"fixed behavior",observed:"candidate behavior",reproduction:"inspect signed target",impact:"signed criterion",
-          evidence:[independentEvidence.id]}};
-      sql.storeCandidateReviewEvent(database,report);
-      const qa = await import("./src/daemon/qa-settlement.ts");
-      const initiated = await qa.settleCandidateVerification(runtime,work,approval.id,2,()=>false);
-      const request = sql.loadCandidateReviewEvents(database,approval.id).at(-1);
-      if (!initiated || request?.event.tag!=="QA_REVIEW_REQUESTED" || request.event.findingIds?.[0]!==report.id)
-        throw new Error("production QA admission failed");
-      ${driveExecutionFixture}
-      await driveExecutionFixture();
-      const runs=coord.listRuns(runtime,work).filter(value=>value.executionTaskId===currentTask.id);
-      const events=runs.flatMap(value=>runStore.listRunEvents(runtime,value.id));
-      const qaHistory=sql.loadCandidateReviewEvents(database,approval.id);
-      const failed=events.find(value=>value.event.tag==="REVIEW_FAILED"&&value.event.qaAssessments?.some(a=>a.findingId===report.id&&a.verdict==="FAIL_REPAIRABLE"&&a.evidence.length>0));
-      const validation=events.find(value=>value.runId===failed?.runId&&value.event.tag==="VALIDATION_FAILED"&&value.event.stage==="V4");
-      const repair=runs.find(value=>value.role==="REMEDIATOR");
-      const finalReview=runs.at(-1);
-      const fixed=events.find(value=>value.runId===finalReview?.id&&value.event.tag==="REVIEW_PASSED"&&value.event.qaAssessments?.some(a=>a.findingId===report.id&&a.verdict==="SATISFIED"&&a.evidence.length>0));
-      const final=coord.getWorkItem(runtime,work);
-      console.log(JSON.stringify({roles:runs.map(value=>value.role),failed:!!failed,exactRepair:!!validation&&repair?.triggerEventId===validation.id,
-        exactRequest:repair!==undefined&&cv.linkedSubmission(repair,runs,events,qaHistory)===request.id,positive:!!fixed,
-        history:qaHistory.map(value=>value.event.tag),final:{stage:final.stage,status:final.status,outcome:final.outcome}}));
-      database.close();
-    `,providerEnvironment(binary,state));
+    const result = runScenario<QaRepairScenarioOutput>(
+      "qa-repair", [repository, state, binary, plan, criterion], providerEnvironment(binary, state),
+    );
     expect(result).toMatchObject({roles:["BUILDER","REVIEWER","REVIEWER","REMEDIATOR","REVIEWER"],
       failed:true,exactRepair:true,exactRequest:true,positive:true,
       history:["OPENED","REPORT","QA_REVIEW_REQUESTED","REVIEW_STARTED","REVIEW_COMPLETED","VERIFIED"],
@@ -666,133 +308,9 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     const state = tempDir("order-daemon-execution-");
     const binary = createFakeOpenCode("fix");
 
-    const output = bunEval(`
-      ${seedSignoffScript(repository, state)}
-      ${driveExecutionFixture}
-      const tick = await driveExecutionFixture();
-      const workItem = coord.getWorkItem(runtime, work);
-      const tasks = await coord.listExecutionTasks(runtime, work);
-      const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
-      const runEvents = Object.fromEntries(runs.map((run) => [run.id, coord.listRunEvents(runtime, run.id)]));
-      const finalReviewer = [...runs].reverse().find((run) => run.role === "REVIEWER");
-      const finalEvents = finalReviewer ? runEvents[finalReviewer.id] : [];
-      const recorded = finalEvents.find((event) => event.event.tag === "CANDIDATE_RECORDED");
-      const passes = recorded?.event.tag === "CANDIDATE_RECORDED"
-        ? recorded.event.validationEventIds.map((id) =>
-            finalEvents.find((event) => event.id === id)?.event.stage ?? "MISSING"
-          )
-        : [];
-      const candidateTrigger = finalReviewer?.triggerEventId ?? null;
-      const reviewPassIndex = finalEvents.findIndex((event) => event.event.tag === "REVIEW_PASSED");
-      const v4Index = finalEvents.findIndex((event) =>
-        event.event.tag === "VALIDATION_PASSED" && event.event.stage === "V4"
-      );
-      const architectureGatePasses = finalEvents.filter((event) =>
-        event.event.tag === "GATE_PASSED" && event.event.gateId === "architecture"
-      ).length;
-      const providerDiagnostics = runs.flatMap((run) =>
-        runEvents[run.id]
-          .filter((event) => event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED")
-          .flatMap((event) =>
-            event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED"
-              ? event.event.evidence
-                  .filter((ref) => ref.relativePath.endsWith("/diagnostic.json"))
-                  .map((ref) =>
-                    JSON.parse(new TextDecoder().decode(
-                      rt.readRunEvidenceBytes(runtime.stateRoot, run.id, ref.relativePath),
-                    ))
-                  )
-              : []
-          )
-      );
-      const diagnosticsBeforeProviderEvents = runs.every((run) => {
-        const events = runEvents[run.id];
-        const diagnosticIndex = events.findIndex(
-          (event) => event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED",
-        );
-        const providerEventIndex = events.findIndex((event) =>
-          [
-            "AGENT_MESSAGE_FINAL",
-            "REVIEW_PASSED",
-            "REVIEW_FAILED",
-            "TASK_ALREADY_SATISFIED",
-            "STAGE_BLOCKED",
-          ].includes(event.event.tag)
-        );
-        return diagnosticIndex >= 0 &&
-          providerEventIndex >= 0 &&
-          diagnosticIndex < providerEventIndex;
-      });
-      // Read-only history after automatic settlement; the sequence-bound
-      // current-Acceptance observation requires an active QA owner and would
-      // refuse a completed WorkItem.
-      const history=await coord.observeCandidateReviewEvents(runtime,work,approval.id);
-      const opening=history[0];
-      const hash=opening.event.candidateHash;
-      // CL-SD07: sign-off alone drives execution, independent QA and automatic
-      // coordinator VERIFIED -> COMPLETE. No human QA mutation is admitted.
-      const final=coord.getWorkItem(runtime,work);
-      const finalApproval=await coord.observeCurrentApproval(runtime,work);
-      const finalHistory=await coord.observeCandidateReviewEvents(runtime,work,approval.id);
-      const verification=finalHistory.find(value=>value.event.tag==="VERIFIED");
-      const beforeRepeat=coord.listRuns(runtime,work).map(run=>run.id);
-      await driveExecutionFixture();
-      const afterRepeat=coord.listRuns(runtime,work).map(run=>run.id);
-      const acceptance={final:final.stage,finalOutcome:final.outcome,verifiedActor:verification===undefined?"MISSING":verification.actor,verifiedHash:verification?.event.tag==="VERIFIED"?verification.event.candidateHash:null,expectedHash:hash,finalApproval:finalApproval?.id===approval.id,history:finalHistory.map(value=>value.event.tag),noReplay:JSON.stringify(beforeRepeat)===JSON.stringify(afterRepeat)};
-      console.log(JSON.stringify({
-        acceptance,
-        tick,
-        workItem,
-        taskState: tasks[0].state,
-        roles: runs.map((run) => run.role),
-        runStates: runs.map((run) => ({
-          role: run.role,
-          status: run.status,
-          terminalClassification: run.terminalClassification,
-          events: runEvents[run.id].map((event) => event.event),
-        })),
-        candidateTrigger,
-        recordedCandidate:
-          recorded?.event.tag === "CANDIDATE_RECORDED"
-            ? recorded.event.candidateStateEventId
-            : null,
-        passes,
-        reviewPassBeforeV4: reviewPassIndex >= 0 && reviewPassIndex < v4Index,
-        architectureGatePasses,
-        providerDiagnostics,
-        diagnosticsBeforeProviderEvents,
-        remediationCount: runs.filter((run) => run.role === "REMEDIATOR").length,
-      }));
-      database.close();
-    `, providerEnvironment(binary, state)) as {
-      tick: { result: string };
-      workItem: { stage: string; status: string; outcome: string };
-      taskState: string;
-      roles: string[];
-      candidateTrigger: string;
-      recordedCandidate: string;
-      passes: string[];
-      reviewPassBeforeV4: boolean;
-      architectureGatePasses: number;
-      providerDiagnostics: Array<{
-        providerId: string;
-        modelId: string;
-        providerSessionId: string;
-        promptId: string;
-        outcome: string;
-        formatRepairAttempted: boolean;
-        formatRepairSucceeded: boolean | null;
-        failurePhase: string | null;
-        exceptionMessage: string | null;
-      }>;
-      diagnosticsBeforeProviderEvents: boolean;
-      remediationCount: number;
-      acceptance: {
-        final: string; finalOutcome: string; verifiedActor: string | null;
-        verifiedHash: string | null; expectedHash: string; finalApproval: boolean;
-        history: string[]; noReplay: boolean;
-      };
-    };
+    const output = runScenario<ExecutionV0V7ScenarioOutput>(
+      "execution-v0-v7", [repository, state, binary], providerEnvironment(binary, state),
+    );
 
     expect(output.tick.result).toBe("STARTED");
     expect(output.workItem, JSON.stringify(output)).toMatchObject({
@@ -824,56 +342,9 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     const state = tempDir("order-daemon-checkpoint-");
     const binary = createFakeOpenCode("checkpoint");
 
-    const output = bunEval(`var runEvidence = runEvidence ?? await import("./src/daemon/run-evidence.ts");
-
-      ${seedSignoffScript(repository, state)}
-      ${driveExecutionFixture}
-      await driveExecutionFixture();
-      const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
-      const builder = runs.find((run) => run.role === "BUILDER");
-      if (!builder) throw new Error("missing builder run");
-      const events = coord.listRunEvents(runtime, builder.id);
-      const diagnostics = events
-        .filter((event) => event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED")
-        .flatMap((event) =>
-          event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED"
-            ? event.event.evidence
-                .filter((ref) => ref.relativePath.endsWith("/diagnostic.json"))
-                .map((ref) => JSON.parse(new TextDecoder().decode(
-                  rt.readRunEvidenceBytes(runtime.stateRoot, builder.id, ref.relativePath),
-                )))
-            : []
-        );
-      console.log(JSON.stringify({
-        workItem: coord.getWorkItem(runtime, work),
-        builder: {
-          id: builder.id,
-          status: builder.status,
-          providerSessionId: builder.providerSessionId,
-        },
-        eventTags: events.map((event) => event.event.tag),
-        checkpointGateIds: events
-          .filter((event) => event.event.tag === "GATE_CHECKPOINT_REQUESTED" || event.event.tag === "GATE_PASSED")
-          .map((event) => "gateId" in event.event ? event.event.gateId : null),
-        diagnosticSessions: diagnostics.map((record) => record.providerSessionId),
-        diagnosticPrompts: diagnostics.map((record) => record.promptId),
-        returnedEvidence: events.filter(event=>event.event.tag==="AGENT_MESSAGE_FINAL").flatMap(event=>event.event.evidence),
-        checkpointEvidence: events.filter(event=>event.event.tag==="GATE_PASSED").flatMap(event=>event.event.evidence),
-        evidenceReadback: events.filter(event=>event.event.tag==="AGENT_MESSAGE_FINAL").flatMap(event=>event.event.evidence)
-          .every(ref=>rt.sha256(runEvidence.readEvidenceRef(runtime,builder.id,ref))===ref.sha256),
-      }));
-      database.close();
-    `, providerEnvironment(binary, state)) as {
-      workItem: { stage: string; status: string; outcome: string | null };
-      builder: { id: string; status: string; providerSessionId: string | null };
-      eventTags: string[];
-      checkpointGateIds: Array<string | null>;
-      diagnosticSessions: string[];
-      diagnosticPrompts: string[];
-      returnedEvidence: unknown[];
-      checkpointEvidence: unknown[];
-      evidenceReadback: boolean;
-    };
+    const output = runScenario<CheckpointScenarioOutput>(
+      "checkpoint", [repository, state, binary], providerEnvironment(binary, state),
+    );
 
     expect(output.workItem).toMatchObject({
       stage: "AWAITING_ACCEPTANCE",
@@ -901,40 +372,9 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     const repository = createRepository();
     const state = tempDir("order-daemon-execution-evidence-");
     const binary = createFakeOpenCode("missing-evidence-" + scenario);
-    const output = bunEval(`var runEvidence = runEvidence ?? await import("./src/daemon/run-evidence.ts");
-
-      ${seedSignoffScript(repository, state)}
-      const scenario = ${JSON.stringify(scenario)};
-      const role = scenario.split("-")[0];
-      ${driveExecutionFixture}
-      await driveExecutionFixture();
-      const allRuns = coord.listRuns(runtime,work);
-      const selected = allRuns.filter(run=>run.role===role);
-      if (selected.length === 0) throw new Error("Expected execution role was not reached: " + JSON.stringify(
-        allRuns.filter(run=>run.executionTaskId!==null).map(run=>({role:run.role,status:run.status,classification:run.terminalClassification,
-          events:coord.listRunEvents(runtime,run.id).map(event=>event.event)}))));
-      const results = selected.map(run=>{
-        const events = coord.listRunEvents(runtime,run.id);
-        const failure = events.findLast(e=>e.event.tag==="PROVIDER_FAILED"||e.event.tag==="PRODUCTIVE_INVOCATION_FAILED")?.event;
-        const verdict=events.findLast(e=>e.event.tag==="REVIEW_PASSED"||e.event.tag==="REVIEW_FAILED")?.event;
-        const diag = events.flatMap(e=>e.event.tag==="PROVIDER_DIAGNOSTICS_RECORDED"?e.event.evidence:[])
-          .findLast(ref=>ref.relativePath.endsWith("/diagnostic.json"));
-        const diagnostic = diag?JSON.parse(new TextDecoder().decode(runEvidence.readEvidenceRef(runtime,run.id,diag))):null;
-        return {id:run.id,status:run.status,classification:run.terminalClassification,failure,diagnostic,
-          verdict:verdict??null,
-          effects:events.filter(e=>["AGENT_MESSAGE_FINAL","GATE_CHECKPOINT_REQUESTED","TASK_ALREADY_SATISFIED",
-            "REVIEW_PASSED","REVIEW_FAILED","CANDIDATE_RECORDED","CANDIDATE_STATE_RECORDED"].includes(e.event.tag)
-            ||(e.event.tag==="OBSERVATION_RECORDED"&&e.event.title==="unoffered")).map(e=>e.event.tag)};
-      });
-      console.log(JSON.stringify({results,
-        task:(await coord.listExecutionTasks(runtime,work))[0].state,
-        work:coord.getWorkItem(runtime,work),active:runtime.activeProviders.size+runtime.activeProviderDrains.size}));
-      database.close();
-    `, providerEnvironment(binary,state)) as {
-      results:Array<{id:string;status:string;classification:string;failure:{tag:string;detail:string};diagnostic:unknown;effects:string[];
-        verdict:unknown}>;
-      task:string;work:{stage:string;status:string};active:number;
-    };
+    const output = runScenario<MissingEvidenceScenarioOutput>(
+      "missing-evidence", [repository, state, binary, scenario], providerEnvironment(binary, state),
+    );
     expect(output.results.length).toBeGreaterThan(0);
     expect(output.active).toBe(0);
     expect(output.task).toBe("BLOCKED");
@@ -959,43 +399,9 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     const repository=createRepository();
     const state=tempDir("order-daemon-late-evidence-");
     const binary=createFakeOpenCode(mode);
-    const output=bunEval(`var executionActions = executionActions ?? await import("./src/daemon/execution-actions.ts");
-
-      ${seedSignoffScript(repository,state)}
-      ${evidenceConfirmationFault(role,kind,5)}
-      ${driveExecutionFixture}
-      await driveExecutionFixture();
-      if (!evidenceFaultObserved) throw new Error("Late evidence injection never reached final confirmation");
-      const failed=coord.getRun(runtime,evidenceFaultObserved.runId);
-      const events=coord.listRunEvents(runtime,failed.id);
-      const failure=events.findLast(e=>e.event.tag==="PRODUCTIVE_INVOCATION_FAILED"||e.event.tag==="PROVIDER_FAILED")?.event;
-      const task=(await coord.listExecutionTasks(runtime,work))[0];
-      const result={injected:evidenceFaultObserved,run:failed,task,work:coord.getWorkItem(runtime,work),
-        failure:failure??null,active:runtime.activeProviders.has(failed.id)||runtime.activeProviderDrains.has(failed.id),
-        effects:events.filter(e=>["AGENT_MESSAGE_FINAL","GATE_CHECKPOINT_REQUESTED","TASK_ALREADY_SATISFIED","REVIEW_PASSED",
-          "REVIEW_FAILED","CANDIDATE_STATE_RECORDED","CANDIDATE_RECORDED","STAGE_BLOCKED"].includes(e.event.tag)).map(e=>e.event.tag)};
-      let recovery=null;
-      if (${JSON.stringify(mode)}==="noop") {
-        // Restore the exact bytes removed by the fixture, then use the real
-        // eligibility and Resume commands; the failed Run is never replayed.
-        evidenceFaultFs.writeFileSync(evidenceFaultOriginal.path,evidenceFaultOriginal.bytes);
-        const eligible=await executionActions.observeExecutionTaskActionEligibility(runtime,work,task.id,"RESUME",approval.id,failed.id,events.at(-1)?.sequence ?? 0);
-        await coord.resumeWorkItem(runtime,work,task.id,{approvalId:approval.id,runId:failed.id});
-        await driveExecutionFixture();
-        const latest=coord.listRuns(runtime,work).filter(run=>run.executionTaskId===task.id).at(-1);
-        const later=coord.listRunEvents(runtime,latest.id);
-        recovery={eligible:eligible.id===task.id,newRun:latest.id!==failed.id,classification:latest.terminalClassification,
-          task:(await coord.listExecutionTasks(runtime,work))[0].state,work:coord.getWorkItem(runtime,work),
-          preserved:JSON.stringify(events)===JSON.stringify(coord.listRunEvents(runtime,failed.id)),
-          noops:later.filter(event=>event.event.tag==="TASK_ALREADY_SATISFIED").length};
-      }
-      console.log(JSON.stringify({...result,recovery}));
-      database.close();
-    `,providerEnvironment(binary,state)) as {
-      injected:unknown;run:{status:string;terminalClassification:string};task:{state:string};work:{stage:string;status:string};
-      failure:{tag:string;detail:string}|null;active:boolean;effects:string[];
-      recovery:unknown;
-    };
+    const output=runScenario<LateEvidenceScenarioOutput>(
+      "late-evidence", [repository, state, binary, role, mode, kind], providerEnvironment(binary, state),
+    );
     expect(output.injected).toMatchObject({lookup:5,kind,outcome:"SUCCEEDED"});
     expect(output.run).toMatchObject({status:"FAILED",terminalClassification:"PRECONDITION_FAILED"});
     expect(output.failure).toMatchObject({tag:"PRODUCTIVE_INVOCATION_FAILED",detail:expect.stringContaining("prepared.json")});
@@ -1014,47 +420,9 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     const state = tempDir("order-daemon-checkpoint-unsigned-");
     const binary = createFakeOpenCode("checkpoint-unsigned");
 
-    const output = bunEval(`
-      ${seedSignoffScript(repository, state)}
-      const execOwner = await import("./src/daemon/execution.ts");
-      const tasks = await coord.listExecutionTasks(runtime, work);
-      const started = await execOwner.startExactExecutionTask(
-        runtime,
-        work,
-        tasks[0].id,
-      );
-      await execOwner.executePostSignoffRun(
-        runtime,
-        started.run,
-        started.task,
-        started.approval,
-      );
-      const current = coord.listRuns(runtime, work)
-        .filter((run) => run.executionTaskId !== null)
-        .find((run) => run.id === started.run.id);
-      if (!current) throw new Error("missing builder run");
-      const events = coord.listRunEvents(runtime, current.id);
-      console.log(JSON.stringify({
-        run: {
-          status: current.status,
-          terminalClassification: current.terminalClassification,
-        },
-        tags: events.map((event) => event.event.tag),
-        checkpointResults: events.filter((event) =>
-          event.event.tag === "GATE_PASSED" ||
-          event.event.tag === "GATE_FAILED"
-        ).length,
-        providerFailure: events.find((event) =>
-          event.event.tag === "PROVIDER_FAILED"
-        )?.event ?? null,
-      }));
-      database.close();
-    `, providerEnvironment(binary, state)) as {
-      run: { status: string; terminalClassification: string | null };
-      tags: string[];
-      checkpointResults: number;
-      providerFailure: { tag: string; detail: string } | null;
-    };
+    const output = runScenario<UnsignedCheckpointScenarioOutput>(
+      "checkpoint-unsigned", [repository, state, binary], providerEnvironment(binary, state),
+    );
 
     expect(output.run).toMatchObject({
       status: "FAILED",
@@ -1082,38 +450,9 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
 
     const state = tempDir("order-daemon-checkpoint-fail-");
     const binary = createFakeOpenCode("checkpoint-fail");
-    const output = bunEval(`
-      ${seedSignoffScript(repository, state)}
-      await coord.runCoordinatorTick(runtime);
-      await coord.waitForExecutionDrains(runtime);
-      const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
-      const builder = runs.find((run) => run.role === "BUILDER");
-      if (!builder) throw new Error("missing builder run");
-      const events = coord.listRunEvents(runtime, builder.id);
-      const diagnostics = events
-        .filter((event) => event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED")
-        .flatMap((event) =>
-          event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED"
-            ? event.event.evidence
-                .filter((ref) => ref.relativePath.endsWith("/diagnostic.json"))
-                .map((ref) => JSON.parse(new TextDecoder().decode(
-                  rt.readRunEvidenceBytes(runtime.stateRoot, builder.id, ref.relativePath),
-                )))
-            : []
-        );
-      console.log(JSON.stringify({
-        workItem: coord.getWorkItem(runtime, work),
-        builder: { status: builder.status, terminalClassification: builder.terminalClassification },
-        tags: events.map((event) => event.event.tag),
-        sessions: diagnostics.map((record) => record.providerSessionId),
-      }));
-      database.close();
-    `, providerEnvironment(binary, state)) as {
-      workItem: { stage: string; status: string; outcome: string | null };
-      builder: { status: string; terminalClassification: string | null };
-      tags: string[];
-      sessions: string[];
-    };
+    const output = runScenario<FailedCheckpointScenarioOutput>(
+      "checkpoint-fail", [repository, state, binary], providerEnvironment(binary, state),
+    );
 
     expect(output.workItem).toMatchObject({ stage: "EXECUTION", status: "BLOCKED" });
     expect(output.builder).toMatchObject({
@@ -1132,30 +471,9 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     const state = tempDir("order-daemon-checkpoint-scope-");
     const binary = createFakeOpenCode("checkpoint-outside");
 
-    const output = bunEval(`
-      ${seedSignoffScript(repository, state)}
-      await coord.runCoordinatorTick(runtime);
-      await coord.waitForExecutionDrains(runtime);
-      const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
-      const events = runs.flatMap((run) => coord.listRunEvents(runtime, run.id));
-      console.log(JSON.stringify({
-        workItem: coord.getWorkItem(runtime, work),
-        gateResults: events.filter((event) =>
-          event.event.tag === "GATE_PASSED" || event.event.tag === "GATE_FAILED"
-        ).length,
-        v2Failures: events
-          .filter((event) =>
-            event.event.tag === "VALIDATION_FAILED" &&
-            event.event.stage === "V2"
-          )
-          .map((event) => event.event),
-      }));
-      database.close();
-    `, providerEnvironment(binary, state)) as {
-      workItem: { stage: string; status: string };
-      gateResults: number;
-      v2Failures: Array<{ tag: string; stage: string; classification: string }>;
-    };
+    const output = runScenario<CheckpointScopeScenarioOutput>(
+      "checkpoint-scope", [repository, state, binary], providerEnvironment(binary, state),
+    );
 
     expect(output.gateResults).toBe(0);
     expect(output.v2Failures).toHaveLength(1);
@@ -1180,23 +498,9 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     const state = tempDir("order-daemon-governance-breach-");
     const binary = createFakeOpenCode("fix");
 
-    const output = bunEval(`
-      ${seedSignoffScript(repository, state)}
-      await coord.runCoordinatorTick(runtime);
-      await coord.waitForExecutionDrains(runtime);
-      const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
-      const failures = runs
-        .flatMap((run) => coord.listRunEvents(runtime, run.id))
-        .filter((event) =>
-          event.event.tag === "VALIDATION_FAILED" &&
-          event.event.stage === "V5"
-        )
-        .map((event) => event.event);
-      console.log(JSON.stringify({ failures }));
-      database.close();
-    `, providerEnvironment(binary, state)) as {
-      failures: Array<{ tag: string; stage: string; classification: string }>;
-    };
+    const output = runScenario<GovernanceBreachScenarioOutput>(
+      "governance-breach", [repository, state, binary], providerEnvironment(binary, state),
+    );
 
     expect(output.failures).toHaveLength(1);
     expect(output.failures[0]).toMatchObject({
@@ -1221,34 +525,9 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
 
     const state = tempDir("order-daemon-change-bloat-");
     const binary = createFakeOpenCode("bloat");
-    const output = bunEval(`
-      ${seedSignoffScript(repository, state)}
-      await coord.runCoordinatorTick(runtime);
-      await coord.waitForExecutionDrains(runtime);
-      const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
-      const events = runs.flatMap((run) => coord.listRunEvents(runtime, run.id));
-      console.log(JSON.stringify({
-        workItem: coord.getWorkItem(runtime, work),
-        task: (await coord.listExecutionTasks(runtime, work))[0],
-        roles: runs.map((run) => run.role),
-        v6Bloat: events.filter((event) =>
-          event.event.tag === "VALIDATION_FAILED" &&
-          event.event.stage === "V6" &&
-          event.event.classification === "CHANGE_BLOAT"
-        ).map((event) => event.event),
-        v6Passes: events.filter((event) =>
-          event.event.tag === "VALIDATION_PASSED" &&
-          event.event.stage === "V6"
-        ).length,
-      }));
-      database.close();
-    `, providerEnvironment(binary, state)) as {
-      workItem: { stage: string; status: string; outcome: string | null };
-      task: { state: string };
-      roles: string[];
-      v6Bloat: Array<{ tag: string; stage: string; classification: string; summary: string }>;
-      v6Passes: number;
-    };
+    const output = runScenario<ChangeBloatScenarioOutput>(
+      "change-bloat", [repository, state, binary], providerEnvironment(binary, state),
+    );
 
     expect(output.v6Bloat).toHaveLength(1);
     expect(output.v6Bloat[0]).toMatchObject({
@@ -1272,41 +551,9 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     const state = tempDir("order-daemon-repair-exhaustion-");
     const binary = createFakeOpenCode("no-fix");
 
-    const output = bunEval(`
-      ${seedSignoffScript(repository, state)}
-      const tick = await coord.runCoordinatorTick(runtime);
-      await coord.waitForExecutionDrains(runtime);
-      const workItem = coord.getWorkItem(runtime, work);
-      const tasks = await coord.listExecutionTasks(runtime, work);
-      const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
-      console.log(JSON.stringify({
-        tick,
-        workItem,
-        taskState: tasks[0].state,
-        roles: runs.map((run) => run.role),
-        runStates: runs.map((run) => ({
-          role: run.role,
-          status: run.status,
-          terminalClassification: run.terminalClassification,
-          events: coord.listRunEvents(runtime, run.id).map((event) => event.event),
-        })),
-        remediators: runs.filter((run) => run.role === "REMEDIATOR").length,
-        reviewFailures: runs
-          .filter((run) => run.role === "REVIEWER")
-          .flatMap((run) => coord.listRunEvents(runtime, run.id))
-          .filter((event) =>
-            event.event.tag === "VALIDATION_FAILED" &&
-            event.event.classification === "REVIEW_FAILURE"
-          ).length,
-      }));
-      database.close();
-    `, providerEnvironment(binary, state)) as {
-      workItem: { stage: string; status: string };
-      taskState: string;
-      roles: string[];
-      remediators: number;
-      reviewFailures: number;
-    };
+    const output = runScenario<RepairExhaustionScenarioOutput>(
+      "repair-exhaustion", [repository, state, binary], providerEnvironment(binary, state),
+    );
 
     expect(output.workItem).toMatchObject({ stage: "EXECUTION", status: "BLOCKED" });
     expect(output.taskState).toBe("BLOCKED");
@@ -1320,40 +567,9 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     const state = tempDir("order-daemon-operational-");
     const binary = createFakeOpenCode("fix");
 
-    const output = bunEval(`
-      ${seedSignoffScript(repository, state)}
-      const tasks = await coord.listExecutionTasks(runtime, work);
-      const task = tasks[0];
-      database.query("UPDATE executionTasks SET state='RUNNING' WHERE id=?1").run(task.id);
-      const stamp = "2026-11-11T04:05:00.000Z";
-      const hash = "sha256:" + "b".repeat(64);
-      const first = "run_22222222-2222-4222-8222-222222222222";
-      database.query(
-        "INSERT INTO runs VALUES (?1,?2,?3,'EXECUTION','UNATTENDED','BUILDER',NULL,'FAILED',1,?4,?5,NULL,'PROVIDER_FAILURE',?6,?6)"
-      ).run(first, work, task.id, approval.baselineCommit, hash, stamp);
-      const tick = await coord.runCoordinatorTick(runtime);
-      await coord.waitForExecutionDrains(runtime);
-      const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId === task.id);
-      console.log(JSON.stringify({
-        tick,
-        sameActionKey:
-          runs[0].role === runs[1].role &&
-          runs[0].triggerEventId === runs[1].triggerEventId,
-        firstTwoRoles: runs.slice(0, 2).map((run) => run.role),
-        runStates: runs.map((run) => ({
-          role: run.role,
-          status: run.status,
-          terminalClassification: run.terminalClassification,
-          events: coord.listRunEvents(runtime, run.id).map((event) => event.event),
-        })),
-        final: coord.getWorkItem(runtime, work),
-      }));
-      database.close();
-    `, providerEnvironment(binary, state)) as {
-      sameActionKey: boolean;
-      firstTwoRoles: string[];
-      final: { status: string; stage: string };
-    };
+    const output = runScenario<OperationalReplaceScenarioOutput>(
+      "operational-replace", [repository, state, binary], providerEnvironment(binary, state),
+    );
 
     expect(output.sameActionKey).toBe(true);
     expect(output.firstTwoRoles).toEqual(["BUILDER", "BUILDER"]);
@@ -1361,37 +577,9 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
 
     const repository2 = createRepository();
     const state2 = tempDir("order-daemon-operational-block-");
-    const output2 = bunEval(`
-      ${seedSignoffScript(repository2, state2)}
-      const tasks = await coord.listExecutionTasks(runtime, work);
-      const task = tasks[0];
-      database.query("UPDATE executionTasks SET state='RUNNING' WHERE id=?1").run(task.id);
-      const hash = "sha256:" + "c".repeat(64);
-      const stamp = "2026-11-11T04:05:00.000Z";
-      for (const [index, id] of [
-        "run_33333333-3333-4333-8333-333333333333",
-        "run_44444444-4444-4444-8444-444444444444",
-      ].entries()) {
-        database.query(
-          "INSERT INTO runs VALUES (?1,?2,?3,'EXECUTION','UNATTENDED','BUILDER',NULL,'FAILED',?4,?5,?6,NULL,'PROVIDER_FAILURE',?7,?7)"
-        ).run(id, work, task.id, index + 1, approval.baselineCommit, hash, stamp);
-      }
-      const tick = await coord.runCoordinatorTick(runtime);
-      await coord.waitForExecutionDrains(runtime);
-      const refreshed = await coord.listExecutionTasks(runtime, work);
-      console.log(JSON.stringify({
-        tick,
-        workItem: coord.getWorkItem(runtime, work),
-        taskState: refreshed[0].state,
-        runCount: coord.listRuns(runtime, work).filter((run) => run.executionTaskId === task.id).length,
-      }));
-      database.close();
-    `, providerEnvironment(binary, state2)) as {
-      tick: { result: string };
-      workItem: { status: string; stage: string };
-      taskState: string;
-      runCount: number;
-    };
+    const output2 = runScenario<OperationalBlockScenarioOutput>(
+      "operational-block", [repository2, state2, binary], providerEnvironment(binary, state2),
+    );
 
     expect(output2.tick.result).toBe("NO_WORK");
     expect(output2.workItem).toMatchObject({ status: "BLOCKED", stage: "EXECUTION" });
@@ -1404,50 +592,9 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     const state = tempDir("order-daemon-cancel-");
     const binary = createFakeOpenCode("fix");
 
-    const output = bunEval(`var runControl = runControl ?? await import("./src/daemon/run-control.ts");
-var executionActions = executionActions ?? await import("./src/daemon/execution-actions.ts");
-
-      ${seedSignoffScript(repository, state)}
-      const task = (await coord.listExecutionTasks(runtime, work))[0];
-      database.query("UPDATE executionTasks SET state='RUNNING' WHERE id=?1").run(task.id);
-      const run = "run_55555555-5555-4555-8555-555555555555";
-      const hash = "sha256:" + "d".repeat(64);
-      const stamp = "2026-11-11T04:10:00.000Z";
-      database.query(
-        "INSERT INTO runs VALUES (?1,?2,?3,'EXECUTION','UNATTENDED','BUILDER',NULL,'RUNNING',1,?4,?5,NULL,NULL,?6,NULL)"
-      ).run(run, work, task.id, approval.baselineCommit, hash, stamp);
-      let unownedRejected = false;
-      try { await runControl.cancelRun(runtime,run); } catch { unownedRejected = true; }
-      if (!unownedRejected || coord.getRun(runtime,run).status !== "RUNNING")
-        throw new Error("unowned Run cancellation must fail without a durable change");
-      // Model an admitted, physically settled drive for this isolated transition test.
-      runtime.executionDrives.set(task.id,Promise.resolve());
-      const cancelled = await runControl.cancelRun(runtime, run);
-      runtime.executionDrives.delete(task.id);
-      const afterCancel = {
-        workItem: coord.getWorkItem(runtime, work),
-        task: (await coord.listExecutionTasks(runtime, work))[0],
-      };
-      const eligible = await executionActions.observeExecutionTaskActionEligibility(runtime,work,task.id,
-        "RESUME",approval.id,run,0);
-      if (eligible.id !== task.id) throw new Error("exact Resume observation did not resolve selected task");
-      const resumed = await coord.resumeWorkItem(runtime, work, task.id,{approvalId:approval.id,runId:run});
-      const afterResume = {
-        workItem: resumed,
-        task: (await coord.listExecutionTasks(runtime, work))[0],
-        runs: coord.listRuns(runtime, work).filter((value) => value.executionTaskId === task.id),
-      };
-      console.log(JSON.stringify({ cancelled, afterCancel, afterResume }));
-      database.close();
-    `, providerEnvironment(binary, state)) as {
-      cancelled: { status: string };
-      afterCancel: { workItem: { status: string }; task: { state: string } };
-      afterResume: {
-        workItem: { status: string };
-        task: { state: string };
-        runs: { status: string }[];
-      };
-    };
+    const output = runScenario<CancelResumeScenarioOutput>(
+      "cancel-resume", [repository, state, binary], providerEnvironment(binary, state),
+    );
 
     expect(output.cancelled.status).toBe("CANCELLED");
     expect(output.afterCancel.workItem.status).toBe("BLOCKED");
@@ -1462,7 +609,6 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     const repository = createRepository();
     const state = tempDir("order-daemon-cancel-isolation-");
     const binary = createFakeOpenCode("noop-delay");
-    const providerRelease = join(binary, "..", "provider-release");
     writeFileSync(
       join(repository, "docs", "plan.md"),
       multiTaskPlan([fixtureTask("T1"), fixtureTask("T2")]),
@@ -1470,57 +616,9 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     runGit(repository, "add", "docs/plan.md");
     runGit(repository, "commit", "--amend", "--no-edit");
 
-    const output = bunEval(`var runControl = runControl ?? await import("./src/daemon/run-control.ts");
-
-      ${seedSignoffScript(repository, state)}
-      await coord.runCoordinatorTick(runtime);
-      for (
-        let attempt = 0;
-        attempt < 1500 && runtime.activeProviders.size < 2;
-        attempt += 1
-      ) {
-        await Bun.sleep(10);
-      }
-      const tasks = await coord.listExecutionTasks(runtime, work);
-      const runs = coord.listRuns(runtime, work).filter((run) => run.executionTaskId !== null);
-      const victim = runs.find((run) => run.executionTaskId === tasks[0].id);
-      const sibling = runs.find((run) => run.executionTaskId === tasks[1].id);
-      if (!victim || !sibling) throw new Error("both tasks must be admitted before Cancel");
-      await runControl.cancelRun(runtime, victim.id);
-      const afterCancel = {
-        cancelled: coord.getRun(runtime, victim.id).status,
-        siblingStatus: coord.getRun(runtime, sibling.id).status,
-        taskStates: (await coord.listExecutionTasks(runtime, work)).map((task) => task.state),
-        siblingDrive: runtime.executionDrives.has(tasks[1].id),
-      };
-      const fs = await import("node:fs");
-      fs.writeFileSync(${JSON.stringify(providerRelease)}, "release");
-      await coord.waitForExecutionDrains(runtime);
-      const afterDrain = {
-        cancelled: coord.getRun(runtime, victim.id).status,
-        sibling: coord.getRun(runtime, sibling.id),
-        taskStates: (await coord.listExecutionTasks(runtime, work)).map((task) => task.state),
-        workItem: coord.getWorkItem(runtime, work),
-      };
-      console.log(JSON.stringify({ afterCancel, afterDrain }));
-      database.close();
-    `, providerEnvironment(binary, state)) as {
-      afterCancel: {
-        cancelled: string;
-        siblingStatus: string;
-        taskStates: string[];
-        siblingDrive: boolean;
-      };
-      afterDrain: {
-        cancelled: string;
-        sibling: {
-          status: string;
-          terminalClassification: string | null;
-        };
-        taskStates: string[];
-        workItem: { stage: string; status: string };
-      };
-    };
+    const output = runScenario<CancelIsolationScenarioOutput>(
+      "cancel-isolation", [repository, state, binary], providerEnvironment(binary, state),
+    );
 
     expect(output.afterCancel.cancelled).toBe("CANCELLED");
     expect(output.afterCancel.siblingStatus).toBe("RUNNING");
@@ -1546,50 +644,9 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
     runGit(repository, "add", "docs/plan.md");
     runGit(repository, "commit", "--amend", "--no-edit");
 
-    const output = bunEval(`var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
-
-      ${seedSignoffScript(repository, state)}
-      const tasks = await coord.listExecutionTasks(runtime, work);
-      const hash = "sha256:" + "e".repeat(64);
-      const stamp = "2026-11-11T04:20:00.000Z";
-      database.query("UPDATE executionTasks SET state='RUNNING' WHERE id=?1").run(tasks[0].id);
-      for (const [index, id] of [
-        "run_66666666-6666-4666-8666-666666666666",
-        "run_77777777-7777-4777-8777-777777777777",
-      ].entries()) {
-        database.query(
-          "INSERT INTO runs VALUES (?1,?2,?3,'EXECUTION','UNATTENDED','BUILDER',NULL,'FAILED',?4,?5,?6,NULL,'PROVIDER_FAILURE',?7,?7)"
-        ).run(id, work, tasks[0].id, index + 1, approval.baselineCommit, hash, stamp);
-      }
-      database.query("UPDATE executionTasks SET state='RUNNING' WHERE id=?1").run(tasks[1].id);
-      const siblingContext = await approvalAuthority.approvalContext(
-        runtime, approval, { ...tasks[1], state: "RUNNING" }, "BUILDER",
-      );
-      const siblingRun = "run_88888888-8888-4888-8888-888888888888";
-      database.query(
-        "INSERT INTO runs VALUES (?1,?2,?3,'EXECUTION','UNATTENDED','BUILDER',NULL,'RUNNING',1,?4,?5,NULL,NULL,?6,NULL)"
-      ).run(siblingRun, work, tasks[1].id, approval.baselineCommit, siblingContext.contextHash, stamp);
-      const tick = await coord.runCoordinatorTick(runtime);
-      await coord.waitForExecutionDrains(runtime);
-      console.log(JSON.stringify({
-        tick,
-        siblingRun,
-        taskIds: tasks.map((task) => task.id),
-        taskStates: (await coord.listExecutionTasks(runtime, work)).map((task) => task.state),
-        sibling: coord.getRun(runtime, siblingRun),
-        siblingRunCount: coord.listRuns(runtime, work).filter((run) => run.executionTaskId === tasks[1].id).length,
-        blockedRunCount: coord.listRuns(runtime, work).filter((run) => run.executionTaskId === tasks[0].id).length,
-      }));
-      database.close();
-    `, providerEnvironment(binary, state)) as {
-      tick: { result: string; executionTaskId: string | null; runId: string | null };
-      siblingRun: string;
-      taskIds: string[];
-      taskStates: string[];
-      sibling: { status: string; terminalClassification: string | null };
-      siblingRunCount: number;
-      blockedRunCount: number;
-    };
+    const output = runScenario<FailureIsolationScenarioOutput>(
+      "failure-isolation", [repository, state, binary], providerEnvironment(binary, state),
+    );
 
     expect(output.tick.result).toBe("STARTED");
     expect(output.tick.executionTaskId).toBe(output.taskIds[1]);
@@ -1604,25 +661,7 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
   });
 
   it("refills WorkItems with no admitted task before WorkItems that already own one", () => {
-    const output = bunEval(`
-      const exec = await import("./src/daemon/execution.ts");
-      const first = { id: "approval_a", workItemId: "work_a" };
-      const second = { id: "approval_b", workItemId: "work_b" };
-      const third = { id: "approval_c", workItemId: "work_c" };
-      console.log(JSON.stringify({
-        none: exec.refillApprovalOrder([first, second, third], new Set()).map((a) => a.id),
-        secondAdmitted: exec.refillApprovalOrder(
-          [first, second, third], new Set(["work_b"]),
-        ).map((a) => a.id),
-        mixed: exec.refillApprovalOrder(
-          [first, second, third], new Set(["work_a", "work_c"]),
-        ).map((a) => a.id),
-      }));
-    `) as {
-      none: string[];
-      secondAdmitted: string[];
-      mixed: string[];
-    };
+    const output = runScenario<RefillOrderScenarioOutput>("refill-order");
     expect(output.none).toEqual(["approval_a", "approval_b", "approval_c"]);
     expect(output.secondAdmitted).toEqual(["approval_a", "approval_c", "approval_b"]);
     expect(output.mixed).toEqual(["approval_b", "approval_a", "approval_c"]);
@@ -1638,67 +677,9 @@ var executionActions = executionActions ?? await import("./src/daemon/execution-
       { tag: "TASK_ALREADY_SATISFIED", summary: "conflicting no-op" },
     ]);
     const binary = createFakeOpenCodeWithOutputs([invalidBatch], "fix");
-    const output = bunEval(
-      `var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
-var executionTurn = executionTurn ?? await import("./src/daemon/execution-turn.ts");
-
-      ${seedSignoffScript(repository, state)}
-      const exec = await import("./src/daemon/execution.ts");
-      const admission = await exec.startEligibleTask(runtime);
-      if (admission === null) throw new Error("no admitted valid predecessor");
-      const run = admission.run;
-      const task = (await approvalAuthority.canonicalTasksForApproval(runtime, approval))[0];
-      if (run.role !== "BUILDER" || run.executionTaskId !== task.id ||
-          run.baselineCommit !== approval.baselineCommit || run.status !== "RUNNING") {
-        throw new Error("valid admitted predecessor identity mismatch");
-      }
-      const otherRunsBefore = JSON.stringify(runStore.listRuns(runtime, work)
-        .filter(value => value.id !== run.id)
-        .sort((a, b) => String(a.id).localeCompare(String(b.id))));
-      const qaBefore = JSON.stringify(coord.observeCandidateReviewEvents(runtime, work, approval.id));
-      await executionTurn.executeMutatingRun(runtime, run, task, approval);
-      const events = coord.listRunEvents(runtime, run.id);
-      const current = coord.getRun(runtime, run.id);
-      const taskAfter = (await approvalAuthority.canonicalTasksForApproval(runtime, approval))[0];
-      const controlling = events.map(value => value.event.tag).filter(tag => [
-        "STAGE_BLOCKED", "TASK_ALREADY_SATISFIED", "GATE_CHECKPOINT_REQUESTED",
-        "AGENT_MESSAGE_FINAL", "REVIEW_PASSED", "REVIEW_FAILED",
-        "CANDIDATE_STATE_RECORDED", "CANDIDATE_RECORDED",
-      ].includes(tag));
-      const failures = events.filter(value => value.event.tag === "PRODUCTIVE_INVOCATION_FAILED")
-        .map(value => ({ classification: value.event.classification,
-          detail: value.event.detail.slice(0, 120) }));
-      console.log(JSON.stringify({
-        controlling,
-        gates: events.filter(value => value.event.tag === "GATE_PASSED" ||
-          value.event.tag === "GATE_FAILED").length,
-        v4ToV7: events.filter(value => value.event.tag === "VALIDATION_PASSED" &&
-          ["V4", "V5", "V6", "V7"].includes(value.event.stage)).length,
-        failures,
-        status: current.status,
-        terminal: current.terminalClassification,
-        taskState: taskAfter.state,
-        attempts: [run.attempt, current.attempt],
-        otherRunsUnchanged: otherRunsBefore === JSON.stringify(
-          runStore.listRuns(runtime, work).filter(value => value.id !== run.id)
-            .sort((a, b) => String(a.id).localeCompare(String(b.id)))),
-        humanDecisionsUnchanged: qaBefore === JSON.stringify(
-          coord.observeCandidateReviewEvents(runtime, work, approval.id)),
-      }));
-    `,
-      providerEnvironment(binary, state),
-    ) as {
-      controlling: string[];
-      gates: number;
-      v4ToV7: number;
-      failures: Array<{ classification: string; detail: string }>;
-      status: string;
-      terminal: string | null;
-      taskState: string;
-      attempts: number[];
-      otherRunsUnchanged: boolean;
-      humanDecisionsUnchanged: boolean;
-    };
+    const output = runScenario<SettlementBatchScenarioOutput>(
+      "settlement-batch", [repository, state, binary], providerEnvironment(binary, state),
+    );
     expect(output.controlling).toEqual([]);
     expect(output.gates).toBe(0);
     expect(output.v4ToV7).toBe(0);
@@ -1723,79 +704,10 @@ var executionTurn = executionTurn ?? await import("./src/daemon/execution-turn.t
     writeFileSync(manifestPath,original.replace(before,()=>command));
     runGit(repository,"add","pontivus-order.toml");
     runGit(repository,"commit","--amend","--no-edit");
-    const output = bunEval(`var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
-var runEvidence = runEvidence ?? await import("./src/daemon/run-evidence.ts");
-var executionCandidate = executionCandidate ?? await import("./src/daemon/execution-candidate.ts");
-var runControl = runControl ?? await import("./src/daemon/run-control.ts");
-
-      ${seedSignoffScript(repository,state)}
-      const fs = await import("node:fs");
-      const exec = await import("./src/daemon/execution.ts");
-      const validation = await import("./src/daemon/validation.ts");
-      const processOwner = await import("./src/shell/process.ts");
-      const controlling = value => [
-        "VALIDATION_PASSED","VALIDATION_FAILED","GATE_PASSED","GATE_FAILED",
-        "REVIEW_PASSED","REVIEW_FAILED","CANDIDATE_RECORDED","AGENT_MESSAGE_FINAL",
-      ].includes(value.event.tag);
-      const task = (await approvalAuthority.canonicalTasksForApproval(runtime,approval))[0];
-      const workItem = coord.getWorkItem(runtime,work);
-      sql.setExecutionTaskState(database,task.id,"RUNNING");
-      const running = (await approvalAuthority.canonicalTasksForApproval(runtime,approval))[0];
-      // V0-V7 required gates are REVIEWER-only. Seed a real persisted trigger:
-      // a BUILDER candidate-state event from the same signed task.
-      const builderContext = await approvalAuthority.approvalContext(runtime,approval,running,"BUILDER");
-      const builder = exec.createExecutionRun(
-        runtime,workItem,running,approval,"BUILDER",null,builderContext.contextHash);
-      const patch = runEvidence.writeRunEvidence(
-        runtime,builder.id,"candidate/patch.diff",new TextEncoder().encode("fixed\\n"),"text/x-diff");
-      const candidateState = runStore.appendRunEvent(runtime,builder.id,{
-        tag:"CANDIDATE_STATE_RECORDED",patch,changedPaths:["src/target.ts"]});
-      runStore.updateRun(runtime,builder.id,{status:"COMPLETED",endedAt:rt.nowIsoDateTime()});
-      const reviewerContext = await approvalAuthority.approvalContext(runtime,approval,running,"REVIEWER");
-      const run = exec.createExecutionRun(
-        runtime,workItem,running,approval,"REVIEWER",candidateState.id,reviewerContext.contextHash);
-      const workspace = executionCandidate.workspaceForRun(runtime,run.id);
-      await repo.createFreshCheckout(repositoryRoot,workspace,approval.baselineCommit);
-      const signed = (await approvalAuthority.signedManifestForClosure(runtime,approval,
-        await approvalAuthority.verifyApprovalClosureBytes(runtime,approval))).manifest;
-      const preAbort = new AbortController();
-      preAbort.abort();
-      const pre = await processOwner.runVerificationGate(workspace,signed,"test",runtime.environment,preAbort.signal);
-      const preAbsent = !fs.existsSync(workspace+"/gate-entered");
-      let foreignTaskRefused = false;
-      try { await validation.runRequiredGates(runtime,run,approval,{...running,gateIds:[]},workspace,"V3"); }
-      catch(error) { foreignTaskRefused = error.message.includes("exact signed membership"); }
-      const wrongWorkspace = await validation.runRequiredGates(runtime,run,approval,running,repositoryRoot,"V3");
-      const wrongWorkspaceRefused = Array.isArray(wrongWorkspace) &&
-        wrongWorkspace[0].classification==="PRECONDITION_FAILED";
-      const beforeEffects = !coord.listRunEvents(runtime,run.id).some(controlling) &&
-        !fs.existsSync(workspace+"/gate-entered") && !fs.existsSync(repositoryRoot+"/gate-entered");
-      const pending = validation.runRequiredGates(runtime,run,approval,running,workspace,"V3");
-      const drive = pending.then(()=>undefined).finally(()=>runtime.executionDrives.delete(task.id));
-      runtime.executionDrives.set(task.id,drive);
-      try {
-        for(let n=0;n<300&&!fs.existsSync(workspace+"/gate-entered");n++) await Bun.sleep(20);
-        if(!fs.existsSync(workspace+"/gate-entered")) throw Error("actual signed gate did not enter");
-        const observedCwd = fs.readFileSync(workspace+"/gate-entered","utf8").trim();
-        const activeGate = runtime.executionGateAborts.get(run.id);
-        if(!activeGate) throw Error("gate process has no Run cancellation owner");
-        const cancelled = await runControl.cancelRun(runtime,run.id);
-        const late = await pending;
-        console.log(JSON.stringify({
-          preCancelled:pre.cancelled,preAbsent,foreignTaskRefused,wrongWorkspaceRefused,beforeEffects,
-          exactCwd:observedCwd===workspace,aborted:activeGate.signal.aborted,late,
-          run:cancelled.status,task:(await approvalAuthority.canonicalTasksForApproval(runtime,approval))[0].state,
-          work:coord.getWorkItem(runtime,work).status,
-          events:coord.listRunEvents(runtime,run.id).filter(controlling),
-          drained:!runtime.executionGateAborts.has(run.id),
-          finished:fs.existsSync(workspace+"/gate-finished"),
-        }));
-      } finally {
-        runtime.executionGateAborts.get(run.id)?.abort();
-        await drive.catch(()=>undefined);
-        database.close();
-      }
-    `,providerEnvironment(createFakeOpenCode("fix"),state));
+    const binary = createFakeOpenCode("fix");
+    const output = runScenario<GateFenceScenarioOutput>(
+      "gate-fence", [repository, state, binary], providerEnvironment(binary, state),
+    );
     expect(output).toEqual({
       preCancelled:true,preAbsent:true,foreignTaskRefused:true,wrongWorkspaceRefused:true,beforeEffects:true,
       exactCwd:true,aborted:true,late:null,run:"CANCELLED",task:"BLOCKED",work:"BLOCKED",events:[],drained:true,finished:false,
@@ -1805,52 +717,10 @@ var runControl = runControl ?? await import("./src/daemon/run-control.ts");
   it("settles an actual failed signed gate and its controlling validation result atomically", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-gate-settlement-");
-    const output = bunEval(`var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
-var executionSettlement = executionSettlement ?? await import("./src/daemon/execution-settlement.ts");
-var executionCandidate = executionCandidate ?? await import("./src/daemon/execution-candidate.ts");
-var executionTurn = executionTurn ?? await import("./src/daemon/execution-turn.ts");
-
-      ${seedSignoffScript(repository, state)}
-      const exec = await import("./src/daemon/execution.ts");
-      const validation = await import("./src/daemon/validation.ts");
-      const fs = await import("node:fs");
-      const task = (await approvalAuthority.canonicalTasksForApproval(runtime, approval))[0];
-      const run = sql.withTransaction(database, () => {
-        executionSettlement.markTaskState(runtime, task.id, "RUNNING");
-        return runStore.insertRun(runtime, {
-          id: rt.newRunId(), workItemId: work, executionTaskId: task.id,
-          stage: "EXECUTION", mode: "UNATTENDED", role: "BUILDER", triggerEventId: null,
-          status: "RUNNING", attempt: 1, baselineCommit: approval.baselineCommit,
-          contextHash: rt.sha256Text("gate settlement fixture"), providerSessionId: null,
-          terminalClassification: null, startedAt: timestamp, endedAt: null
-        });
-      });
-      const runningTask = (await approvalAuthority.canonicalTasksForApproval(runtime, approval))[0];
-      const workspace = executionCandidate.workspaceForRun(runtime, run.id);
-      await repo.createFreshCheckout(repositoryRoot, workspace, approval.baselineCommit);
-      fs.unlinkSync(workspace + "/src/target.ts");
-      const result = await validation.runRequiredGates(runtime, run, approval, runningTask, workspace, "V3");
-      if (result === null || !Array.isArray(result)) throw new Error("actual signed gate must fail");
-      const [failure, preceding] = result;
-      const before = coord.listRunEvents(runtime, run.id);
-      let rollback = false;
-      try {
-        await executionTurn.reviewFailureReaction(runtime, run, approval, runningTask, failure, [
-          ...preceding,
-          {tag:"OBSERVATION_RECORDED",title:"rollback",detail:"missing evidence",
-            evidence:[{relativePath:"missing.json",sha256:rt.sha256Text("absent"),mediaType:"application/json"}]}
-        ]);
-      } catch { rollback = true; }
-      const afterRollback = coord.listRunEvents(runtime, run.id);
-      const rollbackRun = coord.getRun(runtime, run.id).status;
-      await executionTurn.reviewFailureReaction(runtime, run, approval, runningTask, failure, preceding);
-      const final = coord.getRun(runtime, run.id);
-      console.log(JSON.stringify({before:before.length,afterRollback:afterRollback.length,rollback,rollbackRun,
-        status:final.status,classification:final.terminalClassification,
-        task:(await approvalAuthority.canonicalTasksForApproval(runtime, approval))[0].state,
-        events:coord.listRunEvents(runtime,run.id).map(value=>value.event.tag)}));
-      database.close();
-    `, providerEnvironment(createFakeOpenCode("fix"), state));
+    const binary = createFakeOpenCode("fix");
+    const output = runScenario<GateSettlementScenarioOutput>(
+      "gate-settlement", [repository, state, binary], providerEnvironment(binary, state),
+    );
     expect(output).toEqual({before:0,afterRollback:0,rollback:true,rollbackRun:"RUNNING",
       status:"FAILED",classification:"TEST_FAILURE",task:"RUNNING",events:["GATE_FAILED","VALIDATION_FAILED"]});
   });
@@ -1861,33 +731,10 @@ var executionTurn = executionTurn ?? await import("./src/daemon/execution-turn.t
     writeFileSync(join(repository, "docs", "plan.md"), multiTaskPlan([fixtureTask("T1"), fixtureTask("T2")]));
     runGit(repository, "add", "docs/plan.md");
     runGit(repository, "commit", "--amend", "--no-edit");
-    const output = bunEval(`var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
-var executionSettlement = executionSettlement ?? await import("./src/daemon/execution-settlement.ts");
-var executionTurn = executionTurn ?? await import("./src/daemon/execution-turn.ts");
-
-      ${seedSignoffScript(repository, state)}
-      const exec = await import("./src/daemon/execution.ts");
-      const validation = await import("./src/daemon/validation.ts");
-      const tasks = await approvalAuthority.canonicalTasksForApproval(runtime, approval);
-      const runs = sql.withTransaction(database, () => tasks.map(task => {
-        executionSettlement.markTaskState(runtime, task.id, "RUNNING");
-        return runStore.insertRun(runtime, {
-          id:rt.newRunId(),workItemId:work,executionTaskId:task.id,stage:"EXECUTION",mode:"UNATTENDED",
-          role:"BUILDER",triggerEventId:null,status:"RUNNING",attempt:1,baselineCommit:approval.baselineCommit,
-          contextHash:rt.sha256Text("retirement fixture"),providerSessionId:null,terminalClassification:null,
-          startedAt:timestamp,endedAt:null
-        });
-      }));
-      const running = await approvalAuthority.canonicalTasksForApproval(runtime, approval);
-      await executionTurn.reviewFailureReaction(runtime, runs[0], approval, running[0], validation.validationFailure("V2","SCOPE_BREACH","actual scope refusal"));
-      const states = runs.map(run=>coord.getRun(runtime,run.id));
-      await executionTurn.reviewFailureReaction(runtime, runs[1], approval, running[1], validation.validationFailure("V2","SCOPE_BREACH","late sibling result"));
-      console.log(JSON.stringify({owner:coord.getWorkItem(runtime,work).stage,
-        tasks:sql.loadTaskStatesForApproval(database,approval.id).map(row=>row[1]),
-        runs:states.map(run=>[run.status,run.terminalClassification]),
-        events:runs.map(run=>coord.listRunEvents(runtime,run.id).map(value=>value.event.tag))}));
-      database.close();
-    `, providerEnvironment(createFakeOpenCode("fix"), state));
+    const binary = createFakeOpenCode("fix");
+    const output = runScenario<RetireSiblingsScenarioOutput>(
+      "retire-siblings", [repository, state, binary], providerEnvironment(binary, state),
+    );
     expect(output).toEqual({owner:"PLAN",tasks:["BLOCKED","BLOCKED"],
       runs:[["BLOCKED","SCOPE_BREACH"],["CANCELLED",null]],events:[["VALIDATION_FAILED"],[]]});
   });
@@ -1900,114 +747,23 @@ var executionTurn = executionTurn ?? await import("./src/daemon/execution-turn.t
       multiTaskPlan([fixtureTask("T1"), fixtureTask("T2")]));
     runGit(repository, "add", "docs/plan.md");
     runGit(repository, "commit", "--amend", "--no-edit");
-    const output = bunEval(`var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
-var executionSettlement = executionSettlement ?? await import("./src/daemon/execution-settlement.ts");
-
-      ${seedSignoffScript(repository, state)}
-      const exec = await import("./src/daemon/execution.ts");
-      const tasks = await coord.listExecutionTasks(runtime, work);
-      const plan = await approvalAuthority.signedPlanBytes(runtime, approval);
-      sql.withTransaction(database, () => {
-        executionSettlement.markTaskState(runtime, tasks[0].id, "BLOCKED");
-        executionSettlement.applyExecutionBlockDecision(runtime, approval, plan);
-      });
-      const first = coord.getWorkItem(runtime, work).status;
-      try {
-        sql.withTransaction(database, () => {
-          executionSettlement.markTaskState(runtime, tasks[1].id, "BLOCKED");
-          executionSettlement.applyExecutionBlockDecision(runtime, approval, plan);
-          throw new Error("rollback probe");
-        });
-      } catch (error) {
-        if (!(error instanceof Error) || error.message !== "rollback probe") throw error;
-      }
-      const rolledBack = coord.getWorkItem(runtime, work).status;
-      const rollbackTask = (await coord.listExecutionTasks(runtime, work))[1].state;
-      sql.withTransaction(database, () => {
-        executionSettlement.markTaskState(runtime, tasks[1].id, "BLOCKED");
-        executionSettlement.applyExecutionBlockDecision(runtime, approval, plan);
-      });
-      console.log(JSON.stringify({first, rolledBack, rollbackTask, final:coord.getWorkItem(runtime, work).status}));
-      database.close();
-    `, providerEnvironment(binary, state));
+    const output = runScenario<AggregateAtomicScenarioOutput>(
+      "aggregate-atomic", [repository, state, binary], providerEnvironment(binary, state),
+    );
     expect(output).toEqual({first:"ACTIVE",rolledBack:"ACTIVE",rollbackTask:"TODO",final:"BLOCKED"});
   });
 
   it("U2-P06-ATOMIC-SETTLEMENT", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-atomic-settlement-");
+    const binary = createFakeOpenCode("fix");
     writeFileSync(join(repository, "docs", "plan.md"),
       multiTaskPlan([fixtureTask("T1"), fixtureTask("T2")]));
     runGit(repository, "add", "docs/plan.md");
     runGit(repository, "commit", "--amend", "--no-edit");
-    const output = bunEval(`var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
-var executionSettlement = executionSettlement ?? await import("./src/daemon/execution-settlement.ts");
-var executionTurn = executionTurn ?? await import("./src/daemon/execution-turn.ts");
-
-      ${seedSignoffScript(repository, state)}
-      const exec = await import("./src/daemon/execution.ts");
-      const validation = await import("./src/daemon/validation.ts");
-      const tasks = await approvalAuthority.canonicalTasksForApproval(runtime, approval);
-      const runs = sql.withTransaction(database, () => tasks.map(task => {
-        executionSettlement.markTaskState(runtime, task.id, "RUNNING");
-        return runStore.insertRun(runtime, {
-          id:rt.newRunId(),workItemId:work,executionTaskId:task.id,stage:"EXECUTION",mode:"UNATTENDED",
-          role:"BUILDER",triggerEventId:null,status:"RUNNING",attempt:1,baselineCommit:approval.baselineCommit,
-          contextHash:rt.sha256Text("atomic settlement fixture"),providerSessionId:null,terminalClassification:null,
-          startedAt:timestamp,endedAt:null
-        });
-      }));
-      const running = await approvalAuthority.canonicalTasksForApproval(runtime, approval);
-      const snapshot = () => ({
-        work:{status:coord.getWorkItem(runtime, work).status,stage:coord.getWorkItem(runtime, work).stage},
-        tasks:sql.loadTaskStatesForApproval(database, approval.id).map(row => row[1]),
-        runs:runs.map(run => [coord.getRun(runtime, run.id).status, coord.getRun(runtime, run.id).terminalClassification]),
-        events:runs.map(run => coord.listRunEvents(runtime, run.id).map(value => value.event.tag)),
-        activeProviders:runtime.activeProviders.size,
-        activeProviderDrains:runtime.activeProviderDrains.size,
-      });
-      const durableSnapshot = () => JSON.stringify({
-        work:coord.getWorkItem(runtime, work),
-        tasks:sql.loadTaskStatesForApproval(database, approval.id),
-        runs:coord.listRuns(runtime, work),
-        events:coord.listRuns(runtime, work).map(run => coord.listRunEvents(runtime, run.id)),
-        approvals:sql.loadApprovalsForWorkItem(database, work),
-      });
-      const before = snapshot();
-      const durableBefore = durableSnapshot();
-      // Abort the real controlling reaction at its final lifecycle write, after
-      // the event, Run and sibling/task writes have been attempted.
-      database.exec("CREATE TEMP TRIGGER reject_atomic_settlement BEFORE UPDATE OF stage ON workItems WHEN NEW.stage = 'PLAN' BEGIN SELECT RAISE(ABORT, 'atomic settlement fault'); END;");
-      let rolledBack = false;
-      try {
-        await executionTurn.reviewFailureReaction(runtime, runs[0], approval, running[0],
-          validation.validationFailure("V2", "SCOPE_BREACH", "atomic owner failure"));
-      } catch (error) {
-        if (!(error instanceof Error) || !error.message.includes("atomic settlement fault")) throw error;
-        rolledBack = true;
-      } finally {
-        database.exec("DROP TRIGGER reject_atomic_settlement");
-      }
-      const afterRollback = snapshot();
-      const rollbackUnchanged = durableSnapshot() === durableBefore;
-      await executionTurn.reviewFailureReaction(runtime, runs[0], approval, running[0],
-        validation.validationFailure("V2", "SCOPE_BREACH", "atomic owner failure"));
-      const settled = snapshot();
-      const historyBeforeLate = durableSnapshot();
-      await executionTurn.reviewFailureReaction(runtime, runs[1], approval, running[1],
-        validation.validationFailure("V2", "SCOPE_BREACH", "retired owner must refuse"));
-      const lateUnchanged = historyBeforeLate === durableSnapshot();
-      console.log(JSON.stringify({before,rolledBack,afterRollback,rollbackUnchanged,settled,lateUnchanged}));
-      database.close();
-    `, providerEnvironment(createFakeOpenCode("fix"), state)) as {
-      before: {work:{status:string; stage:string}; tasks:string[]; runs:(string|null)[][]; events:string[][];
-        activeProviders:number; activeProviderDrains:number};
-      rolledBack: boolean;
-      afterRollback: {work:{status:string; stage:string}; tasks:string[]; runs:(string|null)[][]; events:string[][]; activeProviders:number; activeProviderDrains:number};
-      rollbackUnchanged: boolean;
-      settled: {work:{status:string; stage:string}; tasks:string[]; runs:(string|null)[][]; events:string[][]; activeProviders:number; activeProviderDrains:number};
-      lateUnchanged: boolean;
-    };
+    const output = runScenario<AtomicSettlementScenarioOutput>(
+      "atomic-settlement", [repository, state, binary], providerEnvironment(binary, state),
+    );
     expect(output.before).toEqual({work:{status:"ACTIVE",stage:"EXECUTION"},tasks:["RUNNING","RUNNING"],
       runs:[["RUNNING",null],["RUNNING",null]],events:[[],[]],activeProviders:0,activeProviderDrains:0});
     expect(output.rolledBack).toBe(true);
@@ -2033,48 +789,9 @@ var executionTurn = executionTurn ?? await import("./src/daemon/execution-turn.t
     runGit(repository, "add", "docs/plan.md");
     runGit(repository, "commit", "--amend", "--no-edit");
 
-    const output = bunEval(`var executionSettlement = executionSettlement ?? await import("./src/daemon/execution-settlement.ts");
-
-      ${seedSignoffScript(repository, state)}
-      const exec = await import("./src/daemon/execution.ts");
-      const tasks = await coord.listExecutionTasks(runtime, work);
-      const hash = "sha256:" + "f".repeat(64);
-      const stamp = "2026-11-11T04:40:00.000Z";
-      database.query("UPDATE executionTasks SET state='RUNNING' WHERE id=?1").run(tasks[0].id);
-      for (const [index, id] of [
-        "run_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-        "run_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-      ].entries()) {
-        database.query(
-          "INSERT INTO runs VALUES (?1,?2,?3,'EXECUTION','UNATTENDED','BUILDER',NULL,'FAILED',?4,?5,?6,NULL,'PROVIDER_FAILURE',?7,?7)"
-        ).run(id, work, tasks[0].id, index + 1, approval.baselineCommit, hash, stamp);
-      }
-      const tick = await coord.runCoordinatorTick(runtime);
-      const afterBlock = {
-        workItem: coord.getWorkItem(runtime, work),
-        taskStates: (await coord.listExecutionTasks(runtime, work)).map((task) => task.id + ":" + task.state),
-      };
-      await coord.waitForExecutionDrains(runtime);
-      // Drive the second proposition deterministically: with no independently
-      // progressable task left, the aggregate owner must become BLOCKED. This
-      // does not depend on a provider fixture reaching a particular terminal
-      // state within an elapsed-time budget.
-      database.query("UPDATE executionTasks SET state='BLOCKED' WHERE id=?1").run(tasks[1].id);
-      await executionSettlement.setWorkItemExecutionBlocked(runtime, work);
-      console.log(JSON.stringify({
-        tick, afterBlock, taskIds: tasks.map((task) => task.id),
-        afterDrain: coord.getWorkItem(runtime, work),
-      }));
-      database.close();
-    `, providerEnvironment(binary, state)) as {
-      tick: { result: string; executionTaskId: string | null };
-      afterBlock: {
-        workItem: { stage: string; status: string };
-        taskStates: string[];
-      };
-      taskIds: string[];
-      afterDrain: { stage: string; status: string };
-    };
+    const output = runScenario<ActiveMixedScenarioOutput>(
+      "active-mixed", [repository, state, binary], providerEnvironment(binary, state),
+    );
 
     expect(output.tick).toMatchObject({ result: "STARTED", executionTaskId: output.taskIds[1] });
     expect(output.afterBlock.workItem).toMatchObject({ stage: "EXECUTION", status: "ACTIVE" });
@@ -2088,72 +805,27 @@ var executionTurn = executionTurn ?? await import("./src/daemon/execution-turn.t
   it("does not throw on a stale RUNNING link but still surfaces genuine continuation failures", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-stale-running-");
-    const stale = bunEval(`
-      ${seedSignoffScript(repository, state)}
-      const lifecycle = await import("./src/core/lifecycle.ts");
-      const tasks = await coord.listExecutionTasks(runtime, work);
-      database.query("UPDATE executionTasks SET state='RUNNING' WHERE id=?1").run(tasks[0].id);
-      sql.updateWorkItemLifecycle(
-        database, work,
-        lifecycle.transitionWorkItem(coord.getWorkItem(runtime, work), { tag: "BLOCK_CURRENT_OWNER" }),
-      );
-      const tick = await coord.runCoordinatorTick(runtime);
-      console.log(JSON.stringify({ tick, status: coord.getWorkItem(runtime, work).status }));
-      database.close();
-    `, providerEnvironment(createFakeOpenCode("fix"), state)) as {
-      tick: { result: string };
-      status: string;
-    };
+    const binary = createFakeOpenCode("fix");
+    const stale = runScenario<StaleRunningScenarioOutput>(
+      "stale-running", [repository, state, binary], providerEnvironment(binary, state),
+    );
     expect(stale).toMatchObject({ tick: { result: "NO_WORK" }, status: "BLOCKED" });
 
     const activeRepository = createRepository();
     const activeState = tempDir("order-daemon-genuine-continuation-");
-    const genuine = bunEval(`
-      ${seedSignoffScript(activeRepository, activeState)}
-      const tasks = await coord.listExecutionTasks(runtime, work);
-      database.query("UPDATE executionTasks SET state='RUNNING' WHERE id=?1").run(tasks[0].id);
-      let error = null;
-      try { await coord.runCoordinatorTick(runtime); }
-      catch (caught) { error = caught instanceof Error ? caught.message : String(caught); }
-      console.log(JSON.stringify({ error }));
-      database.close();
-    `, providerEnvironment(createFakeOpenCode("fix"), activeState)) as { error: string | null };
+    const genuine = runScenario<GenuineContinuationScenarioOutput>(
+      "genuine-continuation", [activeRepository, activeState, binary], providerEnvironment(binary, activeState),
+    );
     expect(genuine.error).toMatch(/no Run history/);
   });
 
   it("U2-P06-RECOVERY-REFILL-COLD-READINESS settles interrupted work without productive readiness", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-cold-readiness-");
-    const output = bunEval(`var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
-
-      ${seedSignoffScript(repository, state)}
-      const task = (await coord.listExecutionTasks(runtime, work))[0];
-      const context = await approvalAuthority.approvalContext(runtime, approval, task, "BUILDER");
-      database.query("UPDATE executionTasks SET state='RUNNING' WHERE id=?1").run(task.id);
-      const abandoned = {
-        id: rt.newRunId(), workItemId: work, executionTaskId: task.id,
-        stage: "EXECUTION", mode: "UNATTENDED", role: "BUILDER", triggerEventId: null,
-        status: "RUNNING", attempt: 1, baselineCommit: approval.baselineCommit,
-        contextHash: context.contextHash, providerSessionId: null, terminalClassification: null,
-        startedAt: rt.nowIsoDateTime(), endedAt: null,
-      };
-      runStore.insertRun(runtime, abandoned);
-      const snapshot = () => ({
-        runs: runStore.listRuns(runtime, work).filter(run => run.executionTaskId === task.id),
-        task: sql.loadTaskStatesForApproval(database, approval.id),
-        drives: runtime.executionDrives.size,
-        providers: runtime.activeProviders.size,
-      });
-      await coord.recoverInterruptedRuns(runtime, [repositoryRoot]);
-      const cold = snapshot();
-      const unready = await coord.runCoordinatorTick(runtime, [repositoryRoot], async () => []);
-      const after = snapshot();
-      console.log(JSON.stringify({ cold, after, unready }));
-      database.close();
-    `, providerEnvironment(createFakeOpenCode("fix"), state)) as {
-      cold: {runs: {status:string;terminalClassification:string}[];task: unknown;drives:number;providers:number};
-      after: unknown; unready: {result:string};
-    };
+    const binary = createFakeOpenCode("fix");
+    const output = runScenario<ColdReadinessScenarioOutput>(
+      "cold-readiness", [repository, state, binary], providerEnvironment(binary, state),
+    );
     expect(output.cold.runs).toHaveLength(1);
     expect(output.cold.runs[0]).toMatchObject({status:"FAILED",terminalClassification:"COORDINATOR_INTERRUPTED"});
     expect(output.cold.drives).toBe(0);
@@ -2166,35 +838,10 @@ var executionTurn = executionTurn ?? await import("./src/daemon/execution-turn.t
   it("defers an unproved orphan candidate without relaunching its interrupted Run", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-orphan-candidate-");
-    const output = bunEval(`var approvalAuthority = approvalAuthority ?? await import("./src/daemon/approval-authority.ts");
-
-      ${seedSignoffScript(repository, state)}
-      const fs = await import("node:fs");
-      const task = (await coord.listExecutionTasks(runtime, work))[0];
-      const context = await approvalAuthority.approvalContext(runtime, approval, task, "BUILDER");
-      database.query("UPDATE executionTasks SET state='RUNNING' WHERE id=?1").run(task.id);
-      const abandoned = {
-        id: rt.newRunId(), workItemId: work, executionTaskId: task.id,
-        stage: "EXECUTION", mode: "UNATTENDED", role: "BUILDER", triggerEventId: null,
-        status: "RUNNING", attempt: 1, baselineCommit: approval.baselineCommit,
-        contextHash: context.contextHash, providerSessionId: null, terminalClassification: null,
-        startedAt: rt.nowIsoDateTime(), endedAt: null,
-      };
-      runStore.insertRun(runtime, abandoned);
-      rt.writeRunEvidenceBytes(runtime.stateRoot, abandoned.id, "candidate/patch.diff", new TextEncoder().encode("unproved"));
-      const deferred = await coord.runCoordinatorTick(runtime);
-      const preserved = runStore.getRun(runtime, abandoned.id);
-      const before = runStore.listRuns(runtime, work).filter(run => run.executionTaskId === task.id).length;
-      fs.unlinkSync(rt.statePaths(runtime.stateRoot).evidence + "/" + abandoned.id + "/candidate/patch.diff");
-      const resumed = await coord.runCoordinatorTick(runtime);
-      await coord.waitForExecutionDrains(runtime);
-      const interrupted = runStore.getRun(runtime, abandoned.id);
-      console.log(JSON.stringify({deferred, preserved, before, resumed, interrupted, original:abandoned.id}));
-      database.close();
-    `, providerEnvironment(createFakeOpenCode("fix"), state)) as {
-      deferred: {result:string}; preserved: {status:string}; before:number;
-      resumed: {result:string;runId:string}; interrupted: {terminalClassification:string}; original:string;
-    };
+    const binary = createFakeOpenCode("fix");
+    const output = runScenario<OrphanCandidateScenarioOutput>(
+      "orphan-candidate", [repository, state, binary], providerEnvironment(binary, state),
+    );
     expect(output.deferred.result).toBe("NO_WORK");
     expect(output.preserved.status).toBe("RUNNING");
     expect(output.before).toBe(1);
@@ -2206,36 +853,10 @@ var executionTurn = executionTurn ?? await import("./src/daemon/execution-turn.t
   it("refuses Resume when the selected task's blocker class is an exhausted repair budget", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-unresolved-resume-");
-    const output = bunEval(`
-      ${seedSignoffScript(repository, state)}
-      const lifecycle = await import("./src/core/lifecycle.ts");
-      const task = (await coord.listExecutionTasks(runtime, work))[0];
-      database.query("UPDATE executionTasks SET state='BLOCKED' WHERE id=?1").run(task.id);
-      sql.updateWorkItemLifecycle(
-        database, work,
-        lifecycle.transitionWorkItem(coord.getWorkItem(runtime, work), { tag: "BLOCK_CURRENT_OWNER" }),
-      );
-      runStore.insertRun(runtime, {
-        id: rt.newRunId(), workItemId: work, executionTaskId: task.id,
-        stage: "EXECUTION", mode: "UNATTENDED", role: "BUILDER", triggerEventId: null,
-        status: "FAILED", attempt: 1, baselineCommit: approval.baselineCommit,
-        contextHash: "sha256:" + "0".repeat(64), providerSessionId: null,
-        terminalClassification: "REVIEW_FAILURE",
-        startedAt: rt.nowIsoDateTime(), endedAt: rt.nowIsoDateTime(),
-      });
-      let error = null;
-      try { await coord.resumeWorkItem(runtime, work, task.id); }
-      catch (caught) { error = caught instanceof Error ? caught.message : String(caught); }
-      console.log(JSON.stringify({
-        error, status: coord.getWorkItem(runtime, work).status,
-        taskState: (await coord.listExecutionTasks(runtime, work))[0].state,
-      }));
-      database.close();
-    `, providerEnvironment(createFakeOpenCode("fix"), state)) as {
-      error: string | null;
-      status: string;
-      taskState: string;
-    };
+    const binary = createFakeOpenCode("fix");
+    const output = runScenario<UnresolvedResumeScenarioOutput>(
+      "unresolved-resume", [repository, state, binary], providerEnvironment(binary, state),
+    );
     expect(output.error).toMatch(/preconditions are not satisfied/);
     expect(output.status).toBe("BLOCKED");
     expect(output.taskState).toBe("BLOCKED");

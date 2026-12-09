@@ -113,31 +113,18 @@ function fixture(): string {
   git(repo, "commit", "-qm", "certification baseline");
   return root;
 }
-function bun(code: string): unknown {
-  const result = spawnSync("bun", ["--eval", code], {
-    encoding: "utf8",
-    cwd: process.cwd(),
-  });
+// Bun-only repository/admission facts live in a typed child module. The child
+// prints a single canonical JSON value on stdout and fails nonzero otherwise;
+// no source text is injected as an eval program.
+function runScenario<T>(name: string, args: readonly string[]): T {
+  const result = spawnSync(
+    "bun",
+    ["tests/productive-certification-scenarios.ts", name, ...args],
+    { encoding: "utf8", cwd: process.cwd() },
+  );
   if (result.error || result.status !== 0)
     throw new Error(result.stderr || String(result.error));
-  return JSON.parse(result.stdout.trim());
-}
-function workspaceObservation(root: string, body: string): unknown {
-  return bun(
-    "import { resolveHeadCommit, enumerateAgentInstructions, readWorkingTreeFile } from './src/shell/repository.ts';\n" +
-      "import { materializeStageInspectionWorkspace } from './src/shell/candidate-workspace.ts';\n" +
-      "import { admitProductiveOpenCode, productiveInvocationFailureClassification, assertAgentInstructionsResolved } from './src/shell/opencode.ts';\n" +
-      "import { sha256 } from './src/shell/runtime.ts';\n" +
-      "import { existsSync, writeFileSync, readFileSync } from 'node:fs';\n" +
-      "import { join } from 'node:path';\n" +
-      "const root = " +
-      JSON.stringify(root) +
-      "; const source = join(root,'source');\n" +
-      "const baseline = await resolveHeadCommit(source);\n" +
-      "const ref = (workspace,path) => ({authorityLayer:'P1',repositoryPath:path,sha256:sha256(readWorkingTreeFile(workspace,path))});\n" +
-      "const first = join(root,'first'); const firstHash = await materializeStageInspectionWorkspace(source,first,baseline);\n" +
-      body,
-  );
+  return JSON.parse(result.stdout.trim()) as T;
 }
 function sourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -1803,16 +1790,10 @@ describe(mandatoryTitle, () => {
       "#!/bin/sh\n: > " + JSON.stringify(marker) + "\nexit 90\n",
       { mode: 0o700 },
     );
-    const outcome = workspaceObservation(
-      root,
-      [
-        "let failure = null;",
-        "try { await admitProductiveOpenCode(join(root,'state'),first,{providerID:'simulation',id:'model'},",
-        "{...process.env,PONTIVUS_ORDER_OPENCODE_BIN:join(root,'provider')},'STAGE',null,[ref(first,'AGENTS.md')],[]); }",
-        "catch(error) { failure = {classification:productiveInvocationFailureClassification(error),message:String(error)}; }",
-        "console.log(JSON.stringify({failure,providerStarted:existsSync(join(root,'provider-started'))}));",
-      ].join("\n"),
-    );
+    const outcome = runScenario<{
+      failure: { classification: string | null; message: string } | null;
+      providerStarted: boolean;
+    }>("OC-03", [root]);
     expect(outcome).toEqual({
       failure: {
         classification: "PRECONDITION_FAILED",
@@ -1831,15 +1812,9 @@ describe(mandatoryTitle, () => {
       join(root, "source", "untracked", "AGENTS.md"),
       "# New authority\n",
     );
-    const outcome = workspaceObservation(
-      root,
-      [
-        "const tracked = [ref(first,'AGENTS.md'),ref(first,'nested/AGENTS.md')];",
-        "let refusal = null; try { await assertAgentInstructionsResolved(first,tracked,null); } catch(error) { refusal = String(error); }",
-        "const actual = ref(first,'untracked/AGENTS.md');",
-        "await assertAgentInstructionsResolved(first,[...tracked,actual],null);",
-        "console.log(JSON.stringify({bytes:readFileSync(join(first,'untracked/AGENTS.md'),'utf8'),refusal}));",
-      ].join("\n"),
+    const outcome = runScenario<{ bytes: string; refusal: string | null }>(
+      "OC-04",
+      [root],
     );
     expect(outcome).toEqual({
       bytes: "# New authority\n",
@@ -1848,18 +1823,11 @@ describe(mandatoryTitle, () => {
   });
   it("OC-05", () => {
     const root = fixture();
-    const outcome = workspaceObservation(
-      root,
-      [
-        "const stale = ref(first,'nested/AGENTS.md');",
-        "writeFileSync(join(source,'nested/AGENTS.md'),'# Changed authority\\n');",
-        "const second = join(root,'second'); await materializeStageInspectionWorkspace(source,second,baseline);",
-        "const current = ref(second,'nested/AGENTS.md');",
-        "let refusal=null; try { await assertAgentInstructionsResolved(second,[ref(second,'AGENTS.md'),stale],null); } catch(error) { refusal=String(error); }",
-        "await assertAgentInstructionsResolved(second,[ref(second,'AGENTS.md'),current],null);",
-        "console.log(JSON.stringify({bytes:readFileSync(join(second,'nested/AGENTS.md'),'utf8'),changed:stale.sha256!==current.sha256,refusal}));",
-      ].join("\n"),
-    );
+    const outcome = runScenario<{
+      bytes: string;
+      changed: boolean;
+      refusal: string | null;
+    }>("OC-05", [root]);
     expect(outcome).toEqual({
       bytes: "# Changed authority\n",
       changed: true,
@@ -1870,15 +1838,9 @@ describe(mandatoryTitle, () => {
   });
   it("OC-06", () => {
     const root = fixture();
-    const outcome = workspaceObservation(
-      root,
-      [
-        "const refs = [ref(first,'AGENTS.md'),ref(first,'nested/AGENTS.md')];",
-        "(await import('node:fs')).unlinkSync(join(source,'nested/AGENTS.md'));",
-        "const second=join(root,'second'); await materializeStageInspectionWorkspace(source,second,baseline);",
-        "let refusal=null; try { await assertAgentInstructionsResolved(second,refs,null); } catch(error) { refusal=String(error); }",
-        "console.log(JSON.stringify({absent:!existsSync(join(second,'nested/AGENTS.md')),refusal}));",
-      ].join("\n"),
+    const outcome = runScenario<{ absent: boolean; refusal: string | null }>(
+      "OC-06",
+      [root],
     );
     expect(outcome).toEqual({
       absent: true,
@@ -1893,18 +1855,12 @@ describe(mandatoryTitle, () => {
       join(root, "source", "ignored-tree", "AGENTS.md"),
       "# Ignored authority\n",
     );
-    const outcome = workspaceObservation(
-      root,
-      [
-        "const refs = [ref(first,'AGENTS.md'),ref(first,'nested/AGENTS.md')];",
-        "await assertAgentInstructionsResolved(first,refs,null);",
-        "const instructions = await enumerateAgentInstructions(first);",
-        "writeFileSync(join(source,'ignored-tree/AGENTS.md'),'# Changed ignored authority\\n');",
-        "const second=join(root,'second'); const secondHash=await materializeStageInspectionWorkspace(source,second,baseline);",
-        "await assertAgentInstructionsResolved(second,refs,null);",
-        "console.log(JSON.stringify({same:firstHash===secondHash,instructions,after:await enumerateAgentInstructions(second),absent:!existsSync(join(second,'ignored-tree/AGENTS.md'))}));",
-      ].join("\n"),
-    );
+    const outcome = runScenario<{
+      same: boolean;
+      instructions: string[];
+      after: string[];
+      absent: boolean;
+    }>("OC-09", [root]);
     expect(outcome).toEqual({
       same: true,
       instructions: ["AGENTS.md", "nested/AGENTS.md"],
@@ -1993,15 +1949,10 @@ describe(mandatoryTitle, () => {
     const source = join(root, "source");
     mkdirSync(join(source, "linked"));
     symlinkSync("../AGENTS.md", join(source, "linked", "AGENTS.md"));
-    const result = workspaceObservation(
-      root,
-      [
-        "let error=null;try{await admitProductiveOpenCode(join(root,'state'),first,{providerID:'simulation',id:'model'},",
-        "{...process.env,PONTIVUS_ORDER_OPENCODE_BIN:join(root,'nonexistent')},'STAGE',null,[ref(first,'AGENTS.md'),ref(first,'nested/AGENTS.md')],[]);}",
-        "catch(e){error={classification:productiveInvocationFailureClassification(e),message:String(e)};}",
-        "console.log(JSON.stringify(error));",
-      ].join("\n"),
-    );
+    const result = runScenario<{
+      classification: string | null;
+      message: string;
+    } | null>("OC-07", [root]);
     expect(result).toEqual({
       classification: "PRECONDITION_FAILED",
       message: expect.stringContaining(
@@ -2013,15 +1964,10 @@ describe(mandatoryTitle, () => {
     const root = fixture();
     writeFileSync(join(root, "outside.txt"), "private test marker\n");
     symlinkSync(join(root, "outside.txt"), join(root, "source", "escape.txt"));
-    const result = workspaceObservation(
-      root,
-      [
-        "let error=null;try{await admitProductiveOpenCode(join(root,'state'),first,{providerID:'simulation',id:'model'},",
-        "{...process.env,PONTIVUS_ORDER_OPENCODE_BIN:join(root,'nonexistent')},'STAGE',null,[ref(first,'AGENTS.md'),ref(first,'nested/AGENTS.md')],[]);}",
-        "catch(e){error={classification:productiveInvocationFailureClassification(e),message:String(e)};}",
-        "console.log(JSON.stringify(error));",
-      ].join("\n"),
-    );
+    const result = runScenario<{
+      classification: string | null;
+      message: string;
+    } | null>("OC-18", [root]);
     expect(result).toEqual({
       classification: "PRECONDITION_FAILED",
       message: expect.stringContaining(
@@ -2079,16 +2025,7 @@ describe(mandatoryTitle, () => {
 
   it("OC-08", () => {
     const root = fixture();
-    const outcome = workspaceObservation(
-      root,
-      [
-        "const refs=[ref(first,'AGENTS.md'),ref(first,'nested/AGENTS.md')];",
-        "let refusal=null;try{await assertAgentInstructionsResolved(first,[...refs,{...refs[1],sha256:'sha256:'+'0'.repeat(64)}],null);}",
-        "catch(e){refusal=String(e);}",
-        "await assertAgentInstructionsResolved(first,refs,null);",
-        "console.log(JSON.stringify({refusal}));",
-      ].join("\n"),
-    );
+    const outcome = runScenario<{ refusal: string | null }>("OC-08", [root]);
     expect(outcome).toEqual({
       refusal: expect.stringContaining(
         "ambiguous resolved P1 repository instruction: nested/AGENTS.md",
@@ -2097,16 +2034,7 @@ describe(mandatoryTitle, () => {
   });
   it("OC-23", () => {
     const root = fixture();
-    const outcome = workspaceObservation(
-      root,
-      [
-        "const refs=[ref(first,'AGENTS.md'),ref(first,'nested/AGENTS.md')];",
-        "await assertAgentInstructionsResolved(first,refs,null);",
-        "let refusal=null;try{await assertAgentInstructionsResolved(first,refs,{changeSurface:['nested/AGENTS.md']});}",
-        "catch(e){refusal=String(e);}",
-        "console.log(JSON.stringify({refusal}));",
-      ].join("\n"),
-    );
+    const outcome = runScenario<{ refusal: string | null }>("OC-23", [root]);
     expect(outcome).toEqual({
       refusal: expect.stringContaining(
         "changeSurface contains signed repository instruction: nested/AGENTS.md",
@@ -2115,15 +2043,9 @@ describe(mandatoryTitle, () => {
   });
   it("OC-24", () => {
     const root = fixture();
-    const outcome = workspaceObservation(
-      root,
-      [
-        "const refs=[ref(first,'AGENTS.md'),ref(first,'nested/AGENTS.md')];",
-        "await assertAgentInstructionsResolved(first,refs,null);",
-        "let refusal=null;try{await assertAgentInstructionsResolved(first,refs,{changeSurface:['future/AGENTS.md']});}",
-        "catch(e){refusal=String(e);}",
-        "console.log(JSON.stringify({refusal,absent:!existsSync(join(first,'future/AGENTS.md'))}));",
-      ].join("\n"),
+    const outcome = runScenario<{ refusal: string | null; absent: boolean }>(
+      "OC-24",
+      [root],
     );
     expect(outcome).toEqual({
       refusal: expect.stringContaining(
@@ -2134,17 +2056,9 @@ describe(mandatoryTitle, () => {
   });
   it("OC-25", () => {
     const root = fixture();
-    const outcome = workspaceObservation(
-      root,
-      [
-        "const {captureCandidate}=await import('./src/shell/candidate-workspace.ts');",
-        "const {validateChangedPaths}=await import('./src/daemon/validation.ts');",
-        "writeFileSync(join(first,'new-AGENTS-placeholder.md'),'ordinary file');",
-        "const fs=await import('node:fs');fs.mkdirSync(join(first,'future'));",
-        "fs.renameSync(join(first,'new-AGENTS-placeholder.md'),join(first,'future/AGENTS.md'));",
-        "const capture=await captureCandidate(first);",
-        "console.log(JSON.stringify({paths:capture.changedPaths,refusal:validateChangedPaths({scope:['**'],exclusions:[]},capture.changedPaths)}));",
-      ].join("\n"),
+    const outcome = runScenario<{ paths: string[]; refusal: string | null }>(
+      "OC-25",
+      [root],
     );
     expect(outcome).toEqual({
       paths: ["future/AGENTS.md"],
@@ -2154,17 +2068,11 @@ describe(mandatoryTitle, () => {
   });
   it("OC-26", () => {
     const root = fixture();
-    const outcome = workspaceObservation(
-      root,
-      [
-        "const {captureCandidate}=await import('./src/shell/candidate-workspace.ts');",
-        "const {validateChangedPaths}=await import('./src/daemon/validation.ts');",
-        "writeFileSync(join(first,'AGENTS.md'),'changed root');",
-        "(await import('node:fs')).unlinkSync(join(first,'nested/AGENTS.md'));",
-        "const capture=await captureCandidate(first);const task={scope:['**'],exclusions:[]};",
-        "console.log(JSON.stringify({paths:capture.changedPaths,refusals:capture.changedPaths.map(path=>validateChangedPaths(task,[path])),patch:new TextDecoder().decode(capture.patch)}));",
-      ].join("\n"),
-    );
+    const outcome = runScenario<{
+      paths: string[];
+      refusals: (string | null)[];
+      patch: string;
+    }>("OC-26", [root]);
     expect(outcome).toMatchObject({
       paths: ["AGENTS.md", "nested/AGENTS.md"],
       refusals: [
@@ -2205,14 +2113,7 @@ describe(mandatoryTitle, () => {
   });
   it("OC-63", () => {
     const root = fixture();
-    const actual = bun(
-      [
-        "const o=await import('./src/shell/opencode.ts');",
-        "const root=" + JSON.stringify(root) + ";",
-        "const env=o.buildOpenCodeEnvironment(root+'/state',{PATH:process.env.PATH,HOME:root+'/ambient',XDG_CONFIG_HOME:root+'/ambient/config',OPENCODE_CONFIG_DIR:root+'/ambient',OPENCODE_CONFIG_CONTENT:'host',OPENAI_API_KEY:'host-secret'},undefined,root+'/private','{}');",
-        "console.log(JSON.stringify(env));",
-      ].join("\n"),
-    );
+    const actual = runScenario<Record<string, string>>("OC-63", [root]);
     expect(actual).toMatchObject({
       HOME: join(root, "private", "home"),
       XDG_CONFIG_HOME: join(root, "private", "config"),
@@ -2227,15 +2128,7 @@ describe(mandatoryTitle, () => {
   });
   it("OC-64", () => {
     const root = fixture();
-    const actual = bun(
-      [
-        "const o=await import('./src/shell/opencode.ts');",
-        "const roots=" +
-          JSON.stringify([join(root, "b"), join(root, "a")]) +
-          ";",
-        "console.log(JSON.stringify(['STAGE','BUILDER','REVIEWER','REMEDIATOR'].map(role=>JSON.parse(o.productiveOpenCodeConfig(role,roots)))));",
-      ].join("\n"),
-    );
+    const actual = runScenario<unknown[]>("OC-64", [join(root, "b"), join(root, "a")]);
     expect(actual).toEqual([
       {
         references: {
@@ -2258,33 +2151,18 @@ describe(mandatoryTitle, () => {
   });
   it("OC-47", () => {
     const root = fixture();
-    const actual = workspaceObservation(
-      root,
-      [
-        "writeFileSync(join(source,'ignored-tree/ambient'),'first');",
-        "const second=join(root,'second');const secondHash=await materializeStageInspectionWorkspace(source,second,baseline);",
-        "writeFileSync(join(source,'ignored-tree/ambient'),'second');",
-        "const third=join(root,'third');const thirdHash=await materializeStageInspectionWorkspace(source,third,baseline);",
-        "console.log(JSON.stringify({same:firstHash===secondHash&&secondHash===thirdHash,absent:!existsSync(join(third,'ignored-tree/ambient'))}));",
-      ].join("\n"),
-    );
+    const actual = runScenario<{ same: boolean; absent: boolean }>("OC-47", [root]);
     expect(actual).toEqual({ same: true, absent: true });
   });
 
   it("OC-52", () => {
     const root = fixture();
-    const actual = workspaceObservation(
-      root,
-      [
-        "const fs=await import('node:fs');",
-        "const before=ref(first,'nested/AGENTS.md');",
-        "fs.writeFileSync(join(source,'nested/AGENTS.md'),'# Updated canonical authority\\n');",
-        "const second=join(root,'retry');const secondHash=await materializeStageInspectionWorkspace(source,second,baseline);",
-        "let refused=false;try{await assertAgentInstructionsResolved(second,[ref(second,'AGENTS.md'),before],null);}catch{refused=true;}",
-        "const after=ref(second,'nested/AGENTS.md');await assertAgentInstructionsResolved(second,[ref(second,'AGENTS.md'),after],null);",
-        "console.log(JSON.stringify({refused,old:fs.readFileSync(join(first,'nested/AGENTS.md'),'utf8'),current:fs.readFileSync(join(second,'nested/AGENTS.md'),'utf8'),changed:secondHash!==firstHash}));",
-      ].join("\n"),
-    );
+    const actual = runScenario<{
+      refused: boolean;
+      old: string;
+      current: string;
+      changed: boolean;
+    }>("OC-52", [root]);
     expect(actual).toEqual({
       refused: true,
       old: "# Nested authority\n",

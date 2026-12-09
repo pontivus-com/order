@@ -12,6 +12,8 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import type { ScenarioOutputs } from "./opencode-scenarios.ts";
+
 const temporary: string[] = [];
 
 const tempDir = (prefix: string): string => {
@@ -26,11 +28,17 @@ afterEach(() => {
   }
 });
 
-const bunEval = (
-  code: string,
+const scenarioModule = "tests/opencode-scenarios.ts";
+
+/** Launch one Bun-only scenario child. The child owns every runtime effect and
+ * prints canonical facts as JSON; this Node host keeps the case identities and
+ * all assertions. */
+const runScenario = <T>(
+  name: string,
+  args: readonly string[],
   environment: Record<string, string> = {},
-): unknown => {
-  const result = spawnSync("bun", ["--eval", code], {
+): T => {
+  const result = spawnSync("bun", [scenarioModule, name, ...args], {
     cwd: process.cwd(),
     encoding: "utf8",
     env: { ...process.env, ...environment },
@@ -38,7 +46,11 @@ const bunEval = (
   if (result.status !== 0) {
     throw new Error(result.stderr || result.stdout);
   }
-  return JSON.parse(result.stdout.trim());
+  const value: unknown = JSON.parse(result.stdout.trim());
+  if (typeof value !== "object" || value === null) {
+    throw new TypeError("OpenCode scenario did not return a canonical fact projection");
+  }
+  return value as T;
 };
 
 const fakeOpenCodeSource = `#!/usr/bin/env bun
@@ -437,21 +449,7 @@ const taskLiteral = `({
 describe("OpenCode shell", () => {
   it("builds a private provider environment and preserves slash-bearing model ids", () => {
     const state = tempDir("order-opencode-env-");
-    const output = bunEval(`
-      const o = await import("./src/shell/opencode.ts");
-      const env = o.buildOpenCodeEnvironment(
-        ${JSON.stringify(state)},
-        {
-          PATH: process.env.PATH,
-          LANG: "C.UTF-8",
-          OPENAI_API_KEY: "secret",
-        },
-        "a".repeat(64),
-      );
-      console.log(JSON.stringify({ env }));
-    `) as {
-      env: Record<string, string>;
-    };
+    const output = runScenario<ScenarioOutputs["environment"]>("environment", [state]);
     expect(output.env.HOME).toBe(join(state, "opencode", "home"));
     expect(output.env.XDG_CONFIG_HOME).toBe(join(state, "opencode", "config"));
     expect(output.env.XDG_DATA_HOME).toBe(join(state, "opencode", "data"));
@@ -474,39 +472,7 @@ describe("OpenCode shell", () => {
     const marker = join(workspace, "system-opencode");
     mkdirSync(marker);
 
-    const output = bunEval(`
-      const o = await import("./src/shell/opencode.ts");
-      let systemRejected = false;
-      let unresolvedRejected = false;
-      let mutationRejected = false;
-      const fs = await import("node:fs");
-      const rt = await import("./src/shell/runtime.ts");
-      const workspace = ${JSON.stringify(workspace)};
-      const refs = ["AGENTS.md","nested/AGENTS.md"].map(path=>({
-        repositoryPath:path,authorityLayer:"P1",sha256:rt.sha256(fs.readFileSync(workspace+"/"+path)),
-      }));
-      try { o.assertNoOpenCodeSystemConfig(${JSON.stringify(marker)}); } catch { systemRejected = true; }
-      try {
-        await o.assertAgentInstructionsResolved(
-          ${JSON.stringify(workspace)},
-          [refs[0]],
-          null,
-        );
-      } catch { unresolvedRejected = true; }
-      const task = {
-        ...${taskLiteral},
-        changeSurface: ["src/a.ts", "nested/AGENTS.md"],
-      };
-      try {
-        await o.assertAgentInstructionsResolved(
-          ${JSON.stringify(workspace)},
-          refs,
-          task,
-        );
-      } catch(error) { mutationRejected = String(error).includes("changeSurface contains signed repository instruction"); }
-      await o.assertAgentInstructionsResolved(workspace,refs,null);
-      console.log(JSON.stringify({ systemRejected, unresolvedRejected, mutationRejected }));
-    `) as Record<string, boolean>;
+    const output = runScenario<ScenarioOutputs["agent-fence"]>("agent-fence", [workspace]);
 
     expect(output).toEqual({
       systemRejected: true,
@@ -519,35 +485,7 @@ describe("OpenCode shell", () => {
     const workspace = tempDir("order-opencode-agent-bytes-");
     writeFileSync(join(workspace, "AGENTS.md"), "# authority\n");
 
-    const output = bunEval(`
-      const o = await import("./src/shell/opencode.ts");
-      const rt = await import("./src/shell/runtime.ts");
-      const path = ${JSON.stringify(workspace)};
-      const good = {
-        authorityLayer: "P1",
-        repositoryPath: "AGENTS.md",
-        sha256: rt.sha256(new TextEncoder().encode("# authority\\n")),
-      };
-      let matched = true;
-      let mismatchRejected = false;
-      let absentRejected = false;
-      try { await o.assertAgentInstructionsResolved(path, [good], null); } catch { matched = false; }
-      try {
-        await o.assertAgentInstructionsResolved(
-          path,
-          [{ ...good, sha256: "sha256:" + "0".repeat(64) }],
-          null,
-        );
-      } catch { mismatchRejected = true; }
-      try {
-        await o.assertAgentInstructionsResolved(
-          path,
-          [{ ...good, repositoryPath: "nested/AGENTS.md" }],
-          null,
-        );
-      } catch { absentRejected = true; }
-      console.log(JSON.stringify({ matched, mismatchRejected, absentRejected }));
-    `) as Record<string, boolean>;
+    const output = runScenario<ScenarioOutputs["agent-bytes"]>("agent-bytes", [workspace]);
 
     expect(output).toEqual({
       matched: true,
@@ -557,23 +495,7 @@ describe("OpenCode shell", () => {
   });
 
   it("creates a signed-scope edit envelope with immutable-path hard denies", () => {
-    const output = bunEval(`
-      const o = await import("./src/shell/opencode.ts");
-      const task = {
-        ...${taskLiteral},
-        scope: ["src/**"],
-        changeSurface: ["src/a.ts"],
-      };
-      console.log(JSON.stringify(o.openCodePermissionRules(
-        "BUILDER",
-        task,
-        [],
-        [],
-        [],
-        ["src/authority.ts"],
-        ["src/link"],
-      )));
-    `) as unknown[];
+    const output = runScenario<ScenarioOutputs["permissions"]>("permissions", []);
 
     expect(output).toEqual([
       { action: "*", resource: "*", effect: "deny" },
@@ -594,32 +516,7 @@ describe("OpenCode shell", () => {
   });
 
   it("derives exact pinned MCP namespaces and trusted integration permissions", () => {
-    const output = bunEval(`
-      const o = await import("./src/shell/opencode.ts");
-      const rejected = [];
-      for (const names of [["docs/search","docs_search"],["alpha","alpha_beta"]]) {
-        try { o.openCodePermissionRules("STAGE",null,[],[],names); rejected.push(null); }
-        catch (error) { rejected.push(String(error)); }
-      }
-      console.log(JSON.stringify({
-        rejected,
-        normalized: [
-          o.normalizeOpenCodeMcpNamespace("docs/search"),
-          o.normalizeOpenCodeMcpNamespace("alpha.beta gamma"),
-        ],
-        rules: o.openCodePermissionRules(
-          "STAGE",
-          null,
-          [],
-          ["z-skill", "a_skill", "z-skill"],
-          ["docs/search", "alpha.beta gamma", "docs/search"],
-        ),
-      }));
-    `) as {
-      normalized: string[];
-      rules: unknown[];
-      rejected: (string | null)[];
-    };
+    const output = runScenario<ScenarioOutputs["mcp"]>("mcp", []);
     expect(output.rejected).toEqual([
       expect.stringContaining("ambiguous OpenCode MCP action namespace"),
       expect.stringContaining("ambiguous OpenCode MCP action namespace"),
@@ -657,16 +554,7 @@ describe("OpenCode shell", () => {
       ],
     });
 
-    const output = bunEval(
-      `
-      const account = await import("./src/shell/opencode-account.ts");
-      console.log(JSON.stringify(await account.listAvailableOpenCodeModels(
-        ${JSON.stringify(state)},
-        process.env,
-      )));
-    `,
-      providerEnvironment(binary),
-    ) as unknown[];
+    const output = runScenario<ScenarioOutputs["models"]>("models", [state], providerEnvironment(binary));
 
     expect(output).toEqual([
       { providerID: "anthropic", id: "claude" },
@@ -686,22 +574,7 @@ describe("OpenCode shell", () => {
       accountConnections: [],
     });
 
-    const output = bunEval(
-      `
-      const o = await import("./src/shell/opencode.ts");
-      const account = await import("./src/shell/opencode-account.ts");
-      const control = await account.startOpenCodeAccountControl(
-        ${JSON.stringify(state)},
-        process.env,
-      );
-      try {
-        console.log(JSON.stringify(await o.listOpenCodeAccounts(control)));
-      } finally {
-        await account.stopOpenCodeAccountControl(control);
-      }
-    `,
-      providerEnvironment(binary),
-    );
+    const output = runScenario<ScenarioOutputs["account-readiness"]>("account-readiness", [state], providerEnvironment(binary));
 
     expect(output).toEqual([]);
   });
@@ -727,24 +600,7 @@ describe("OpenCode shell", () => {
     () => {
       const state = tempDir("order-opencode-real-account-state-");
 
-      const output = bunEval(
-        `
-      const o = await import("./src/shell/opencode.ts");
-      const account = await import("./src/shell/opencode-account.ts");
-      const control = await account.startOpenCodeAccountControl(
-        ${JSON.stringify(state)},
-        process.env,
-      );
-      try {
-        console.log(JSON.stringify(await o.listOpenCodeAccounts(control)));
-      } finally {
-        await account.stopOpenCodeAccountControl(control);
-      }
-    `,
-        {
-          PONTIVUS_ORDER_OPENCODE_BIN: pinnedOpenCodeBinary!,
-        },
-      );
+      const output = runScenario<ScenarioOutputs["real-account"]>("real-account", [state], { PONTIVUS_ORDER_OPENCODE_BIN: pinnedOpenCodeBinary! });
 
       expect(output).toEqual([]);
     },
@@ -853,51 +709,7 @@ describe("OpenCode shell", () => {
       oauthStatus: "pending",
     });
 
-    const output = bunEval(
-      `
-      const sql = await import("./src/shell/sqlite.ts");
-      const rt = await import("./src/daemon/runtime.ts");
-      const accounts = await import("./src/daemon/opencode-account.ts");
-      const db = sql.openOrderDatabase(${JSON.stringify(state)});
-      const runtime = rt.createCoordinatorRuntime(db, ${JSON.stringify(state)}, process.env, {
-        version: 4, model: null, repositoryRoots: [], referenceRoots: [],
-      });
-      const rejection = async operation => {
-        try { await operation; return null; }
-        catch (error) { return String(error); }
-      };
-      try {
-        const first = accounts.startSavedOpenCodeAccountLogin(runtime, { label: "new@example.com" });
-        const competingStart = await rejection(accounts.startSavedOpenCodeAccountLogin(runtime, { label: "other@example.com" }));
-        const competingRename = await rejection(accounts.renameSavedOpenCodeAccount(runtime, "cred_existing", { label: "renamed@example.com" }));
-        const attempt = await first;
-        const singleOwner = runtime.activeAccountControls.size === 1 && runtime.openCodeAccountLogin?.id === attempt.id;
-        const poll = accounts.pollSavedOpenCodeAccountLogin(runtime, attempt.id);
-        const competingCancel = await rejection(accounts.cancelSavedOpenCodeAccountLogin(runtime, attempt.id));
-        const pending = await poll;
-        await accounts.cancelSavedOpenCodeAccountLogin(runtime, attempt.id);
-        const terminal = await accounts.pollSavedOpenCodeAccountLogin(runtime, attempt.id);
-        const released = runtime.activeAccountControls.size === 0 && runtime.openCodeAccountLogin === null &&
-          !runtime.openCodeAccountMutationActive && runtime.pendingAccountControlOperations === 0;
-        const next = await accounts.startSavedOpenCodeAccountLogin(runtime, { label: "next@example.com" });
-        const oldRefused = await rejection(accounts.pollSavedOpenCodeAccountLogin(runtime, attempt.id));
-        const nextStillOwned = runtime.openCodeAccountLogin?.id === next.id && runtime.activeAccountControls.size === 1;
-        await accounts.cancelSavedOpenCodeAccountLogin(runtime, next.id);
-        const retained = await accounts.openCodeAccountState(runtime);
-        console.log(JSON.stringify({
-          competingStart, competingRename, competingCancel, singleOwner, pending: pending.status,
-          terminal: terminal.status, terminalId: terminal.id === attempt.id, released, oldRefused,
-          nextStillOwned, distinctAttempts: attempt.id !== next.id,
-          finalControls: runtime.activeAccountControls.size,
-          labels: retained.accounts.map(account => account.label),
-        }));
-      } finally {
-        await accounts.stopSavedOpenCodeAccountControl(runtime);
-        db.close();
-      }
-    `,
-      providerEnvironment(binary),
-    ) as Record<string, unknown>;
+    const output = runScenario<ScenarioOutputs["account-ownership"]>("account-ownership", [state], providerEnvironment(binary));
 
     expect(output.competingStart).toContain("ACCOUNT_MUTATION_ACTIVE");
     expect(output.competingRename).toContain("ACCOUNT_MUTATION_ACTIVE");
@@ -955,58 +767,7 @@ describe("OpenCode shell", () => {
       oauthStatus: "pending",
     });
 
-    const output = bunEval(
-      `
-      const o = await import("./src/shell/opencode.ts");
-      const account = await import("./src/shell/opencode-account.ts");
-      const control = await account.startOpenCodeAccountControl(
-        ${JSON.stringify(state)},
-        process.env,
-      );
-      try {
-        const initial = await o.listOpenCodeAccounts(control);
-        await account.renameOpenCodeAccount(control, "cred_alpha", "alpha+renamed@example.com");
-        await account.activateOpenCodeAccount(control, "cred_alpha");
-        const after = await o.listOpenCodeAccounts(control);
-        await account.removeOpenCodeAccount(control, "cred_gamma");
-        const afterNonActiveRemoval = await o.listOpenCodeAccounts(control);
-        await account.removeOpenCodeAccount(control, "cred_alpha");
-        const afterActiveRemoval = await o.listOpenCodeAccounts(control);
-        await account.removeOpenCodeAccount(control, "cred_beta");
-        const afterFinalRemoval = await o.listOpenCodeAccounts(control);
-        const login = await account.startOpenCodeAccountOAuth(control, "new@example.com");
-        const pending = await account.pollOpenCodeAccountOAuth(control, login.providerAttemptId);
-        await account.cancelOpenCodeAccountOAuth(control, login.providerAttemptId);
-        console.log(JSON.stringify({
-          initial,
-          after,
-          afterNonActiveRemoval,
-          afterActiveRemoval,
-          afterFinalRemoval,
-          login,
-          pending,
-          exposedKeys: Object.keys(control).sort(),
-        }));
-      } finally {
-        await account.stopOpenCodeAccountControl(control);
-      }
-    `,
-      providerEnvironment(binary),
-    ) as {
-      initial: Array<{ active: boolean }>;
-      after: Array<{ id: string; active: boolean }>;
-      afterNonActiveRemoval: Array<{ id: string; active: boolean }>;
-      afterActiveRemoval: Array<{ id: string; active: boolean }>;
-      afterFinalRemoval: Array<{ id: string; active: boolean }>;
-      login: {
-        providerAttemptId: string;
-        authorizationUrl: string;
-        instructions: string;
-        expiresAt: string;
-      };
-      pending: unknown;
-      exposedKeys: string[];
-    };
+    const output = runScenario<ScenarioOutputs["accounts"]>("accounts", [state], providerEnvironment(binary));
 
     expect(output.initial).toEqual([
       {
@@ -1083,14 +844,7 @@ describe("OpenCode shell", () => {
   });
 
   it("grants external-directory access only to STAGE reference roots", () => {
-    const output = bunEval(`
-      const o = await import("./src/shell/opencode.ts");
-      console.log(JSON.stringify({
-        stage: o.openCodePermissionRules("STAGE", null, ["/home/test/reference"]),
-        reviewer: o.openCodePermissionRules("REVIEWER", ${taskLiteral}, ["/home/test/reference"]),
-        builder: o.openCodePermissionRules("BUILDER", ${taskLiteral}, ["/home/test/reference"]),
-      }));
-    `) as { stage: unknown[]; reviewer: unknown[]; builder: unknown[] };
+    const output = runScenario<ScenarioOutputs["external-directory"]>("external-directory", []);
 
     expect(output.stage).toContainEqual({
       action: "external_directory",
@@ -1139,89 +893,7 @@ describe("OpenCode shell", () => {
       outputs: ['[{"tag":"AGENT_MESSAGE_FINAL","text":"done","evidence":[]}]'],
     });
 
-    const output = bunEval(
-      `
-      const o = await import("./src/shell/opencode.ts");
-      const turn = await import("./src/shell/opencode-turn.ts");
-      const admission = await o.admitProductiveOpenCode(
-        ${JSON.stringify(state)},
-        ${JSON.stringify(workspace)},
-        { providerID: "opencode", id: "glm-5.3-flash-free" },
-        process.env,
-        "STAGE",
-        null,
-          [{
-            authorityLayer: "P1",
-            repositoryPath: "AGENTS.md",
-            sha256: (await import("./src/shell/runtime.ts")).sha256(
-              (await import("./src/shell/repository.ts")).readWorkingTreeFile(
-                ${JSON.stringify(workspace)},
-                "AGENTS.md",
-              ),
-            ),
-          }],
-        [],
-      );
-        const server = admission.server;
-        try {
-          const sessionID = admission.sessionId;
-        const run = {
-          id: "run_11111111-1111-4111-8111-111111111111",
-          contextHash: "sha256:" + "a".repeat(64),
-        };
-        const eventId = "event_22222222-2222-4222-8222-222222222222";
-        const promptId = turn.openCodePromptId(run, eventId);
-        let diagnostics = null;
-        let diagnosticStderr = null;
-        const events = await turn.runOpenCodeTurn(
-          server,
-          sessionID,
-          run,
-          eventId,
-          "STAGE",
-          null,
-          [],
-          "Return the canonical event array.",
-          null,
-          (record, stderr) => {
-            diagnostics = record;
-            diagnosticStderr = stderr === null ? null : new TextDecoder().decode(stderr);
-          },
-        );
-        const session = await server.client.session.get({ sessionID });
-        console.log(JSON.stringify({
-          promptId,
-          events,
-          diagnostics,
-          diagnosticStderr,
-          model: session.model,
-          permissions: session.permissions,
-          exposedKeys: Object.keys(server).sort(),
-        }));
-      } finally {
-        await o.stopOpenCodeServer(server);
-      }
-    `,
-      providerEnvironment(binary),
-    ) as {
-      promptId: string;
-      events: unknown[];
-      model: unknown;
-      diagnostics: {
-        providerId: string;
-        modelId: string;
-        providerSessionId: string;
-        promptId: string;
-        outcome: string;
-        formatRepairAttempted: boolean;
-        formatRepairSucceeded: boolean | null;
-        failurePhase: string | null;
-        exceptionMessage: string | null;
-      };
-      diagnosticStderr: string | null;
-      permissions: unknown[];
-      exposedKeys: string[];
-    };
+    const output = runScenario<ScenarioOutputs["productive-turn"]>("productive-turn", [state, workspace], providerEnvironment(binary));
 
     expect(output.promptId).toMatch(/^msg_[0-9a-f]{64}$/);
     expect(output.events).toEqual([
@@ -1283,55 +955,7 @@ describe("OpenCode shell", () => {
       ],
     });
 
-    const output = bunEval(
-      `
-      const o = await import("./src/shell/opencode.ts");
-      const turn = await import("./src/shell/opencode-turn.ts");
-      const runtime = await import("./src/shell/runtime.ts");
-      const repository = await import("./src/shell/repository.ts");
-      const admission = await o.admitProductiveOpenCode(
-        ${JSON.stringify(state)},
-        ${JSON.stringify(workspace)},
-        { providerID: "opencode", id: "glm-5.3-flash-free" },
-        process.env,
-        "STAGE",
-        null,
-        [{ authorityLayer: "P1", repositoryPath: "AGENTS.md",
-          sha256: runtime.sha256(repository.readWorkingTreeFile(${JSON.stringify(workspace)}, "AGENTS.md")) }],
-        [],
-      );
-      let diagnostic = null;
-      let failure = null;
-      Object.assign(admission.server, { binding: null });
-      try {
-        await turn.runOpenCodeTurn(
-          admission.server,
-          admission.sessionId,
-          { id: "run_11111111-1111-4111-8111-111111111111", contextHash: "sha256:" + "a".repeat(64) },
-          "event_22222222-2222-4222-8222-222222222222",
-          "STAGE",
-          null,
-          [],
-          "Return the canonical event array.",
-          null,
-          value => { diagnostic = value; },
-        );
-      } catch (error) {
-        failure = String(error);
-      } finally {
-        await o.stopOpenCodeServer(admission.server);
-      }
-      console.log(JSON.stringify({ diagnostic, failure }));
-    `,
-      providerEnvironment(binary),
-    ) as {
-      diagnostic: {
-        outcome: string;
-        failurePhase: string;
-        formatRepairAttempted: boolean;
-      } | null;
-      failure: string | null;
-    };
+    const output = runScenario<ScenarioOutputs["transport-fence"]>("transport-fence", [state, workspace], providerEnvironment(binary));
 
     expect(output.failure).toContain("matching admitted permissions");
     expect(output.diagnostic).toMatchObject({
@@ -1358,81 +982,7 @@ describe("OpenCode shell", () => {
         },
       ],
     });
-    const output = bunEval(
-      `
-      const o = await import("./src/shell/opencode.ts");
-      const turn = await import("./src/shell/opencode-turn.ts");
-      const runtime = await import("./src/shell/runtime.ts");
-      const repository = await import("./src/shell/repository.ts");
-      const admission = await o.admitProductiveOpenCode(
-        ${JSON.stringify(state)}, ${JSON.stringify(workspace)},
-        { providerID: "opencode", id: "glm-5.3-flash-free" }, process.env, "STAGE", null,
-        [{ authorityLayer: "P1", repositoryPath: "AGENTS.md",
-          sha256: runtime.sha256(repository.readWorkingTreeFile(${JSON.stringify(workspace)}, "AGENTS.md")) }],
-        [],
-      );
-      const fs = await import("node:fs");
-      const noPrompt = () => !fs.existsSync(${JSON.stringify(promptRecordPath)});
-      const run = { id: "run_11111111-1111-4111-8111-111111111111", contextHash: "sha256:" + "a".repeat(64) };
-      const trigger = "event_22222222-2222-4222-8222-222222222222";
-      const refuse = async capture => {
-        try {
-          await turn.runOpenCodeTurn(admission.server, admission.sessionId, run, trigger,
-            "STAGE", null, [], "Return the canonical event array.", null, () => {}, undefined,
-            capture, () => {});
-          return null;
-        } catch (error) { return String(error); }
-      };
-      const missingCapture = await refuse(undefined);
-      const missingNoPrompt = noPrompt();
-      const rejectedCapture = await refuse(async event => {
-        if (event.phase === "PREPARED") throw new TypeError("PREPARED acknowledgment rejected");
-      });
-      const rejectedNoPrompt = noPrompt();
-      let delayedNoPrompt = false;
-      let owned = true;
-      const cancellation = new AbortController();
-      const captures = [];
-      let diagnostic = null;
-      let failure = null;
-      try {
-        await turn.runOpenCodeTurn(
-          admission.server, admission.sessionId,
-          { id: "run_11111111-1111-4111-8111-111111111111", contextHash: "sha256:" + "a".repeat(64) },
-          "event_22222222-2222-4222-8222-222222222222", "STAGE", null, [],
-          "Return the canonical event array.", null, value => { diagnostic = value; }, undefined,
-          async event => {
-            captures.push(event.phase);
-            if (event.phase === "PREPARED") {
-              await Bun.sleep(25);
-              delayedNoPrompt = noPrompt();
-              owned = false;
-              cancellation.abort(new TypeError("owner retired during PREPARED"));
-            }
-          },
-          () => { if (!owned) throw new TypeError("owner retired during PREPARED"); },
-          cancellation.signal,
-        );
-      } catch (error) { failure = String(error); }
-      finally { await o.stopOpenCodeServer(admission.server); }
-      console.log(JSON.stringify({ captures, diagnostic, failure, missingCapture, missingNoPrompt,
-        rejectedCapture, rejectedNoPrompt, delayedNoPrompt }));
-    `,
-      providerEnvironment(binary),
-    ) as {
-      captures: string[];
-      missingCapture: string | null;
-      missingNoPrompt: boolean;
-      rejectedCapture: string | null;
-      rejectedNoPrompt: boolean;
-      delayedNoPrompt: boolean;
-      diagnostic: {
-        outcome: string;
-        failurePhase: string;
-        formatRepairAttempted: boolean;
-      } | null;
-      failure: string | null;
-    };
+    const output = runScenario<ScenarioOutputs["capture-fence"]>("capture-fence", [state, workspace, promptRecordPath], providerEnvironment(binary));
     expect(output.missingCapture).toContain("STAGE requires durable PREPARED capture");
     expect(output.missingNoPrompt).toBe(true);
     expect(output.rejectedCapture).toContain("PREPARED acknowledgment rejected");
@@ -1469,67 +1019,7 @@ describe("OpenCode shell", () => {
           },
         ],
       });
-      const output = bunEval(
-        `
-      const o = await import("./src/shell/opencode.ts");
-      const turn = await import("./src/shell/opencode-turn.ts");
-      const runtime = await import("./src/shell/runtime.ts");
-      const repository = await import("./src/shell/repository.ts");
-      const fs = await import("node:fs");
-      const boundary = ${JSON.stringify(boundary)};
-      const admittedModels = [];
-      const promptRecordPath = ${JSON.stringify(promptRecordPath)};
-      const admission = await o.admitProductiveOpenCode(
-        ${JSON.stringify(state)}, ${JSON.stringify(workspace)},
-        { providerID: "opencode", id: "glm-5.3-flash-free" }, process.env, "STAGE", null,
-        [{ authorityLayer: "P1", repositoryPath: "AGENTS.md",
-          sha256: runtime.sha256(repository.readWorkingTreeFile(${JSON.stringify(workspace)}, "AGENTS.md")) }],
-        [],
-      );
-      let owned = true;
-      const cancellation = new AbortController();
-      const captures = [];
-      let diagnostic = null;
-      let failure = null;
-      try {
-        await turn.runOpenCodeTurn(
-          admission.server, admission.sessionId,
-          { id: "run_11111111-1111-4111-8111-111111111111", contextHash: "sha256:" + "a".repeat(64) },
-          "event_22222222-2222-4222-8222-222222222222", "STAGE", null, [],
-          "Return the canonical event array.", null, value => { diagnostic = value; }, undefined,
-          async event => {
-            captures.push(event.phase === "PREPARED" ? event.kind + ":" + event.phase : event.phase);
-            if (event.phase === "PREPARED") admittedModels.push(event.admittedModel);
-            if (boundary === "REPAIR" && event.phase === "PREPARED" && event.kind === "FORMAT_REPAIR") {
-              await Promise.resolve();
-              owned = false;
-              cancellation.abort(new TypeError("owner retired at " + boundary));
-            }
-          },
-          () => {
-            if (boundary === "RESEND" && fs.existsSync(promptRecordPath)) {
-              owned = false;
-              cancellation.abort(new TypeError("owner retired at " + boundary));
-            }
-            if (!owned) throw new TypeError("owner retired at " + boundary);
-          },
-          cancellation.signal,
-        );
-      } catch (error) { failure = String(error); }
-      finally { await o.stopOpenCodeServer(admission.server); }
-      console.log(JSON.stringify({ captures, admittedModels, diagnostic, failure }));
-    `,
-        providerEnvironment(binary),
-      ) as {
-        captures: string[];
-        admittedModels: { providerID: string; id: string }[];
-        diagnostic: {
-          outcome: string;
-          failurePhase: string;
-          formatRepairAttempted: boolean;
-        } | null;
-        failure: string | null;
-      };
+      const output = runScenario<ScenarioOutputs["late-retirement"]>("late-retirement", [state, workspace, promptRecordPath, boundary], providerEnvironment(binary));
       expect(output.failure).toContain("owner retired at " + boundary);
       expect(output.admittedModels).toEqual(
         Array.from({ length: boundary === "REPAIR" ? 2 : 1 }, () => ({
@@ -1582,75 +1072,7 @@ describe("OpenCode shell", () => {
       ],
     });
 
-    const output = bunEval(
-      `
-      const o = await import("./src/shell/opencode.ts");
-      const turn = await import("./src/shell/opencode-turn.ts");
-      const admission = await o.admitProductiveOpenCode(
-        ${JSON.stringify(state)},
-        ${JSON.stringify(workspace)},
-        { providerID: "opencode", id: "glm-5.3-flash-free" },
-        process.env,
-        "STAGE",
-        null,
-          [{
-            authorityLayer: "P1",
-            repositoryPath: "AGENTS.md",
-            sha256: (await import("./src/shell/runtime.ts")).sha256(
-              (await import("./src/shell/repository.ts")).readWorkingTreeFile(
-                ${JSON.stringify(workspace)},
-                "AGENTS.md",
-              ),
-            ),
-          }],
-        [],
-      );
-        const server = admission.server;
-        try {
-          const sessionID = admission.sessionId;
-        const run = {
-          id: "run_11111111-1111-4111-8111-111111111111",
-          contextHash: "sha256:" + "a".repeat(64),
-        };
-        let diagnostics = null;
-        const events = await turn.runOpenCodeTurn(
-          server,
-          sessionID,
-          run,
-          "event_22222222-2222-4222-8222-222222222222",
-          "STAGE",
-          null,
-          [],
-          "Return events.",
-          null,
-          (record) => {
-            diagnostics = record;
-          },
-        );
-        const session = await server.client.session.get({ sessionID });
-        const context = await server.client.session.context({ sessionID });
-        console.log(JSON.stringify({
-          events,
-          diagnostics,
-          permissions: session.permissions,
-          userPrompts: context.filter((message) => message.type === "user").length,
-        }));
-      } finally {
-        await o.stopOpenCodeServer(server);
-      }
-    `,
-      providerEnvironment(binary),
-    ) as {
-      events: unknown[];
-      diagnostics: {
-        outcome: string;
-        formatRepairAttempted: boolean;
-        formatRepairSucceeded: boolean | null;
-        failurePhase: string | null;
-      };
-      permissions: unknown[];
-      userPrompts: number;
-    };
+    const output = runScenario<ScenarioOutputs["repair"]>("repair", [state, workspace], providerEnvironment(binary));
 
     expect(output.events).toEqual([
       {
@@ -1700,75 +1122,7 @@ describe("OpenCode shell", () => {
       stderr: ["provider emitted must-not-leak", longTail],
     });
 
-    const output = bunEval(
-      `
-      const o = await import("./src/shell/opencode.ts");
-      const turn = await import("./src/shell/opencode-turn.ts");
-      const admission = await o.admitProductiveOpenCode(
-        ${JSON.stringify(state)},
-        ${JSON.stringify(workspace)},
-        { providerID: "opencode", id: "glm-5.3-flash-free" },
-        process.env,
-        "STAGE",
-        null,
-          [{
-            authorityLayer: "P1",
-            repositoryPath: "AGENTS.md",
-            sha256: (await import("./src/shell/runtime.ts")).sha256(
-              (await import("./src/shell/repository.ts")).readWorkingTreeFile(
-                ${JSON.stringify(workspace)},
-                "AGENTS.md",
-              ),
-            ),
-          }],
-        [],
-      );
-        const server = admission.server;
-        try {
-          const sessionID = admission.sessionId;
-        const run = {
-          id: "run_11111111-1111-4111-8111-111111111111",
-          contextHash: "sha256:" + "a".repeat(64),
-        };
-        let diagnostics = null;
-        let stderrText = null;
-        let failure = null;
-        try {
-          await turn.runOpenCodeTurn(
-            server,
-            sessionID,
-            run,
-            "event_22222222-2222-4222-8222-222222222222",
-            "STAGE",
-            null,
-            [],
-            "Return events.",
-            null,
-            (record, stderr) => {
-              diagnostics = record;
-              stderrText = stderr === null ? null : new TextDecoder().decode(stderr);
-            },
-          );
-        } catch (error) {
-          failure = error instanceof Error ? error.message : String(error);
-        }
-        console.log(JSON.stringify({ diagnostics, stderrText, failure }));
-      } finally {
-        await o.stopOpenCodeServer(server);
-      }
-    `,
-      providerEnvironment(binary),
-    ) as {
-      diagnostics: {
-        outcome: string;
-        formatRepairAttempted: boolean;
-        formatRepairSucceeded: boolean | null;
-        failurePhase: string | null;
-        exceptionMessage: string | null;
-      };
-      stderrText: string | null;
-      failure: string | null;
-    };
+    const output = runScenario<ScenarioOutputs["diagnostics"]>("diagnostics", [state, workspace], providerEnvironment(binary));
 
     expect(output.diagnostics).toMatchObject({
       outcome: "INVALID_OUTPUT",
@@ -1804,41 +1158,11 @@ describe("OpenCode shell", () => {
         method: "oauth",
       }],
     });
-    const output = bunEval(
-      `
-      const o = await import("./src/shell/opencode.ts");
-      const turn = await import("./src/shell/opencode-turn.ts");
-      const runtime = await import("./src/shell/runtime.ts");
-      const repository = await import("./src/shell/repository.ts");
-      const admission = await o.admitProductiveOpenCode(
-        ${JSON.stringify(state)}, ${JSON.stringify(workspace)},
-        { providerID: "opencode", id: "glm-5.3-flash-free" }, process.env, "STAGE", null,
-        [{ authorityLayer: "P1", repositoryPath: "AGENTS.md",
-          sha256: runtime.sha256(repository.readWorkingTreeFile(${JSON.stringify(workspace)}, "AGENTS.md")) }],
-        [],
-      );
-      let diagnostics = null;
-      let failure = null;
-      try {
-        await turn.runOpenCodeTurn(
-          admission.server, admission.sessionId,
-          { id: "run_11111111-1111-4111-8111-111111111111", contextHash: "sha256:" + "a".repeat(64) },
-          "event_22222222-2222-4222-8222-222222222222", "STAGE", null, [],
-          "Return the canonical event array.", null,
-          record => { diagnostics = record; },
-        );
-      } catch (error) { failure = error instanceof Error ? error.message : String(error); }
-      await o.stopOpenCodeServer(admission.server);
-      console.log(JSON.stringify({ diagnostics, failure }));
-    `,
-      providerEnvironment(binary),
-    ) as {
-      diagnostics: { exceptionMessage: string | null };
-      failure: string | null;
-    };
+    const output = runScenario<ScenarioOutputs["quota"]>("quota", [state, workspace], providerEnvironment(binary));
     // The canonical ProviderDiagnosticRecord carries bounded code/status/retry
     // facts only; retryAfter is normalized to `retry`. Quota is no longer part
     // of the canonical failure evidence under the current diagnostic contract.
+    if (output.diagnostics === null) throw new TypeError("quota turn emitted no canonical diagnostic");
     expect(output.diagnostics.exceptionMessage).toContain("provider.free-limit");
     expect(output.diagnostics.exceptionMessage).toContain("retry=60");
     expect(output.failure).toContain("provider.free-limit");
@@ -1881,52 +1205,7 @@ describe("OpenCode shell", () => {
         method: "oauth",
       }],
     });
-    const output = bunEval(
-      `
-      const o = await import("./src/shell/opencode.ts");
-      const turn = await import("./src/shell/opencode-turn.ts");
-      const runtime = await import("./src/shell/runtime.ts");
-      const repository = await import("./src/shell/repository.ts");
-      const admission = await o.admitProductiveOpenCode(
-        ${JSON.stringify(state)}, ${JSON.stringify(workspace)},
-        { providerID: "opencode", id: "glm-5.3-flash-free" }, process.env, "STAGE", null,
-        [{ authorityLayer: "P1", repositoryPath: "AGENTS.md",
-          sha256: runtime.sha256(repository.readWorkingTreeFile(${JSON.stringify(workspace)}, "AGENTS.md")) }],
-        [],
-      );
-      const diagnostics = [];
-      let first = null;
-      let failure = null;
-      try {
-        first = await turn.runOpenCodeTurn(
-          admission.server, admission.sessionId,
-          { id: "run_11111111-1111-4111-8111-111111111111", contextHash: "sha256:" + "a".repeat(64) },
-          "event_22222222-2222-4222-8222-222222222222", "STAGE", null, [],
-          "Return the canonical event array.", null,
-          record => { diagnostics.push(record); },
-        );
-        await turn.runOpenCodeTurn(
-          admission.server, admission.sessionId,
-          { id: "run_33333333-3333-4333-8333-333333333333", contextHash: "sha256:" + "b".repeat(64) },
-          "event_44444444-4444-4444-8444-444444444444", "STAGE", null, [],
-          "Return the second canonical event array.", null,
-          record => { diagnostics.push(record); },
-        );
-      } catch (error) { failure = error instanceof Error ? error.message : String(error); }
-      await o.stopOpenCodeServer(admission.server);
-      console.log(JSON.stringify({ first, failure, diagnostics }));
-    `,
-      providerEnvironment(binary),
-    ) as {
-      first: unknown[] | null;
-      failure: string | null;
-      diagnostics: Array<{
-        outcome: string;
-        formatRepairAttempted: boolean;
-        failurePhase: string | null;
-        exceptionMessage: string | null;
-      }>;
-    };
+    const output = runScenario<ScenarioOutputs["terminal-failure"]>("terminal-failure", [state, workspace, promptRecordPath, String(attributable)], providerEnvironment(binary));
     const promptRecord = JSON.parse(readFileSync(promptRecordPath, "utf8")) as {
       count: number;
     };
@@ -1965,98 +1244,14 @@ describe("OpenCode shell", () => {
   };
 
   it("EV-T01 uses the same evidence offer for productive and format-repair contracts", () => {
-    const output = bunEval(`
-      const o=await import("./src/shell/opencode.ts");
-      const turn=await import("./src/shell/opencode-turn.ts");
-      const ref={relativePath:"validation/test.txt",sha256:"sha256:"+"a".repeat(64),mediaType:"text/plain"};
-      const findingId="review_00000000-0000-4000-8000-000000000001";
-      const readSchema=text=>JSON.parse(text.split("Canonical role-specific RunEventPayload JSON Schema: ")[1]);
-      const results=[];
-      for(const role of ["STAGE","REVIEWER"]) for(const offered of [[],[ref]]) {
-        const context={admittedEvidenceRefs:offered,...(role==="REVIEWER"?{qaFindingIds:[findingId]}:{})};
-        const projection=turn.providerOutputProjectionForRole(role,context);
-        const payload=(refs)=>role==="STAGE"?{tag:"AGENT_MESSAGE_FINAL",text:"src/target.ts:1",evidence:refs}:
-          {tag:"REVIEW_PASSED",minimumChange:"MINIMUM_SUFFICIENT",minimumChangeSummary:null,evidence:[],
-            qaAssessments:[{findingId,verdict:"SATISFIED",rationale:"inspect",evidence:refs}]};
-        const accepts=(value)=>{try{projection.parseEvent(value);return true;}catch{return false;}};
-        const foreign=payload([{...ref,relativePath:"src/target.ts"}]);
-        const productive=readSchema(turn.productiveRequestText(projection,"Research"));
-        const repair=readSchema(turn.formatRepairPrompt(projection));
-        results.push({role,offered:offered.length,same:JSON.stringify(productive)===JSON.stringify(repair),
-          admitted:accepts(payload(offered)),empty:accepts(payload([])),exact:accepts(payload([ref]))===Boolean(offered.length),
-          refused:[foreign,payload([{...ref,relativePath:"validation/foreign.txt"}]),payload([{...ref,sha256:"sha256:"+"b".repeat(64)}])].every(value=>!accepts(value)),
-          historical:projection.canonicalParseEvent(foreign).tag===foreign.tag});
-      }
-      console.log(JSON.stringify(results));
-    `);
+    const output = runScenario<ScenarioOutputs["evidence-contract"]>("evidence-contract", []);
     expect(output).toEqual(["STAGE","REVIEWER"].flatMap(role=>[0,1].map(offered=>({
       role,offered,same:true,admitted:true,empty:true,exact:true,refused:true,historical:true,
     }))));
   });
 
   it("U2-DEC06-PROPOSAL-PRODUCTIVE-REPAIR-STAGE", () => {
-    const output = bunEval(
-      `
-      const o = await import("./src/shell/opencode.ts");
-      const turn = await import("./src/shell/opencode-turn.ts");
-      const tuple = {
-        role: "GOVERNANCE", authorityLayer: "P2",
-        targetPath: "docs/product.md", baseSha256: null,
-      };
-      const projection = turn.providerOutputProjectionForRole("STAGE", {
-        admittedProposalTuples: [tuple],
-      });
-      const legacy = turn.providerOutputProjectionForRole("STAGE");
-      const proposal = {
-        tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: "docs/product.md",
-        baseSha256: null, role: "GOVERNANCE", authorityLayer: "P2",
-        unifiedDiff: "--- a/docs/product.md\\n+++ b/docs/product.md\\n@@ -1 +1 @@\\n-old\\n+new\\n",
-        rationale: "correlated proposal",
-      };
-      const refuse = (value) => {
-        try { projection.parseEvent(value); return null; }
-        catch (error) { return error instanceof Error ? error.message.slice(0, 90) : String(error); }
-      };
-      const wrongLayer = { ...proposal, authorityLayer: "P4" };
-      const malformed = { ...proposal, tag: "NOT_A_CANONICAL_TAG" };
-      const canonicalAccepts = (value) => {
-        try { return projection.canonicalParseEvent(value).tag; }
-        catch (error) { return null; }
-      };
-      console.log(JSON.stringify({
-        role: projection.role,
-        tuples: projection.context.admittedProposalTuples?.length ?? null,
-        legacyTuples: legacy.context.admittedProposalTuples === undefined,
-        schemaCorrelated: projection.schemaText.includes("docs/product.md") &&
-          projection.schemaText.includes("GOVERNANCE"),
-        admitted: projection.parseEvent(proposal).tag === "ARTIFACT_PROPOSAL_CREATED",
-        wrongLayer: refuse(wrongLayer),
-        wrongPath: refuse({ ...proposal, targetPath: "docs/requirements.md" }),
-        wrongBase: refuse({ ...proposal, baseSha256: "sha256:" + "a".repeat(64) }),
-        // Role-agnostic canonical parse admits the valid-shaped wrong tuple;
-        // only the contextual parse refuses it, as a distinct admission refusal.
-        canonicalAcceptsWrongLayer: canonicalAccepts(wrongLayer),
-        canonicalRefusesMalformed: canonicalAccepts(malformed) === null,
-        tagAdmitted: projection.tags.includes("ARTIFACT_PROPOSAL_CREATED"),
-        repairUsesContext: turn.providerOutputProjectionForRole("STAGE", {
-          admittedProposalTuples: [tuple],
-        }).schemaText === projection.schemaText,
-      }));
-    `,
-    ) as {
-      role: string;
-      tuples: number | null;
-      legacyTuples: boolean;
-      schemaCorrelated: boolean;
-      admitted: boolean;
-      wrongLayer: string | null;
-      wrongPath: string | null;
-      wrongBase: string | null;
-      canonicalAcceptsWrongLayer: string | null;
-      canonicalRefusesMalformed: boolean;
-      tagAdmitted: boolean;
-      repairUsesContext: boolean;
-    };
+    const output = runScenario<ScenarioOutputs["proposal-stage"]>("proposal-stage", []);
     expect(output.role).toBe("STAGE");
     expect(output.tuples).toBe(1);
     expect(output.legacyTuples).toBe(true);
@@ -2072,74 +1267,7 @@ describe("OpenCode shell", () => {
   });
 
   it("U2-DEC06-PROPOSAL-PRODUCTIVE-REPAIR-EXECUTION", () => {
-    const output = bunEval(
-      `
-      const o = await import("./src/shell/opencode.ts");
-      const turn = await import("./src/shell/opencode-turn.ts");
-      const finding = "review_11111111-1111-4111-8111-111111111111";
-      const reviewer = turn.providerOutputProjectionForRole("REVIEWER", {
-        qaFindingIds: [finding],
-      });
-      const ordinaryReviewer = turn.providerOutputProjectionForRole("REVIEWER");
-      const builder = turn.providerOutputProjectionForRole("BUILDER", {
-        admittedGateIds: ["test"],
-      });
-      const checkpoint = { tag: "GATE_CHECKPOINT_REQUESTED", gateId: "test" };
-      const unsignedCheckpoint = { ...checkpoint, gateId: "architecture" };
-      const admit = (projection, value) => {
-        try { projection.parseEvent(value); return true; }
-        catch { return false; }
-      };
-      const ordinaryVerdict = {
-        tag: "REVIEW_PASSED", evidence: [],
-        minimumChange: "MINIMUM_SUFFICIENT", minimumChangeSummary: null,
-      };
-      const qaVerdict = {
-        ...ordinaryVerdict,
-        qaAssessments: [{ findingId: finding, verdict: "SATISFIED",
-          rationale: "checked", evidence: [] }],
-      };
-      const accept = (value, projection) => {
-        try { projection.parseEvent(value); return true; }
-        catch { return false; }
-      };
-      console.log(JSON.stringify({
-        builderTags: turn.providerOutputProjectionForRole("BUILDER").tags,
-        reviewerTags: reviewer.tags,
-        remediatedTags: turn.providerOutputProjectionForRole("REMEDIATOR").tags,
-        exactFinding: accept(qaVerdict, reviewer),
-        missingFinding: accept({ ...qaVerdict, qaAssessments: [] }, reviewer),
-        foreignFinding: accept({ ...qaVerdict, qaAssessments: [{
-          ...qaVerdict.qaAssessments[0],
-          findingId: "review_22222222-2222-4222-8222-222222222222",
-        }] }, reviewer),
-        submitNotProviderOutput: !reviewer.tags.includes("SUBMIT"),
-        schemaConstrained: reviewer.schemaText.includes(finding),
-        gateByteConstrained: builder.schemaText.includes('"const":"test"') &&
-          builder.schemaText.includes("GATE_CHECKPOINT_REQUESTED"),
-        signedGateAdmitted: admit(builder, checkpoint),
-        unsignedGateRefused: admit(builder, unsignedCheckpoint),
-        ordinaryVerdictAdmitted: admit(ordinaryReviewer, ordinaryVerdict),
-        qaForbiddenOrdinary: admit(ordinaryReviewer, qaVerdict),
-        qaAdmittedLinked: admit(reviewer, qaVerdict),
-      }));
-    `,
-    ) as {
-      builderTags: string[];
-      reviewerTags: string[];
-      remediatedTags: string[];
-      exactFinding: boolean;
-      missingFinding: boolean;
-      foreignFinding: boolean;
-      submitNotProviderOutput: boolean;
-      schemaConstrained: boolean;
-      gateByteConstrained: boolean;
-      signedGateAdmitted: boolean;
-      unsignedGateRefused: boolean;
-      ordinaryVerdictAdmitted: boolean;
-      qaForbiddenOrdinary: boolean;
-      qaAdmittedLinked: boolean;
-    };
+    const output = runScenario<ScenarioOutputs["proposal-execution"]>("proposal-execution", []);
     expect(output.builderTags).toContain("GATE_CHECKPOINT_REQUESTED");
     expect(output.reviewerTags).toContain("REVIEW_PASSED");
     expect(output.reviewerTags).not.toContain("GATE_CHECKPOINT_REQUESTED");
@@ -2162,21 +1290,7 @@ describe("OpenCode shell", () => {
   it("U2-P10-PROVIDER-FAILURE-DETAIL", () => {
     terminalProviderFailure(true);
     terminalProviderFailure(false);
-    const detail = bunEval(
-      `
-      const o = await import("./src/shell/opencode.ts");
-      const turn = await import("./src/shell/opencode-turn.ts");
-      const base = { promptId: "p", providerSessionId: "s" };
-      console.log(JSON.stringify({
-        exact: turn.providerFailureDetailText({ ...base, message: "account limit",
-          code: "provider.free-limit", status: "429", retry: "60" }),
-        generic: turn.providerFailureDetailText({ ...base, message: "",
-          code: null, status: null, retry: null }),
-        messageOnly: turn.providerFailureDetailText({ ...base, message: "turn failed",
-          code: null, status: null, retry: null }),
-      }));
-    `,
-    ) as { exact: string; generic: string; messageOnly: string };
+    const detail = runScenario<ScenarioOutputs["failure-detail"]>("failure-detail", []);
     expect(detail.exact).toBe(
       "account limit [code=provider.free-limit, status=429, retry=60]",
     );
@@ -2190,20 +1304,7 @@ describe("OpenCode shell", () => {
     const record = join(workspace, "guided-login-record.json");
     const binary = createFakeOpenCode(workspace, { loginRecordPath: record });
 
-    const output = bunEval(
-      `
-      const account = await import("./src/shell/opencode-account.ts");
-      const result = await account.loginOpenCodeProviderInteractive(
-        ${JSON.stringify(state)},
-        process.env,
-      );
-      console.log(JSON.stringify({ result, record: JSON.parse(await Bun.file(${JSON.stringify(record)}).text()) }));
-    `,
-      providerEnvironment(binary),
-    ) as {
-      result: { exitCode: number };
-      record: { argv: string[]; cwd: string; OPENCODE_DB: string };
-    };
+    const output = runScenario<ScenarioOutputs["guided-login"]>("guided-login", [state, record], providerEnvironment(binary));
 
     expect(output.result.exitCode).toBe(0);
     expect(output.record.argv).toEqual(["--standalone", "auth", "login"]);
@@ -2269,110 +1370,7 @@ materialRefs = ["AGENTS.md"]
       ],
     });
 
-    const output = bunEval(
-      `
-      const cli = await import("./src/cli.ts");
-      const cfg = await import("./src/shell/config.ts");
-      const setup = await import("./src/shell/setup.ts");
-      const env = {
-        ...process.env,
-        HOME: ${JSON.stringify(workspace)},
-        PONTIVUS_ORDER_STATE_ROOT: ${JSON.stringify(state)},
-        PONTIVUS_ORDER_OPENCODE_BIN: ${JSON.stringify(binary)},
-      };
-      const answers = ["1", ${JSON.stringify(workspace)}, "", ""];
-      const stdout = [];
-      const first = await cli.runCli(
-        ["setup"],
-        env,
-        (value) => stdout.push(value),
-        () => {},
-        async () => answers.shift() ?? "",
-      );
-      const config = cfg.readOrderConfig(${JSON.stringify(state)});
-      const second = await cli.runCli(
-        ["setup"],
-        env,
-        (value) => stdout.push(value),
-        () => {},
-        async () => { throw new Error("valid setup must not prompt"); },
-      );
-      const repository = await import("./src/shell/documentation-git.ts");
-      const root = ${JSON.stringify(workspace)};
-      const git = (...args) => {
-        const result = Bun.spawnSync(["git", "-C", root, "config", "--local", ...args]);
-        if (result.exitCode !== 0) throw new Error("fixture Git config mutation failed");
-      };
-      git("--unset-all", "user.email");
-      const repairPrompts = [];
-      const repairAnswers = ["repaired@example.invalid", "yes"];
-      const repaired = await cli.runCli(
-        ["setup"], env, (value) => stdout.push(value), () => {},
-        async (prompt) => { repairPrompts.push(prompt); return repairAnswers.shift() ?? ""; },
-      );
-      const repairedIdentity = await repository.repositoryLocalIdentity(root);
-      git("--unset-all", "user.name");
-      git("--unset-all", "user.email");
-      const cancelAnswers = ["Cancelled Name", "cancelled@example.invalid", "no"];
-      const cancelled = await cli.runCli(
-        ["setup"], env, (value) => stdout.push(value), () => {},
-        async () => cancelAnswers.shift() ?? "",
-      );
-      const cancelledIdentity = await repository.repositoryLocalIdentity(root);
-      const bothAnswers = ["Restored Name", "restored@example.invalid", "yes"];
-      const bothRepaired = await cli.runCli(
-        ["setup"], env, (value) => stdout.push(value), () => {},
-        async () => bothAnswers.shift() ?? "",
-      );
-      const bothIdentity = await repository.repositoryLocalIdentity(root);
-      git("--add", "user.name", "Duplicate Name");
-      const ambiguousBefore = await repository.repositoryLocalIdentity(root);
-      let ambiguousError = "";
-      try {
-        await cli.runCli(["setup"], env, (value) => stdout.push(value), () => {},
-          async () => { throw new Error("ambiguous identity must not prompt for replacement"); });
-      } catch (error) { ambiguousError = String(error); }
-      const ambiguousAfter = await repository.repositoryLocalIdentity(root);
-      git("--fixed-value", "--unset-all", "user.name", "Duplicate Name");
-      git("user.email", "invalid" + String.fromCharCode(9) + "identity");
-      const invalidBefore = await repository.repositoryLocalIdentity(root);
-      let invalidError = "";
-      try {
-        await cli.runCli(["setup"], env, (value) => stdout.push(value), () => {},
-          async () => { throw new Error("invalid identity must not prompt for replacement"); });
-      } catch (error) { invalidError = String(error); }
-      const invalidAfter = await repository.repositoryLocalIdentity(root);
-      console.log(JSON.stringify({ first, second, config, stdout, repaired, repairPrompts,
-        ambiguousBefore, ambiguousAfter, ambiguousError, invalidBefore, invalidAfter, invalidError,
-        repairedIdentity, cancelled, cancelledIdentity, bothRepaired, bothIdentity,
-        retainedConfig: cfg.readOrderConfig(${JSON.stringify(state)}) }));
-    `,
-      providerEnvironment(binary),
-    ) as {
-      first: number;
-      second: number;
-      config: {
-        version: 4;
-        model: { providerID: string; id: string };
-        repositoryRoots: string[];
-        referenceRoots: string[];
-      };
-      stdout: string[];
-      repaired: number;
-      repairPrompts: string[];
-      repairedIdentity: unknown;
-      cancelled: number;
-      cancelledIdentity: unknown;
-      bothRepaired: number;
-      bothIdentity: unknown;
-      retainedConfig: unknown;
-      ambiguousBefore: unknown;
-      ambiguousAfter: unknown;
-      ambiguousError: string;
-      invalidBefore: unknown;
-      invalidAfter: unknown;
-      invalidError: string;
-    };
+    const output = runScenario<ScenarioOutputs["setup"]>("setup", [workspace, state], providerEnvironment(binary));
 
     expect(output.first).toBe(0);
     expect(output.second).toBe(0);
@@ -2494,41 +1492,7 @@ materialRefs = ["AGENTS.md"]
     );
     chmodSync(configPath, 0o600);
 
-    const output = bunEval(
-      `
-      const cfg = await import("./src/shell/config.ts");
-      const setup = await import("./src/shell/setup.ts");
-      const env = {
-        ...process.env,
-        HOME: ${JSON.stringify(home)},
-        PONTIVUS_ORDER_STATE_ROOT: ${JSON.stringify(state)},
-        PONTIVUS_ORDER_OPENCODE_BIN: ${JSON.stringify(binary)},
-      };
-      const stdout = [];
-      const code = await setup.runInstallerGuidedSetup(
-        env,
-        (value) => stdout.push(value),
-        async () => { throw new Error("v3→v4 migration must not prompt"); },
-        true,
-        { snapshot: cfg.captureInstallerConfigSnapshot(${JSON.stringify(state)}), onPublished: () => {} },
-      );
-      console.log(JSON.stringify({
-        code,
-        config: cfg.readOrderConfig(${JSON.stringify(state)}),
-        stdout,
-      }));
-    `,
-      providerEnvironment(binary),
-    ) as {
-      code: number;
-      config: {
-        version: 4;
-        model: { providerID: string; id: string } | null;
-        repositoryRoots: string[];
-        referenceRoots: string[];
-      };
-      stdout: string[];
-    };
+    const output = runScenario<ScenarioOutputs["v3-migration"]>("v3-migration", [home, state], providerEnvironment(binary));
 
     expect(output.code).toBe(0);
     expect(output.config).toEqual({
@@ -2581,58 +1545,7 @@ materialRefs = ["AGENTS.md"]
     );
     chmodSync(configPath, 0o600);
 
-    const output = bunEval(
-      `
-      const cfg = await import("./src/shell/config.ts");
-      const project = await import("./src/shell/project.ts");
-      const setup = await import("./src/shell/setup.ts");
-      const env = {
-        ...process.env,
-        HOME: ${JSON.stringify(home)},
-        PONTIVUS_ORDER_STATE_ROOT: ${JSON.stringify(state)},
-        PONTIVUS_ORDER_OPENCODE_BIN: ${JSON.stringify(binary)},
-      };
-      const stdout = [];
-      const created = [];
-      const code = await setup.runInstallerGuidedSetup(
-        env,
-        (value) => stdout.push(value),
-        async () => { throw new Error("unchanged exact legacy target must not prompt"); },
-        true,
-        { snapshot: cfg.captureInstallerConfigSnapshot(${JSON.stringify(state)}), onPublished: () => {} },
-        (custody) => created.push({ path: custody.path, identified: custody.identity !== null }),
-      );
-      console.log(JSON.stringify({
-        code,
-        created,
-        config: cfg.readOrderConfig(${JSON.stringify(state)}),
-        manifest: await project.loadValidatedProjectManifest(${JSON.stringify(workspace)}),
-        stdout,
-      }));
-    `,
-      providerEnvironment(binary),
-    ) as {
-      code: number;
-      created: { path: string; identified: boolean }[];
-      config: {
-        version: 4;
-        model: { providerID: string; id: string };
-        repositoryRoots: string[];
-        referenceRoots: string[];
-      };
-      manifest: {
-        projectId: string;
-        authority: {
-          p1: string[];
-          p2: string[];
-          p3: string[];
-          p4: string[];
-          p5: string[];
-          p6: string[];
-        };
-      };
-      stdout: string[];
-    };
+    const output = runScenario<ScenarioOutputs["exact-v1"]>("exact-v1", [home, state, workspace], providerEnvironment(binary));
 
     expect(output.code).toBe(0);
     expect(output.created).toEqual([
@@ -2723,68 +1636,7 @@ materialRefs = ["AGENTS.md"]
     );
     chmodSync(configPath, 0o600);
 
-    const output = bunEval(
-      `
-      const { Database } = await import("bun:sqlite");
-      const cli = await import("./src/cli.ts");
-      const cfg = await import("./src/shell/config.ts");
-      const runtime = await import("./src/shell/runtime.ts");
-      const setup = await import("./src/shell/setup.ts");
-      const legacy = new Database(
-        runtime.statePaths(${JSON.stringify(state)}).database,
-        { create: true, strict: true },
-      );
-      legacy.exec("CREATE TABLE workItems(repositoryRoot TEXT NOT NULL) STRICT;");
-      legacy.query("INSERT INTO workItems(repositoryRoot) VALUES (?1);")
-        .run(${JSON.stringify(workspace)});
-      legacy.exec("PRAGMA user_version = 1;");
-      legacy.close();
-
-      const env = {
-        ...process.env,
-        HOME: ${JSON.stringify(home)},
-        PONTIVUS_ORDER_STATE_ROOT: ${JSON.stringify(state)},
-        PONTIVUS_ORDER_OPENCODE_BIN: ${JSON.stringify(binary)},
-      };
-      const stdout = [];
-      let cliLegacyError = null;
-      try {
-        await cli.runCli(
-          ["setup"],
-          env,
-          (value) => stdout.push(value),
-          () => {},
-          async () => { throw new Error("ordinary setup must reject before prompting"); },
-        );
-      } catch (error) {
-        cliLegacyError = error instanceof Error ? error.message : String(error);
-      }
-      const code = await setup.runInstallerGuidedSetup(
-        env,
-        (value) => stdout.push(value),
-        async () => { throw new Error("valid legacy installer update must not prompt"); },
-        true,
-        { snapshot: cfg.captureInstallerConfigSnapshot(${JSON.stringify(state)}), onPublished: () => {} },
-      );
-      console.log(JSON.stringify({
-        code,
-        cliLegacyError,
-        config: cfg.readOrderConfig(${JSON.stringify(state)}),
-        stdout,
-      }));
-    `,
-      providerEnvironment(binary),
-    ) as {
-      code: number;
-      cliLegacyError: string | null;
-      config: {
-        version: 4;
-        model: { providerID: string; id: string };
-        repositoryRoots: string[];
-        referenceRoots: string[];
-      };
-      stdout: string[];
-    };
+    const output = runScenario<ScenarioOutputs["broad-v1"]>("broad-v1", [home, state, legacyRoot, workspace], providerEnvironment(binary));
 
     expect(output.code).toBe(0);
     expect(output.cliLegacyError).not.toBeNull();
@@ -2805,18 +1657,7 @@ materialRefs = ["AGENTS.md"]
     const record = join(workspace, "login-record.json");
     const binary = createFakeOpenCode(workspace, { loginRecordPath: record });
 
-    const output = bunEval(
-      `
-      const account = await import("./src/shell/opencode-account.ts");
-      const result = await account.loginOpenCodeProvider(
-        ${JSON.stringify(state)},
-        "openai",
-        process.env,
-      );
-      console.log(JSON.stringify(result));
-    `,
-      providerEnvironment(binary),
-    ) as { exitCode: number; cancelled: boolean };
+    const output = runScenario<ScenarioOutputs["login-argv"]>("login-argv", [state], providerEnvironment(binary));
 
     const recordValue = JSON.parse(readFileSync(record, "utf8")) as {
       argv: string[];
@@ -2850,22 +1691,7 @@ materialRefs = ["AGENTS.md"]
   });
 
   it("requests identity encoding on control JSON without touching the event stream", () => {
-    const output = bunEval(`
-      const { providerControlRequestHeaders } = await import("./src/shell/opencode.ts");
-      const json = providerControlRequestHeaders("/api/skill", { Authorization: "Basic abc" });
-      const events = providerControlRequestHeaders("/api/event", { Accept: "text/event-stream" });
-      console.log(JSON.stringify({
-        jsonEncoding: json.get("accept-encoding"),
-        jsonAuthorization: json.get("authorization"),
-        eventEncoding: events.get("accept-encoding"),
-        eventAccept: events.get("accept"),
-      }));
-    `) as {
-      jsonEncoding: string | null;
-      jsonAuthorization: string | null;
-      eventEncoding: string | null;
-      eventAccept: string | null;
-    };
+    const output = runScenario<ScenarioOutputs["control-headers"]>("control-headers", []);
 
     expect(output).toEqual({
       jsonEncoding: "identity",

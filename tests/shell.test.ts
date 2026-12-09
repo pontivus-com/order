@@ -61,9 +61,23 @@ const run = (
   return result;
 };
 
-const bunEval = (code: string, cwd: string): string => {
-  const result = run(["bun", "--eval", code], cwd);
-  return result.stdout.trim();
+const scenarioModule = join(process.cwd(), "tests", "shell-scenarios.ts");
+
+const runScenario = <T>(name: string, args: readonly string[] = []): T => {
+  const result = spawnSync("bun", [scenarioModule, name, ...args], {
+    cwd: process.cwd(),
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_TERMINAL_PROMPT: "0",
+    },
+  });
+  if (result.status !== 0) {
+    throw new Error(result.stderr || result.stdout);
+  }
+  return JSON.parse(result.stdout.trim()) as T;
 };
 
 const initGitRepo = (root: string): string => {
@@ -84,28 +98,21 @@ describe("direct repository-local Git identity", () => {
     const root = tempDir("order-git-identity-");
     initGitRepo(root);
     run(["git","config","--local","--unset","user.email"],root);
-    const output = JSON.parse(bunEval(`
-      const r = await import("./src/shell/repository.ts");
-      const root = ${JSON.stringify(root)};
-      const before = await r.repositoryLocalIdentity(root);
-      const after = await r.repairRepositoryLocalIdentity(root,before,"Order Test","new@example.invalid");
-      let stale = false;
-      try { await r.repairRepositoryLocalIdentity(root,before,"Wrong","wrong@example.invalid"); } catch { stale = true; }
-      console.log(JSON.stringify({before,after,stale,final:await r.repositoryLocalIdentity(root)}));
-    `,process.cwd()));
+    const output = runScenario<{
+      before: unknown;
+      after: unknown;
+      stale: boolean;
+      final: unknown;
+    }>("git-identity-repair", [root]);
     expect(output.before).toEqual({authorNameValues:["Order Test"],authorEmailValues:[]});
     expect(output.after).toEqual({authorNameValues:["Order Test"],authorEmailValues:["new@example.invalid"]});
     expect(output.stale).toBe(true);
     expect(output.final).toEqual(output.after);
     run(["git","config","--local","--add","user.name","Duplicate"],root);
-    const duplicate = JSON.parse(bunEval(`
-      const r = await import("./src/shell/repository.ts");
-      const root = ${JSON.stringify(root)};
-      const before = await r.repositoryLocalIdentity(root);
-      let rejected = false;
-      try { await r.repairRepositoryLocalIdentity(root,before,"Replacement","new@example.invalid"); } catch { rejected = true; }
-      console.log(JSON.stringify({before,rejected,after:await r.repositoryLocalIdentity(root)}));
-    `,process.cwd()));
+    const duplicate = runScenario<{ before: { authorNameValues: string[] }; rejected: boolean; after: unknown }>(
+      "git-identity-duplicate",
+      [root],
+    );
     expect(duplicate.before.authorNameValues).toEqual(["Order Test","Duplicate"]);
     expect(duplicate.rejected).toBe(true);
     expect(duplicate.after).toEqual(duplicate.before);
@@ -120,13 +127,10 @@ describe("direct repository-local Git identity", () => {
     run(["git","config","--local","--unset","user.email"],root);
     run(["git","config","--local","include.path",included],root);
     expect(run(["git","config","--includes","--get","user.name"],root).stdout.trim()).toBe("Included Name");
-    const result=JSON.parse(bunEval(`
-      const r=await import("./src/shell/repository.ts");
-      const root=${JSON.stringify(root)},before=await r.repositoryLocalIdentity(root);
-      const written=await r.repairRepositoryLocalIdentity(root,before,"Direct Name","direct@example.invalid");
-      await r.restoreRepositoryLocalIdentity(root,before,written);
-      console.log(JSON.stringify({before,written,restored:await r.repositoryLocalIdentity(root)}));
-    `,process.cwd()));
+    const result = runScenario<{ before: unknown; written: unknown; restored: unknown }>(
+      "git-identity-include",
+      [root],
+    );
     expect(result.before).toEqual({authorNameValues:[],authorEmailValues:[]});
     expect(result.written).toEqual({authorNameValues:["Direct Name"],authorEmailValues:["direct@example.invalid"]});
     expect(result.restored).toEqual(result.before);
@@ -150,14 +154,8 @@ describe("direct repository-local Git identity", () => {
       'exec '+JSON.stringify(git)+' "$@"',
       "",
     ].join("\n"),{mode:0o755});
-    const exercise=()=>JSON.parse(bunEval(`
-      process.env.PATH=${JSON.stringify(wrapper)}+":"+process.env.PATH;
-      const r=await import("./src/shell/repository.ts");
-      const root=${JSON.stringify(root)},before=await r.repositoryLocalIdentity(root);
-      let failure="";
-      try{await r.repairRepositoryLocalIdentity(root,before,"Repaired Name","repaired@example.invalid")}catch(error){failure=String(error)}
-      console.log(JSON.stringify({before,failure,after:await r.repositoryLocalIdentity(root)}));
-    `,process.cwd()));
+    const exercise = () =>
+      runScenario<{ before: unknown; failure: string; after: unknown }>("git-identity-partial", [root, wrapper]);
     writeWrapper(false);
     const partial=exercise();
     expect(partial.failure).toMatch(/91|failed/i);
@@ -173,96 +171,12 @@ describe("source-aware framework authority", () => {
   it("T05 selects every actual pinned owner and retains exact source bytes without adopter copying", () => {
     const stateRoot=tempDir("order-source-custody-");
     const adopter=tempDir("order-source-adopter-");
-    const result=JSON.parse(bunEval(`
-      const fs=await import("node:fs");
-      const path=await import("node:path");
-      const project=await import("./src/shell/project.ts");
-      const core=await import("./src/core/authority-selection.ts");
-      const custody=await import("./src/shell/authority-bytes.ts");
-      const rt=await import("./src/shell/runtime.ts");
-      const manifest=project.parseProjectManifestText(fs.readFileSync("pontivus-order.toml","utf8"));
-      const root=${JSON.stringify(stateRoot)},adopter=${JSON.stringify(adopter)};
-      const selected=[];
-      const decoder=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
-      for(const [ref,selection] of Object.entries(core.orderAuthoritySelectors)){
-        const source=manifest.refs[ref];
-        if(!source||source!==manifest.refs[selection.ownerVersion])throw Error("owner mismatch "+ref);
-        const bytes=new Uint8Array(fs.readFileSync(source));
-        const projected=core.selectOrderAuthorityRanges(ref,bytes);
-        const full=projected.ranges.map(([a,b])=>decoder.decode(bytes.subarray(a,b))).join("");
-        if(!full.trim())throw Error("empty "+ref);
-        const entry={repositoryPath:source,authorityLayer:selection.authorityLayer,sha256:rt.sha256(bytes),
-          orderSource:{ref,ownerVersion:selection.ownerVersion,ranges:projected.ranges},conditional:projected.conditional};
-        const artifact={id:"artifact_"+crypto.randomUUID(),workItemId:"work_11111111-1111-4111-8111-111111111111",
-          repositoryPath:source,role:"GOVERNANCE",authorityLayer:selection.authorityLayer,sha256:entry.sha256,gitCommit:"a".repeat(40),
-          orderSource:core.applicableOrderSource(entry,[])};
-        custody.retainOrderAuthority(root,[adopter],artifact,bytes);
-        if(!rt.byteEqual(await custody.readArtifactBytes(root,adopter,artifact),bytes))throw Error("wrong custody bytes "+ref);
-        selected.push({ref,source,owner:selection.ownerVersion,sha256:entry.sha256,full,artifact});
-      }
-      const legacy=selected.find(value=>value.ref==="GW-DOC-CANONICAL-CONTRACTS-V2");
-      if(!legacy||legacy.full.includes("Every \\x60acceptanceRefs\\x60 and \\x60authorityRefs\\x60 value must resolve through the same manifest's"))
-        throw Error("superseded same-manifest lookup leaked");
-      const current=selected.find(value=>value.ref==="GW-DOC-CANONICAL-CONTRACTS-V3");
-      if(!current||!current.full.includes("Absence of \\x60orderSource\\x60 preserves")||
-          current.full.includes("Order-source material custody")||current.full.includes("SQLite v4 acceptance-event foundation")||
-          current.full.includes("Acceptance transport and presentation realization")||
-          current.full.includes("Productive admission implementation realization"))
-        throw Error("current P6 semantic projection missing or contaminated");
-      const sourceBinding=selected.find(value=>value.ref==="GW-SPEC-ORDER-SOURCE-BINDING");
-      const admission=selected.find(value=>value.ref==="GW-SPEC-ORDER-PRODUCTIVE-ADMISSION");
-      const signed=selected.find(value=>value.ref==="GW-SPEC-ORDER-SIGNED-EXECUTION");
-      const acceptance=selected.find(value=>value.ref==="GW-SPEC-ORDER-CANDIDATE-ACCEPTANCE");
-      if(!sourceBinding?.full.includes("explicit stage/task refs resolve")||
-          sourceBinding.full.includes("Approval freshness is computed")||
-          !admission?.full.includes("Durable-decision human input")||
-          admission.full.includes("Candidate instruction immutability")||
-          !signed?.full.includes("Approval freshness is computed")||
-          signed.full.includes("Provider-specific permission realization")||
-          !acceptance?.full.includes("Acceptance observation and admission law")||
-          acceptance.full.includes("Acceptance event storage realization"))
-        throw Error("stage-distinct current contract projection violated");
-      const authoring=await import("./src/core/work-item-source.ts");
-      for(const ref of [...core.mandatoryOrderInstallationRefs(),...authoring.pinnedOrderAuthoringRefs()]){
-        if(!selected.some(value=>value.ref===ref))throw Error("missing mandatory installed ref "+ref);
-      }
-      const r1=core.mandatoryOrderRuntimeRefs("R1"),r3=core.mandatoryOrderRuntimeRefs("R3");
-      if(r1.includes("GW-SPEC-ORDER-SIGNED-EXECUTION")||r1.includes("GW-SPEC-ORDER-CANDIDATE-ACCEPTANCE")||
-          !r1.includes("GW-SPEC-ORDER-PRODUCTIVE-ADMISSION")||
-          !r3.includes("GW-SPEC-ORDER-SIGNED-EXECUTION")||!r3.includes("GW-SPEC-ORDER-CANDIDATE-ACCEPTANCE"))
-        throw Error("wrong stage applicability");
-      const defaults=(await import("./src/core/contracts.ts")).defaultRuleIds;
-      const conditions=[
-        [["GW-P1-DOD","GW-P1-FCIS"],"domain behavior is functions over canonical typed data"],
-        [["GW-P1-DOD","GW-P1-STRICT-TYPING"],"tagged unions/enums plus explicit dispatch"],
-        [["GW-P1-DOD","GW-P1-FCIS","GW-P1-SOC"],"Order-style application code does not define"],
-        [["GW-P1-DOD","GW-P1-DRY","GW-P1-CANONICAL-OWNERSHIP"],"DTO families and parallel"],
-        [["GW-P1-DRY","GW-P1-CANONICAL-OWNERSHIP"],"transport and persistence encode"],
-        [["GW-P1-FCIS","GW-P1-SOC"],"vendor/framework objects stay"],
-        [["GW-P1-SOC"],"Module size, LOC and function count may be used"],
-      ];
-      for(const overridden of [[],...defaults.map(ref=>[ref]),["GW-P1-FCIS","GW-P1-STRICT-TYPING"],["GW-P1-DOD","GW-P1-DRY"]]){
-        const inherited=defaults.filter(ref=>!overridden.includes(ref));
-        const full=inherited.map(ref=>{
-          const selection=core.orderAuthoritySelectors[ref],bytes=new Uint8Array(fs.readFileSync(manifest.refs[ref]));
-          const projected=core.selectOrderAuthorityRanges(ref,bytes);
-          const entry={orderSource:{ref,ownerVersion:selection.ownerVersion,ranges:projected.ranges},conditional:projected.conditional};
-          return core.applicableOrderSource(entry,inherited).ranges.map(([a,b])=>decoder.decode(bytes.subarray(a,b))).join("");
-        }).join("");
-        for(const [requires,marker] of conditions){
-          if(full.includes(marker)!==requires.every(ref=>inherited.includes(ref)))throw Error("wrong default condition "+marker);
-        }
-        if(full.includes("Order itself adopts this default without exception"))throw Error("self-adoption leaked");
-        for(const ref of inherited)if(!full.includes("**"+ref+" —"))throw Error("independent inherited rule lost "+ref);
-      }
-      const item=selected[0],blob=path.join(root,"authority","sha256",item.sha256.slice(7));
-      fs.writeFileSync(blob,"tampered");
-      let tamperRejected=false;try{await custody.readArtifactBytes(root,adopter,item.artifact)}catch{tamperRejected=true}
-      fs.rmSync(blob);
-      let missingRejected=false;try{await custody.readArtifactBytes(root,adopter,item.artifact)}catch{missingRejected=true}
-      console.log(JSON.stringify({refs:selected.map(value=>value.ref),tamperRejected,missingRejected,
-        adopterEmpty:fs.readdirSync(adopter).length===0}));
-    `,process.cwd()));
+    const result = runScenario<{
+      refs: string[];
+      tamperRejected: boolean;
+      missingRejected: boolean;
+      adopterEmpty: boolean;
+    }>("source-authority", [stateRoot, adopter]);
     expect(result.refs).toContain("GW-DOC-LIFECYCLE-CONTEXT-V1");
     expect(result.refs).toContain("GW-DOC-CANONICAL-CONTRACTS-V3");
     expect(result.refs).toContain("GW-P1-DOC-CANONICALITY");
@@ -280,38 +194,12 @@ describe("runtime shell", () => {
     writeOrderConfig(stateRoot, config);
     const before = readOrderConfigState(stateRoot);
 
-    const output = JSON.parse(bunEval(`
-      const setup = await import("./src/shell/setup.ts");
-      const cfg = await import("./src/shell/config.ts");
-      const stdout = [];
-      let prompts = 0;
-      const code = await setup.runInstallerGuidedSetup(
-        {
-          ...process.env,
-          HOME: ${JSON.stringify(home)},
-          PONTIVUS_ORDER_STATE_ROOT: ${JSON.stringify(stateRoot)},
-        },
-        (value) => stdout.push(value),
-        async () => {
-          prompts += 1;
-          return "";
-        },
-        true,
-        { snapshot: cfg.captureInstallerConfigSnapshot(${JSON.stringify(stateRoot)}), onPublished: () => {} },
-        () => {},
-      );
-      console.log(JSON.stringify({
-        code,
-        prompts,
-        state: cfg.readOrderConfigState(${JSON.stringify(stateRoot)}),
-        stdout: stdout.join(""),
-      }));
-    `, process.cwd())) as {
+    const output = runScenario<{
       code: number;
       prompts: number;
       state: unknown;
       stdout: string;
-    };
+    }>("setup-guided", [home, stateRoot]);
 
     expect(output.code).toBe(0);
     expect(output.prompts).toBe(0);
@@ -492,14 +380,18 @@ describe("project manifest shell", () => {
     spawnSync("git", ["add", "AGENTS.md"], { cwd: root });
     spawnSync("git", ["commit", "-qm", "fixture"], { cwd: root });
 
-    const output = bunEval(`
-      const p = await import("./src/shell/project.ts");
-      const first = await p.prepareProjectRootForInstall(${JSON.stringify(root)}, () => {});
-      const manifest = await p.loadValidatedProjectManifest(${JSON.stringify(root)});
-      const second = await p.prepareProjectRootForInstall(${JSON.stringify(root)}, () => {});
-      console.log(JSON.stringify({ first, manifest, second }));
-    `, process.cwd());
-    const parsed = JSON.parse(output);
+    const parsed = runScenario<{
+      first: [string, string | null];
+      manifest: {
+        projectId: string;
+        authority: unknown;
+        refs: unknown;
+        concerns: unknown;
+        verification: unknown;
+        workItems: unknown;
+      };
+      second: [string, string | null];
+    }>("project-bootstrap", [root]);
     expect(parsed.first[0]).toBe(root);
     expect(parsed.first[1]).toBe(join(root, "pontivus-order.toml"));
     expect(parsed.manifest.projectId).toBe(basename(root).toLowerCase());
@@ -563,20 +455,16 @@ inheritEnv = ["PATH"]
 materialRefs = []
 `);
 
-    const output = bunEval(`
-      const p = await import("./src/shell/project.ts");
-      const m = await p.loadValidatedProjectManifest(${JSON.stringify(root)});
-      const authority = await p.resolveAuthoritySources(${JSON.stringify(root)}, m);
-      console.log(JSON.stringify({
-        ref: p.resolveAuthorityRef(m, "FR-1"),
-        p1: authority.p1,
-        concerns: p.resolveSurfaceConcernIds(m, ["src/x.ts"]),
-        gates: p.resolveConcernGateIds(m, ["core"]),
-        governanceGates: p.resolveGovernanceGateIds(m),
-        matches: p.repositoryPatternMatches("src/**", "src/x.ts"),
-      }));
-    `, process.cwd());
-    expect(JSON.parse(output)).toEqual({
+    expect(
+      runScenario<{
+        ref: string;
+        p1: string[];
+        concerns: string[];
+        gates: string[];
+        governanceGates: string[];
+        matches: boolean;
+      }>("project-manifest", [root]),
+    ).toEqual({
       ref: "docs/requirements.md",
       p1: ["AGENTS.md"],
       concerns: ["core"],
@@ -605,11 +493,7 @@ p6 = []
 [refs]
 FR-1 = "docs/other.md"
 `);
-    const result = run([
-      "bun",
-      "--eval",
-      `const p=await import("./src/shell/project.ts"); await p.loadValidatedProjectManifest(${JSON.stringify(root)});`,
-    ], process.cwd(), { allowFailure: true });
+    const result = run(["bun", scenarioModule, "project-invalid", root], process.cwd(), { allowFailure: true });
     expect(result.status).not.toBe(0);
   });
 });
@@ -621,27 +505,12 @@ describe("repository shell", () => {
     const workspace = join(tempDir("order-workspaces-"), "run-a");
     const replay = join(tempDir("order-replay-"), "run-b");
 
-    const first = bunEval(`
-      const r = await import("./src/shell/repository.ts");
-      const root = ${JSON.stringify(root)};
-      const workspace = ${JSON.stringify(workspace)};
-      const baseline = ${JSON.stringify(baseline)};
-      await r.proveRepositoryRoot(root);
-      const bytes = await r.readCommittedFile(root, baseline, "file.txt");
-      await r.createFreshCheckout(root, workspace, baseline);
-      await Bun.write(workspace + "/file.txt", "changed\\n");
-      await Bun.write(workspace + "/new.txt", "new\\n");
-      const agents = await r.enumerateAgentInstructions(workspace);
-      const capture = await r.captureCandidate(workspace);
-      await r.replayAndVerifyCandidate(root, ${JSON.stringify(replay)}, baseline, capture);
-      console.log(JSON.stringify({
-        text: new TextDecoder().decode(bytes),
-        agents,
-        changedPaths: capture.changedPaths,
-        patchSha256: capture.patchSha256,
-      }));
-    `, process.cwd());
-    const parsed = JSON.parse(first);
+    const parsed = runScenario<{
+      text: string;
+      agents: string[];
+      changedPaths: string[];
+      patchSha256: string;
+    }>("repository-candidate", [root, workspace, baseline, replay]);
     expect(parsed.text).toBe("baseline\n");
     expect(parsed.agents).toEqual(["AGENTS.md", "nested/AGENTS.md"]);
     expect(parsed.changedPaths).toEqual(["file.txt", "new.txt"]);
@@ -654,14 +523,7 @@ describe("repository shell", () => {
     rmSync(join(root, "nested", "AGENTS.md"));
     writeFileSync(join(root, "file.txt"), "changed\n");
 
-    const result = JSON.parse(bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      const capture = await repo.captureCandidate(${JSON.stringify(root)});
-      console.log(JSON.stringify({
-        changedPaths: capture.changedPaths,
-        patch: new TextDecoder().decode(capture.patch),
-      }));
-    `, process.cwd())) as { changedPaths: string[]; patch: string };
+    const result = runScenario<{ changedPaths: string[]; patch: string }>("capture-patch", [root]);
 
     expect(result.changedPaths).toEqual(["file.txt", "nested/AGENTS.md"]);
     expect(result.patch).toContain("deleted file mode 100644");
@@ -681,14 +543,7 @@ describe("repository shell", () => {
     run(["git", "commit", "-qm", "nested baseline"], nested);
     writeFileSync(join(root, "visible.txt"), "outer repository material\n");
 
-    const result = JSON.parse(bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      const capture = await repo.captureCandidate(${JSON.stringify(root)});
-      console.log(JSON.stringify({
-        changedPaths: capture.changedPaths,
-        patch: new TextDecoder().decode(capture.patch),
-      }));
-    `, process.cwd())) as { changedPaths: string[]; patch: string };
+    const result = runScenario<{ changedPaths: string[]; patch: string }>("capture-patch", [root]);
 
     expect(result.changedPaths).toEqual(["visible.txt"]);
     expect(result.patch).toContain("b/visible.txt");
@@ -710,14 +565,7 @@ describe("repository shell", () => {
     run(["git", "commit", "-qm", "track nested gitlink"], root);
     writeFileSync(join(nested, "private.txt"), "nested dirty\n");
 
-    const result = JSON.parse(bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      const capture = await repo.captureCandidate(${JSON.stringify(root)});
-      console.log(JSON.stringify({
-        changedPaths: capture.changedPaths,
-        patch: new TextDecoder().decode(capture.patch),
-      }));
-    `, process.cwd())) as { changedPaths: string[]; patch: string };
+    const result = runScenario<{ changedPaths: string[]; patch: string }>("capture-patch", [root]);
 
     expect(result.changedPaths).toEqual([]);
     expect(result.patch).toBe("");
@@ -737,26 +585,13 @@ describe("repository shell", () => {
     writeFileSync(join(root, "ignored", "ambient.txt"), "must not materialize\n");
 
     const workspace = join(tempDir("order-stage-workspace-"), "run");
-    const result = JSON.parse(bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      const fs = await import("node:fs");
-      const root = ${JSON.stringify(root)};
-      const workspace = ${JSON.stringify(workspace)};
-      const patchSha256 = await repo.materializeStageInspectionWorkspace(
-        root,
-        workspace,
-        ${JSON.stringify(currentBaseline)},
-      );
-      repo.proveWorkspaceEscapeConstraints(workspace);
-      const capture = await repo.captureCandidate(workspace);
-      console.log(JSON.stringify({
-        patchSha256,
-        changedPaths: capture.changedPaths,
-        tracked: fs.readFileSync(workspace + "/file.txt", "utf8"),
-        visible: fs.readFileSync(workspace + "/visible-untracked.txt", "utf8"),
-        ignoredExists: fs.existsSync(workspace + "/ignored/ambient.txt"),
-      }));
-    `, process.cwd()));
+    const result = runScenario<{
+      patchSha256: string;
+      changedPaths: string[];
+      tracked: string;
+      visible: string;
+      ignoredExists: boolean;
+    }>("stage-workspace", [root, workspace, currentBaseline]);
 
     expect(result.patchSha256).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(result.changedPaths).toEqual(["file.txt", "visible-untracked.txt"]);
@@ -793,30 +628,12 @@ describe("repository shell", () => {
     writeFileSync(ambientAgents, "# arbitrary ignored physical instruction\n");
 
     const workspace = join(tempDir("order-stage-ignored-agents-workspace-"), "run");
-    const output = JSON.parse(bunEval(`
-      const fs = await import("node:fs");
-      const repo = await import("./src/shell/repository.ts");
-      const root = ${JSON.stringify(root)};
-      const workspace = ${JSON.stringify(workspace)};
-      await repo.materializeStageInspectionWorkspace(
-        root,
-        workspace,
-        ${JSON.stringify(baseline)},
-      );
-      console.log(JSON.stringify({
-        agents: await repo.enumerateAgentInstructions(workspace),
-        tracked: fs.readFileSync(workspace + "/node_modules/tracked.txt", "utf8"),
-        dependencyAgentsExists: fs.existsSync(
-          workspace + "/node_modules/.pnpm/recharts@3.3.0/node_modules/recharts/AGENTS.md",
-        ),
-        ambientAgentsExists: fs.existsSync(workspace + "/ambient/vendor/A/AGENTS.md"),
-      }));
-    `, process.cwd())) as {
+    const output = runScenario<{
       agents: string[];
       tracked: string;
       dependencyAgentsExists: boolean;
       ambientAgentsExists: boolean;
-    };
+    }>("stage-ignored-agents", [root, workspace, baseline]);
 
     expect(output.agents).toEqual(["AGENTS.md", "nested/AGENTS.md"]);
     expect(output.agents).not.toContain(
@@ -836,14 +653,9 @@ describe("repository shell", () => {
     run(["git", "commit", "-qm", "advance source"], root);
     const workspace = join(tempDir("order-stage-workspace-"), "run");
 
-    expect(() => bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      await repo.materializeStageInspectionWorkspace(
-        ${JSON.stringify(root)},
-        ${JSON.stringify(workspace)},
-        ${JSON.stringify(baseline)},
-      );
-    `, process.cwd())).toThrow(/source HEAD does not equal/);
+    expect(() => runScenario("stage-baseline-mismatch", [root, workspace, baseline])).toThrow(
+      /source HEAD does not equal/,
+    );
   });
 
   it("proves workspace symlink containment and rejects AGENTS.md or edit-path symlink redirects", () => {
@@ -855,36 +667,21 @@ describe("repository shell", () => {
     writeFileSync(join(outside, "outside.txt"), "outside\n");
 
     run(["ln", "-s", "target.txt", "inside-link"], join(root, "nested"));
-    expect(() => bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      repo.proveWorkspaceEscapeConstraints(${JSON.stringify(root)});
-    `, process.cwd())).not.toThrow();
+    expect(() => runScenario("escape-ok", [root])).not.toThrow();
 
     run(["ln", "-s", join(outside, "outside.txt"), "escape-link"], join(root, "nested"));
-    expect(() => bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      repo.proveWorkspaceEscapeConstraints(${JSON.stringify(root)});
-    `, process.cwd())).toThrow(/symlink escapes/);
+    expect(() => runScenario("escape-symlink", [root])).toThrow(/symlink escapes/);
     rmSync(join(root, "nested", "escape-link"));
 
     rmSync(join(root, "AGENTS.md"));
     run(["ln", "-s", "nested/target.txt", "AGENTS.md"], root);
-    expect(() => bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      repo.proveWorkspaceEscapeConstraints(${JSON.stringify(root)});
-    `, process.cwd())).toThrow(/AGENTS.md must be a regular/);
+    expect(() => runScenario("escape-agents-link", [root])).toThrow(/AGENTS.md must be a regular/);
     rmSync(join(root, "AGENTS.md"));
     writeFileSync(join(root, "AGENTS.md"), "# authority\n");
 
     mkdirSync(join(root, "editable"), { recursive: true });
     run(["ln", "-s", "../nested", "redirect"], join(root, "editable"));
-    expect(() => bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      repo.proveWorkspaceEscapeConstraints(
-        ${JSON.stringify(root)},
-        ["editable/redirect/target.txt"],
-      );
-    `, process.cwd())).toThrow(/edit path traverses a symlink/);
+    expect(() => runScenario("escape-edit-path", [root])).toThrow(/edit path traverses a symlink/);
   });
 
   it("reports and commits only exact governed documentation paths while preserving unrelated index state", () => {
@@ -900,36 +697,11 @@ describe("repository shell", () => {
     writeFileSync(join(root, "file.txt"), "unrelated staged\n");
     run(["git", "add", "file.txt"], root);
 
-    const first = JSON.parse(bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      const rt = await import("./src/shell/runtime.ts");
-      const root = ${JSON.stringify(root)};
-      const status = await repo.inspectDocumentationGit(
-        root,
-        ["docs/tracked.md", "docs/new.md"],
-      );
-      const expected = status.paths
-        .filter((path) => path.state === "MODIFIED" || path.state === "UNTRACKED")
-        .map((path) => ({
-          repositoryPath: path.repositoryPath,
-          sha256: path.workingTreeSha256,
-        }));
-      const commit = await repo.commitDocumentationPaths(
-        root,
-        status.headCommit,
-        expected,
-        "docs(order): save work_11111111-1111-4111-8111-111111111111 documentation",
-      );
-      const after = await repo.inspectDocumentationGit(
-        root,
-        ["docs/tracked.md", "docs/new.md"],
-      );
-      console.log(JSON.stringify({ status, commit, after }));
-    `, process.cwd())) as {
+    const first = runScenario<{
       status: { paths: Array<{ repositoryPath: string; state: string }> };
       commit: string;
       after: { paths: Array<{ repositoryPath: string; state: string }> };
-    };
+    }>("documentation-git-commit", [root]);
 
     expect(first.status.paths).toEqual([
       expect.objectContaining({ repositoryPath: "docs/new.md", state: "UNTRACKED" }),
@@ -943,22 +715,10 @@ describe("repository shell", () => {
     expect(run(["git", "show", "HEAD:file.txt"], root).stdout).toBe("baseline\n");
 
     rmSync(join(root, "docs", "tracked.md"));
-    const deletion = JSON.parse(bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      const root = ${JSON.stringify(root)};
-      const status = await repo.inspectDocumentationGit(root, ["docs/tracked.md"]);
-      const commit = await repo.commitDocumentationPaths(
-        root,
-        status.headCommit,
-        [{ repositoryPath: "docs/tracked.md", sha256: null }],
-        "docs(order): save work_11111111-1111-4111-8111-111111111111 documentation",
-      );
-      const after = await repo.inspectDocumentationGit(root, ["docs/tracked.md"]);
-      console.log(JSON.stringify({ status, commit, after }));
-    `, process.cwd())) as {
+    const deletion = runScenario<{
       status: { paths: Array<{ state: string }> };
       after: { paths: Array<{ state: string }> };
-    };
+    }>("documentation-git-deletion", [root]);
     expect(deletion.status.paths[0]?.state).toBe("DELETED");
     expect(deletion.after.paths[0]?.state).toBe("MISSING");
     expect(run(["git", "diff", "--cached", "--name-only"], root).stdout.trim()).toBe("file.txt");
@@ -976,32 +736,16 @@ describe("repository shell", () => {
       return root;
     };
 
-    const attemptCommit = (root: string): {
-      readonly status: {
-        readonly branch: string | null;
-        readonly authorName: string | null;
-        readonly authorEmail: string | null;
-        readonly operationActive: boolean;
-      };
-      readonly error: string | null;
-    } => JSON.parse(bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      const root = ${JSON.stringify(root)};
-      const status = await repo.inspectDocumentationGit(root, ["docs/tracked.md"]);
-      const path = status.paths[0];
-      let error = null;
-      try {
-        await repo.commitDocumentationPaths(
-          root,
-          status.headCommit,
-          [{ repositoryPath: path.repositoryPath, sha256: path.workingTreeSha256 }],
-          "docs(order): adversarial persistence proof",
-        );
-      } catch (cause) {
-        error = cause instanceof Error ? cause.message : String(cause);
-      }
-      console.log(JSON.stringify({ status, error }));
-    `, process.cwd()));
+    const attemptCommit = (root: string) =>
+      runScenario<{
+        status: {
+          branch: string | null;
+          authorName: string | null;
+          authorEmail: string | null;
+          operationActive: boolean;
+        };
+        error: string | null;
+      }>("documentation-git-attempt", [root]);
 
     const identityRoot = prepare("order-doc-git-identity-");
     run(["git", "config", "--local", "--unset", "user.name"], identityRoot);
@@ -1036,17 +780,10 @@ describe("repository shell", () => {
     const original = "one\nold\nthree\n";
     writeFileSync(join(root, "proposal.md"), original);
     const patch = "--- a/proposal.md\n+++ b/proposal.md\n@@ -1 +1 @@\n-old\n+new\n";
-    const result = bunEval(`
-      const r = await import("./src/shell/repository.ts");
-      const rt = await import("./src/shell/runtime.ts");
-      const fs = await import("node:fs");
-      const root = ${JSON.stringify(root)};
-      const before = ${JSON.stringify(original)};
-      let rejected = false;
-      try { await r.adoptProposalPatch(root, "proposal.md", rt.sha256Text(before), ${JSON.stringify(patch)}); }
-      catch { rejected = true; }
-      console.log(JSON.stringify({ rejected, preserved: fs.readFileSync(root + "/proposal.md", "utf8") === before }));
-    `, process.cwd());
+    const result = JSON.stringify(runScenario<{ rejected: boolean; preserved: boolean }>(
+      "proposal-offset",
+      [root, original, patch],
+    ));
     expect(JSON.parse(result)).toMatchObject({ rejected: true, preserved: true });
   });
 
@@ -1077,31 +814,17 @@ describe("repository shell", () => {
       expect(diff.stdout.length).toBeGreaterThan(0);
       if (fixture.before === null) rmSync(target);
       else writeFileSync(target, fixture.before);
-      const result = JSON.parse(bunEval(`
-        const r = await import("./src/shell/repository.ts");
-        const rt = await import("./src/shell/runtime.ts");
-        const core = await import("./src/core/markdown-proposal.ts");
-        const fs = await import("node:fs");
-        const root = ${JSON.stringify(root)}, path = ${JSON.stringify(fixture.path)};
-        const before = ${JSON.stringify(fixture.before)}, after = ${JSON.stringify(fixture.after)};
-        const patch = ${JSON.stringify(diff.stdout)};
-        const base = before === null ? null : rt.sha256Text(before);
-        const bytes = r.readProposalBase(root, path, base);
-        const exact = core.interpretMarkdownProposal(path, base, bytes, patch);
-        if (exact.kind !== "success") throw new Error(exact.reason);
-        const encoder = new TextEncoder();
-        const reconstruct = (excluded) => encoder.encode(exact.runs.filter(run => run.kind !== excluded).map(run => run.text).join(""));
-        const expected = encoder.encode(after);
-        if (!rt.byteEqual(exact.postimage, expected) ||
-            !rt.byteEqual(reconstruct("removed"), expected) ||
-            !rt.byteEqual(reconstruct("added"), bytes ?? encoder.encode(""))) throw new Error("roundtrip mismatch");
-        await r.verifyProposalPatchAdoption(root, path, base, patch);
-        if (before === null ? fs.existsSync(root + "/" + path) : fs.readFileSync(root + "/" + path, "utf8") !== before)
-          throw new Error("verification mutated live base");
-        const adopted = await r.adoptProposalPatch(root, path, base, patch);
-        const replayed = await r.adoptProposalPatch(root, path, base, patch, true);
-        console.log(JSON.stringify({adopted, replayed, bytes: fs.readFileSync(root + "/" + path, "utf8"), mode: fs.statSync(root + "/" + path).mode & 0o111}));
-      `, process.cwd()));
+      const result = runScenario<{ adopted: string; replayed: string; bytes: string; mode: number }>(
+        "proposal-parity",
+        [
+          root,
+          fixture.path,
+          fixture.before === null ? "0" : "1",
+          fixture.before ?? "",
+          fixture.after,
+          diff.stdout,
+        ],
+      );
       expect(result.adopted).toBe(result.replayed);
       expect(result.bytes).toBe(fixture.after);
       expect(result.mode).toBe(fixture.mode & 0o111);
@@ -1117,41 +840,19 @@ describe("repository shell", () => {
     }).stdout;
     rmSync(join(root, "proposal.md"));
 
-    const output = bunEval(`
-      const r = await import("./src/shell/repository.ts");
-      const result = await r.adoptProposalPatch(
-        ${JSON.stringify(root)},
-        "proposal.md",
-        null,
-        ${JSON.stringify(diff)}
-      );
-      console.log(JSON.stringify({ result }));
-    `, process.cwd());
-    const adoptedHash = JSON.parse(output).result as string;
+    const adoptedHash = runScenario<{ result: string }>("adopt-proposal", [root, diff]).result;
     expect(adoptedHash).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(readFileSync(join(root, "proposal.md"), "utf8")).toBe("hello\n");
 
-    const reconciled = bunEval(`
-      const r = await import("./src/shell/repository.ts");
-      const result = await r.adoptProposalPatch(
-        ${JSON.stringify(root)},
-        "proposal.md",
-        null,
-        ${JSON.stringify(diff)},
-        true
-      );
-      console.log(JSON.stringify({ result }));
-    `, process.cwd());
-    expect(JSON.parse(reconciled).result).toBe(adoptedHash);
+    const reconciled = runScenario<{ result: string }>("adopt-proposal-reconcile", [root, diff]);
+    expect(reconciled.result).toBe(adoptedHash);
     expect(readFileSync(join(root, "proposal.md"), "utf8")).toBe("hello\n");
 
     writeFileSync(join(root, "outside.md"), "outside\n");
     symlinkSync(join(root, "outside.md"), join(root, "link.md"));
-    const result = run([
-      "bun",
-      "--eval",
-      `const r=await import("./src/shell/repository.ts"); await r.adoptProposalPatch(${JSON.stringify(root)}, "link.md", null, "");`,
-    ], process.cwd(), { allowFailure: true });
+    const result = run(["bun", scenarioModule, "adopt-proposal-symlink", root], process.cwd(), {
+      allowFailure: true,
+    });
     expect(result.status).not.toBe(0);
   });
 });
@@ -1163,37 +864,12 @@ describe("guarded Markdown and WorkItem source shell", () => {
     const target = join(root, "document.md");
     writeFileSync(target, "before\n", { mode: 0o640 });
 
-    const output = bunEval(`
-      const w = await import("./src/shell/file-write.ts");
-      const rt = await import("./src/shell/runtime.ts");
-      const fs = await import("node:fs");
-      const target = ${JSON.stringify(target)};
-      const oldHash = rt.sha256(new TextEncoder().encode("before\\n"));
-      const first = w.replaceRegularFileExpectedHash(
-        target,
-        oldHash,
-        new TextEncoder().encode("after\\n"),
-      );
-      const second = w.replaceRegularFileExpectedHash(
-        target,
-        oldHash,
-        new TextEncoder().encode("should-not-win\\n"),
-      );
-      console.log(JSON.stringify({
-        first,
-        second,
-        text: fs.readFileSync(target, "utf8"),
-        temporary: fs.readdirSync(${JSON.stringify(root)})
-          .filter((name) => name.startsWith(".order-write-")),
-      }));
-    `, process.cwd());
-
-    const parsed = JSON.parse(output) as {
+    const parsed = runScenario<{
       first: { tag: string; sha256: string };
       second: { tag: string; currentSha256: string };
       text: string;
       temporary: string[];
-    };
+    }>("file-write-replace", [target, root]);
     expect(parsed.first.tag).toBe("UPDATED");
     expect(parsed.second).toEqual({
       tag: "STALE",
@@ -1209,25 +885,7 @@ describe("guarded Markdown and WorkItem source shell", () => {
     const target = join(root, "existing.md");
     writeFileSync(target, "existing\n");
 
-    const output = bunEval(`
-      const w = await import("./src/shell/file-write.ts");
-      const fs = await import("node:fs");
-      let rejected = false;
-      try {
-        w.createRegularFileExclusive(
-          ${JSON.stringify(target)},
-          new TextEncoder().encode("replacement\\n"),
-        );
-      } catch {
-        rejected = true;
-      }
-      console.log(JSON.stringify({
-        rejected,
-        text: fs.readFileSync(${JSON.stringify(target)}, "utf8"),
-      }));
-    `, process.cwd());
-
-    expect(JSON.parse(output)).toEqual({
+    expect(runScenario<{ rejected: boolean; text: string }>("file-create-exclusive", [target])).toEqual({
       rejected: true,
       text: "existing\n",
     });
@@ -1239,29 +897,9 @@ describe("guarded Markdown and WorkItem source shell", () => {
     const target = join(root, "invalid.md");
     writeFileSync(target, "line one\r\nline two\r\n");
 
-    const output = bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      const rt = await import("./src/shell/runtime.ts");
-      const fs = await import("node:fs");
-      const before = new Uint8Array(fs.readFileSync(${JSON.stringify(target)}));
-      let rejected = false;
-      try {
-        repo.replaceWorkingTreeMarkdown(
-          ${JSON.stringify(root)},
-          "invalid.md",
-          rt.sha256(before),
-          "replacement\\n",
-        );
-      } catch {
-        rejected = true;
-      }
-      console.log(JSON.stringify({
-        rejected,
-        unchanged: Buffer.from(fs.readFileSync(${JSON.stringify(target)})).equals(Buffer.from(before)),
-      }));
-    `, process.cwd());
-
-    expect(JSON.parse(output)).toEqual({
+    expect(
+      runScenario<{ rejected: boolean; unchanged: boolean }>("markdown-invalid", [root, target]),
+    ).toEqual({
       rejected: true,
       unchanged: true,
     });
@@ -1274,40 +912,11 @@ describe("guarded Markdown and WorkItem source shell", () => {
     symlinkSync(join(outside, "outside.md"), join(root, "linked.md"));
     writeFileSync(join(root, ".order-write-fixture.tmp"), "temporary\n");
 
-    const output = bunEval(`
-      const core = await import("./src/core/work-item-source.ts");
-      const shell = await import("./src/shell/work-item-source.ts");
-      const id = "work_11111111-1111-4111-8111-111111111111";
-      const markdown = core.renderWorkItemSourceMarkdown({
-        formatVersion: 1,
-        id,
-        projectId: "fixture",
-        concernIds: ["core"],
-        schemaId: "change-v1",
-      }, "Portable source");
-      const created = shell.createWorkItemSourceFile(
-        ${JSON.stringify(root)},
-        "docs/order/work-items",
-        id,
-        markdown,
-      );
-      const scanned = shell.scanWorkItemSources(
-        ${JSON.stringify(root)},
-        "fixture",
-        "docs/order/work-items",
-      );
-      console.log(JSON.stringify({
-        created,
-        paths: scanned.sources.map((source) => source.path),
-        diagnostics: scanned.diagnostics,
-      }));
-    `, process.cwd());
-
-    const parsed = JSON.parse(output) as {
+    const parsed = runScenario<{
       created: { path: string; sha256: string };
       paths: string[];
       diagnostics: unknown[];
-    };
+    }>("source-create-scan", [root]);
     expect(parsed.created.path).toBe(
       "docs/order/work-items/work_11111111-1111-4111-8111-111111111111/work-request.md",
     );
@@ -1321,20 +930,12 @@ describe("guarded Markdown and WorkItem source shell", () => {
     const id = "work_11111111-1111-4111-8111-111111111111";
     mkdirSync(join(root, "docs", "order", "work-items", id), { recursive: true });
 
-    const output = bunEval(
-      'const shell = await import("./src/shell/work-item-source.ts");' +
-      'const root = ' + JSON.stringify(root) + ';' +
-      'const id = ' + JSON.stringify(id) + ';' +
-      'const before = shell.readWorkItemArchived(root, "docs/order/work-items", id);' +
-      'shell.setWorkItemArchivedFile(root, "docs/order/work-items", id, true);' +
-      'const afterArchive = shell.readWorkItemArchived(root, "docs/order/work-items", id);' +
-      'shell.setWorkItemArchivedFile(root, "docs/order/work-items", id, false);' +
-      'const afterRestore = shell.readWorkItemArchived(root, "docs/order/work-items", id);' +
-      'console.log(JSON.stringify({ before, afterArchive, afterRestore }));',
-      process.cwd(),
-    );
-
-    expect(JSON.parse(output)).toEqual({
+    expect(
+      runScenario<{ before: boolean; afterArchive: boolean; afterRestore: boolean }>("archive-marker", [
+        root,
+        id,
+      ]),
+    ).toEqual({
       before: false,
       afterArchive: true,
       afterRestore: false,
@@ -1342,12 +943,7 @@ describe("guarded Markdown and WorkItem source shell", () => {
 
     const marker = join(root, "docs", "order", "work-items", id, ".order-archived");
     writeFileSync(marker, "wrong\n");
-    expect(() => bunEval(
-      'const shell = await import("./src/shell/work-item-source.ts");' +
-      'shell.readWorkItemArchived(' + JSON.stringify(root) + ', "docs/order/work-items", ' + JSON.stringify(id) + ');' +
-      'console.log("never");',
-      process.cwd(),
-    )).toThrow();
+    expect(() => runScenario("archive-marker-invalid", [root, id])).toThrow();
   });
 
   it("classifies an unknown source schema with the canonical UNSUPPORTED_SCHEMA diagnostic", () => {
@@ -1372,23 +968,10 @@ describe("guarded Markdown and WorkItem source shell", () => {
       ].join("\n"),
     );
 
-    const output = bunEval(`
-      const shell = await import("./src/shell/work-item-source.ts");
-      const scanned = shell.scanWorkItemSources(
-        ${JSON.stringify(root)},
-        "fixture",
-        "docs/order/work-items",
-      );
-      console.log(JSON.stringify({
-        sources: scanned.sources.length,
-        diagnostics: scanned.diagnostics,
-      }));
-    `, process.cwd());
-
-    const parsed = JSON.parse(output) as {
+    const parsed = runScenario<{
       sources: number;
       diagnostics: { code: string; path: string | null }[];
-    };
+    }>("source-unsupported-schema", [root]);
     expect(parsed.sources).toBe(0);
     expect(parsed.diagnostics).toEqual([
       expect.objectContaining({
@@ -1406,25 +989,7 @@ describe("guarded Markdown and WorkItem source shell", () => {
     symlinkSync(join(outside, "outside.md"), join(root, "link.md"));
     mkdirSync(join(root, "directory.md"));
 
-    const output = bunEval(`
-      const shell = await import("./src/shell/work-item-source.ts");
-      const attempts = {};
-      for (const [key, path] of [
-        ["escape", "../outside.md"],
-        ["symlink", "link.md"],
-        ["directory", "directory.md"],
-      ]) {
-        try {
-          shell.readWorkItemSource(${JSON.stringify(root)}, path);
-          attempts[key] = false;
-        } catch {
-          attempts[key] = true;
-        }
-      }
-      console.log(JSON.stringify(attempts));
-    `, process.cwd());
-
-    expect(JSON.parse(output)).toEqual({
+    expect(runScenario<Record<string, boolean>>("source-boundary", [root])).toEqual({
       escape: true,
       symlink: true,
       directory: true,

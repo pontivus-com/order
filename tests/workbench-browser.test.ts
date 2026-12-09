@@ -408,6 +408,278 @@ describe("U2 reported Workbench browser regressions", () => {
     } finally { releaseHistorical(); await page.close(); }
   });
 
+  it("WF-T03 current proposal consent and continuation refuse stale draft identity", async () => {
+    const { page, errors } = await openPage();
+    const workId = "work_11111111-1111-4111-8111-111111111111";
+    const stamp = "2026-12-07T00:00:00.000Z";
+    const work = WorkItemSchema.parse({
+      id: workId, projectId: "order", repositoryRoot: "/tmp/order", title: "Proposal consent regression",
+      origin: "test", schemaId: "change-v1", sourcePath: "docs/order/work-items/" + workId + ".md",
+      sourceSha256: sha, derivedFromWorkItemId: null, stage: "IDEA", status: "ACTIVE",
+      outcome: null, concernIds: ["ui"], archived: false, createdAt: stamp,
+    });
+    const source = WorkItemSourceSnapshotSchema.parse({
+      path: work.sourcePath, sha256: sha,
+      metadata: { formatVersion: 1, id: workId, projectId: "order", concernIds: ["ui"], schemaId: "change-v1" },
+      markdown: "# Proposal consent regression\n", bodyMarkdown: "# Proposal consent regression\n",
+    });
+    const run = RunSchema.parse({
+      id: "run_22222222-2222-4222-8222-222222222222", workItemId: workId, executionTaskId: null,
+      stage: "R1", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null,
+      status: "RUNNING", attempt: 1, baselineCommit: "a".repeat(40), contextHash: sha,
+      providerSessionId: null, terminalClassification: null, startedAt: stamp, endedAt: null,
+    });
+    const started = RunEventSchema.parse({
+      id: "event_33333333-3333-4333-8333-333333333333", runId: run.id,
+      sequence: 1, occurredAt: stamp,
+      event: { tag: "STAGE_STARTED", stage: "R1", mode: run.mode, contextHash: run.contextHash },
+    });
+    const targetPath = "docs/order/work-items/" + workId + "/research.md";
+    const proposalBase = {
+      tag: "ARTIFACT_PROPOSAL_CREATED" as const, role: "R1" as const, authorityLayer: null,
+      targetPath, baseSha256: null,
+      unifiedDiff: "--- /dev/null\n+++ b/" + targetPath + "\n@@ -0,0 +1 @@\n+# Research\n",
+    };
+    let history: RunEvent[] = [started];
+    const append = (payload: RunEvent["event"]): RunEvent => {
+      const event = RunEventSchema.parse({ id: "event_aaaaaaaa-aaaa-4aaa-8aaa-" + String(history.length + 1).padStart(12, "0"),
+        runId: run.id, sequence: history.length + 1, occurredAt: stamp, event: payload });
+      history.push(event);
+      return event;
+    };
+    const older = append({ ...proposalBase, rationale: "Older proposal", supersedesProposalEventId: null });
+    append({ tag: "AGENT_MESSAGE_FINAL", text: "Here is the first draft.", evidence: [] });
+    append({ tag: "AGENT_ACTIVITY_RECORDED", category: "READING", summary: "Reading notes.md", resource: "docs/notes.md" });
+    const current = append({ ...proposalBase, rationale: "Current proposal", supersedesProposalEventId: older.id });
+    const outcome = append({ tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } });
+    const latestSequence = history.at(-1)?.sequence;
+    const research = WorkItemSchema.parse({ ...work, stage: "R1" });
+    let liveRun = run;
+    let admitted = false, startCount = 0, historyObserved = false, releaseHistory = false;
+    let eligibilityMode: "failed" | "stale" | "current" = "failed";
+    let accepts = 0, accepted: RunEvent | null = null;
+    let required: RunEvent | null = null, inputs = 0;
+    const itemPath = "/api/work-items/" + workId;
+    try {
+      await page.route("**/api/**", async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        const path = url.pathname;
+        let body: unknown = commonResponse(path, "order");
+        const refused = () => route.fulfill({ status: 409, json: { code: "CURRENT_STATE_CONFLICT",
+          message: "Stale proposal proof", sourceDiagnostic: null, staleAuthorityOwner: null } });
+        if (path === "/api/work-items") body = [admitted ? research : work];
+        else if (path === itemPath) body = admitted ? research : work;
+        else if (path === itemPath + "/source") body = source;
+        else if (path === itemPath + "/runs") {
+          if (request.method() === "POST") { admitted = true; startCount += 1; body = run; }
+          else body = admitted ? [liveRun] : [];
+        } else if (path === "/api/runs/" + run.id + "/events") {
+          historyObserved = true;
+          const after = Number(url.searchParams.get("afterSequence") ?? 0);
+          body = (releaseHistory ? history : []).filter(event => event.sequence > after);
+        } else if (path === "/api/run-events/" + current.id + "/proposal-target") {
+          if (url.searchParams.get("view") === "adoption-eligibility") {
+            if (url.searchParams.get("expectedRunId") !== run.id ||
+                url.searchParams.get("expectedRunEventSequence") !== String(latestSequence)) { await refused(); return; }
+            if (eligibilityMode === "failed") { await refused(); return; }
+            body = eligibilityMode === "current" ? current : older;
+          } else {
+            await route.fulfill({ body: "", contentType: "application/octet-stream" });
+            return;
+          }
+        } else if (path === itemPath + "/stage-decision" && request.method() === "POST") {
+          expect(eligibilityMode).toBe("current");
+          expect(request.postDataJSON()).toEqual({ expectedStage: "R1", expectedRunId: run.id,
+            expectedRunEventSequence: latestSequence,
+            decision: { tag: "ACCEPT", outcomeEventId: outcome.id, target: { tag: "PROPOSAL", proposalEventId: current.id } } });
+          accepts += 1;
+          accepted = append({ tag: "STAGE_DECISION_RECORDED", owningStage: "R1", decision: request.postDataJSON().decision });
+          body = accepted;
+        } else if (path === "/api/runs/" + run.id + "/input" && request.method() === "POST") {
+          inputs += 1;
+          const submitted = request.postDataJSON();
+          expect(submitted.requestEventId).toBe(required?.id);
+          expect(submitted.text).toBe("Continuing after acceptance");
+          body = append({ tag: "HUMAN_INPUT_RECEIVED", requestEventId: submitted.requestEventId, text: submitted.text });
+        } else if (request.method() !== "GET") throw new Error("Unexpected mutation " + path);
+        await route.fulfill({ json: body });
+      });
+      await page.goto(baseUrl + "/?project=order&workItem=" + workId);
+      await page.getByRole("button", { name: "Start Research", exact: true }).click();
+      await expect.poll(() => historyObserved, { timeout: 10000 }).toBe(true);
+      await page.getByText("Synchronizing workflow activity", { exact: true }).waitFor();
+      expect(startCount).toBe(1);
+      // Before exact history, neither Cancel nor a Send composer may offer a
+      // conflicting action that competes with the pending proposal.
+      expect(await page.getByRole("button", { name: "Cancel current activity", exact: true }).count()).toBe(0);
+      expect(await page.getByLabel("Message input").count()).toBe(0);
+      releaseHistory = true;
+      await page.getByTestId("current-draft-preview").waitFor();
+      await expect.poll(() => page.getByText("Here is the first draft.", { exact: true }).count(), { timeout: 10000 }).toBe(1);
+      const accept = page.getByRole("button", { name: "Accept and continue", exact: true });
+      await accept.waitFor();
+      // Superseded/stale and failed proof never authorize the exact consent.
+      eligibilityMode = "stale";
+      await expect.poll(() => accept.isEnabled(), { timeout: 10000 }).toBe(false);
+      expect(accepts).toBe(0);
+      eligibilityMode = "current";
+      await expect.poll(() => accept.isEnabled(), { timeout: 10000 }).toBe(true);
+      // The proposal review owns a genuinely separate Reject decision; it is
+      // not the stage ACCEPT and does not suppress the current draft dialogue.
+      await page.getByTestId("inspect-current-draft").click();
+      const reject = page.getByRole("button", { name: "Reject", exact: true });
+      await reject.waitFor();
+      expect(await reject.isEnabled()).toBe(true);
+      expect(await page.getByRole("button", { name: "Accept and continue", exact: true }).count()).toBe(0);
+      await page.getByRole("button", { name: "Back to workflow attempt", exact: true }).click();
+      await expect.poll(() => accept.isEnabled(), { timeout: 10000 }).toBe(true);
+      await accept.click();
+      await expect.poll(() => accepts, { timeout: 10000 }).toBe(1);
+      // The recorded ACCEPT owns publication; the browser offers no routine
+      // next-stage Start or a second disposition for the same draft identity.
+      expect(await page.getByRole("button", { name: "Start Requirements", exact: true }).count()).toBe(0);
+      expect(await page.getByRole("button", { name: "Adopt", exact: true }).count()).toBe(0);
+      // A linked required-input question restores the composer without a
+      // separate Continue command; the answer is bound to its exact request.
+      required = append({ tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Any final note?" });
+      liveRun = RunSchema.parse({ ...run, status: "WAITING_FOR_INPUT" });
+      const continued = page.getByPlaceholder("Answer and continue");
+      await continued.waitFor();
+      await expect.poll(() => continued.isEnabled(), { timeout: 10000 }).toBe(true);
+      await continued.fill("Continuing after acceptance");
+      await page.getByRole("button", { name: "Send", exact: true }).click();
+      await expect.poll(() => inputs, { timeout: 10000 }).toBe(1);
+      expect(startCount).toBe(1);
+      expect(errors).toEqual([]);
+    } finally { await page.close(); }
+  });
+
+  it("CL-T04 source clarification confirms exact body and retains draft on refusal", async () => {
+    const { page, errors } = await openPage();
+    const workId = "work_11111111-1111-4111-8111-111111111111";
+    const stamp = "2026-12-07T00:00:00.000Z";
+    const proposedBody = "# Refined requirement\n\nThe operator confirmed this exact wording.\n";
+    const confirmedBody = proposedBody + "Additional clarification.\n";
+    const updatedSha = "sha256:" + "b".repeat(64);
+    const work = WorkItemSchema.parse({
+      id: workId, projectId: "order", repositoryRoot: "/tmp/order", title: "Source clarification regression",
+      origin: "test", schemaId: "change-v1", sourcePath: "docs/order/work-items/" + workId + ".md",
+      sourceSha256: sha, derivedFromWorkItemId: null, stage: "R2", status: "ACTIVE",
+      outcome: null, concernIds: ["ui"], archived: false, createdAt: stamp,
+    });
+    const source = WorkItemSourceSnapshotSchema.parse({
+      path: work.sourcePath, sha256: sha,
+      metadata: { formatVersion: 1, id: workId, projectId: "order", concernIds: ["ui"], schemaId: "change-v1" },
+      markdown: "# Original requirement\n", bodyMarkdown: "# Original requirement\n",
+    });
+    const run = RunSchema.parse({
+      id: "run_22222222-2222-4222-8222-222222222222", workItemId: workId, executionTaskId: null,
+      stage: "R2", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null,
+      status: "RUNNING", attempt: 1, baselineCommit: "a".repeat(40), contextHash: sha,
+      providerSessionId: null, terminalClassification: null, startedAt: stamp, endedAt: null,
+    });
+    const gitStatus = {
+      workItemId: workId, headCommit: "a".repeat(40), branch: "main",
+      authorName: "Test", authorEmail: "test@example.com", blockers: [],
+      paths: [{ repositoryPath: work.sourcePath, workingTreeSha256: sha, headSha256: sha, state: "MATCHES_HEAD" }],
+    };
+    let history: RunEvent[] = [];
+    const append = (payload: RunEvent["event"]): RunEvent => {
+      const event = RunEventSchema.parse({ id: "event_aaaaaaaa-aaaa-4aaa-8aaa-" + String(history.length + 1).padStart(12, "0"),
+        runId: run.id, sequence: history.length + 1, occurredAt: stamp, event: payload });
+      history.push(event);
+      return event;
+    };
+    append({ tag: "STAGE_STARTED", stage: "R2", mode: run.mode, contextHash: run.contextHash });
+    append({ tag: "HUMAN_INPUT_RECEIVED", requestEventId: null, text: "Please sharpen the requirement." });
+    append({ tag: "AGENT_MESSAGE_FINAL",
+      text: "Proposed Work request wording:\n\n```markdown\n" + proposedBody + "```", evidence: [] });
+    const expectedSequence = history.length;
+    let historyObserved = false, releaseHistory = false;
+    let writes = 0, savedBody: string | null = null, returnedToResearch = false;
+    let currentWorkItem = work, currentSource = source;
+    const itemPath = "/api/work-items/" + workId;
+    try {
+      await page.route("**/api/**", async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        const path = url.pathname;
+        let body: unknown = commonResponse(path, "order");
+        if (path === "/api/work-items") body = [currentWorkItem];
+        else if (path === itemPath) body = currentWorkItem;
+        else if (path === itemPath + "/source") body = currentSource;
+        else if (path === itemPath + "/documentation-git-status") body = gitStatus;
+        else if (path === itemPath + "/runs") body = [run];
+        else if (path === "/api/runs/" + run.id + "/events") {
+          historyObserved = true;
+          const after = Number(url.searchParams.get("afterSequence") ?? 0);
+          body = (releaseHistory ? history : []).filter(event => event.sequence > after);
+        } else if (path === itemPath + "/source/body" && request.method() === "PUT") {
+          const input = request.postDataJSON();
+          expect(input.expectedSha256).toBe(currentSource.sha256);
+          expect(input.bodyMarkdown).toBe(confirmedBody);
+          expect(input.expectedStage).toBe("R2");
+          expect(input.expectedRunId).toBe(run.id);
+          expect(input.expectedRunEventSequence).toBe(expectedSequence);
+          expect(input.discardProposalEventId).toBeNull();
+          writes += 1;
+          savedBody = input.bodyMarkdown;
+          currentWorkItem = WorkItemSchema.parse({ ...work, stage: "R1" });
+          currentSource = WorkItemSourceSnapshotSchema.parse({ ...source, sha256: updatedSha,
+            markdown: confirmedBody, bodyMarkdown: confirmedBody });
+          returnedToResearch = true;
+          body = { tag: "UPDATED", sha256: updatedSha };
+        } else if (request.method() !== "GET") throw new Error("Unexpected mutation " + path);
+        await route.fulfill({ json: body });
+      });
+      await page.goto(baseUrl + "/?project=order&workItem=" + workId);
+      await expect.poll(() => historyObserved, { timeout: 10000 }).toBe(true);
+      await page.getByText("Synchronizing workflow activity", { exact: true }).waitFor();
+      expect(writes).toBe(0);
+      releaseHistory = true;
+      await page.getByText("Proposed Work request wording", { exact: true }).waitFor();
+      const proposed = page.getByTestId("proposed-source-wording");
+      expect((await proposed.locator("pre").innerText()).trim()).toBe(proposedBody.trim());
+      // CL-SD05: confirming the wording opens the one body-only source editor
+      // with the exact proposed body and the current complete-file hash.
+      await page.getByTestId("review-proposed-source").click();
+      await page.getByText("Proposed wording from the current conversation", { exact: true }).waitFor();
+      // Before the exact body is confirmed nothing is written: the Save control
+      // is not offered while the proposed wording is only inspected, and no
+      // source dispatch has occurred.
+      expect(await page.getByRole("button", { name: "Save", exact: true }).count()).toBe(0);
+      expect(writes).toBe(0);
+      await page.getByRole("button", { name: "Edit", exact: true }).click();
+      const editor = page.getByTestId("markdown-editor-body");
+      await editor.waitFor();
+      // The one body-only editor is CodeMirror contenteditable (not a textarea):
+      // read the exact loaded buffer from its canonical source pane.
+      const sourceContent = page.getByTestId("markdown-source-content");
+      // CodeMirror renders each blank document line as a contenteditable block,
+      // so normalize that presentation artifact before comparing the exact body.
+      expect((await sourceContent.innerText()).trim().replace(/\n{3,}/g, "\n\n")).toBe(proposedBody.trim());
+      await sourceContent.click();
+      await page.keyboard.insertText("Additional clarification.\n");
+      await page.getByText("Saving a changed Work request returns workflow ownership to Research", { exact: false }).waitFor();
+      const save = page.getByRole("button", { name: "Save", exact: true });
+      await expect.poll(() => save.isEnabled(), { timeout: 10000 }).toBe(true);
+      await save.click();
+      await expect.poll(() => writes, { timeout: 10000 }).toBe(1);
+      expect(savedBody).toBe(confirmedBody);
+      // The confirmed source write returns ownership to Research; the browser
+      // follows the admitted owner and offers no stale R2 action or second Save.
+      await expect.poll(() => returnedToResearch, { timeout: 10000 }).toBe(true);
+      await page.goto(baseUrl + "/?project=order&workItem=" + workId);
+      const rail = page.getByTestId("workflow-rail");
+      await expect.poll(() => rail.locator("button[aria-current=step]").getAttribute("aria-label"), { timeout: 10000 })
+        .toBe("Research");
+      expect(await page.getByTestId("proposed-source-wording").count()).toBe(0);
+      expect(writes).toBe(1);
+      expect(errors).toEqual([]);
+    } finally { await page.close(); }
+  });
+
   it("WF adjacent sign-off and execution dispatch require current exact observation", async () => {
     const {page,errors} = await openPage();
     const stamp = "2026-12-07T00:00:00.000Z";

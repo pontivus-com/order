@@ -154,7 +154,7 @@ async function runFullGate(): Promise<void> {
   if (existsSync(reportPath)) throw new Error("Report path must not pre-exist");
   const started = Date.now();
   const child = spawnSync(
-    "bun",
+    "node",
     [
       "node_modules/vitest/vitest.mjs",
       "run",
@@ -315,7 +315,7 @@ async function runStandaloneCase(
       childEnv.PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT = drive;
     }
     const child = spawnSync(
-      "bun",
+      "node",
       [
         "node_modules/vitest/vitest.mjs",
         "run",

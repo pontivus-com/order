@@ -1,9 +1,12 @@
 import { canonicalJson, latestCurrentStageRun, orderedEvents } from "./canonical.ts";
 import {
   type AdmittedArtifactProposalTuple,
+  type Approval,
   type ArtifactRef,
   type ArtifactRefId,
   artifactProposalMatchesAdmittedTuple,
+  type ReconcileWorkItemAuthority,
+  type ResumeWorkItem,
   type Run,
   type RunEvent,
   type RunEventId,
@@ -12,6 +15,7 @@ import {
   type StageCompletion,
   type StageDecision,
   type StageProviderBatchRejectionCode,
+  type StartWorkItemRun,
   type UpstreamReturnStage,
   type WorkItem,
   type WorkItemId,
@@ -1082,42 +1086,66 @@ export const stageEntryHead = (
     } else if (payload.tag === "STAGE_ENTRY_RECORDED") {
       const cause = payload.cause;
       const prior = (id: RunEventId): RunEvent | undefined =>
-        history.find((candidate) => candidate.id === id && candidate.runId === event.runId && candidate.sequence < event.sequence);
+        history.find(
+          (candidate) => candidate.id === id && candidate.runId === event.runId && candidate.sequence < event.sequence,
+        );
       if (cause.tag === "CONFORMANCE") {
         const completion = prior(cause.completionEventId);
         const proof = prior(cause.conformanceEventId);
-        if (completion?.event.tag !== "STAGE_COMPLETED" || proof?.event.tag !== "CONFORMANCE_PASSED" ||
-            run.role !== "STAGE" || run.stage !== payload.from || completion.event.completion.stage !== payload.from ||
-            proof.event.stage !== payload.from || proof.sequence <= completion.sequence)
+        if (
+          completion?.event.tag !== "STAGE_COMPLETED" ||
+          proof?.event.tag !== "CONFORMANCE_PASSED" ||
+          run.role !== "STAGE" ||
+          run.stage !== payload.from ||
+          completion.event.completion.stage !== payload.from ||
+          proof.event.stage !== payload.from ||
+          proof.sequence <= completion.sequence
+        )
           throw new TypeError("stage entry lacks its controlling completion and conformance");
         const expected = evaluateStageCompletion(
           { stage: payload.from, schemaId: workItem.schemaId },
           completion.event.completion,
           allowedR1CompletionsForSchema(workItem.schemaId),
         ).stage;
-        if (expected !== payload.to) throw new TypeError("stage entry target does not follow the controlling completion");
+        if (expected !== payload.to)
+          throw new TypeError("stage entry target does not follow the controlling completion");
       } else if (cause.tag === "CONFORMANCE_RETURN") {
         const failure = prior(cause.failureEventId);
-        if (failure?.event.tag !== "CONFORMANCE_FAILED" || failure.event.stage !== payload.from ||
-            run.role !== "STAGE" || run.stage !== payload.from ||
-            cause.evidence.length === 0 || payload.from === payload.to ||
-            !cause.evidence.every((ref) => failure.event.tag === "CONFORMANCE_FAILED" &&
-              failure.event.evidence.some((recorded) => recorded.relativePath === ref.relativePath && recorded.sha256 === ref.sha256)))
+        if (
+          failure?.event.tag !== "CONFORMANCE_FAILED" ||
+          failure.event.stage !== payload.from ||
+          run.role !== "STAGE" ||
+          run.stage !== payload.from ||
+          cause.evidence.length === 0 ||
+          payload.from === payload.to ||
+          !cause.evidence.every(
+            (ref) =>
+              failure.event.tag === "CONFORMANCE_FAILED" &&
+              failure.event.evidence.some(
+                (recorded) => recorded.relativePath === ref.relativePath && recorded.sha256 === ref.sha256,
+              ),
+          )
+        )
           throw new TypeError("stage entry lacks its controlling upstream conformance failure");
       } else if (cause.tag === "AUTHORITY_CHANGED") {
-        if (cause.evidence.length === 0)
-          throw new TypeError("authority entry requires immutable evidence");
+        if (cause.evidence.length === 0) throw new TypeError("authority entry requires immutable evidence");
         if (cause.dispositionEventId !== null) {
           const disposition = history.find((candidate) => candidate.id === cause.dispositionEventId);
-          if (disposition?.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
-              disposition.event.disposition !== "ADOPTED" ||
-              disposition.event.adoptedArtifactRefId === null)
+          if (
+            disposition?.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
+            disposition.event.disposition !== "ADOPTED" ||
+            disposition.event.adoptedArtifactRefId === null
+          )
             throw new TypeError("authority entry requires exact adoption disposition");
         }
       } else if (cause.tag === "RETURN") {
         const decision = prior(cause.decisionEventId);
-        if (decision?.event.tag !== "STAGE_DECISION_RECORDED" || decision.event.decision.tag !== "RETURN" ||
-            decision.event.owningStage !== payload.from || decision.event.decision.returnTo !== payload.to)
+        if (
+          decision?.event.tag !== "STAGE_DECISION_RECORDED" ||
+          decision.event.decision.tag !== "RETURN" ||
+          decision.event.owningStage !== payload.from ||
+          decision.event.decision.returnTo !== payload.to
+        )
           throw new TypeError("stage entry does not bind the exact human Return");
       }
       if (entries.has(event.id)) throw new TypeError("duplicate stage entry identity");
@@ -1130,7 +1158,12 @@ export const stageEntryHead = (
     }
   }
   if (entries.size === 0) {
-    if (history.some((event) => event.event.tag === "STAGE_STARTED" && "entryEventId" in event.event && event.event.entryEventId !== null))
+    if (
+      history.some(
+        (event) =>
+          event.event.tag === "STAGE_STARTED" && "entryEventId" in event.event && event.event.entryEventId !== null,
+      )
+    )
       throw new TypeError("missing stage entry binding");
     return null;
   }
@@ -1156,7 +1189,12 @@ export const stageEntryHead = (
     }
     const entry = entries.get(payload.entryEventId);
     if (entry === undefined) throw new TypeError("unknown stage entry binding");
-    const target = entry.event.tag === "STAGE_ENTRY_RECORDED" ? entry.event.to : entry.event.tag === "STAGE_STARTED" ? entry.event.stage : null;
+    const target =
+      entry.event.tag === "STAGE_ENTRY_RECORDED"
+        ? entry.event.to
+        : entry.event.tag === "STAGE_STARTED"
+          ? entry.event.stage
+          : null;
     if (target !== payload.stage) throw new TypeError("wrong stage entry target");
     if (payload.initialEntry) {
       if (consumers.has(entry.id)) throw new TypeError("stage entry consumed twice");
@@ -1167,11 +1205,12 @@ export const stageEntryHead = (
 };
 
 export const stageEntryIsConsumed = (events: readonly RunEvent[], entryEventId: RunEventId): boolean =>
-  events.some((event) =>
-    event.event.tag === "STAGE_STARTED" &&
-    "entryEventId" in event.event &&
-    event.event.entryEventId === entryEventId &&
-    event.event.initialEntry,
+  events.some(
+    (event) =>
+      event.event.tag === "STAGE_STARTED" &&
+      "entryEventId" in event.event &&
+      event.event.entryEventId === entryEventId &&
+      event.event.initialEntry,
   );
 
 export type StageContinuationHold = RunEvent & { event: Extract<RunEventPayload, { tag: "STAGE_CONTINUATION_HELD" }> };
@@ -1179,15 +1218,22 @@ export type StageContinuationOperation = StageContinuationHold["event"]["operati
 
 /** The controlling operation is not the most recent observational annotation. */
 export const stageContinuationControlEvent = (events: readonly RunEvent[]): RunEvent | null =>
-  events.findLast(({ event }) => event.tag !== "STAGE_CONTINUATION_HELD" &&
-    event.tag !== "STAGE_CONTINUATION_RESUMED" && event.tag !== "PROVIDER_DIAGNOSTICS_RECORDED" &&
-    event.tag !== "AGENT_ACTIVITY_RECORDED" && event.tag !== "STAGE_SAVE_REQUESTED" &&
-    event.tag !== "STAGE_SAVE_ABORTED") ?? null;
+  events.findLast(
+    ({ event }) =>
+      event.tag !== "STAGE_CONTINUATION_HELD" &&
+      event.tag !== "STAGE_CONTINUATION_RESUMED" &&
+      event.tag !== "PROVIDER_DIAGNOSTICS_RECORDED" &&
+      event.tag !== "AGENT_ACTIVITY_RECORDED" &&
+      event.tag !== "STAGE_SAVE_REQUESTED" &&
+      event.tag !== "STAGE_SAVE_ABORTED",
+  ) ?? null;
 
 /** Retained hold fold. Supersession is proved by the current entry/owner,
  * not by ordering events belonging to different Runs. */
 export const currentStageContinuationHold = (
-  workItem: Pick<WorkItem, "id" | "stage" | "schemaId">, runs: readonly Run[], events: readonly RunEvent[],
+  workItem: Pick<WorkItem, "id" | "stage" | "schemaId">,
+  runs: readonly Run[],
+  events: readonly RunEvent[],
   resumed = false,
 ): StageContinuationHold | null => {
   const owned = runs.filter((run) => run.workItemId === workItem.id);
@@ -1210,20 +1256,34 @@ export const currentStageContinuationHold = (
     if (operation.tag === "ENTRY") {
       if (head === null || operation.entryEventId !== head.id) return false;
       if (hold.runId !== head.runId) throw new TypeError("foreign entry hold anchor");
-      return !stageEntryIsConsumed(own, head.id) &&
-        head.event.tag === "STAGE_ENTRY_RECORDED" && head.event.to === workItem.stage;
+      return (
+        !stageEntryIsConsumed(own, head.id) &&
+        head.event.tag === "STAGE_ENTRY_RECORDED" &&
+        head.event.to === workItem.stage
+      );
     }
     if (latest?.id !== hold.runId) return false;
     const started = own.find((event) => event.runId === hold.runId && event.event.tag === "STAGE_STARTED");
-    if (started?.event.tag === "STAGE_STARTED" &&
-        ("entryEventId" in started.event ? started.event.entryEventId : null) !== (head?.id ?? null)) return false;
+    if (
+      started?.event.tag === "STAGE_STARTED" &&
+      ("entryEventId" in started.event ? started.event.entryEventId : null) !== (head?.id ?? null)
+    )
+      return false;
     const prior = own.filter((event) => event.runId === hold.runId && event.sequence < hold.sequence);
     if (operation.tag === "ACCEPT") {
-      if (!prior.some((event) => event.id === operation.decisionEventId &&
-          event.event.tag === "STAGE_DECISION_RECORDED" && event.event.decision.tag === "ACCEPT"))
+      if (
+        !prior.some(
+          (event) =>
+            event.id === operation.decisionEventId &&
+            event.event.tag === "STAGE_DECISION_RECORDED" &&
+            event.event.decision.tag === "ACCEPT",
+        )
+      )
         throw new TypeError("invalid accepted continuation hold anchor");
-    } else if (operation.predecessorRunId !== hold.runId ||
-      stageContinuationControlEvent(prior)?.id !== operation.predecessorEventId)
+    } else if (
+      operation.predecessorRunId !== hold.runId ||
+      stageContinuationControlEvent(prior)?.id !== operation.predecessorEventId
+    )
       throw new TypeError("invalid linked continuation hold anchor");
     return true;
   });
@@ -1240,8 +1300,10 @@ export type StageSaveRequest = RunEvent & { event: Extract<RunEventPayload, { ta
 
 export const stageSaveSettlementRequestId = (payload: RunEventPayload): RunEventId | null => {
   if (payload.tag === "STAGE_SAVE_ABORTED") return payload.requestEventId;
-  if (payload.tag === "STAGE_ENTRY_RECORDED" &&
-      (payload.cause.tag === "SOURCE_CHANGED" || payload.cause.tag === "ARTIFACT_CHANGED"))
+  if (
+    payload.tag === "STAGE_ENTRY_RECORDED" &&
+    (payload.cause.tag === "SOURCE_CHANGED" || payload.cause.tag === "ARTIFACT_CHANGED")
+  )
     return payload.cause.saveRequestEventId;
   return null;
 };
@@ -1258,11 +1320,16 @@ export const unresolvedStageSaveRequest = (events: readonly RunEvent[]): StageSa
       throw new TypeError("invalid stage Save settlement lineage");
     if (event.event.tag === "STAGE_ENTRY_RECORDED") {
       const cause = event.event.cause;
-      if (event.event.previousEntryEventId !== request.event.entryEventId || event.event.from !== request.event.owningStage ||
-          (cause.tag === "SOURCE_CHANGED" && (request.event.target.tag !== "SOURCE" ||
-            cause.priorSourceSha256 !== request.event.baseSha256 || cause.sourceSha256 !== request.event.postimageSha256)) ||
-          (cause.tag === "ARTIFACT_CHANGED" && (request.event.target.tag !== "ARTIFACT" ||
-            cause.priorArtifactRefId !== request.event.target.artifactRefId)))
+      if (
+        event.event.previousEntryEventId !== request.event.entryEventId ||
+        event.event.from !== request.event.owningStage ||
+        (cause.tag === "SOURCE_CHANGED" &&
+          (request.event.target.tag !== "SOURCE" ||
+            cause.priorSourceSha256 !== request.event.baseSha256 ||
+            cause.sourceSha256 !== request.event.postimageSha256)) ||
+        (cause.tag === "ARTIFACT_CHANGED" &&
+          (request.event.target.tag !== "ARTIFACT" || cause.priorArtifactRefId !== request.event.target.artifactRefId))
+      )
         throw new TypeError("stage Save settlement differs from admitted request");
     }
     settled.add(id);
@@ -1283,14 +1350,18 @@ export type SettledStageWriteFence = Readonly<{
 }>;
 
 export const currentSettledStageWriteFence = (
-  workItem: Pick<WorkItem, "id" | "stage" | "status">, runs: readonly Run[], events: readonly RunEvent[],
+  workItem: Pick<WorkItem, "id" | "stage" | "status">,
+  runs: readonly Run[],
+  events: readonly RunEvent[],
 ): SettledStageWriteFence | null => {
-  if (workItem.stage !== "R1" && workItem.stage !== "R2" && workItem.stage !== "DESIGN" && workItem.stage !== "PLAN") return null;
+  if (workItem.stage !== "R1" && workItem.stage !== "R2" && workItem.stage !== "DESIGN" && workItem.stage !== "PLAN")
+    return null;
   const run = latestCurrentStageRun(workItem, runs);
   if (run === null) return null;
   const decision = deriveProposalDecision({ workItemId: workItem.id, stage: workItem.stage, runs, events });
   const fence: SettledStageWriteFence = {
-    expectedStage: workItem.stage, expectedRunId: run.id,
+    expectedStage: workItem.stage,
+    expectedRunId: run.id,
     expectedRunEventSequence: events.filter((event) => event.runId === run.id).at(-1)?.sequence ?? 0,
     discardProposalEventId: decision.tag === "PENDING" ? decision.proposalEventId : null,
   };
@@ -1306,24 +1377,48 @@ export const settledStageWriteFenceIsAdmitted = (
   if (workItem.status !== "ACTIVE" || workItem.stage !== fence.expectedStage || fence.expectedStage === "R3")
     return false;
   const run = latestCurrentStageRun(workItem, runs);
-  if (!run || run.id !== fence.expectedRunId ||
-      runs.some((other) => other.id !== run.id && activeLifecycleRun(other))) return false;
+  if (!run || run.id !== fence.expectedRunId || runs.some((other) => other.id !== run.id && activeLifecycleRun(other)))
+    return false;
   try {
-    const own = orderedEvents(run, events.filter((event) => event.runId === run.id));
+    const own = orderedEvents(
+      run,
+      events.filter((event) => event.runId === run.id),
+    );
     if (!activeLifecycleRun(run)) return false;
     if ((own.at(-1)?.sequence ?? 0) !== fence.expectedRunEventSequence || stageRunInteraction(run, own).tag !== "OPEN")
       return false;
     const draft = { workItemId: workItem.id, stage: fence.expectedStage, runs, events };
     const decision = deriveProposalDecision(draft);
-    if (decision.tag === "ADOPTION_IN_PROGRESS" ||
-        (decision.tag === "PENDING" ? decision.proposalEventId : null) !== fence.discardProposalEventId) return false;
+    if (
+      decision.tag === "ADOPTION_IN_PROGRESS" ||
+      (decision.tag === "PENDING" ? decision.proposalEventId : null) !== fence.discardProposalEventId
+    )
+      return false;
     const chainIds = new Set(admittedDraftChain(draft).map((member) => member.id));
-    if (events.some((event) => chainIds.has(event.runId) && event.event.tag === "STAGE_DECISION_RECORDED" &&
-        event.event.decision.tag === "ACCEPT")) return false;
-    const trigger = own.findLast((event) => event.event.tag === "STAGE_STARTED" || event.event.tag === "HUMAN_INPUT_RECEIVED");
-    return trigger !== undefined && own.some((event) => event.sequence > trigger.sequence &&
-      event.event.tag === "AGENT_MESSAGE_FINAL" && event.event.text.trim().length > 0);
-  } catch { return false; }
+    if (
+      events.some(
+        (event) =>
+          chainIds.has(event.runId) &&
+          event.event.tag === "STAGE_DECISION_RECORDED" &&
+          event.event.decision.tag === "ACCEPT",
+      )
+    )
+      return false;
+    const trigger = own.findLast(
+      (event) => event.event.tag === "STAGE_STARTED" || event.event.tag === "HUMAN_INPUT_RECEIVED",
+    );
+    return (
+      trigger !== undefined &&
+      own.some(
+        (event) =>
+          event.sequence > trigger.sequence &&
+          event.event.tag === "AGENT_MESSAGE_FINAL" &&
+          event.event.text.trim().length > 0,
+      )
+    );
+  } catch {
+    return false;
+  }
 };
 
 const activeLifecycleRun = (run: Run): boolean => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT";
@@ -1399,3 +1494,115 @@ export const authorityReturnIsAdmitted = (
     (!sourceReconciliation &&
       ["R1", "R2", "DESIGN", "PLAN", "R3"].includes(workItem.stage) &&
       (interaction?.tag === "OPEN" || interaction?.tag === "REQUIRED_INPUT")));
+
+/** Pure browser-command selection: the one admitted Start command. Mirrors the
+ * browser Start factory as a decision over already-admitted facts; the browser
+ * renders and dispatches this value without re-deriving business eligibility. */
+export const selectAdmittedStartCommand = (
+  input: Readonly<{
+    workItem: WorkItem;
+    runs: readonly Run[];
+    events: readonly RunEvent[];
+    recovery: RecoveryDisposition;
+    interaction: StageRunInteraction | null;
+    proposal: ProposalDecision;
+    currentness: MaterialCurrentness;
+    independentPredecessor: Run["id"] | null;
+  }>,
+): StartWorkItemRun | null => {
+  const independent = input.independentPredecessor;
+  if (independent !== null) {
+    if (
+      input.recovery.tag === "RETRY_CURRENT_STAGE" &&
+      independent === latestCurrentStageRun(input.workItem, input.runs)?.id
+    )
+      return { mode: "INTERACTIVE", expectedTerminalRunId: independent };
+    return null;
+  }
+  if (ordinaryStageStartIsAdmitted(input.workItem, input.runs)) return { mode: "INTERACTIVE" };
+  if (
+    !stageRecoveryStartIsAdmitted(
+      input.workItem,
+      input.runs,
+      input.interaction,
+      input.proposal,
+      input.recovery,
+      input.currentness,
+    )
+  )
+    return null;
+  const predecessor = latestCurrentStageRun(input.workItem, input.runs);
+  if (predecessor === null) return null;
+  if (input.recovery.tag === "START_NEW_STAGE_ATTEMPT" || predecessor.status === "CANCELLED")
+    return { mode: "INTERACTIVE", expectedTerminalRunId: predecessor.id };
+  if (
+    input.recovery.tag === "RETRY_CURRENT_STAGE" ||
+    input.recovery.tag === "CONTINUE_CURRENT_STAGE" ||
+    activeLifecycleRun(predecessor)
+  ) {
+    const adopted = input.events.findLast(
+      (event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && event.event.disposition === "ADOPTED",
+    );
+    return {
+      mode: "INTERACTIVE",
+      continueFromRunId: predecessor.id,
+      expectedAdoptedArtifactRefId:
+        adopted?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" ? adopted.event.adoptedArtifactRefId : null,
+    };
+  }
+  return null;
+};
+
+/** Pure browser-command selection: the non-execution Resume command only. QA /
+ * execution Resume belongs to a distinct owner and is never selected here. */
+export const selectAdmittedResumeCommand = (
+  input: Readonly<{
+    workItem: Pick<WorkItem, "id" | "stage" | "status">;
+    runs: readonly Run[];
+  }>,
+): ResumeWorkItem | null => (nonExecutionResumeIsAdmitted(input.workItem, input.runs) ? {} : null);
+
+/** Pure browser-command selection: the one admitted authority-reconciliation
+ * command. Mirrors the browser reconciliation factory as a decision over the
+ * already-admitted observed facts, with no effect and no re-derived eligibility. */
+export const selectAdmittedAuthorityReconciliation = (
+  input: Readonly<{
+    workItem: WorkItem;
+    recoveryReady: boolean;
+    observedStaleOwner: UpstreamReturnStage | null;
+    packageStaleOwner: UpstreamReturnStage | null;
+    currentApproval: Approval | null | undefined;
+    currentStageRun: Run | null;
+    runs: readonly Run[];
+    proposal: ProposalDecision;
+    interaction: StageRunInteraction | null;
+    sourceReconciliation: boolean;
+  }>,
+): ReconcileWorkItemAuthority | null => {
+  if (
+    input.observedStaleOwner !== null &&
+    input.recoveryReady &&
+    authorityReturnIsAdmitted(input.workItem, input.runs, input.proposal, input.interaction, input.sourceReconciliation)
+  ) {
+    if (input.workItem.stage === "EXECUTION" && input.currentApproval != null)
+      return {
+        expectedOwner: input.observedStaleOwner,
+        expectedApprovalId: input.currentApproval.id,
+      };
+    if (
+      input.workItem.stage === "R1" ||
+      input.workItem.stage === "R2" ||
+      input.workItem.stage === "DESIGN" ||
+      input.workItem.stage === "PLAN" ||
+      input.workItem.stage === "R3"
+    )
+      return {
+        expectedOwner: input.observedStaleOwner,
+        expectedStage: input.workItem.stage,
+        expectedRunId: input.currentStageRun?.id ?? null,
+      };
+    return null;
+  }
+  if (input.packageStaleOwner !== null) return { expectedOwner: input.packageStaleOwner };
+  return null;
+};

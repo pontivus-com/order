@@ -47,6 +47,54 @@ const run = (argv: readonly string[], cwd: string): void => {
   }
 };
 
+const scenarioModule = join(process.cwd(), "tests", "installer-scenarios.ts");
+
+type ScenarioProcess = Readonly<{
+  stdout: string;
+  stderr: string;
+  status: number | null;
+  signal: NodeJS.Signals | null;
+}>;
+
+const runScenarioProcess = (
+  name: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv = { ...process.env },
+): ScenarioProcess => {
+  const result = spawnSync("bun", [scenarioModule, name, ...args], {
+    cwd: process.cwd(),
+    encoding: "utf8",
+    env,
+  });
+  if (result.error) throw result.error;
+  return {
+    stdout: result.stdout,
+    stderr: result.stderr,
+    status: result.status,
+    signal: result.signal,
+  };
+};
+
+function runScenario(name: string, args: readonly string[], allowFailure: true): ScenarioProcess;
+function runScenario<T>(name: string, args: readonly string[], allowFailure?: false): T;
+function runScenario<T>(
+  name: string,
+  args: readonly string[],
+  allowFailure = false,
+): T | ScenarioProcess {
+  const result = runScenarioProcess(name, args);
+  if (result.status !== 0) {
+    if (allowFailure) return result;
+    throw new Error(result.stderr || result.stdout);
+  }
+  const line = result.stdout
+    .split("\n")
+    .find((value) => value.startsWith("ORDER_TRANSACTION_RESULT "));
+  const payload =
+    line === undefined ? result.stdout.trim() : line.slice("ORDER_TRANSACTION_RESULT ".length);
+  return JSON.parse(payload) as T;
+}
+
 const createProject = (): string => {
   const root = tempDir("order-installer-project-");
   writeFileSync(join(root, "AGENTS.md"), "# project authority\n");
@@ -201,75 +249,18 @@ const runSetup = (
   binary: string,
   answers: Readonly<Record<string, string>>,
   established = false,
-): Readonly<{
-  code: number;
-  config: unknown;
-  stdout: string;
-  prompts: readonly string[];
-}> => {
-  const code = `
-    const setup = await import("./src/shell/setup.ts");
-    const cfg = await import("./src/shell/config.ts");
-    const stdout = [];
-    const prompts = [];
-    const answers = ${JSON.stringify(answers)};
-    const result = await setup.runInstallerGuidedSetup(
-      ${JSON.stringify(setupEnvironment(home, stateRoot, binary))},
-      (value) => stdout.push(value),
-      async (prompt) => {
-        prompts.push(prompt);
-        const answer = answers[prompt];
-        if (answer === undefined) throw new Error("unexpected prompt: " + prompt);
-        return answer;
-      },
-      ${JSON.stringify(established)},
-      { snapshot: cfg.captureInstallerConfigSnapshot(${JSON.stringify(stateRoot)}), onPublished: () => {} },
-      () => {},
-    );
-    console.log(JSON.stringify({
-      code: result,
-      config: cfg.readOrderConfigIfPresent(${JSON.stringify(stateRoot)}),
-      stdout: stdout.join(""),
-      prompts,
-    }));
-  `;
-  const result = spawnSync("bun", ["--eval", code], {
-    cwd: process.cwd(),
-    encoding: "utf8",
-    env: setupEnvironment(home, stateRoot, binary),
-  });
-  if (result.status !== 0) throw new Error(result.stderr || result.stdout);
-  return JSON.parse(result.stdout.trim());
-};
+) =>
+  runScenario<{
+    code: number;
+    config: unknown;
+    stdout: string;
+    prompts: readonly string[];
+  }>("guided-setup", [JSON.stringify({ home, stateRoot, binary, established, answers })]);
 
 describe("guided productive installer setup", () => {
   it("preserves the current database when its required original archive is missing", () => {
     const root = tempDir("order-installer-archive-");
-    const script = `
-      const fs = await import("node:fs");
-      const { Database } = await import("bun:sqlite");
-      const r = await import("./src/shell/runtime.ts");
-      const s = await import("./src/shell/sqlite.ts");
-      const idb = await import("./src/shell/installer-database.ts");
-      const stateRoot = ${JSON.stringify(root)};
-      const path = r.statePaths(stateRoot).database;
-      const legacy = new Database(path, { create: true, strict: true });
-      legacy.exec("PRAGMA user_version = 1;");
-      legacy.close();
-      const archive = idb.prepareOrderDatabaseForInstall(stateRoot);
-      const candidate = s.openOrderDatabase(stateRoot);
-      candidate.close();
-      const observed = fs.readFileSync(path);
-      fs.renameSync(archive.archiveDatabase, archive.archiveDatabase + ".retained");
-      let blocked = false;
-      try { idb.restoreOrderDatabaseAfterFailedInstall(archive); } catch { blocked = true; }
-      console.log(JSON.stringify({ blocked, candidatePreserved: fs.readFileSync(path).equals(observed),
-        originalPreserved: fs.existsSync(archive.archiveDatabase + ".retained") }));
-    `;
-    const result = spawnSync("bun", ["--eval", script], {
-      cwd: process.cwd(),
-      encoding: "utf8",
-    });
+    const result = runScenarioProcess("archive-missing", [root]);
     if (result.status !== 0) throw new Error(result.stderr || result.stdout);
     expect(JSON.parse(result.stdout.trim())).toEqual({
       blocked: true,
@@ -280,42 +271,7 @@ describe("guided productive installer setup", () => {
 
   it("retains exact private config custody and refuses to overwrite unexpected publication drift", () => {
     const state = tempDir("order-installer-config-custody-");
-    const script = `
-      const fs = await import("node:fs");
-      const cfg = await import("./src/shell/config.ts");
-      const stateRoot = ${JSON.stringify(state)};
-      const target = stateRoot + "/config.json";
-      const config = { version: 4, model: null, repositoryRoots: [], referenceRoots: [] };
-      const absent = cfg.captureInstallerConfigSnapshot(stateRoot);
-      let published = null;
-      cfg.writeOrderConfig(stateRoot, config, { snapshot: absent, onPublished: (value) => published = value });
-      cfg.restoreInstallerConfig(absent, published);
-      const absentRestored = !fs.existsSync(target);
-      const raw = "  " + JSON.stringify(config) + "\\n";
-      fs.writeFileSync(target, raw, { mode: 0o600 });
-      const original = cfg.captureInstallerConfigSnapshot(stateRoot);
-      published = null;
-      cfg.writeOrderConfig(stateRoot, config, { snapshot: original, onPublished: (value) => published = value });
-      cfg.restoreInstallerConfig(original, published);
-      const exact = fs.readFileSync(target, "utf8") === raw;
-      const released = !fs.existsSync(original.recoveryPath);
-      const drift = cfg.captureInstallerConfigSnapshot(stateRoot);
-      published = null;
-      cfg.writeOrderConfig(stateRoot, config, { snapshot: drift, onPublished: (value) => published = value });
-      fs.appendFileSync(target, " ");
-      let blocked = false;
-      try { cfg.restoreInstallerConfig(drift, published); } catch { blocked = true; }
-      const retained = fs.readFileSync(drift.recoveryPath, "utf8") === raw;
-      fs.unlinkSync(target);
-      fs.symlinkSync(stateRoot + "/missing", target);
-      let symlinkBlocked = false;
-      try { cfg.captureInstallerConfigSnapshot(stateRoot); } catch { symlinkBlocked = true; }
-      console.log(JSON.stringify({ absentRestored, exact, released, blocked, retained, symlinkBlocked }));
-    `;
-    const result = spawnSync("bun", ["--eval", script], {
-      cwd: process.cwd(),
-      encoding: "utf8",
-    });
+    const result = runScenarioProcess("config-custody", [state]);
     if (result.status !== 0) throw new Error(result.stderr || result.stdout);
     expect(JSON.parse(result.stdout.trim())).toEqual({
       absentRestored: true,
@@ -480,28 +436,10 @@ describe("guided productive installer setup", () => {
       loginMarkerPath: marker,
     });
     const project = createProject();
-    const code = `
-      const setup = await import("./src/shell/setup.ts");
-      const cfg = await import("./src/shell/config.ts");
-      const result = await setup.runInstallerGuidedSetup(
-        ${JSON.stringify(setupEnvironment(home, stateRoot, binary))},
-        () => {},
-        async (prompt) => {
-          if (prompt === "Target repository root: ") return ${JSON.stringify(project)};
-          if (prompt === "Add another target repository root (blank to continue): " || prompt === "STAGE reference root (blank for none): ") return "";
-          throw new Error("unexpected prompt: " + prompt);
-        },
-        false,
-        { snapshot: cfg.captureInstallerConfigSnapshot(${JSON.stringify(stateRoot)}), onPublished: () => {} },
-        () => {},
-      );
-      console.log(JSON.stringify({
-        code: result,
-        config: cfg.readOrderConfigIfPresent(${JSON.stringify(stateRoot)}),
-      }));
-    `;
 
-    const child = spawn("bun", ["--eval", code], {
+    const child = spawn("bun", [scenarioModule, "guided-setup-cancel", JSON.stringify({
+      home, stateRoot, binary, project, established: false, answers: {},
+    })], {
       cwd: process.cwd(),
       env: setupEnvironment(home, stateRoot, binary),
       stdio: ["ignore", "pipe", "pipe"],
@@ -536,10 +474,7 @@ describe("guided productive installer setup", () => {
     });
     if (exitCode !== 0) throw new Error(stderr || stdout);
 
-    const output = JSON.parse(stdout.trim()) as {
-      code: number;
-      config: unknown;
-    };
+    const output = JSON.parse(stdout.trim());
     expect(output.code).toBe(130);
     expect(output.config).toBeNull();
   });
@@ -666,726 +601,18 @@ const predecessorV4Schema =
   "\nCREATE TABLE workItems (\n  id TEXT PRIMARY KEY,\n  projectId TEXT NOT NULL,\n  repositoryRoot TEXT NOT NULL,\n  title TEXT NOT NULL,\n  origin TEXT NOT NULL,\n  stage TEXT NOT NULL,\n  status TEXT NOT NULL,\n  outcome TEXT,\n  concernIdsJson TEXT NOT NULL CHECK (json_valid(concernIdsJson)),\n  archived INTEGER NOT NULL CHECK (archived IN (0, 1)),\n  createdAt TEXT NOT NULL\n) STRICT;\n\nCREATE TABLE artifactRefs (\n  id TEXT PRIMARY KEY,\n  workItemId TEXT NOT NULL REFERENCES workItems(id),\n  repositoryPath TEXT NOT NULL,\n  role TEXT NOT NULL,\n  authorityLayer TEXT,\n  sha256 TEXT NOT NULL,\n  gitCommit TEXT\n) STRICT;\n\nCREATE INDEX artifactRefs_workItemId ON artifactRefs(workItemId);\n\nCREATE TABLE artifactDependencies (\n  artifactRefId TEXT NOT NULL REFERENCES artifactRefs(id),\n  dependsOnArtifactRefId TEXT NOT NULL REFERENCES artifactRefs(id),\n  PRIMARY KEY (artifactRefId, dependsOnArtifactRefId),\n  CHECK (artifactRefId <> dependsOnArtifactRefId)\n) STRICT;\n\nCREATE TABLE approvals (\n  id TEXT PRIMARY KEY,\n  workItemId TEXT NOT NULL REFERENCES workItems(id),\n  baselineCommit TEXT NOT NULL,\n  packageHash TEXT NOT NULL,\n  planArtifactRefId TEXT NOT NULL REFERENCES artifactRefs(id),\n  r3ArtifactRefId TEXT NOT NULL REFERENCES artifactRefs(id),\n  sourceSha256 TEXT NOT NULL,\n  approvedBy TEXT NOT NULL,\n  approvedAt TEXT NOT NULL\n) STRICT;\n\nCREATE UNIQUE INDEX approvals_packageHash ON approvals(packageHash);\n\nCREATE TABLE workItemSources (\n  workItemId TEXT PRIMARY KEY REFERENCES workItems(id),\n  schemaId TEXT NOT NULL,\n  sourcePath TEXT NOT NULL,\n  sourceSha256 TEXT NOT NULL,\n  derivedFromWorkItemId TEXT\n) STRICT;\n\nCREATE TABLE executionTasks (\n  id TEXT PRIMARY KEY,\n  approvalId TEXT NOT NULL REFERENCES approvals(id),\n  planTaskId TEXT NOT NULL,\n  state TEXT NOT NULL,\n  UNIQUE (approvalId, planTaskId)\n) STRICT;\n\nCREATE INDEX executionTasks_state ON executionTasks(state);\n\nCREATE TABLE runs (\n  id TEXT PRIMARY KEY,\n  workItemId TEXT NOT NULL REFERENCES workItems(id),\n  executionTaskId TEXT REFERENCES executionTasks(id),\n  stage TEXT NOT NULL,\n  mode TEXT NOT NULL,\n  role TEXT NOT NULL,\n  triggerEventId TEXT REFERENCES runEvents(id),\n  status TEXT NOT NULL,\n  attempt INTEGER NOT NULL CHECK (attempt >= 1),\n  baselineCommit TEXT NOT NULL,\n  contextHash TEXT NOT NULL,\n  providerSessionId TEXT,\n  terminalClassification TEXT,\n  startedAt TEXT NOT NULL,\n  endedAt TEXT\n) STRICT;\n\nCREATE INDEX runs_workItemId ON runs(workItemId);\nCREATE INDEX runs_executionTaskId ON runs(executionTaskId);\n\nCREATE TABLE runEvents (\n  id TEXT PRIMARY KEY,\n  runId TEXT NOT NULL REFERENCES runs(id),\n  sequence INTEGER NOT NULL CHECK (sequence >= 1),\n  occurredAt TEXT NOT NULL,\n  eventJson TEXT NOT NULL CHECK (json_valid(eventJson)),\n  UNIQUE (runId, sequence)\n) STRICT;\n\nCREATE TABLE candidateReviewEvents (\n  id TEXT PRIMARY KEY,\n  approvalId TEXT NOT NULL REFERENCES approvals(id),\n  sequence INTEGER NOT NULL CHECK (sequence >= 1),\n  occurredAt TEXT NOT NULL,\n  actor TEXT CHECK (actor IS NULL OR length(trim(actor)) > 0),\n  eventJson TEXT NOT NULL CHECK (json_valid(eventJson)),\n  UNIQUE (approvalId, sequence)\n) STRICT;\n\n";
 
 const runInstallerTransaction = (fixture: InstallerTransactionFixture) => {
-  const script = `
-    const fs = await import("node:fs");
-    const path = await import("node:path");
-    const crypto = await import("node:crypto");
-    const installer = await import("./src/installer.ts");
-    const fixture = ${JSON.stringify(fixture)};
-    const sourceRoot = fs.realpathSync(process.cwd());
-    const installRoot = path.join(fixture.home, ".local/share/pontivus-order");
-    const binDir = path.join(fixture.home, ".local/bin");
-    const launcher = path.join(binDir, "order");
-    const unitPath = path.join(fixture.home, ".config/systemd/user/pontivus-order.service");
-    const marker = path.join(installRoot, "SOURCE_COMMIT");
-    const configPath = path.join(fixture.stateRoot, "config.json");
-    const legacyInstall = path.join(fixture.home, ".local/share/gateweft");
-    const legacyState = path.join(fixture.home, ".local/state/gateweft");
-    const legacyUnit = path.join(fixture.home, ".config/systemd/user/gateweft.service");
-    const archive = new Uint8Array([1, 2, 3, 4]);
-    const digest = crypto.createHash("sha256").update(archive).digest("hex");
-    const originalSpawn = Bun.spawnSync.bind(Bun);
-    const originalFetch = globalThis.fetch;
-    const sourceCommit = new TextDecoder().decode(originalSpawn(["git", "rev-parse", "HEAD"], { cwd: sourceRoot }).stdout).trim();
-    const events = [];
-    const prompts = [];
-    let activity = fs.existsSync(unitPath) ? "active" : "inactive";
-    let legacyActivity = fs.existsSync(legacyUnit) ? "active" : "inactive";
-    let enablement = fs.existsSync(unitPath) ? fixture.priorEnablement ?? "enabled" : "";
-    let restartFailed = false;
-    let serviceFailed = false;
-    let candidateStarted = false;
-    const readIdentity = target => {
-      const entry = fs.lstatSync(target, { throwIfNoEntry: false, bigint: true });
-      return entry === undefined ? null : String(entry.dev) + ":" + String(entry.ino);
-    };
-    const readBytes = target => fs.lstatSync(target, { throwIfNoEntry: false })?.isFile()
-      ? fs.readFileSync(target).toString("base64") : null;
-    const priorApplicationIdentity = readIdentity(installRoot);
-    const priorLauncherIdentity = readIdentity(launcher);
-    const priorUnitBytes = readBytes(unitPath);
-    const expectedUnit = Buffer.from(installer.buildUserServiceUnit(launcher)).toString("base64");
-    const expectedLauncher = Buffer.from(installer.buildLauncherScript({
-      installRoot, stateRoot: fixture.stateRoot, bind: process.env.PONTIVUS_ORDER_BIND,
-    })).toString("base64");
-    const restartObservations = [];
-    const custodyObservations = [];
-    const custodyPath = path.join(fixture.stateRoot, "invocation-custody.json");
-    const groupRoot = "/user.slice/user-1000.slice/user@1000.service";
-    const groupFor = unit => groupRoot + "/app.slice/" + unit;
-    const serviceEffects = {
-      property: (unit, key) => {
-        if (unit === "-.slice" && key === "ControlGroup") return groupRoot;
-        const legacy = unit === "gateweft.service";
-        const active = legacy ? legacyActivity : activity;
-        const serviceLauncher = legacy ? path.join(binDir, "gateweft") : launcher;
-        const values = {
-          Id: unit, FragmentPath: fixture.custodyFault === "foreign-unit" ? "/foreign/" + unit : legacy ? legacyUnit : unitPath,
-          ExecStart: "{ path=" + serviceLauncher + " ; argv[]=" + serviceLauncher + " daemon ; ignore_errors=no ; }",
-          FinalKillSignal: "9", KillMode: "control-group", SendSIGKILL: "yes", ActiveState: active,
-          MainPID: active === "active" ? (legacy ? "2001" : "2002") : "0",
-          InvocationID: active === "active" ? (legacy ? "a" : "b").repeat(32) : "",
-          ControlGroup: active === "active" ? groupFor(unit) : "", Slice: "app.slice",
-        };
-        if (!(key in values)) throw new Error("unexpected service property " + key);
-        return values[key];
-      },
-      processGroup: pid => groupFor(pid === 2001 ? "gateweft.service" : "pontivus-order.service"),
-      groupMembers: group => {
-        const legacy = group === groupFor("gateweft.service");
-        const active = legacy ? legacyActivity : activity;
-        return active === "active" || fixture.custodyFault === "undrained-group" ? [legacy ? 2001 : 2002] : [];
-      },
-    };
-    const databasePath = path.join(fixture.stateRoot, "order.sqlite3");
-    const { Database } = await import("bun:sqlite");
-    const databaseSuffixes = ["", "-wal", "-shm"];
-    const faultPath = databasePath + (fixture.databaseFaultSuffix ?? (fixture.databaseFault === "unlink" ? "-wal" : ""));
-    const readDatabaseNamespace = () => databaseSuffixes.map(suffix => readBytes(databasePath + suffix));
-    const { spawnSync: spawnFixtureProcess } = await import("node:child_process");
-    let walFixtureFailure = null;
-    const populateWal = (statement, expectedValue, expectedVersion) => {
-      // The fixture process proves the committed data and live sidecars while
-      // SQLite is open, then terminates by SIGKILL, bypassing graceful close
-      // and its checkpoint. spawnSync joins the process before installer work.
-      const source = [
-        "import { Database } from 'bun:sqlite';",
-        "import { statSync, writeSync } from 'node:fs';",
-        "const path = " + JSON.stringify(databasePath) + ";",
-        "const db = new Database(path, { create: true, strict: true });",
-        "if (db.query('PRAGMA journal_mode=WAL').get().journal_mode !== 'wal') throw new Error('fixture WAL mode unavailable');",
-        "db.exec('PRAGMA wal_autocheckpoint=0;');",
-        "db.exec(" + JSON.stringify(statement) + ");",
-        "const value = db.query('SELECT value FROM sentinel').get().value;",
-        "const version = db.query('PRAGMA user_version').get().user_version;",
-        "if (value !== " + JSON.stringify(expectedValue) + " || version !== " + expectedVersion + ") throw new Error('fixture committed data mismatch');",
-        "if (statSync(path + '-wal').size <= 32 || statSync(path + '-shm').size <= 0) throw new Error('fixture sidecars not populated');",
-        "writeSync(1, 'WAL_FIXTURE_COMMITTED');",
-        "process.kill(process.pid, 'SIGKILL');",
-        "throw new Error('fixture SIGKILL did not terminate');",
-      ].join(" ");
-      const child = spawnFixtureProcess(process.execPath, ["--eval", source], {
-        encoding: "utf8", killSignal: "SIGKILL",
-      });
-      if (child.error || child.signal !== "SIGKILL" || child.stdout !== "WAL_FIXTURE_COMMITTED") {
-        throw new Error("WAL fixture failed: " + JSON.stringify({
-          status: child.status, signal: child.signal, stdout: child.stdout,
-          stderr: child.stderr, error: child.error?.message,
-        }));
-      }
-      // The child is gone: inspect the actual retained files, not synthetic
-      // sidecars or a database reopened (and potentially checkpointed) here.
-      for (const suffix of ["-wal", "-shm"]) {
-        if (!fs.existsSync(databasePath + suffix) || fs.statSync(databasePath + suffix).size === 0) {
-          throw new Error("WAL fixture missing " + suffix);
-        }
-      }
-      const wal = fs.readFileSync(databasePath + "-wal");
-      const magic = wal.readUInt32BE(0);
-      if ((magic !== 0x377f0682 && magic !== 0x377f0683) || wal.length <= 32) {
-        throw new Error("WAL fixture has no valid WAL header and frames");
-      }
-    };
-    const leaveWal = (...args) => {
-      try { populateWal(...args); }
-      catch (error) { walFixtureFailure = String(error); throw error; }
-    };
-    const migrationWorkItem = "work_11111111-1111-4111-8111-111111111111";
-    const migrationTarget = "docs/order/work-items/" + migrationWorkItem + "/work-request.md";
-    let migrationObservation = null;
-    if (fixture.repositoryNativeV2 !== undefined) {
-      const { openOrderDatabase } = await import("./src/shell/sqlite.ts");
-      const { renderWorkItemSourceMarkdown } = await import("./src/core/work-item-source.ts");
-      const markdown = renderWorkItemSourceMarkdown({
-        formatVersion: 1, id: migrationWorkItem, projectId: "installer-fixture", concernIds: [],
-        schemaId: "change-v1",
-      }, "Migration fixture");
-      fs.writeFileSync(path.join(fixture.repositoryNativeV2.root, "legacy.md"), markdown);
-      const sha = "sha256:" + crypto.createHash("sha256").update(markdown).digest("hex");
-      const db = openOrderDatabase(fixture.stateRoot);
-      try {
-        db.exec("ALTER TABLE artifactRefs DROP COLUMN orderSourceJson; DROP TABLE candidateReviewEvents; ALTER TABLE workItems DROP COLUMN archived; PRAGMA user_version = 2;");
-        db.query("INSERT INTO workItems VALUES (?1,'installer-fixture',?2,'Migration fixture','origin',?3,'ACTIVE',NULL,'[]','2026-11-11T03:30:00.000Z')")
-          .run(migrationWorkItem, fixture.project, fixture.repositoryNativeV2.activeExecution ? "EXECUTION" : "PLAN");
-        db.query("INSERT INTO workItemSources VALUES (?1,'change-v1','legacy.md',?2,NULL)").run(migrationWorkItem, sha);
-        db.exec("CREATE TABLE sentinel(value TEXT NOT NULL) STRICT; INSERT INTO sentinel VALUES ('original');");
-      } finally { db.close(); }
-      if (fixture.databaseSidecars) leaveWal("UPDATE sentinel SET value='original WAL';", "original WAL", 2);
-    } else if (fixture.legacyDatabaseVersion === 3 || fixture.legacyDatabaseVersion === 4 || fixture.legacyDatabaseVersion === 5) {
-      const { openOrderDatabase } = await import("./src/shell/sqlite.ts");
-      // The v4 input uses the frozen DDL from 7c686470:src/shell/sqlite.ts, not a downgraded v5 database.
-      const db = fixture.legacyDatabaseVersion === 4
-        ? new Database(databasePath, { create: true, strict: true })
-        : openOrderDatabase(fixture.stateRoot);
-      try {
-        if (fixture.legacyDatabaseVersion === 4) {
-          db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;");
-          db.exec(${JSON.stringify(predecessorV4Schema)});
-          db.exec("PRAGMA user_version = 4;");
-        }
-        if (fixture.legacyDatabaseVersion === 3) db.exec("ALTER TABLE artifactRefs DROP COLUMN orderSourceJson; DROP TABLE candidateReviewEvents; PRAGMA user_version = 3;");
-        db.exec("CREATE TABLE sentinel(value TEXT NOT NULL) STRICT; INSERT INTO sentinel VALUES ('original');");
-        db.query("INSERT INTO workItems VALUES (?1,'installer-fixture',?2,'Legacy complete','origin','COMPLETE','COMPLETE','CANDIDATE_DONE','[]',0,'2026-11-11T03:30:00.000Z')").run(migrationWorkItem,fixture.project);
-        if (fixture.v3MigrationCorrupt) db.exec("DROP TABLE artifactDependencies;");
-      } finally { db.close(); }
-      if (fixture.databaseSidecars) {
-        leaveWal("UPDATE sentinel SET value='original WAL';", "original WAL", fixture.legacyDatabaseVersion);
-        if (fixture.absentOriginalSidecar) fs.unlinkSync(databasePath + fixture.absentOriginalSidecar);
-      }
-    } else if (fixture.legacyDatabaseVersion !== undefined) {
-      const db = new Database(databasePath, { create: true, strict: true });
-      db.exec("CREATE TABLE sentinel(value TEXT NOT NULL) STRICT; INSERT INTO sentinel VALUES (\'original\'); PRAGMA user_version = " + fixture.legacyDatabaseVersion + ";");
-      if (fixture.legacyRootInWal) db.exec("CREATE TABLE workItems(repositoryRoot TEXT NOT NULL) STRICT;");
-      db.close();
-      if (fixture.databaseSidecars) {
-        leaveWal("UPDATE sentinel SET value='original WAL';" +
-          (fixture.legacyRootInWal ? "INSERT INTO workItems(repositoryRoot) VALUES ('" +
-            fixture.project.replaceAll("'", "''") + "');" : "") +
-          (fixture.versionInWal === undefined ? "" : "PRAGMA user_version=" + fixture.versionInWal + ";"),
-          "original WAL", fixture.versionInWal ?? fixture.legacyDatabaseVersion);
-        if (fixture.absentOriginalSidecar) fs.unlinkSync(databasePath + fixture.absentOriginalSidecar);
-      }
-    }
-    const originalNamespace = readDatabaseNamespace();
-    // For state-only history fixtures, explicitly model a previously
-    // drained Order invocation rather than granting unmarked-state admission.
-    if (!fs.existsSync(unitPath) && !fs.existsSync(legacyUnit) &&
-        fixture.custodyFault !== "unmarked-state" && !fs.existsSync(custodyPath) &&
-        fs.existsSync(fixture.stateRoot) && fs.readdirSync(fixture.stateRoot).some(name => name !== "order.lock")) {
-      fs.writeFileSync(custodyPath, JSON.stringify({
-        version: 1, state: "DRAINED", stateRoot: fixture.stateRoot,
-        bootId: fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim(),
-        mode: "FOREGROUND", pid: process.pid,
-      }) + "\\n", { mode: 0o600 });
-    }
-    const originalDatabase = readBytes(databasePath);
-    const originalConfig = readBytes(configPath);
-    const originalConfigIdentity = readIdentity(configPath);
-    const originalConfigMode = fs.lstatSync(configPath, { throwIfNoEntry: false })?.mode ?? null;
-    let retainedArchive = null;
-    let preStartNamespace = null;
-    const token = "a".repeat(64);
-    const result = (stdout = "", exitCode = 0) => ({
-      stdout: Buffer.from(stdout), stderr: Buffer.from(exitCode === 0 ? "" : "injected host failure"),
-      exitCode, success: exitCode === 0,
-    });
-    Bun.spawnSync = (argv, options = {}) => {
-      // Node-compatible child_process delegates to Bun's object-form spawn.
-      // Fixture processes are real external effects, never host-command stubs.
-      if (!Array.isArray(argv)) return originalSpawn(argv);
-      if (argv[0] === "systemctl") {
-        events.push({ command: argv.slice(2), marker: fs.existsSync(marker) });
-        const verb = argv[2];
-        const legacyService = argv.includes("gateweft.service");
-        if (legacyService) {
-          if (verb === "show") return result(legacyActivity + "\\n");
-          if (verb === "stop") { legacyActivity = "inactive"; return result(); }
-          if (verb === "restart") { legacyActivity = "active"; return result(); }
-          if (verb === "disable") return fixture.failPredecessorRetirement ? result("", 1) : result();
-          throw new Error("unexpected predecessor command " + JSON.stringify(argv));
-        }
-        if (verb === fixture.failService && !serviceFailed) { serviceFailed = true; return result("", 1); }
-        if (candidateStarted && verb === fixture.failRestoreService) return result("", 1);
-        if (verb === "daemon-reload") {
-          if (!fs.existsSync(unitPath)) enablement = "";
-          return result();
-        }
-        if (verb === "show-environment") return result();
-        if (verb === "show") {
-          if (argv[3] === "--property=ActiveState") return result(activity + "\\n");
-          if (argv[3] === "--property=UnitFileState") return result(enablement + "\\n");
-          throw new Error("unexpected systemctl property " + argv[3]);
-        }
-        if (verb === "stop") {
-          if (fixture.stopMode === "stuck") return result("", 1);
-          if (fixture.stopMode === "unknown") { activity = "unknown"; return result("", 1); }
-          activity = "inactive";
-          if (candidateStarted && fixture.deploymentDrift) {
-            const app = fixture.deploymentDrift.startsWith("application");
-            const target = app ? installRoot : launcher;
-            const changed = fixture.deploymentDrift.endsWith("-backup")
-              ? path.join(path.dirname(target), fs.readdirSync(path.dirname(target)).find(name =>
-                  name.startsWith(path.basename(target) + ".previous.")))
-              : target;
-            fs.renameSync(changed, changed + ".external-original");
-            if (app) {
-              fs.mkdirSync(changed);
-              fs.writeFileSync(path.join(changed, "external"), "external application");
-            } else fs.writeFileSync(changed, "external launcher", { mode: 0o755 });
-          }
-          if (candidateStarted && fixture.unitDrift && fixture.unitDrift !== "before-publication") {
-            if (fixture.unitDrift === "bytes") fs.appendFileSync(unitPath, "# external edit");
-            else {
-              const bytes = fs.readFileSync(unitPath);
-              fs.renameSync(unitPath, unitPath + ".external");
-              if (fixture.unitDrift === "identity") fs.writeFileSync(unitPath, bytes, { mode: 0o644 });
-              else fs.symlinkSync(unitPath + ".external", unitPath);
-            }
-          }
-          if (candidateStarted && fixture.gracefulCandidateStop) {
-            const db = new Database(databasePath, { create: false, strict: true });
-            try { db.exec("PRAGMA wal_checkpoint(TRUNCATE);"); } finally { db.close(); }
-          }
-          if (candidateStarted && fixture.databaseFault === "candidate-drift") {
-            fs.renameSync(faultPath, faultPath + ".retained-candidate");
-            fs.writeFileSync(faultPath, "unexpected replacement");
-          }
-          return fixture.stopMode === "failed-inactive" ? result("", 1) : result();
-        }
-        if (verb === "enable") { enablement = "enabled"; return result(); }
-        if (verb === "disable") { enablement = "disabled"; return result(); }
-        if (verb === "restart") {
-          // A compensating restart can be the first restart of the invocation.
-          // Classify from the actual deployment, not command order or history answers.
-          const prior = priorApplicationIdentity !== null && priorLauncherIdentity !== null &&
-            priorUnitBytes !== null && readIdentity(installRoot) === priorApplicationIdentity &&
-            readIdentity(launcher) === priorLauncherIdentity && readBytes(unitPath) === priorUnitBytes;
-          const candidate = readIdentity(installRoot) !== null &&
-            readIdentity(installRoot) !== priorApplicationIdentity &&
-            readIdentity(launcher) !== null && readIdentity(launcher) !== priorLauncherIdentity &&
-            readBytes(unitPath) === expectedUnit && readBytes(launcher) === expectedLauncher &&
-            readBytes(path.join(installRoot, "app/src/cli.ts")) === readBytes(path.join(sourceRoot, "src/cli.ts"));
-          if (prior === candidate) throw new Error("restart deployment identity is ambiguous");
-          if (candidate) {
-            const record = JSON.parse(fs.readFileSync(custodyPath, "utf8"));
-            const lock = fs.openSync(path.join(fixture.stateRoot, "order.lock"), fs.constants.O_RDWR);
-            try {
-              const probe = originalSpawn(["flock", "-x", "-n", "-E", "75", "3"], { stdio: ["ignore", "ignore", "ignore", lock] });
-              custodyObservations.push({ deployment: "candidate", state: record.state, root: record.stateRoot, released: probe.exitCode === 0 });
-              if (record.state !== "DRAINED" || record.stateRoot !== fixture.stateRoot || probe.exitCode !== 0) {
-                throw new Error("installer did not settle the state-root handoff before daemon activation");
-              }
-            } finally { fs.closeSync(lock); }
-          }
-          restartObservations.push({
-            deployment: prior ? "prior" : "candidate",
-            databaseMatchesOriginal: readBytes(databasePath) === originalDatabase,
-            configMatchesOriginal: readBytes(configPath) === originalConfig,
-          });
-          activity = "active";
-          if (prior) return result();
-          if (fixture.readinessToken !== "missing") {
-            fs.writeFileSync(path.join(fixture.stateRoot, "daemon-token"),
-              fixture.readinessToken === "invalid" ? "invalid-secret-token" : token, { mode: 0o600 });
-          }
-          if (!candidateStarted) {
-            candidateStarted = true;
-            if (fixture.repositoryNativeV2 !== undefined) {
-              const db = new Database(databasePath, { create: false, readonly: true, strict: true });
-              try {
-                migrationObservation = {
-                  version: db.query("PRAGMA user_version").get().user_version,
-                  workItem: db.query("SELECT stage, archived FROM workItems WHERE id=?1").get(migrationWorkItem),
-                  source: db.query("SELECT sourcePath, sourceSha256 FROM workItemSources WHERE workItemId=?1").get(migrationWorkItem),
-                  document: readBytes(path.join(fixture.project, migrationTarget)),
-                };
-              } finally { db.close(); }
-              if (fixture.candidateSidecars) leaveWal("UPDATE sentinel SET value='candidate';", "candidate", 5);
-              if (fixture.loseDatabaseArchive) {
-                const name = fs.readdirSync(fixture.stateRoot).find(name => name.startsWith("order.sqlite3.legacy-v2."));
-                if (!name) throw new Error("expected actual v2 database archive");
-                retainedArchive = path.join(fixture.stateRoot, name + ".retained");
-                fs.renameSync(path.join(fixture.stateRoot, name), retainedArchive);
-              }
-            } else if (fixture.legacyDatabaseVersion === 3 || fixture.legacyDatabaseVersion === 4) {
-              const db = new Database(databasePath, { create: false, readonly: true, strict: true });
-              try {
-                migrationObservation = {
-                  version: db.query("PRAGMA user_version").get().user_version,
-                  workItem: db.query("SELECT stage,status,outcome,archived FROM workItems WHERE id=?1").get(migrationWorkItem),
-                  reviewCount: db.query("SELECT count(*) AS count FROM candidateReviewEvents").get().count,
-                  sentinel: db.query("SELECT value FROM sentinel").get().value,
-                };
-              } finally { db.close(); }
-            } else if (fixture.legacyDatabaseVersion === 1 || fixture.legacyDatabaseVersion === 2) {
-              const statement = "CREATE TABLE IF NOT EXISTS sentinel(value TEXT NOT NULL) STRICT; DELETE FROM sentinel; INSERT INTO sentinel VALUES ('candidate'); PRAGMA user_version = 3;";
-              if (fixture.candidateSidecars) leaveWal(statement, "candidate", 3);
-              else {
-                const db = new Database(databasePath, { create: true, strict: true });
-                db.exec(statement);
-                db.close();
-              }
-              if (fixture.databaseFault === "archive-drift" || fixture.databaseFault === "archive-symlink") {
-                const name = fs.readdirSync(fixture.stateRoot).find(name => name.startsWith(path.basename(faultPath) + ".legacy-v"));
-                if (!name) throw new Error("expected archive for " + faultPath);
-                const archived = path.join(fixture.stateRoot, name);
-                if (fixture.databaseFault === "archive-drift") fs.appendFileSync(archived, "unexpected archive bytes");
-                else {
-                  retainedArchive = archived + ".retained";
-                  fs.renameSync(archived, retainedArchive);
-                  fs.symlinkSync(retainedArchive, archived);
-                }
-              }
-              if (fixture.loseDatabaseArchive) {
-                const name = fs.readdirSync(fixture.stateRoot).find(name => /^order\\.sqlite3\\.legacy-v[12]\\./.test(name));
-                if (!name) throw new Error("expected actual database archive");
-                retainedArchive = path.join(fixture.stateRoot, name + ".retained");
-                fs.renameSync(path.join(fixture.stateRoot, name), retainedArchive);
-              }
-            }
-            if (fixture.databaseFault === "sidecar-alias") {
-              fs.unlinkSync(databasePath + "-shm");
-              fs.linkSync(databasePath + "-wal", databasePath + "-shm");
-            }
-            if (fixture.databaseFault === "unlink" && !fixture.candidateSidecars) fs.writeFileSync(faultPath, "invocation-created sidecar");
-            if (fixture.driftConfig) fs.appendFileSync(configPath, " ");
-            if (fixture.manifestDrift) {
-              const manifest = path.join(fixture.project, "pontivus-order.toml");
-              const bytes = fs.readFileSync(manifest);
-              if (fixture.manifestDrift === "bytes") fs.appendFileSync(manifest, "# operator edit");
-              else {
-                fs.renameSync(manifest, manifest + ".retained");
-                if (fixture.manifestDrift === "identity") fs.writeFileSync(manifest, bytes);
-                else fs.symlinkSync(manifest + ".retained", manifest);
-              }
-            }
-          }
-          if (fixture.interruptAt === "service-start") process.exit(77);
-          if (fixture.failRestart && !restartFailed) { restartFailed = true; return result("", 1); }
-          return result();
-        }
-        throw new Error("unexpected systemctl command " + JSON.stringify(argv));
-      }
-      if (argv[0] === "tar" && argv[1] === "-xJf") {
-        const node = path.join(argv[argv.indexOf("-C") + 1], "bin/node");
-        fs.mkdirSync(path.dirname(node), { recursive: true });
-        fs.writeFileSync(node, "#!/bin/sh\\nexit 0\\n", { mode: 0o755 });
-        return result();
-      }
-      if (argv[0].endsWith("/runtime/node/bin/node") && argv[1] === "--version") return result("v26.13.0\\n");
-      if (argv[0].endsWith("/runtime/bun/bin/bun") && argv[1] === "install") {
-        const installed = path.join(options.env.BUN_INSTALL_BIN, "opencode");
-        fs.copyFileSync(fixture.binary, installed);
-        fs.chmodSync(installed, 0o755);
-        return result();
-      }
-      if (argv[0].endsWith("/runtime/opencode/opencode") && argv[1] === "--version") {
-        // Prove that the binary used by installed setup retains recording
-        // instrumentation even in negative cases with no provider calls.
-        if (fixture.providerRecordPath &&
-            (!fs.readFileSync(argv[0]).equals(fs.readFileSync(fixture.binary)) ||
-             !fs.readFileSync(argv[0], "utf8").includes(JSON.stringify(fixture.providerRecordPath)))) {
-          throw new Error("installed provider fixture lost invocation recording");
-        }
-        return result("opencode v2.4.4\\n");
-      }
-      if (argv[0].endsWith("/runtime/bun/bin/bun") && argv[1] === "ci") {
-        fs.symlinkSync(path.join(sourceRoot, "node_modules"), path.join(options.cwd, "node_modules"), "dir");
-        return result();
-      }
-      if (argv[0].endsWith("/runtime/node/bin/node") && argv[2] === "build") {
-        fs.mkdirSync(path.join(options.cwd, "dist"), { recursive: true });
-        fs.writeFileSync(path.join(options.cwd, "dist/index.html"), "<!doctype html>");
-        return result();
-      }
-      if (argv[0] === launcher && argv[1] === "status") {
-        events.push({ command: ["status"], marker: fs.existsSync(marker) });
-        if (fixture.interruptAt === "health") process.exit(77);
-        return result("", activity === "active" ? 0 : 1);
-      }
-      return originalSpawn(argv, options);
-    };
-    const replaceDeploymentMember = (member, suffix) => {
-      const target = member === "application" ? installRoot :
-        member === "launcher" ? launcher : member === "unit" ? unitPath : configPath;
-      const bytes = member === "application" ? null : fs.readFileSync(target);
-      fs.renameSync(target, target + suffix);
-      if (bytes === null) {
-        fs.mkdirSync(target);
-        fs.writeFileSync(path.join(target, "external"), "unexpected application");
-      } else fs.writeFileSync(target, bytes, { mode: member === "config" ? 0o600 :
-        member === "launcher" ? 0o755 : 0o644 });
-    };
-    globalThis.fetch = async (input, init) => {
-      const url = new URL(input instanceof Request ? input.url : input.toString());
-      if (url.hostname === "nodejs.org") {
-        if (fixture.failStaging) throw new Error("injected staging failure");
-        if (url.pathname.endsWith("/SHASUMS256.txt")) {
-          const arch = process.arch === "x64" ? "x64" : "arm64";
-          return new Response(digest + "  node-v26.13.0-linux-" + arch + ".tar.xz\\n");
-        }
-        return new Response(archive);
-      }
-      if (url.pathname === "/api/settings/readiness") {
-        events.push({ command: ["readiness"], marker: fs.existsSync(marker),
-          auth: new Headers(init?.headers).get("Authorization") === "Bearer " + token });
-        if (fixture.interruptAtReadiness) process.exit(77);
-        if (fixture.readinessDrift) replaceDeploymentMember(fixture.readinessDrift, ".readiness-external");
-        if (fixture.failMarker) fs.mkdirSync(marker);
-        if (fixture.readinessError) throw new TypeError("injected " + fixture.readinessError);
-        return new Response(JSON.stringify(fixture.readiness), { status: fixture.readinessStatus ?? 200, headers: { "content-type": "application/json" } });
-      }
-      return originalFetch(input, init);
-    };
-    if (fixture.failFinalization) fs.mkdirSync(path.join(fixture.home, ".profile"), { recursive: true });
-    const historyAnswers = [...(fixture.historyAnswers ?? [])];
-    const question = async (prompt) => {
-      prompts.push(prompt);
-      if (prompt.startsWith("Did installation admission previously complete")) {
-        if (fixture.cancelHistory) throw new Error("installation history cancelled");
-        return historyAnswers.shift() ?? fixture.establishedHistory ?? "";
-      }
-      if (fixture.providerRecordPath && (prompt.startsWith("Replacement for ") ||
-          prompt === "Target repository root: " || prompt === "STAGE reference root (blank for none): ") &&
-          fs.existsSync(fixture.providerRecordPath)) {
-        throw new Error("provider invoked before root correction");
-      }
-      const driftRoot = prompt === "STAGE reference root (blank for none): "
-        ? fixture.driftBeforeProvider
-        : prompt.startsWith("Select model") ? fixture.driftAtModelSelection : undefined;
-      if (driftRoot) {
-        const moved = path.join(fixture.home, "retained-project-root-drift");
-        fs.renameSync(driftRoot, moved);
-        fs.symlinkSync(moved, driftRoot);
-      }
-      if (Object.hasOwn(fixture.setupAnswers ?? {}, prompt)) return fixture.setupAnswers[prompt];
-      if (prompt === "Retain saved OpenCode credentials or login again? [retain/login]: ") return "retain";
-      if (prompt === "Select model [1]: ") return "";
-      if (prompt === "Target repository root: ") return fixture.project;
-      if (prompt === "Add another target repository root (blank to continue): " || prompt === "STAGE reference root (blank for none): ") return "";
-      if (prompt === "Select model: ") return "1";
-      throw new Error("unexpected transaction prompt: " + prompt);
-    };
-    let failure = null;
-    try {
-      let injected = false;
-      const rename = (from, to) => {
-        const kind = from === legacyInstall && to === installRoot ? "predecessor-app" :
-          from === legacyState && to === fixture.stateRoot ? "predecessor-state" :
-          from === path.join(fixture.stateRoot, "gateweft.sqlite3") ? "predecessor-db" :
-          from === path.join(fixture.stateRoot, "gateweft.sqlite3-wal") ? "predecessor-wal" :
-          from === path.join(fixture.stateRoot, "gateweft.sqlite3-shm") ? "predecessor-shm" :
-          from === installRoot && String(to).startsWith(installRoot + ".previous.") ? "app-backup" :
-          from === launcher && String(to).startsWith(launcher + ".previous.") ? "launcher-backup" :
-          String(from).includes("/.pontivus-order-install.") && to === installRoot ? "app-activation" :
-          String(from).includes("/.pontivus-order.") && to === launcher ? "launcher-activation" :
-          String(from).startsWith(unitPath + ".tmp.") && to === unitPath ? "unit-publication" :
-          String(from).startsWith(unitPath + ".restore.") && to === unitPath ? "unit-restoration" :
-          String(from).startsWith(marker + ".tmp.") && to === marker ? "marker-publication" : null;
-        if (kind === "marker-publication" && fixture.databaseFault === "candidate-drift-after-health") {
-          fs.renameSync(faultPath, faultPath + ".retained-candidate");
-          fs.writeFileSync(faultPath, "unexpected replacement");
-          throw new Error("injected candidate replacement before commit");
-        }
-        if (!injected && kind !== null && kind === fixture.failRename) {
-          injected = true;
-          throw new Error("injected rename failure: " + kind);
-        }
-        fs.renameSync(from, to);
-        if (kind === "launcher-activation" && fixture.unitDrift === "before-publication") fs.appendFileSync(unitPath, "# external edit");
-        if (kind === "app-activation" && fixture.interruptAt === "app-activation") process.exit(77);
-        if (kind === "unit-publication") preStartNamespace = readDatabaseNamespace();
-        if (kind === "unit-publication" && fixture.databaseFault === "pre-start-replaced") {
-          if (fs.existsSync(faultPath)) fs.renameSync(faultPath, faultPath + ".retained-candidate");
-          fs.writeFileSync(faultPath, "unexpected pre-start file");
-        }
-        if (kind === "unit-publication" && fixture.databaseFault === "pre-start-content-drift") fs.appendFileSync(faultPath, "unexpected same-inode bytes");
-        if (kind === "unit-publication" && fixture.databaseFault === "pre-start-disappearance") fs.renameSync(faultPath, faultPath + ".retained-candidate");
-        if (kind === "marker-publication" && fixture.failCleanup === "config") {
-          const name = fs.readdirSync(fixture.stateRoot).find(name => name.startsWith("config.json.installer-recovery."));
-          if (!name) throw new Error("expected configuration recovery copy");
-          fs.appendFileSync(path.join(fixture.stateRoot, name), " ");
-        }
-      };
-      const remove = (target, options) => {
-        if ((fixture.failCleanup === "application" && String(target).startsWith(installRoot + ".previous.")) ||
-            (fixture.failCleanup === "launcher" && String(target).startsWith(launcher + ".previous.")) ||
-            (fixture.failCleanup === "unit" && String(target).startsWith(unitPath + ".previous."))) {
-          throw new Error("injected cleanup failure: " + target);
-        }
-        fs.rmSync(target, options);
-      };
-      const databaseEffects = {
-        rename: (from, to) => {
-          if (fixture.databaseFault === "archive" && from === faultPath) throw new Error("injected archive rename");
-          if ((fixture.databaseFault === "restore" || fixture.databaseFault === "copy-and-restore") &&
-              String(from).includes(".legacy-v") && to === faultPath) throw new Error("injected archive restoration");
-          fs.renameSync(from, to);
-        },
-        copy: (source, target, from, to) => {
-          if (fixture.databaseFault === "copy" && to === faultPath) throw new Error("injected database copy");
-          if (fixture.databaseFault === "copy-replaced" && to === faultPath) {
-            fs.renameSync(to, to + ".retained-candidate");
-            fs.writeFileSync(to, "unexpected replacement");
-          }
-          if ((fixture.databaseFault === "partial-copy" || fixture.databaseFault === "copy-and-restore") && to === faultPath) {
-            fs.writeFileSync(target, "partial candidate");
-            throw new Error("injected partial database copy");
-          }
-          fs.writeFileSync(target, fs.readFileSync(source));
-          fs.fsyncSync(target);
-        },
-        unlink: target => {
-          if (fixture.databaseFault === "unlink" && target === faultPath) throw new Error("injected candidate unlink");
-          fs.unlinkSync(target);
-        },
-      };
-      let configPhase = "snapshot";
-      let injectedConfigSync = false;
-      let configFilePhase = "snapshot";
-      const configEffects = {
-        write: (descriptor, bytes) => {
-          const target = fs.readlinkSync("/proc/self/fd/" + descriptor);
-          configFilePhase = target.includes(".installer-recovery.") ? "snapshot" :
-            target.includes(".installer-restore.") ? "restore" : "publication";
-          if (fixture.configFault === configFilePhase + "-write") {
-            fs.writeFileSync(descriptor, bytes.subarray(0, 8));
-            throw new Error("injected configuration " + configFilePhase + " write");
-          }
-          if (fixture.configFault === "publication-temp-replaced" && configFilePhase === "publication") {
-            fs.renameSync(target, target + ".retained-original");
-            fs.writeFileSync(target, "unexpected temporary", { mode: 0o600 });
-          }
-          fs.writeFileSync(descriptor, bytes);
-        },
-        rename: (from, to) => {
-          if (to === configPath && String(from).includes(".installer-restore.")) {
-            if (fixture.configFault === "restore") throw new Error("injected configuration restoration");
-            fs.renameSync(from, to);
-            configPhase = "restore";
-          } else {
-            if (fixture.configFault === "publication") throw new Error("injected configuration publication");
-            fs.renameSync(from, to);
-            configPhase = "publication";
-          }
-        },
-        fsync: descriptor => {
-          const directory = fs.fstatSync(descriptor).isDirectory();
-          const phase = directory ? configPhase : configFilePhase;
-          if (!injectedConfigSync && fixture.configFault === phase + (directory ? "-sync" : "-file-sync")) {
-            injectedConfigSync = true;
-            throw new Error("injected configuration " + phase + " fsync");
-          }
-          if ((directory && configPhase === "snapshot" && fixture.configFault === "snapshot-changed") ||
-              (!directory && configFilePhase === "publication" && fixture.configFault === "publication-target-drift")) {
-            fs.renameSync(configPath, configPath + ".retained-original");
-            fs.writeFileSync(configPath, Buffer.from(originalConfig, "base64"), { mode: 0o600 });
-          }
-          fs.fsyncSync(descriptor);
-          if (directory && configPhase === "publication" && fixture.configFault === "publication-readback-drift") {
-            const bytes = fs.readFileSync(configPath);
-            fs.renameSync(configPath, configPath + ".retained-publication");
-            fs.writeFileSync(configPath, bytes, { mode: 0o600 });
-          }
-        },
-        unlink: target => {
-          if (fixture.configFault === "retire" && String(target).includes(".installer-recovery.")) {
-            throw new Error("injected configuration retirement");
-          }
-          fs.unlinkSync(target);
-        },
-      };
-      const actualGetuid = process.getuid;
-      if (fixture.configOwnerMismatch) process.getuid = () => actualGetuid() + 1;
-      try {
-        const writeMarker = (descriptor, bytes) => {
-          if (fixture.failMarkerWrite) {
-            fs.writeFileSync(descriptor, bytes.slice(0, 8), "utf8");
-            throw new Error("injected partial marker temporary write");
-          }
-          fs.writeFileSync(descriptor, bytes, "utf8");
-          if (fixture.markerTemporaryDrift) {
-            const target = fs.readlinkSync("/proc/self/fd/" + descriptor);
-            if (fixture.markerTemporaryDrift === "bytes") {
-              fs.writeFileSync(target, "unexpected marker bytes");
-            } else {
-              fs.renameSync(target, target + ".retained");
-              if (fixture.markerTemporaryDrift === "identity") fs.writeFileSync(target, bytes, { mode: 0o644 });
-              else fs.symlinkSync(target + ".retained", target);
-            }
-          }
-          if (fixture.markerDrift) replaceDeploymentMember(fixture.markerDrift, ".marker-external");
-          if (fixture.databaseFault === "marker-sidecar-replaced") {
-            fs.renameSync(faultPath, faultPath + ".retained-candidate");
-            fs.writeFileSync(faultPath, "unexpected replacement");
-          }
-        };
-        const manifestEffects = {
-          open: (target, flags, mode) => {
-            if (fixture.manifestFault === "open") throw new Error("injected manifest open");
-            return fs.openSync(target, flags, mode);
-          },
-          read: (descriptor, bytes, offset, length, position) => {
-            if (fixture.manifestFault === "observation") throw new Error("injected manifest observation");
-            return fs.readSync(descriptor, bytes, offset, length, position);
-          },
-          close: descriptor => {
-            fs.closeSync(descriptor);
-            if (fixture.manifestFault === "close") throw new Error("injected manifest close");
-            if (fixture.manifestFault === "validation-scan") {
-              // Inject a failure at the authority-directory enumeration effect,
-              // not at the canonical validation or installer transaction owner.
-              const scan = Bun.Glob.prototype.scan;
-              Bun.Glob.prototype.scan = function(options) {
-                if (options?.cwd === fixture.project) throw new Error("injected manifest authority scan");
-                return scan.call(this, options);
-              };
-            }
-          },
-          write: (descriptor, bytes) => {
-            if (fixture.manifestFault === "partial-write") {
-              fs.writeFileSync(descriptor, bytes.subarray(0, 8));
-              throw new Error("injected manifest partial write");
-            }
-            fs.writeFileSync(descriptor, bytes);
-            if (fixture.manifestFault === "mode-drift") fs.fchmodSync(descriptor, 0o600);
-            if (fixture.manifestFault === "root-drift") {
-              fs.renameSync(fixture.project, fixture.project + ".retained-root");
-              fs.mkdirSync(fixture.project);
-              fs.writeFileSync(path.join(fixture.project, "pontivus-order.toml"), "unexpected new root");
-            }
-            if (fixture.manifestFault === "replacement") {
-              const manifest = path.join(fixture.project, "pontivus-order.toml");
-              fs.renameSync(manifest, manifest + ".retained");
-              fs.writeFileSync(manifest, bytes);
-            }
-          },
-          fsync: descriptor => {
-            if (fixture.manifestFault === "file-sync") throw new Error("injected manifest fsync");
-            fs.fsyncSync(descriptor);
-          },
-          unlink: target => {
-            if (fixture.manifestFault === "unlink") throw new Error("injected manifest unlink");
-            fs.unlinkSync(target);
-            if (fixture.manifestFault === "unlink-replacement") fs.writeFileSync(target, "unexpected replacement after unlink");
-          },
-        };
-        await installer.runInstaller({ sourceRoot, sourceCommit }, process.env, question, rename, remove, databaseEffects, configEffects, writeMarker, manifestEffects, serviceEffects);
-      } finally { process.getuid = actualGetuid; }
-    } catch (error) { failure = String(error); }
-    if (walFixtureFailure !== null) throw new Error("SQLite fixture infrastructure failure: " + walFixtureFailure);
-    console.log("ORDER_TRANSACTION_RESULT " + JSON.stringify({
-      failure, prompts, events, restartObservations, custodyObservations, activity, enablement, legacyActivity, sourceCommit,
-      custodyRecord: fs.existsSync(custodyPath) ? JSON.parse(fs.readFileSync(custodyPath, "utf8")) : null,
-      marker: fs.lstatSync(marker, { throwIfNoEntry: false })?.isFile() ? fs.readFileSync(marker, "utf8") : null,
-      config: (() => { try { const bytes = readBytes(configPath); return bytes === null ? null : JSON.parse(Buffer.from(bytes, "base64").toString("utf8")); } catch { return null; } })(),
-      app: fs.existsSync(installRoot), launcher: fs.existsSync(launcher), unit: fs.existsSync(unitPath),
-      originalDatabase, originalConfig, retainedArchive, originalNamespace, migrationObservation, preStartNamespace,
-      databaseNamespace: readDatabaseNamespace(),
-      database: fs.existsSync(databasePath) ? fs.readFileSync(databasePath).toString("base64") : null,
-      configBytes: readBytes(configPath), originalConfigIdentity, originalConfigMode,
-      configIdentity: readIdentity(configPath), configMode: fs.lstatSync(configPath, { throwIfNoEntry: false })?.mode ?? null,
-      stateEntries: fs.existsSync(fixture.stateRoot) ? fs.readdirSync(fixture.stateRoot) : [],
-      appBackups: fs.existsSync(path.dirname(installRoot)) ? fs.readdirSync(path.dirname(installRoot)).filter(name => name.startsWith("pontivus-order.previous.")) : [],
-      launcherBackups: fs.existsSync(binDir) ? fs.readdirSync(binDir).filter(name => name.startsWith("order.previous.")) : [],
-    }));
-  `;
-  const result = spawnSync("bun", ["--eval", script], {
-    cwd: process.cwd(),
-    encoding: "utf8",
-    env: {
-      ...process.env,
-      HOME: fixture.home,
-      XDG_CONFIG_HOME: join(fixture.home, ".config"),
-      XDG_STATE_HOME: join(fixture.home, ".local/state"),
-      PONTIVUS_ORDER_INSTALL_ROOT: join(
-        fixture.home,
-        ".local/share/pontivus-order",
-      ),
-      PONTIVUS_ORDER_BIN_DIR: join(fixture.home, ".local/bin"),
-      PONTIVUS_ORDER_STATE_ROOT: fixture.stateRoot,
-      PONTIVUS_ORDER_BIND: fixture.bind ?? "127.0.0.1:7347",
-    },
+  const result = runScenarioProcess("transaction", [JSON.stringify(fixture)], {
+    ...process.env,
+    HOME: fixture.home,
+    XDG_CONFIG_HOME: join(fixture.home, ".config"),
+    XDG_STATE_HOME: join(fixture.home, ".local/state"),
+    PONTIVUS_ORDER_INSTALL_ROOT: join(
+      fixture.home,
+      ".local/share/pontivus-order",
+    ),
+    PONTIVUS_ORDER_BIN_DIR: join(fixture.home, ".local/bin"),
+    PONTIVUS_ORDER_STATE_ROOT: fixture.stateRoot,
+    PONTIVUS_ORDER_BIND: fixture.bind ?? "127.0.0.1:7347",
   });
   if (
     (fixture.interruptAtReadiness || fixture.interruptAt) &&
@@ -1393,7 +620,7 @@ const runInstallerTransaction = (fixture: InstallerTransactionFixture) => {
   )
     return { interrupted: true, stdout: result.stdout };
   if (result.status !== 0)
-    throw new Error(result.stderr || result.stdout || String(result.error));
+    throw new Error(result.stderr || result.stdout);
   const line = result.stdout
     .split("\n")
     .find((value) => value.startsWith("ORDER_TRANSACTION_RESULT "));
@@ -1406,7 +633,6 @@ const runInstallerTransaction = (fixture: InstallerTransactionFixture) => {
     stdout: result.stdout,
   };
 };
-
 const transactionFixture = (): Omit<
   InstallerTransactionFixture,
   "readiness"

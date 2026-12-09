@@ -1,9 +1,15 @@
 import type { QueryClient } from "@tanstack/react-query";
 
-import type { RunEvent, WorkItem, WorkItemSourceDiagnostic } from "../../src/core/contracts.ts";
+import type {
+  ReconcileWorkItemAuthority,
+  RunEvent,
+  StartWorkItemRun,
+  WorkItem,
+  WorkItemSourceDiagnostic,
+} from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
-import { runIsActive, sourceDiagnosticsForWorkItem } from "./workbench-presentation.ts";
+import { sourceDiagnosticsForWorkItem } from "./workbench-presentation.ts";
 
 // Command helpers are ordinary closures over their explicitly supplied owner
 // bindings. They deliberately call no React hooks: flattening them at the
@@ -151,12 +157,8 @@ export const createArchiveMutationConfig = ({
 export const createStartMutationConfig = ({
   queryClient,
   workItem,
-  canStart,
-  canRetry,
+  command,
   dirty,
-  recovery,
-  currentStageRun,
-  currentStageEvents,
   followCurrentMaterial,
   setIndependentPredecessor,
   invalidate,
@@ -164,37 +166,21 @@ export const createStartMutationConfig = ({
 }: Readonly<{
   queryClient: QueryClient;
   workItem: WorkItem;
-  canStart: boolean;
-  canRetry: boolean;
+  command: StartWorkItemRun | null;
   dirty: boolean;
-  recovery: import("../../src/core/stage-admission.ts").RecoveryDisposition;
-  currentStageRun: import("../../src/core/contracts.ts").Run | null;
-  currentStageEvents: readonly import("../../src/core/contracts.ts").RunEvent[];
   followCurrentMaterial: () => void;
-  setIndependentPredecessor: (id: import("../../src/core/contracts.ts").Run["id"] | null) => void;
+  setIndependentPredecessor: (id: RunEvent["runId"] | null) => void;
   invalidate: () => Promise<void>;
   reportMutationError: (error: unknown) => void;
 }>) => ({
-  mutationFn: (independent: import("../../src/core/contracts.ts").Run["id"] | null = null) => {
-    if ((!canStart && !canRetry) || dirty) throw new TypeError("workflow observation is not ready for Start");
-    if (independent !== null && (recovery.tag !== "RETRY_CURRENT_STAGE" || independent !== currentStageRun?.id))
+  mutationFn: (independent: RunEvent["runId"] | null = null) => {
+    if (command === null || dirty) throw new TypeError("workflow observation is not ready for Start");
+    if (
+      independent !== null &&
+      (!("expectedTerminalRunId" in command) || command.expectedTerminalRunId !== independent)
+    )
       throw new TypeError("stage predecessor changed");
-    if (currentStageRun !== null) {
-      if (independent !== null || currentStageRun.status === "CANCELLED")
-        return api.startInteractiveRun(workItem.id, { mode: "INTERACTIVE", expectedTerminalRunId: currentStageRun.id });
-      if (recovery.tag === "RETRY_CURRENT_STAGE" || runIsActive(currentStageRun)) {
-        const adopted = currentStageEvents.findLast(
-          (event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && event.event.disposition === "ADOPTED",
-        );
-        return api.startInteractiveRun(workItem.id, {
-          mode: "INTERACTIVE",
-          continueFromRunId: currentStageRun.id,
-          expectedAdoptedArtifactRefId:
-            adopted?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" ? adopted.event.adoptedArtifactRefId : null,
-        });
-      }
-    }
-    return api.startInteractiveRun(workItem.id);
+    return api.startInteractiveRun(workItem.id, command);
   },
   onSuccess: async (run: import("../../src/core/contracts.ts").Run) => {
     setIndependentPredecessor(null);
@@ -246,11 +232,7 @@ export const createReconcileAuthorityMutationConfig = ({
   sourceAuthorityRequiresReconciliation,
   sourceSettlement,
   pendingSaveRequestId,
-  observedStaleOwner,
-  authorityRecoveryReady,
-  packageStaleOwner,
-  currentApproval,
-  currentStageRun,
+  authorityCommand,
   titleMutation,
   archiveMutation,
   setTitleEditing,
@@ -265,11 +247,7 @@ export const createReconcileAuthorityMutationConfig = ({
   sourceAuthorityRequiresReconciliation: boolean;
   sourceSettlement: import("../../src/core/contracts.ts").WorkItemSourceDiagnostic | null;
   pendingSaveRequestId: RunEvent["id"] | null;
-  observedStaleOwner: import("../../src/core/contracts.ts").UpstreamReturnStage | null;
-  authorityRecoveryReady: boolean;
-  packageStaleOwner: import("../../src/core/contracts.ts").UpstreamReturnStage | null;
-  currentApproval: import("../../src/core/contracts.ts").Approval | null | undefined;
-  currentStageRun: import("../../src/core/contracts.ts").Run | null;
+  authorityCommand: ReconcileWorkItemAuthority | null;
   titleMutation: {
     error: unknown;
     variables: import("../../src/core/contracts.ts").UpdateWorkItemTitle | undefined;
@@ -292,9 +270,10 @@ export const createReconcileAuthorityMutationConfig = ({
       throw new TypeError("workflow observation is not ready for reconciliation");
     }
     if (sourceAuthorityRequiresReconciliation) {
-      const result = pendingSaveRequestId === null
-        ? await api.reconcileProjectSources(workItem.projectId, workItem.repositoryRoot)
-        : await api.reconcileStageSave(workItem.id, pendingSaveRequestId);
+      const result =
+        pendingSaveRequestId === null
+          ? await api.reconcileProjectSources(workItem.projectId, workItem.repositoryRoot)
+          : await api.reconcileStageSave(workItem.id, pendingSaveRequestId);
       if (sourceSettlement !== null) {
         const current = await api.readReconciledWorkItem(
           workItem.projectId,
@@ -331,33 +310,8 @@ export const createReconcileAuthorityMutationConfig = ({
       }
       return { settledPath: null };
     }
-    if (observedStaleOwner !== null && authorityRecoveryReady) {
-      if (workItem.stage === "EXECUTION" && currentApproval != null) {
-        await api.reconcileWorkItemAuthority(workItem.id, {
-          expectedOwner: observedStaleOwner,
-          expectedApprovalId: currentApproval.id,
-        });
-        return { settledPath: null };
-      }
-      if (
-        workItem.stage === "R1" ||
-        workItem.stage === "R2" ||
-        workItem.stage === "DESIGN" ||
-        workItem.stage === "PLAN" ||
-        workItem.stage === "R3"
-      ) {
-        await api.reconcileWorkItemAuthority(workItem.id, {
-          expectedOwner: observedStaleOwner,
-          expectedStage: workItem.stage,
-          expectedRunId: currentStageRun?.id ?? null,
-        });
-        return { settledPath: null };
-      }
-    }
-    if (packageStaleOwner !== null) {
-      await api.reconcileWorkItemAuthority(workItem.id, {
-        expectedOwner: packageStaleOwner,
-      });
+    if (authorityCommand !== null) {
+      await api.reconcileWorkItemAuthority(workItem.id, authorityCommand);
       return { settledPath: null };
     }
     throw new TypeError("no stale authority owner is available for reconciliation");

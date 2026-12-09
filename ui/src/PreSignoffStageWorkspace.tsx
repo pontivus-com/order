@@ -304,8 +304,12 @@ export const PreSignoffStageWorkspace = ({
           <SourceDocumentMaterial
             workItem={workItem}
             readOnly
+            settledWriteFence={settledWriteFence}
+            mutationsDisabled={authoringMutationsDisabled}
+            authoringBlockedReason={authoringBlockedReason}
             onDirtyChange={onDirtyChange}
             onContextDocumentChange={onContextDocumentChange}
+            onMutationError={onMutationError}
           />
         );
       case "SUPPORTING_DOCUMENT": {
