@@ -680,6 +680,80 @@ describe("U2 reported Workbench browser regressions", () => {
     } finally { await page.close(); }
   });
 
+  it("UI-C dispatches the exact pending Save reconciliation, never a project-wide command", async () => {
+    const { page, errors } = await openPage();
+    const id = "work_11111111-1111-4111-8111-111111111111";
+    const stamp = "2026-12-07T00:00:00.000Z";
+    const work = WorkItemSchema.parse({
+      id, projectId: "order", repositoryRoot: "/tmp/order", title: "Exact retained Save",
+      origin: "test", schemaId: "change-v1", sourcePath: "docs/order/work-items/" + id + ".md",
+      sourceSha256: sha, derivedFromWorkItemId: null, stage: "R2", status: "ACTIVE",
+      outcome: null, concernIds: ["ui"], archived: false, createdAt: stamp,
+    });
+    const source = WorkItemSourceSnapshotSchema.parse({
+      path: work.sourcePath, sha256: sha,
+      metadata: { formatVersion: 1, id, projectId: "order", concernIds: ["ui"], schemaId: "change-v1" },
+      markdown: "# Exact retained Save\n", bodyMarkdown: "# Exact retained Save\n",
+    });
+    const run = RunSchema.parse({
+      id: "run_22222222-2222-4222-8222-222222222222", workItemId: id,
+      executionTaskId: null, stage: "R2", mode: "INTERACTIVE", role: "STAGE",
+      triggerEventId: null, status: "RUNNING", attempt: 1, baselineCommit: "a".repeat(40),
+      contextHash: sha, providerSessionId: null, terminalClassification: null,
+      startedAt: stamp, endedAt: null,
+    });
+    const mkEvent = (sequence: number, event: RunEvent["event"]): RunEvent =>
+      RunEventSchema.parse({
+        id: "event_aaaaaaaa-aaaa-4aaa-8aaa-" + String(sequence).padStart(12, "0"),
+        runId: run.id, sequence, occurredAt: stamp, event,
+      });
+    const history: RunEvent[] = [
+      mkEvent(1, { tag: "STAGE_STARTED", stage: "R2", mode: "INTERACTIVE", contextHash: sha }),
+      mkEvent(2, { tag: "AGENT_MESSAGE_FINAL", text: "Confirmed wording; Save requested.", evidence: [] }),
+      mkEvent(3, {
+        tag: "STAGE_SAVE_REQUESTED", entryEventId: null, owningStage: "R2",
+        target: { tag: "SOURCE" }, baseSha256: sha, postimageSha256: "sha256:" + "2".repeat(64),
+        expectedRunId: run.id, expectedRunEventSequence: 2, discardProposalEventId: null,
+      }),
+    ];
+    const requestId = history[2]!.id;
+    const itemPath = "/api/work-items/" + id;
+    let observed = false, reconciliations = 0, broad = 0;
+    try {
+      await page.route("**/api/**", async route => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        let body: unknown = commonResponse(path, "order");
+        if (path === "/api/work-items") body = [work];
+        else if (path === itemPath) body = work;
+        else if (path === itemPath + "/source") body = source;
+        else if (path === itemPath + "/runs") body = [run];
+        else if (path === "/api/runs/" + run.id + "/events") {
+          observed = true;
+          const after = Number(new URL(request.url()).searchParams.get("afterSequence") ?? 0);
+          body = history.filter(event => event.sequence > after);
+        } else if (path === "/api/work-item-sources/reconcile" && request.method() === "POST") {
+          const submitted = request.postDataJSON();
+          if (Object.keys(submitted).length === 0) broad += 1;
+          expect(submitted).toEqual({ workItemId: id, expectedSaveRequestEventId: requestId });
+          reconciliations += 1;
+          body = { registered: [], updated: [id], unchanged: [], diagnostics: [] };
+        } else if (request.method() !== "GET") {
+          throw new Error("Unexpected mutation " + path);
+        }
+        await route.fulfill({ json: body });
+      });
+      await page.goto(baseUrl + "/?project=order&workItem=" + id);
+      await expect.poll(() => observed, { timeout: 10000 }).toBe(true);
+      const reconcile = page.getByRole("button", { name: "Reconcile source authority", exact: true });
+      await expect.poll(() => reconcile.isEnabled(), { timeout: 10000 }).toBe(true);
+      await reconcile.click();
+      await expect.poll(() => reconciliations, { timeout: 10000 }).toBe(1);
+      expect(broad).toBe(0);
+      expect(errors).toEqual([]);
+    } finally { await page.close(); }
+  });
+
   it("WF adjacent sign-off and execution dispatch require current exact observation", async () => {
     const {page,errors} = await openPage();
     const stamp = "2026-12-07T00:00:00.000Z";
