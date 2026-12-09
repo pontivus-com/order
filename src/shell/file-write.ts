@@ -184,8 +184,12 @@ export const replaceRegularFileExpectedHash = (
   const nextHash = sha256(bytes);
   if (nextHash === currentHash) return ExpectedHashWriteResultSchema.parse({ tag: "UPDATED", sha256: nextHash });
   if (requestId !== undefined) requireProposalTemporaryAbsent(target, requestId);
-  const temporary = writeTemporary(target, bytes, current.mode,
-    requestId === undefined ? undefined : proposalTemporary(target, requestId));
+  const temporary = writeTemporary(
+    target,
+    bytes,
+    current.mode,
+    requestId === undefined ? undefined : proposalTemporary(target, requestId),
+  );
   try {
     // Recheck after staging and immediately before the atomic replacement.
     // A concurrent same-process Order write therefore returns STALE without
@@ -318,7 +322,10 @@ const inspectProposalTemporary = (
 // admitted postimage does not repeat the publication effect.
 /** Recover only observed bytes; never republish a Save from its hashes. */
 export const settleStageSaveReadback = (
-  target: string, requestId: RunEventId, base: Sha256, postimage: Sha256,
+  target: string,
+  requestId: RunEventId,
+  base: Sha256,
+  postimage: Sha256,
 ): "BASE" | "POSTIMAGE" => {
   verifyParentDirectory(target);
   const current = verifyRegularTarget(target);
@@ -335,14 +342,20 @@ export const settleStageSaveReadback = (
   try {
     const held = fstatSync(descriptor);
     const named = lstatSync(target);
-    if (!held.isFile() || held.dev !== named.dev || held.ino !== named.ino ||
-        sha256(new Uint8Array(readFileSync(descriptor))) !== observed)
+    if (
+      !held.isFile() ||
+      held.dev !== named.dev ||
+      held.ino !== named.ino ||
+      sha256(new Uint8Array(readFileSync(descriptor))) !== observed
+    )
       throw new TypeError("stage Save readback changed");
     fsyncSync(descriptor);
     fsyncParent(target);
     if (sha256(verifyRegularTarget(target).bytes) !== observed)
       throw new TypeError("stage Save readback changed after synchronization");
-  } finally { closeSync(descriptor); }
+  } finally {
+    closeSync(descriptor);
+  }
   return observed === base ? "BASE" : "POSTIMAGE";
 };
 

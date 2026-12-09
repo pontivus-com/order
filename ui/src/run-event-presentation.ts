@@ -201,7 +201,12 @@ export const runEventPresentation = (
   };
   switch (payload.tag) {
     case "STAGE_ENTRY_RECORDED":
-      return { label: "Workflow step entered", subject: workflowPresentation(payload.to).label, detail: payload.cause.tag, tone: "neutral" };
+      return {
+        label: "Workflow step entered",
+        subject: workflowPresentation(payload.to).label,
+        detail: payload.cause.tag,
+        tone: "neutral",
+      };
     case "STAGE_CONTINUATION_HELD":
       return { label: "Workflow continuation held", detail: payload.detail, tone: "warning" };
     case "STAGE_CONTINUATION_RESUMED":

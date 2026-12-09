@@ -609,7 +609,9 @@ const returnInvalidInitialSpecification = async (
     )
       return false;
     blockOldApprovalAndReturn(runtime, approval, "PLAN", "SPEC_INVALID", null, {
-      approvalId: approval.id, task, signedSpecificationFailure: invalidSpecification,
+      approvalId: approval.id,
+      task,
+      signedSpecificationFailure: invalidSpecification,
     });
     return true;
   });

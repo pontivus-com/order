@@ -117,9 +117,12 @@ export const requestAcceptanceReanalysis = (
         throw new TypeError("Acceptance identity changed before reanalysis");
       storeCandidateReviewEvent(runtime.database, event);
       recordStageEntry(runtime, stageEntryAnchor(runtime, current.workItem), current.workItem.stage, "PLAN", {
-        tag: "SIGNED_RETURN", approvalId,
+        tag: "SIGNED_RETURN",
+        approvalId,
         reason: payload.reason === "CANDIDATE_PROOF_UNAVAILABLE" ? "CANDIDATE_PROOF_UNAVAILABLE" : "NO_OP_CHALLENGE",
-        controllingRunEventId: null, candidateReviewEventId: event.id, evidence: [],
+        controllingRunEventId: null,
+        candidateReviewEventId: event.id,
+        evidence: [],
       });
       blockExecutionTasksForApproval(runtime.database, approvalId);
       updateWorkItemLifecycle(

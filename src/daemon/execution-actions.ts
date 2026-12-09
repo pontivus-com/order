@@ -602,9 +602,14 @@ export const reconcileExecutionAuthority = (
     return withTransaction(runtime.database, () => {
       assertIdleApprovalEffects(runtime, approval);
       if (snapshot() !== before) throw new TypeError("execution reconciliation owner changed during proof");
-      blockOldApprovalAndReturn(runtime, approval, "reason" in command ? "PLAN" : command.expectedOwner,
+      blockOldApprovalAndReturn(
+        runtime,
+        approval,
+        "reason" in command ? "PLAN" : command.expectedOwner,
         "reason" in command ? "EXHAUSTED_ENTITLEMENT" : "APPROVAL_STALE",
-        null, { command, identity: JSON.parse(before), staleProof });
+        null,
+        { command, identity: JSON.parse(before), staleProof },
+      );
       return getWorkItem(runtime, workItemId);
     });
   });

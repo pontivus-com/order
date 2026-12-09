@@ -1572,7 +1572,9 @@ export const selectAdmittedSourceReconciliation = (
 ): ReconcileWorkItemSourcesCommand | null =>
   pendingSaveRequestId !== null
     ? { workItemId, expectedSaveRequestEventId: pendingSaveRequestId }
-    : sourceReconciliationRequired ? {} : null;
+    : sourceReconciliationRequired
+      ? {}
+      : null;
 
 /** Pure browser-command selection: the one admitted authority-reconciliation
  * command. Mirrors the browser reconciliation factory as a decision over the

@@ -1,6 +1,21 @@
 import { canonicalJson, latestCurrentStageRun, orderedEvents } from "../core/canonical.ts";
-import type { Run, RunEvent, RunEventId, RunEventPayload, RunId, WorkItem, WorkItemId, WorkStage } from "../core/contracts.ts";
-import { currentStageContinuationHold, stageEntryHead, stageEntryIsConsumed, unresolvedInputRequests, type AdmittedDraftStage } from "../core/stage-admission";
+import type {
+  Run,
+  RunEvent,
+  RunEventId,
+  RunEventPayload,
+  RunId,
+  WorkItem,
+  WorkItemId,
+  WorkStage,
+} from "../core/contracts.ts";
+import {
+  currentStageContinuationHold,
+  stageEntryHead,
+  stageEntryIsConsumed,
+  unresolvedInputRequests,
+  type AdmittedDraftStage,
+} from "../core/stage-admission";
 import { loadWorkItem } from "../shell/sqlite.ts";
 import { newRunEventId } from "../shell/runtime.ts";
 import { writeRunEvidence } from "./run-evidence.ts";
@@ -45,8 +60,13 @@ export const stageEntryAnchor = (runtime: CoordinatorRuntime, workItem: WorkItem
 };
 
 export const writeStageEntryEvidence = (runtime: CoordinatorRuntime, anchor: Run, observation: unknown) =>
-  writeRunEvidence(runtime, anchor.id, `stage-entry/${newRunEventId()}.json`,
-    new TextEncoder().encode(canonicalJson(observation)), "application/json");
+  writeRunEvidence(
+    runtime,
+    anchor.id,
+    `stage-entry/${newRunEventId()}.json`,
+    new TextEncoder().encode(canonicalJson(observation)),
+    "application/json",
+  );
 
 /** Transaction-owned annotation for an already admitted lifecycle transition. */
 export const recordStageEntry = (
@@ -259,8 +279,11 @@ export const acceptedStageConformanceDecision = (
   if (started.length !== 1 || started[0]?.event.tag !== "STAGE_STARTED")
     throw new TypeError("stage conformance requires one exact STAGE_STARTED");
   const payload = started[0].event;
-  if (!("acceptedDecisionEventId" in payload) || payload.acceptedDecisionEventId === undefined ||
-      payload.continuedFromRunId === undefined)
+  if (
+    !("acceptedDecisionEventId" in payload) ||
+    payload.acceptedDecisionEventId === undefined ||
+    payload.continuedFromRunId === undefined
+  )
     throw new TypeError("stage Run is not an accepted conformance turn");
   const predecessor = getRun(runtime, payload.continuedFromRunId);
   if (
@@ -276,8 +299,12 @@ export const acceptedStageConformanceDecision = (
   const inherited = listRunEvents(runtime, predecessor.id).find((event) => event.event.tag === "STAGE_STARTED");
   if (
     decisionRun === undefined ||
-    (decision.runId !== predecessor.id && !(inherited?.event.tag === "STAGE_STARTED" &&
-      "acceptedDecisionEventId" in inherited.event && inherited.event.acceptedDecisionEventId === decision.id)) ||
+    (decision.runId !== predecessor.id &&
+      !(
+        inherited?.event.tag === "STAGE_STARTED" &&
+        "acceptedDecisionEventId" in inherited.event &&
+        inherited.event.acceptedDecisionEventId === decision.id
+      )) ||
     decision.event.tag !== "STAGE_DECISION_RECORDED" ||
     decision.event.decision.tag !== "ACCEPT" ||
     decision.sequence > (listRunEvents(runtime, decision.runId).at(-1)?.sequence ?? 0)

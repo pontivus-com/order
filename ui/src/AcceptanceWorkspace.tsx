@@ -292,20 +292,41 @@ export const AcceptanceWorkspace = ({
   const reviewSequence = history.at(-1)?.sequence ?? 0;
   const currentRunSequence = input.runEvents.reduce((maximum, event) => Math.max(maximum, event.sequence), 0);
   const [copyPending, setCopyPending] = useState<string | null>(null);
-  const [copyResult, setCopyResult] = useState<Readonly<{ memberId: string; sequence: number; path: string }> | null>(null);
+  const [copyResult, setCopyResult] = useState<Readonly<{ memberId: string; sequence: number; path: string }> | null>(
+    null,
+  );
   const canInspectCopy = (task: ExecutionTask) => {
     const member = memberFor(task.id);
-    return active && current && approval !== null && currentRoundHash !== null && !historyPending && historyError == null &&
-      member !== null && !observationError && candidateTestCopyIsAdmitted(workItem, input, task.id, member.id);
+    return (
+      active &&
+      current &&
+      approval !== null &&
+      currentRoundHash !== null &&
+      !historyPending &&
+      historyError == null &&
+      member !== null &&
+      !observationError &&
+      candidateTestCopyIsAdmitted(workItem, input, task.id, member.id)
+    );
   };
   const inspectCopy = async (task: ExecutionTask) => {
     const member = memberFor(task.id);
-    if (!canInspectCopy(task) || copyPending !== null || approval === null || currentRoundHash === null || member === null) return;
+    if (
+      !canInspectCopy(task) ||
+      copyPending !== null ||
+      approval === null ||
+      currentRoundHash === null ||
+      member === null
+    )
+      return;
     setCopyPending(task.id);
     setCopyResult(null);
     try {
       const path = await api.prepareCandidateTestCopy(workItem.id, approval.id, {
-        expectedCandidateHash: currentRoundHash, expectedReviewSequence: reviewSequence, taskId: task.id, candidateEventId: member.id,
+        expectedCandidateHash: currentRoundHash,
+        expectedReviewSequence: reviewSequence,
+        taskId: task.id,
+        candidateEventId: member.id,
       });
       setCopyResult({ memberId: member.id, sequence: reviewSequence, path });
     } catch (error) {
@@ -700,14 +721,27 @@ export const AcceptanceWorkspace = ({
                             ]
                           : []),
                         ...(canInspectCopy(task)
-                          ? [{
-                              id: `qa-copy:${task.id}`,
-                              label: "Isolated inspection",
-                              detail: copyResult?.memberId === proof?.member.id && copyResult?.sequence === reviewSequence ? copyResult.path : undefined,
-                              action: <WorkbenchAction label="Prepare test copy" testId={`qa-copy:${task.id}`}
-                                loading={copyPending === task.id} disabled={copyPending !== null}
-                                onClick={() => { void inspectCopy(task); }} />,
-                            }]
+                          ? [
+                              {
+                                id: `qa-copy:${task.id}`,
+                                label: "Isolated inspection",
+                                detail:
+                                  copyResult?.memberId === proof?.member.id && copyResult?.sequence === reviewSequence
+                                    ? copyResult.path
+                                    : undefined,
+                                action: (
+                                  <WorkbenchAction
+                                    label="Prepare test copy"
+                                    testId={`qa-copy:${task.id}`}
+                                    loading={copyPending === task.id}
+                                    disabled={copyPending !== null}
+                                    onClick={() => {
+                                      void inspectCopy(task);
+                                    }}
+                                  />
+                                ),
+                              },
+                            ]
                           : []),
                         ...(proof !== null && proofAvailable(task.id)
                           ? [

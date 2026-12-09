@@ -102,7 +102,11 @@ export const reconcileSources = async (...args: Parameters<typeof reconcileWorkI
   return result;
 };
 export { requireSelectedRepositorySourcePaths };
-const wakeAfterStageTransition = async <T>(runtime: CoordinatorRuntime, workItemId: WorkItemId, operation: () => Promise<T>): Promise<T> => {
+const wakeAfterStageTransition = async <T>(
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  operation: () => Promise<T>,
+): Promise<T> => {
   const before = stageEntryHistory(runtime, workItemId).head?.id ?? null;
   const result = await operation();
   const entry = pendingStageEntry(runtime, getWorkItem(runtime, workItemId));
@@ -113,37 +117,75 @@ const wakeAfterStageTransition = async <T>(runtime: CoordinatorRuntime, workItem
 export const reconcileAcceptanceSource = (...args: Parameters<typeof reconcileAcceptanceSourceOwner>) =>
   wakeAfterStageTransition(args[0], args[1], () => reconcileAcceptanceSourceOwner(...args));
 
-export const saveSource = (runtime: CoordinatorRuntime, workItemId: WorkItemId, input: Parameters<typeof saveWorkItemSource>[2]) =>
-  wakeAfterStageTransition(runtime, workItemId, () => saveWorkItemSource(runtime, workItemId, input));
-export const saveSourceBody = (runtime: CoordinatorRuntime, workItemId: WorkItemId, input: Parameters<typeof saveWorkItemSourceBody>[2]) =>
-  wakeAfterStageTransition(runtime, workItemId, () => saveWorkItemSourceBody(runtime, workItemId, input));
-export const updateTitle = (runtime: CoordinatorRuntime, workItemId: WorkItemId, input: Parameters<typeof updateWorkItemTitle>[2]) =>
-  wakeAfterStageTransition(runtime, workItemId, () => updateWorkItemTitle(runtime, workItemId, input));
-export const saveArtifactContent = (runtime: CoordinatorRuntime, artifactId: ArtifactRefId, input: Parameters<typeof writeArtifactContent>[2]) =>
-  wakeAfterStageTransition(runtime, getArtifact(runtime, artifactId).workItemId, () => writeArtifactContent(runtime, artifactId, input));
+export const saveSource = (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  input: Parameters<typeof saveWorkItemSource>[2],
+) => wakeAfterStageTransition(runtime, workItemId, () => saveWorkItemSource(runtime, workItemId, input));
+export const saveSourceBody = (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  input: Parameters<typeof saveWorkItemSourceBody>[2],
+) => wakeAfterStageTransition(runtime, workItemId, () => saveWorkItemSourceBody(runtime, workItemId, input));
+export const updateTitle = (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  input: Parameters<typeof updateWorkItemTitle>[2],
+) => wakeAfterStageTransition(runtime, workItemId, () => updateWorkItemTitle(runtime, workItemId, input));
+export const saveArtifactContent = (
+  runtime: CoordinatorRuntime,
+  artifactId: ArtifactRefId,
+  input: Parameters<typeof writeArtifactContent>[2],
+) =>
+  wakeAfterStageTransition(runtime, getArtifact(runtime, artifactId).workItemId, () =>
+    writeArtifactContent(runtime, artifactId, input),
+  );
 
-export const reconcileStageSave = async (runtime: CoordinatorRuntime, workItemId: WorkItemId, requestId: RunEventId) => {
+export const reconcileStageSave = async (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  requestId: RunEventId,
+) => {
   const item = getWorkItem(runtime, workItemId);
   const previousEntry = stageEntryHistory(runtime, workItemId).head?.id ?? null;
   const request = pendingStageSave(runtime, workItemId);
   if (!request || request.id !== requestId) throw new TypeError("exact unresolved Save request required");
   try {
-    await withWorkItemOperatorMutation(runtime, workItemId, () =>
-      withRepositorySaveRecovery(runtime, item.repositoryRoot, stageSaveTargetPath(runtime, item, request.event.target),
-        requestId, async () => {
-          if (request.event.target.tag === "SOURCE") await recoverSourceSaveUnlocked(runtime, item, request);
-          else recoverArtifactSaveUnlocked(runtime, item, request);
-        }), new Set([item.repositoryRoot]), requestId);
+    await withWorkItemOperatorMutation(
+      runtime,
+      workItemId,
+      () =>
+        withRepositorySaveRecovery(
+          runtime,
+          item.repositoryRoot,
+          stageSaveTargetPath(runtime, item, request.event.target),
+          requestId,
+          async () => {
+            if (request.event.target.tag === "SOURCE") await recoverSourceSaveUnlocked(runtime, item, request);
+            else recoverArtifactSaveUnlocked(runtime, item, request);
+          },
+        ),
+      new Set([item.repositoryRoot]),
+      requestId,
+    );
   } catch (error) {
     throw sourceSettlementFailure(runtime, item.projectId, item.sourcePath, item.id, error, "stage Save recovery");
   }
   const entry = pendingStageEntry(runtime, getWorkItem(runtime, workItemId));
   const changed = entry !== null && entry.id !== previousEntry;
   if (changed) requestCoalescedRefill(runtime);
-  return { registered: [], updated: changed ? [workItemId] : [], unchanged: changed ? [] : [workItemId], diagnostics: [] };
+  return {
+    registered: [],
+    updated: changed ? [workItemId] : [],
+    unchanged: changed ? [] : [workItemId],
+    diagnostics: [],
+  };
 };
 
-export const recoverStageSavesForRepository = async (runtime: CoordinatorRuntime, repositoryRoot: string): Promise<void> => {
+export const recoverStageSavesForRepository = async (
+  runtime: CoordinatorRuntime,
+  repositoryRoot: string,
+): Promise<void> => {
   for (const item of loadWorkItems(runtime.database)) {
     if (item.repositoryRoot !== repositoryRoot) continue;
     const request = pendingStageSave(runtime, item.id);
@@ -482,8 +524,13 @@ export const runCoordinatorTick = async (
     // This is the same wake used by live stage settlement.
     for (const workItem of loadWorkItems(runtime.database)) {
       if (runtime.schedulerStopped) break;
-      if (!repositoryRoots.includes(workItem.repositoryRoot) || workItem.archived ||
-          runtime.operatorMutations.has(workItem.id) || pendingStageSave(runtime, workItem.id) !== null) continue;
+      if (
+        !repositoryRoots.includes(workItem.repositoryRoot) ||
+        workItem.archived ||
+        runtime.operatorMutations.has(workItem.id) ||
+        pendingStageSave(runtime, workItem.id) !== null
+      )
+        continue;
       try {
         await recoverStageContinuation(runtime, workItem.id);
       } catch (error) {
@@ -606,7 +653,10 @@ export const resumeWorkItem = (
   (async () => {
     if (executionTaskId === undefined && expected === undefined) {
       const held = await resumeStageContinuation(runtime, workItemId);
-      if (held !== null) { requestCoalescedRefill(runtime); return held; }
+      if (held !== null) {
+        requestCoalescedRefill(runtime);
+        return held;
+      }
     }
     const resumed = await withWorkItemOperatorMutation(runtime, workItemId, () =>
       resumeWorkItemUnlocked(

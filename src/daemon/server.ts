@@ -73,7 +73,11 @@ import {
 } from "./approval-authority.ts";
 import { readArtifactContent } from "./artifact-commands";
 import { reconcileWorkItemAuthority } from "./authority-reconciliation.ts";
-import { acceptanceObservationCodeForFailure, observeCandidateReviewEvents, prepareCandidateTestCopy } from "./candidate-proof.ts";
+import {
+  acceptanceObservationCodeForFailure,
+  observeCandidateReviewEvents,
+  prepareCandidateTestCopy,
+} from "./candidate-proof.ts";
 import {
   type CoordinatorRuntime,
   commitDocumentation,
@@ -676,7 +680,10 @@ const resumeWorkItemResponse = async (
   if (!("executionTaskId" in command)) {
     // Reject the wrong owner before readiness or source effects.
     const selected = getWorkItem(runtime, workItemId);
-    if (selected.status !== "BLOCKED" || !["R1", "R2", "DESIGN", "PLAN", "R3", "AWAITING_SIGNOFF"].includes(selected.stage))
+    if (
+      selected.status !== "BLOCKED" ||
+      !["R1", "R2", "DESIGN", "PLAN", "R3", "AWAITING_SIGNOFF"].includes(selected.stage)
+    )
       throw new TypeError("empty Resume requires a blocked pre-signoff owner");
     requireOpenCodeAccountStableForRunStart(owner);
     const roots = await requireExecutionReadiness(owner);
@@ -959,8 +966,7 @@ const routeApi = async (
     if (parts.length === 3 && request.method === "GET") {
       if (url.searchParams.size === 0) {
         const item = getWorkItem(runtime, workItemId);
-        if (pendingStageSave(runtime, item.id) === null)
-          requireRepositorySourceAvailable(runtime, item.repositoryRoot);
+        if (pendingStageSave(runtime, item.id) === null) requireRepositorySourceAvailable(runtime, item.repositoryRoot);
         return jsonResponse(item);
       }
       const stage = url.searchParams.get("expectedStage");
@@ -1067,8 +1073,13 @@ const routeApi = async (
       return jsonResponse(await observeCandidateReviewEvents(runtime, workItemId, approvalId, sequence));
     }
     // Inspection is isolated and subordinate; it cannot settle or accept QA.
-    if (parts[3] === "approvals" && parts.length === 7 &&
-        parts[5] === "qa" && parts[6] === "prepare-test-copy" && request.method === "POST") {
+    if (
+      parts[3] === "approvals" &&
+      parts.length === 7 &&
+      parts[5] === "qa" &&
+      parts[6] === "prepare-test-copy" &&
+      request.method === "POST"
+    ) {
       if (url.searchParams.size !== 0) throw badRequest("unsupported candidate inspection query");
       const approvalId = await parseRequest(() => ApprovalIdSchema.parse(parts[4]));
       const command = await parseRequest(async () => QaPrepareTestCopyCommandSchema.parse(await readJsonBody(request)));

@@ -247,8 +247,9 @@ export const overlappingDurableAdoption = (
 };
 
 export const pendingStageSave = (runtime: CoordinatorRuntime, workItemId: WorkItemId) =>
-  unresolvedStageSaveRequest(loadRunsForWorkItem(runtime.database, workItemId)
-    .flatMap((run) => loadRunEvents(runtime.database, run.id)));
+  unresolvedStageSaveRequest(
+    loadRunsForWorkItem(runtime.database, workItemId).flatMap((run) => loadRunEvents(runtime.database, run.id)),
+  );
 
 export const requireRepositoryMutationAvailable = (
   runtime: CoordinatorRuntime,
@@ -274,8 +275,10 @@ export const requireRepositoryMutationAvailable = (
     if (item.repositoryRoot !== repositoryRoot) continue;
     const request = pendingStageSave(runtime, item.id);
     if (!request || request.id === exactSaveRequestEventId) continue;
-    const target = request.event.target.tag === "SOURCE" ? item.sourcePath :
-      loadArtifact(runtime.database, request.event.target.artifactRefId).repositoryPath;
+    const target =
+      request.event.target.tag === "SOURCE"
+        ? item.sourcePath
+        : loadArtifact(runtime.database, request.event.target.artifactRefId).repositoryPath;
     if (requested.some((path) => repositoryPathsOverlap(path, target)))
       throw new TypeError("REPOSITORY_SAVE_INTENT_IN_PROGRESS");
   }
@@ -290,7 +293,13 @@ const withRepositoryPathClaim = async <T>(
   exactProposalEventId: RunEventId | null,
   exactSaveRequestEventId: RunEventId | null = null,
 ): Promise<T> => {
-  const requested = requireRepositoryMutationAvailable(runtime, repositoryRoot, paths, exactProposalEventId, exactSaveRequestEventId);
+  const requested = requireRepositoryMutationAvailable(
+    runtime,
+    repositoryRoot,
+    paths,
+    exactProposalEventId,
+    exactSaveRequestEventId,
+  );
   // Check and acquire the whole path set before yielding. No partial claim,
   // wait queue, provider-lifetime reservation or persisted shadow state.
   const current = runtime.repositoryPathMutations.get(repositoryRoot);
@@ -329,8 +338,11 @@ export const withRepositorySourceReconciliation = async <T>(
 };
 
 export const withRepositorySaveRecovery = <T>(
-  runtime: CoordinatorRuntime, repositoryRoot: string, path: RepositoryPath,
-  requestId: RunEventId, operation: () => Promise<T> | T,
+  runtime: CoordinatorRuntime,
+  repositoryRoot: string,
+  path: RepositoryPath,
+  requestId: RunEventId,
+  operation: () => Promise<T> | T,
 ): Promise<T> => {
   if (runtime.repositorySourceEffects.has(repositoryRoot)) throw new TypeError("repository source operation is active");
   return withRepositoryPathClaim(runtime, repositoryRoot, [path], operation, null, requestId);

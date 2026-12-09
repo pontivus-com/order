@@ -212,8 +212,11 @@ export const prepareCandidateTestCopy = async (
 /** Only the disposable directory created by prepareCandidateTestCopy is passed here. */
 export const discardCandidateTestCopy = (workspace: string): void => {
   const parent = dirname(workspace);
-  if (dirname(parent) !== realpathSync(tmpdir()) || !parent.slice(dirname(parent).length + 1).startsWith("order-acceptance-") ||
-      workspace !== join(parent, "candidate"))
+  if (
+    dirname(parent) !== realpathSync(tmpdir()) ||
+    !parent.slice(dirname(parent).length + 1).startsWith("order-acceptance-") ||
+    workspace !== join(parent, "candidate")
+  )
     throw new TypeError("invalid disposable candidate checkout");
   rmSync(parent, { recursive: true, force: true });
 };

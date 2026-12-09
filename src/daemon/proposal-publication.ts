@@ -33,7 +33,12 @@ import {
   stageProposalDecisionIsCurrent,
   stageRunInteraction,
 } from "../core/stage-admission";
-import { draftInputForStageRun, recordStageEntry, stageContinuationHold, writeStageEntryEvidence } from "./run-history.ts";
+import {
+  draftInputForStageRun,
+  recordStageEntry,
+  stageContinuationHold,
+  writeStageEntryEvidence,
+} from "./run-history.ts";
 import { workItemDocumentPath } from "../core/work-item-source.ts";
 import { productiveInvocationFailure } from "../shell/opencode.ts";
 import { loadValidatedProjectManifest } from "../shell/project.ts";
@@ -229,10 +234,17 @@ const requireCurrentProposalDecision = (
   }
   const stored = getWorkItem(runtime, run.workItemId);
   const hold = stageContinuationHold(runtime, stored);
-  const resuming = resumeHoldId !== null && stored.status === "BLOCKED" && hold?.id === resumeHoldId &&
+  const resuming =
+    resumeHoldId !== null &&
+    stored.status === "BLOCKED" &&
+    hold?.id === resumeHoldId &&
     hold.event.operation.tag === "ACCEPT";
-  if (stored.stage !== run.stage || (stored.status !== "ACTIVE" && !resuming) ||
-      (hold !== null && !resuming) || (resumeHoldId !== null && !resuming)) {
+  if (
+    stored.stage !== run.stage ||
+    (stored.status !== "ACTIVE" && !resuming) ||
+    (hold !== null && !resuming) ||
+    (resumeHoldId !== null && !resuming)
+  ) {
     throw new TypeError("proposal Run no longer owns the current WorkItem stage");
   }
   const workItem: WorkItem = resuming ? { ...stored, status: "ACTIVE" } : stored;
@@ -384,11 +396,7 @@ export const observeProposalAdoptionEligibility = async (
   requireRepositoryMutationAvailable(runtime, admission.workItem.repositoryRoot, [targetPath], proposal.id);
   return proposal;
 };
-const currentProposalAcceptance = (
-  runtime: CoordinatorRuntime,
-  proposal: RunEvent,
-  run: Run,
-): RunEventId | null => {
+const currentProposalAcceptance = (runtime: CoordinatorRuntime, proposal: RunEvent, run: Run): RunEventId | null => {
   const operatorRun = operatorStageRunFor(runtime, run);
   const events = draftInputForStageRun(runtime, operatorRun).events;
   const decision = events.findLast(
@@ -436,14 +444,23 @@ const requireProposalPublicationConsent = (
 };
 
 /** Read-only reproof for the exact held ACCEPT before intent admission. */
-export const proveHeldAcceptedProposal = async (runtime: CoordinatorRuntime, proposalId: RunEventId,
-  decisionId: RunEventId, holdId: RunEventId): Promise<void> => {
+export const proveHeldAcceptedProposal = async (
+  runtime: CoordinatorRuntime,
+  proposalId: RunEventId,
+  decisionId: RunEventId,
+  holdId: RunEventId,
+): Promise<void> => {
   const proposal = getRunEvent(runtime, proposalId);
   const run = getRun(runtime, proposal.runId);
   requireProposalPublicationConsent(runtime, proposal, run, decisionId);
   const hold = stageContinuationHold(runtime, getWorkItem(runtime, run.workItemId));
-  if (hold?.id !== holdId || hold.event.operation.tag !== "ACCEPT" || hold.event.operation.decisionEventId !== decisionId ||
-      proposalAdoptionRequest(runtime, proposal) !== null || proposalDisposition(runtime, proposal) !== null)
+  if (
+    hold?.id !== holdId ||
+    hold.event.operation.tag !== "ACCEPT" ||
+    hold.event.operation.decisionEventId !== decisionId ||
+    proposalAdoptionRequest(runtime, proposal) !== null ||
+    proposalDisposition(runtime, proposal) !== null
+  )
     throw new TypeError("held ACCEPT publication is no longer pending");
   await admitPendingArtifactProposal(runtime, proposal, run, null, true, holdId);
 };
@@ -473,8 +490,7 @@ export const adoptArtifactProposalUnlocked = async (
   const operatorRun = operatorStageRunFor(runtime, run);
   let adoptionRequest = proposalAdoptionRequest(runtime, proposal);
   const adoptionRequested = adoptionRequest !== null;
-  if (recovering && !adoptionRequested)
-    throw new TypeError("publication recovery requires its committed intent");
+  if (recovering && !adoptionRequested) throw new TypeError("publication recovery requires its committed intent");
   if (adoptionRequested !== (initialDecision.tag === "ADOPTION_IN_PROGRESS")) {
     throw new TypeError("proposal adoption intent does not match current proposal decision");
   }
@@ -570,14 +586,14 @@ export const adoptArtifactProposalUnlocked = async (
     const currentWorkItem = getWorkItem(runtime, workItem.id);
     const changed = createdProposalEvent.baseSha256 !== resultingHash;
     const currentOperator = operatorStageRunFor(runtime, currentRun);
-    if (currentOperator.id !== operatorRun.id)
-      throw new TypeError("proposal operator predecessor changed");
-    const transition = createdProposalEvent.role === "GOVERNANCE" && !changed
-      ? currentWorkItem
-      : transitionWorkItem(currentWorkItem, {
-          tag: "LIFECYCLE_ARTIFACT_CHANGED",
-          owner: artifactReturnOwner(artifact),
-        });
+    if (currentOperator.id !== operatorRun.id) throw new TypeError("proposal operator predecessor changed");
+    const transition =
+      createdProposalEvent.role === "GOVERNANCE" && !changed
+        ? currentWorkItem
+        : transitionWorkItem(currentWorkItem, {
+            tag: "LIFECYCLE_ARTIFACT_CHANGED",
+            owner: artifactReturnOwner(artifact),
+          });
     storeArtifact(runtime.database, artifact);
     const disposition = appendRunEvent(runtime, run.id, {
       tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
@@ -587,14 +603,22 @@ export const adoptArtifactProposalUnlocked = async (
     });
     if (createdProposalEvent.role === "GOVERNANCE" && changed) {
       const evidence = writeStageEntryEvidence(runtime, currentOperator, {
-        proposal, intent: admittedIntent, artifact, returnTo: artifactReturnOwner(artifact),
+        proposal,
+        intent: admittedIntent,
+        artifact,
+        returnTo: artifactReturnOwner(artifact),
       });
       recordStageEntry(runtime, currentOperator, currentWorkItem.stage, artifactReturnOwner(artifact), {
-        tag: "AUTHORITY_CHANGED", dispositionEventId: disposition.id, evidence: [evidence],
+        tag: "AUTHORITY_CHANGED",
+        dispositionEventId: disposition.id,
+        evidence: [evidence],
       });
       if (currentOperator.status === "RUNNING" || currentOperator.status === "WAITING_FOR_INPUT") {
         updateRun(runtime, currentOperator.id, {
-          status: "CANCELLED", terminalClassification: null, providerSessionId: null, endedAt: nowIsoDateTime(),
+          status: "CANCELLED",
+          terminalClassification: null,
+          providerSessionId: null,
+          endedAt: nowIsoDateTime(),
         });
       }
     }

@@ -282,11 +282,14 @@ export const persistStageCompletionBatch = async (
         owner: settlementReturnTo,
       });
       const evidence = writeStageEntryEvidence(runtime, currentRun, {
-        staleStage: current.staleStage, returnTo: settlementReturnTo,
-        admittedContextHash: currentRun.contextHash, observedContextHash: current.context.contextHash,
+        staleStage: current.staleStage,
+        returnTo: settlementReturnTo,
+        admittedContextHash: currentRun.contextHash,
+        observedContextHash: current.context.contextHash,
         admittedSourceSha256: currentWorkItem.sourceSha256,
         observedSourceSha256: sourceCurrentAtSettlementBytes === null ? null : sha256(sourceCurrentAtSettlementBytes),
-        observedSourceBeforeSettlementSha256: sourceCurrentBeforeSettlementBytes === null ? null : sha256(sourceCurrentBeforeSettlementBytes),
+        observedSourceBeforeSettlementSha256:
+          sourceCurrentBeforeSettlementBytes === null ? null : sha256(sourceCurrentBeforeSettlementBytes),
       });
       const failure = appendRunEvent(runtime, run.id, {
         tag: "CONFORMANCE_FAILED",
@@ -300,7 +303,9 @@ export const persistStageCompletionBatch = async (
       });
       if (settlementReturnTo !== currentWorkItem.stage)
         recordStageEntry(runtime, currentRun, currentWorkItem.stage, settlementReturnTo, {
-          tag: "CONFORMANCE_RETURN", failureEventId: failure.id, evidence: [evidence],
+          tag: "CONFORMANCE_RETURN",
+          failureEventId: failure.id,
+          evidence: [evidence],
         });
       updateWorkItemLifecycle(runtime.database, run.workItemId, transition);
       return {
@@ -317,10 +322,14 @@ export const persistStageCompletionBatch = async (
         tag: "LIFECYCLE_ARTIFACT_CHANGED",
         owner: conformanceOwnerFailure.owner,
       });
-      const evidence = [...completionEvidence, writeStageEntryEvidence(runtime, currentRun, {
-        failure: conformanceOwnerFailure, contextHash: current.context.contextHash,
-        admittedContextHash: currentRun.contextHash,
-      })];
+      const evidence = [
+        ...completionEvidence,
+        writeStageEntryEvidence(runtime, currentRun, {
+          failure: conformanceOwnerFailure,
+          contextHash: current.context.contextHash,
+          admittedContextHash: currentRun.contextHash,
+        }),
+      ];
       const failure = appendRunEvent(runtime, run.id, {
         tag: "CONFORMANCE_FAILED",
         stage: run.stage,
@@ -330,7 +339,9 @@ export const persistStageCompletionBatch = async (
       });
       if (conformanceOwnerFailure.owner !== currentWorkItem.stage)
         recordStageEntry(runtime, currentRun, currentWorkItem.stage, conformanceOwnerFailure.owner, {
-          tag: "CONFORMANCE_RETURN", failureEventId: failure.id, evidence,
+          tag: "CONFORMANCE_RETURN",
+          failureEventId: failure.id,
+          evidence,
         });
       updateWorkItemLifecycle(runtime.database, workItem.id, transition);
       return {
@@ -469,11 +480,16 @@ export const startAcceptedConformanceRunUnlocked = async (
   if (runtime.stageTurnTasks.has(predecessor.id)) {
     throw new TypeError("the accepted predecessor still owns a turn");
   }
-  return startStageRunUnlocked(runtime, workItem.id, {
-    mode: "INTERACTIVE",
-    continueFromRunId: predecessor.id,
-    expectedAdoptedArtifactRefId: artifactRefId,
-  }, decision.id);
+  return startStageRunUnlocked(
+    runtime,
+    workItem.id,
+    {
+      mode: "INTERACTIVE",
+      continueFromRunId: predecessor.id,
+      expectedAdoptedArtifactRefId: artifactRefId,
+    },
+    decision.id,
+  );
 };
 
 export const submitStageDecisionUnlocked = async (

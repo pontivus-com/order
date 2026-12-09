@@ -45,7 +45,9 @@ const reconcileWorkItemAuthorityUnlocked = async (
     const anchor = stageEntryAnchor(runtime, current);
     const evidence = writeStageEntryEvidence(runtime, anchor, { inspectedOwner, recheckedOwner, expected, current });
     recordStageEntry(runtime, anchor, current.stage, expected, {
-      tag: "AUTHORITY_CHANGED", dispositionEventId: null, evidence: [evidence],
+      tag: "AUTHORITY_CHANGED",
+      dispositionEventId: null,
+      evidence: [evidence],
     });
     updateWorkItemLifecycle(runtime.database, workItemId, transition);
     return getWorkItem(runtime, workItemId);
@@ -81,8 +83,12 @@ export const reconcileWorkItemAuthority = (
       const anchor = stageEntryAnchor(runtime, current.workItem);
       const evidence = writeStageEntryEvidence(runtime, anchor, { expectedOwner, expectedApprovalId, observations });
       recordStageEntry(runtime, anchor, current.workItem.stage, expectedOwner, {
-        tag: "SIGNED_RETURN", approvalId: expectedApprovalId, reason: "APPROVAL_STALE",
-        controllingRunEventId: null, candidateReviewEventId: null, evidence: [evidence],
+        tag: "SIGNED_RETURN",
+        approvalId: expectedApprovalId,
+        reason: "APPROVAL_STALE",
+        controllingRunEventId: null,
+        candidateReviewEventId: null,
+        evidence: [evidence],
       });
       blockExecutionTasksForApproval(runtime.database, expectedApprovalId);
       updateWorkItemLifecycle(

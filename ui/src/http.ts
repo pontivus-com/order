@@ -403,10 +403,15 @@ export const prepareCandidateTestCopy = async (
   );
 
 export const reconcileStageSave = async (
-  workItemId: WorkItemId, expectedSaveRequestEventId: RunEventId,
+  workItemId: WorkItemId,
+  expectedSaveRequestEventId: RunEventId,
 ): Promise<WorkItemSourceReconciliation> =>
-  WorkItemSourceReconciliationSchema.parse(await json("/api/work-item-sources/reconcile",
-    mutation("POST", ReconcileWorkItemSourcesCommandSchema.parse({ workItemId, expectedSaveRequestEventId }))));
+  WorkItemSourceReconciliationSchema.parse(
+    await json(
+      "/api/work-item-sources/reconcile",
+      mutation("POST", ReconcileWorkItemSourcesCommandSchema.parse({ workItemId, expectedSaveRequestEventId })),
+    ),
+  );
 
 export const reconcileAcceptanceSource = async (
   workItemId: WorkItemId,

@@ -150,7 +150,9 @@ export const reconcileStageAuthority = (
           endedAt: nowIsoDateTime(),
         });
       recordStageEntry(runtime, anchor, before.workItem.stage, expectedOwner, {
-        tag: "AUTHORITY_CHANGED", dispositionEventId: null, evidence: [evidence],
+        tag: "AUTHORITY_CHANGED",
+        dispositionEventId: null,
+        evidence: [evidence],
       });
       updateWorkItemLifecycle(
         runtime.database,

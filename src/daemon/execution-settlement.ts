@@ -173,7 +173,10 @@ export const blockOldApprovalAndReturn = (
   runtime: CoordinatorRuntime,
   approval: Approval,
   targetStage: "R1" | "R2" | "DESIGN" | "PLAN" | "R3",
-  reason: Extract<Extract<RunEventPayload, { tag: "STAGE_ENTRY_RECORDED" }>["cause"], { tag: "SIGNED_RETURN" }>["reason"],
+  reason: Extract<
+    Extract<RunEventPayload, { tag: "STAGE_ENTRY_RECORDED" }>["cause"],
+    { tag: "SIGNED_RETURN" }
+  >["reason"],
   controllingEvent: RunEvent | null,
   observation?: unknown,
 ): void => {
@@ -199,12 +202,17 @@ export const blockOldApprovalAndReturn = (
       });
     }
   }
-  const anchor = controllingEvent === null ? stageEntryAnchor(runtime, current) : getRun(runtime, controllingEvent.runId);
+  const anchor =
+    controllingEvent === null ? stageEntryAnchor(runtime, current) : getRun(runtime, controllingEvent.runId);
   if (anchor.workItemId !== current.id) throw new TypeError("foreign signed return anchor");
   const evidence = observation === undefined ? [] : [writeStageEntryEvidence(runtime, anchor, observation)];
   recordStageEntry(runtime, anchor, current.stage, targetStage, {
-    tag: "SIGNED_RETURN", approvalId: approval.id, reason,
-    controllingRunEventId: controllingEvent?.id ?? null, candidateReviewEventId: null, evidence,
+    tag: "SIGNED_RETURN",
+    approvalId: approval.id,
+    reason,
+    controllingRunEventId: controllingEvent?.id ?? null,
+    candidateReviewEventId: null,
+    evidence,
   });
   blockExecutionTasksForApproval(runtime.database, approval.id);
   updateWorkItemLifecycle(runtime.database, approval.workItemId, transition);

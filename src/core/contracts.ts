@@ -1519,16 +1519,44 @@ const ContinuationFailureSummarySchema = z
   .refine((value) => !value.includes("\0"), "continuation summary must not contain NUL");
 
 const StageEntryCauseSchema = z.discriminatedUnion("tag", [
-  z.strictObject({ tag: z.literal("CONFORMANCE"), completionEventId: RunEventIdSchema, conformanceEventId: RunEventIdSchema }),
+  z.strictObject({
+    tag: z.literal("CONFORMANCE"),
+    completionEventId: RunEventIdSchema,
+    conformanceEventId: RunEventIdSchema,
+  }),
   z.strictObject({ tag: z.literal("CONFORMANCE_RETURN"), failureEventId: RunEventIdSchema, evidence: evidenceArray }),
   z.strictObject({ tag: z.literal("RETURN"), decisionEventId: RunEventIdSchema }),
-  z.strictObject({ tag: z.literal("SOURCE_CHANGED"), priorSourceSha256: Sha256Schema, sourceSha256: Sha256Schema, saveRequestEventId: RunEventIdSchema.nullable() }),
-  z.strictObject({ tag: z.literal("ARTIFACT_CHANGED"), priorArtifactRefId: ArtifactRefIdSchema, artifactRefId: ArtifactRefIdSchema, saveRequestEventId: RunEventIdSchema.nullable() }),
-  z.strictObject({ tag: z.literal("AUTHORITY_CHANGED"), dispositionEventId: RunEventIdSchema.nullable(), evidence: evidenceArray }),
+  z.strictObject({
+    tag: z.literal("SOURCE_CHANGED"),
+    priorSourceSha256: Sha256Schema,
+    sourceSha256: Sha256Schema,
+    saveRequestEventId: RunEventIdSchema.nullable(),
+  }),
+  z.strictObject({
+    tag: z.literal("ARTIFACT_CHANGED"),
+    priorArtifactRefId: ArtifactRefIdSchema,
+    artifactRefId: ArtifactRefIdSchema,
+    saveRequestEventId: RunEventIdSchema.nullable(),
+  }),
+  z.strictObject({
+    tag: z.literal("AUTHORITY_CHANGED"),
+    dispositionEventId: RunEventIdSchema.nullable(),
+    evidence: evidenceArray,
+  }),
   z.strictObject({
     tag: z.literal("SIGNED_RETURN"),
     approvalId: ApprovalIdSchema,
-    reason: z.enum(["SPEC_INVALID", "SCOPE_BREACH", "GOVERNANCE_BREACH", "BLOCKED_FOR_REANALYSIS", "APPROVAL_STALE", "EXHAUSTED_ENTITLEMENT", "CANDIDATE_PROOF_UNAVAILABLE", "NO_OP_CHALLENGE", "SOURCE_AUTHORITY_CHANGED"]),
+    reason: z.enum([
+      "SPEC_INVALID",
+      "SCOPE_BREACH",
+      "GOVERNANCE_BREACH",
+      "BLOCKED_FOR_REANALYSIS",
+      "APPROVAL_STALE",
+      "EXHAUSTED_ENTITLEMENT",
+      "CANDIDATE_PROOF_UNAVAILABLE",
+      "NO_OP_CHALLENGE",
+      "SOURCE_AUTHORITY_CHANGED",
+    ]),
     controllingRunEventId: RunEventIdSchema.nullable(),
     candidateReviewEventId: CandidateReviewEventIdSchema.nullable(),
     evidence: evidenceArray,
@@ -1857,15 +1885,19 @@ const RunEventPayloadBaseSchema = z.union([
 export const RunEventPayloadSchema = RunEventPayloadBaseSchema.superRefine((value, ctx) => {
   if (value.tag === "STAGE_STARTED" && "entryEventId" in value) {
     if (
-      (value.initialEntry && (value.entryEventId === null || value.continuedFromRunId !== undefined || value.acceptedDecisionEventId !== undefined)) ||
+      (value.initialEntry &&
+        (value.entryEventId === null ||
+          value.continuedFromRunId !== undefined ||
+          value.acceptedDecisionEventId !== undefined)) ||
       (value.acceptedDecisionEventId !== undefined && value.continuedFromRunId === undefined)
     )
       ctx.addIssue({ code: "custom", message: "contradictory stage entry admission" });
   }
-  if (value.tag === "STAGE_SAVE_REQUESTED" && (
-    value.baseSha256 === value.postimageSha256 ||
-    (value.expectedRunId === null && (value.expectedRunEventSequence !== 0 || value.discardProposalEventId !== null))
-  ))
+  if (
+    value.tag === "STAGE_SAVE_REQUESTED" &&
+    (value.baseSha256 === value.postimageSha256 ||
+      (value.expectedRunId === null && (value.expectedRunEventSequence !== 0 || value.discardProposalEventId !== null)))
+  )
     ctx.addIssue({ code: "custom", message: "invalid stage Save custody" });
   if (value.tag === "STAGE_ENTRY_RECORDED") {
     const cause = value.cause;
@@ -1873,7 +1905,10 @@ export const RunEventPayloadSchema = RunEventPayloadBaseSchema.superRefine((valu
       (cause.tag === "SOURCE_CHANGED" && cause.priorSourceSha256 === cause.sourceSha256) ||
       (cause.tag === "ARTIFACT_CHANGED" && cause.priorArtifactRefId === cause.artifactRefId) ||
       ((cause.tag === "AUTHORITY_CHANGED" || cause.tag === "CONFORMANCE_RETURN") && cause.evidence.length === 0) ||
-      (cause.tag === "SIGNED_RETURN" && cause.controllingRunEventId === null && cause.candidateReviewEventId === null && cause.evidence.length === 0)
+      (cause.tag === "SIGNED_RETURN" &&
+        cause.controllingRunEventId === null &&
+        cause.candidateReviewEventId === null &&
+        cause.evidence.length === 0)
     )
       ctx.addIssue({ code: "custom", message: "stage entry requires positive causal evidence" });
   }

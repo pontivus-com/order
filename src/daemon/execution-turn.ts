@@ -762,12 +762,17 @@ export const reviewFailureReaction = async (
       endedAt: nowIsoDateTime(),
     });
     if (route !== null) {
-      if (classification !== "SPEC_INVALID" && classification !== "SCOPE_BREACH" &&
-          classification !== "GOVERNANCE_BREACH" && classification !== "BLOCKED_FOR_REANALYSIS" &&
-          classification !== "APPROVAL_STALE")
+      if (
+        classification !== "SPEC_INVALID" &&
+        classification !== "SCOPE_BREACH" &&
+        classification !== "GOVERNANCE_BREACH" &&
+        classification !== "BLOCKED_FOR_REANALYSIS" &&
+        classification !== "APPROVAL_STALE"
+      )
         throw new TypeError("unclassified signed return");
       const controllingEvent = persisted.at(-1);
-      if (controllingEvent?.event.tag !== "VALIDATION_FAILED") throw new TypeError("signed return lacks persisted failure");
+      if (controllingEvent?.event.tag !== "VALIDATION_FAILED")
+        throw new TypeError("signed return lacks persisted failure");
       blockOldApprovalAndReturn(runtime, approval, route, classification, controllingEvent);
       return true;
     }

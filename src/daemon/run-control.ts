@@ -30,8 +30,10 @@ const stageDraftInputForRun = (runtime: CoordinatorRuntime, run: Run): DraftHead
 const cancelRunUnlocked = async (runtime: CoordinatorRuntime, runId: RunId): Promise<Run> => {
   const run = getRun(runtime, runId);
   const owner = getWorkItem(runtime, run.workItemId);
-  if (run.role === "STAGE" && (stageContinuationHold(runtime, owner) !== null ||
-      stageContinuationHold(runtime, owner, true) !== null))
+  if (
+    run.role === "STAGE" &&
+    (stageContinuationHold(runtime, owner) !== null || stageContinuationHold(runtime, owner, true) !== null)
+  )
     throw new TypeError("retained stage continuation forbids ordinary cancellation");
   if (run.status !== "RUNNING" && run.status !== "WAITING_FOR_INPUT") {
     throw new TypeError("Run is not cancellable");
