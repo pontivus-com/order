@@ -1628,7 +1628,7 @@ The target ownership is:
 - `RunEventTimeline.tsx` — RunEvent presentation adapter over `WorkbenchTimeline`;
 - Queue/Settings/Create/Account renderers remain cohesive feature/service adapters, but all structure/forms/status/notices/tables/overlays resolve through the §8.12 primitives and §8.17 matrix.
 
-This is not a new UI framework or controller layer. These modules remain ordinary functional React composition over canonical typed data and callbacks. Any new production module is added to the architecture fitness dependency map in the same implementation change.
+This is not a new UI framework or controller layer. These modules remain ordinary functional React composition over canonical typed data and callbacks. Establish actual semantic ownership and acyclic compiler-resolved dependency direction for necessary new modules in the same change and independently review the affected closure; no source registration or topology sensor applies.
 
 ### UI structural components
 
