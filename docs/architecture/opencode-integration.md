@@ -400,7 +400,7 @@ The implementation classification boundary is:
 | admitted productive turn transport/timeout/invalid provider output fails | PROVIDER_FAILURE | Yes |
 | coordinator/process interruption | COORDINATOR_INTERRUPTED | No |
 
-The exact RunEvent shape belongs in GW-DOC-CANONICAL-CONTRACTS. This P4 design requires semantic accuracy; it does not introduce a duplicate event contract.
+The exact RunEvent and interruption law belong in GW-DOC-CANONICAL-CONTRACTS §§10/21. The existing promptWithReconciliation boundary in shell/opencode-turn.ts requires successful awaited capture before transport under that law; daemon/provider-invocation.ts owns durable capture acknowledgment and exact trigger evidence. Reuse these owners for current STAGE/repair, with no shell dependency on persistence and no separate provider protocol or capture store.
 
 ### GW-TR-078-PRODUCTIVE-PROVIDER-WORKSPACE-FRESHNESS
 

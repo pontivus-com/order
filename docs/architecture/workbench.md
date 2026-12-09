@@ -217,7 +217,7 @@ The daemon is authoritative for mutation admission. The browser uses the same pu
 | Discard draft | P6 §11 exact unaccepted head, no durable intent | close draft; retain dialogue/owner |
 | Save Work request/source | pre-signoff/AWAITING_SIGNOFF; exact hash and P6 §18 no-active or settled authoring fence | IDEA stays IDEA; progressed work returns R1, internally admits owner |
 | Save lifecycle document | reached editable owner; exact hash and P6 §18 no-active or settled authoring fence | return/remain at artifact owner; internally admit owner |
-| Resume pre-signoff blocker | same stage / BLOCKED; exact resolved prerequisite, P6 §§10/18/21 | same stage / ACTIVE; internal entitled continuation or sign-off inspection |
+| Resume pre-signoff blocker | same stage / BLOCKED; shared P6 §§10/18/21 hold or ordinary-blocker admission, including exact eligible predecessor | same stage / ACTIVE; internal entitled continuation or sign-off inspection |
 | Sign off | AWAITING_SIGNOFF / ACTIVE; exact displayed package still current; no competing mutation | EXECUTION / ACTIVE + Approval/tasks |
 | Reconcile stale material authority | exact current pre-signoff, signoff, idle execution or Acceptance authority observation and identity under GW-DOC-CANONICAL-CONTRACTS §18 | invoke the matching explicit return; reobserve the exact earlier owner, no repository-byte mutation |
 | Reconcile stale Acceptance source | current Acceptance / ACTIVE; pure source recovery decision and exact Approval/sequence, semantic source drift rechecked; no competing mutation | existing source reconciliation command under P6 §38.3; R1 / ACTIVE, no invalid source adoption or other WorkItem mutation |
@@ -527,14 +527,14 @@ Source/title/body and lifecycle-artifact Save:
 - execute under the per-WorkItem operator-mutation guard;
 - reject processing, unresolved questions and accepted/undrained effects; only P6 §18's settled authoring source/body or editable artifact Save exception may retire the exact active attempt;
 - use existing expected-hash compare/write semantics;
-- recheck active-Run/current-stage admission immediately before the filesystem effect;
+- use the P6 §10 request admission, sequence and target fence for progressed changed-byte Save, rechecking the exact current owner immediately before effect;
 - read back/hash the exact written bytes;
 - persist the projection plus the pure lifecycle transition and its P6 §10 entry/custody settlement;
 - on uncertain publication or failed post-effect persistence, apply P6 §34.5's exact settlement and typed recovery contract before returning.
 
 IDEA Work request Save remains IDEA. Progressed source mutation returns to R1. Lifecycle-artifact Save returns to the already-reached artifact owner.
 
-All direct source/document/marker mutations consume P6 §§32.3/34.5 at their existing command and feedback owners. A settlement-required response retains the submitted identity, exact target and form/confirmation/editor context, suppresses repeat mutation and exposes the applicable explicit source/authority recovery. Refresh active/archived queue, diagnostics, relevant source/artifact/currentness/selected-WorkItem and readiness observations. Only coherent readback of the exact affected target and lifecycle settlement permits clearing the accepted draft or success navigation; otherwise retain the buffer and actual diagnostic, permit explicit discard/reload and only a newly admitted deliberate edit after recovery. Transport uncertainty is not a refusal; refresh/reconcile before a deliberate new creation or write. No read-side reconciliation or request-level idempotence claim.
+All direct source/document/marker mutations consume P6 §§32.3/34.5 at their existing command and feedback owners. A settlement-required response retains the submitted identity, exact target and editor/confirmation context, suppresses repeat mutation and exposes the applicable explicit recovery. Resolve an outstanding Save request from the existing canonical Run histories using shared pure admission/observation; bind its exact id to the §18 scoped settlement command even if its fenced predecessor remains active. No new browser workflow state or inferred request identity; unproved observation disables mutation. Refresh active/archived queue, diagnostics, relevant source/artifact/currentness/selected-WorkItem and readiness observations. Only coherent readback of the exact affected target and lifecycle settlement permits clearing the accepted draft or success navigation; otherwise retain the buffer and actual diagnostic, permit explicit discard/reload and only a newly admitted deliberate edit after recovery. Transport uncertainty is not a refusal; refresh/reconcile before a deliberate new creation or write. No read-side reconciliation or request-level idempotence claim.
 
 ### 5.8 Sign-off and resume
 
@@ -567,14 +567,14 @@ inspect source
   -> current bytes/snapshot + diagnostic/reconciliation plan
   -> NO mutation
 
-explicit reconcile
-  -> reject if an affected WorkItem has an active Run or operator mutation
+explicit ordinary reconcile
+  -> reject if an affected WorkItem has an active Run, unresolved custody or operator mutation
   -> apply inspected plan
   -> update WorkItem projection/lifecycle
   -> materialize deterministic lifecycle drafts as needed
 ```
 
-Productive commands may perform the same inspection as a precondition but must reject when reconciliation is required; they do not silently apply the reconciliation and then report their own command as failed. Full/manual reconciliation is itself an authority mutation and cannot apply changes to a WorkItem while that WorkItem has an active Run. For Acceptance, apply the precise bulk/startup/targeted split in P6 §38.3: read-only diagnostics remain available; ordinary bulk/startup/configuration cannot apply the signed return; explicit selected source recovery uses SOURCE_AUTHORITY_CHANGED under exact identity and source-classification recheck.
+Productive commands may perform the same inspection as a precondition but must reject when reconciliation is required; they do not silently apply the reconciliation and then report their own command as failed. Full/manual reconciliation cannot apply changes beneath an active Run or unresolved custody. Exact admitted Save settlement is the separate scoped branch of the existing P6 §18 ingress, sharing §10/21 custody and guard decisions, not ordinary reconciliation; it does not reissue Save or admit another authority mutation. For Acceptance, apply the precise bulk/startup/targeted split in P6 §38.3: read-only diagnostics remain available; ordinary bulk/startup/configuration cannot apply the signed return; explicit selected source recovery uses SOURCE_AUTHORITY_CHANGED under exact identity and source-classification recheck.
 
 ### 6.3 Lifecycle artifact inspection
 
