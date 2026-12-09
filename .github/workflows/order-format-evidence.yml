@@ -1,0 +1,56 @@
+name: Temporary Order 0.6.0 format evidence
+on:
+  push:
+    branches: [release/v0.6.0]
+    paths: [.github/workflows/order-format-evidence.yml]
+permissions:
+  contents: read
+jobs:
+  format-evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout pinned candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install pinned Node and Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/node"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${RUNNER_TEMP}/node" --strip-components=1
+          echo "${RUNNER_TEMP}/node/bin" >> "${GITHUB_PATH}"
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+      - name: Install locked dependencies
+        run: bun ci
+      - name: Produce audited formatter delta without changing branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun run format
+          git diff --check
+          bun run format:check
+          node - <<'NODE'
+          const {execFileSync} = require("node:child_process");
+          const diff = execFileSync("git", ["diff", "--no-ext-diff", "--unified=0", "--", "src", "ui/src", "scripts", "vite.config.ts", "vitest.config.ts"], {encoding: "utf8", maxBuffer: 32*1024*1024});
+          const paths = execFileSync("git", ["diff", "--name-only"], {encoding:"utf8"}).trim().split("\n").filter(Boolean);
+          console.log("ORDER_FORMAT_PATHS=" + JSON.stringify(paths));
+          console.log("ORDER_FORMAT_PATCH_B64_BEGIN");
+          console.log((Buffer.from(diff,"utf8").toString("base64").match(/.{1,160}/g)||[]).join("\n"));
+          console.log("ORDER_FORMAT_PATCH_B64_END");
+          NODE
+      - name: Validate formatted candidate mechanical checks
+        shell: bash
+        run: |
+          set +e
+          bun run lint
+          echo "ORDER_LINT_EXIT=$?"
+          bun run tsc --noEmit
+          echo "ORDER_TSC_EXIT=$?"
