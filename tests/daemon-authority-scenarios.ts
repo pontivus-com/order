@@ -84,6 +84,7 @@ import {
   createWorkItem,
   getRun,
   getWorkItem,
+  getWorkItemSource,
   listExecutionTasks,
   startStageRun,
   waitForExecutionDrains,
@@ -93,6 +94,7 @@ import {
   recoverInterruptedRuns,
   runCoordinatorTick,
   saveSource,
+  saveSourceBody,
   submitRunInput,
 } from "../src/daemon/coordinator.ts";
 import { pendingStageEntry } from "../src/daemon/run-history.ts";
@@ -3250,6 +3252,102 @@ const feedbackSettlementScenario = async (args: ScenarioArgs): Promise<void> => 
   }
 };
 
+/** CL-T03 provider boundary: the real R2 Run requests missing source intent,
+ * consumes the operator's answer and offers exact proposed wording before the
+ * existing fenced source Save returns ownership to R1. No synthetic provider
+ * events or manufactured source-write settlement are used. */
+const r2ClarificationProviderScenario = async (args: ScenarioArgs): Promise<void> => {
+  const repositoryRoot = requireArg(args, 0);
+  const stateRoot = requireArg(args, 1);
+  process.env.PONTIVUS_ORDER_STATE_ROOT = stateRoot;
+  process.env.PONTIVUS_ORDER_OPENCODE_BIN = requireArg(args, 2);
+  process.env.PONTIVUS_ORDER_OPENCODE_MODEL = "opencode/glm-5.3-flash-free";
+  const database = openOrderDatabase(stateRoot);
+  const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
+    version: 4,
+    model: MODEL,
+    repositoryRoots: [repositoryRoot],
+    referenceRoots: [],
+  });
+  try {
+    const created = await createWorkItem(runtime, {
+      projectId: "fixture",
+      schemaId: "change-v2",
+      title: "Clarify the observable requirement",
+      concernIds: [],
+    });
+    promoteIdeaToR1(database, created.id);
+    const work = getWorkItem(runtime, created.id);
+    const r1Path = workItemDocumentPath("docs/order/work-items", work.id, "R1");
+    const r1Markdown = stageTemplateForSchema("change-v2", "R1");
+    if (r1Markdown === null) throw new TypeError("current R1 fixture template missing");
+    mkdirSync(dirname(join(repositoryRoot, r1Path)), { recursive: true });
+    writeFileSync(join(repositoryRoot, r1Path), r1Markdown);
+    const artifact = await currentFileArtifact(runtime, work, r1Path, "R1", null);
+    await conformStage(runtime, work.id, "R1", artifact);
+    updateWorkItemLifecycle(database, work.id, { stage: "R2", status: "ACTIVE", outcome: null });
+
+    const run = await startRecoveredStageRun(runtime, getWorkItem(runtime, work.id), "R2");
+    await Promise.all([...runtime.stageTurnTasks.values()]);
+    const firstEvents = listRunEvents(runtime, run.id);
+    const question = firstEvents.find(event => event.event.tag === "HUMAN_INPUT_REQUESTED");
+    if (question?.event.tag !== "HUMAN_INPUT_REQUESTED" ||
+        question.event.category !== "INFORMATION" ||
+        question.event.question !== "Which Work request wording and observable outcome should govern?")
+      throw new TypeError("productive R2 did not request exact missing intent");
+    if (firstEvents.some(event => event.event.tag === "STAGE_COMPLETED" ||
+        event.event.tag === "CONFORMANCE_PASSED"))
+      throw new TypeError("unconfirmed R2 intent incorrectly promoted");
+
+    const answerText = "Use the Work request. The LOCAL criterion is an observable source outcome.";
+    const answer = await submitRunInput(runtime, run.id, answerText, question.id);
+    await Promise.all([...runtime.stageTurnTasks.values()]);
+    const settledEvents = listRunEvents(runtime, run.id);
+    if (answer.event.tag !== "HUMAN_INPUT_RECEIVED" ||
+        answer.event.requestEventId !== question.id ||
+        answer.event.text !== answerText ||
+        !settledEvents.some(event =>
+          event.event.tag === "AGENT_MESSAGE_FINAL" &&
+          event.event.text.includes("Proposed exact Work request wording:")))
+      throw new TypeError("productive R2 answer/proposed source wording was not retained");
+    if (settledEvents.some(event => event.event.tag === "STAGE_COMPLETED"))
+      throw new TypeError("R2 must not complete without confirmed source intent");
+
+    const current = await getWorkItemSource(runtime, work.id);
+    const nextBody = current.bodyMarkdown +
+      "\n## Confirmed clarification\n\nLOCAL requirement: the Work request records the exact operator-confirmed outcome.\n";
+    const sequence = settledEvents.at(-1)?.sequence;
+    if (sequence === undefined) throw new TypeError("missing settled R2 event sequence");
+    const stale = await saveSourceBody(runtime, work.id, {
+      expectedSha256: sha256Text("stale-source"),
+      bodyMarkdown: nextBody,
+      expectedStage: "R2",
+      expectedRunId: run.id,
+      expectedRunEventSequence: sequence,
+      discardProposalEventId: null,
+    });
+    if (stale.tag !== "STALE" || (await getWorkItemSource(runtime, work.id)).sha256 !== current.sha256)
+      throw new TypeError("stale source confirmation mutated canonical bytes");
+    const saved = await saveSourceBody(runtime, work.id, {
+      expectedSha256: current.sha256,
+      bodyMarkdown: nextBody,
+      expectedStage: "R2",
+      expectedRunId: run.id,
+      expectedRunEventSequence: sequence,
+      discardProposalEventId: null,
+    });
+    const readback = await getWorkItemSource(runtime, work.id);
+    const settled = getWorkItem(runtime, work.id);
+    if (saved.tag !== "UPDATED" || settled.stage !== "R1" || settled.status !== "ACTIVE" ||
+        readback.sha256 !== settled.sourceSha256 ||
+        !readback.bodyMarkdown.includes("LOCAL requirement: the Work request"))
+      throw new TypeError("confirmed productive clarification did not return source authority to R1");
+    json(settled);
+  } finally {
+    database.close();
+  }
+};
+
 const feedbackPromptScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
   const stateRoot = requireArg(args, 1);
@@ -4209,6 +4307,7 @@ const scenarios: Readonly<Record<string, Scenario>> = {
   "retained-legacy-role": retainedLegacyRoleScenario,
   "retained-stage-chain": retainedStageChainScenario,
   "feedback-settlement": feedbackSettlementScenario,
+  "r2-clarification-provider": r2ClarificationProviderScenario,
   "feedback-prompt": feedbackPromptScenario,
   "running-source-drift": runningSourceDriftScenario,
   "f02-mandatory": f02MandatoryScenario,

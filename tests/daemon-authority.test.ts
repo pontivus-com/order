@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { durableDecisionCompletionIsAdmitted } from "../src/core/stage-admission.ts";
-import type { RunEvent } from "../src/core/contracts.ts";
+import { type RunEvent, WorkItemSchema } from "../src/core/contracts.ts";
 
 import {
   createFakeOpenCode,
@@ -99,6 +99,7 @@ type ScenarioName =
   | "retained-legacy-role"
   | "retained-stage-chain"
   | "feedback-settlement"
+  | "r2-clarification-provider"
   | "feedback-prompt"
   | "running-source-drift"
   | "f02-mandatory"
@@ -1448,6 +1449,23 @@ describe("daemon control plane", () => {
     expect(output.requestText).toContain(output.input);
     expect(output.requestText).toContain(output.request);
     expect(output.requestText).not.toContain("existing admitted output");
+  });
+
+  it("CL-T03 real R2 provider question, human answer and confirmed source return", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-cl-t03-provider-");
+    const binary = createFakeOpenCodeWithOutputs([
+      JSON.stringify([{ tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION",
+        question: "Which Work request wording and observable outcome should govern?" }]),
+      JSON.stringify([{ tag: "AGENT_MESSAGE_FINAL",
+        text: "Proposed exact Work request wording: a LOCAL requirement with an observable outcome.",
+        evidence: [] }]),
+    ], "cl-t03-r2");
+    const settled = WorkItemSchema.parse(runScenario<unknown>(
+      "r2-clarification-provider", [repository, state, binary],
+    ));
+    expect(settled.stage).toBe("R1");
+    expect(settled.status).toBe("ACTIVE");
   });
 
   it("U2-P01-FEEDBACK-PROMPT", () => {
