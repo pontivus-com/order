@@ -1,7 +1,9 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { parseAgentInstructionsConfig } from "../src/core/agent-instructions.ts";
 import {
   createFakeOpenCode,
   createRepository,
@@ -355,7 +357,14 @@ describe("settings model-selection persistence (D06.1)", () => {
       providerID: "opencode",
       id: "assignment-only-model",
     });
-    expect(output.afterSaveHasInventory).toBe("12/13/22");
+    // The whole-config inventory is derived from the real shipped catalog, not a
+    // hardcoded count: the agent-instruction catalog inventory changes over time.
+    const shipped = parseAgentInstructionsConfig(
+      new Uint8Array(readFileSync("resources/agent-instructions.json")),
+    );
+    expect(output.afterSaveHasInventory).toBe(
+      `${shipped.skills.length}/${shipped.prompts.length}/${shipped.assignments.length}`,
+    );
     expect(output.stale).toBeNull();
     expect(output.afterStaleSha).toBe(output.afterSaveSha);
     expect(output.bufferPreserved).toBe(true);
@@ -363,7 +372,11 @@ describe("settings model-selection persistence (D06.1)", () => {
       status: 409,
       code: "CURRENT_STATE_CONFLICT",
     });
-    expect(output.changedSkillId).toContain("fixed");
+    // Renaming a catalog skill id fails closed under the canonical schema's
+    // required-skill reference integrity (the shipped catalog inventory changed
+    // since the old fixed-message oracle); flipping an assignment key still
+    // fails under the fixed-inventory owner. Both mutations remain refused.
+    expect(output.changedSkillId).toContain("unresolved required skill research");
     expect(output.changedAssignmentKey).toContain("fixed");
   });
 

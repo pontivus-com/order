@@ -234,6 +234,7 @@ export type ApiT04Output = {
   discardedCurrent: boolean;
   discardedEarlier: number;
   reconcile: number;
+  reconcileBody: { code: string; message: string };
   attentionBefore: boolean;
   attentionAfter: boolean;
   source: string;
@@ -1415,6 +1416,7 @@ const apiT04 = async (repository: string, state: string): Promise<void> => {
         expectedSaveRequestEventId: requests[0]?.id ?? null,
       });
       const attentionAfter = runtime.repositorySourceAttention.has(repository);
+      const reconcileBody = objectMap(await reconcile.json());
       const updatedSource = (await getWorkItemSource(runtime, a.work)).markdown;
       const output: ApiT04Output = {
         refusals: [stale.status, wrongSequence.status, wrongDiscard.status, unfenced.status],
@@ -1431,6 +1433,10 @@ const apiT04 = async (repository: string, state: string): Promise<void> => {
         discardedCurrent: dispositions.some((event) => field(event.event, "proposalEventId") === a.draft && eventTag(event.event) === "ARTIFACT_PROPOSAL_DISPOSITIONED" && text(event.event, "disposition") === "REJECTED"),
         discardedEarlier: dispositions.filter((event) => field(event.event, "proposalEventId") === a.earlier).length,
         reconcile: reconcile.status,
+        reconcileBody: {
+          code: text(reconcileBody, "code"),
+          message: text(reconcileBody, "message"),
+        },
         attentionBefore,
         attentionAfter,
         source: updatedSource,

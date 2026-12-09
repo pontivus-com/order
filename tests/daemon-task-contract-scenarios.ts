@@ -20,9 +20,12 @@ import {
   ProjectIdSchema,
   RepositoryPathSchema,
   Sha256Schema,
+  type StageCompletion,
+  type WorkItemId,
   WorkItemIdSchema,
   WorkItemSchema,
 } from "../src/core/contracts.ts";
+import { canonicalJson } from "../src/core/canonical.ts";
 import {
   computeSignoffPackage,
   observeApprovalHistory,
@@ -32,6 +35,8 @@ import {
   currentFileArtifact,
   resolveStageContextState,
 } from "../src/daemon/authority.ts";
+import { recordInstructionBinding } from "../src/daemon/instruction-binding.ts";
+import { writeRunEvidence } from "../src/daemon/run-evidence.ts";
 import {
   createWorkItem,
   getWorkItem,
@@ -44,14 +49,19 @@ import {
   insertRun,
   listRunEvents,
   nextAttempt,
+  updateRun,
 } from "../src/daemon/run.ts";
 import { createCoordinatorRuntime } from "../src/daemon/runtime.ts";
+import { readAgentInstructionsState } from "../src/shell/agent-instructions-config.ts";
+import { openCodePromptId } from "../src/shell/opencode-turn.ts";
 import { loadValidatedProjectManifest } from "../src/shell/project.ts";
 import { resolveHeadCommit } from "../src/shell/repository.ts";
-import { newRunId, sha256Text } from "../src/shell/runtime.ts";
+import { newRunId, nowIsoDateTime, sha256Text } from "../src/shell/runtime.ts";
 import {
   openOrderDatabase,
+  storeArtifactDependency,
   updateWorkItemLifecycle,
+  withTransaction,
 } from "../src/shell/sqlite.ts";
 import {
   conformStage,
@@ -86,6 +96,9 @@ const refusesAsync = async (
 
 const MODEL = { providerID: "opencode", id: "glm-5.3-flash-free" } as const;
 const TIMESTAMP = IsoDateTimeSchema.parse("2026-11-11T04:00:00.000Z");
+// A terminal fabricated Run still needs endedAt, but a past endedAt would
+// time-filter its STAGE_STARTED out of stageContinuationChain.
+const TERMINATED_AT = IsoDateTimeSchema.parse("2099-01-01T00:00:00.000Z");
 const STAGES = ["R1", "R2", "DESIGN", "PLAN", "R3"] as const;
 const STAGE_PATHS = {
   R1: "docs/r1.md",
@@ -130,6 +143,240 @@ const conformAllStages = async (
           STAGE_LAYERS[stage],
         );
     await conformStage(runtime, workItem.id, stage, artifact);
+    artifacts[stage] = artifact;
+  }
+  return artifacts;
+};
+
+/**
+ * An admitted current-v2 conformance: a real COMPLETED STAGE Run whose exact
+ * captured productive input, confirmed turn and final-message rationale are
+ * written through the canonical evidence owners so readStageConformanceFeedback
+ * admits it. The producing output is still the exact current stage document.
+ */
+const conformStageWithCapturedFeedback = async (
+  runtime: ReturnType<typeof createCoordinatorRuntime>,
+  workItemId: WorkItemId,
+  stage: (typeof STAGES)[number],
+  artifact: ArtifactRef,
+  status: "COMPLETED" | "CANCELLED" = "COMPLETED",
+  adoptedArtifact: ArtifactRef | null = null,
+): Promise<Run> => {
+  const workItem = getWorkItem(runtime, workItemId);
+  const resolution = await resolveStageContextState(runtime, workItem, stage, true, artifact);
+  if (resolution.staleStage !== null)
+    throw new TypeError("fixture upstream context is stale: " + resolution.staleStage);
+  const context = resolution.context;
+  const run = insertRun(runtime, {
+    id: newRunId(),
+    workItemId,
+    executionTaskId: null,
+    stage,
+    mode: "INTERACTIVE",
+    role: "STAGE",
+    triggerEventId: null,
+    status,
+    attempt: nextAttempt(runtime, workItemId, stage, null),
+    baselineCommit: await resolveHeadCommit(workItem.repositoryRoot),
+    contextHash: context.contextHash,
+    providerSessionId: "ses_fixture",
+    terminalClassification: null,
+    startedAt: TIMESTAMP,
+    // Retain the exact STAGE_STARTED in the continuation chain: a past endedAt
+    // would time-filter it out of stageContinuationChain.
+    endedAt: TERMINATED_AT,
+  });
+  withTransaction(runtime.database, () => {
+    for (const dependency of context.artifacts) {
+      if (dependency.id !== artifact.id) {
+        storeArtifactDependency(runtime.database, artifact.id, dependency.id);
+      }
+    }
+  });
+  const started = appendRunEvent(runtime, run.id, {
+    tag: "STAGE_STARTED",
+    stage,
+    mode: "INTERACTIVE",
+    contextHash: context.contextHash,
+  });
+  const instructions = readAgentInstructionsState(runtime.stateRoot);
+  const binding = recordInstructionBinding(runtime, run, {
+    workItemId,
+    approvalId: null,
+    executionTaskId: null,
+    baselineCommit: run.baselineCommit,
+    configurationSha256: instructions.sha256,
+    origin: "NEW_STAGE",
+    legacyPredecessorRunId: null,
+    legacyTriggerEventId: null,
+    methods: [
+      {
+        kind: "CHANGE",
+        stage,
+        role: "STAGE",
+        qa: false,
+        model: MODEL,
+        modelOrigin: "ASSIGNMENT",
+        prompt: {
+          id: "fixture-prompt",
+          sha256: sha256Text("fixture prompt"),
+          markdown: "fixture prompt",
+        },
+        skills: [],
+      },
+    ],
+  });
+  const promptId = openCodePromptId(run, started.id);
+  // Historical no-selection capture: the exact selected input was empty, and
+  // the admitted final message below is the rationale for the same turn.
+  const requestRef = writeRunEvidence(
+    runtime,
+    run.id,
+    `provider/${promptId}/request.txt`,
+    new TextEncoder().encode("fixture admitted stage request"),
+    "text/plain; charset=utf-8",
+  );
+  const preparedRef = writeRunEvidence(
+    runtime,
+    run.id,
+    `provider/${promptId}/prepared.json`,
+    new TextEncoder().encode(
+      `${canonicalJson({
+        version: 2,
+        runId: run.id,
+        triggeringRunEventId: started.id,
+        providerSessionId: run.providerSessionId,
+        promptId,
+        kind: "PRODUCTIVE",
+        rootRunId: run.id,
+        bindingSha256: binding.sha256,
+        model: MODEL,
+        modelOrigin: "ASSIGNMENT",
+        admittedModel: MODEL,
+        request: requestRef,
+      })}\n`,
+    ),
+    "application/json",
+  );
+  appendRunEvent(runtime, run.id, {
+    tag: "PROVIDER_DIAGNOSTICS_RECORDED",
+    evidence: [requestRef, preparedRef],
+  });
+  const submittedRef = writeRunEvidence(
+    runtime,
+    run.id,
+    `provider/${promptId}/submitted.json`,
+    new TextEncoder().encode(
+      `${canonicalJson({
+        version: 2,
+        runId: run.id,
+        promptId,
+        status: "CONFIRMED",
+        preparedSha256: preparedRef.sha256,
+      })}\n`,
+    ),
+    "application/json",
+  );
+  appendRunEvent(runtime, run.id, {
+    tag: "PROVIDER_DIAGNOSTICS_RECORDED",
+    evidence: [submittedRef],
+  });
+  const diagnosticRef = writeRunEvidence(
+    runtime,
+    run.id,
+    `provider/${promptId}/diagnostic.json`,
+    new TextEncoder().encode(
+      `${canonicalJson({
+        providerId: MODEL.providerID,
+        modelId: MODEL.id,
+        providerSessionId: run.providerSessionId,
+        promptId,
+        startedAt: TIMESTAMP,
+        endedAt: TIMESTAMP,
+        outcome: "SUCCEEDED",
+        formatRepairAttempted: false,
+        formatRepairSucceeded: null,
+        failurePhase: null,
+        exceptionMessage: null,
+      })}\n`,
+    ),
+    "application/json",
+  );
+  appendRunEvent(runtime, run.id, {
+    tag: "PROVIDER_DIAGNOSTICS_RECORDED",
+    evidence: [diagnosticRef],
+  });
+  appendRunEvent(runtime, run.id, {
+    tag: "AGENT_MESSAGE_FINAL",
+    text: "fixture stage completion rationale for the admitted productive turn",
+    evidence: [],
+  });
+  const completion: StageCompletion =
+    stage === "R1"
+      ? { stage: "R1", outcome: "CONFIRMED" }
+      : stage === "R3"
+        ? { stage: "R3", outcome: "READY_FOR_SIGNOFF" }
+        : stage === "R2"
+          ? { stage: "R2", outcome: "ACCEPTED" }
+          : stage === "DESIGN"
+            ? { stage: "DESIGN", outcome: "ACCEPTED" }
+            : { stage: "PLAN", outcome: "ACCEPTED" };
+  appendRunEvent(runtime, run.id, {
+    tag: "STAGE_COMPLETED",
+    completion,
+    artifactRefIds: [artifact.id],
+  });
+  appendRunEvent(runtime, run.id, {
+    tag: "CONFORMANCE_PASSED",
+    stage,
+    outputArtifactRefIds: [artifact.id],
+    contextHash: context.contextHash,
+    evidence: [requestRef, preparedRef, submittedRef, diagnosticRef],
+  });
+  if (adoptedArtifact !== null) {
+    const proposal = appendRunEvent(runtime, run.id, {
+      tag: "ARTIFACT_PROPOSAL_CREATED",
+      targetPath: adoptedArtifact.repositoryPath,
+      baseSha256: null,
+      role: stage,
+      authorityLayer: null,
+      unifiedDiff: `--- /dev/null\n+++ b/${adoptedArtifact.repositoryPath}\n@@ -0,0 +1,1 @@\n+fixture stage output\n`,
+      rationale: "fixture admitted output for the exact stage path",
+      supersedesProposalEventId: null,
+    });
+    appendRunEvent(runtime, run.id, {
+      tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
+      proposalEventId: proposal.id,
+    });
+    appendRunEvent(runtime, run.id, {
+      tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
+      proposalEventId: proposal.id,
+      disposition: "ADOPTED",
+      adoptedArtifactRefId: adoptedArtifact.id,
+    });
+  }
+  if (status === "CANCELLED") {
+    // Retire the terminal predecessor at a time after its evidence events but
+    // before the recovery Run starts, so it is both chain-visible and retired.
+    updateRun(runtime, run.id, { endedAt: nowIsoDateTime() });
+  }
+  return run;
+};
+
+const conformAllStagesWithFeedback = async (
+  runtime: ReturnType<typeof createCoordinatorRuntime>,
+  workItem: WorkItem,
+): Promise<StageArtifacts> => {
+  const artifacts = {} as Record<(typeof STAGES)[number], ArtifactRef>;
+  for (const stage of STAGES) {
+    const artifact = await currentFileArtifact(
+      runtime,
+      workItem,
+      workItemDocumentPath(WORK_ITEMS_ROOT, workItem.id, stage),
+      stage,
+      null,
+    );
+    await conformStageWithCapturedFeedback(runtime, workItem.id, stage, artifact);
     artifacts[stage] = artifact;
   }
   return artifacts;
@@ -407,7 +654,7 @@ const vacuousV2SignoffScenario = async (args: ScenarioArgs): Promise<void> => {
         "change-v2",
         vacuousCurrentV2Plan,
       );
-      await conformAllStages(runtime, prepared, "change-v2");
+      await conformAllStagesWithFeedback(runtime, prepared);
       await signOffFixture(runtime, prepared.id, approvedBy);
     });
     process.stdout.write(JSON.stringify(SignoffErrorSchema.parse({ error })) + "\n");
@@ -474,17 +721,6 @@ const vacuousV2StageScenario = async (
       writeFileSync(join(repositoryRoot, files.R3), currentV2R3Template);
     }
 
-    const outputs: Record<string, ArtifactRef> = {};
-    for (const stage of STAGES) {
-      if (stage === "R3" && targetStage !== "R3") continue;
-      outputs[stage] = await currentFileArtifact(
-        runtime,
-        workItem,
-        RepositoryPathSchema.parse(files[stage]),
-        stage,
-        STAGE_LAYERS[stage],
-      );
-    }
     const conformedStages =
       targetStage === "R3"
         ? (["R1", "R2", "DESIGN", "PLAN"] as const)
@@ -499,15 +735,41 @@ const vacuousV2StageScenario = async (
         stage,
         null,
       );
-      await conformStage(runtime, workItem.id, stage, producing);
+      await conformStageWithCapturedFeedback(runtime, workItem.id, stage, producing);
     }
 
-    const binding = outputs[targetStage];
-    if (binding === undefined || binding.id === null) {
+    const targetProducing = await currentFileArtifact(
+      runtime,
+      workItem,
+      RepositoryPathSchema.parse(files[targetStage]),
+      targetStage,
+      null,
+    );
+    // Ordinary Start is admitted only from IDEA with no prior STAGE Run. A
+    // non-IDEA owner enters through the canonical terminal predecessor path.
+    const predecessor = await conformStageWithCapturedFeedback(
+      runtime,
+      workItem.id,
+      targetStage,
+      targetProducing,
+      "CANCELLED",
+      // R3 completion binds an offered output from an adopted R3 proposal in
+      // its exact continuation chain; the terminal predecessor supplies it.
+      targetStage === "R3" ? targetProducing : null,
+    );
+
+    // A completing STAGE turn must bind the exact current offered output: the
+    // stage document itself (null authority layer), not a governance-layer
+    // artifact for the same path.
+    const binding = targetProducing;
+    if (binding.id === null) {
       throw new TypeError("missing binding artifact id");
     }
     writeFileSync(join(dirname(binary), "binding-id"), binding.id);
-    const run = await startStageRun(runtime, workItem.id, "INTERACTIVE");
+    const run = await startStageRun(runtime, workItem.id, {
+      mode: "INTERACTIVE",
+      expectedTerminalRunId: predecessor.id,
+    });
     await Promise.all(
       [...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)),
     );

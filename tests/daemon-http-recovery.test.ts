@@ -291,7 +291,14 @@ describe("daemon control plane", () => {
     expect(output.requestExpectedSequence).toBe(output.prefix);
     expect(output.discardedCurrent).toBe(true);
     expect(output.discardedEarlier).toBe(1);
-    expect(output.reconcile).toBe(200);
+    // The fenced PUT both records and settles its exact Save request, so the
+    // post-settlement scoped reconcile must refuse that id instead of applying
+    // an implicit second convergence. The canonical conflict proves no replay.
+    expect(output.reconcile).toBe(409);
+    expect(output.reconcileBody).toEqual({
+      code: "CURRENT_STATE_CONFLICT",
+      message: "exact unresolved Save request required",
+    });
     expect(output.attentionAfter).toBe(output.attentionBefore);
     expect(output.source).toContain("Changed research outcome.");
   });

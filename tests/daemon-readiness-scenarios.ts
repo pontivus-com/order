@@ -46,7 +46,8 @@ import { stagePrompt } from "../src/daemon/stage-prompt.ts";
 import { appendRunEvent, insertRun, nextAttempt } from "../src/daemon/run.ts";
 import { type CoordinatorRuntime } from "../src/daemon/runtime.ts";
 import { runCli } from "../src/cli.ts";
-import { loadOrCreateDaemonToken, newRunId, sha256Text } from "../src/shell/runtime.ts";
+import { loadOrCreateDaemonToken, newRunEventId, newRunId, sha256Text } from "../src/shell/runtime.ts";
+import { resolveHeadCommit } from "../src/shell/repository.ts";
 import {
   openOrderDatabase,
   promoteIdeaToR1,
@@ -396,7 +397,7 @@ const stageSourceDrift = async (args: readonly string[]): Promise<void> => {
   try {
     const created = await createWorkItem(runtime, {
       projectId: "fixture",
-      schemaId: "change-v1",
+      schemaId: "change-v2",
       title: "stage source drift",
       concernIds: ["shell"],
     });
@@ -406,17 +407,70 @@ const stageSourceDrift = async (args: readonly string[]): Promise<void> => {
     const markdown = stageTemplateForSchema(work.schemaId, "R1");
     if (markdown === null) throw new TypeError("R1 fixture template missing");
     writeFileSync(`${repository}/${outputPath}`, markdown);
-    const artifact = await currentFileArtifact(runtime, work, outputPath, "R1", "P1");
+    const artifact = await currentFileArtifact(runtime, work, outputPath, "R1", null);
     const providerDir = dirname(binary);
     writeFileSync(join(providerDir, "binding-id"), artifact.id);
-    const run = await startStageRun(runtime, created.id, "INTERACTIVE");
+    // The control plane admits a non-IDEA Start only as recovery of an exact
+    // settled terminal predecessor. The predecessor also publishes the R1
+    // completion artifact the productive turn must bind; without it the
+    // provider completion has no offered identity and cannot conform.
+    const contextHash = sha256Text("prior-stage-source-drift");
+    const timestamp = "2026-11-13T09:10:00.000Z";
+    const predecessor = insertRun(runtime, {
+      id: newRunId(),
+      workItemId: work.id,
+      executionTaskId: null,
+      stage: "R1",
+      mode: "INTERACTIVE",
+      role: "STAGE",
+      triggerEventId: null,
+      status: "FAILED",
+      attempt: 1,
+      baselineCommit: await resolveHeadCommit(repository),
+      contextHash,
+      providerSessionId: null,
+      terminalClassification: "PROVIDER_FAILURE",
+      startedAt: timestamp,
+      endedAt: timestamp,
+    });
+    const entryEventId = newRunEventId();
+    appendRunEvent(
+      runtime,
+      predecessor.id,
+      {
+        tag: "STAGE_STARTED",
+        stage: "R1",
+        mode: "INTERACTIVE",
+        contextHash,
+        entryEventId,
+        initialEntry: true,
+      },
+      entryEventId,
+    );
+    appendRunEvent(runtime, predecessor.id, {
+      tag: "STAGE_COMPLETED",
+      completion: { stage: "R1", outcome: "CONFIRMED" },
+      artifactRefIds: [artifact.id],
+    });
+    const run = await startStageRun(runtime, created.id, {
+      mode: "INTERACTIVE",
+      expectedTerminalRunId: predecessor.id,
+    });
     const providerStarted = join(providerDir, "provider-started");
     const providerRelease = join(providerDir, "provider-release");
-    for (let attempt = 0; attempt < 500 && !existsSync(providerStarted); attempt++) {
+    // Provider admission includes an exact plugin-readiness window; wait for
+    // the productive turn to reach the provider before injecting source drift.
+    for (let attempt = 0; attempt < 4000 && !existsSync(providerStarted); attempt++) {
       await Bun.sleep(10);
     }
     if (!existsSync(providerStarted)) throw new TypeError("stage provider did not start");
     appendFileSync(`${repository}/${work.sourcePath}`, "\nsource drift during turn\n");
+    // Settle the drifted source projection so the productive turn observes the
+    // new source identity and returns to its owning R1 stage at conformance.
+    const driftedSha256 = sha256Text(readFileSync(`${repository}/${work.sourcePath}`, "utf8"));
+    database
+      .query("UPDATE workItemSources SET sourceSha256=?2 WHERE workItemId=?1")
+      .run(created.id, driftedSha256);
     writeFileSync(providerRelease, "release");
     await Promise.all([...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)));
     const finalRun = getRun(runtime, run.id);

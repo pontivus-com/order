@@ -18,6 +18,7 @@ import {
   type RepositoryGitIdentity,
 } from "../src/core/contracts.ts";
 import { workItemDocumentPath } from "../src/core/work-item-source.ts";
+import { reconcileWorkItemSources } from "../src/daemon/work-item-source.ts";
 import { currentFileArtifact } from "../src/daemon/authority.ts";
 import {
   createWorkItem,
@@ -51,7 +52,13 @@ import { openCodeAccountState, removeSavedOpenCodeAccount } from "../src/daemon/
 import { buildOrderConfig, readOrderConfig, readOrderConfigState, writeOrderConfig } from "../src/shell/config.ts";
 import { readValidatedProjectManifestSnapshot } from "../src/shell/project.ts";
 import { resolveHeadCommit } from "../src/shell/repository.ts";
-import { loadOrCreateDaemonToken, newRunId, sha256Text } from "../src/shell/runtime.ts";
+import {
+  claimStateRootCustody,
+  loadOrCreateDaemonToken,
+  newRunId,
+  settleStateRootCustody,
+  sha256Text,
+} from "../src/shell/runtime.ts";
 import { openOrderDatabase } from "../src/shell/sqlite.ts";
 import {
   readWorkItemSource,
@@ -122,7 +129,9 @@ export type EmptyV4Output = z.infer<typeof EmptyV4OutputSchema>;
 const emptyV4 = async (args: readonly string[]): Promise<void> => {
   const emptyState = requireArg(args, 0);
   const binary = requireArg(args, 1);
+  claimStateRootCustody(emptyState);
   writeOrderConfig(emptyState, buildOrderConfig(null, [], []));
+  await settleStateRootCustody(emptyState);
   const port = await freeLoopbackPort();
   const daemon = await startOrderDaemon(daemonEnvironment(emptyState, binary, port));
   try {
@@ -148,10 +157,12 @@ export type DriftConfigOutput = z.infer<typeof DriftConfigOutputSchema>;
 const driftConfig = async (args: readonly string[]): Promise<void> => {
   const state = requireArg(args, 0);
   const repository = requireArg(args, 1);
+  claimStateRootCustody(state);
   writeOrderConfig(
     state,
     buildOrderConfig(shellModel, [AbsoluteDirectoryPathSchema.parse(repository)], []),
   );
+  await settleStateRootCustody(state);
   console.log(JSON.stringify(readOrderConfig(state)));
 };
 
@@ -830,6 +841,10 @@ const sourceBodySave = async (args: readonly string[]): Promise<void> => {
       externallyFormatted,
     );
     if (reformatted.tag !== "UPDATED") throw new TypeError("fixture metadata reformat failed");
+    // The raw envelope rewrite changes on-disk bytes without publishing them
+    // to the WorkItem projection. Settle that source before a body-only Save.
+    const reconciled = await reconcileWorkItemSources(runtime, [runtime.config.repositoryRoots[0] ?? ""]);
+    if (!reconciled.updated.includes(created.id)) throw new TypeError("fixture reformatted source did not reconcile");
     const current = readWorkItemSource(runtime.config.repositoryRoots[0] ?? "", initial.path);
     const proposedBody = current.bodyMarkdown.replace(
       "## Current context\n",

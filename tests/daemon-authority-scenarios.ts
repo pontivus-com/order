@@ -18,6 +18,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  rmSync,
   readlinkSync,
   statSync,
   symlinkSync,
@@ -42,6 +43,7 @@ import {
   RunEventSchema,
   RunStatusSchema,
   StageCompletionSchema,
+  type WorkItem,
 } from "../src/core/contracts.ts";
 import {
   applicableOrderSource,
@@ -51,7 +53,7 @@ import {
 } from "../src/core/authority-selection.ts";
 import { parseAgentInstructionsConfig } from "../src/core/agent-instructions.ts";
 import { candidateMembershipCanonicalJson } from "../src/core/candidate-verification.ts";
-import { canonicalJson } from "../src/core/canonical.ts";
+import { canonicalJson, latestCurrentStageRun } from "../src/core/canonical.ts";
 import {
   admitSignedTaskBlockForSchema,
   parseSignedTaskBlockFromPlan,
@@ -86,11 +88,14 @@ import {
   startStageRun,
   waitForExecutionDrains,
   listRuns,
+  pauseCoordinatorScheduler,
   readArtifactProposalTarget,
   recoverInterruptedRuns,
+  runCoordinatorTick,
   saveSource,
   submitRunInput,
 } from "../src/daemon/coordinator.ts";
+import { pendingStageEntry } from "../src/daemon/run-history.ts";
 import { createExecutionRun } from "../src/daemon/execution.ts";
 import { executionPrompt } from "../src/daemon/execution-turn.ts";
 import {
@@ -274,10 +279,175 @@ const prepareConformedFixture = async (
       )
     : stagePathsV1;
   for (const stage of ["R1", "R2", "DESIGN", "PLAN", "R3"] as const) {
-    const artifact = await currentFileArtifact(runtime, work, paths[stage] as never, stage, stageLayersV1[stage] as never);
+    // A current-v2 producing lifecycle output carries the exact canonical
+    // WorkItem identity and no authority layer; a legacy v1 stage output keeps
+    // its stage layer. Signing the wrong identity here makes every downstream
+    // resolving context reject the output as not the exact current stage.
+    const authorityLayer = schemaId.endsWith("-v2") ? null : stageLayersV1[stage];
+    const artifact = await currentFileArtifact(runtime, work, paths[stage] as never, stage, authorityLayer as never);
     await conformStage(runtime, work.id, stage, artifact);
   }
   return work;
+};
+
+/** Start a pre-signoff stage through the admitted terminal-predecessor recovery
+ * path. The settled predecessor's exact STAGE_STARTED evidence is fixture setup
+ * only; admission, the recovery Run and all provider effects belong to the
+ * production owner. Non-IDEA ordinary Start is no longer an admitted command. */
+const startRecoveredStageRun = async (
+  runtime: CoordinatorRuntime,
+  work: WorkItem,
+  stage: PreSignoffStage,
+): Promise<Run> => {
+  const predecessor = insertRun(runtime, {
+    id: newRunId(),
+    workItemId: work.id,
+    executionTaskId: null,
+    stage,
+    mode: "INTERACTIVE",
+    role: "STAGE",
+    triggerEventId: null,
+    status: "RUNNING",
+    attempt: nextAttempt(runtime, work.id, stage, null),
+    baselineCommit: await resolveHeadCommit(work.repositoryRoot),
+    contextHash: sha256Text(`admitted terminal predecessor ${stage}`),
+    providerSessionId: null,
+    terminalClassification: null,
+    startedAt: nowIsoDateTime(),
+    endedAt: null,
+  });
+  appendRunEvent(runtime, predecessor.id, {
+    tag: "STAGE_STARTED",
+    stage,
+    mode: "INTERACTIVE",
+    contextHash: predecessor.contextHash,
+  });
+  updateRun(runtime, predecessor.id, {
+    status: "CANCELLED",
+    terminalClassification: null,
+    endedAt: nowIsoDateTime(),
+    providerSessionId: null,
+  });
+  return startStageRun(runtime, work.id, {
+    mode: "INTERACTIVE",
+    expectedTerminalRunId: predecessor.id,
+  });
+};
+
+/** Start the exact current stage through its committed unconsumed entry when
+ * one exists, otherwise through the admitted terminal-predecessor recovery.
+ * No public manual Start or consumed-entry replay is used. */
+const startFixtureStageRun = async (
+  runtime: CoordinatorRuntime,
+  repositoryRoot: string,
+  work: WorkItem,
+  stage: PreSignoffStage,
+): Promise<Run> => {
+  if (pendingStageEntry(runtime, work) !== null) {
+    // All fixture-owned turns are drained and settled; drop any stale in-memory
+    // claim from the seeded predecessor so the coordinator can consume the
+    // committed entry through its own wake owner.
+    runtime.operatorMutations.delete(work.id);
+    await runCoordinatorTick(runtime, [repositoryRoot]);
+    const started = latestCurrentStageRun(getWorkItem(runtime, work.id), listRuns(runtime, work.id));
+    if (started === null || started.stage !== stage || started.status !== "RUNNING")
+      throw new TypeError(`F02 fixture stage entry did not wake ${stage}`);
+    return started;
+  }
+  return startRecoveredStageRun(runtime, work, stage);
+};
+
+/** Establish current-v2 upstream conformance through the real production
+ * proposal, adoption, linked completion and conformance owners. The exact
+ * signed current-stage output becomes the admitted completion, and the
+ * captured provider turn becomes durable upstream feedback for R3. */
+const conformUpstreamStagesForV2 = async (
+  runtime: CoordinatorRuntime,
+  repositoryRoot: string,
+  work: WorkItem,
+  stages: readonly PreSignoffStage[],
+  providerRoot: string,
+): Promise<void> => {
+  // The fixture drives each admitted stage entry explicitly; suppress the
+  // background coalesced refill so no competing Run can claim the same entry.
+  pauseCoordinatorScheduler(runtime);
+  updateWorkItemLifecycle(runtime.database, work.id, { stage: "R1", status: "ACTIVE", outcome: null });
+  for (const stage of stages) {
+    const current = getWorkItem(runtime, work.id);
+    if (current.stage !== stage || current.status !== "ACTIVE")
+      throw new TypeError(`F02 fixture upstream owner drift at ${stage}: ${current.stage}/${current.status}`);
+    const path = workItemDocumentPath("docs/order/work-items", work.id, stage);
+    const before = readFileSync(join(repositoryRoot, path), "utf8");
+    const after = before + `\nFixture admitted ${stage} output.\n`;
+    const a = before.split("\n");
+    const b = after.split("\n");
+    if (a.at(-1) === "") a.pop();
+    if (b.at(-1) === "") b.pop();
+    const unifiedDiff = `--- a/${path}\n+++ b/${path}\n@@ -1,${a.length} +1,${b.length} @@\n` +
+      a.map((line) => `-${line}\n`).join("") + b.map((line) => `+${line}\n`).join("");
+    writeFileSync(join(providerRoot, "ordered-outputs.json"), JSON.stringify([
+      JSON.stringify([
+        { tag: "AGENT_MESSAGE_FINAL", text: `${stage} fixture proposal rationale`, evidence: [] },
+        {
+          tag: "ARTIFACT_PROPOSAL_CREATED",
+          targetPath: path,
+          role: stage,
+          authorityLayer: null,
+          baseSha256: sha256Text(before),
+          unifiedDiff,
+          rationale: `fixture admitted ${stage} proposal`,
+          supersedesProposalEventId: null,
+        },
+      ]),
+    ]));
+    const first = await startFixtureStageRun(runtime, repositoryRoot, current, stage);
+    await Promise.all([...runtime.stageTurnTasks.values()]);
+    const proposed = listRunEvents(runtime, first.id).find(
+      (event) => event.event.tag === "ARTIFACT_PROPOSAL_CREATED",
+    );
+    if (proposed === undefined) throw new TypeError(`F02 fixture ${stage} proposed no output`);
+    const outcome = appendRunEvent(runtime, first.id, {
+      tag: "STAGE_OUTCOME_PROPOSED",
+      completion: StageCompletionSchema.parse({
+        stage,
+        outcome: stage === "R1" ? "CONFIRMED" : "ACCEPTED",
+      }),
+    });
+    const decision = appendRunEvent(runtime, first.id, {
+      tag: "STAGE_DECISION_RECORDED",
+      owningStage: stage,
+      decision: {
+        tag: "ACCEPT",
+        outcomeEventId: outcome.id,
+        target: { tag: "PROPOSAL", proposalEventId: proposed.id },
+      },
+    });
+    const adopted = await adoptArtifactProposalUnlocked(runtime, proposed.id, false, decision.id);
+    writeFileSync(join(providerRoot, "ordered-outputs.json"), JSON.stringify([
+      JSON.stringify([
+        { tag: "AGENT_MESSAGE_FINAL", text: `${stage} fixture completion rationale`, evidence: [] },
+        {
+          tag: "STAGE_COMPLETED",
+          completion: StageCompletionSchema.parse({
+            stage,
+            outcome: stage === "R1" ? "CONFIRMED" : "ACCEPTED",
+          }),
+          artifactRefIds: [adopted.id],
+        },
+      ]),
+    ]));
+    const second = await startStageRun(runtime, work.id, {
+      mode: "INTERACTIVE",
+      continueFromRunId: first.id,
+      expectedAdoptedArtifactRefId: adopted.id,
+    });
+    await Promise.all([...runtime.stageTurnTasks.values()]);
+    await waitForExecutionDrains(runtime);
+    const conformance = listRunEvents(runtime, second.id).find(
+      (event) => event.event.tag === "CONFORMANCE_PASSED",
+    );
+    if (conformance === undefined) throw new TypeError(`F02 fixture ${stage} conformance refused`);
+  }
 };
 
 const signoffFixture = async (
@@ -3311,10 +3481,20 @@ const f02MandatoryScenario = async (args: ScenarioArgs): Promise<void> => {
   const { readAgentInstructionsState, writeAgentInstructionsExpected } =
     await import("../src/shell/agent-instructions-config.ts");
   try {
-    const work = await prepareConformedFixture(runtime, repositoryRoot, "change-v2", plan);
+    const work = await prepareSignoffFixture(runtime, repositoryRoot, "change-v2", plan);
+    // Seed only the upstream predecessors; neither tested stage is conformed or
+    // signed off by the fixture. The admitted Start produces the request.
+    await conformUpstreamStagesForV2(
+      runtime,
+      repositoryRoot,
+      work,
+      stage === "PLAN" ? ["R1", "R2", "DESIGN"] : ["R1", "R2", "DESIGN", "PLAN"],
+      dirname(binary),
+    );
     const before = getWorkItem(runtime, work.id);
     const baseline = await resolveHeadCommit(repositoryRoot);
-    const bytes = readFileSync(join(repositoryRoot, stagePathsV1.PLAN));
+    const planPath = workItemDocumentPath("docs/order/work-items", work.id, "PLAN");
+    const bytes = readFileSync(join(repositoryRoot, planPath));
     const taskBlock = admitSignedTaskBlockForSchema("change-v2", parseSignedTaskBlockFromPlan(bytes));
     const initial = readAgentInstructionsState(runtime.stateRoot);
     const promptId = stage === "PLAN" ? "plan" : "r3";
@@ -3332,7 +3512,9 @@ const f02MandatoryScenario = async (args: ScenarioArgs): Promise<void> => {
     });
     if (edited === null) throw new TypeError("method Save was not admitted");
     updateWorkItemLifecycle(database, work.id, { stage, status: "ACTIVE", outcome: null });
-    const run = await startStageRun(runtime, work.id, "INTERACTIVE");
+    // The tested stage uses the fixture's own durable-history provider turn.
+    rmSync(join(dirname(binary), "ordered-outputs.json"), { force: true });
+    const run = await startFixtureStageRun(runtime, repositoryRoot, getWorkItem(runtime, work.id), stage);
     await Promise.all([...runtime.stageTurnTasks.values()]);
     await waitForExecutionDrains(runtime);
     const events = listRunEvents(runtime, run.id);
@@ -3355,10 +3537,11 @@ const f02MandatoryScenario = async (args: ScenarioArgs): Promise<void> => {
       "utf8",
     );
     const binding = readInstructionBindingRoot(runtime, run, null);
-    const afterBytes = readFileSync(join(repositoryRoot, stagePathsV1.PLAN));
+    const afterBytes = readFileSync(join(repositoryRoot, planPath));
     const after = admitSignedTaskBlockForSchema("change-v2", parseSignedTaskBlockFromPlan(afterBytes));
-    const observed = await resolveStageContextState(runtime, getWorkItem(runtime, work.id), "R2", false);
-    const planMember = observed.context.artifacts.find((a) => a.id === outputsId(runtime, work.id));
+    const observed = await resolveStageContextState(runtime, getWorkItem(runtime, work.id), stage, false);
+    const planOutput = await currentFileArtifact(runtime, getWorkItem(runtime, work.id), planPath, "PLAN", null);
+    const planMember = observed.context.artifacts.find((a) => a.id === planOutput.id);
     const stateAfter = getWorkItem(runtime, work.id);
     const result = {
       stage: stateAfter.stage,
@@ -3387,7 +3570,7 @@ const f02MandatoryScenario = async (args: ScenarioArgs): Promise<void> => {
       retainedConfig: binding.configurationSha256,
       editedConfig: edited.sha256,
       planBound: planMember?.sha256 === sha256(bytes),
-      planPath: stagePathsV1.PLAN,
+      planPath,
       stageCompleted: events.some((event) => event.event.tag === "STAGE_COMPLETED"),
       conformed: events.some((event) => event.event.tag === "CONFORMANCE_PASSED"),
     };
@@ -3397,8 +3580,6 @@ const f02MandatoryScenario = async (args: ScenarioArgs): Promise<void> => {
     database.close();
   }
 };
-
-const outputsId = (_runtime: CoordinatorRuntime, _workId: string): string => "";
 
 const evidenceRefs = (payload: RunEventPayload): readonly EvidenceRef[] =>
   "evidence" in payload && Array.isArray(payload.evidence)
@@ -3426,16 +3607,27 @@ const f02ReviewScenario = async (args: ScenarioArgs): Promise<void> => {
     referenceRoots: [],
   });
   try {
-    const work = await prepareConformedFixture(runtime, repositoryRoot, "change-v2", scenario.plan);
+    const work = await prepareSignoffFixture(runtime, repositoryRoot, "change-v2", scenario.plan);
+    await conformUpstreamStagesForV2(runtime, repositoryRoot, work, ["R1", "R2", "DESIGN", "PLAN"], dirname(binary));
     updateWorkItemLifecycle(database, work.id, { stage: "R3", status: "ACTIVE", outcome: null });
     const item = getWorkItem(runtime, work.id);
     const observed = await resolveStageContextState(runtime, item, "R3", false);
     if (observed.staleStage !== null) throw new TypeError("F02 stale prerequisite");
+    const planPath = workItemDocumentPath("docs/order/work-items", work.id, "PLAN");
     const planRef = observed.context.artifacts.find(
-      (a) => a.role === "PLAN" && a.repositoryPath === stagePathsV1.PLAN,
+      (a) => a.role === "PLAN" && a.repositoryPath === planPath,
     );
-    const planBytes = readFileSync(join(repositoryRoot, stagePathsV1.PLAN));
-    const r3Path = stagePathsV1.R3;
+    const planBytes = readFileSync(join(repositoryRoot, planPath));
+    const upstreamRoles = ["R1", "R2", "DESIGN", "PLAN"] as const;
+    const upstreamBytes = (): Record<string, string> =>
+      Object.fromEntries(
+        upstreamRoles.map((role) => [
+          role,
+          sha256(readFileSync(join(repositoryRoot, workItemDocumentPath("docs/order/work-items", work.id, role)))),
+        ]),
+      );
+    const before = upstreamBytes();
+    const r3Path = workItemDocumentPath("docs/order/work-items", work.id, "R3");
     const old = readFileSync(join(repositoryRoot, r3Path), "utf8");
     const review =
       old.replace("## Readiness verdict\n", `## Readiness verdict\n\n${scenario.verdict}\n`) +
@@ -3446,6 +3638,35 @@ const f02ReviewScenario = async (args: ScenarioArgs): Promise<void> => {
         join(dirname(binary), "ordered-outputs.json"),
         JSON.stringify([JSON.stringify(batch)]),
       );
+    };
+    const captured = (run: Run): { request: string; exact: boolean } => {
+      const events = listRunEvents(runtime, run.id);
+      const started = events.find((event) => event.event.tag === "STAGE_STARTED");
+      if (started === undefined || started.event.tag !== "STAGE_STARTED")
+        throw new TypeError("F02 missing exact start identity");
+      const promptId = openCodePromptId(run, started.id);
+      const refs = events.flatMap((event) => evidenceRefs(event.event));
+      const ref = (name: string) => {
+        const value = refs.find((item) => item.relativePath === `provider/${promptId}/${name}`);
+        if (value === undefined) throw new TypeError(`F02 missing provider evidence ${name}`);
+        return value;
+      };
+      const preparedRef = ref("prepared.json");
+      const prepared = PreparedSchema.parse(JSON.parse(text(readEvidenceRef(runtime, run.id, preparedRef))));
+      const submitted = SubmissionSchema.parse(JSON.parse(text(readEvidenceRef(runtime, run.id, ref("submitted.json")))));
+      const request = readRequiredTextEvidence(runtime, run.id, prepared.request);
+      const received = readFileSync(join(dirname(binary), "durable-history-prompt"), "utf8");
+      return {
+        request,
+        exact:
+          request === received &&
+          prepared.runId === run.id &&
+          prepared.triggeringRunEventId === started.id &&
+          submitted.runId === run.id &&
+          submitted.promptId === promptId &&
+          submitted.preparedSha256 === preparedRef.sha256 &&
+          submitted.status === "CONFIRMED",
+      };
     };
     const unified = (p: string, before: string, after: string): string => {
       const a = before.split("\n");
@@ -3468,14 +3689,29 @@ const f02ReviewScenario = async (args: ScenarioArgs): Promise<void> => {
         supersedesProposalEventId: null,
       },
     ]);
-    const first = await startStageRun(runtime, work.id, "INTERACTIVE");
+    const first = await startFixtureStageRun(runtime, repositoryRoot, getWorkItem(runtime, work.id), "R3");
     await Promise.all([...runtime.stageTurnTasks.values()]);
     await waitForExecutionDrains(runtime);
+    const firstCapture = captured(first);
     const firstEvents = listRunEvents(runtime, first.id);
     const proposed = firstEvents.find((event) => event.event.tag === "ARTIFACT_PROPOSAL_CREATED");
     if (proposed === undefined) throw new TypeError("controlled R3 did not propose own output");
-    const { adoptArtifactProposal } = await import("../src/daemon/proposal-publication.ts");
-    const adopted = await adoptArtifactProposal(runtime, proposed.id);
+    const { adoptArtifactProposalUnlocked } = await import("../src/daemon/proposal-publication.ts");
+    const outcome = appendRunEvent(runtime, first.id, {
+      tag: "STAGE_OUTCOME_PROPOSED",
+      completion: StageCompletionSchema.parse({ stage: "R3", outcome: scenario.verdict }),
+    });
+    const decision = appendRunEvent(runtime, first.id, {
+      tag: "STAGE_DECISION_RECORDED",
+      owningStage: "R3",
+      decision: {
+        tag: "ACCEPT",
+        outcomeEventId: outcome.id,
+        target: { tag: "PROPOSAL", proposalEventId: proposed.id },
+      },
+    });
+    const adopted = await adoptArtifactProposalUnlocked(runtime, proposed.id, false, decision.id);
+    const adoptedEvents = listRunEvents(runtime, first.id);
     writeBatch([
       { tag: "AGENT_MESSAGE_FINAL", text: "readiness completion rationale for the exact selected decision input", evidence: [] },
       {
@@ -3491,6 +3727,7 @@ const f02ReviewScenario = async (args: ScenarioArgs): Promise<void> => {
     });
     await Promise.all([...runtime.stageTurnTasks.values()]);
     await waitForExecutionDrains(runtime);
+    const secondCapture = captured(second);
     const final = getRun(runtime, second.id);
     const events = listRunEvents(runtime, second.id);
     const conformance = events.find((event) => event.event.tag === "CONFORMANCE_PASSED");
@@ -3498,15 +3735,27 @@ const f02ReviewScenario = async (args: ScenarioArgs): Promise<void> => {
     const afterStage = getWorkItem(runtime, work.id).stage;
     let signoff: unknown = null;
     let refusal: string | null = null;
+    let isolated: Array<{
+      id: string; baseHead: string; original: Record<string, string>;
+      initial: number[]; partial: number[] | null; passed: number[];
+      paths: string[]; otherUnchanged: boolean;
+    }> = [];
     if (scenario.verdict === "READY_FOR_SIGNOFF" && afterStage === "AWAITING_SIGNOFF") {
       const { computeSignoffPackage, canonicalTasksForApproval } = await import("../src/daemon/approval-authority.ts");
+      // Sign-off rematerializes conformed outputs from the committed baseline;
+      // commit the fixture's signed upstream and adopted R3 bytes first.
+      for (const args of [["add", "-A"], ["commit", "-qm", "F02 signed upstream and R3"]]) {
+        if (spawnSync("git", args, { cwd: repositoryRoot }).status !== 0)
+          throw new TypeError("F02 fixture sign-off commit failed");
+      }
       const prepared = await computeSignoffPackage(runtime, work.id);
       const approval = await signOffWorkItem(runtime, work.id, prepared.packageHash, "fixture-reviewer");
+      const actual = await canonicalTasksForApproval(runtime, approval);
       signoff = {
         baseline: approval.baselineCommit,
         plan: prepared.taskBlock,
         r3: prepared.r3.sha256,
-        tasks: (await canonicalTasksForApproval(runtime, approval)).map((t) => ({
+        tasks: actual.map((t) => ({
           id: t.planTaskId,
           scope: t.scope,
           changeSurface: t.changeSurface,
@@ -3516,6 +3765,44 @@ const f02ReviewScenario = async (args: ScenarioArgs): Promise<void> => {
           concernIds: t.concernIds,
         })),
       };
+      const manifest = await loadValidatedProjectManifest(repositoryRoot);
+      for (const task of actual) {
+        const checkout = join(scenario.checkouts, task.planTaskId);
+        await createFreshCheckout(repositoryRoot, checkout, approval.baselineCommit);
+        const baseHead = await resolveHeadCommit(checkout);
+        const original = Object.fromEntries(
+          ["src/target.ts", "src/second.ts"].map((p) => [p, readFileSync(join(checkout, p), "utf8")]),
+        );
+        const gate = (id: string): number => {
+          const definition = manifest.verification[id];
+          if (definition === undefined || !["test", "test-a", "test-b", "test-joint"].includes(id))
+            throw new TypeError("F02 fixture unbounded gate");
+          return spawnSync(definition.argv[0]!, definition.argv.slice(1), {
+            cwd: join(checkout, definition.cwd),
+          }).status === 0 ? 0 : 1;
+        };
+        const local = task.gateIds.filter((id) => id !== "test");
+        const initial = local.map(gate);
+        let partial: number[] | null = null;
+        for (const [index, path] of task.changeSurface.entries()) {
+          writeFileSync(join(checkout, path), "fixed\n");
+          if (index === 0 && task.changeSurface.length > 1) partial = local.map(gate);
+        }
+        const passed = task.gateIds.map(gate);
+        const candidate = await captureCandidate(checkout);
+        isolated.push({
+          id: task.planTaskId,
+          baseHead,
+          original,
+          initial,
+          partial,
+          passed,
+          paths: [...candidate.changedPaths],
+          otherUnchanged: ["src/target.ts", "src/second.ts"]
+            .filter((p) => !task.changeSurface.includes(p))
+            .every((p) => readFileSync(join(checkout, p), "utf8") === original[p]),
+        });
+      }
     } else {
       try {
         await (await import("../src/daemon/approval-authority.ts")).computeSignoffPackage(runtime, work.id);
@@ -3523,24 +3810,38 @@ const f02ReviewScenario = async (args: ScenarioArgs): Promise<void> => {
         refusal = message(error);
       }
     }
+    const continued = events.find((event) => event.event.tag === "STAGE_STARTED");
+    const adoptionRequested = adoptedEvents.find(
+      (event) => event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
+    );
+    const disposition = adoptedEvents.find(
+      (event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED",
+    );
     json({
       block: admitSignedTaskBlockForSchema("change-v2", parseSignedTaskBlockFromPlan(planBytes)),
       planBound: planRef?.sha256 === sha256(planBytes),
-      design: readFileSync(join(repositoryRoot, stagePathsV1.DESIGN), "utf8"),
-      before: {},
-      after: {},
-      firstCapture: { request: "", exact: true },
-      secondCapture: { request: "", exact: true },
+      design: readFileSync(join(repositoryRoot, workItemDocumentPath("docs/order/work-items", work.id, "DESIGN")), "utf8"),
+      before,
+      after: upstreamBytes(),
+      firstCapture,
+      secondCapture,
       adopted: adopted.sha256,
       reviewHash: sha256Text(review),
       proposalTarget: proposed.event.tag === "ARTIFACT_PROPOSAL_CREATED" ? proposed.event.targetPath : null,
       r3Path,
       firstStatus: getRun(runtime, first.id).status,
-      continuedFromRunId: null,
+      continuedFromRunId:
+        continued?.event.tag === "STAGE_STARTED" ? continued.event.continuedFromRunId ?? null : null,
       firstRunId: first.id,
-      adoptionRequestProposalEventId: null,
-      dispositionProposalEventId: null,
-      dispositionAdoptedArtifactRefId: null,
+      adoptionRequestProposalEventId:
+        adoptionRequested?.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"
+          ? adoptionRequested.event.proposalEventId : null,
+      dispositionProposalEventId:
+        disposition?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
+          ? disposition.event.proposalEventId : null,
+      dispositionAdoptedArtifactRefId:
+        disposition?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
+          ? disposition.event.adoptedArtifactRefId : null,
       status: final.status,
       afterStage,
       completion: completion?.event.tag === "STAGE_COMPLETED" ? completion.event.completion : null,
@@ -3549,7 +3850,7 @@ const f02ReviewScenario = async (args: ScenarioArgs): Promise<void> => {
       adoptedId: adopted.id,
       signoff,
       refusal,
-      isolated: [],
+      isolated,
       approvalCount: loadApprovalsForWorkItem(database, work.id).length,
     });
   } finally {
@@ -3589,7 +3890,9 @@ const readinessApprovalScenario = async (args: ScenarioArgs): Promise<void> => {
     await import("../src/shell/agent-instructions-config.ts");
   const { readStageConformanceFeedback } = await import("../src/daemon/stage-feedback.ts");
   try {
-    const workItem = await prepareConformedFixture(runtime, repositoryRoot, "change-v1", fixturePlanText());
+    // Seed only the WorkItem source and baseline; the exact canonical upstream
+    // conformance below is the sole admitted pre-signoff history.
+    const workItem = await prepareSignoffFixture(runtime, repositoryRoot, "change-v1", fixturePlanText());
     const timestamp = "2026-11-11T04:00:00.000Z";
     const baseline = await resolveHeadCommit(repositoryRoot);
     const canonicalPath = (stage: string) => workItemDocumentPath("docs/order/work-items", workItem.id, stage as "R1");
@@ -3706,7 +4009,7 @@ const readinessApprovalScenario = async (args: ScenarioArgs): Promise<void> => {
         ],
         proposalBatch,
       ]);
-      first = await startStageRun(runtime, workItem.id, "INTERACTIVE");
+      first = await startRecoveredStageRun(runtime, getWorkItem(runtime, workItem.id), config.stage);
       await waitTurns();
       const request = listRunEvents(runtime, first.id).find(
         (event) => event.event.tag === "HUMAN_INPUT_REQUESTED",
@@ -3722,7 +4025,7 @@ const readinessApprovalScenario = async (args: ScenarioArgs): Promise<void> => {
       await waitTurns();
     } else {
       writeBatch(proposalBatch);
-      first = await startStageRun(runtime, workItem.id, "INTERACTIVE");
+      first = await startRecoveredStageRun(runtime, getWorkItem(runtime, workItem.id), config.stage);
       await waitTurns();
     }
     let selectionChanged = false;
@@ -3742,8 +4045,21 @@ const readinessApprovalScenario = async (args: ScenarioArgs): Promise<void> => {
     const firstEvents = listRunEvents(runtime, first.id);
     const proposed = firstEvents.find((event) => event.event.tag === "ARTIFACT_PROPOSAL_CREATED");
     if (proposed === undefined) throw new TypeError("readiness turn 1 emitted no proposal");
-    const { adoptArtifactProposal } = await import("../src/daemon/proposal-publication.ts");
-    const adopted = await adoptArtifactProposal(runtime, proposed.id);
+    const { adoptArtifactProposalUnlocked } = await import("../src/daemon/proposal-publication.ts");
+    const outcome = appendRunEvent(runtime, first.id, {
+      tag: "STAGE_OUTCOME_PROPOSED",
+      completion: StageCompletionSchema.parse({ stage: config.stage, outcome: config.outcome }),
+    });
+    const decision = appendRunEvent(runtime, first.id, {
+      tag: "STAGE_DECISION_RECORDED",
+      owningStage: config.stage,
+      decision: {
+        tag: "ACCEPT",
+        outcomeEventId: outcome.id,
+        target: { tag: "PROPOSAL", proposalEventId: proposed.id },
+      },
+    });
+    const adopted = await adoptArtifactProposalUnlocked(runtime, proposed.id, false, decision.id);
     if (config.foreignCapture) {
       appendRunEvent(runtime, first.id, {
         tag: "HUMAN_INPUT_RECEIVED",

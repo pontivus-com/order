@@ -165,13 +165,18 @@ describe("daemon control plane", () => {
       providerEnvironment(binary, state),
     );
 
-    expect(output).toEqual({
-      runStatus: "BLOCKED",
+    // A completion with no lifecycle output artifact is now refused at
+    // provider-output admission, before any STAGE_COMPLETED or conformance
+    // event can be persisted. No lifecycle effect is admitted and the Run
+    // stays at R1 without promoting.
+    expect(output).toMatchObject({
+      runStatus: "FAILED",
       stage: "R1",
-      completionCount: 1,
-      failures: [
-        "stage completion requires exactly one current output ArtifactRef; received 0",
-      ],
+      completionCount: 0,
+      failures: [],
+      terminalClassification: "PROVIDER_FAILURE",
+      refusal: expect.stringContaining("completion requires exactly one offered ArtifactRef identity"),
+      offeredArtifactCount: 0,
     });
   });
 
@@ -188,11 +193,18 @@ describe("daemon control plane", () => {
       providerEnvironment(binary, state),
     );
 
-    expect(output).toEqual({
-      runStatus: "BLOCKED",
+    // The schema-outcome rule is enforced at provider-output admission: the
+    // CONFIRMED completion is refused for audit-v1, so no conformance event is
+    // reached and the Run fails without promoting the WorkItem past R1.
+    expect(output).toMatchObject({
+      runStatus: "FAILED",
       stage: "R1",
-      failures: ["R1 outcome CONFIRMED is invalid for schema audit-v1"],
+      failures: [],
+      terminalClassification: "PROVIDER_FAILURE",
+      refusal: expect.stringContaining("completion is not the admitted owning stage/outcome"),
     });
+    expect(output.allowedOutcomes).toContain("AUDIT_COMPLETE");
+    expect(output.allowedOutcomes).not.toContain("CONFIRMED");
   });
 
   it.each([false,true])("EV-T03 promotes exact R1 completion only with admitted evidence (unoffered=%s)", (unoffered) => {
@@ -301,10 +313,6 @@ describe("daemon control plane", () => {
   it("returns direct PLAN Markdown edits to PLAN and rejects direct R3 mutation", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-direct-edit-");
-    const workItemRoot = join(repository, "docs", "order", "work-items");
-    mkdirSync(workItemRoot, { recursive: true });
-    writeFileSync(join(repository, "docs", "plan.md"), "plan before\n");
-    writeFileSync(join(repository, "docs", "r3.md"), "r3 before\n");
 
     const output = runScenario<DirectEditScenarioOutput>(
       "direct-edit",
@@ -324,10 +332,10 @@ describe("daemon control plane", () => {
     expect(output.promptHasCompletionBinding).toBe(true);
     expect(output.conformanceCount).toBe(1);
     expect(output.r3Rejected).toBe(true);
-    expect(readFileSync(join(repository, "docs", "plan.md"), "utf8")).toBe(
+    expect(readFileSync(join(repository, output.planPath), "utf8")).toBe(
       "plan after\n",
     );
-    expect(readFileSync(join(repository, "docs", "r3.md"), "utf8")).toBe(
+    expect(readFileSync(join(repository, output.r3Path), "utf8")).toBe(
       "r3 before\n",
     );
   });

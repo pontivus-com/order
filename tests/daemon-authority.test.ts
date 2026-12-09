@@ -1099,8 +1099,10 @@ describe("daemon control plane", () => {
       );
       if (stage === "R3") {
         expect(output.planBound).toBe(true);
+        // The exact current-stage PLAN output is signed with no authority
+        // layer, so its rendered material label is PLAN/none, not legacy PLAN/P7.
         expect(output.request).toContain(
-          "--- " + output.planPath + " [PLAN/P7] ---\n" + plan,
+          "--- " + output.planPath + " [PLAN/none] ---\n" + plan,
         );
       }
       expect(output.stageCompleted).toBe(false);

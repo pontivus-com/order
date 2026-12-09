@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
+  readFileSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -47,6 +48,31 @@ const runScenario = <T>(
     throw new TypeError("daemon task contract scenario did not return a canonical fact object");
   }
   return value as T;
+};
+
+/** A completing STAGE turn now requires one non-blank final-message rationale
+ * in the same provider batch. The fixture provider emits a bare STAGE_COMPLETED;
+ * add the exact admitted rationale without changing any completion payload. */
+const withCompletionRationale = (
+  binary: string,
+  completion: string,
+): string => {
+  const source = readFileSync(binary, "utf8");
+  const anchor = `output = JSON.stringify([{
+          tag: "STAGE_COMPLETED",
+          completion: ${completion},`;
+  const replacement = `output = JSON.stringify([{
+          tag: "AGENT_MESSAGE_FINAL",
+          text: "stage completion prepared for the exact admitted turn",
+          evidence: [],
+        }, {
+          tag: "STAGE_COMPLETED",
+          completion: ${completion},`;
+  if (source.split(anchor).length !== 2) {
+    throw new Error("stage completion rationale provider anchor changed");
+  }
+  writeFileSync(binary, source.replace(anchor, () => replacement));
+  return binary;
 };
 
 describe("daemon control plane", () => {
@@ -142,7 +168,10 @@ describe("daemon control plane", () => {
   it("blocks current-v2 PLAN completion when the signed task block is vacuous", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-plan-v2-task-validation-");
-    const binary = createFakeOpenCode("stage-plan-complete");
+    const binary = withCompletionRationale(
+      createFakeOpenCode("stage-plan-complete"),
+      '{ stage: "PLAN", outcome: "ACCEPTED" }',
+    );
 
     const output = runScenario<StageCompletionOutput>(
       "vacuous-v2-plan",
@@ -160,7 +189,10 @@ describe("daemon control plane", () => {
   it("blocks R3 READY_FOR_SIGNOFF when signed task definitions are mechanically invalid", () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-r3-task-validation-");
-    const binary = createFakeOpenCode("stage-r3-ready");
+    const binary = withCompletionRationale(
+      createFakeOpenCode("stage-r3-ready"),
+      '{ stage: "R3", outcome: "READY_FOR_SIGNOFF" }',
+    );
 
     const output = runScenario<StageCompletionOutput>(
       "invalid-v2-r3",
@@ -169,7 +201,9 @@ describe("daemon control plane", () => {
     );
 
     expect(output.runStatus).toBe("BLOCKED");
-    expect(output.stage).toBe("R3");
+    // Canonical upstream return: a proved defective signed task block returns
+    // ownership to its owning stage (PLAN); R3 does not claim the defect.
+    expect(output.stage).toBe("PLAN");
     expect(output.failures.some((failure) =>
       /at least one signed task/.test(failure)
     )).toBe(true);

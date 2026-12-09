@@ -100,7 +100,7 @@ describe("daemon control plane", () => {
     const to = `      } else if (mode === "stage-empty-output" || mode === "stage-complete-delay") {
         const bindingPath = join(own, "binding-id");
         const bindingId = existsSync(bindingPath) ? readFileSync(bindingPath, "utf8").trim() : "";
-        output = JSON.stringify([{tag:"STAGE_COMPLETED",completion:{stage:"R1",outcome:"CONFIRMED"},artifactRefIds:bindingId.length === 0 ? [] : [bindingId]}]);
+        output = JSON.stringify([{tag:"AGENT_MESSAGE_FINAL",text:"R1 research rationale for the source-drift fixture",evidence:[]},{tag:"STAGE_COMPLETED",completion:{stage:"R1",outcome:"CONFIRMED"},artifactRefIds:bindingId.length === 0 ? [] : [bindingId]}]);
       }`;
     if (!original.includes(from)) throw new Error("stage source-drift provider anchor changed");
     writeFileSync(binary, original.replace(from, to));
@@ -113,8 +113,10 @@ describe("daemon control plane", () => {
       providerEnvironment(binary, state),
     );
     expect(output.run.status).toBe("BLOCKED");
-    expect(output.workItem).toEqual({ stage: "R1", status: "BLOCKED" });
-    expect(output.completed).toBe(0);
+    // A source-identity drift returns the settled owner to R1 in ACTIVE state;
+    // the bound provider completion is recorded before conformance refuses it.
+    expect(output.workItem).toEqual({ stage: "R1", status: "ACTIVE" });
+    expect(output.completed).toBe(1);
     expect(output.conformanceFailed).toBe(true);
   });
 

@@ -188,7 +188,7 @@ describe("daemon control plane", () => {
 
     const output = runScenario<RollbackOutput>("document-root-rollback", [repository, state, targetRoot]);
 
-    expect(output.failure).toContain("persisted WorkItem source path");
+    expect(output.failure).toContain("repository must be READY before its WorkItem document root can migrate");
     expect(output.manifestRestored).toBe(true);
     expect(output.oldRootExists).toBe(true);
     expect(output.targetExists).toBe(false);

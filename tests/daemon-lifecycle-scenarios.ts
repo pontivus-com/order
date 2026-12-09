@@ -65,7 +65,7 @@ import {
   type CoordinatorRuntime,
 } from "../src/daemon/runtime.ts";
 import { classifyHttpFailure, startOrderDaemon } from "../src/daemon/server.ts";
-import { stagePrompt } from "../src/daemon/stage-prompt.ts";
+import { stageCompletionOutcomes, stagePrompt } from "../src/daemon/stage-prompt.ts";
 import { buildOrderConfig, writeOrderConfig } from "../src/shell/config.ts";
 import {
   adoptProposalPatch,
@@ -136,6 +136,9 @@ const StageFailureScenarioSchema = z.strictObject({
   stage: z.string(),
   completionCount: z.number().int(),
   failures: z.array(z.string()),
+  terminalClassification: z.string().nullable(),
+  refusal: z.string().nullable(),
+  offeredArtifactCount: z.number().int(),
 });
 export type StageFailureScenarioOutput = z.infer<typeof StageFailureScenarioSchema>;
 
@@ -143,6 +146,9 @@ const SchemaOutcomeScenarioSchema = z.strictObject({
   runStatus: z.string(),
   stage: z.string(),
   failures: z.array(z.string()),
+  terminalClassification: z.string().nullable(),
+  refusal: z.string().nullable(),
+  allowedOutcomes: z.array(z.string()),
 });
 export type SchemaOutcomeScenarioOutput = z.infer<typeof SchemaOutcomeScenarioSchema>;
 
@@ -219,6 +225,8 @@ const DirectEditScenarioSchema = z.strictObject({
   promptHasCompletionBinding: z.boolean(),
   conformanceCount: z.number().int(),
   r3Rejected: z.boolean(),
+  planPath: z.string(),
+  r3Path: z.string(),
 });
 export type DirectEditScenarioOutput = z.infer<typeof DirectEditScenarioSchema>;
 
@@ -668,6 +676,7 @@ const emptyStageOutput = async (args: ScenarioArgs): Promise<void> => {
     await drainStageTurns(runtime);
     const settled = getRun(runtime, run.id);
     const after = getWorkItem(runtime, created.id);
+    const providerFailure = listRunEvents(runtime, run.id).findLast((event) => event.event.tag === "PROVIDER_FAILED")?.event;
     console.log(
       JSON.stringify(
         StageFailureScenarioSchema.parse({
@@ -677,6 +686,9 @@ const emptyStageOutput = async (args: ScenarioArgs): Promise<void> => {
             (event) => event.event.tag === "STAGE_COMPLETED",
           ).length,
           failures: conformanceFailures(runtime, run.id),
+          terminalClassification: settled.terminalClassification,
+          refusal: providerFailure?.tag === "PROVIDER_FAILED" ? providerFailure.detail : null,
+          offeredArtifactCount: (await currentStageCompletionArtifacts(runtime, after, "R1")).length,
         }),
       ),
     );
@@ -723,7 +735,7 @@ const schemaOutcome = async (args: ScenarioArgs): Promise<void> => {
         mode: "INTERACTIVE",
         role: "STAGE",
         triggerEventId: null,
-        status: "COMPLETED",
+        status: "CANCELLED",
         attempt: 1,
         baselineCommit: await resolveHeadCommit(repository),
         contextHash: sha256Text("prior-audit-r1-draft"),
@@ -733,6 +745,12 @@ const schemaOutcome = async (args: ScenarioArgs): Promise<void> => {
         endedAt: nowIsoDateTime(),
       }),
     );
+    appendRunEvent(runtime, priorRun.id, {
+      tag: "STAGE_STARTED",
+      stage: "R1",
+      mode: "INTERACTIVE",
+      contextHash: priorRun.contextHash,
+    });
     appendRunEvent(runtime, priorRun.id, {
       tag: "STAGE_COMPLETED",
       completion: { stage: "R1", outcome: "AUDIT_COMPLETE" },
@@ -745,16 +763,23 @@ const schemaOutcome = async (args: ScenarioArgs): Promise<void> => {
       contextHash: priorRun.contextHash,
       evidence: [],
     });
-    const run = await startStageRun(runtime, created.id, "INTERACTIVE");
+    const run = await startStageRun(runtime, created.id, {
+      mode: "INTERACTIVE",
+      expectedTerminalRunId: priorRun.id,
+    });
     await drainStageTurns(runtime);
     const settled = getRun(runtime, run.id);
     const after = getWorkItem(runtime, created.id);
+    const providerFailure = listRunEvents(runtime, run.id).findLast((event) => event.event.tag === "PROVIDER_FAILED")?.event;
     console.log(
       JSON.stringify(
         SchemaOutcomeScenarioSchema.parse({
           runStatus: settled.status,
           stage: after.stage,
           failures: conformanceFailures(runtime, run.id),
+          terminalClassification: settled.terminalClassification,
+          refusal: providerFailure?.tag === "PROVIDER_FAILED" ? providerFailure.detail : null,
+          allowedOutcomes: [...stageCompletionOutcomes("R1", workItem.schemaId)],
         }),
       ),
     );
@@ -1082,12 +1107,17 @@ const directEdit = async (args: ScenarioArgs): Promise<void> => {
       status: "ACTIVE",
       outcome: null,
     });
+    const planPath = `docs/order/work-items/${workItem.id}/implementation-plan.md`;
+    const r3Path = `docs/order/work-items/${workItem.id}/readiness-review.md`;
+    mkdirSync(dirname(join(repository, planPath)), { recursive: true });
+    writeFileSync(join(repository, planPath), "plan before\n");
+    writeFileSync(join(repository, r3Path), "r3 before\n");
     const planBytes = new TextEncoder().encode("plan before\n");
     const r3Bytes = new TextEncoder().encode("r3 before\n");
     const plan = ArtifactRefSchema.parse({
       id: newArtifactRefId(),
       workItemId: workItem.id,
-      repositoryPath: "docs/plan.md",
+      repositoryPath: planPath,
       role: "PLAN",
       authorityLayer: "P7",
       sha256: sha256(planBytes),
@@ -1096,7 +1126,7 @@ const directEdit = async (args: ScenarioArgs): Promise<void> => {
     const r3 = ArtifactRefSchema.parse({
       id: newArtifactRefId(),
       workItemId: workItem.id,
-      repositoryPath: "docs/r3.md",
+      repositoryPath: r3Path,
       role: "R3",
       authorityLayer: null,
       sha256: sha256(r3Bytes),
@@ -1134,6 +1164,48 @@ const directEdit = async (args: ScenarioArgs): Promise<void> => {
       stage: "PLAN",
       outputArtifactRefIds: [plan.id],
       contextHash: priorPlanRun.contextHash,
+      evidence: [],
+    });
+    // A settled R3 producer is the exact Save anchor for an AWAITING_SIGNOFF
+    // WorkItem. It keeps the direct PLAN edit on the canonical settled-request
+    // path instead of the anchorless path, which forbids a producing Run for
+    // the target owner.
+    const settledR3Run = insertRun(
+      runtime,
+      RunSchema.parse({
+        id: newRunId(),
+        workItemId: workItem.id,
+        executionTaskId: null,
+        stage: "R3",
+        mode: "INTERACTIVE",
+        role: "STAGE",
+        triggerEventId: null,
+        status: "COMPLETED",
+        attempt: 1,
+        baselineCommit: "a".repeat(40),
+        contextHash: `sha256:${"b".repeat(64)}`,
+        providerSessionId: null,
+        terminalClassification: null,
+        startedAt: "2026-11-12T04:00:00.000Z",
+        endedAt: "2026-11-12T04:00:00.000Z",
+      }),
+    );
+    appendRunEvent(runtime, settledR3Run.id, {
+      tag: "STAGE_STARTED",
+      stage: "R3",
+      mode: "INTERACTIVE",
+      contextHash: settledR3Run.contextHash,
+    });
+    appendRunEvent(runtime, settledR3Run.id, {
+      tag: "STAGE_COMPLETED",
+      completion: { stage: "R3", outcome: "READY_FOR_SIGNOFF" },
+      artifactRefIds: [r3.id],
+    });
+    appendRunEvent(runtime, settledR3Run.id, {
+      tag: "CONFORMANCE_PASSED",
+      stage: "R3",
+      outputArtifactRefIds: [r3.id],
+      contextHash: settledR3Run.contextHash,
       evidence: [],
     });
     const saved = await saveArtifactContent(runtime, plan.id, {
@@ -1190,6 +1262,8 @@ const directEdit = async (args: ScenarioArgs): Promise<void> => {
             (event) => event.event.tag === "CONFORMANCE_PASSED",
           ).length,
           r3Rejected,
+          planPath,
+          r3Path,
         }),
       ),
     );
