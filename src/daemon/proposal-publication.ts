@@ -33,7 +33,7 @@ import {
   stageProposalDecisionIsCurrent,
   stageRunInteraction,
 } from "../core/stage-admission";
-import { draftInputForStageRun, recordStageEntry, writeStageEntryEvidence } from "./run-history.ts";
+import { draftInputForStageRun, recordStageEntry, stageContinuationHold, writeStageEntryEvidence } from "./run-history.ts";
 import { workItemDocumentPath } from "../core/work-item-source.ts";
 import { productiveInvocationFailure } from "../shell/opencode.ts";
 import { loadValidatedProjectManifest } from "../shell/project.ts";
@@ -222,14 +222,20 @@ const requireCurrentProposalDecision = (
   runtime: CoordinatorRuntime,
   proposal: RunEvent,
   run: Run,
+  resumeHoldId: RunEventId | null = null,
 ): ReturnType<typeof deriveProposalDecision> => {
   if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
     throw new TypeError("proposalEventId does not identify an artifact proposal");
   }
-  const workItem = getWorkItem(runtime, run.workItemId);
-  if (workItem.stage !== run.stage || workItem.status !== "ACTIVE") {
+  const stored = getWorkItem(runtime, run.workItemId);
+  const hold = stageContinuationHold(runtime, stored);
+  const resuming = resumeHoldId !== null && stored.status === "BLOCKED" && hold?.id === resumeHoldId &&
+    hold.event.operation.tag === "ACCEPT";
+  if (stored.stage !== run.stage || (stored.status !== "ACTIVE" && !resuming) ||
+      (hold !== null && !resuming) || (resumeHoldId !== null && !resuming)) {
     throw new TypeError("proposal Run no longer owns the current WorkItem stage");
   }
+  const workItem: WorkItem = resuming ? { ...stored, status: "ACTIVE" } : stored;
   const operatorRun = operatorStageRunFor(runtime, run);
   const draftInput = draftInputForStageRun(runtime, operatorRun);
   // The proposal may be inherited from an admitted predecessor, but never
@@ -272,6 +278,7 @@ const admitPendingArtifactProposal = async (
   run: Run,
   expectedRunEventSequence: number | null,
   checkPublicationAvailability: boolean,
+  resumeHoldId: RunEventId | null = null,
 ): Promise<PendingAdmission> => {
   const proposalPayload = proposal.event;
   if (proposalPayload.tag !== "ARTIFACT_PROPOSAL_CREATED") {
@@ -286,7 +293,7 @@ const admitPendingArtifactProposal = async (
   ) {
     throw new TypeError("proposal Run sequence is stale");
   }
-  const decision = requireCurrentProposalDecision(runtime, proposal, run);
+  const decision = requireCurrentProposalDecision(runtime, proposal, run, resumeHoldId);
   if (!proposalDecisionMatchesPhase(decision, proposal.id, "PENDING")) {
     throw new TypeError("proposal is not the single current PENDING decision");
   }
@@ -428,6 +435,19 @@ const requireProposalPublicationConsent = (
     throw new TypeError("lifecycle publication requires the exact current stage ACCEPT");
 };
 
+/** Read-only reproof for the exact held ACCEPT before intent admission. */
+export const proveHeldAcceptedProposal = async (runtime: CoordinatorRuntime, proposalId: RunEventId,
+  decisionId: RunEventId, holdId: RunEventId): Promise<void> => {
+  const proposal = getRunEvent(runtime, proposalId);
+  const run = getRun(runtime, proposal.runId);
+  requireProposalPublicationConsent(runtime, proposal, run, decisionId);
+  const hold = stageContinuationHold(runtime, getWorkItem(runtime, run.workItemId));
+  if (hold?.id !== holdId || hold.event.operation.tag !== "ACCEPT" || hold.event.operation.decisionEventId !== decisionId ||
+      proposalAdoptionRequest(runtime, proposal) !== null || proposalDisposition(runtime, proposal) !== null)
+    throw new TypeError("held ACCEPT publication is no longer pending");
+  await admitPendingArtifactProposal(runtime, proposal, run, null, true, holdId);
+};
+
 export const adoptArtifactProposalUnlocked = async (
   runtime: CoordinatorRuntime,
   proposalEventId: RunEventId,
@@ -447,8 +467,11 @@ export const adoptArtifactProposalUnlocked = async (
     throw new TypeError("artifact proposals are pre-signoff only");
   }
   const initialDecision = requireCurrentProposalDecision(runtime, proposal, run);
+  const operatorRun = operatorStageRunFor(runtime, run);
   let adoptionRequest = proposalAdoptionRequest(runtime, proposal);
   const adoptionRequested = adoptionRequest !== null;
+  if (recovering && !adoptionRequested)
+    throw new TypeError("publication recovery requires its committed intent");
   if (adoptionRequested !== (initialDecision.tag === "ADOPTION_IN_PROGRESS")) {
     throw new TypeError("proposal adoption intent does not match current proposal decision");
   }
@@ -542,10 +565,16 @@ export const adoptArtifactProposalUnlocked = async (
       requireProposalPublicationConsent(runtime, proposal, currentRun, admittedIntent.event.stageDecisionEventId);
     requireProposalIntentPostimage(workItem.repositoryRoot, artifact.repositoryPath, admittedIntent);
     const currentWorkItem = getWorkItem(runtime, workItem.id);
-    const transition = transitionWorkItem(currentWorkItem, {
-      tag: "LIFECYCLE_ARTIFACT_CHANGED",
-      owner: artifactReturnOwner(artifact),
-    });
+    const changed = proposal.event.baseSha256 !== resultingHash;
+    const currentOperator = operatorStageRunFor(runtime, currentRun);
+    if (currentOperator.id !== operatorRun.id)
+      throw new TypeError("proposal operator predecessor changed");
+    const transition = proposal.event.role === "GOVERNANCE" && !changed
+      ? currentWorkItem
+      : transitionWorkItem(currentWorkItem, {
+          tag: "LIFECYCLE_ARTIFACT_CHANGED",
+          owner: artifactReturnOwner(artifact),
+        });
     storeArtifact(runtime.database, artifact);
     const disposition = appendRunEvent(runtime, run.id, {
       tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
@@ -553,24 +582,24 @@ export const adoptArtifactProposalUnlocked = async (
       disposition: "ADOPTED",
       adoptedArtifactRefId: artifact.id,
     });
-    if (proposal.event.role === "GOVERNANCE" && proposal.event.baseSha256 !== resultingHash) {
-      const evidence = writeStageEntryEvidence(runtime, currentRun, {
+    if (proposal.event.role === "GOVERNANCE" && changed) {
+      const evidence = writeStageEntryEvidence(runtime, currentOperator, {
         proposal, intent: admittedIntent, artifact, returnTo: artifactReturnOwner(artifact),
       });
-      recordStageEntry(runtime, currentRun, currentWorkItem.stage, artifactReturnOwner(artifact), {
+      recordStageEntry(runtime, currentOperator, currentWorkItem.stage, artifactReturnOwner(artifact), {
         tag: "AUTHORITY_CHANGED", dispositionEventId: disposition.id, evidence: [evidence],
       });
-      if (currentRun.status === "RUNNING" || currentRun.status === "WAITING_FOR_INPUT") {
-        updateRun(runtime, currentRun.id, {
+      if (currentOperator.status === "RUNNING" || currentOperator.status === "WAITING_FOR_INPUT") {
+        updateRun(runtime, currentOperator.id, {
           status: "CANCELLED", terminalClassification: null, providerSessionId: null, endedAt: nowIsoDateTime(),
         });
       }
     }
     updateWorkItemLifecycle(runtime.database, workItem.id, transition);
-    if (recovering) settleInterruptedStageRun(runtime, run.id);
+    // Recovery of publication does not consume the still-entitled ACCEPT.
   });
   if (proposal.event.role === "GOVERNANCE" && proposal.event.baseSha256 !== resultingHash)
-    await stopActiveProvider(runtime, run.id);
+    await stopActiveProvider(runtime, operatorRun.id);
   return artifact;
 };
 const settleArtifactProposal = (

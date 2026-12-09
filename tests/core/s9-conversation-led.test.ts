@@ -20,6 +20,7 @@ import {
 import { transitionWorkItem } from "../../src/core/lifecycle.ts";
 import {
   currentUnacceptedDraftHead,
+  currentStageContinuationHold,
   deriveProposalDecision,
   proposalSupersessionIsAdmitted,
   type StageDecisionInput,
@@ -144,6 +145,38 @@ describe("§9 strict wire contracts", () => {
 });
 
 describe("§9 stage admission", () => {
+  it("retains the exact resumed terminal predecessor until its successor is admitted", () => {
+    const owner = workItem();
+    const terminal = RunSchema.parse({
+      ...stageRun(), status: "FAILED", terminalClassification: "COORDINATOR_INTERRUPTED",
+      endedAt: "2026-11-11T03:30:00.000Z",
+    });
+    const started = event(eventId, 1, {
+      tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: hashA,
+      entryEventId: eventId, initialEntry: true,
+    });
+    const held = event(otherEventId, 2, {
+      tag: "STAGE_CONTINUATION_HELD",
+      operation: { tag: "LINKED", predecessorRunId: terminal.id, predecessorEventId: started.id },
+      classification: "PRECONDITION_FAILED", detail: "Retained model unavailable", evidence: [],
+    });
+    const resumed = event("event_33333333-3333-4333-8333-333333333333", 3, {
+      tag: "STAGE_CONTINUATION_RESUMED", holdEventId: held.id,
+    });
+    const blocked = { ...owner, status: "BLOCKED" as const };
+    expect(currentStageContinuationHold(blocked, [terminal], [started, held])?.id).toBe(held.id);
+    expect(currentStageContinuationHold(owner, [terminal], [started, held, resumed])).toBeNull();
+    expect(currentStageContinuationHold(owner, [terminal], [started, held, resumed], true)?.id).toBe(held.id);
+    const successor = RunSchema.parse({ ...stageRun(), id: otherRunId, attempt: 2 });
+    const successorStarted = eventIn("event_44444444-4444-4444-8444-444444444444", successor.id, 1, {
+      tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: hashA,
+      entryEventId: started.id, initialEntry: false, continuedFromRunId: terminal.id,
+    });
+    expect(currentStageContinuationHold(owner, [terminal, successor], [started, held, resumed, successorStarted], true)).toBeNull();
+    expect(() => currentStageContinuationHold(owner, [terminal], [started, held, resumed,
+      event("event_55555555-5555-4555-8555-555555555555", 4, resumed.event)], true)).toThrow();
+  });
+
   it("keeps dialogue open with a working draft", () => {
     const run = stageRun();
     const started = event(`event_66666666-6666-4666-8666-666666666666`, 1, {

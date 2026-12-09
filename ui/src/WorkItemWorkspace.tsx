@@ -19,6 +19,9 @@ import {
   deriveProposalDecision,
   nonExecutionResumeIsAdmitted,
   ordinaryStageStartIsAdmitted,
+  currentSettledStageWriteFence,
+  currentStageContinuationHold,
+  unresolvedStageSaveRequest,
   stageRecoveryStartIsAdmitted,
   stageRunCancellationIsAdmitted,
   stageRunInteraction,
@@ -387,8 +390,20 @@ export const WorkItemWorkspace = ({
   let proposalDecision: ReturnType<typeof deriveProposalDecision> = { tag: "NONE" };
   let currentStageInteraction: ReturnType<typeof stageRunInteraction> | null = null;
   let currentCancellationAdmitted = false;
+  let settledWriteFence: ReturnType<typeof currentSettledStageWriteFence> = null;
+  let pendingSave: ReturnType<typeof unresolvedStageSaveRequest> = null;
+  let continuationHold: ReturnType<typeof currentStageContinuationHold> = null;
+  let resumedContinuation: ReturnType<typeof currentStageContinuationHold> = null;
   try {
     semanticCoherence = deriveObservationCoherence(workItem, runs, allRunEvents, coherenceTasks);
+    if (runEventQueries.every((query) => query.isSuccess)) {
+      pendingSave = unresolvedStageSaveRequest(allRunEvents);
+      continuationHold = currentStageContinuationHold(workItem, runs, allRunEvents);
+      resumedContinuation = currentStageContinuationHold(workItem, runs, allRunEvents, true);
+      settledWriteFence = continuationHold === null && resumedContinuation === null && pendingSave === null
+        ? currentSettledStageWriteFence(workItem, runs, allRunEvents)
+        : null;
+    }
     if (
       currentStageRun !== null &&
       !currentStageEventsPending &&
@@ -459,7 +474,7 @@ export const WorkItemWorkspace = ({
   const sourceDiagnostics = sourceDiagnosticsForWorkItem(workItem, diagnosticsQuery.data ?? []);
   const sourceAuthorityChanged = sourceQuery.data !== undefined && sourceQuery.data.sha256 !== workItem.sourceSha256;
   const sourceAuthorityRequiresReconciliation =
-    sourceDiagnostics.length > 0 || sourceAuthorityChanged || sourceSettlement !== null;
+    sourceDiagnostics.length > 0 || sourceAuthorityChanged || sourceSettlement !== null || pendingSave !== null;
   const observedPackageError = signoffPackageQuery.error ?? prospectiveArtifactsQuery.error;
   const packageStaleOwner =
     workItem.stage === "AWAITING_SIGNOFF" &&
@@ -710,17 +725,19 @@ export const WorkItemWorkspace = ({
     (run) => runIsActive(run) && (run.id !== currentStageRun?.id || currentStageInteraction?.tag === "PROCESSING"),
   );
   const sourceMutationsDisabled =
-    interactionMutationsDisabled || approvalMembershipUnresolved || sourceSettlement !== null;
+    interactionMutationsDisabled || (activeRunOwnsAuthoring && settledWriteFence === null) ||
+    approvalMembershipUnresolved || sourceSettlement !== null || pendingSave !== null || continuationHold !== null;
   const documentMutationsDisabled =
-    interactionMutationsDisabled || activeRunOwnsAuthoring || approvalMembershipUnresolved || sourceSettlement !== null;
-  const authoringBlockedReason = activeRunOwnsAuthoring
-    ? "Finish or cancel the active workflow attempt before editing or saving this document."
-    : documentMutationsDisabled
-      ? "Document authoring is unavailable until the current workflow state is reconciled."
-      : undefined;
+    interactionMutationsDisabled || activeRunOwnsAuthoring || approvalMembershipUnresolved || sourceSettlement !== null || pendingSave !== null || continuationHold !== null;
+  const settledDocumentMutationsDisabled =
+    interactionMutationsDisabled || (activeRunOwnsAuthoring && settledWriteFence === null) ||
+    approvalMembershipUnresolved || sourceSettlement !== null || pendingSave !== null || continuationHold !== null;
+  const authoringBlockedReason = settledDocumentMutationsDisabled
+    ? "Document authoring is unavailable until the current workflow state is reconciled."
+    : undefined;
   const workflowMutationsDisabled =
     interactionMutationsDisabled ||
-    sourceSettlement !== null ||
+    sourceSettlement !== null || pendingSave !== null || continuationHold !== null || resumedContinuation !== null ||
     (stageAuthorityRequired && !authorityReady && proposalDecision.tag === "NONE") ||
     (currentness.tag === "STALE" && !activeRunOwnsAuthoring) ||
     validationObservationError !== null;
@@ -1069,11 +1086,12 @@ export const WorkItemWorkspace = ({
     sourceSettlement === null &&
     !dirty &&
     authorityReady &&
+    pendingSave === null &&
     recovery.tag === "RESUME_CURRENT_OWNER" &&
-    nonExecutionResumeIsAdmitted(workItem, runs);
+    (continuationHold !== null || nonExecutionResumeIsAdmitted(workItem, runs));
   const canReconcile =
     !interactionMutationsDisabled &&
-    (recovery.tag === "RECONCILE_AUTHORITY" || sourceSettlement !== null) &&
+    (pendingSave !== null || ((recovery.tag === "RECONCILE_AUTHORITY" || sourceSettlement !== null) &&
     (sourceAuthorityRequiresReconciliation || packageStaleOwner !== null || authorityRecoveryReady) &&
     authorityReturnIsAdmitted(
       workItem,
@@ -1081,12 +1099,12 @@ export const WorkItemWorkspace = ({
       proposalDecision,
       currentStageInteraction,
       sourceAuthorityRequiresReconciliation,
-    );
+    )));
   // The continuation-required observation admits only the exact successor,
   // not ordinary activity mutations. Render and dispatch use the same gate.
   const stageStartReady =
     !interactionMutationsDisabled &&
-    sourceSettlement === null &&
+    sourceSettlement === null && pendingSave === null && continuationHold === null && resumedContinuation === null &&
     authorityRecoveryReady &&
     currentness.tag !== "STALE" &&
     validationObservationError === null;
@@ -1131,6 +1149,7 @@ export const WorkItemWorkspace = ({
       canReconcile,
       sourceAuthorityRequiresReconciliation,
       sourceSettlement,
+      pendingSaveRequestId: pendingSave?.id ?? null,
       observedStaleOwner,
       authorityRecoveryReady,
       packageStaleOwner,
@@ -1317,7 +1336,16 @@ export const WorkItemWorkspace = ({
   const currentProviderFailurePresentation =
     currentProviderFailure === undefined ? null : runEventPresentation(currentProviderFailure);
   const summaryBlocker =
-    sourceSettlement !== null
+    pendingSave !== null ? {
+      status: "error" as const, title: "Save settlement requires reconciliation",
+      description: "Resolve the exact retained Save request before continuing.",
+    } : continuationHold !== null ? {
+      status: "error" as const, title: "Workflow continuation blocked",
+      description: continuationHold.event.detail,
+    } : resumedContinuation !== null ? {
+      status: "info" as const, title: "Workflow continuation pending",
+      description: "The exact resumed workflow operation is awaiting successor admission.",
+    } : sourceSettlement !== null
       ? {
           status: "error" as const,
           title: "Source settlement requires reconciliation",
@@ -1862,7 +1890,8 @@ export const WorkItemWorkspace = ({
               onActivityDraftChange={setActivityDraft}
               mutationsDisabled={workflowMutationsDisabled}
               onRequiredInputFocused={setFocusedRequiredInputEventId}
-              authoringMutationsDisabled={documentMutationsDisabled}
+              authoringMutationsDisabled={settledDocumentMutationsDisabled}
+              settledWriteFence={settledWriteFence}
               authoringBlockedReason={authoringBlockedReason}
               onSelectMaterial={(nextMaterial) =>
                 requestSelection({
@@ -2112,6 +2141,7 @@ export const WorkItemWorkspace = ({
                   workItem={workItem}
                   readOnly={selectedStep !== "IDEA" && sourceClarificationDraft === null}
                   proposedBodyMarkdown={sourceClarificationDraft}
+                  settledWriteFence={settledWriteFence}
                   authoringLocked={
                     selectedStep === "IDEA" || selectedStep === workItem.stage
                       ? activeProcessingOwnsAuthoring
@@ -2141,7 +2171,8 @@ export const WorkItemWorkspace = ({
                       ? (selectedDocumentArtifact ?? undefined)
                       : undefined
                   }
-                  mutationsDisabled={documentMutationsDisabled}
+                  settledWriteFence={settledWriteFence}
+                  mutationsDisabled={settledDocumentMutationsDisabled}
                   authoringBlockedReason={authoringBlockedReason}
                   onDirtyChange={setDirtyState}
                   onOpenArtifactEvidence={openArtifactEvidence}

@@ -1104,6 +1104,16 @@ export const stageEntryHead = (
             !cause.evidence.every((ref) => failure.event.tag === "CONFORMANCE_FAILED" &&
               failure.event.evidence.some((recorded) => recorded.relativePath === ref.relativePath && recorded.sha256 === ref.sha256)))
           throw new TypeError("stage entry lacks its controlling upstream conformance failure");
+      } else if (cause.tag === "AUTHORITY_CHANGED") {
+        if (cause.evidence.length === 0)
+          throw new TypeError("authority entry requires immutable evidence");
+        if (cause.dispositionEventId !== null) {
+          const disposition = history.find((candidate) => candidate.id === cause.dispositionEventId);
+          if (disposition?.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
+              disposition.event.disposition !== "ADOPTED" ||
+              disposition.event.adoptedArtifactRefId === null)
+            throw new TypeError("authority entry requires exact adoption disposition");
+        }
       } else if (cause.tag === "RETURN") {
         const decision = prior(cause.decisionEventId);
         if (decision?.event.tag !== "STAGE_DECISION_RECORDED" || decision.event.decision.tag !== "RETURN" ||
@@ -1164,6 +1174,68 @@ export const stageEntryIsConsumed = (events: readonly RunEvent[], entryEventId: 
     event.event.initialEntry,
   );
 
+export type StageContinuationHold = RunEvent & { event: Extract<RunEventPayload, { tag: "STAGE_CONTINUATION_HELD" }> };
+export type StageContinuationOperation = StageContinuationHold["event"]["operation"];
+
+/** The controlling operation is not the most recent observational annotation. */
+export const stageContinuationControlEvent = (events: readonly RunEvent[]): RunEvent | null =>
+  events.findLast(({ event }) => event.tag !== "STAGE_CONTINUATION_HELD" &&
+    event.tag !== "STAGE_CONTINUATION_RESUMED" && event.tag !== "PROVIDER_DIAGNOSTICS_RECORDED" &&
+    event.tag !== "AGENT_ACTIVITY_RECORDED" && event.tag !== "STAGE_SAVE_REQUESTED" &&
+    event.tag !== "STAGE_SAVE_ABORTED") ?? null;
+
+/** Retained hold fold. Supersession is proved by the current entry/owner,
+ * not by ordering events belonging to different Runs. */
+export const currentStageContinuationHold = (
+  workItem: Pick<WorkItem, "id" | "stage" | "schemaId">, runs: readonly Run[], events: readonly RunEvent[],
+  resumed = false,
+): StageContinuationHold | null => {
+  const owned = runs.filter((run) => run.workItemId === workItem.id);
+  const byId = new Map(owned.map((run) => [run.id, run]));
+  const own = events.filter((event) => byId.has(event.runId));
+  const head = stageEntryHead(workItem, owned, own);
+  const latest = latestCurrentStageRun(workItem, owned);
+  const holds = own.filter((event): event is StageContinuationHold => event.event.tag === "STAGE_CONTINUATION_HELD");
+  const consumed = new Set<RunEventId>();
+  for (const event of own) {
+    if (event.event.tag !== "STAGE_CONTINUATION_RESUMED") continue;
+    const holdId = event.event.holdEventId;
+    const hold = holds.find((candidate) => candidate.id === holdId);
+    if (!hold || hold.runId !== event.runId || hold.sequence >= event.sequence || consumed.has(holdId))
+      throw new TypeError("invalid stage continuation Resume lineage");
+    consumed.add(holdId);
+  }
+  const current = holds.filter((hold) => {
+    const operation = hold.event.operation;
+    if (operation.tag === "ENTRY") {
+      if (head === null || operation.entryEventId !== head.id) return false;
+      if (hold.runId !== head.runId) throw new TypeError("foreign entry hold anchor");
+      return !stageEntryIsConsumed(own, head.id) &&
+        head.event.tag === "STAGE_ENTRY_RECORDED" && head.event.to === workItem.stage;
+    }
+    if (latest?.id !== hold.runId) return false;
+    const started = own.find((event) => event.runId === hold.runId && event.event.tag === "STAGE_STARTED");
+    if (started?.event.tag === "STAGE_STARTED" &&
+        ("entryEventId" in started.event ? started.event.entryEventId : null) !== (head?.id ?? null)) return false;
+    const prior = own.filter((event) => event.runId === hold.runId && event.sequence < hold.sequence);
+    if (operation.tag === "ACCEPT") {
+      if (!prior.some((event) => event.id === operation.decisionEventId &&
+          event.event.tag === "STAGE_DECISION_RECORDED" && event.event.decision.tag === "ACCEPT"))
+        throw new TypeError("invalid accepted continuation hold anchor");
+    } else if (operation.predecessorRunId !== hold.runId ||
+      stageContinuationControlEvent(prior)?.id !== operation.predecessorEventId)
+      throw new TypeError("invalid linked continuation hold anchor");
+    return true;
+  });
+  const unresolved = current.filter((hold) => !consumed.has(hold.id));
+  if (unresolved.length > 1) throw new TypeError("multiple current continuation holds");
+  if (!resumed) return unresolved[0] ?? null;
+  if (unresolved.length > 0) return null;
+  // For a current operation all holds share its exact anchor. A later hold
+  // supersedes earlier resolved attempts; a successor or entry consumes them.
+  return current.sort((left, right) => right.sequence - left.sequence)[0] ?? null;
+};
+
 export type StageSaveRequest = RunEvent & { event: Extract<RunEventPayload, { tag: "STAGE_SAVE_REQUESTED" }> };
 
 export const stageSaveSettlementRequestId = (payload: RunEventPayload): RunEventId | null => {
@@ -1210,6 +1282,21 @@ export type SettledStageWriteFence = Readonly<{
   discardProposalEventId: RunEventId | null;
 }>;
 
+export const currentSettledStageWriteFence = (
+  workItem: Pick<WorkItem, "id" | "stage" | "status">, runs: readonly Run[], events: readonly RunEvent[],
+): SettledStageWriteFence | null => {
+  if (workItem.stage !== "R1" && workItem.stage !== "R2" && workItem.stage !== "DESIGN" && workItem.stage !== "PLAN") return null;
+  const run = latestCurrentStageRun(workItem, runs);
+  if (run === null) return null;
+  const decision = deriveProposalDecision({ workItemId: workItem.id, stage: workItem.stage, runs, events });
+  const fence: SettledStageWriteFence = {
+    expectedStage: workItem.stage, expectedRunId: run.id,
+    expectedRunEventSequence: events.filter((event) => event.runId === run.id).at(-1)?.sequence ?? 0,
+    discardProposalEventId: decision.tag === "PENDING" ? decision.proposalEventId : null,
+  };
+  return settledStageWriteFenceIsAdmitted(workItem, runs, events, fence) ? fence : null;
+};
+
 export const settledStageWriteFenceIsAdmitted = (
   workItem: Pick<WorkItem, "id" | "stage" | "status">,
   runs: readonly Run[],
@@ -1223,6 +1310,7 @@ export const settledStageWriteFenceIsAdmitted = (
       runs.some((other) => other.id !== run.id && activeLifecycleRun(other))) return false;
   try {
     const own = orderedEvents(run, events.filter((event) => event.runId === run.id));
+    if (!activeLifecycleRun(run)) return false;
     if ((own.at(-1)?.sequence ?? 0) !== fence.expectedRunEventSequence || stageRunInteraction(run, own).tag !== "OPEN")
       return false;
     const draft = { workItemId: workItem.id, stage: fence.expectedStage, runs, events };

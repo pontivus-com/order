@@ -8,7 +8,7 @@ import {
   type RunEventPayload,
   type WorkItem,
 } from "../../src/core/contracts.ts";
-import { settledSourceWriteFenceIsAdmitted } from "../../src/daemon/work-item-source.ts";
+import { settledStageWriteFenceIsAdmitted } from "../../src/core/stage-admission.ts";
 
 const SHA = `sha256:${"a".repeat(64)}`;
 const RUN = "run_00000000-0000-4000-8000-000000000001";
@@ -87,16 +87,22 @@ const admitted = (
   events: readonly RunEvent[],
   fence = fenced,
   runs: readonly Run[] = [run()],
-): boolean => settledSourceWriteFenceIsAdmitted(item, runs, events, fence);
+): boolean => settledStageWriteFenceIsAdmitted(item, runs, events, fence);
 
 describe("S9 settled source write owner fence", () => {
   it("admits a settled OPEN turn with no unaccepted draft", () => {
     expect(admitted(workItem(), [started, finalMessage])).toBe(true);
   });
 
-  it("admits an explicitly discarded unaccepted head", () => {
+  it("admits only the exact current CREATED draft as discard consent", () => {
+    expect(admitted(workItem(), [started, finalMessage, proposal], {
+      ...fenced, expectedRunEventSequence: 3, discardProposalEventId: E3,
+    })).toBe(true);
     expect(admitted(workItem(), [started, finalMessage, proposal, discard], {
       ...fenced, expectedRunEventSequence: 4, discardProposalEventId: E4,
+    })).toBe(false);
+    expect(admitted(workItem(), [started, finalMessage, proposal, discard], {
+      ...fenced, expectedRunEventSequence: 4, discardProposalEventId: null,
     })).toBe(true);
   });
 

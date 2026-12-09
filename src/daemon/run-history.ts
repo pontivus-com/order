@@ -1,6 +1,6 @@
 import { canonicalJson, latestCurrentStageRun, orderedEvents } from "../core/canonical.ts";
 import type { Run, RunEvent, RunEventId, RunEventPayload, RunId, WorkItem, WorkItemId, WorkStage } from "../core/contracts.ts";
-import { stageEntryHead, stageEntryIsConsumed, unresolvedInputRequests, type AdmittedDraftStage } from "../core/stage-admission";
+import { currentStageContinuationHold, stageEntryHead, stageEntryIsConsumed, unresolvedInputRequests, type AdmittedDraftStage } from "../core/stage-admission";
 import { loadWorkItem } from "../shell/sqlite.ts";
 import { newRunEventId } from "../shell/runtime.ts";
 import { writeRunEvidence } from "./run-evidence.ts";
@@ -12,6 +12,11 @@ export const stageEntryHistory = (runtime: CoordinatorRuntime, workItemId: WorkI
   const events = runs.flatMap((run) => listRunEvents(runtime, run.id));
   const head = stageEntryHead(loadWorkItem(runtime.database, workItemId), runs, events);
   return { runs, events, head };
+};
+
+export const stageContinuationHold = (runtime: CoordinatorRuntime, workItem: WorkItem, resumed = false) => {
+  const { runs, events } = stageEntryHistory(runtime, workItem.id);
+  return currentStageContinuationHold(workItem, runs, events, resumed);
 };
 
 export const pendingStageEntry = (runtime: CoordinatorRuntime, workItem: WorkItem): RunEvent | null => {
@@ -26,16 +31,17 @@ export const pendingStageEntry = (runtime: CoordinatorRuntime, workItem: WorkIte
 
 /** Select an actual lifecycle predecessor, never synthesize a historical Run. */
 export const stageEntryAnchor = (runtime: CoordinatorRuntime, workItem: WorkItem): Run => {
-  const { runs, head } = stageEntryHistory(runtime, workItem.id);
-  if (head !== null) return getRun(runtime, head.runId);
+  const { runs, head, events } = stageEntryHistory(runtime, workItem.id);
+  if (head !== null && !stageEntryIsConsumed(events, head.id)) return getRun(runtime, head.runId);
   const predecessor = latestCurrentStageRun(
     workItem.stage === "AWAITING_SIGNOFF" || workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE"
       ? { ...workItem, stage: "R3" }
       : workItem,
     runs,
   );
-  if (predecessor === null) throw new TypeError("no actual stage entry anchor; atomic successor preparation required");
-  return predecessor;
+  if (predecessor !== null) return predecessor;
+  if (head !== null) return getRun(runtime, head.runId);
+  throw new TypeError("no actual stage entry anchor; atomic successor preparation required");
 };
 
 export const writeStageEntryEvidence = (runtime: CoordinatorRuntime, anchor: Run, observation: unknown) =>
@@ -264,21 +270,26 @@ export const acceptedStageConformanceDecision = (
   )
     throw new TypeError("accepted conformance predecessor is foreign or unretired");
   const decision = getRunEvent(runtime, payload.acceptedDecisionEventId);
+  const chain = stageContinuationChain(runtime, run);
+  const decisionRun = chain.find((member) => member.id === decision.runId && member.id !== run.id);
+  const inherited = listRunEvents(runtime, predecessor.id).find((event) => event.event.tag === "STAGE_STARTED");
   if (
-    decision.runId !== predecessor.id ||
+    decisionRun === undefined ||
+    (decision.runId !== predecessor.id && !(inherited?.event.tag === "STAGE_STARTED" &&
+      "acceptedDecisionEventId" in inherited.event && inherited.event.acceptedDecisionEventId === decision.id)) ||
     decision.event.tag !== "STAGE_DECISION_RECORDED" ||
     decision.event.decision.tag !== "ACCEPT" ||
-    decision.sequence > (listRunEvents(runtime, predecessor.id).at(-1)?.sequence ?? 0)
+    decision.sequence > (listRunEvents(runtime, decision.runId).at(-1)?.sequence ?? 0)
   )
     throw new TypeError("accepted conformance decision is not the exact current predecessor decision");
   const outcome = getRunEvent(runtime, decision.event.decision.outcomeEventId);
   if (
-    outcome.runId !== predecessor.id ||
+    outcome.runId !== decision.runId ||
     outcome.event.tag !== "STAGE_OUTCOME_PROPOSED" ||
     outcome.sequence >= decision.sequence
   )
     throw new TypeError("accepted conformance outcome does not bind its decision");
-  const laterDecision = listRunEvents(runtime, predecessor.id).find(
+  const laterDecision = listRunEvents(runtime, decision.runId).find(
     (event) =>
       event.sequence > decision.sequence &&
       (event.event.tag === "STAGE_DECISION_RECORDED" ||

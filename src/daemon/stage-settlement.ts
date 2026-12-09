@@ -46,11 +46,11 @@ import {
   listArtifacts,
   resolveStageContextState,
 } from "./authority.ts";
-import { adoptArtifactProposalUnlocked, proposalDisposition } from "./proposal-publication.ts";
+import { proposalDisposition } from "./proposal-publication.ts";
 import { appendRunEvent, getRun, getRunEvent, listRunEvents, listRuns, updateRun } from "./run.ts";
 import { draftInputForStageRun, recordStageEntry, writeStageEntryEvidence } from "./run-history.ts";
 import { persistProviderEvents } from "./run-evidence";
-import { type CoordinatorRuntime, withRepositoryMutation } from "./runtime.ts";
+import type { CoordinatorRuntime } from "./runtime.ts";
 import { stageSessionMaterialIsCurrent } from "./stage-currentness.ts";
 
 type StageRunWake = (
@@ -58,7 +58,7 @@ type StageRunWake = (
   workItemId: WorkItemId,
   command: RunMode | StartWorkItemRun,
   acceptedDecisionEventId?: RunEventId | null,
-) => Promise<Run>;
+) => Promise<Run | null>;
 
 export const persistStageCompletionBatch = async (
   runtime: CoordinatorRuntime,
@@ -430,7 +430,7 @@ export const startAcceptedConformanceRunUnlocked = async (
   runtime: CoordinatorRuntime,
   decisionEventId: RunEventId,
   startStageRunUnlocked: StageRunWake,
-): Promise<Run> => {
+): Promise<Run | null> => {
   const decision = getRunEvent(runtime, decisionEventId);
   if (decision.event.tag !== "STAGE_DECISION_RECORDED" || decision.event.decision.tag !== "ACCEPT") {
     throw new TypeError("conformance requires the exact human ACCEPT decision");
@@ -480,7 +480,7 @@ export const submitStageDecisionUnlocked = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   command: StageDecisionCommand,
-  startStageRunUnlocked: StageRunWake,
+  continueAccepted: (runtime: CoordinatorRuntime, decision: RunEvent) => Promise<Run | null>,
 ): Promise<RunEvent> => {
   const run = getRun(runtime, command.expectedRunId);
   if (run.workItemId !== workItemId || run.role !== "STAGE")
@@ -557,23 +557,10 @@ export const submitStageDecisionUnlocked = async (
         decision,
       });
     });
-    // CL-R02: accepting the stage and publishing its reviewed draft are one
-    // operator decision. The adopted intent and guarded publication use the
-    // existing owner; no second Adopt gate is exposed. An already published
-    // ArtifactRef target is accepted without a write.
-    if (acceptedTarget.tag === "PROPOSAL") {
-      const proposalId = acceptedTarget.proposalEventId;
-      const proposalEvent = draftInput.events.find((candidate) => candidate.id === proposalId);
-      if (proposalEvent?.event.tag !== "ARTIFACT_PROPOSAL_CREATED")
-        throw new TypeError("ACCEPT target is not the current reviewed draft");
-      await withRepositoryMutation(runtime, workItem.repositoryRoot, [proposalEvent.event.targetPath], () =>
-        adoptArtifactProposalUnlocked(runtime, proposalId, false, recorded.id),
-      );
-    }
-    // The decision durably precedes its internal effect. If conformance
-    // admission fails, the recorded ACCEPT is recovered by the existing
-    // reconciliation owner; it is never re-recorded or faked.
-    const conformance = await startAcceptedConformanceRunUnlocked(runtime, recorded.id, startStageRunUnlocked);
+    // The committed consent is the only authority for publication and the
+    // internal conformance successor; one orchestration owner also recovers it.
+    const conformance = await continueAccepted(runtime, recorded);
+    if (conformance === null) return recorded;
     // The adoption request appended by this ACCEPT is its own effect, not a
     // later competing decision. Check currentness against the decision-time
     // snapshot including the recorded ACCEPT itself.

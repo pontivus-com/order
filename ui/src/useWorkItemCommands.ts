@@ -245,6 +245,7 @@ export const createReconcileAuthorityMutationConfig = ({
   canReconcile,
   sourceAuthorityRequiresReconciliation,
   sourceSettlement,
+  pendingSaveRequestId,
   observedStaleOwner,
   authorityRecoveryReady,
   packageStaleOwner,
@@ -263,6 +264,7 @@ export const createReconcileAuthorityMutationConfig = ({
   canReconcile: boolean;
   sourceAuthorityRequiresReconciliation: boolean;
   sourceSettlement: import("../../src/core/contracts.ts").WorkItemSourceDiagnostic | null;
+  pendingSaveRequestId: RunEvent["id"] | null;
   observedStaleOwner: import("../../src/core/contracts.ts").UpstreamReturnStage | null;
   authorityRecoveryReady: boolean;
   packageStaleOwner: import("../../src/core/contracts.ts").UpstreamReturnStage | null;
@@ -290,7 +292,9 @@ export const createReconcileAuthorityMutationConfig = ({
       throw new TypeError("workflow observation is not ready for reconciliation");
     }
     if (sourceAuthorityRequiresReconciliation) {
-      const result = await api.reconcileProjectSources(workItem.projectId, workItem.repositoryRoot);
+      const result = pendingSaveRequestId === null
+        ? await api.reconcileProjectSources(workItem.projectId, workItem.repositoryRoot)
+        : await api.reconcileStageSave(workItem.id, pendingSaveRequestId);
       if (sourceSettlement !== null) {
         const current = await api.readReconciledWorkItem(
           workItem.projectId,

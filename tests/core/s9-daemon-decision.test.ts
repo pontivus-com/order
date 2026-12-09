@@ -219,6 +219,12 @@ const recorded = await coord.submitStageDecision(runtime, work, {
 const events = runStore.listRunEvents(runtime, terminal.id);
 const disposition = events.find(value => value.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED");
 const after = coord.getWorkItem(runtime, work);
+const entry = events.find(value => value.event.tag === "STAGE_ENTRY_RECORDED" && value.event.cause.tag === "RETURN");
+const successors = coord.listRuns(runtime, work).filter(value =>
+  value.stage === "R2" && runStore.listRunEvents(runtime, value.id).some(e =>
+    e.event.tag === "STAGE_STARTED" && e.event.initialEntry === true && e.event.entryEventId === entry?.id));
+await Promise.allSettled([...runtime.stageTurnTasks.values()]);
+for (const successor of successors) await runStore.stopActiveProvider(runtime, successor.id);
 console.log(JSON.stringify({
   recorded: recorded.event,
   rejected: disposition?.event.disposition ?? null,
@@ -226,7 +232,8 @@ console.log(JSON.stringify({
   adoptedRef: disposition === undefined ? "missing" : disposition.event.adoptedArtifactRefId,
   terminalUnchanged: runStore.getRun(runtime, terminal.id).status === "COMPLETED",
   stage: after.stage, status: after.status,
-  noConformance: coord.listRuns(runtime, work).length === 5,
+  successorCount: successors.length,
+  entryBindsDecision: entry?.event.cause.decisionEventId === recorded.id,
   draftUnpublished: !fs.existsSync(path.join(repositoryRoot, target)),
 }));
 database.close();
@@ -240,7 +247,8 @@ type ReturnOutput = {
   terminalUnchanged: boolean;
   stage: string;
   status: string;
-  noConformance: boolean;
+  successorCount: number;
+  entryBindsDecision: boolean;
   draftUnpublished: boolean;
 };
 
@@ -248,7 +256,8 @@ describe("§9 explicit reached-owner return", () => {
   it("settles the unaccepted draft and returns from sign-off to an earlier reached owner", () => {
     const repository = createRepository();
     const state = tempDir("order-s9-return-");
-    const output = bunEval(returnScript(repository, state)) as ReturnOutput;
+    const binary = createFakeOpenCode();
+    const output = bunEval(returnScript(repository, state), providerEnvironment(binary, state)) as ReturnOutput;
     expect(output.recorded.tag).toBe("STAGE_DECISION_RECORDED");
     expect(output.recorded.owningStage).toBe("AWAITING_SIGNOFF");
     expect(output.recorded.decision).toEqual({
@@ -259,7 +268,8 @@ describe("§9 explicit reached-owner return", () => {
     expect(output.adoptedRef).toBe(null);
     expect(output.terminalUnchanged).toBe(true);
     expect({ stage: output.stage, status: output.status }).toEqual({ stage: "R2", status: "ACTIVE" });
-    expect(output.noConformance).toBe(true);
+    expect(output.successorCount).toBe(1);
+    expect(output.entryBindsDecision).toBe(true);
     expect(output.draftUnpublished).toBe(true);
   });
 });

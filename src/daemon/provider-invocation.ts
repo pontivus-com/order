@@ -7,6 +7,7 @@ import {
   ProviderPreparedRequestSchema,
   ProviderSubmissionSchema,
   type Run,
+  type RunEvent,
   type RunEventId,
   type RunId,
 } from "../core/contracts.ts";
@@ -184,6 +185,34 @@ export const createInvocationEvidenceSink = (
     });
     submittedPrompts.set(event.promptId, event.phase);
   };
+};
+
+/** Absence is evidence only under the current mandatory PREPARED law. */
+export const stageTurnWasUninvoked = (runtime: CoordinatorRuntime, run: Run, trigger: RunEvent): boolean => {
+  admittedProviderTurnTrigger(runtime, run, trigger);
+  const history = listRunEvents(runtime, run.id);
+  const start = history.find((event) => event.event.tag === "STAGE_STARTED");
+  if (start?.event.tag !== "STAGE_STARTED" || !("entryEventId" in start.event)) return false;
+  const id = openCodePromptId(run, trigger.id);
+  const path = `provider/${id}/prepared.json`;
+  const ref = evidenceRefAtPath(runtime, run.id, path);
+  if (ref === null) {
+    if (history.some((event) => event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED" &&
+      event.event.evidence.some((value) => value.relativePath.startsWith(`provider/${id}/`))))
+      throw new TypeError("provider capture without its mandatory PREPARED");
+    return true;
+  }
+  const preparedCapture = providerCaptureAtPath(runtime, run, history, path, true);
+  const prepared = parseStrictJson(readEvidenceRef(runtime, run.id, preparedCapture.ref), ProviderPreparedRequestSchema);
+  if (prepared.version !== 2 || prepared.kind !== "PRODUCTIVE" || prepared.runId !== run.id ||
+      prepared.triggeringRunEventId !== trigger.id || prepared.promptId !== id ||
+      preparedCapture.event.sequence <= trigger.sequence)
+    throw new TypeError("invalid retained PREPARED capture identity");
+  const requestCapture = providerCaptureAtPath(runtime, run, history, `provider/${id}/request.txt`, true);
+  if (requestCapture.event.id !== preparedCapture.event.id || canonicalJson(requestCapture.ref) !== canonicalJson(prepared.request))
+    throw new TypeError("invalid retained PREPARED request binding");
+  readEvidenceRef(runtime, run.id, prepared.request);
+  return false;
 };
 
 /** Verify the exact current productive turn and any confirmed format repair.

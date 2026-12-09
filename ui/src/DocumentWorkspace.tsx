@@ -1,6 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { latestCurrentStageRun } from "../../src/core/canonical";
 import {
   type ArtifactRef,
   MarkdownTextSchema,
@@ -10,6 +9,7 @@ import {
 } from "../../src/core/contracts.ts";
 import { admitSignedTaskBlockForSchema, parseSignedTaskBlockFromPlan } from "../../src/core/execution.ts";
 import { artifactDirectEditIsAllowed, artifactReturnOwner } from "../../src/core/lifecycle.ts";
+import type { SettledStageWriteFence } from "../../src/core/stage-admission";
 import type { MaterialPresentationState } from "../../src/core/workflow-observation";
 import {
   DocumentationGitAction,
@@ -71,6 +71,7 @@ export const SourceDocumentMaterial = ({
   workItem,
   readOnly = false,
   proposedBodyMarkdown = null,
+  settledWriteFence = null,
   mutationsDisabled = false,
   authoringLocked = false,
   authoringBlockedReason,
@@ -84,6 +85,7 @@ export const SourceDocumentMaterial = ({
   // the one body-only editor for explicit review; the editor still saves with
   // the current complete-file expected hash and its own conflict feedback.
   proposedBodyMarkdown?: string | null;
+  settledWriteFence?: SettledStageWriteFence | null;
   mutationsDisabled?: boolean;
   authoringLocked?: boolean;
   authoringBlockedReason?: string;
@@ -105,19 +107,6 @@ export const SourceDocumentMaterial = ({
     queryFn: api.listWorkItemSchemas,
   });
   const selectedRepositoryPath = git.sourceQuery.data?.path ?? workItem.sourcePath;
-  // CL-SD05: the settled-owner fence reuses the Workbench's existing Run/event
-  // observations (same query keys), never a local lifecycle store.
-  const runsQuery = useQuery({
-    queryKey: workbenchQueryKeys.runs(workItem.id),
-    queryFn: () => api.listRuns(workItem.id),
-  });
-  const currentRunId = latestCurrentStageRun(workItem, runsQuery.data ?? [])?.id ?? null;
-  const runEventsQuery = useQuery({
-    queryKey: workbenchQueryKeys.runEvents(currentRunId),
-    queryFn: () => (currentRunId === null ? [] : api.listRunEvents(currentRunId, 0)),
-    enabled: currentRunId !== null,
-  });
-
   useEffect(() => {
     onContextDocumentChange(selectedRepositoryPath, git.sourceQuery.data?.sha256 ?? null);
   }, [git.sourceQuery.data?.sha256, onContextDocumentChange, selectedRepositoryPath]);
@@ -168,30 +157,6 @@ export const SourceDocumentMaterial = ({
       <WorkbenchStatus tone={documentationGitTone(dirty, git)} label={git.statusLabel} />
     </span>
   );
-
-  // Only a confirmed conversational wording change carries the four-field
-  // fence; an ordinary Save keeps the historical two-field body shape.
-  const settledFence =
-    proposedBodyMarkdown !== null &&
-    workItem.status === "ACTIVE" &&
-    (workItem.stage === "R1" || workItem.stage === "R2" || workItem.stage === "DESIGN" || workItem.stage === "PLAN") &&
-    currentRunId !== null &&
-    runsQuery.isSuccess &&
-    runEventsQuery.isSuccess
-      ? {
-          expectedStage: workItem.stage,
-          expectedRunId: currentRunId,
-          expectedRunEventSequence: (runEventsQuery.data ?? []).reduce(
-            (max, event) => Math.max(max, event.sequence),
-            0,
-          ),
-          discardProposalEventId:
-            (runEventsQuery.data ?? []).findLast(
-              (event) =>
-                event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && event.event.disposition === "REJECTED",
-            )?.id ?? null,
-        }
-      : null;
 
   return (
     <div className="order-document-material" data-testid="source-document-material">
@@ -279,7 +244,7 @@ export const SourceDocumentMaterial = ({
               }}
               onSave={async (expectedSha256, value) => {
                 try {
-                  if (settledFence === null) {
+                  if (settledWriteFence === null) {
                     return await api.saveWorkItemSourceBody(workItem.id, {
                       expectedSha256,
                       bodyMarkdown: value,
@@ -288,7 +253,7 @@ export const SourceDocumentMaterial = ({
                   return await api.saveWorkItemSourceBody(workItem.id, {
                     expectedSha256,
                     bodyMarkdown: value,
-                    ...settledFence,
+                    ...settledWriteFence,
                   });
                 } catch (error) {
                   onMutationError?.(error);
@@ -310,6 +275,7 @@ export const LifecycleDocumentMaterial = ({
   workItem,
   artifactId,
   materialState,
+  settledWriteFence = null,
   readOnly = false,
   mutationsDisabled = false,
   authoringBlockedReason,
@@ -323,6 +289,7 @@ export const LifecycleDocumentMaterial = ({
   workItem: WorkItem;
   artifactId: ArtifactRef["id"];
   materialState: MaterialPresentationState | null;
+  settledWriteFence?: SettledStageWriteFence | null;
   readOnly?: boolean;
   mutationsDisabled?: boolean;
   authoringBlockedReason?: string;
@@ -508,6 +475,7 @@ export const LifecycleDocumentMaterial = ({
               return await api.saveArtifactContent(selectedArtifact.id, {
                 expectedSha256,
                 markdown: value,
+                ...(settledWriteFence ?? {}),
               });
             } catch (error) {
               onMutationError?.(error);

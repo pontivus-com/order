@@ -13,6 +13,7 @@ import { latestRunForTask } from "./execution-history.ts";
 import { applyExecutionBlockDecision, markTaskState } from "./execution-settlement.ts";
 import { getRun, listRunEvents, listRuns, stopActiveProvider, updateRun } from "./run.ts";
 import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
+import { stageContinuationHold } from "./run-history.ts";
 
 // A linked conformance STAGE run's draft chain includes its predecessor run;
 // the single-run default cannot resolve that lineage.
@@ -28,6 +29,10 @@ const stageDraftInputForRun = (runtime: CoordinatorRuntime, run: Run): DraftHead
 
 const cancelRunUnlocked = async (runtime: CoordinatorRuntime, runId: RunId): Promise<Run> => {
   const run = getRun(runtime, runId);
+  const owner = getWorkItem(runtime, run.workItemId);
+  if (run.role === "STAGE" && (stageContinuationHold(runtime, owner) !== null ||
+      stageContinuationHold(runtime, owner, true) !== null))
+    throw new TypeError("retained stage continuation forbids ordinary cancellation");
   if (run.status !== "RUNNING" && run.status !== "WAITING_FOR_INPUT") {
     throw new TypeError("Run is not cancellable");
   }

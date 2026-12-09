@@ -650,8 +650,6 @@ const requirePersistedSourceMutationOwner = (runtime: CoordinatorRuntime, expect
   }
 };
 
-export { settledStageWriteFenceIsAdmitted as settledSourceWriteFenceIsAdmitted };
-
 const requirePersistedSettledSourceMutationOwner = (
   runtime: CoordinatorRuntime,
   expected: WorkItem,

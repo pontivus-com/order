@@ -636,14 +636,6 @@ export const rejectProposal = async (proposalEventId: RunEventId): Promise<RunEv
   return event;
 };
 
-export const startExecutionTask = async (workItemId: WorkItemId, executionTaskId: ExecutionTask["id"]): Promise<Run> =>
-  RunSchema.parse(
-    await json(
-      `/api/work-items/${encodeURIComponent(workItemId)}/tasks/${encodeURIComponent(executionTaskId)}/start`,
-      mutation("POST", {}),
-    ),
-  );
-
 export const readArtifactContent = async (artifactId: ArtifactRef["id"]): Promise<Uint8Array> =>
   new Uint8Array(await (await request(`/api/artifacts/${encodeURIComponent(artifactId)}/content`)).arrayBuffer());
 

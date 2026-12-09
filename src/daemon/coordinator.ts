@@ -17,9 +17,7 @@ import {
   loadApprovals,
   loadCandidateReviewEvents,
   loadRunningExecutionTaskLinks,
-  loadRunningRuns,
   loadWorkItems,
-  withTransaction,
 } from "../shell/sqlite.ts";
 import { saveArtifactContent as writeArtifactContent, recoverArtifactSaveUnlocked } from "./artifact-commands.ts";
 import { stageSaveTargetPath } from "./stage-save.ts";
@@ -36,7 +34,7 @@ import {
   runningTaskById,
 } from "./execution-history.ts";
 import { recoverInterruptedExecutionRun } from "./execution-settlement.ts";
-import { reconcilePendingArtifactProposals, settleInterruptedStageRun } from "./proposal-publication.ts";
+import { reconcilePendingArtifactProposals } from "./proposal-publication.ts";
 import { settleCandidateVerification } from "./qa-settlement.ts";
 import { stopActiveProvider } from "./run.ts";
 import {
@@ -49,7 +47,7 @@ import {
   withRepositorySaveRecovery,
 } from "./runtime.ts";
 import { requireSelectedRepositorySourcePaths, workItemSourceDiagnostics } from "./source-observation.ts";
-import { wakePendingStageEntry } from "./stage.ts";
+import { recoverStageContinuation, resumeStageContinuation } from "./stage.ts";
 import { pendingStageEntry, stageEntryHistory } from "./run-history.ts";
 import { commitWorkItemDocumentation, documentationGitStatus } from "./work-item-documentation.ts";
 import {
@@ -71,7 +69,8 @@ export const listWorkItems = (runtime: CoordinatorRuntime, includeArchived = fal
     .filter(
       (workItem) =>
         !runtime.repositorySourceEffects.has(workItem.repositoryRoot) &&
-        !runtime.repositorySourceAttention.has(workItem.repositoryRoot),
+        (!runtime.repositorySourceAttention.has(workItem.repositoryRoot) ||
+          pendingStageSave(runtime, workItem.id) !== null),
     )
     .filter((workItem) => includeArchived || !workItem.archived);
 
@@ -484,9 +483,9 @@ export const runCoordinatorTick = async (
     for (const workItem of loadWorkItems(runtime.database)) {
       if (runtime.schedulerStopped) break;
       if (!repositoryRoots.includes(workItem.repositoryRoot) || workItem.archived ||
-          runtime.operatorMutations.has(workItem.id) || pendingStageEntry(runtime, workItem) === null) continue;
+          runtime.operatorMutations.has(workItem.id) || pendingStageSave(runtime, workItem.id) !== null) continue;
       try {
-        await wakePendingStageEntry(runtime, workItem.id);
+        await recoverStageContinuation(runtime, workItem.id);
       } catch (error) {
         rethrowUnprovedInfrastructureFailure(runtime, error);
         console.error("Order deferred exact stage entry", workItem.id, error);
@@ -587,10 +586,8 @@ export const recoverInterruptedRuns = async (
   runtime.tickActive = true;
   try {
     await reconcilePendingArtifactProposals(runtime, repositoryRoots);
-    for (const run of loadRunningRuns(runtime.database)) {
-      if (run.role !== "STAGE") continue;
-      withTransaction(runtime.database, () => settleInterruptedStageRun(runtime, run.id));
-    }
+    // STAGE recovery is dispatched by the readiness-gated coordinator tick,
+    // after source/Save and publication custody have been settled.
     await settleInterruptedExecutionOwners(runtime, repositoryRoots);
   } catch (error) {
     rethrowUnprovedInfrastructureFailure(runtime, error);
@@ -607,6 +604,10 @@ export const resumeWorkItem = (
   expected?: Readonly<{ approvalId: Approval["id"]; runId: RunId }>,
 ): Promise<WorkItem> =>
   (async () => {
+    if (executionTaskId === undefined && expected === undefined) {
+      const held = await resumeStageContinuation(runtime, workItemId);
+      if (held !== null) { requestCoalescedRefill(runtime); return held; }
+    }
     const resumed = await withWorkItemOperatorMutation(runtime, workItemId, () =>
       resumeWorkItemUnlocked(
         runtime,

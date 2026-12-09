@@ -105,6 +105,8 @@ export const updateRun = (
 ): Run => {
   requireRuntimeInfrastructureSound(runtime);
   const current = getRun(runtime, runId);
+  if (pendingStageSave(runtime, current.workItemId) !== null)
+    throw new TypeError("unresolved stage Save forbids Run mutation");
   const next = RunSchema.parse({ ...current, ...update });
   updateStoredRun(runtime.database, next);
   return next;
@@ -113,6 +115,8 @@ export const updateRun = (
 export const insertRun = (runtime: CoordinatorRuntime, value: Run): Run => {
   requireRuntimeInfrastructureSound(runtime);
   const run = RunSchema.parse(value);
+  if (pendingStageSave(runtime, run.workItemId) !== null)
+    throw new TypeError("unresolved stage Save forbids Run admission");
   storeRun(runtime.database, run);
   return run;
 };

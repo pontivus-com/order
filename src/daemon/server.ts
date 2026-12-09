@@ -134,6 +134,7 @@ import { cancelRun } from "./run-control";
 import {
   type CoordinatorRuntimeOwner,
   createCoordinatorRuntimeOwner,
+  pendingStageSave,
   requireRepositorySourceAvailable,
   requireRuntimeProcessSettlement,
   retainUnprovedInfrastructureFailure,
@@ -673,7 +674,14 @@ const resumeWorkItemResponse = async (
   }
   const command = await parseRequest(() => ResumeWorkItemSchema.parse(body));
   if (!("executionTaskId" in command)) {
-    // Pre-signoff stage Resume keeps the exact empty-body command.
+    // Reject the wrong owner before readiness or source effects.
+    const selected = getWorkItem(runtime, workItemId);
+    if (selected.status !== "BLOCKED" || !["R1", "R2", "DESIGN", "PLAN", "R3", "AWAITING_SIGNOFF"].includes(selected.stage))
+      throw new TypeError("empty Resume requires a blocked pre-signoff owner");
+    requireOpenCodeAccountStableForRunStart(owner);
+    const roots = await requireExecutionReadiness(owner);
+    if (owner.current !== runtime || !roots.includes(selected.repositoryRoot))
+      throw new TypeError("stage Resume readiness unavailable");
     return jsonResponse(await resumeWorkItem(runtime, workItemId));
   }
   const executionTaskId = await parseRequest(() => ExecutionTaskIdSchema.parse(command.executionTaskId));
@@ -918,10 +926,21 @@ const routeApi = async (
     const body = await parseRequest(async () =>
       ReconcileWorkItemSourcesCommandSchema.parse(await readJsonBody(request)),
     );
+    if ("expectedSaveRequestEventId" in body) {
+      const item = getWorkItem(runtime, body.workItemId);
+      const result = await reconcileStageSave(runtime, item.id, body.expectedSaveRequestEventId);
+      // Recovery is scoped to the exact retained request. Re-establish
+      // ordinary repository convergence only after all Save custody is settled.
+      if (runtime.repositorySourceAttention.has(item.repositoryRoot) &&
+          !listWorkItems(runtime, true).some((candidate) =>
+            candidate.repositoryRoot === item.repositoryRoot && pendingStageSave(runtime, candidate.id) !== null)) {
+        await reconcileCoherentRepositorySources(runtime, [item.repositoryRoot]);
+        if (!runtime.repositorySourceAttention.has(item.repositoryRoot)) requestCoalescedRefill(runtime);
+      }
+      return jsonResponse(result);
+    }
     return jsonResponse(
-      "expectedSaveRequestEventId" in body
-        ? await reconcileStageSave(runtime, body.workItemId, body.expectedSaveRequestEventId)
-        : "workItemId" in body
+      "workItemId" in body
         ? await reconcileAcceptanceSource(
             runtime,
             body.workItemId,
@@ -945,7 +964,8 @@ const routeApi = async (
     if (parts.length === 3 && request.method === "GET") {
       if (url.searchParams.size === 0) {
         const item = getWorkItem(runtime, workItemId);
-        requireRepositorySourceAvailable(runtime, item.repositoryRoot);
+        if (pendingStageSave(runtime, item.id) === null)
+          requireRepositorySourceAvailable(runtime, item.repositoryRoot);
         return jsonResponse(item);
       }
       const stage = url.searchParams.get("expectedStage");

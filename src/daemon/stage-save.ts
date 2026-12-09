@@ -1,7 +1,7 @@
 import { canonicalJson, latestCurrentStageRun } from "../core/canonical.ts";
 import type { Run, RunEventPayload, Sha256, WorkItem, UpstreamReturnStage } from "../core/contracts.ts";
 import {
-  currentUnacceptedDraftHead, deriveProposalDecision, settledStageWriteFenceIsAdmitted,
+  currentUnacceptedDraftHead, deriveProposalDecision, settledStageWriteFenceIsAdmitted, currentStageContinuationHold,
   type SettledStageWriteFence, type StageSaveRequest,
 } from "../core/stage-admission.ts";
 import { requireProposalTemporaryAbsent, settleStageSaveReadback } from "../shell/file-write.ts";
@@ -27,6 +27,9 @@ const assertSettled = (runtime: CoordinatorRuntime, item: WorkItem, fence?: Sett
   if (canonicalJson(loadWorkItem(runtime.database, item.id)) !== canonicalJson(item))
     throw new TypeError("stage Save owner changed");
   const { runs, events, head } = stageEntryHistory(runtime, item.id);
+  if (currentStageContinuationHold(item, runs, events) !== null ||
+      currentStageContinuationHold(item, runs, events, true) !== null)
+    throw new TypeError("stage Save cannot bypass a continuation hold");
   if (runtime.unprovedProcessSettlement !== null || runs.some((run) =>
     runtime.stageTurnTasks.has(run.id) || runtime.activeProviderDrains.has(run.id) ||
     runtime.executionGateAborts.has(run.id) || (run.executionTaskId !== null && runtime.executionDrives.has(run.executionTaskId))))
