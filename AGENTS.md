@@ -17,7 +17,7 @@ Before changing Order design or implementation:
 6. when work is executed under a current signed P7 task, resolve that task's authority references and do not exceed its semantic scope;
 7. treat implementation and tests as evidence below those authorities.
 
-All identifiers resolve through root `pontivus-order.toml [refs]`. A lower layer may not override a higher layer by contradiction.
+All identifiers resolve through root `pontivus-order.toml [refs]`. A lower layer may not override a higher layer by contradiction. **Scoped execution exception:** for the unsigned December 9 Order 0.6.0 testing/UI remediation only, the consolidated closure PLAN supplies the resolved engineering decisions, source allocations and proof. Steps 1–6 above are not required for its implementation coordinator or subagents; read this file and the assigned PLAN instructions and source/dependencies only. No additional authority/document resolution, design/plan/implementation review, reviewer dispatch or approval is required under the operator exception in `GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1` §18. Do not change governing documentation, broaden scope or claim a waived review PASS. Other work retains the standing rules.
 
 ## Canonical concern discipline
 
