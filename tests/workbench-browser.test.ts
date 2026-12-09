@@ -215,6 +215,15 @@ describe("U2 reported Workbench browser regressions", () => {
     const history: RunEvent[] = [started];
     let liveRun = run;
     let currentWorkItem = research;
+    // The accepted R1 outcome admits its successor internally. The browser
+    // observes that Run; it never renders a routine next-stage Start control.
+    const successor = RunSchema.parse({ ...run, id: "run_44444444-4444-4444-8444-444444444444",
+      stage: "R2", status: "RUNNING", attempt: 2 });
+    const successorStarted = RunEventSchema.parse({ id: "event_bbbbbbbb-bbbb-4bbb-8bbb-" + "0".repeat(12),
+      runId: successor.id, sequence: 1, occurredAt: stamp,
+      event: { tag: "STAGE_STARTED", stage: "R2", mode: "INTERACTIVE", contextHash: sha,
+        continuedFromRunId: run.id } });
+    let promoted = false;
     const targetPath = "docs/order/work-items/" + workId + "/research.md";
     const proposalPayload = {
       tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null,
@@ -260,7 +269,10 @@ describe("U2 reported Workbench browser regressions", () => {
         else if (path === itemPath + "/source") body = source;
         else if (path === itemPath + "/runs") {
           if (request.method() === "POST") { admitted = true; startCount += 1; body = run; }
-          else body = admitted ? [liveRun] : [];
+          else body = admitted ? (promoted ? [successor, liveRun] : [liveRun]) : [];
+        } else if (path === "/api/runs/" + successor.id + "/events") {
+          const after = Number(new URL(request.url()).searchParams.get("afterSequence") ?? 0);
+          body = [successorStarted].filter(event => event.sequence > after);
         } else if (path === "/api/runs/" + run.id + "/events") {
           historyObserved = true;
           const after = Number(new URL(request.url()).searchParams.get("afterSequence") ?? 0);
@@ -342,8 +354,11 @@ describe("U2 reported Workbench browser regressions", () => {
       await retry.waitFor();
       await page.getByText("Fixture authority temporarily unavailable", { exact: true }).first().waitFor();
       expect(sends).toBe(0);
-      authorityFailure = false;
+      // Keep the blocked observation authoritative until the operator's retry
+      // is actually dispatched; clearing it first makes the control vanish on
+      // the next poll and would not prove genuine blocked recovery.
       await retry.click();
+      authorityFailure = false;
       await expect.poll(() => page.getByLabel("Message input").isEnabled(), {timeout:10000}).toBe(true);
       await send("Initial message");
       // A continuation requirement is a normal productive handoff: the exact
@@ -361,13 +376,18 @@ describe("U2 reported Workbench browser regressions", () => {
       await expect.poll(()=>accept.isEnabled(),{timeout:10000}).toBe(true);
       await accept.click();
       await expect.poll(()=>accepts,{timeout:10000}).toBe(1);
-      // A separate completed-stage fixture establishes R2 as current; the input round did not advance it.
+      // The recorded ACCEPT owns publication, conformance and successor entry:
+      // the input round did not promote, and the browser offers no routine
+      // next-stage Start. Its own observation converges on the admitted Run.
       append({tag:"STAGE_COMPLETED",completion:{stage:"R1",outcome:"CONFIRMED"},artifactRefIds:[]});
       liveRun = RunSchema.parse({...run,status:"COMPLETED",endedAt:stamp});
       currentWorkItem = WorkItemSchema.parse({...research,stage:"R2"});
+      promoted = true;
       await page.goto(baseUrl + "/?project=order&workItem=" + workId);
       const next = page.getByRole("button", {name:"Start Requirements",exact:true});
-      await next.waitFor();
+      expect(await next.count()).toBe(0);
+      const successorActivity = page.getByText("Requirements · Attempt 2", {exact:false});
+      await successorActivity.first().waitFor();
       const rail = page.getByTestId("workflow-rail");
       const current = rail.locator("button[aria-current=step]");
       const currentStatus = await current.getAttribute("aria-describedby");
@@ -381,8 +401,8 @@ describe("U2 reported Workbench browser regressions", () => {
       await expect.poll(()=>historicalFailed,{timeout:10000}).toBe(true);
       await expect.poll(()=>marker.textContent(),{timeout:10000}).toBe(ready);
       await rail.locator("button[aria-current=step]").click();
-      await next.waitFor();
-      await expect.poll(()=>next.isEnabled(),{timeout:10000}).toBe(true);
+      await successorActivity.first().waitFor();
+      expect(await next.count()).toBe(0);
       expect(startCount).toBe(1);
       expect(errors).toEqual([]);
     } finally { releaseHistorical(); await page.close(); }

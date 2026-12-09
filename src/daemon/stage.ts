@@ -17,8 +17,10 @@ import {
   type StageDecisionCommand,
   type StartWorkItemRun,
   StartWorkItemRunSchema,
+  type UpstreamReturnStage,
   type WorkItem,
   type WorkItemId,
+  type WorkStage,
 } from "../core/contracts.ts";
 import { isPreSignoffStage, type PreSignoffStage, permanentAuthorityProposalIsAdmitted } from "../core/governance.ts";
 import { transitionWorkItem } from "../core/lifecycle.ts";
@@ -800,6 +802,77 @@ type CreateStageRunInput = Readonly<{
   uninvokedTriggerId: RunEventId | null;
 }>;
 
+type InsertStageRunInput = Readonly<{
+  runtime: CoordinatorRuntime;
+  workItem: WorkItem;
+  stage: PreSignoffStage;
+  mode: RunMode;
+  context: ResolvedContext;
+  baselineCommit: Sha256;
+  configurationSha256: Sha256;
+  boundMethod: InstructionMethod;
+  predecessorId: RunId | null;
+  linked: boolean;
+  acceptedDecisionEventId: RunEventId | null;
+  runId: RunId;
+  startedEventId: RunEventId;
+  entryEventId: RunEventId | null;
+  initialEntry: boolean;
+}>;
+
+/** The single Run/Start/instruction-binding writer shared by ordinary Start and
+ * the anchorless atomic successor. Caller-owned transaction, no provider effect. */
+const insertStageRunWithEntry = (input: InsertStageRunInput): { value: Run; started: RunEvent } => {
+  const {
+    runtime, workItem, stage, mode, context, baselineCommit, configurationSha256, boundMethod,
+    predecessorId, linked, acceptedDecisionEventId, runId, startedEventId, entryEventId, initialEntry,
+  } = input;
+  const value = insertRun(
+    runtime,
+    RunSchema.parse({
+      id: runId,
+      workItemId: workItem.id,
+      executionTaskId: null,
+      stage,
+      mode,
+      role: "STAGE",
+      triggerEventId: null,
+      status: "RUNNING",
+      attempt: nextAttempt(runtime, workItem.id, stage, null),
+      baselineCommit,
+      contextHash: context.contextHash,
+      providerSessionId: null,
+      terminalClassification: null,
+      startedAt: nowIsoDateTime(),
+      endedAt: null,
+    }),
+  );
+  const started = appendRunEvent(runtime, value.id, {
+    tag: "STAGE_STARTED",
+    stage,
+    mode,
+    contextHash: context.contextHash,
+    ...(linked && predecessorId !== null ? { continuedFromRunId: predecessorId } : {}),
+    ...(acceptedDecisionEventId !== null ? { acceptedDecisionEventId } : {}),
+    entryEventId,
+    initialEntry,
+  }, startedEventId);
+  if (started.id !== startedEventId || started.event.tag !== "STAGE_STARTED")
+    throw new TypeError("stage Start evidence encoding changed");
+  recordInstructionBinding(runtime, value, {
+    workItemId: workItem.id,
+    approvalId: null,
+    executionTaskId: null,
+    baselineCommit,
+    configurationSha256,
+    origin: "NEW_STAGE",
+    legacyPredecessorRunId: linked ? predecessorId : null,
+    legacyTriggerEventId: null,
+    methods: [boundMethod],
+  });
+  return { value, started };
+};
+
 const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunEvent } => {
   const {
     runtime,
@@ -855,50 +928,142 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
     } else if (recheckedWorkItem.stage !== workItem.stage || recheckedWorkItem.status !== "ACTIVE") {
       throw new TypeError("WorkItem lifecycle changed before Run creation");
     }
-    const value = insertRun(
-      runtime,
-      RunSchema.parse({
-        id: newRunId(),
-        workItemId: workItem.id,
-        executionTaskId: null,
-        stage: workItem.stage,
-        mode,
-        role: "STAGE",
-        triggerEventId: null,
-        status: "RUNNING",
-        attempt: nextAttempt(runtime, workItem.id, workItem.stage, null),
-        baselineCommit,
-        contextHash: context.contextHash,
-        providerSessionId: null,
-        terminalClassification: null,
-        startedAt: nowIsoDateTime(),
-        endedAt: null,
-      }),
-    );
     const startedId = newRunEventId();
-    const started = appendRunEvent(runtime, value.id, {
-      tag: "STAGE_STARTED",
-      stage: workItem.stage,
+    return insertStageRunWithEntry({
+      runtime,
+      workItem,
+      stage: targetStage,
       mode,
-      contextHash: context.contextHash,
-      ...(linked && predecessor !== null ? { continuedFromRunId: predecessor.id } : {}),
-      ...(acceptedDecisionEventId !== null ? { acceptedDecisionEventId } : {}),
-      entryEventId: storedWorkItem.stage === "IDEA" ? startedId : entry.entryEventId,
-      initialEntry: entry.initialEntry,
-    }, startedId);
-    recordInstructionBinding(runtime, value, {
-      workItemId: workItem.id,
-      approvalId: null,
-      executionTaskId: null,
+      context,
       baselineCommit,
       configurationSha256,
-      origin: "NEW_STAGE",
-      legacyPredecessorRunId: linked ? (predecessor?.id ?? null) : null,
-      legacyTriggerEventId: null,
-      methods: [boundMethod],
+      boundMethod,
+      predecessorId: predecessor?.id ?? null,
+      linked,
+      acceptedDecisionEventId,
+      runId: newRunId(),
+      startedEventId: startedId,
+      entryEventId: storedWorkItem.stage === "IDEA" ? startedId : entry.entryEventId,
+      initialEntry: entry.initialEntry,
     });
-    return { value, started };
   });
+};
+
+export type AnchorlessStageSaveCause = Extract<
+  Extract<RunEventPayload, { tag: "STAGE_ENTRY_RECORDED" }>["cause"],
+  { tag: "SOURCE_CHANGED" | "ARTIFACT_CHANGED" }
+>;
+
+/** The ordinary, non-linked instruction binding used by an anchorless successor. */
+export const resolveAnchorlessStageBinding = (
+  runtime: CoordinatorRuntime,
+  workItem: WorkItem,
+  stage: PreSignoffStage,
+): { configurationSha256: Sha256; boundMethod: InstructionMethod } => {
+  const stageKey = {
+    kind: workItemKindForSchema(workItem.schemaId),
+    stage,
+    role: "STAGE" as const,
+    qa: false as const,
+  };
+  const instructions = readAgentInstructionsState(runtime.stateRoot);
+  const selected = resolveEffectiveInstructionModel(instructions.configuration, stageKey, runtime.config.model);
+  return {
+    configurationSha256: instructions.sha256,
+    boundMethod: {
+      ...resolveInstructionMethod({
+        config: instructions.configuration,
+        ...stageKey,
+        projectId: workItem.projectId,
+        concernIds: workItem.concernIds,
+        sha256Text,
+        configuredDefault: runtime.config.model,
+      }),
+      model: selected.model,
+      modelOrigin: selected.origin,
+    },
+  };
+};
+
+export type AnchorlessStageSuccessorInput = Readonly<{
+  runtime: CoordinatorRuntime;
+  item: WorkItem;
+  next: WorkItem;
+  from: WorkStage;
+  to: UpstreamReturnStage;
+  cause: AnchorlessStageSaveCause;
+  entryEventId: RunEventId;
+  runId: RunId;
+  startedEventId: RunEventId;
+  context: ResolvedContext;
+  baselineCommit: Sha256;
+  configurationSha256: Sha256;
+  boundMethod: InstructionMethod;
+}>;
+
+export type AnchorlessStageSuccessor = Readonly<{
+  run: Run;
+  started: RunEvent;
+  recorded: RunEvent;
+  /** Provider start is deferred until the caller's transaction has committed. */
+  schedule: () => void;
+}>;
+
+/** Anchorless atomic successor insertion. The caller owns the transaction and
+ * has already committed the lifecycle projection; this inserts the actual
+ * successor Run, its first STAGE_STARTED bound to the preallocated entry id and
+ * the root STAGE_ENTRY_RECORDED on that same Run. No nested transaction and no
+ * provider effect. */
+export const prepareAnchorlessStageSuccessor = (
+  input: AnchorlessStageSuccessorInput,
+): AnchorlessStageSuccessor => {
+  const {
+    runtime, item, next, from, to, cause, entryEventId, runId, startedEventId,
+    context, baselineCommit, configurationSha256, boundMethod,
+  } = input;
+  if (item.id !== next.id || next.stage !== to || next.status !== "ACTIVE")
+    throw new TypeError("anchorless successor requires the exact projected owner");
+  if (canonicalJson(getWorkItem(runtime, item.id)) !== canonicalJson(next))
+    throw new TypeError("anchorless successor projection changed before insertion");
+  if (stageContinuationHold(runtime, next) !== null || pendingStageSave(runtime, item.id) !== null)
+    throw new TypeError("anchorless successor requires no hold or unresolved Save");
+  const { runs, head } = stageEntryHistory(runtime, item.id);
+  if (head !== null) throw new TypeError("anchorless successor requires no retained entry anchor");
+  if (latestCurrentStageRun({ ...next, stage: to }, runs) !== null)
+    throw new TypeError("anchorless successor target already has a producing Run");
+  assertNoConflictingActiveRun(runtime, item.id, null);
+  const created = insertStageRunWithEntry({
+    runtime,
+    workItem: next,
+    stage: to,
+    mode: "INTERACTIVE",
+    context,
+    baselineCommit,
+    configurationSha256,
+    boundMethod,
+    predecessorId: null,
+    linked: false,
+    acceptedDecisionEventId: null,
+    runId,
+    startedEventId,
+    entryEventId,
+    initialEntry: true,
+  });
+  const recorded = appendRunEvent(runtime, created.value.id, {
+    tag: "STAGE_ENTRY_RECORDED",
+    previousEntryEventId: null,
+    from,
+    to,
+    cause,
+  }, entryEventId);
+  if (recorded.id !== entryEventId || recorded.event.tag !== "STAGE_ENTRY_RECORDED")
+    throw new TypeError("anchorless entry evidence encoding changed");
+  return {
+    run: created.value,
+    started: created.started,
+    recorded,
+    schedule: () => scheduleStageTurn(runtime, created.value, created.started.id, context),
+  };
 };
 
 const prepareStageRunUnlocked = async (

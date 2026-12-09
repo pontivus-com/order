@@ -2611,8 +2611,10 @@ try {
       },
     });
     if (caseId === "PV-PROPOSAL") {
-      // One ordinary WorkItem and real rendered transitions. The API create is
-      // only the intake prerequisite; no API start, input, adoption or promotion.
+      // One ordinary WorkItem and one explicit initial Start. Every later stage
+      // owner is admitted internally by the exact human ACCEPT; the browser
+      // presents the durable decision and its automatic successor, never a
+      // routine stage Start, manual Continue or direct lifecycle Adopt.
       let work = await create("Rendered proposal refinement certification");
       const initialSource = WorkItemSourceSnapshotSchema.parse(
         await json("GET", workPath(work.id) + "/source"),
@@ -2669,29 +2671,31 @@ try {
             "rendered human input changed exact Run/request/text identity");
           return received;
         };
-        const waitForRenderedProposal = async (run: Run, proposal: RunEvent) => {
-          const review = page.getByTestId("proposal-review-workspace");
+        const inspectDraft = async () => {
+          const preview = page.getByTestId("current-draft-preview");
           try {
+            await preview.waitFor({state: "visible"});
+            await preview.getByTestId("inspect-current-draft").click();
+            const review = page.getByTestId("proposal-review-workspace");
             await review.getByTestId("document-change-region").first().waitFor({state: "visible"});
+            return review;
           } catch (error) {
-            const observed = WorkItemSchema.parse(await json("GET", workPath(work.id)));
-            const actualRun = await currentRun(work, run);
-            const history = await events(run);
-            const rail = await page.getByTestId("workflow-rail").getByRole("button").evaluateAll(buttons =>
-              buttons.map(button => ({label: button.textContent, current: button.getAttribute("aria-current"),
-                pressed: button.getAttribute("aria-pressed")})));
-            throw new Error("rendered proposal absent; " + JSON.stringify({
-              stage: run.stage, workStage: observed.stage, workStatus: observed.status,
-              runId: run.id, runStatus: actualRun.status, proposalId: proposal.id,
-              history: history.map(event => ({id: event.id, sequence: event.sequence, tag: event.event.tag})),
-              rail, pageErrors,
+            throw new Error("rendered proposal review absent; " + JSON.stringify({
+              mutations, pageErrors,
               workspace: (await page.evaluate(() => document.body.innerText)).slice(0, 6000),
             }), {cause: error});
           }
-          return review;
         };
         const stageLabels = {R1: "Research", R2: "Requirements", DESIGN: "Solution design", PLAN: "Implementation plan", R3: "Readiness review"} as const;
         const nextStages = {R1: "R2", R2: "DESIGN", DESIGN: "PLAN", PLAN: "R3", R3: "AWAITING_SIGNOFF"} as const;
+        // The only rendered Start in the whole journey.
+        const startPath = workPath(work.id) + "/runs";
+        let operator = RunSchema.parse(await clickCommand(
+          page.getByRole("button", {name: "Start Research", exact: true}), startPath, 201,
+        ));
+        assert(operator.workItemId === work.id && operator.stage === "R1" && operator.role === "STAGE",
+          "explicit initial Start selected a foreign owner");
+        const seenRuns = new Set<string>([operator.id]);
         for (const stage of ["R1", "R2", "DESIGN", "PLAN", "R3"] as const) {
           const path = sources.workItemDocumentPath("docs/order/work-items", work.id, stage);
           const marker = "Rendered adopted proposition for " + stage + ".";
@@ -2699,13 +2703,18 @@ try {
             "Certified fixture proposition for " + stage + ".", marker,
           );
           const initialMarkdown = stageMarkdown(stage);
-          const proposal = (bytes: string) => [
+          const completion = StageCompletionSchema.parse({
+            stage, outcome: stage === "R1" ? "CONFIRMED" : stage === "R3" ? "READY_FOR_SIGNOFF" : "ACCEPTED",
+          });
+          const proposalEvents = (bytes: string): unknown[] => [
             { tag: "AGENT_MESSAGE_FINAL", text: "Review the exact proposed " + stage + " artifact.", evidence: [] },
             {
               tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: path, baseSha256: null,
               role: stage, authorityLayer: null, unifiedDiff: patchFor(path, bytes),
               rationale: "Exact rendered proposal",
+              supersedesProposalEventId: null,
             },
+            { tag: "STAGE_OUTCOME_PROPOSED", completion },
           ];
           const requiredContext = ["Order authority (read-only):", "GW-DOC-LIFECYCLE-CONTEXT-V2", sourceMarker, productMarker];
           const turn = (prompt: string, finalEvents: unknown[]) => ({
@@ -2719,175 +2728,155 @@ try {
           const drive = launch({
             ...turn("Order lifecycle stage: " + stage, stage === "R1"
               ? [{tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: questionText}]
-              : proposal(markdown)),
+              : proposalEvents(markdown)),
             continuations: stage === "R1" ? [
-              turn('"tag":"HUMAN_INPUT_RECEIVED","text":' + JSON.stringify(answer), proposal(initialMarkdown)),
+              turn('"tag":"HUMAN_INPUT_RECEIVED","text":' + JSON.stringify(answer), [
+                { tag: "AGENT_MESSAGE_FINAL", text: "Review the exact proposed R1 artifact.", evidence: [] },
+                { tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: path, baseSha256: null, role: stage,
+                  authorityLayer: null, unifiedDiff: patchFor(path, initialMarkdown), rationale: "Exact rendered proposal", supersedesProposalEventId: null },
+              ]),
               turn('"tag":"HUMAN_INPUT_RECEIVED","text":' + JSON.stringify(firstFeedback), [{tag: "AGENT_MESSAGE_FINAL", text: firstReply, evidence: []}]),
-              turn('"tag":"HUMAN_INPUT_RECEIVED","text":' + JSON.stringify(secondFeedback), proposal(markdown)),
+              turn('"tag":"HUMAN_INPUT_RECEIVED","text":' + JSON.stringify(secondFeedback), proposalEvents(markdown)),
             ] : [],
           });
-          const startLabel = stage === "PLAN" ? "Start Implementation planning" : "Start " + stageLabels[stage];
-          const startPath = workPath(work.id) + "/runs";
-          const run = RunSchema.parse(await clickCommand(page.getByRole("button", {name: startLabel, exact: true}), startPath, 201));
-          assert(run.workItemId === work.id && run.stage === stage && run.role === "STAGE", "rendered Start selected a foreign owner");
           const feedback: RunEvent[] = [];
           let rejected: RunEvent | null = null;
           if (stage === "R1") {
-            const question = await waitEvent(work, run, "HUMAN_INPUT_REQUESTED");
-            await waitRun(work, run, "WAITING_FOR_INPUT");
+            const question = await waitEvent(work, operator, "HUMAN_INPUT_REQUESTED");
+            await waitRun(work, operator, "WAITING_FOR_INPUT");
             assert(question.event.tag === "HUMAN_INPUT_REQUESTED" && question.event.question === questionText,
               "durable required input differs from the scripted question: " + JSON.stringify(question.event));
             try {
               await page.getByText(questionText, {exact: true}).first().waitFor({state: "visible"});
             } catch (error) {
               const observed = WorkItemSchema.parse(await json("GET", workPath(work.id)));
-              const rail = await page.getByTestId("workflow-rail").getByRole("button").evaluateAll(buttons =>
-                buttons.map(button => ({label: button.textContent, current: button.getAttribute("aria-current"),
-                  pressed: button.getAttribute("aria-pressed")})));
               throw new Error("rendered required input absent; " + JSON.stringify({
-                stage: observed.stage, run: (await currentRun(work, run)).status, rail,
-                pageErrors, workspace: (await page.evaluate(() => document.body.innerText)).slice(0, 4000),
+                stage: observed.stage, run: (await currentRun(work, operator)).status, pageErrors,
+                workspace: (await page.evaluate(() => document.body.innerText)).slice(0, 4000),
               }), {cause: error});
             }
-            feedback.push(await send(run, answer, question.id));
-            const first = await waitEvent(work, run, "ARTIFACT_PROPOSAL_CREATED");
-            const review = await waitForRenderedProposal(run, first);
-            assert((await review.innerText()).includes("Certified fixture proposition for R1"),
+            feedback.push(await send(operator, answer, question.id));
+            const first = await waitEvent(work, operator, "ARTIFACT_PROPOSAL_CREATED");
+            const firstReview = await inspectDraft();
+            assert((await firstReview.innerText()).includes("Certified fixture proposition for R1"),
               "rendered first proposal is not the exact initial diff");
             assert(!existsSync(join(work.repositoryRoot, path)), "unaccepted proposal wrote canonical bytes");
             rejected = RunEventSchema.parse(await clickCommand(
-              review.getByRole("button", {name: "Reject", exact: true}),
+              firstReview.getByRole("button", {name: "Reject", exact: true}),
               "/api/run-events/" + first.id + "/reject", 200,
             ));
             assert(rejected.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
               rejected.event.proposalEventId === first.id && rejected.event.disposition === "REJECTED" &&
               rejected.event.adoptedArtifactRefId === null && !existsSync(join(work.repositoryRoot, path)),
               "rendered Reject did not settle exact refusal without a write");
-            // This negative uses an actual non-proposal event from this Run.
             const invalid = await request("POST", "/api/run-events/" + question.id + "/reject", {});
             invalidProposalGuard = {status: invalid.status, ...z.object({code: z.string(), message: z.string()}).parse(await invalid.json())};
             assert(invalidProposalGuard.status === 409 && invalidProposalGuard.code === "CURRENT_STATE_CONFLICT",
               "non-proposal rejection was not refused");
-            feedback.push(await send(run, firstFeedback, null));
+            feedback.push(await send(operator, firstFeedback, null));
             await page.getByText(firstReply, {exact: true}).first().waitFor({state: "visible"});
-            feedback.push(await send(run, secondFeedback, null));
+            feedback.push(await send(operator, secondFeedback, null));
           }
           const proposed = await wait("current rendered proposal " + stage, async () => {
-            const proposals = (await events(run)).filter(event => event.event.tag === "ARTIFACT_PROPOSAL_CREATED");
+            const proposals = (await events(operator)).filter(event => event.event.tag === "ARTIFACT_PROPOSAL_CREATED");
             return proposals.length === (stage === "R1" ? 2 : 1) ? proposals.at(-1)! : null;
           });
+          const outcome = await waitEvent(work, operator, "STAGE_OUTCOME_PROPOSED");
+          assert(outcome.event.tag === "STAGE_OUTCOME_PROPOSED" &&
+            canonicalJson(outcome.event.completion) === canonicalJson(completion),
+            "rendered proposed outcome differs from the exact stage completion");
           const proposalTrace = await settle(drive);
-          const proposing = await currentRun(work, run);
+          const proposing = await currentRun(work, operator);
           assert(proposing.providerSessionId !== null && !existsSync(join(work.repositoryRoot, path)),
             "proposal did not retain the session and unchanged canonical target");
-          const review = await waitForRenderedProposal(run, proposed);
+          const review = await inspectDraft();
           assert((await review.innerText()).includes(marker), "rendered current proposal differs from revised bytes");
-          const adopted = ArtifactRefSchema.parse(await clickCommand(
-            review.getByRole("button", {name: "Adopt", exact: true}),
-            "/api/run-events/" + proposed.id + "/adopt", 200,
-          ));
-          assert(adopted.workItemId === work.id && adopted.role === stage && adopted.repositoryPath === path &&
-            adopted.sha256 === hash(markdown) && readFileSync(join(work.repositoryRoot, path), "utf8") === markdown,
-            "rendered adoption did not publish exact governed bytes");
-          const proposalHistory = await events(run);
-          assert(proposalHistory.some(event => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-            event.event.proposalEventId === proposed.id && event.event.disposition === "ADOPTED" &&
-            event.event.adoptedArtifactRefId === adopted.id), "adoption lineage absent");
-          // Inspect the adopted document from the real current surface when it
-          // is represented as a secondary resource rather than inline material.
-          await review.waitFor({state: "hidden"});
-          const workspace = page.getByTestId("workflow-step-workspace");
-          const renderedMarker = workspace.getByText(marker, {exact: true}).first();
-          const documentActions = {
-            R1: "View Research document", R2: "View Requirements document",
-            DESIGN: "View Solution design document", PLAN: "View Implementation plan document",
-            R3: "Read readiness review",
-          } as const;
-          const open = page.getByRole("button", {name: documentActions[stage], exact: true});
-          await wait("current adopted material " + stage, async () =>
-            (await renderedMarker.isVisible() || await open.isVisible()) ? true : null);
-          if (!await renderedMarker.isVisible()) await open.click();
-          await renderedMarker.waitFor({state: "visible"});
-          const renderedArtifact = await workspace.innerText();
-          const back = page.getByRole("button", {name: "Back to Readiness review", exact: true});
-          const returnCurrent = page.getByRole("button", {name: "Return to " + stageLabels[stage], exact: true});
-          if (stage === "R3" && await back.isVisible()) await back.click();
-          else if (await returnCurrent.isVisible()) await returnCurrent.click();
-          const completion = StageCompletionSchema.parse({
-            stage, outcome: stage === "R1" ? "CONFIRMED" : stage === "R3" ? "READY_FOR_SIGNOFF" : "ACCEPTED",
-          });
-          const completionDrive = launch({
+          await review.getByRole("button", {name: "Back to workflow attempt", exact: true}).click();
+          // The conformance turn is launched before consent: ACCEPT admits it in
+          // the same durable transaction and the browser never submits it.
+          const conformanceDrive = launch({
             ...turn("Order lifecycle stage: " + stage, [{
               tag: "AGENT_MESSAGE_FINAL",
-              text: "Exact adopted output " + path + " at " + adopted.sha256 +
+              text: "Exact adopted output " + path + " at " + hash(markdown) +
                 " resolves the selected stage and prior feedback. " + (stage === "R1" ? answer + " " + firstFeedback + " " + secondFeedback : "") +
                 " Each declared task is independent on the committed baseline.", evidence: [],
             }]),
-            completion: {completion, path, sha256: adopted.sha256},
+            completion: {completion, path, sha256: hash(markdown)},
           });
-          const completing = RunSchema.parse(await clickCommand(
-            page.getByRole("button", {name: "Continue " + stageLabels[stage], exact: true}), startPath, 201,
+          const accept = page.getByTestId("stage-decision-accept");
+          await wait("current stage ACCEPT " + stage, async () => await accept.isEnabled() ? true : null);
+          const decision = RunEventSchema.parse(await clickCommand(
+            accept, workPath(work.id) + "/stage-decision", 200,
           ));
-          assert(completing.id !== run.id && completing.workItemId === work.id && completing.stage === stage,
-            "rendered Continue selected a foreign owner");
-          const completed = await waitRun(work, completing, "COMPLETED");
-          const completionTrace = await settle(completionDrive);
-          await waitForStageRunDrain(completing);
-          const history = await events(completed);
-          assert(completed.providerSessionId !== null && completed.providerSessionId !== proposing.providerSessionId &&
-            history.some(event => event.event.tag === "CONFORMANCE_PASSED" && event.event.outputArtifactRefIds.includes(adopted.id)) &&
-            history.some(event => event.event.tag === "STAGE_COMPLETED" && event.event.completion.stage === stage),
-            "rendered linked continuation did not establish actual conformance");
+          assert(decision.event.tag === "STAGE_DECISION_RECORDED" &&
+            decision.event.decision.tag === "ACCEPT" &&
+            decision.event.decision.outcomeEventId === outcome.id &&
+            decision.event.decision.target.tag === "PROPOSAL" &&
+            decision.event.decision.target.proposalEventId === proposed.id,
+            "rendered ACCEPT did not bind the exact current outcome and draft");
+          const conformance = await wait("internal conformance successor " + stage, async () => {
+            for (const candidate of await runs(work)) {
+              if (seenRuns.has(candidate.id) || candidate.stage !== stage || candidate.role !== "STAGE") continue;
+              const start = (await events(candidate)).find(event =>
+                event.event.tag === "STAGE_STARTED" && "acceptedDecisionEventId" in event.event &&
+                event.event.acceptedDecisionEventId === decision.id);
+              if (start !== undefined) return candidate;
+            }
+            return null;
+          });
+          seenRuns.add(conformance.id);
+          const conformanceHistory = await wait("conformance completion " + stage, async () => {
+            const history = await events(conformance);
+            return history.some(event => event.event.tag === "CONFORMANCE_PASSED") &&
+              history.some(event => event.event.tag === "STAGE_COMPLETED") ? history : null;
+          });
+          const conformanceTrace = await settle(conformanceDrive);
+          await waitForStageRunDrain(conformance);
+          const adopted = await wait("published exact artifact " + stage, async () => {
+            const artifacts = ArtifactRefSchema.array().parse(await json("GET", workPath(work.id) + "/artifacts"));
+            return artifacts.find(row => row.role === stage && row.repositoryPath === path &&
+              row.sha256 === hash(markdown)) ?? null;
+          });
+          assert(readFileSync(join(work.repositoryRoot, path), "utf8") === markdown,
+            "accepted publication did not write exact governed bytes");
+          const adoptionEvent = (await events(operator)).find(event =>
+            event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+            event.event.proposalEventId === proposed.id &&
+            event.event.disposition === "ADOPTED" &&
+            event.event.adoptedArtifactRefId === adopted.id);
+          assert(adoptionEvent !== undefined, "accepted draft publication lineage absent");
+          const proposalHistory = await events(operator);
           work = WorkItemSchema.parse(await json("GET", workPath(work.id)));
-          assert(work.stage === nextStages[stage], "rendered proposal lifecycle failed to promote");
+          assert(work.stage === nextStages[stage], "accepted stage did not promote automatically");
+          const nextOwner = stage === "R3" ? null : await wait("automatic next-stage owner " + nextStages[stage], async () => {
+            const candidate = (await runs(work)).find(row =>
+              row.stage === nextStages[stage] && row.role === "STAGE" && !seenRuns.has(row.id));
+            return candidate && ["RUNNING", "WAITING_FOR_INPUT"].includes(candidate.status) ? candidate : null;
+          });
+          if (nextOwner !== null) {
+            seenRuns.add(nextOwner.id);
+            operator = nextOwner;
+            // The automatic successor changes the exact stage owner. Converge
+            // the mounted view on that owner instead of retaining the accepted
+            // predecessor as the selected observation.
+            await page.reload();
+            await page.getByTestId("work-item-workspace").waitFor({state: "visible"});
+          }
           const nextLabel = work.stage === "AWAITING_SIGNOFF" ? "Approval" : stageLabels[nextStages[stage] as keyof typeof stageLabels];
           await page.getByTestId("workflow-rail").getByRole("button", {name: nextLabel, exact: true}).waitFor({state: "visible"});
           await wait("rendered current stage " + nextLabel, async () =>
             (await page.getByTestId("workflow-rail").getByRole("button", {name: nextLabel, exact: true}).getAttribute("aria-current")) === "step" ? true : null);
-          if (stage === "R1") {
-            // Exercise guarded Return in the same actual productive journey.
-            // The following R2 proposal must then own attention automatically.
-            const rail = page.getByTestId("workflow-rail");
-            const research = rail.getByRole("button", {name: "Research", exact: true});
-            const requirements = rail.getByRole("button", {name: "Requirements", exact: true});
-            await research.click();
-            await wait("deliberate Research inspection", async () =>
-              (await research.getAttribute("aria-pressed")) === "true" ? true : null);
-            if (!await renderedMarker.isVisible()) {
-              await page.getByRole("button", {name: "View Research document", exact: true}).click();
-              await renderedMarker.waitFor({state: "visible"});
-            }
-            const editor = page.getByLabel("Research document Markdown source");
-            if (!await editor.isVisible()) await page.getByRole("button", {name: "Edit", exact: true}).click();
-            await editor.waitFor({state: "visible"});
-            const unsaved = "Exact unsaved Research navigation witness.";
-            await editor.locator(".cm-line").first().click();
-            await editor.press("Control+End");
-            await page.keyboard.insertText("\n" + unsaved);
-            await editor.getByText(unsaved, {exact: true}).waitFor({state: "visible"});
-            const returnToRequirements = page.getByRole("button", {name: "Return to Requirements", exact: true});
-            const guard = page.getByRole("alertdialog", {name: "Discard unsaved Markdown?"});
-            await returnToRequirements.click();
-            await guard.waitFor({state: "visible"});
-            await guard.getByRole("button", {name: "Cancel", exact: true}).click();
-            await guard.waitFor({state: "hidden"});
-            assert(await editor.getByText(unsaved, {exact: true}).isVisible() &&
-              await research.getAttribute("aria-pressed") === "true",
-              "cancelled Return lost the historical draft or changed selected material");
-            await returnToRequirements.click();
-            await guard.waitFor({state: "visible"});
-            await guard.getByRole("button", {name: "Discard unsaved changes", exact: true}).click();
-            await wait("Return restores current Requirements selection", async () =>
-              (await requirements.getAttribute("aria-pressed")) === "true" ? true : null);
-            assert(readFileSync(join(work.repositoryRoot, path), "utf8") === markdown,
-              "discarded historical draft changed governed Research bytes");
-          }
-          stageResults.push({stage, next: work.stage, proposing, completed, adopted, proposalTrace, completionTrace, history,
-            proposalHistory, feedback, rejected, renderedArtifact, marker});
+          stageResults.push({stage, next: work.stage, operator, decision, outcome, adopted, adoptionEvent,
+            conformance, conformanceHistory, proposalTrace, conformanceTrace, history: proposalHistory,
+            proposalHistory, feedback, rejected, marker});
         }
+        assert(work.stage === "AWAITING_SIGNOFF", "the singular forward journey did not stop at sign-off");
+        assert(mutations.filter(value => value === "POST " + startPath).length === 1,
+          "productive progression used more than one explicit Start");
+        assert(!mutations.some(value => value.includes("/adopt")), "direct lifecycle Adopt remained in productive progression");
+        assert(!mutations.some(value => value.endsWith("/tasks/") || value.includes("/tasks/") && value.endsWith("/start")),
+          "routine manual task Start remained in productive progression");
         // This case ends before the explicit documentation Git commit.
-        // Await the real Approval observation, including its required refusal
-        // to sign off an uncommitted source; PV-APPROVAL owns the positive path.
         const approval = page.getByTestId("review-workspace");
         await approval.getByText("Approval package unavailable", {exact: true}).first().waitFor({
           state: "visible", timeout: 180_000,
@@ -2901,9 +2890,6 @@ try {
       } finally {
         await browser.close();
       }
-      // Closing a browser can abandon a response, not the daemon's admitted
-      // effectful read. Prove the fixture has drained before its short shutdown
-      // watchdog starts; never treat an outstanding operation as settled.
       await wait("rendered proposal HTTP operations drained",
         async () => daemon.http.server.pendingRequests === 0 ? true : null, 180_000);
       const currentDocuments = ArtifactRefSchema.array().parse(await json("GET", workPath(work.id) + "/lifecycle-artifacts"));
@@ -7008,11 +6994,35 @@ CREATE TABLE candidateReviewEvents (
           expectedCandidateHash: opened.event.candidateHash,
           expectedReviewSequence: opened.sequence,
         };
+        // Isolated inspection is a read-only preparation: it must not settle
+        // Acceptance, consume the hold, change the Approval or append an event.
+        const inspectionBefore = {
+          work: canonicalJson(WorkItemSchema.parse(await json("GET", workPath(work.id)))),
+          approval: canonicalJson(
+            ApprovalSchema.parse(
+              await json("GET", workPath(work.id) + "/current-approval"),
+            ),
+          ),
+          qa: canonicalJson(await qaHistory()),
+        };
         const copy = await json("POST", qaBase + "/qa/prepare-test-copy", {
           ...qaExpected,
           taskId: task.id,
           candidateEventId: member.id,
         });
+        const inspectionAfter = {
+          work: canonicalJson(WorkItemSchema.parse(await json("GET", workPath(work.id)))),
+          approval: canonicalJson(
+            ApprovalSchema.parse(
+              await json("GET", workPath(work.id) + "/current-approval"),
+            ),
+          ),
+          qa: canonicalJson(await qaHistory()),
+        };
+        assert(
+          canonicalJson(inspectionBefore) === canonicalJson(inspectionAfter),
+          "isolated test-copy inspection mutated WorkItem, Approval or QA history",
+        );
         if (typeof copy !== "string")
           throw new Error("Invalid test copy result");
         assert(
@@ -8437,8 +8447,9 @@ CREATE TABLE candidateReviewEvents (
               ).sha256,
             "browser proposal review mutated canonical source",
           );
-          // Exact adoption through the rendered decision handler, observed in the
-          // repository bytes and the persisted canonical artifact identity.
+          // Exact human ACCEPT through the rendered decision control. The
+          // committed consent publishes the draft and admits independent
+          // conformance; no direct lifecycle Adopt remains in the browser.
           const adoptWork = await create("Browser exact proposal adoption");
           const adoptPath = sources.workItemDocumentPath(
             "docs/order/work-items",
@@ -8446,56 +8457,123 @@ CREATE TABLE candidateReviewEvents (
             "R1",
           );
           const adoptMarkdown = stageMarkdown("R1");
+          const adoptCompletion = StageCompletionSchema.parse({
+            stage: "R1", outcome: "CONFIRMED",
+          });
           const adoptCase = launch({
             prompt: "Order lifecycle stage: R1",
             requiredContext: [sourceMarker],
             forbiddenContext: [dependencyMarker],
             steps: [],
             finalEvents: [
+              { tag: "AGENT_MESSAGE_FINAL", text: "Review the exact proposed R1 artifact.", evidence: [] },
               {
                 tag: "ARTIFACT_PROPOSAL_CREATED",
                 targetPath: adoptPath,
                 baseSha256: null,
                 role: "R1",
-                authorityLayer: "P1",
+                authorityLayer: null,
                 unifiedDiff: patchFor(adoptPath, adoptMarkdown),
                 rationale: "Browser exact adoption",
+                supersedesProposalEventId: null,
               },
+              { tag: "STAGE_OUTCOME_PROPOSED", completion: adoptCompletion },
             ],
           });
-          const adoptRun = await begin(adoptWork);
+          const adoptConformance = launch({
+            prompt: "Order lifecycle stage: R1",
+            requiredContext: [sourceMarker],
+            forbiddenContext: [dependencyMarker],
+            steps: [],
+            finalEvents: [{
+              tag: "AGENT_MESSAGE_FINAL",
+              text: "Exact adopted output is conformant on the committed baseline.",
+              evidence: [],
+            }],
+            completion: { completion: adoptCompletion, path: adoptPath, sha256: hash(adoptMarkdown) },
+          });
+          const mutationsBeforeAdopt = browserMutations.length;
+          await page.goto(base + "/?workItem=" + adoptWork.id);
+          await page
+            .getByTestId("work-item-workspace")
+            .waitFor({ state: "visible" });
+          const startButton = page.getByRole("button", { name: "Start Research", exact: true });
+          const [startResponse] = await Promise.all([
+            page.waitForResponse(response =>
+              response.request().method() === "POST" &&
+              new URL(response.url()).pathname === workPath(adoptWork.id) + "/runs"),
+            startButton.click(),
+          ]);
+          assert(startResponse.status() === 201, "rendered initial Start refused");
+          const adoptRun = RunSchema.parse(await startResponse.json());
+          assert(
+            adoptRun.workItemId === adoptWork.id &&
+              adoptRun.stage === "R1" &&
+              adoptRun.role === "STAGE",
+            "rendered initial Start selected a foreign owner",
+          );
           const adoptProposal = await waitEvent(
             adoptWork,
             adoptRun,
             "ARTIFACT_PROPOSAL_CREATED",
           );
+          const adoptOutcome = await waitEvent(adoptWork, adoptRun, "STAGE_OUTCOME_PROPOSED");
           await settle(adoptCase);
-          await page.goto(base + "/?workItem=" + adoptWork.id);
-          await page
-            .getByTestId("work-item-workspace")
-            .waitFor({ state: "visible" });
           await page
             .getByTestId("workflow-rail")
             .getByRole("button", { name: "Research", exact: true })
             .click();
+          const draftPreview = page.getByTestId("current-draft-preview");
+          await draftPreview.waitFor({ state: "visible" });
+          await draftPreview.getByTestId("inspect-current-draft").click();
           const adoptReview = page.getByTestId("proposal-review-workspace");
-          await adoptReview.waitFor({ state: "visible" });
           const adoptChanges = adoptReview.getByTestId("document-change-view");
+          await adoptChanges.getByTestId("document-change-region").first().waitFor({ state: "visible" });
           assert(
             ((await adoptChanges.textContent()) ?? "").includes(
               "Certified fixture proposition for R1",
             ),
             "adoption review did not render the exact proposal addition",
           );
+          await adoptReview.getByRole("button", {name: "Back to workflow attempt", exact: true}).click();
           assert(
             !existsSync(join(target, adoptPath)),
-            "proposal target existed before adoption",
+            "proposal target existed before acceptance",
           );
-          await adoptReview
-            .getByRole("button", { name: "Adopt", exact: true })
-            .click();
+          const adoptAccept = page.getByTestId("stage-decision-accept");
+          await wait("rendered stage ACCEPT enabled", async () =>
+            await adoptAccept.isEnabled() ? true : null);
+          const [decisionResponse] = await Promise.all([
+            page.waitForResponse(response =>
+              response.request().method() === "POST" &&
+              new URL(response.url()).pathname === workPath(adoptWork.id) + "/stage-decision"),
+            adoptAccept.click(),
+          ]);
+          assert(decisionResponse.status() === 200, "rendered stage ACCEPT refused");
+          const decision = RunEventSchema.parse(await decisionResponse.json());
+          if (
+            decision.event.tag !== "STAGE_DECISION_RECORDED" ||
+            decision.event.decision.tag !== "ACCEPT" ||
+            decision.event.decision.outcomeEventId !== adoptOutcome.id ||
+            decision.event.decision.target.tag !== "PROPOSAL" ||
+            decision.event.decision.target.proposalEventId !== adoptProposal.id
+          )
+            throw new Error("rendered ACCEPT did not bind the exact current outcome and draft");
+          const conformanceRun = await wait("rendered accepted conformance", async () => {
+            for (const row of await runs(adoptWork)) {
+              if (row.id === adoptRun.id || row.stage !== "R1") continue;
+              const start = (await events(row)).find(event =>
+                event.event.tag === "STAGE_STARTED" &&
+                "acceptedDecisionEventId" in event.event &&
+                event.event.acceptedDecisionEventId === decision.id);
+              if (start !== undefined) return row;
+            }
+            return null;
+          });
+          await settle(adoptConformance);
+          await waitForStageRunDrain(conformanceRun);
           const adoptedEvent = await wait(
-            "browser adoption disposition",
+            "browser publication disposition",
             async () => {
               const history = RunEventSchema.array().parse(
                 await json("GET", "/api/runs/" + adoptRun.id + "/events"),
@@ -8507,18 +8585,18 @@ CREATE TABLE candidateReviewEvents (
               );
             },
           );
-          assert(
-            adoptedEvent.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-              adoptedEvent.event.disposition === "ADOPTED" &&
-              adoptedEvent.event.proposalEventId === adoptProposal.id &&
-              adoptedEvent.event.adoptedArtifactRefId !== null,
-            "rendered Adopt was not persisted by the real decision owner",
-          );
+          if (
+            adoptedEvent.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
+            adoptedEvent.event.disposition !== "ADOPTED" ||
+            adoptedEvent.event.proposalEventId !== adoptProposal.id ||
+            adoptedEvent.event.adoptedArtifactRefId === null
+          )
+            throw new Error("rendered ACCEPT did not publish the exact accepted draft");
           const adoptedArtifactRefId = adoptedEvent.event.adoptedArtifactRefId;
           const adoptedBytes = readFileSync(join(target, adoptPath), "utf8");
           assert(
             adoptedBytes === adoptMarkdown,
-            "rendered Adopt did not write the exact proposal bytes",
+            "rendered ACCEPT did not write the exact proposal bytes",
           );
           const adoptedArtifacts = ArtifactRefSchema.array().parse(
             await json("GET", workPath(adoptWork.id) + "/artifacts"),
@@ -8532,15 +8610,17 @@ CREATE TABLE candidateReviewEvents (
               adoptedArtifact.sha256 === hash(adoptMarkdown),
             "adopted artifact identity differs from the written bytes",
           );
-          const adoptionMutations = browserMutations.filter(
-            (value: string): boolean => value.includes("/adopt"),
-          );
+          const adoptionMutations = browserMutations.slice(mutationsBeforeAdopt);
           assert(
             adoptionMutations.some(
               (value) =>
-                value === "POST /api/run-events/" + adoptProposal.id + "/adopt",
+                value === "POST /api/work-items/" + adoptWork.id + "/stage-decision",
             ),
-            "rendered Adopt did not invoke the real command handler",
+            "rendered stage ACCEPT did not invoke the real decision handler",
+          );
+          assert(
+            !adoptionMutations.some((value) => value.includes("/adopt")),
+            "obsolete direct Adopt control remained in the rendered adoption",
           );
           await request("POST", "/api/runs/" + adoptRun.id + "/cancel", {});
           browserObservations.adoption = {

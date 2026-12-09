@@ -1,4 +1,5 @@
 import { admitCurrentAcceptanceIdentity } from "../core/candidate-verification";
+import { canonicalJson } from "../core/canonical.ts";
 import {
   type ApprovalId,
   ArtifactRefSchema,
@@ -27,7 +28,9 @@ import {
 import { transitionWorkItem } from "../core/lifecycle.ts";
 import { recordStageEntry, stageEntryAnchor, writeStageEntryEvidence } from "./run-history.ts";
 import { settledStageWriteFenceIsAdmitted, type SettledStageWriteFence, type StageSaveRequest } from "../core/stage-admission";
-import { abortStageSave, beginStageSave, commitStageSave, proveStageSaveReadback } from "./stage-save.ts";
+import {
+  abortStageSave, beginStageSave, commitStageSave, prepareAnchorlessStageSettlement, proveStageSaveReadback,
+} from "./stage-save.ts";
 import {
   classifyExistingWorkItemSource,
   linkedRemediationIsAllowed,
@@ -721,7 +724,9 @@ const saveWorkItemSourceUnlocked = async (
   ) {
     throw new TypeError("WorkItem source manifest or target changed before write");
   }
-  const request = await beginStageSave(runtime, existing, { tag: "SOURCE" }, command.expectedSha256, proposedHash, fence);
+  const admission = await beginStageSave(runtime, existing, { tag: "SOURCE" }, command.expectedSha256, proposedHash, fence);
+  const anchorless = admission !== null && "tag" in admission ? admission : null;
+  const request: StageSaveRequest | null = admission !== null && !("tag" in admission) ? admission : null;
   let result: ExpectedHashWriteResult;
   try {
     result = replaceWorkItemSourceFile(sourceRepositoryRoot, sourcePath, command.expectedSha256, command.markdown, request?.id);
@@ -772,6 +777,39 @@ const saveWorkItemSourceUnlocked = async (
     concernIds: source.metadata.concernIds,
     ...lifecycle,
   });
+  if (anchorless !== null) {
+    const preparation = await prepareAnchorlessStageSettlement(
+      runtime, existing, anchorless, next, "R1",
+      {
+        tag: "SOURCE_CHANGED", priorSourceSha256: existing.sourceSha256, sourceSha256: next.sourceSha256,
+        saveRequestEventId: null,
+      },
+      source,
+    );
+    const schedule = settlePublishedSourceMutation(runtime, existing, "source Save", () => {
+      if (canonicalJson(loadWorkItem(runtime.database, existing.id)) !== canonicalJson(existing))
+        throw new TypeError("source Save owner changed before anchorless settlement");
+      const observed = readWorkItemSource(sourceRepositoryRoot, sourcePath);
+      if (
+        observed.sha256 !== result.sha256 ||
+        observed.markdown !== command.markdown ||
+        observed.metadata.id !== existing.id
+      )
+        throw new TypeError("source publication identity changed before anchorless settlement");
+      if (JSON.stringify(readProjectManifestSnapshot(sourceRepositoryRoot).manifest) !== JSON.stringify(project.manifest))
+        throw new TypeError("source manifest changed before anchorless settlement");
+      if (sha256(readWorkingTreeFile(sourceRepositoryRoot, sourcePath)) !== source.sha256)
+        throw new TypeError("source publication bytes changed before anchorless settlement");
+      updateWorkItemSourceProjection(runtime.database, next);
+      if (classification.disposition === "UPDATED") {
+        const approval = loadCurrentApprovalForWorkItem(runtime.database, existing.id);
+        if (approval !== null) blockExecutionTasksForApproval(runtime.database, approval.id);
+      }
+      return preparation.commit();
+    });
+    schedule();
+    return result;
+  }
   settlePublishedSourceMutation(runtime, existing, "source Save", () => {
     if (request === null) requireOwner(existing);
     const observed = readWorkItemSource(sourceRepositoryRoot, sourcePath);

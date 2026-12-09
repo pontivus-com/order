@@ -1126,12 +1126,14 @@ const stageEvidenceSchema = z
       work: WorkItemSchema,
       stageResults: z.array(z.strictObject({
         stage: z.enum(["R1", "R2", "DESIGN", "PLAN", "R3"]),
-        next: z.string(), proposing: RunSchema, completed: RunSchema, adopted: ArtifactRefSchema,
+        next: z.string(), operator: RunSchema, decision: RunEventSchema, outcome: RunEventSchema,
+        adopted: ArtifactRefSchema, adoptionEvent: RunEventSchema,
+        conformance: RunSchema, conformanceHistory: z.array(RunEventSchema),
         proposalTrace: z.array(z.record(z.string(), z.unknown())),
-        completionTrace: z.array(z.record(z.string(), z.unknown())),
+        conformanceTrace: z.array(z.record(z.string(), z.unknown())),
         history: z.array(RunEventSchema), proposalHistory: z.array(RunEventSchema),
         feedback: z.array(RunEventSchema), rejected: RunEventSchema.nullable(),
-        renderedArtifact: z.string().min(1), marker: z.string().min(1),
+        marker: z.string().min(1),
       })).length(5),
       currentDocuments: z.array(ArtifactRefSchema),
       initialSource: WorkItemSourceSnapshotSchema, finalSource: WorkItemSourceSnapshotSchema,
@@ -4240,29 +4242,47 @@ describe(mandatoryTitle, () => {
     expect(proof.stageResults.map(row => [row.stage, row.next])).toEqual([
       ["R1", "R2"], ["R2", "DESIGN"], ["DESIGN", "PLAN"], ["PLAN", "R3"], ["R3", "AWAITING_SIGNOFF"],
     ]);
-    const expectedMutations: string[] = [];
+    const start = "POST /api/work-items/" + proof.work.id + "/runs";
+    const decisionPath = "POST /api/work-items/" + proof.work.id + "/stage-decision";
+    const expectedMutations: string[] = [start];
     for (const row of proof.stageResults) {
-      const start = "POST /api/work-items/" + proof.work.id + "/runs";
-      expectedMutations.push(start);
-      expect(row.proposing.workItemId).toBe(proof.work.id);
-      expect(row.completed.workItemId).toBe(proof.work.id);
+      expect(row.operator.workItemId).toBe(proof.work.id);
+      expect(row.operator.stage).toBe(row.stage);
+      expect(row.conformance.workItemId).toBe(proof.work.id);
+      expect(row.conformance.stage).toBe(row.stage);
+      expect(row.conformance.id).not.toBe(row.operator.id);
       expect(row.adopted.workItemId).toBe(proof.work.id);
-      expect(row.completed.status).toBe("COMPLETED");
-      expect(row.proposing.id).not.toBe(row.completed.id);
-      expect(row.proposing.providerSessionId).not.toBe(row.completed.providerSessionId);
       expect(row.adopted.sha256).toMatch(/^sha256:[a-f0-9]{64}$/);
-      expect(row.renderedArtifact).toContain(row.marker);
+      // Exactly one human ACCEPT at this owner, bound to the exact current
+      // outcome and unaccepted draft; no second decision, Adopt or Continue.
+      const decisionEvent = row.decision.event;
+      if (decisionEvent.tag !== "STAGE_DECISION_RECORDED")
+        throw new Error("producer did not record an exact stage decision");
+      const outcomeEvent = row.outcome.event;
+      if (outcomeEvent.tag !== "STAGE_OUTCOME_PROPOSED")
+        throw new Error("producer did not record an exact stage outcome");
+      const adoption = row.adoptionEvent.event;
+      if (adoption.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED")
+        throw new Error("accepted draft has no exact publication disposition");
+      expect(decisionEvent.decision).toEqual({
+        tag: "ACCEPT", outcomeEventId: row.outcome.id,
+        target: {tag: "PROPOSAL", proposalEventId: adoption.proposalEventId},
+      });
+      expect(outcomeEvent.completion.stage).toBe(row.stage);
       expect(proof.currentDocuments).toContainEqual(row.adopted);
-      expect(row.completionTrace.filter(event => event.kind === "normal")).toHaveLength(1);
-      expect(row.history.some(event => event.event.tag === "CONFORMANCE_PASSED" &&
+      expect(row.conformanceTrace.filter(event => event.kind === "normal")).toHaveLength(1);
+      expect(row.conformanceHistory.some(event => event.event.tag === "CONFORMANCE_PASSED" &&
         event.event.outputArtifactRefIds.includes(row.adopted.id))).toBe(true);
-      expect(row.history.some(event => event.event.tag === "STAGE_COMPLETED" &&
+      expect(row.conformanceHistory.some(event => event.event.tag === "STAGE_COMPLETED" &&
         event.event.completion.stage === row.stage)).toBe(true);
       const proposals = row.proposalHistory.filter(event => event.event.tag === "ARTIFACT_PROPOSAL_CREATED");
-      const final = proposals.at(-1)!;
-      expect(row.proposalHistory.some(event => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-        event.event.proposalEventId === final.id && event.event.disposition === "ADOPTED" &&
-        event.event.adoptedArtifactRefId === row.adopted.id)).toBe(true);
+      const finalProposal = proposals.at(-1);
+      if (finalProposal === undefined) throw new Error("no proposal was recorded");
+      expect(finalProposal.id).toBe(adoption.proposalEventId);
+      expect(adoption.disposition).toBe("ADOPTED");
+      expect(adoption.adoptedArtifactRefId).toBe(row.adopted.id);
+      expect(row.history.some(event => event.event.tag === "STAGE_DECISION_RECORDED" &&
+        event.event.decision.tag === "ACCEPT")).toBe(true);
       if (row.stage === "R1") {
         expect(proposals).toHaveLength(2);
         expect(row.proposalTrace.filter(event => event.kind === "normal")).toHaveLength(4);
@@ -4275,23 +4295,25 @@ describe(mandatoryTitle, () => {
           tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", proposalEventId: proposals[0]!.id,
           disposition: "REJECTED", adoptedArtifactRefId: null,
         });
-        expect(row.feedback.every(event => event.runId === row.proposing.id && row.proposalHistory.some(actual => actual.id === event.id))).toBe(true);
+        expect(row.feedback.every(event => event.runId === row.operator.id && row.proposalHistory.some(actual => actual.id === event.id))).toBe(true);
         expect(row.rejected!.sequence).toBeLessThan(row.feedback[1]!.sequence);
         expect(row.feedback[1]!.sequence).toBeLessThan(row.feedback[2]!.sequence);
-        expect(row.feedback[2]!.sequence).toBeLessThan(final.sequence);
-        expectedMutations.push("POST /api/runs/" + row.proposing.id + "/input",
+        expect(row.feedback[2]!.sequence).toBeLessThan(proposals.at(-1)!.sequence);
+        expectedMutations.push("POST /api/runs/" + row.operator.id + "/input",
           "POST /api/run-events/" + proposals[0]!.id + "/reject",
-          "POST /api/runs/" + row.proposing.id + "/input",
-          "POST /api/runs/" + row.proposing.id + "/input");
+          "POST /api/runs/" + row.operator.id + "/input",
+          "POST /api/runs/" + row.operator.id + "/input");
       } else {
         expect(proposals).toHaveLength(1);
         expect(row.feedback).toEqual([]);
         expect(row.rejected).toBeNull();
         expect(row.proposalTrace.filter(event => event.kind === "normal")).toHaveLength(1);
       }
-      expectedMutations.push("POST /api/run-events/" + final.id + "/adopt", start);
+      expectedMutations.push(decisionPath);
     }
     expect(proof.mutations).toEqual(expectedMutations);
+    expect(proof.mutations.filter(value => value === start)).toHaveLength(1);
+    expect(proof.mutations.some(value => value.includes("/adopt"))).toBe(false);
     expect(proof.finalSource.sha256).toBe(proof.initialSource.sha256);
     expect(proof.invalidProposalGuard.status).toBe(409);
     expect(proof.invalidProposalGuard.code).toBe("CURRENT_STATE_CONFLICT");
@@ -4761,16 +4783,22 @@ describe(mandatoryTitle, () => {
       /^artifact_[0-9a-f-]{36}$/,
     );
     expect(observed.adoption.sha256).toMatch(/^sha256:[a-f0-9]{64}$/);
+    // The exact human stage ACCEPT owns publication and conformance; neither
+    // the rendered adoption nor the whole browser journey uses direct Adopt.
     expect(observed.adoption.mutations).toContainEqual(
       expect.stringMatching(
-        /^POST \/api\/run-events\/event_[0-9a-f-]{36}\/adopt$/,
+        /^POST \/api\/work-items\/work_[0-9a-f-]{36}\/stage-decision$/,
       ),
+    );
+    expect(observed.adoption.mutations.some(value => value.includes("/adopt"))).toBe(
+      false,
     );
     expect(proof.mutations).toContainEqual(
       expect.stringMatching(
-        /^POST \/api\/run-events\/event_[0-9a-f-]{36}\/adopt$/,
+        /^POST \/api\/work-items\/work_[0-9a-f-]{36}\/stage-decision$/,
       ),
     );
+    expect(proof.mutations.some(value => value.includes("/adopt"))).toBe(false);
     // Settings recovery renders the exact manifest diagnosis and admits no
     // repository connect from the legacy manifest.
     expect(observed.settingsRecovery.diagnosis).toBe(

@@ -928,16 +928,11 @@ const routeApi = async (
     );
     if ("expectedSaveRequestEventId" in body) {
       const item = getWorkItem(runtime, body.workItemId);
-      const result = await reconcileStageSave(runtime, item.id, body.expectedSaveRequestEventId);
-      // Recovery is scoped to the exact retained request. Re-establish
-      // ordinary repository convergence only after all Save custody is settled.
-      if (runtime.repositorySourceAttention.has(item.repositoryRoot) &&
-          !listWorkItems(runtime, true).some((candidate) =>
-            candidate.repositoryRoot === item.repositoryRoot && pendingStageSave(runtime, candidate.id) !== null)) {
-        await reconcileCoherentRepositorySources(runtime, [item.repositoryRoot]);
-        if (!runtime.repositorySourceAttention.has(item.repositoryRoot)) requestCoalescedRefill(runtime);
-      }
-      return jsonResponse(result);
+      // Scoped recovery settles only the exact retained §10 Save request.
+      // It never admits ordinary repository reconciliation, attention changes
+      // or a productive wake as an implicit side effect (P6 §18). Subsequent
+      // convergence belongs to the ordinary owner on its own admission.
+      return jsonResponse(await reconcileStageSave(runtime, item.id, body.expectedSaveRequestEventId));
     }
     return jsonResponse(
       "workItemId" in body

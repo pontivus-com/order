@@ -130,7 +130,6 @@ const startLabelForStage = (stage: WorkItem["stage"]): string =>
 export const WorkItemWorkspace = ({
   workItem,
   schemas,
-  selectedWorkItemFetching,
   selectedWorkItemUpdatedAt,
   selectedWorkItemError,
   contextOpen,
@@ -219,15 +218,12 @@ export const WorkItemWorkspace = ({
     qaApprovals,
     qaHistories,
     allReviewEvents,
-    explicitApproval,
     selectedApproval,
     selectedApprovalUnresolved,
     selectedApprovalArtifactsQuery,
     runs,
     executionApprovalId,
     acceptanceApprovalId,
-    inspectionApprovalId,
-    inspectionTasksQuery,
     inspectionTasksObservation,
     inspectionTasks,
   } = useWorkItemInspectionObservation({

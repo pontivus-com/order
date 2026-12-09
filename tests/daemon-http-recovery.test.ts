@@ -7,6 +7,7 @@ import {
   createFakeOpenCode,
   createFakeOpenCodeWithOutputs,
   createRepository,
+  daemonHttpHarness,
   ensureFixtureDist,
   evidenceConfirmationFault,
   providerEnvironment,
@@ -531,6 +532,568 @@ try {
       returnedBeforeRelease: true,
       startedEvent: "STAGE_STARTED",
     });
+  });
+
+  it("API-T01 admits only initial Start and exact stage recovery over HTTP", () => {
+    const repository = createRepository();
+    const state = tempDir("order-http-api-t01-");
+    const binary = createFakeOpenCode("stage-invalid-batch");
+    ensureFixtureDist();
+    const output = bunEval(`var runControl = runControl ?? await import("./src/daemon/run-control.ts");
+
+      const fs = await import("node:fs");
+      const sql = await import("./src/shell/sqlite.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const runStore = await import("./src/daemon/run.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(database, ${JSON.stringify(state)}, process.env, {
+        version: 4, model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+        repositoryRoots: [${JSON.stringify(repository)}], referenceRoots: [],
+      });
+      const a = (await coord.createWorkItem(runtime, {
+        projectId: "fixture", schemaId: "change-v1", title: "t01 initial", concernIds: ["shell"],
+      })).id;
+      const snapshot = (id) => JSON.stringify({
+        item: coord.getWorkItem(runtime, id),
+        runs: coord.listRuns(runtime, id),
+        events: coord.listRuns(runtime, id).flatMap((run) => coord.listRunEvents(runtime, run.id)),
+      });
+      ${daemonHttpHarness()}
+      try {
+        const postStart = (id, body, query) => send("POST", "/api/work-items/" + id + "/runs" + (query ?? ""), body);
+        const initial = snapshot(a);
+        httpOwner.settingsMutationActive = true;
+        const readiness = await postStart(a, { mode: "INTERACTIVE" });
+        const readinessUnchanged = snapshot(a) === initial;
+        httpOwner.settingsMutationActive = false;
+        const forbidden = await postStart(a, { mode: "AUTOMATIC" });
+        const entryField = await postStart(a, { mode: "INTERACTIVE", entryEventId: "event_33333333-3333-4333-8333-333333333333" });
+        const decisionField = await postStart(a, { mode: "INTERACTIVE", acceptedDecisionEventId: "event_22222222-2222-4222-8222-222222222222" });
+        const malformed = await postStart(a, "{");
+        const queryRefused = await postStart(a, { mode: "INTERACTIVE" }, "?unexpected=1");
+        const foreign = await postStart("work_00000000-0000-4000-8000-000000000000", { mode: "INTERACTIVE" });
+        const refusalsUnchanged = snapshot(a) === initial;
+        const started = await postStart(a, { mode: "INTERACTIVE" });
+        const run = await started.json();
+        const afterStart = snapshot(a);
+        const item = coord.getWorkItem(runtime, a);
+        const startedEvent = coord.listRunEvents(runtime, run.id)[0]?.event ?? null;
+        const readback = await (await send("GET", "/api/work-items/" + a)).json();
+        const runsReadback = await (await send("GET", "/api/work-items/" + a + "/runs")).json();
+        const eventsReadback = await (await send("GET", "/api/runs/" + run.id + "/events")).json();
+        const duplicate = await postStart(a, { mode: "INTERACTIVE" });
+        const duplicateUnchanged = snapshot(a) === afterStart;
+        await Promise.all([...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)));
+        const failed = coord.getRun(runtime, run.id);
+        const beforeRetryRefusals = snapshot(a);
+        const wrongRetry = await postStart(a, { mode: "INTERACTIVE", continueFromRunId: "run_00000000-0000-4000-8000-000000000000", expectedAdoptedArtifactRefId: null });
+        const incompleteRetry = await postStart(a, { mode: "INTERACTIVE", continueFromRunId: run.id });
+        const refusalUnchanged = snapshot(a) === beforeRetryRefusals;
+        const retry = await postStart(a, { mode: "INTERACTIVE", continueFromRunId: run.id, expectedAdoptedArtifactRefId: null });
+        const retryBody = await retry.json();
+        const retryRun = retry.status === 201 ? coord.getRun(runtime, retryBody.id) : null;
+        const retryStarted = retryRun === null ? null : coord.listRunEvents(runtime, retryRun.id)[0]?.event ?? null;
+        const b = (await coord.createWorkItem(runtime, {
+          projectId: "fixture", schemaId: "change-v1", title: "t01 terminal", concernIds: ["shell"],
+        })).id;
+        sql.promoteIdeaToR1(database, b);
+        const terminal = runStore.insertRun(runtime, {
+          id: rt.newRunId(), workItemId: b, executionTaskId: null, stage: "R1", mode: "INTERACTIVE", role: "STAGE",
+          triggerEventId: null, status: "FAILED", attempt: 1, baselineCommit: "a".repeat(40),
+          contextHash: rt.sha256Text("terminal"), providerSessionId: null,
+          terminalClassification: "PRECONDITION_FAILED", startedAt: rt.nowIsoDateTime(), endedAt: rt.nowIsoDateTime(),
+        });
+        runStore.appendRunEvent(runtime, terminal.id, { tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: terminal.contextHash });
+        const beforeTerminal = snapshot(b);
+        const wrongTerminal = await postStart(b, { mode: "INTERACTIVE", expectedTerminalRunId: "run_00000000-0000-4000-8000-000000000000" });
+        const wrongTerminalUnchanged = snapshot(b) === beforeTerminal;
+        const independent = await postStart(b, { mode: "INTERACTIVE", expectedTerminalRunId: terminal.id });
+        const independentBody = await independent.json();
+        const independentRun = independent.status === 201 ? coord.getRun(runtime, independentBody.id) : null;
+        const independentStarted = independentRun === null ? null : coord.listRunEvents(runtime, independentRun.id)[0]?.event ?? null;
+        for (const id of [a, b]) {
+          for (const value of coord.listRuns(runtime, id)) {
+            if (value.status === "RUNNING" || value.status === "WAITING_FOR_INPUT") await runControl.cancelRun(runtime, value.id);
+          }
+        }
+        await Promise.all([...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)));
+        for (const id of [a, b]) {
+          for (const value of coord.listRuns(runtime, id)) {
+            if (runtime.activeProviders.has(value.id) || runtime.activeProviderDrains.has(value.id)) await runStore.stopActiveProvider(runtime, value.id);
+          }
+        }
+        console.log(JSON.stringify({
+          readiness: readiness.status, readinessUnchanged,
+          refusals: [forbidden.status, entryField.status, decisionField.status, malformed.status, queryRefused.status, foreign.status],
+          refusalsUnchanged, startStatus: started.status, runId: run.id, runStage: run.stage, runMode: run.mode,
+          itemStage: item.stage, itemStatus: item.status,
+          startedEvent, readbackStage: readback.stage, runsReadback: runsReadback.some((value) => value.id === run.id),
+          eventsReadback: eventsReadback.map((value) => value.event.tag),
+          duplicate: duplicate.status, duplicateUnchanged, failedStatus: failed.status,
+          wrongRetry: wrongRetry.status, incompleteRetry: incompleteRetry.status, retry: retry.status,
+          retryContinuedFrom: "continuedFromRunId" in (retryStarted ?? {}) ? retryStarted.continuedFromRunId : null,
+          retryAttempt: retryRun?.attempt ?? null,
+          refusalUnchanged, wrongTerminal: wrongTerminal.status, wrongTerminalUnchanged,
+          independent: independent.status,
+          independentNoLink: "continuedFromRunId" in (independentStarted ?? {}) ? independentStarted.continuedFromRunId : null,
+          independentAttempt: independentRun?.attempt ?? null,
+        }));
+      } finally { await http.stop(); database.close(); }
+    `, providerEnvironment(binary, state)) as {
+      readiness: number; readinessUnchanged: boolean; refusals: number[]; refusalsUnchanged: boolean;
+      startStatus: number; runId: string; runStage: string; runMode: string; itemStage: string; itemStatus: string;
+      startedEvent: { tag: string; stage: string; mode: string; entryEventId: string; initialEntry: boolean;
+        continuedFromRunId?: string; acceptedDecisionEventId?: string } | null;
+      readbackStage: string; runsReadback: boolean; eventsReadback: string[];
+      duplicate: number; duplicateUnchanged: boolean; failedStatus: string;
+      wrongRetry: number; incompleteRetry: number; retry: number; retryContinuedFrom: string | null;
+      retryAttempt: number | null; refusalUnchanged: boolean;
+      wrongTerminal: number; wrongTerminalUnchanged: boolean; independent: number;
+      independentNoLink: string | null; independentAttempt: number | null;
+    };
+    expect(output.readiness).toBe(409);
+    expect(output.readinessUnchanged).toBe(true);
+    expect(output.refusals).toEqual([400, 400, 400, 400, 400, 404]);
+    expect(output.refusalsUnchanged).toBe(true);
+    expect(output.startStatus).toBe(201);
+    expect(output.runId).toMatch(/^run_/);
+    expect(output).toMatchObject({ runStage: "R1", runMode: "INTERACTIVE", itemStage: "R1", itemStatus: "ACTIVE" });
+    expect(output.startedEvent).toMatchObject({ tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", initialEntry: true });
+    expect(output.startedEvent?.entryEventId).toMatch(/^event_/);
+    expect(output.startedEvent).not.toHaveProperty("continuedFromRunId");
+    expect(output.startedEvent).not.toHaveProperty("acceptedDecisionEventId");
+    expect(output.readbackStage).toBe("R1");
+    expect(output.runsReadback).toBe(true);
+    expect(output.eventsReadback).toContain("STAGE_STARTED");
+    expect(output.duplicate).toBe(409);
+    expect(output.duplicateUnchanged).toBe(true);
+    expect(output.failedStatus).toBe("FAILED");
+    expect([output.wrongRetry, output.incompleteRetry]).toEqual([404, 400]);
+    expect(output.retry).toBe(201);
+    expect(output.retryContinuedFrom).toBe(output.runId);
+    expect(output.retryAttempt).toBe(2);
+    expect(output.refusalUnchanged).toBe(true);
+    expect(output.wrongTerminal).toBe(404);
+    expect(output.wrongTerminalUnchanged).toBe(true);
+    expect(output.independent).toBe(201);
+    expect(output.independentNoLink).toBeNull();
+    expect(output.independentAttempt).toBe(2);
+  });
+
+  it("API-T06 preserves observational lifecycle reads and rejects inadmissible HTTP commands", () => {
+    const repository = createRepository();
+    const state = tempDir("order-http-api-t06-");
+    ensureFixtureDist();
+    const output = bunEval(`
+      ${seedSignoffScript(repository, state)}
+      const fs = await import("node:fs");
+      const b = (await coord.createWorkItem(runtime, {
+        projectId: "fixture", schemaId: "change-v1", title: "t06 archive", concernIds: ["shell"],
+      })).id;
+      ${daemonHttpHarness()}
+      try {
+        const snapshot = () => JSON.stringify({
+          item: coord.getWorkItem(runtime, work),
+          runs: coord.listRuns(runtime, work),
+          events: coord.listRuns(runtime, work).flatMap((run) => coord.listRunEvents(runtime, run.id)),
+          approvals: sql.loadApprovals(database, work),
+          source: fs.readFileSync(repositoryRoot + "/" + coord.getWorkItem(runtime, work).sourcePath, "utf8"),
+          itemB: coord.getWorkItem(runtime, b), runsB: coord.listRuns(runtime, b),
+        });
+        const initial = snapshot();
+        const get = (path, extra) => send("GET", path, undefined, extra);
+        const current = await (await get("/api/work-items/" + work)).json();
+        const runsRead = await (await get("/api/work-items/" + work + "/runs")).json();
+        const artifacts = await (await get("/api/work-items/" + work + "/artifacts")).json();
+        const lifecycleArtifacts = await (await get("/api/work-items/" + work + "/lifecycle-artifacts")).json();
+        const sourceRead = await (await get("/api/work-items/" + work + "/source")).json();
+        const approvalsRead = await (await get("/api/work-items/" + work + "/approvals")).json();
+        const currentApproval = await (await get("/api/work-items/" + work + "/current-approval")).json();
+        const approvalArtifacts = await (await get("/api/work-items/" + work + "/approvals/" + approval.id + "/artifacts")).json();
+        const terminalRun = coord.listRuns(runtime, work).find((value) => value.stage === "R3" && value.status === "COMPLETED");
+        const terminalEvents = await (await get("/api/runs/" + terminalRun.id + "/events")).json();
+        const tasksRead = await (await get("/api/work-items/" + work + "/tasks")).json();
+        const readsUnchanged = snapshot() === initial;
+        const unauthenticated = await fetch(http.bind.origin + "/api/work-items/" + work);
+        const wrongOrigin = await send("PATCH", "/api/work-items/" + work + "/archive", { expectedArchived: false, archived: true }, { origin: "http://127.0.0.1:1" });
+        const malformed = await send("PATCH", "/api/work-items/" + work + "/archive", "{");
+        const unknownQuery = await get("/api/work-items/" + work + "/tasks?unexpected=1");
+        const duplicateQuery = await get("/api/work-items/" + work + "/approvals/" + approval.id + "/artifacts?taskId=x&taskId=y");
+        httpOwner.settingsMutationActive = true;
+        const readinessRefused = await send("PATCH", "/api/work-items/" + work + "/archive", { expectedArchived: false, archived: true });
+        httpOwner.settingsMutationActive = false;
+        const productiveReopen = await send("POST", "/api/work-items/" + work + "/runs", { mode: "INTERACTIVE" });
+        const refusalsUnchanged = snapshot() === initial;
+        const archive = await send("PATCH", "/api/work-items/" + b + "/archive", { expectedArchived: false, archived: true });
+        const archived = coord.getWorkItem(runtime, b).archived;
+        const restored = await send("PATCH", "/api/work-items/" + b + "/archive", { expectedArchived: true, archived: false });
+        const noProductiveReopen = snapshot() === initial &&
+          coord.listRuns(runtime, b).length === 0 &&
+          coord.getWorkItem(runtime, b).stage === "IDEA" &&
+          coord.listRuns(runtime, work).length === runsRead.length &&
+          coord.getWorkItem(runtime, work).stage === "EXECUTION";
+        console.log(JSON.stringify({
+          currentStage: current.stage, runsRead: runsRead.length,
+          artifacts: artifacts.length, lifecycleArtifacts: lifecycleArtifacts.length,
+          lifecycleArtifactsExpected: (await coord.listCurrentLifecycleArtifacts(runtime, work)).length,
+          sourceSha256: sourceRead.sha256, approvals: approvalsRead.length,
+          currentApprovalId: currentApproval?.id ?? null, approvalArtifacts: approvalArtifacts.length,
+          terminalTags: terminalEvents.map((value) => value.event.tag), tasks: tasksRead.length,
+          readsUnchanged, statuses: [unauthenticated.status, wrongOrigin.status, malformed.status, unknownQuery.status, duplicateQuery.status, readinessRefused.status, productiveReopen.status],
+          refusalsUnchanged, archive: archive.status, archived, restored: restored.status,
+          noProductiveReopen,
+        }));
+      } finally { await http.stop(); database.close(); }
+    `, providerEnvironment(createFakeOpenCode("fix"), state)) as {
+      currentStage: string; runsRead: number; artifacts: number; lifecycleArtifacts: number; lifecycleArtifactsExpected: number;
+      sourceSha256: string; approvals: number; currentApprovalId: string | null; approvalArtifacts: number;
+      terminalTags: string[]; tasks: number; readsUnchanged: boolean; statuses: number[];
+      refusalsUnchanged: boolean; archive: number; archived: boolean; restored: number; noProductiveReopen: boolean;
+    };
+    expect(output.currentStage).toBe("EXECUTION");
+    expect(output.runsRead).toBeGreaterThan(0);
+    expect(output.artifacts).toBeGreaterThan(0);
+    expect(output.lifecycleArtifacts).toBe(output.lifecycleArtifactsExpected);
+    expect(output.sourceSha256).toMatch(/^sha256:/);
+    expect(output.approvals).toBe(1);
+    expect(output.currentApprovalId).toMatch(/^approval_/);
+    expect(output.approvalArtifacts).toBeGreaterThan(0);
+    expect(output.terminalTags).toContain("STAGE_COMPLETED");
+    expect(output.tasks).toBeGreaterThan(0);
+    expect(output.readsUnchanged).toBe(true);
+    expect(output.statuses).toEqual([401, 403, 400, 400, 400, 409, 409]);
+    expect(output.refusalsUnchanged).toBe(true);
+    expect(output.archive).toBe(200);
+    expect(output.archived).toBe(true);
+    expect(output.restored).toBe(200);
+    expect(output.noProductiveReopen).toBe(true);
+  });
+
+  it("API-T02 enforces exact proposal consent and discard over HTTP", () => {
+    const repository = createRepository();
+    const state = tempDir("order-http-api-t02-");
+    const binary = createFakeOpenCode("stage-invalid-batch");
+    ensureFixtureDist();
+    const output = bunEval(`var runControl = runControl ?? await import("./src/daemon/run-control.ts");
+
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const repository = ${JSON.stringify(repository)};
+      const sql = await import("./src/shell/sqlite.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const repo = await import("./src/shell/repository.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const runStore = await import("./src/daemon/run.ts");
+      const instructionBinding = await import("./src/daemon/instruction-binding.ts");
+      const sourceCore = await import("./src/core/work-item-source.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(database, ${JSON.stringify(state)}, process.env, {
+        version: 4, model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+        repositoryRoots: [${JSON.stringify(repository)}], referenceRoots: [],
+      });
+      const model = { providerID: "opencode", id: "glm-5.3-flash-free" };
+      const instructionMarkdown = "# Fixture instruction\\n";
+      const instructionHash = rt.sha256Text(instructionMarkdown);
+      const mkdirTarget = (target) => fs.mkdirSync(path.join(repository, path.dirname(target)), { recursive: true });
+      const makeRun = (stage) => {
+        const item = coord.getWorkItem(runtime, stage.work);
+        const run = runStore.insertRun(runtime, {
+          id: rt.newRunId(), workItemId: item.id, executionTaskId: null, stage: stage.name, mode: "INTERACTIVE",
+          role: "STAGE", triggerEventId: null, status: "RUNNING", attempt: 1, baselineCommit: stage.baseline,
+          contextHash: rt.sha256Text(stage.name + " context"), providerSessionId: null,
+          terminalClassification: null, startedAt: rt.nowIsoDateTime(), endedAt: null,
+        });
+        instructionBinding.recordInstructionBinding(runtime, run, {
+          workItemId: item.id, approvalId: null, executionTaskId: null, baselineCommit: stage.baseline,
+          configurationSha256: instructionHash, origin: "NEW_STAGE",
+          legacyPredecessorRunId: null, legacyTriggerEventId: null,
+          methods: [{ kind: "CHANGE", stage: stage.name, role: "STAGE", qa: false, model,
+            modelOrigin: "ASSIGNMENT",
+            prompt: { id: "fixture", sha256: instructionHash, markdown: instructionMarkdown },
+            skills: [] }],
+        });
+        runStore.appendRunEvent(runtime, run.id, { tag: "STAGE_STARTED", stage: stage.name, mode: "INTERACTIVE", contextHash: run.contextHash });
+        return run;
+      };
+      const createStage = async (title, stageName) => {
+        const created = await coord.createWorkItem(runtime, {
+          projectId: "fixture", schemaId: "change-v1", title, concernIds: ["shell"],
+        });
+        sql.promoteIdeaToR1(database, created.id);
+        if (stageName !== "R1") sql.updateWorkItemLifecycle(database, created.id, { stage: stageName, status: "ACTIVE", outcome: null });
+        return { work: created.id, name: stageName, baseline: await repo.resolveHeadCommit(repository) };
+      };
+      const a = await createStage("t02 accept", "R1");
+      const targetA = sourceCore.workItemDocumentPath("docs/order/work-items", a.work, "R1");
+      mkdirTarget(targetA);
+      const oldA = "# R1 base\\n";
+      fs.writeFileSync(path.join(repository, targetA), oldA);
+      const runA = makeRun(a);
+      const diffA = "--- a/" + targetA + "\\n+++ b/" + targetA + "\\n@@ -1 +1 @@\\n-# R1 base\\n+# R1 accepted\\n";
+      const proposalA = runStore.appendRunEvent(runtime, runA.id, {
+        tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: targetA, baseSha256: rt.sha256Text(oldA),
+        role: "R1", authorityLayer: null, unifiedDiff: diffA, rationale: "first draft", supersedesProposalEventId: null,
+      });
+      const outcomeA = runStore.appendRunEvent(runtime, runA.id, { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } });
+      const seqA = runStore.listRunEvents(runtime, runA.id).at(-1).sequence;
+      const snapA = () => JSON.stringify({
+        item: coord.getWorkItem(runtime, a.work), runs: coord.listRuns(runtime, a.work),
+        events: coord.listRuns(runtime, a.work).flatMap((run) => coord.listRunEvents(runtime, run.id)),
+        bytes: fs.readFileSync(path.join(repository, targetA), "utf8"),
+      });
+      const b = await createStage("t02 reject", "R1");
+      const targetB = sourceCore.workItemDocumentPath("docs/order/work-items", b.work, "R1");
+      mkdirTarget(targetB);
+      const oldB = "# reject base\\n";
+      fs.writeFileSync(path.join(repository, targetB), oldB);
+      const runB = makeRun(b);
+      const proposalB = runStore.appendRunEvent(runtime, runB.id, {
+        tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: targetB,
+        baseSha256: rt.sha256Text("wrong applicability base"), role: "R1", authorityLayer: null,
+        unifiedDiff: "--- a/" + targetB + "\\n+++ b/" + targetB + "\\n@@ -1 +1 @@\\n-# reject base\\n+# rejected\\n",
+        rationale: "not applicable", supersedesProposalEventId: null,
+      });
+      const snapB = () => JSON.stringify({
+        item: coord.getWorkItem(runtime, b.work), runs: coord.listRuns(runtime, b.work),
+        events: coord.listRuns(runtime, b.work).flatMap((run) => coord.listRunEvents(runtime, run.id)),
+        bytes: fs.readFileSync(path.join(repository, targetB), "utf8"),
+      });
+      ${daemonHttpHarness()}
+      try {
+        const beforeA = snapA();
+        const directAdopt = await send("POST", "/api/run-events/" + proposalA.id + "/adopt", {});
+        const staleDecision = await send("POST", "/api/work-items/" + a.work + "/stage-decision", {
+          expectedStage: "R1", expectedRunId: runA.id, expectedRunEventSequence: seqA - 1,
+          decision: { tag: "ACCEPT", outcomeEventId: outcomeA.id, target: { tag: "PROPOSAL", proposalEventId: proposalA.id } },
+        });
+        const foreignDecision = await send("POST", "/api/work-items/" + a.work + "/stage-decision", {
+          expectedStage: "R1", expectedRunId: "run_00000000-0000-4000-8000-000000000000", expectedRunEventSequence: seqA,
+          decision: { tag: "ACCEPT", outcomeEventId: outcomeA.id, target: { tag: "PROPOSAL", proposalEventId: proposalA.id } },
+        });
+        const foreignProposal = await send("POST", "/api/work-items/" + a.work + "/stage-decision", {
+          expectedStage: "R1", expectedRunId: runA.id, expectedRunEventSequence: seqA,
+          decision: { tag: "ACCEPT", outcomeEventId: outcomeA.id, target: { tag: "PROPOSAL", proposalEventId: "event_00000000-0000-4000-8000-000000000000" } },
+        });
+        const malformedDecision = await send("POST", "/api/work-items/" + a.work + "/stage-decision", "{");
+        const aUnchanged = snapA() === beforeA;
+        const accept = await send("POST", "/api/work-items/" + a.work + "/stage-decision", {
+          expectedStage: "R1", expectedRunId: runA.id, expectedRunEventSequence: seqA,
+          decision: { tag: "ACCEPT", outcomeEventId: outcomeA.id, target: { tag: "PROPOSAL", proposalEventId: proposalA.id } },
+        });
+        const decision = await accept.json();
+        const eventsA = coord.listRunEvents(runtime, runA.id).map((value) => value.event);
+        const intent = eventsA.find((value) => value.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED");
+        const disposition = eventsA.find((value) => value.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED");
+        const afterAccept = snapA();
+        const duplicateAccept = await send("POST", "/api/work-items/" + a.work + "/stage-decision", {
+          expectedStage: "R1", expectedRunId: runA.id, expectedRunEventSequence: seqA,
+          decision: { tag: "ACCEPT", outcomeEventId: outcomeA.id, target: { tag: "PROPOSAL", proposalEventId: proposalA.id } },
+        });
+        const duplicateUnchanged = snapA() === afterAccept;
+        const beforeB = snapB();
+        const reject = await send("POST", "/api/run-events/" + proposalB.id + "/reject", {});
+        const rejected = coord.listRunEvents(runtime, runB.id).map((value) => value.event)
+          .find((value) => value.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED");
+        const afterReject = snapB();
+        const duplicateReject = await send("POST", "/api/run-events/" + proposalB.id + "/reject", {});
+        const duplicateRejectUnchanged = snapB() === afterReject;
+        // Governance consent uses the same /adopt ingress with a null decision
+        // id; an R1/P2 target is not an admitted governance tuple, so the
+        // command refuses without changing canonical state or bytes.
+        const governanceProposal = runStore.appendRunEvent(runtime, runB.id, {
+          tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: targetB, baseSha256: rt.sha256Text(oldB),
+          role: "GOVERNANCE", authorityLayer: "P2",
+          unifiedDiff: "--- a/" + targetB + "\\n+++ b/" + targetB + "\\n@@ -1 +1 @@\\n-# reject base\\n+# governance\\n",
+          rationale: "separate governance consent", supersedesProposalEventId: null,
+        });
+        const beforeGovernanceAdopt = snapB();
+        const governanceAdopt = await send("POST", "/api/run-events/" + governanceProposal.id + "/adopt", {});
+        const governanceUnchanged = snapB() === beforeGovernanceAdopt;
+        for (const value of coord.listRuns(runtime, a.work).concat(coord.listRuns(runtime, b.work))) {
+          if (value.status === "RUNNING" || value.status === "WAITING_FOR_INPUT") await runControl.cancelRun(runtime, value.id);
+        }
+        await Promise.all([...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)));
+        for (const value of coord.listRuns(runtime, a.work).concat(coord.listRuns(runtime, b.work))) {
+          if (runtime.activeProviders.has(value.id) || runtime.activeProviderDrains.has(value.id)) await runStore.stopActiveProvider(runtime, value.id);
+        }
+        console.log(JSON.stringify({
+          directAdopt: directAdopt.status, aUnchanged,
+          decisionRefusals: [staleDecision.status, foreignDecision.status, foreignProposal.status, malformedDecision.status],
+          accept: accept.status, decisionTag: decision?.event?.tag ?? null, decisionStage: decision?.event?.owningStage ?? null,
+          intentDecisionId: intent?.stageDecisionEventId ?? null, decisionId: decision?.id ?? null,
+          disposition: disposition?.disposition ?? null, bytesA: fs.readFileSync(path.join(repository, targetA), "utf8"),
+          duplicateAccept: duplicateAccept.status, duplicateUnchanged,
+          reject: reject.status, rejectedDisposition: rejected?.disposition ?? null,
+          rejectedProposal: rejected?.proposalEventId === proposalB.id, bytesB: fs.readFileSync(path.join(repository, targetB), "utf8"),
+          beforeBUnchanged: beforeB === JSON.stringify({item:coord.getWorkItem(runtime,b.work),runs:coord.listRuns(runtime,b.work),
+            events:coord.listRuns(runtime,b.work).flatMap((run)=>coord.listRunEvents(runtime,run.id)),bytes:oldB}),
+          duplicateReject: duplicateReject.status, duplicateRejectUnchanged,
+          governanceAdopt: governanceAdopt.status, governanceUnchanged,
+        }));
+      } finally { await http.stop(); database.close(); }
+    `, providerEnvironment(binary, state)) as {
+      directAdopt: number; aUnchanged: boolean; decisionRefusals: number[]; accept: number;
+      decisionTag: string | null; decisionStage: string | null; intentDecisionId: string | null;
+      decisionId: string | null; disposition: string | null; bytesA: string;
+      duplicateAccept: number; duplicateUnchanged: boolean; reject: number;
+      rejectedDisposition: string | null; rejectedProposal: boolean; bytesB: string;
+      beforeBUnchanged: boolean; duplicateReject: number; duplicateRejectUnchanged: boolean;
+      governanceAdopt: number; governanceUnchanged: boolean;
+    };
+    expect(output.directAdopt).toBe(409);
+    expect(output.aUnchanged).toBe(true);
+    expect(output.decisionRefusals).toEqual([409, 404, 409, 400]);
+    expect(output.accept).toBe(200);
+    expect(output.decisionTag).toBe("STAGE_DECISION_RECORDED");
+    expect(output.decisionStage).toBe("R1");
+    expect(output.intentDecisionId).toBe(output.decisionId);
+    expect(output.disposition).toBe("ADOPTED");
+    expect(output.bytesA).toBe("# R1 accepted\n");
+    expect(output.duplicateAccept).toBe(409);
+    expect(output.duplicateUnchanged).toBe(true);
+    expect(output.reject).toBe(200);
+    expect(output.rejectedDisposition).toBe("REJECTED");
+    expect(output.rejectedProposal).toBe(true);
+    expect(output.bytesB).toBe("# reject base\n");
+    expect(output.duplicateReject).toBe(409);
+    expect(output.duplicateRejectUnchanged).toBe(true);
+    expect(output.governanceAdopt).toBe(409);
+    expect(output.governanceUnchanged).toBe(true);
+
+  });
+
+  it("API-T04 settles exact source artifact authority and pre-signoff Resume commands", () => {
+    const repository = createRepository();
+    const state = tempDir("order-http-api-t04-");
+    ensureFixtureDist();
+    const output = bunEval(`
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const repository = ${JSON.stringify(repository)};
+      const sql = await import("./src/shell/sqlite.ts");
+      const rt = await import("./src/shell/runtime.ts");
+      const repo = await import("./src/shell/repository.ts");
+      const coord = await import("./src/daemon/coordinator.ts");
+      const runStore = await import("./src/daemon/run.ts");
+      const binding = await import("./src/daemon/instruction-binding.ts");
+      const sourceCore = await import("./src/core/work-item-source.ts");
+      const database = sql.openOrderDatabase(${JSON.stringify(state)});
+      const runtime = coord.createCoordinatorRuntime(database, ${JSON.stringify(state)}, process.env, {
+        version: 4, model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+        repositoryRoots: [${JSON.stringify(repository)}], referenceRoots: [],
+      });
+      const instruction = "# Fixture instruction\\n";
+      const instructionHash = rt.sha256Text(instruction);
+      const createOpenR1 = async (title) => {
+        const created = await coord.createWorkItem(runtime, {
+          projectId: "fixture", schemaId: "change-v1", title, concernIds: ["shell"],
+        });
+        sql.promoteIdeaToR1(database, created.id);
+        const item = coord.getWorkItem(runtime, created.id);
+        const target = sourceCore.workItemDocumentPath("docs/order/work-items", item.id, "R1");
+        fs.mkdirSync(path.join(repository, path.dirname(target)), { recursive: true });
+        fs.writeFileSync(path.join(repository, target), "# R1 base\\n");
+        const run = runStore.insertRun(runtime, {
+          id: rt.newRunId(), workItemId: item.id, executionTaskId: null, stage: "R1", mode: "INTERACTIVE",
+          role: "STAGE", triggerEventId: null, status: "RUNNING", attempt: 1,
+          baselineCommit: await repo.resolveHeadCommit(repository), contextHash: rt.sha256Text("R1 context"),
+          providerSessionId: null, terminalClassification: null, startedAt: rt.nowIsoDateTime(), endedAt: null,
+        });
+        binding.recordInstructionBinding(runtime, run, {
+          workItemId: item.id, approvalId: null, executionTaskId: null,
+          baselineCommit: run.baselineCommit, configurationSha256: instructionHash, origin: "NEW_STAGE",
+          legacyPredecessorRunId: null, legacyTriggerEventId: null,
+          methods: [{ kind: "CHANGE", stage: "R1", role: "STAGE", qa: false,
+            model: { providerID: "opencode", id: "glm-5.3-flash-free" }, modelOrigin: "ASSIGNMENT",
+            prompt: { id: "fixture", sha256: instructionHash, markdown: instruction }, skills: [] }],
+        });
+        const append = (event) => runStore.appendRunEvent(runtime, run.id, event);
+        append({ tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: run.contextHash });
+        const earlier = append({ tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: target,
+          baseSha256: rt.sha256Text("# R1 base\\n"), role: "R1", authorityLayer: null,
+          unifiedDiff: "--- a/" + target + "\\n+++ b/" + target + "\\n@@ -1 +1 @@\\n-# R1 base\\n+# earlier\\n",
+          rationale: "earlier", supersedesProposalEventId: null });
+        append({ tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", proposalEventId: earlier.id, disposition: "REJECTED", adoptedArtifactRefId: null });
+        const draft = append({ tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: target,
+          baseSha256: rt.sha256Text("# R1 base\\n"), role: "R1", authorityLayer: null,
+          unifiedDiff: "--- a/" + target + "\\n+++ b/" + target + "\\n@@ -1 +1 @@\\n-# R1 base\\n+# current\\n",
+          rationale: "current", supersedesProposalEventId: earlier.id });
+        append({ tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Research input?" });
+        append({ tag: "HUMAN_INPUT_RECEIVED", requestEventId: runStore.listRunEvents(runtime, run.id).at(-1).id, text: "resolved" });
+        append({ tag: "AGENT_MESSAGE_FINAL", text: "research observed", evidence: [] });
+        return { work: item.id, item, run, target, earlier: earlier.id, draft: draft.id,
+          prefix: runStore.listRunEvents(runtime, run.id).at(-1).sequence };
+      };
+      const a = await createOpenR1("t04 save");
+      const source = (await coord.getWorkItemSource(runtime, a.work)).markdown;
+      const parsed = sourceCore.parseWorkItemSourceMarkdown(a.item.sourcePath, rt.sha256Text(source), source);
+      const changedBody = parsed.bodyMarkdown.replace(
+        "## Requested outcome\\n\\n", "## Requested outcome\\n\\nChanged research outcome.\\n\\n");
+      const snap = async (value) => JSON.stringify({
+        item: coord.getWorkItem(runtime, value.work), runs: coord.listRuns(runtime, value.work),
+        events: coord.listRuns(runtime, value.work).flatMap((run) => coord.listRunEvents(runtime, run.id)),
+        source: (await coord.getWorkItemSource(runtime, value.work)).markdown,
+      });
+      ${daemonHttpHarness()}
+      try {
+        const putBody = (value, body) => send("PUT", "/api/work-items/" + value.work + "/source/body", body);
+        const fence = (value, expectedSha, body, extra) => ({
+          expectedSha256: rt.sha256Text(expectedSha), bodyMarkdown: body,
+          expectedStage: "R1", expectedRunId: value.run.id, expectedRunEventSequence: value.prefix,
+          discardProposalEventId: value.draft, ...(extra ?? {}),
+        });
+        const fenceA = (extra) => fence(a, source, changedBody, extra);
+        const before = await snap(a);
+        const stale = await putBody(a, { ...fenceA(), expectedSha256: rt.sha256Text("wrong") });
+        const staleTag = (await stale.json()).tag;
+        const wrongSequence = await putBody(a, fenceA({ expectedRunEventSequence: a.prefix - 1 }));
+        const wrongDiscard = await putBody(a, fenceA({ discardProposalEventId: a.earlier }));
+        const unfenced = await putBody(a, { expectedSha256: rt.sha256Text(source), bodyMarkdown: "# changed body\\n" });
+        const refusalsUnchanged = await snap(a) === before;
+        const saved = await putBody(a, fenceA());
+        const savedBody = await saved.json();
+        const savedError = saved.status === 200 ? null : (savedBody.code ?? "?") + ": " + (savedBody.message ?? "?");
+        const requests = coord.listRuns(runtime, a.work).flatMap((run) => coord.listRunEvents(runtime, run.id))
+          .filter((event) => event.event.tag === "STAGE_SAVE_REQUESTED");
+        const dispositions = coord.listRuns(runtime, a.work).flatMap((run) => coord.listRunEvents(runtime, run.id))
+          .filter((event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED");
+        const attentionBefore = runtime.repositorySourceAttention.has(repository);
+        const reconcile = await send("POST", "/api/work-item-sources/reconcile", {
+          workItemId: a.work, expectedSaveRequestEventId: requests[0]?.id ?? null,
+        });
+        const attentionAfter = runtime.repositorySourceAttention.has(repository);
+        console.log(JSON.stringify({
+          refusals: [stale.status, wrongSequence.status, wrongDiscard.status, unfenced.status], staleTag, refusalsUnchanged,
+          saved: saved.status, savedTag: savedBody.tag, savedError,
+          requestCount: requests.length, requestSequence: requests[0]?.sequence ?? null,
+          requestExpectedSequence: requests[0]?.event.expectedRunEventSequence ?? null, prefix: a.prefix,
+          requestId: requests[0]?.id ?? null,
+          discardedCurrent: dispositions.some((event) => event.event.proposalEventId === a.draft && event.event.disposition === "REJECTED"),
+          discardedEarlier: dispositions.filter((event) => event.event.proposalEventId === a.earlier).length,
+          reconcile: reconcile.status, attentionBefore, attentionAfter,
+          source: (await coord.getWorkItemSource(runtime, a.work)).markdown,
+        }));
+      } finally { await http.stop(); database.close(); }
+    `, providerEnvironment(createFakeOpenCode("stage-invalid-batch"), state)) as {
+      refusals: number[]; staleTag: string; refusalsUnchanged: boolean; saved: number; savedTag: string; savedError: string | null;
+      requestCount: number; requestSequence: number | null; requestExpectedSequence: number | null; prefix: number; requestId: string | null;
+      discardedCurrent: boolean; discardedEarlier: number; reconcile: number;
+      attentionBefore: boolean; attentionAfter: boolean; source: string;
+    };
+    expect(output.refusals).toEqual([200, 409, 409, 409]);
+    expect(output.staleTag).toBe("STALE");
+    expect(output.refusalsUnchanged).toBe(true);
+    expect(output.savedError).toBe(null);
+    expect(output.savedTag).toBe("UPDATED");
+    expect(output.requestCount).toBe(1);
+    expect(output.requestSequence).toBe(output.prefix + 1);
+    expect(output.requestExpectedSequence).toBe(output.prefix);
+    expect(output.discardedCurrent).toBe(true);
+    expect(output.discardedEarlier).toBe(1);
+    expect(output.reconcile).toBe(200);
+    expect(output.attentionAfter).toBe(output.attentionBefore);
+    expect(output.source).toContain("Changed research outcome.");
   });
 
   it.each(["unoffered", "unoffered-question", "unoffered-block", "stage-missing-proof", "stage-corrupt-proof"])(

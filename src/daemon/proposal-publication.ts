@@ -458,6 +458,9 @@ export const adoptArtifactProposalUnlocked = async (
   if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
     throw new TypeError("proposalEventId does not identify an artifact proposal");
   }
+  // Capture the narrowed payload in the outer scope; property narrowing on
+  // `proposal.event` is not preserved inside the withTransaction callback.
+  const createdProposalEvent = proposal.event;
   if (proposalDisposition(runtime, proposal) !== null) {
     throw new TypeError("artifact proposal is already dispositioned");
   }
@@ -565,11 +568,11 @@ export const adoptArtifactProposalUnlocked = async (
       requireProposalPublicationConsent(runtime, proposal, currentRun, admittedIntent.event.stageDecisionEventId);
     requireProposalIntentPostimage(workItem.repositoryRoot, artifact.repositoryPath, admittedIntent);
     const currentWorkItem = getWorkItem(runtime, workItem.id);
-    const changed = proposal.event.baseSha256 !== resultingHash;
+    const changed = createdProposalEvent.baseSha256 !== resultingHash;
     const currentOperator = operatorStageRunFor(runtime, currentRun);
     if (currentOperator.id !== operatorRun.id)
       throw new TypeError("proposal operator predecessor changed");
-    const transition = proposal.event.role === "GOVERNANCE" && !changed
+    const transition = createdProposalEvent.role === "GOVERNANCE" && !changed
       ? currentWorkItem
       : transitionWorkItem(currentWorkItem, {
           tag: "LIFECYCLE_ARTIFACT_CHANGED",
@@ -582,7 +585,7 @@ export const adoptArtifactProposalUnlocked = async (
       disposition: "ADOPTED",
       adoptedArtifactRefId: artifact.id,
     });
-    if (proposal.event.role === "GOVERNANCE" && changed) {
+    if (createdProposalEvent.role === "GOVERNANCE" && changed) {
       const evidence = writeStageEntryEvidence(runtime, currentOperator, {
         proposal, intent: admittedIntent, artifact, returnTo: artifactReturnOwner(artifact),
       });

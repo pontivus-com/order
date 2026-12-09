@@ -272,4 +272,176 @@ describe("§9 explicit reached-owner return", () => {
     expect(output.entryBindsDecision).toBe(true);
     expect(output.draftUnpublished).toBe(true);
   });
+
+
+  // API-T03 reuses the two committed fixtures above. One small script drives
+  // two real sign-off Returns (R2 then R1 with identical bytes), a crash with
+  // a committed-but-unadmitted entry, and its restart tick; it reports only
+  // canonical persisted ids/bindings for the thin assertions below.
+  type Successor = { runId: string; startedId: string; entryEventId: string; initialEntry: boolean };
+  type ReturnFact = {
+    decisionId: string; entryId: string; from: string; to: string; cause: string;
+    causeDecisionId: string; previousEntryEventId: string | null;
+    successors: Successor[]; terminalStatus: string; draftRejected: boolean;
+  };
+  type ApiT03Output = {
+    returns: [ReturnFact, ReturnFact];
+    crash: { entryId: string; previousEntryEventId: string | null; pendingBefore: string | null;
+      wakeRunId: string | null; successors: Successor[]; repeatRunId: string | null };
+    restart: { entryId: string; successors: Successor[]; runsBefore: number; runsAfter: number };
+    chain: { headId: string | null; consumed: boolean[]; entryIds: string[];
+      previousEntryEventIds: (string | null)[]; decisionCount: number; adoptedCount: number;
+      syntheticInputCount: number };
+    bytes: [string, string]; olderR1Id: string;
+  };
+
+  const apiT03Script = (repository: string, state: string): string => `
+${seedSignoffScript(repository, state)}
+const fs = await import("node:fs");
+const path = await import("node:path");
+const runHistory = await import("./src/daemon/run-history.ts");
+const stage = await import("./src/daemon/stage.ts");
+const stageAdmission = await import("./src/core/stage-admission.ts");
+const all = () => runStore.listRuns(runtime, work).flatMap(r => runStore.listRunEvents(runtime, r.id));
+const entries = () => all().filter(e => e.event.tag === "STAGE_ENTRY_RECORDED");
+const firstAdmissions = id => all().filter(e => e.event.tag === "STAGE_STARTED" &&
+  "entryEventId" in e.event && e.event.entryEventId === id && e.event.initialEntry === true)
+  .map(e => ({ runId: e.runId, startedId: e.id, entryEventId: e.event.entryEventId, initialEntry: e.event.initialEntry }));
+const terminal = runStore.listRuns(runtime, work).find(r => r.stage === "R3" && r.status === "COMPLETED");
+const olderR1 = runStore.listRuns(runtime, work).find(r => r.stage === "R1" && r.status === "COMPLETED");
+const bytes = () => fs.readFileSync(path.join(repositoryRoot, stagePaths.R1), "utf8");
+const bytesBefore = bytes();
+const drain = async () => {
+  await Promise.allSettled([...runtime.stageTurnTasks.values()]);
+  for (const r of runStore.listRuns(runtime, work))
+    if (runtime.activeProviders.has(r.id) || runtime.activeProviderDrains.has(r.id))
+      await runStore.stopActiveProvider(runtime, r.id);
+};
+const settle = async () => {
+  await drain();
+  for (const r of runStore.listRuns(runtime, work))
+    if (r.status === "RUNNING" || r.status === "WAITING_FOR_INPUT")
+      runStore.updateRun(runtime, r.id, { status: "CANCELLED", endedAt: rt.nowIsoDateTime() });
+};
+const signOffReturn = async to => {
+  sql.updateWorkItemLifecycle(database, work, { stage: "AWAITING_SIGNOFF", status: "ACTIVE", outcome: null });
+  const draft = runStore.appendRunEvent(runtime, terminal.id, {
+    tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: stagePaths.R3, baseSha256: null, role: "R3",
+    authorityLayer: null, unifiedDiff: "--- /dev/null\\n+++ b/r3\\n@@ -0,0 +1 @@\\n+# draft\\n",
+    rationale: "api-t03", supersedesProposalEventId: null,
+  });
+  const decision = await coord.submitStageDecision(runtime, work, {
+    expectedStage: "AWAITING_SIGNOFF", expectedRunId: terminal.id, expectedRunEventSequence: draft.sequence,
+    decision: { tag: "RETURN", returnTo: to, reason: "api-t03 " + to },
+  });
+  await drain();
+  return { decisionId: decision.id, draftId: draft.id };
+};
+const fact = (decisionId, draftId) => {
+  const entry = entries().find(e => e.event.tag === "STAGE_ENTRY_RECORDED" &&
+    e.event.cause.tag === "RETURN" && e.event.cause.decisionEventId === decisionId);
+  if (entry === undefined) throw new TypeError("Return committed no entry");
+  return { decisionId, entryId: entry.id, from: entry.event.from, to: entry.event.to,
+    cause: entry.event.cause.tag, causeDecisionId: entry.event.cause.decisionEventId,
+    previousEntryEventId: entry.event.previousEntryEventId, successors: firstAdmissions(entry.id),
+    terminalStatus: runStore.getRun(runtime, terminal.id).status,
+    draftRejected: all().some(e => e.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+      e.event.disposition === "REJECTED" && e.event.proposalEventId === draftId) };
+};
+const d1 = await signOffReturn("R2");
+const first = fact(d1.decisionId, d1.draftId);
+await settle();
+const d2 = await signOffReturn("R1");
+const second = fact(d2.decisionId, d2.draftId);
+const bytesAfter = bytes();
+
+await settle();
+const crashDecision = runStore.appendRunEvent(runtime, terminal.id, {
+  tag: "STAGE_DECISION_RECORDED", owningStage: "AWAITING_SIGNOFF",
+  decision: { tag: "RETURN", returnTo: "R1", reason: "crash before admission" },
+});
+const crashEntry = runHistory.recordStageEntry(runtime, terminal, "AWAITING_SIGNOFF", "R1",
+  { tag: "RETURN", decisionEventId: crashDecision.id });
+sql.updateWorkItemLifecycle(database, work, { stage: "R1", status: "ACTIVE", outcome: null });
+const pendingBefore = runHistory.pendingStageEntry(runtime, coord.getWorkItem(runtime, work))?.id ?? null;
+const woken = await stage.wakePendingStageEntry(runtime, work);
+await drain();
+const crash = { entryId: crashEntry.id, previousEntryEventId: crashEntry.event.previousEntryEventId,
+  pendingBefore, wakeRunId: woken?.id ?? null, successors: firstAdmissions(crashEntry.id),
+  repeatRunId: (await stage.wakePendingStageEntry(runtime, work))?.id ?? null };
+
+await settle();
+const restartDecision = runStore.appendRunEvent(runtime, terminal.id, {
+  tag: "STAGE_DECISION_RECORDED", owningStage: "AWAITING_SIGNOFF",
+  decision: { tag: "RETURN", returnTo: "R1", reason: "restart before admission" },
+});
+const restartEntry = runHistory.recordStageEntry(runtime, terminal, "AWAITING_SIGNOFF", "R1",
+  { tag: "RETURN", decisionEventId: restartDecision.id });
+sql.updateWorkItemLifecycle(database, work, { stage: "R1", status: "ACTIVE", outcome: null });
+const runsBefore = runStore.listRuns(runtime, work).length;
+await coord.runCoordinatorTick(runtime, [repositoryRoot]);
+await drain();
+const restart = { entryId: restartEntry.id, successors: firstAdmissions(restartEntry.id),
+  runsBefore, runsAfter: runStore.listRuns(runtime, work).length };
+
+const item = coord.getWorkItem(runtime, work);
+const own = runStore.listRuns(runtime, work);
+const ownEvents = all();
+const chain = { headId: stageAdmission.stageEntryHead(item, own, ownEvents)?.id ?? null,
+  consumed: [first, second, crash, restart].map(v => stageAdmission.stageEntryIsConsumed(ownEvents, v.entryId)),
+  entryIds: entries().map(e => e.id), previousEntryEventIds: entries().map(e => e.event.previousEntryEventId),
+  decisionCount: ownEvents.filter(e => e.event.tag === "STAGE_DECISION_RECORDED").length,
+  adoptedCount: ownEvents.filter(e => e.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && e.event.disposition === "ADOPTED").length,
+  syntheticInputCount: ownEvents.filter(e => e.event.tag === "HUMAN_INPUT_RECEIVED").length };
+console.log(JSON.stringify({ returns: [first, second], crash, restart, chain,
+  bytes: [bytesBefore, bytesAfter], olderR1Id: olderR1.id }));
+database.close();
+`;
+
+  it("API-T03 derives exactly one successor across promotion return and restart", () => {
+    const repository = createRepository();
+    const state = tempDir("order-api-t03-");
+    const binary = createFakeOpenCode();
+    const output = bunEval(apiT03Script(repository, state), providerEnvironment(binary, state)) as ApiT03Output;
+    const variations = [
+      { label: "return to R2", to: "R2", fact: output.returns[0] },
+      { label: "return to older R1 with identical bytes", to: "R1", fact: output.returns[1] },
+    ];
+    for (const { label, to, fact } of variations) {
+      expect(fact.cause, label).toBe("RETURN");
+      expect(fact.from, label).toBe("AWAITING_SIGNOFF");
+      expect(fact.to, label).toBe(to);
+      expect(fact.causeDecisionId, label).toBe(fact.decisionId);
+      expect(fact.successors.length, label).toBe(1);
+      expect(fact.successors[0].entryEventId, label).toBe(fact.entryId);
+      expect(fact.successors[0].initialEntry, label).toBe(true);
+      expect(fact.terminalStatus, label).toBe("COMPLETED");
+      expect(fact.draftRejected, label).toBe(true);
+    }
+    const [first, second] = output.returns;
+    expect(second.previousEntryEventId).toBe(first.entryId);
+    expect(second.entryId).not.toBe(first.entryId);
+    expect(second.successors[0].runId).not.toBe(first.successors[0].runId);
+    expect(second.successors[0].runId).not.toBe(output.olderR1Id);
+    expect(output.bytes[0]).toBe(output.bytes[1]);
+
+    expect(output.crash.previousEntryEventId).toBe(second.entryId);
+    expect(output.crash.pendingBefore).toBe(output.crash.entryId);
+    expect(output.crash.wakeRunId).toBe(output.crash.successors[0].runId);
+    expect(output.crash.successors.length).toBe(1);
+    expect(output.crash.successors[0].initialEntry).toBe(true);
+    expect(output.crash.repeatRunId).toBeNull();
+    expect(output.restart.entryId).not.toBe(output.crash.entryId);
+    expect(output.restart.successors.length).toBe(1);
+    expect(output.restart.runsAfter).toBe(output.restart.runsBefore + 1);
+
+    expect(output.chain.headId).toBe(output.restart.entryId);
+    expect(output.chain.consumed).toEqual([true, true, true, true]);
+    expect(new Set(output.chain.entryIds).size).toBe(output.chain.entryIds.length);
+    expect(output.chain.previousEntryEventIds.slice(1)).toEqual(output.chain.entryIds.slice(0, -1));
+    expect(output.chain.previousEntryEventIds[0]).toBeNull();
+    expect(output.chain.decisionCount).toBe(4);
+    expect(output.chain.adoptedCount).toBe(0);
+    expect(output.chain.syntheticInputCount).toBe(0);
+  });
 });

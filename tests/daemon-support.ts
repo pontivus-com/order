@@ -657,6 +657,38 @@ export const providerEnvironment = (
   PONTIVUS_ORDER_OPENCODE_MODEL: "opencode/glm-5.3-flash-free",
 });
 
+/** Source injected into a `bunEval` script that already defined `runtime` as a
+ * coordinator runtime. Starts a real authenticated loopback daemon and returns
+ * `send(method, path, body, extraHeaders)` browser-equivalent helpers. It never
+ * calls a production command directly: every command travels through the live
+ * HTTP server. The caller must `await http.stop()` in its `finally`. */
+export const daemonHttpHarness = (): string => `
+const daemonServer = await import("./src/daemon/server.ts");
+const daemonRuntimeOwner = await import("./src/daemon/runtime.ts");
+const httpProbe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("probe") });
+const httpPort = httpProbe.port;
+await httpProbe.stop(true);
+const daemonToken = "a".repeat(64);
+const httpOwner = daemonRuntimeOwner.createCoordinatorRuntimeOwner(runtime);
+const http = daemonServer.startDaemonServer(httpOwner, daemonToken, daemonServer.resolveDaemonBind("127.0.0.1:" + httpPort));
+const minted = await fetch(http.bind.origin + "/api/auth/connect-token", {
+  method: "POST",
+  headers: { authorization: "Bearer " + daemonToken, "content-type": "application/json" },
+  body: "{}",
+});
+const connectBody = await minted.json();
+const connected = await fetch(http.bind.origin + "/connect?token=" + connectBody.token, { redirect: "manual" });
+const sessionCookie = connected.headers.get("set-cookie").split(";")[0];
+const send = (method, path, body, extra) => {
+  const isRead = method === "GET" || method === "HEAD";
+  return fetch(http.bind.origin + path, {
+    method,
+    headers: { cookie: sessionCookie, origin: http.bind.origin, ...(isRead ? {} : { "content-type": "application/json" }), ...(extra ?? {}) },
+    ...(isRead ? {} : { body: typeof body === "string" ? body : JSON.stringify(body ?? {}) }),
+  });
+};
+`;
+
 export const seedCandidateScript = (
   repository: string,
   state: string,

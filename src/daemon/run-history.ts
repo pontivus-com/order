@@ -259,7 +259,8 @@ export const acceptedStageConformanceDecision = (
   if (started.length !== 1 || started[0]?.event.tag !== "STAGE_STARTED")
     throw new TypeError("stage conformance requires one exact STAGE_STARTED");
   const payload = started[0].event;
-  if (!("acceptedDecisionEventId" in payload) || payload.continuedFromRunId === undefined)
+  if (!("acceptedDecisionEventId" in payload) || payload.acceptedDecisionEventId === undefined ||
+      payload.continuedFromRunId === undefined)
     throw new TypeError("stage Run is not an accepted conformance turn");
   const predecessor = getRun(runtime, payload.continuedFromRunId);
   if (

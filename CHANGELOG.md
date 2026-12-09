@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Complete the December 9 state-machine and API remediation: durable stage continuation and restart, retained-history anchorless atomic Save successor, scoped Save custody and exact HTTP/Workbench ingress, with focused API-T01–T06 proof. Release impact: patch; target: `release/v0.6.0`.
+
 - Clarify the focused post-UAT coordinator-only role, direct authority-grounded worker dispatch and producer-consumer handoff, including coding, Workbench component and theme requirements. Documentation only; patch target `release/v0.6.0`.
 
 - Streamline post-UAT coordination: delegate exact-case dispatch to the verification lead, reuse unchanged proof and remove per-case approvals and duplicate handoff/review obligations. Documentation only; patch target `release/v0.6.0`.
