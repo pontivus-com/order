@@ -1,51 +1,67 @@
 # December 1 UAT — transition guard and causal recovery investigation
 
-**Evidence revision:** current review at branch HEAD `aa29fd54723f225b44f1cef4420c07dbe8faefdd` on release/v0.6.0; product source remains pinned to report baseline `e1042ec3c61cf91725a83403af1beba5a0cc69a1`. [Coverage audit](coverage-audit.md) owns findings and C01–C10 and proof dispositions; [plan](../implementation-plan.md) governs admission. This review owns guard evidence and source counterexamples. Integrated candidate design resides in existing proposed functional/technical passages; neither establishes independent acceptance or executable PASS.
+**Evidence revision:** §1 is the December 9 post-post-UAT ingress/transition source crosswalk. §§2–6 retain their prior review at `aa29fd54723f225b44f1cef4420c07dbe8faefdd` and report baseline `e1042ec3c61cf91725a83403af1beba5a0cc69a1`. [Coverage audit](coverage-audit.md) owns findings and C01–C10 and proof dispositions; [plan](../implementation-plan.md) governs admission. This review owns guard evidence and source counterexamples. Integrated candidate design resides in existing proposed functional/technical passages; neither establishes independent acceptance or executable PASS.
 
 ## 1. Exact mutation ingress crosswalk
 
-All 38 exported mutating adapters were extracted from ui/src/http.ts with actual HTTP method and route. The existing C groups identify their actual UI and daemon owners. Route templates are normalized for readability; w/a/t/r/e denote exact WorkItem/Approval/task/Run/RunEvent. Full-source Save is alternate ingress, not a second required editor. Account login status GET is additionally effectful: server.ts:714–734 polls exact attempt and resumes scheduling on terminal result. Global POST /api/tick (server.ts:602–617) requires daemon/CLI Bearer, not a browser control. This source-set check does not prove rendered reachability.
+December 9 source review at `4cdc3b3eeb5fce890d6cb3ff65fd0746967f2bc6` (same executable tree at `6a91952`). The [previous ingress inventory](https://github.com/pontivus-com/order/blob/6a9195207071faf93acc98c491c985d875554da0/docs/order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-2026-12-01/investigation/transition-review.md#1-exact-mutation-ingress-crosswalk) and §§2–6 retain their original evidence revisions. The current crosswalk below records client/handler correspondence and affected command joins, not executed proof. P6 §§11/18/21/23/31/33/34/35/38 own the exact carriers, guards, responses and failure semantics; P3 §2.2 owns lifecycle transitions and DESIGN M04 owns the internal scheduling allocation. PLAN §11.4 owns executable proof (T01–T06 in the crosswalk denote API-T01–API-T06, not the parent implementation packages). No independent route or transition policy is created here.
 
-| Inventory | Adapter | Actual ingress |
+In this table routes are relative to /api; W = /work-items/:workItemId, A = W/approvals/:approvalId, R = /runs/:runId, E = /run-events/:proposalEventId, F = /artifacts/:artifactId, S = /settings, O = /opencode/accounts. Rtn = retained handler (not functional PASS), Fix = present but defective integration/admission, Missing = required handler absent, Retired = deliberately unavailable. Source locations refer to the pinned server.ts and ui/src/http.ts. The rows group equivalent query/body variants only where their exact P6 owner is shared.
+
+| Current adapter/command | Method and exact route/variant | Actual handler/effect owner; disposition | Target join / proof |
+|---|---|---|---|
+| listWorkItems / listWorkItemsIncludingArchived; getWorkItem | GET /work-items (optional includeArchived=true); GET W | server :879–889,932–936; Rtn | Queue/current/history observations; T06 |
+| observeWorkItemAuthorityCurrentness | GET W?view=authority-currentness&expectedStage=…&expectedRunId=… (none or RunId), or expectedApprovalId for EXECUTION | :938–963, stage-currentness / execution authority observation; Rtn | exact current authority, no lifecycle mutation; T04/T06 |
+| listWorkItemSchemas; listProjects; listWorkItemSourceDiagnostics | GET /work-item-schemas; /projects; /work-item-sources/diagnostics | :890–905; Rtn | intake/diagnostic reads; T06 |
+| createWorkItem | POST /work-items | :924–928, CreateWorkItemSourceSchema/createWorkItem; Rtn | IDEA, no automatic R1 on create; T01 |
+| reconcileWorkItemSources / reconcileRepositorySources / reconcileProjectSources / reconcileAcceptanceSource | POST /work-item-sources/reconcile, strict {} / repositoryRoot+expectedManifestSha256 / workItemId+expectedApprovalId+expectedReviewSequence branches | :906–923, reconcileSources/reconcileExactRepositorySources/reconcileAcceptanceSource; Fix | exact authorized material/source return wakes through M04; retained bulk/IDEA/historical restrictions; T04/T05 |
+| getWorkItemSource; readReconciledWorkItem | GET W/source; composed exact reconciliation/read path above | :970–972; Rtn | observational reads; T04/T06 |
+| saveWorkItemSource / saveWorkItemSourceBody | PUT W/source; W/source/body, ordinary/fenced strict writes | :973–988, saveSource/saveSourceBody; Fix; fenced body handler alone wakes stage | committed projection, changed bytes only; M04/T04 |
+| updateWorkItemTitle; setWorkItemArchived | PATCH W/title; W/archive | :989–996; Rtn | exact identity/hash, terminal history preserved; T06 |
+| getWorkItemDocumentationGitStatus; commitWorkItemDocumentation | GET W/documentation-git-status; POST W/documentation-commit | :997–1003; Rtn | exact documentation path/status or scoped commit, not stage acceptance; T06 |
+| listArtifacts / listLifecycleArtifacts; readArtifactContent | GET W/artifacts; W/lifecycle-artifacts; F/content | :964–969,1210–1222; Rtn | current versus retained artifact inspection; T04/T06 |
+| saveArtifactContent | PUT F/content, ExpectedHashMarkdownWriteSchema including settled fence | :1223–1236, artifact-commands.ts:47–75,100–135; Fix | guarded settled-authoring write and exact return wake; M04/T04 |
+| listRuns / listRunEvents / readEvidence | GET W/runs; R/events?afterSequence=…; R/evidence?path=… | :1127–1129,1160–1176; Rtn | current/historical inspection; T01/T06 |
+| startInteractiveRun | POST W/runs, strict StartWorkItemRunSchema initial/linked/independent branches | :1124–1129 GET only; Missing; stage.ts:740–744,855–889 conflates initial entitlement | IDEA initial, exact recovery only; T01 |
+| submitRunInput | POST R/input | :1177–1183, submitRunInput; Rtn | exact OPEN/null or required request, one admitted turn; T02/T03 |
+| cancelRun | POST R/cancel | :1184–1189, cancelRun/run-control; Rtn | exact stage or signed execution Run, settle/drain only that owner; T02/T05 |
+| readProposalTarget / observeProposalAdoptionEligibility | GET E/proposal-target; ?view=adoption-eligibility&expectedRunId=…&expectedRunEventSequence=… | :1191–1208, proposal-publication; Rtn | read base or current exact applicability, never consent; T02 |
+| rejectProposal; adoptProposal | POST E/reject; E/adopt, strict {} | no handler, :1191–1208 only GET; proposal-publication owner remains; Missing | exact current discard; separate governance consent or durable-intent recovery only; T02 |
+| submitStageDecision | POST W/stage-decision, StageDecisionCommandSchema ACCEPT/RETURN | :1093–1097, stage-settlement.ts:527–608; Fix | ACCEPT binds publication/conformance; RETURN commits reached owner and wakes M04; T02/T03 |
+| resumeWorkItem | POST W/resume {} | :662–666, execution-actions.ts:301–332; Fix | exact blocked pre-signoff owner only, resolved blocker and internal continuation; T04/T05 |
+| resumeExecutionTask | POST W/resume exact executionTaskId, expectedApprovalId, expectedRunId | :667–679, execution-actions; Rtn | exact task-local recovery/continuation under P6 §18/21, no sibling replay; T05 |
+| resumeQaHold | POST W/resume exact QaResumeCommandSchema | :658–661, qa-settlement; Rtn; empty branch bypass is Fix | exact current held QA and proof, consume hold atomically; T05 |
+| reconcileWorkItemAuthority | POST W/reconcile-authority, strict ReconcileWorkItemAuthoritySchema branches (pre-signoff, sign-off, execution, QA, exhausted entitlement) | :1133–1143, stage-currentness/authority-reconciliation/execution-actions; Fix | exact classified return and admitted owner wake M04; T04/T05 |
+| getSignoffPackage / listSignoffPackageArtifacts | GET W/signoff-package; W/signoff-package/artifacts?expectedPackageHash=… | :1114–1123; Rtn | exact reviewed package, no mutation; T05 |
+| signOffWorkItem | POST W/signoff expectedPackageHash, approvedBy | :1144–1157, signOffWorkItem; Rtn | exact approval/task materialization and refill; T05 |
+| getCurrentApproval / listApprovals / listApprovalArtifacts | GET W/current-approval; W/approvals; A/artifacts (optional exact taskId+acceptanceRef) | :1004–1028, observeApprovalArtifacts; Rtn | exact current/historical signed membership/criterion; T05/T06 |
+| listExecutionTasks / observeExecutionTaskActionEligibility | GET W/tasks (none, approvalId or view=action-eligibility&action=…&expectedApprovalId=…&executionTaskId=…&expectedRunId=…&expectedRunEventSequence=… per P6 §18) | :1098–1113, execution-actions; Rtn | observation, no task Start entitlement; T05 |
+| listCandidateReviewEvents | GET A/qa-events (none or expectedReviewSequence) | :1029–1047, candidate-proof; Rtn | independent historical/current proof observation; T05 |
+| requestCandidateReanalysis | POST A/qa/reanalysis, strict QaReanalysisCommandSchema branches | :1052–1091, qa-settlement; Fix for entitled return join | exact no-op/proof-loss recovery and new PLAN admission M04; T05 |
+| prepareCandidateTestCopy | POST A/qa/prepare-test-copy | :1048–1051 comments retire; no handler; retained shell replay owner; Missing | retained isolated inspection per P6 §38.3, no advancement; T05 |
+| startExecutionTask; former report/submit/retest-failed/disposition/accept | POST W/tasks/:taskId/start; POST A/qa/{report,submit,retest-failed,disposition,accept} | no handlers; Retired; only task Start client export remains | remove obsolete export, assert no admission/write; retained historical decoding; T05 |
+| getOrderConfigState / getAgentInstructionsState / getInstallationReadiness / getConnectedRepositories / inspectRepositoryCandidate / getAvailableOpenCodeModels | GET S/config; S/agent-instructions; S/readiness; S/repositories (optional candidateRoot); S/models | :725–728,750–770; Rtn | configuration/readiness observations, P6 settings law unchanged; T06 |
+| connectRepository / updateRepositoryGitIdentity / disconnectRepository / migrateWorkItemDocumentRoot | POST S/repositories/connect; PUT S/repositories/git-identity; POST S/repositories/disconnect; PUT S/repositories/document-root | :771–786; Rtn | existing configuration/source custody; T06 |
+| updateConfiguredModel / updateReferenceRoots / putAgentInstructions | PUT S/model; S/reference-roots; S/agent-instructions | :787–799; Rtn | existing activation and readiness law; T06 |
+| getOpenCodeAccountState / startOpenCodeAccountLogin / getOpenCodeAccountLogin / cancelOpenCodeAccountLogin | GET O; POST O/login; GET O/login/:attemptId; DELETE same | :800–847; Rtn | GET exact login polling is P6 §33.7 operational settlement and may resume scheduler; not lifecycle observation; T06 |
+| activateOpenCodeAccount / renameOpenCodeAccount / removeOpenCodeAccount | POST O/:accountId/activate; PATCH O/:accountId; DELETE O/:accountId | :848–877; Rtn | existing account mutation/readiness guards; T06 |
+| CLI health/auth/tick | GET /health; POST /auth/connect-token; POST /tick | :690–724; Rtn | existing bearer/loopback contract, tick is coordinator command, not task Start; T06 |
+
+**Internal transition crosswalk.** No public endpoint is needed for an internally entitled effect. Source joins below are the concrete affected paths, resolved by P6 and DESIGN M04; the current relation is PLAN §9.3.1 and P3 §2.2. T03/T04/T05 assert each committed transition and entitled successor, plus stale, duplicate, competing and restart refusal.
+
+| Controlling transition / exact evidence | Actual source join and gap | Proof allocation |
 |---|---|---|
-| C02.02 | `reconcileWorkItemSources` | `POST /api/work-item-sources/reconcile` |
-| C02.01 | `createWorkItem` | `POST /api/work-items` |
-| C02.03 | `saveWorkItemSource` | `PUT /api/work-items/:w/source` |
-| C02.03 | `saveWorkItemSourceBody` | `PUT /api/work-items/:w/source/body` |
-| C02.04 | `updateWorkItemTitle` | `PATCH /api/work-items/:w/title` |
-| C02.05 | `setWorkItemArchived` | `PATCH /api/work-items/:w/archive` |
-| C02.07 | `commitWorkItemDocumentation` | `POST /api/work-items/:w/documentation-commit` |
-| C08.01 | `reportCandidateFinding` | `POST /api/work-items/:w/approvals/:a/qa/report` |
-| C08.03 | `submitCandidateFindings` | `POST /api/work-items/:w/approvals/:a/qa/submit` |
-| C08.05 | `recordCandidateRetestFailure` | `POST /api/work-items/:w/approvals/:a/qa/retest-failed` |
-| C08.06 | `recordCandidateDisposition` | `POST /api/work-items/:w/approvals/:a/qa/disposition` |
-| C08.07 | `requestCandidateReanalysis` | `POST /api/work-items/:w/approvals/:a/qa/reanalysis` |
-| C08.09 | `acceptCandidate` | `POST /api/work-items/:w/approvals/:a/qa/accept` |
-| C08.02 | `prepareCandidateTestCopy` | `POST /api/work-items/:w/approvals/:a/qa/prepare-test-copy` |
-| C08.08 | `reconcileAcceptanceSource` | `POST /api/work-item-sources/reconcile` |
-| C03.01 | `startInteractiveRun` | `POST /api/work-items/:w/runs` |
-| C03.04/05 | `submitRunInput` | `POST /api/runs/:r/input` |
-| C03.07/C07.07 | `cancelRun` | `POST /api/runs/:r/cancel` |
-| C03.07 | `resumeWorkItem` | `POST /api/work-items/:w/resume` |
-| C07.08 | `resumeExecutionTask` | `POST /api/work-items/:w/resume` |
-| C06.04/C08.08 | `reconcileWorkItemAuthority` | `POST /api/work-items/:w/reconcile-authority` |
-| C06.03 | `signOffWorkItem` | `POST /api/work-items/:w/signoff` |
-| C04.04 | `adoptProposal` | `POST /api/run-events/:e/adopt` |
-| C04.03 | `rejectProposal` | `POST /api/run-events/:e/reject` |
-| C07.01 | `startExecutionTask` | `POST /api/work-items/:w/tasks/:t/start` |
-| C02.06 | `saveArtifactContent` | `PUT /api/artifacts/:artifact/content` |
-| C01.06 | `putAgentInstructions` | `PUT /api/settings/agent-instructions` |
-| C01.02 | `connectRepository` | `POST /api/settings/repositories/connect` |
-| C01.03 | `updateRepositoryGitIdentity` | `PUT /api/settings/repositories/git-identity` |
-| C01.03 | `disconnectRepository` | `POST /api/settings/repositories/disconnect` |
-| C01.05 | `updateConfiguredModel` | `PUT /api/settings/model` |
-| C01.04 | `updateReferenceRoots` | `PUT /api/settings/reference-roots` |
-| C01.04 | `migrateWorkItemDocumentRoot` | `PUT /api/settings/repositories/document-root` |
-| C01.08 | `activateOpenCodeAccount` | `POST /api/opencode/accounts/:account/activate` |
-| C01.08 | `renameOpenCodeAccount` | `PATCH /api/opencode/accounts/:account` |
-| C01.08 | `removeOpenCodeAccount` | `DELETE /api/opencode/accounts/:account` |
-| C01.07 | `startOpenCodeAccountLogin` | `POST /api/opencode/accounts/login` |
-| C01.07 | `cancelOpenCodeAccountLogin` | `DELETE /api/opencode/accounts/login/:attempt` |
+| Accepted current output (proposal or artifact) / exact decision and current linked history | stage-settlement :527–565; proposal-publication :378–435 omits decision id; stage.ts:1057–1072 only conformance wake | T02/T03 |
+| CONFORMANCE_PASSED + STAGE_COMPLETED, all R1 outcome variants and R2/DESIGN/PLAN/R3 progression/return verdicts | stage-settlement :274–395 commits owner/Run; stage.ts:533–555 drains provider and returns without next-owner admission. R3 READY stops at sign-off, terminal R1 stops at COMPLETE. | T03 |
+| Exact human RETURN (including sign-off) | stage-settlement :569–608 commits decision and return; stage.ts wrapper has no wake | T03 |
+| Admitted separate governance publication; source/full/body and artifact Save; changed authority/source reconciliation | proposal-publication, work-item-source, artifact-commands and stage-currentness/authority-reconciliation effect owners; server :977–988 special body wake alone; missing common committed-return join | T02/T04 |
+| Routine same-stage material/session replacement and accepted conformance, actual failed/cancelled attempt recovery | stage-currentness, stage-admission and stage.ts:740–989; same-stage linked recovery distinct from new-owner entry; do not substitute public plain Start | T01/T03 |
+| Resolved pre-signoff blocker | execution-actions :301–332 restores ACTIVE, coordinator :531–549 refills execution/QA only; sign-off Resume restores exact package inspection, no STAGE Run | T04 |
+| Current signed sign-off, ordinary execution completion, no-op, task hold/cancel/Resume, retained QA finding review/repair | existing approval/execution/qa-settlement/refill owners; preserve independently entitled automatic continuation, no routine human gate | T05 |
+| Exact QA hold Resume | qa-settlement :340–397 correct owner path; generic nonExecutionResumeIsAdmitted :1102–1108 and lifecycle RESUME_CURRENT_OWNER :228–233 also admit QA via empty body | T05 |
+| Classified execution/QA return (including source, stale material, reanalysis, exhausted entitlement) | execution/authority-reconciliation/qa-settlement/work-item-source commit classified return; same missing stage wake join | T05 |
+| Cold recovery: accepted decision without intent, intent without disposition, disposition without conformance, promotion/return without next Run, already admitted interrupted Run | coordinator :510–528 and proposal-publication :517–547 reconcile intent then retire Runs, no complete unfinished-acceptance/next-owner join. In addition, sqlite.ts:896–922,957ff, work-item-source.ts:819–850, artifact-commands.ts:111–115 and stage-currentness.ts:136–149 can commit a changed projection/owner without a unique controlling event. The same stage/status and material hash can recur after another edit/return; an old Run or equal hash cannot establish consumption of the latest entry. No new event shape inferred from this evidence; I01 must resolve the precise P6 durability contract before dependent dispatch | T02/T03/T04/T05 |
+| Terminal/historical, read, unchanged material or invalid command | existing P3/P6 fences; no productive wake or write; OpenCode operational login polling exception above | T06 |
 
 ## 2. Stage interaction, authority and AI guard review
 
