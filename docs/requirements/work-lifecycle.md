@@ -244,7 +244,7 @@ A failed or cancelled pre-signoff Run does not advance the WorkItem. Normal cont
 
 ### 2.2 Cross-step transition closure
 
-The following table is exhaustive for WorkItem-stage changes. A command/event not admitted by a row below does not change lifecycle stage.
+The following table is exhaustive for WorkItem-stage changes. A command/event not admitted by a row below does not change lifecycle stage. Same-owner authoring, accepted publication, conformance rejection/clarification, linked replacement and resolved recovery retain the owner unless an independently admitted return applies. An unaccepted draft or required question is not a WorkItem blocker. Each committed transition requiring fresh productive owner entry automatically admits exactly its entitled initial turn, or exposes the actual unresolved prerequisite with exact recovery; apply GW-DOC-CANONICAL-CONTRACTS §§10/18/21 for causal consumption. Routine linked replacement is not a new entry.
 
 | Current stage | Admitted functional event | Result |
 |---|---|---|
@@ -265,7 +265,7 @@ The following table is exhaustive for WorkItem-stage changes. A command/event no
 | R1/R2/DESIGN/PLAN/R3 or AWAITING_SIGNOFF | explicit human Return to exact reached earlier owner | that owner / ACTIVE; affected proof invalidated; internal owner admission |
 | any progressed pre-signoff stage or AWAITING_SIGNOFF | accepted Work request mutation/reconciliation changing source authority | R1 / ACTIVE; internal owner admission |
 | R1/R2/DESIGN/PLAN/R3 or AWAITING_SIGNOFF | accepted direct edit of already-reached editable lifecycle artifact | that artifact's owner / ACTIVE; internal owner admission; not stage acceptance |
-| current pre-signoff stage | separate permanent-authority adoption or lifecycle output publication | same owner pending re-resolution, or exact earliest affected owner on proved authority change |
+| current pre-signoff stage | separate permanent-authority adoption or lifecycle output publication | same owner pending re-resolution (publication alone is not acceptance or promotion), or exact earliest affected owner on proved authority change; internal re-entry if invalidation requires it |
 | AWAITING_SIGNOFF | inspect/read current or stale package | no transition |
 | R1/R2/DESIGN/PLAN/R3 or AWAITING_SIGNOFF | proved material authority stale under GW-DOC-CANONICAL-CONTRACTS §18 | exact earliest affected owner / ACTIVE after custody settlement; internal re-resolution |
 | AWAITING_SIGNOFF | explicit sign-off of exact current package | EXECUTION / ACTIVE |

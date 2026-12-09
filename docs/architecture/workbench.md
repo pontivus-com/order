@@ -163,7 +163,7 @@ The derivation uses evidence of actual entry:
 - IDEA is always reached;
 - current non-terminal stage is reached;
 - every STAGE/EXECUTION Run proves its Run stage was reached;
-- each accepted `STAGE_COMPLETED` proves its owning stage and destination were reached;
+- each accepted `STAGE_COMPLETED` proves its owning stage and destination were reached; each admitted P6 §10 STAGE_ENTRY_RECORDED proves its exact destination, even before a successor Run exists;
 - R3 `READY_FOR_SIGNOFF` proves AWAITING_SIGNOFF was reached;
 - admitted same-WorkItem Approval history, materialized signed execution tasks or an EXECUTION Run prove AWAITING_SIGNOFF and EXECUTION were reached (P6 §17 atomic sign-off); unavailable historical task bytes do not erase that entry evidence or establish current task membership;
 - current AWAITING_ACCEPTANCE and durable admitted QA OPENED events belonging to an exact admitted same-WorkItem Approval prove Acceptance reach; historical pre-feature COMPLETE never proves Acceptance reach;
@@ -217,7 +217,7 @@ The daemon is authoritative for mutation admission. The browser uses the same pu
 | Discard draft | P6 §11 exact unaccepted head, no durable intent | close draft; retain dialogue/owner |
 | Save Work request/source | pre-signoff/AWAITING_SIGNOFF; exact hash and P6 §18 no-active or settled authoring fence | IDEA stays IDEA; progressed work returns R1, internally admits owner |
 | Save lifecycle document | reached editable owner; exact hash and P6 §18 no-active or settled authoring fence | return/remain at artifact owner; internally admit owner |
-| Resume pre-signoff blocker | same stage / BLOCKED; blocker proven resolved; no active Run | same stage / ACTIVE |
+| Resume pre-signoff blocker | same stage / BLOCKED; exact resolved prerequisite, P6 §§10/18/21 | same stage / ACTIVE; internal entitled continuation or sign-off inspection |
 | Sign off | AWAITING_SIGNOFF / ACTIVE; exact displayed package still current; no competing mutation | EXECUTION / ACTIVE + Approval/tasks |
 | Reconcile stale material authority | exact current pre-signoff, signoff, idle execution or Acceptance authority observation and identity under GW-DOC-CANONICAL-CONTRACTS §18 | invoke the matching explicit return; reobserve the exact earlier owner, no repository-byte mutation |
 | Reconcile stale Acceptance source | current Acceptance / ACTIVE; pure source recovery decision and exact Approval/sequence, semantic source drift rechecked; no competing mutation | existing source reconciliation command under P6 §38.3; R1 / ACTIVE, no invalid source adoption or other WorkItem mutation |
@@ -461,9 +461,9 @@ Inside that guard, SQLite transaction re-checks plus existing expected-hash/dura
 1. inspects source/context without reconciling/mutating;
 2. rejects with an actionable reconciliation-required conflict when the canonical repository source requires reconciliation;
 3. resolves context/provider prerequisites;
-4. inside the final transaction reloads the WorkItem, proves the same current stage/status and proves no active Run;
-5. applies IDEA -> R1 only for explicit Start Research;
-6. inserts the Run and `STAGE_STARTED` atomically;
+4. inside the final transaction reloads WorkItem and exact P6 §10 entry/consumption or recovery evidence, proves owner/status and no competing effect;
+5. applies IDEA -> R1 only for explicit Start Research; other initial admissions consume the committed entry;
+6. inserts Run and `STAGE_STARTED` atomically with that binding;
 7. commits;
 8. schedules the provider turn asynchronously.
 
@@ -529,7 +529,7 @@ Source/title/body and lifecycle-artifact Save:
 - use existing expected-hash compare/write semantics;
 - recheck active-Run/current-stage admission immediately before the filesystem effect;
 - read back/hash the exact written bytes;
-- persist the projection plus the pure lifecycle transition;
+- persist the projection plus the pure lifecycle transition and its P6 §10 entry/custody settlement;
 - on uncertain publication or failed post-effect persistence, apply P6 §34.5's exact settlement and typed recovery contract before returning.
 
 IDEA Work request Save remains IDEA. Progressed source mutation returns to R1. Lifecycle-artifact Save returns to the already-reached artifact owner.
