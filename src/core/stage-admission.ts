@@ -1096,6 +1096,14 @@ export const stageEntryHead = (
           allowedR1CompletionsForSchema(workItem.schemaId),
         ).stage;
         if (expected !== payload.to) throw new TypeError("stage entry target does not follow the controlling completion");
+      } else if (cause.tag === "CONFORMANCE_RETURN") {
+        const failure = prior(cause.failureEventId);
+        if (failure?.event.tag !== "CONFORMANCE_FAILED" || failure.event.stage !== payload.from ||
+            run.role !== "STAGE" || run.stage !== payload.from ||
+            cause.evidence.length === 0 || payload.from === payload.to ||
+            !cause.evidence.every((ref) => failure.event.tag === "CONFORMANCE_FAILED" &&
+              failure.event.evidence.some((recorded) => recorded.relativePath === ref.relativePath && recorded.sha256 === ref.sha256)))
+          throw new TypeError("stage entry lacks its controlling upstream conformance failure");
       } else if (cause.tag === "RETURN") {
         const decision = prior(cause.decisionEventId);
         if (decision?.event.tag !== "STAGE_DECISION_RECORDED" || decision.event.decision.tag !== "RETURN" ||

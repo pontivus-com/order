@@ -48,7 +48,7 @@ import {
 } from "./authority.ts";
 import { adoptArtifactProposalUnlocked, proposalDisposition } from "./proposal-publication.ts";
 import { appendRunEvent, getRun, getRunEvent, listRunEvents, listRuns, updateRun } from "./run.ts";
-import { draftInputForStageRun, recordStageEntry } from "./run-history.ts";
+import { draftInputForStageRun, recordStageEntry, writeStageEntryEvidence } from "./run-history.ts";
 import { persistProviderEvents } from "./run-evidence";
 import { type CoordinatorRuntime, withRepositoryMutation } from "./runtime.ts";
 import { stageSessionMaterialIsCurrent } from "./stage-currentness.ts";
@@ -281,7 +281,14 @@ export const persistStageCompletionBatch = async (
         tag: "LIFECYCLE_ARTIFACT_CHANGED",
         owner: settlementReturnTo,
       });
-      appendRunEvent(runtime, run.id, {
+      const evidence = writeStageEntryEvidence(runtime, currentRun, {
+        staleStage: current.staleStage, returnTo: settlementReturnTo,
+        admittedContextHash: currentRun.contextHash, observedContextHash: current.context.contextHash,
+        admittedSourceSha256: currentWorkItem.sourceSha256,
+        observedSourceSha256: sourceCurrentAtSettlementBytes === null ? null : sha256(sourceCurrentAtSettlementBytes),
+        observedSourceBeforeSettlementSha256: sourceCurrentBeforeSettlementBytes === null ? null : sha256(sourceCurrentBeforeSettlementBytes),
+      });
+      const failure = appendRunEvent(runtime, run.id, {
         tag: "CONFORMANCE_FAILED",
         stage: run.stage,
         defectiveLayer: null,
@@ -289,8 +296,12 @@ export const persistStageCompletionBatch = async (
           current.staleStage === null
             ? "stage context changed before promotion"
             : `upstream conformance is missing or stale: ${current.staleStage}`,
-        evidence: [],
+        evidence: [evidence],
       });
+      if (settlementReturnTo !== currentWorkItem.stage)
+        recordStageEntry(runtime, currentRun, currentWorkItem.stage, settlementReturnTo, {
+          tag: "CONFORMANCE_RETURN", failureEventId: failure.id, evidence: [evidence],
+        });
       updateWorkItemLifecycle(runtime.database, run.workItemId, transition);
       return {
         persisted,
@@ -306,13 +317,21 @@ export const persistStageCompletionBatch = async (
         tag: "LIFECYCLE_ARTIFACT_CHANGED",
         owner: conformanceOwnerFailure.owner,
       });
-      appendRunEvent(runtime, run.id, {
+      const evidence = [...completionEvidence, writeStageEntryEvidence(runtime, currentRun, {
+        failure: conformanceOwnerFailure, contextHash: current.context.contextHash,
+        admittedContextHash: currentRun.contextHash,
+      })];
+      const failure = appendRunEvent(runtime, run.id, {
         tag: "CONFORMANCE_FAILED",
         stage: run.stage,
         defectiveLayer: conformanceOwnerFailure.defectiveLayer,
         summary: conformanceOwnerFailure.summary,
-        evidence: completionEvidence,
+        evidence,
       });
+      if (conformanceOwnerFailure.owner !== currentWorkItem.stage)
+        recordStageEntry(runtime, currentRun, currentWorkItem.stage, conformanceOwnerFailure.owner, {
+          tag: "CONFORMANCE_RETURN", failureEventId: failure.id, evidence,
+        });
       updateWorkItemLifecycle(runtime.database, workItem.id, transition);
       return {
         persisted,

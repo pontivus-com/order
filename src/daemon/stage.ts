@@ -1026,7 +1026,8 @@ const wakePendingStageEntryUnlocked = async (runtime: CoordinatorRuntime, workIt
   if (entry === null) return null;
   const runs = listRuns(runtime, workItemId);
   if (runs.some((run) => activeRunStatuses.has(run.status) || runtime.stageTurnTasks.has(run.id) ||
-      runtime.activeProviders.has(run.id) || runtime.activeProviderDrains.has(run.id))) return null;
+      runtime.activeProviders.has(run.id) || runtime.activeProviderDrains.has(run.id) ||
+      (run.executionTaskId !== null && runtime.executionDrives.has(run.executionTaskId)))) return null;
   return startStageRunUnlocked(runtime, workItemId, { mode: "INTERACTIVE" }, null, entry.id);
 };
 

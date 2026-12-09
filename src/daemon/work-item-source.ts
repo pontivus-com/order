@@ -25,6 +25,7 @@ import {
   type WorkItemSourceSnapshot,
 } from "../core/contracts.ts";
 import { transitionWorkItem } from "../core/lifecycle.ts";
+import { recordStageEntry, stageEntryAnchor, writeStageEntryEvidence } from "./run-history.ts";
 import { settledStageWriteFenceIsAdmitted, type SettledStageWriteFence, type StageSaveRequest } from "../core/stage-admission";
 import { abortStageSave, beginStageSave, commitStageSave, proveStageSaveReadback } from "./stage-save.ts";
 import {
@@ -206,13 +207,29 @@ const applyPlan = (runtime: CoordinatorRuntime, plan: QueuePlan): void => {
     storeWorkItem(runtime.database, plan.workItem);
     return;
   }
-  updateWorkItemSourceProjection(runtime.database, plan.workItem);
+  const prior = loadWorkItem(runtime.database, plan.workItem.id);
   if (plan.disposition === "UPDATED") {
     const approval = loadCurrentApprovalForWorkItem(runtime.database, plan.workItem.id);
-    if (approval !== null) {
-      blockExecutionTasksForApproval(runtime.database, approval.id);
+    if (prior.stage !== "IDEA" && prior.stage !== "COMPLETE" && prior.sourceSha256 !== plan.workItem.sourceSha256) {
+      const anchor = stageEntryAnchor(runtime, prior);
+      if ((prior.stage === "EXECUTION" || prior.stage === "AWAITING_ACCEPTANCE") && approval !== null) {
+        const evidence = writeStageEntryEvidence(runtime, anchor, {
+          approvalId: approval.id, priorSourceSha256: prior.sourceSha256, sourceSha256: plan.workItem.sourceSha256,
+        });
+        recordStageEntry(runtime, anchor, prior.stage, "R1", {
+          tag: "SIGNED_RETURN", approvalId: approval.id, reason: "SOURCE_AUTHORITY_CHANGED",
+          controllingRunEventId: null, candidateReviewEventId: null, evidence: [evidence],
+        });
+      } else {
+        recordStageEntry(runtime, anchor, prior.stage, "R1", {
+          tag: "SOURCE_CHANGED", priorSourceSha256: prior.sourceSha256,
+          sourceSha256: plan.workItem.sourceSha256, saveRequestEventId: null,
+        });
+      }
     }
+    if (approval !== null) blockExecutionTasksForApproval(runtime.database, approval.id);
   }
+  updateWorkItemSourceProjection(runtime.database, plan.workItem);
 };
 
 const withSourceMutationGuards = async <T>(
@@ -438,6 +455,12 @@ export const reconcileAcceptanceSource = (
         throw new TypeError("Acceptance source return identity changed");
       if (second.plan !== null) applyPlan(runtime, second.plan);
       else {
+        const anchor = stageEntryAnchor(runtime, current.workItem);
+        const evidence = writeStageEntryEvidence(runtime, anchor, { approvalId, observations: [first, second] });
+        recordStageEntry(runtime, anchor, current.workItem.stage, "R1", {
+          tag: "SIGNED_RETURN", approvalId, reason: "SOURCE_AUTHORITY_CHANGED",
+          controllingRunEventId: null, candidateReviewEventId: null, evidence: [evidence],
+        });
         blockExecutionTasksForApproval(runtime.database, approvalId);
         updateWorkItemLifecycle(
           runtime.database,

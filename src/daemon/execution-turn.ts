@@ -755,14 +755,20 @@ export const reviewFailureReaction = async (
     const canRepair =
       repairable && semanticRepairIsAllowed(classification, priorSemanticRepairClassifications(runtime, task.id));
     confirmTurn?.();
-    persistProviderEvents(runtime, getRun(runtime, run.id), [...preceding, failure]);
+    const persisted = persistProviderEvents(runtime, getRun(runtime, run.id), [...preceding, failure]);
     updateRun(runtime, run.id, {
       status: canRepair ? "FAILED" : "BLOCKED",
       terminalClassification: classification,
       endedAt: nowIsoDateTime(),
     });
     if (route !== null) {
-      blockOldApprovalAndReturn(runtime, approval, route);
+      if (classification !== "SPEC_INVALID" && classification !== "SCOPE_BREACH" &&
+          classification !== "GOVERNANCE_BREACH" && classification !== "BLOCKED_FOR_REANALYSIS" &&
+          classification !== "APPROVAL_STALE")
+        throw new TypeError("unclassified signed return");
+      const controllingEvent = persisted.at(-1);
+      if (controllingEvent?.event.tag !== "VALIDATION_FAILED") throw new TypeError("signed return lacks persisted failure");
+      blockOldApprovalAndReturn(runtime, approval, route, classification, controllingEvent);
       return true;
     }
     if (!canRepair) {

@@ -1,7 +1,9 @@
-import { orderedEvents } from "../core/canonical.ts";
+import { canonicalJson, latestCurrentStageRun, orderedEvents } from "../core/canonical.ts";
 import type { Run, RunEvent, RunEventId, RunEventPayload, RunId, WorkItem, WorkItemId, WorkStage } from "../core/contracts.ts";
 import { stageEntryHead, stageEntryIsConsumed, unresolvedInputRequests, type AdmittedDraftStage } from "../core/stage-admission";
 import { loadWorkItem } from "../shell/sqlite.ts";
+import { newRunEventId } from "../shell/runtime.ts";
+import { writeRunEvidence } from "./run-evidence.ts";
 import { appendRunEvent, getRun, getRunEvent, listRunEvents, listRuns } from "./run.ts";
 import type { CoordinatorRuntime } from "./runtime.ts";
 
@@ -21,6 +23,24 @@ export const pendingStageEntry = (runtime: CoordinatorRuntime, workItem: WorkIte
     ? head
     : null;
 };
+
+/** Select an actual lifecycle predecessor, never synthesize a historical Run. */
+export const stageEntryAnchor = (runtime: CoordinatorRuntime, workItem: WorkItem): Run => {
+  const { runs, head } = stageEntryHistory(runtime, workItem.id);
+  if (head !== null) return getRun(runtime, head.runId);
+  const predecessor = latestCurrentStageRun(
+    workItem.stage === "AWAITING_SIGNOFF" || workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE"
+      ? { ...workItem, stage: "R3" }
+      : workItem,
+    runs,
+  );
+  if (predecessor === null) throw new TypeError("no actual stage entry anchor; atomic successor preparation required");
+  return predecessor;
+};
+
+export const writeStageEntryEvidence = (runtime: CoordinatorRuntime, anchor: Run, observation: unknown) =>
+  writeRunEvidence(runtime, anchor.id, `stage-entry/${newRunEventId()}.json`,
+    new TextEncoder().encode(canonicalJson(observation)), "application/json");
 
 /** Transaction-owned annotation for an already admitted lifecycle transition. */
 export const recordStageEntry = (

@@ -12,6 +12,7 @@ import { inspectStaleSignoffAuthorityOwner } from "./approval-authority.ts";
 import { getWorkItem, staleAuthorityOwnerForFailure } from "./authority.ts";
 import { observeCurrentCandidateReview, requireCurrentAcceptanceIdentity } from "./candidate-proof.ts";
 import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
+import { recordStageEntry, stageEntryAnchor, writeStageEntryEvidence } from "./run-history.ts";
 
 const reconcileWorkItemAuthorityUnlocked = async (
   runtime: CoordinatorRuntime,
@@ -41,6 +42,11 @@ const reconcileWorkItemAuthorityUnlocked = async (
       tag: "RECONCILE_AUTHORITY",
       owner: expected,
     });
+    const anchor = stageEntryAnchor(runtime, current);
+    const evidence = writeStageEntryEvidence(runtime, anchor, { inspectedOwner, recheckedOwner, expected, current });
+    recordStageEntry(runtime, anchor, current.stage, expected, {
+      tag: "AUTHORITY_CHANGED", dispositionEventId: null, evidence: [evidence],
+    });
     updateWorkItemLifecycle(runtime.database, workItemId, transition);
     return getWorkItem(runtime, workItemId);
   });
@@ -55,11 +61,15 @@ export const reconcileWorkItemAuthority = (
     if (acceptance === undefined) return reconcileWorkItemAuthorityUnlocked(runtime, workItemId, expectedOwner);
     const { expectedApprovalId, expectedReviewSequence } = acceptance;
     const before = requireCurrentAcceptanceIdentity(runtime, workItemId, expectedApprovalId, expectedReviewSequence);
+    const observations: string[] = [];
     for (let i = 0; i < 2; i++) {
       try {
         await observeCurrentCandidateReview(runtime, workItemId, expectedApprovalId, expectedReviewSequence);
       } catch (error) {
-        if (staleAuthorityOwnerForFailure(error) === expectedOwner) continue;
+        if (staleAuthorityOwnerForFailure(error) === expectedOwner) {
+          observations.push(error instanceof Error ? error.message : String(error));
+          continue;
+        }
         throw error;
       }
       throw new TypeError("signed material authority is current");
@@ -68,6 +78,12 @@ export const reconcileWorkItemAuthority = (
       const current = requireCurrentAcceptanceIdentity(runtime, workItemId, expectedApprovalId, expectedReviewSequence);
       if (canonicalJson(current) !== canonicalJson(before))
         throw new TypeError("Acceptance authority return identity changed");
+      const anchor = stageEntryAnchor(runtime, current.workItem);
+      const evidence = writeStageEntryEvidence(runtime, anchor, { expectedOwner, expectedApprovalId, observations });
+      recordStageEntry(runtime, anchor, current.workItem.stage, expectedOwner, {
+        tag: "SIGNED_RETURN", approvalId: expectedApprovalId, reason: "APPROVAL_STALE",
+        controllingRunEventId: null, candidateReviewEventId: null, evidence: [evidence],
+      });
       blockExecutionTasksForApproval(runtime.database, expectedApprovalId);
       updateWorkItemLifecycle(
         runtime.database,

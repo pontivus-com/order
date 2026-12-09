@@ -33,7 +33,7 @@ import {
   stageProposalDecisionIsCurrent,
   stageRunInteraction,
 } from "../core/stage-admission";
-import { draftInputForStageRun } from "./run-history.ts";
+import { draftInputForStageRun, recordStageEntry, writeStageEntryEvidence } from "./run-history.ts";
 import { workItemDocumentPath } from "../core/work-item-source.ts";
 import { productiveInvocationFailure } from "../shell/opencode.ts";
 import { loadValidatedProjectManifest } from "../shell/project.ts";
@@ -54,7 +54,7 @@ import {
   resolveStageContextState,
   staleAuthorityFailure,
 } from "./authority.ts";
-import { appendRunEvent, getRun, getRunEvent, listRunEvents, listRuns, updateRun } from "./run.ts";
+import { appendRunEvent, getRun, getRunEvent, listRunEvents, listRuns, stopActiveProvider, updateRun } from "./run.ts";
 import {
   type CoordinatorRuntime,
   requireRepositoryMutationAvailable,
@@ -547,15 +547,30 @@ export const adoptArtifactProposalUnlocked = async (
       owner: artifactReturnOwner(artifact),
     });
     storeArtifact(runtime.database, artifact);
-    appendRunEvent(runtime, run.id, {
+    const disposition = appendRunEvent(runtime, run.id, {
       tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
       proposalEventId: proposal.id,
       disposition: "ADOPTED",
       adoptedArtifactRefId: artifact.id,
     });
+    if (proposal.event.role === "GOVERNANCE" && proposal.event.baseSha256 !== resultingHash) {
+      const evidence = writeStageEntryEvidence(runtime, currentRun, {
+        proposal, intent: admittedIntent, artifact, returnTo: artifactReturnOwner(artifact),
+      });
+      recordStageEntry(runtime, currentRun, currentWorkItem.stage, artifactReturnOwner(artifact), {
+        tag: "AUTHORITY_CHANGED", dispositionEventId: disposition.id, evidence: [evidence],
+      });
+      if (currentRun.status === "RUNNING" || currentRun.status === "WAITING_FOR_INPUT") {
+        updateRun(runtime, currentRun.id, {
+          status: "CANCELLED", terminalClassification: null, providerSessionId: null, endedAt: nowIsoDateTime(),
+        });
+      }
+    }
     updateWorkItemLifecycle(runtime.database, workItem.id, transition);
     if (recovering) settleInterruptedStageRun(runtime, run.id);
   });
+  if (proposal.event.role === "GOVERNANCE" && proposal.event.baseSha256 !== resultingHash)
+    await stopActiveProvider(runtime, run.id);
   return artifact;
 };
 const settleArtifactProposal = (

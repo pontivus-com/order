@@ -55,7 +55,7 @@ import { commitWorkItemDocumentation, documentationGitStatus } from "./work-item
 import {
   createWorkItemFromSource,
   currentWorkItemSource,
-  reconcileAcceptanceSource,
+  reconcileAcceptanceSource as reconcileAcceptanceSourceOwner,
   reconcileWorkItemSources,
   recoverSourceSaveUnlocked,
   sourceSettlementFailure,
@@ -97,9 +97,13 @@ export const listCurrentLifecycleArtifacts = async (
 
 export const getWorkItemSource = currentWorkItemSource;
 export const getWorkItemSourceDiagnostics = workItemSourceDiagnostics;
-export const reconcileSources = reconcileWorkItemSources;
-export { reconcileAcceptanceSource, requireSelectedRepositorySourcePaths };
-const wakeAfterStageSave = async <T>(runtime: CoordinatorRuntime, workItemId: WorkItemId, operation: () => Promise<T>): Promise<T> => {
+export const reconcileSources = async (...args: Parameters<typeof reconcileWorkItemSources>) => {
+  const result = await reconcileWorkItemSources(...args);
+  if (result.updated.length > 0) requestCoalescedRefill(args[0]);
+  return result;
+};
+export { requireSelectedRepositorySourcePaths };
+const wakeAfterStageTransition = async <T>(runtime: CoordinatorRuntime, workItemId: WorkItemId, operation: () => Promise<T>): Promise<T> => {
   const before = stageEntryHistory(runtime, workItemId).head?.id ?? null;
   const result = await operation();
   const entry = pendingStageEntry(runtime, getWorkItem(runtime, workItemId));
@@ -107,14 +111,17 @@ const wakeAfterStageSave = async <T>(runtime: CoordinatorRuntime, workItemId: Wo
   return result;
 };
 
+export const reconcileAcceptanceSource = (...args: Parameters<typeof reconcileAcceptanceSourceOwner>) =>
+  wakeAfterStageTransition(args[0], args[1], () => reconcileAcceptanceSourceOwner(...args));
+
 export const saveSource = (runtime: CoordinatorRuntime, workItemId: WorkItemId, input: Parameters<typeof saveWorkItemSource>[2]) =>
-  wakeAfterStageSave(runtime, workItemId, () => saveWorkItemSource(runtime, workItemId, input));
+  wakeAfterStageTransition(runtime, workItemId, () => saveWorkItemSource(runtime, workItemId, input));
 export const saveSourceBody = (runtime: CoordinatorRuntime, workItemId: WorkItemId, input: Parameters<typeof saveWorkItemSourceBody>[2]) =>
-  wakeAfterStageSave(runtime, workItemId, () => saveWorkItemSourceBody(runtime, workItemId, input));
+  wakeAfterStageTransition(runtime, workItemId, () => saveWorkItemSourceBody(runtime, workItemId, input));
 export const updateTitle = (runtime: CoordinatorRuntime, workItemId: WorkItemId, input: Parameters<typeof updateWorkItemTitle>[2]) =>
-  wakeAfterStageSave(runtime, workItemId, () => updateWorkItemTitle(runtime, workItemId, input));
+  wakeAfterStageTransition(runtime, workItemId, () => updateWorkItemTitle(runtime, workItemId, input));
 export const saveArtifactContent = (runtime: CoordinatorRuntime, artifactId: ArtifactRefId, input: Parameters<typeof writeArtifactContent>[2]) =>
-  wakeAfterStageSave(runtime, getArtifact(runtime, artifactId).workItemId, () => writeArtifactContent(runtime, artifactId, input));
+  wakeAfterStageTransition(runtime, getArtifact(runtime, artifactId).workItemId, () => writeArtifactContent(runtime, artifactId, input));
 
 export const reconcileStageSave = async (runtime: CoordinatorRuntime, workItemId: WorkItemId, requestId: RunEventId) => {
   const item = getWorkItem(runtime, workItemId);
@@ -725,7 +732,18 @@ export {
   getWorkItem,
   listArtifacts,
 } from "./authority.ts";
-export { reconcileWorkItemAuthority } from "./authority-reconciliation.ts";
+import { reconcileWorkItemAuthority as reconcileWorkItemAuthorityOwner } from "./authority-reconciliation.ts";
+import { reconcileStageAuthority as reconcileStageAuthorityOwner } from "./stage-currentness.ts";
+import { reconcileExecutionAuthority as reconcileExecutionAuthorityOwner } from "./execution-actions.ts";
+import { requestAcceptanceReanalysis as requestAcceptanceReanalysisOwner } from "./qa-settlement.ts";
+export const reconcileWorkItemAuthority = (...args: Parameters<typeof reconcileWorkItemAuthorityOwner>) =>
+  wakeAfterStageTransition(args[0], args[1], () => reconcileWorkItemAuthorityOwner(...args));
+export const reconcileStageAuthority = (...args: Parameters<typeof reconcileStageAuthorityOwner>) =>
+  wakeAfterStageTransition(args[0], args[1], () => reconcileStageAuthorityOwner(...args));
+export const reconcileExecutionAuthority = (...args: Parameters<typeof reconcileExecutionAuthorityOwner>) =>
+  wakeAfterStageTransition(args[0], args[1], () => reconcileExecutionAuthorityOwner(...args));
+export const requestAcceptanceReanalysis = (...args: Parameters<typeof requestAcceptanceReanalysisOwner>) =>
+  wakeAfterStageTransition(args[0], args[1], () => requestAcceptanceReanalysisOwner(...args));
 export {
   acceptanceObservationCodeForFailure,
   observeCandidateReviewEvents,
@@ -763,7 +781,4 @@ export {
   submitRunInput,
   submitStageDecision,
 } from "./stage.ts";
-export {
-  observeStageAuthorityCurrentness,
-  reconcileStageAuthority,
-} from "./stage-currentness.ts";
+export { observeStageAuthorityCurrentness } from "./stage-currentness.ts";

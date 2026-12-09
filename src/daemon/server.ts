@@ -94,6 +94,9 @@ import {
   pauseCoordinatorScheduler,
   readReferencedEvidence,
   reconcileAcceptanceSource,
+  reconcileStageAuthority,
+  reconcileExecutionAuthority,
+  requestAcceptanceReanalysis,
   reconcileStageSave,
   reconcileSources,
   recoverInterruptedRuns,
@@ -108,7 +111,7 @@ import {
   submitRunInput,
   updateTitle,
 } from "./coordinator.ts";
-import { observeExecutionTaskActionEligibility, reconcileExecutionAuthority } from "./execution-actions";
+import { observeExecutionTaskActionEligibility } from "./execution-actions";
 import { originalInstructionApprovalId, readRunModelSelection } from "./instruction-binding";
 import {
   activateSavedOpenCodeAccount,
@@ -126,7 +129,7 @@ import {
   readArtifactProposalTarget,
   rejectArtifactProposal,
 } from "./proposal-publication.ts";
-import { requestAcceptanceReanalysis, resumeQaVerification } from "./qa-settlement";
+import { resumeQaVerification } from "./qa-settlement";
 import { cancelRun } from "./run-control";
 import {
   type CoordinatorRuntimeOwner,
@@ -162,7 +165,7 @@ import {
 import { connectedRepositoryStates } from "./settings-readiness.ts";
 import { sourceDiagnosticForFailure } from "./source-observation.ts";
 import { startStageRun, submitStageDecision } from "./stage.ts";
-import { observeStageAuthorityCurrentness, reconcileStageAuthority } from "./stage-currentness.ts";
+import { observeStageAuthorityCurrentness } from "./stage-currentness.ts";
 
 const connectTokenLifetimeMillis = 60_000;
 const tokenPattern = /^[0-9a-f]{64}$/;
@@ -1215,11 +1218,12 @@ const routeApi = async (
     if (url.searchParams.size !== 0) throw badRequest("unsupported proposal decision query");
     requireKeys(await readJsonBody(request), []);
     const proposalEventId = await parseRequest(() => RunEventIdSchema.parse(parts[2]));
-    return jsonResponse(
-      parts[3] === "adopt"
-        ? await adoptArtifactProposal(runtime, proposalEventId)
-        : rejectArtifactProposal(runtime, proposalEventId),
-    );
+    if (parts[3] === "adopt") {
+      const artifact = await adoptArtifactProposal(runtime, proposalEventId);
+      requestCoalescedRefill(runtime);
+      return jsonResponse(artifact);
+    }
+    return jsonResponse(rejectArtifactProposal(runtime, proposalEventId));
   }
 
   if (
