@@ -2103,7 +2103,7 @@ OrderConfig.repositoryRoots
   -> effective workItems.root
 ```
 
-No repository registry/database table is added.
+No repository registry/database table is added. The **only** installation Project set is the currently configured `OrderConfig.repositoryRoots` resolved by `loadConfiguredProjects()` and the existing `ConnectedRepositoryState` READY/ATTENTION projection. `GET /api/projects` returns validated manifests for that configured set; Settings uses it together with connected-repository readiness to resolve exact eligible Project IDs. The source repository's own `pontivus-order.toml` declares only that checkout's identity, not an automatically connected internal Order Project or fallback ID. Effective workflow instruction selection is keyed to the current WorkItem's configured READY `projectId`; shipped default methods must be project-neutral, with optional selectors admitted only against real registered identities. Neither daemon nor UI may infer skill scope through product name, source checkout, hard-coded `order`, filesystem search or a separate configuration registry.
 
 Reference-root changes remain ordinary `OrderConfig.referenceRoots` mutations through the same expected-hash activation boundary. They are validated as canonical directories and retain STAGE-only read semantics; they never become target repositories or WorkItem source roots.
 

@@ -130,8 +130,9 @@ Settings is the expected home for:
 1. **Repositories** — connected exact Git repositories, project identity, repository-owned WorkItem/lifecycle document location and repository readiness.
 2. **OpenCode accounts** — saved OpenCode login accounts in Order's private namespace, active account and account-management actions.
 3. **Model/provider configuration** — the productive model/provider selection and any future installation-global runtime choices owned by canonical configuration.
+4. **Workflow skills** — saved workflow-method bindings for actual connected Projects, with effective versus eligible skill preview; unavailable/disconnected targets remain inactive rather than silently re-bound.
 
-The same canonical state powers installer/update readiness, Settings, shell current-state mirrors and first-run/recovery guidance. Settings must not introduce a browser-local duplicate configuration authority.
+The same canonical state powers installer/update readiness, Settings, shell mirrors and recovery guidance. Settings is not a second configuration authority.
 
 First-run and recovery do not create a separate wizard-owned configuration model. They deep-link or route the operator directly to the relevant Settings concern, with the unresolved state already identified.
 
@@ -144,6 +145,7 @@ Its primary sub-areas are:
 - **Repositories**
 - **OpenCode accounts**
 - **Model & runtime** (or the equivalent current provider/model concern)
+- **Workflow skills** (the existing Workflows Settings owner)
 
 These concerns are related because they determine installation-level productive capability, but they are not mixed into one long undifferentiated form.
 
@@ -162,7 +164,7 @@ Each connected repository entry shows, in ordinary operator language:
 - whether it is the current queue/creation context;
 - actions appropriate to that repository's state.
 
-A repository is connected only when Order has validated an exact Git top-level root and its current Order project manifest/configuration.
+A repository is connected only when Order has validated an exact Git top-level root and its current manifest/configuration against `OrderConfig.repositoryRoots`. A checkout merely containing `pontivus-order.toml` is not an installed connection, and Order has **no implicit internal `order` Project**. Workflow Skills settings must use this same registered Project inventory and READY/ATTENTION status; an unready/disconnected Project remains visible as an inactive saved-binding target rather than being substituted by another Project.
 
 Connecting a repository is an explicit operator action. In a configured installation the repository inventory exposes **Add repository** as the action for adding another target; it does not leave an always-open field labeled "Connect target repository" that can be mistaken for editing/replacing the current repository. Activating Add repository opens the bounded add flow, and Order validates the candidate root before adding it to productive configuration. Filesystem search, parent-directory guessing and implicit adoption are not acceptable connection mechanisms.
 

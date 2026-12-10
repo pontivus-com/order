@@ -2176,7 +2176,7 @@ GET /api/projects
   -> ProjectManifest[]
 ```
 
-The project query returns the existing canonical `ProjectManifest` values for the exact configured repositories only. Repository roots are installation-local resolution data and are not exposed or re-authored by the browser. Unique configured project ids let the create command resolve `projectId` deterministically without a project DTO or filesystem crawl.
+The project query returns canonical `ProjectManifest` values **only** for currently configured, validated repository roots. It never imports the product source checkout or an example manifest as an implicit internal Project. Runtime `projectId` resolves from the exact connected repository/manifest; no fixed `order` ID, guessed alias, wildcard or second project DTO is admissible. Unique configured Project identities resolve WorkItem and project-scoped instruction selectors deterministically. A manifest in an unconnected repository is neither a registered Project nor a valid selector target.
 
 #### Creation and reconciliation
 
@@ -3243,7 +3243,7 @@ const ConnectedRepositoryStateSchema = z.strictObject({
 
 `repositoryRoot` is exact canonical Git top-level identity and remains available even when the manifest has drifted invalid. When `status === "READY"`, `projectId`, `workItemsRoot` and `manifestSha256` are non-null and describe the current validated manifest/effective document root. In `ATTENTION`, fields that cannot be proven are null and `attention` identifies the configuration defect. The projection does not copy the full project manifest into a new settings-owned shape. A document-root migration whose selected tree/manifest/current persisted source-path agreement or required post-commit source convergence cannot be proved reports ATTENTION with WORKITEM_ROOT_INVALID and the applicable source or operational diagnostic; retain proved fields, null only unproved fields. A proved root with only scheduler rearm failure is not an invalid root. Admission and isolation are governed by §35.7; this is derived observation, not a persisted quarantine state.
 
-The existing project catalog remains authoritative for project concerns/authority/verification. Settings uses this projection only for installation-level connection/document-location management.
+The existing project catalog remains authoritative for real manifest concerns, authority and verification. Effective instruction bindings use the **same** currently configured READY Project identity and, for concern-scoped references, validated manifest concern IDs plus the WorkItem/task's resolved concern set. The existing saved instruction document and expected-SHA Settings transaction remain the only binding configuration owner; inactive saved references retain their original identities without being applied to another registered Project. The browser may not invent a built-in Project, reconstruct registration from source examples or persist a parallel Project/skills registry.
 
 ### 35.3 Installation readiness projection
 
