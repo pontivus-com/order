@@ -16,7 +16,7 @@ Retain evidenced closed F6B semantic APIs and responsibilities; correct rejected
 
 | Source component | Git blob |
 |---|---|
-| `implementation-plan/00-governance.md` | `b57a43db86dd2314a56ed6840bd7b04395f6bcc7` |
+| `implementation-plan/00-governance.md` | `da36431c066afe7e2091f0a3253a24a876d6d0cc` |
 | `implementation-plan/01-a01-lifecycle-product.md` | `b8a8d72b4cf67b905527ef3f2a334e2d850ba56a` |
 | `implementation-plan/02-a02-governance-intake.md` | `555b3517cd5134dbbfb15097250c80fb73df4226` |
 | `implementation-plan/03-a03-queue-source.md` | `c6aa646d9c96c772258aab8b3e5f5deaff30cf75` |
@@ -519,7 +519,7 @@ Presence-only browser assertions are nonconforming when they force technical/dia
 
 Return to DESIGN/PLAN before editing when execution requires a new semantic owner, public contract, state meaning, persistence/transport/effect boundary, dependency direction or external dependency, validation contract, provider capability, verification authority, authorized behavior, or any path outside signed scope/exclusions.
 
-Because scope equals the revised 62-path candidate forecast, a newly required out-of-scope path returns to DESIGN/PLAN. REV-F10 added the two IA25 regression-fixture paths; REV-F11 admits only the existing installer-created manifest effect owner `src/shell/project.ts`, removing precisely that path from the former exclusions (48/67). The P4 §2 maintenance boundary and F7 exact custody realization govern IA25. Previously authorized partial implementation is retained solely as unaccepted evidence; the prior authorization is terminated, and implementation resumes only after affected G4/G5/G5A/R3 revalidation and a separate exact-package operator decision. Do not repeat conforming work merely because the scope returns upstream; reprove retained work against authority.
+Because scope equals the revised 62-path candidate forecast, a newly required out-of-scope path returns to DESIGN/PLAN. REV-F10 added the two IA25 regression-fixture paths; REV-F11 admits only the existing installer-created manifest effect owner `src/shell/project.ts`, removing precisely that path from the former exclusions (48/67). The P4 §2 maintenance boundary and F7 exact custody realization govern IA25. Partial implementation under the pre-G-F41/G-F42 grants remains unaccepted evidence; those earlier grants were terminated pending affected G4/G5/G5A/R3 revalidation and a separate exact-package operator decision. The later operative T1 grant is determined by campaign §18 and its signed scope, not revoked by this historical termination; new December 10 S/W semantics or paths outside T1 require their own authority. Do not repeat conforming work merely because the scope returns upstream; reprove retained work against authority.
 
 ##### Native Acceptance integration
 
