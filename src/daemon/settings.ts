@@ -1,21 +1,24 @@
-import { assignmentKey } from "../core/agent-instructions.ts";
 import {
-  type AgentInstructionsConfig,
-  type AgentInstructionsPut,
-  type AgentInstructionsState,
+  AbsoluteDirectoryPathSchema,
+  type AgentInstructionsConfigV3,
+  AgentInstructionsConfigV3Schema,
   type ConnectedRepositoryState,
   type ConnectRepository,
   ConnectRepositorySchema,
   type DisconnectRepository,
   type InstallationReadiness,
+  type InstructionAssignmentModelRef,
   type MigrateWorkItemDocumentRoot,
   MigrateWorkItemDocumentRootSchema,
-  type OrderConfig,
-  OrderConfigSchema,
-  type OrderConfigState,
+  type OpenCodeModelRef,
+  type OrderConfigV5,
+  OrderConfigV5Schema,
+  type OrderConfigV5State,
+  type ProjectId,
+  ProjectReferenceSchema,
+  type ProjectWorkflowSettings,
+  ProjectWorkflowSettingsSchema,
   type Sha256,
-  type UpdateConfiguredModel,
-  type UpdateReferenceRoots,
   type UpdateRepositoryGitIdentity,
   UpdateRepositoryGitIdentitySchema,
   type WorkItemSourceReconciliation,
@@ -25,6 +28,7 @@ import {
   type AgentSkillLibraryCatalog,
   agentSkillLibrarySha256,
   assertInstructionCatalogIntegrity,
+  type ProjectAgentInstructionsState,
   readAgentInstructionsState,
   readAgentSkillLibrary,
   writeAgentInstructionsExpected,
@@ -53,10 +57,10 @@ import { loadRunsForWorkItem, loadWorkItems, migrateWorkItemSourcePathsForReposi
 import {
   pauseCoordinatorScheduler,
   reconcileSources,
+  recoverStageSavesForRepository,
   requestCoalescedRefill,
   requireSelectedRepositorySourcePaths,
   runCoordinatorTick,
-  recoverStageSavesForRepository,
   startCoordinatorScheduler,
   stopCoordinatorScheduler,
   type TickResult,
@@ -137,7 +141,7 @@ export const runReadyCoordinatorTick = async (
   });
 };
 
-export const orderConfigState = (owner: CoordinatorRuntimeOwner): OrderConfigState => {
+export const orderConfigState = (owner: CoordinatorRuntimeOwner): OrderConfigV5State => {
   if (owner.settingsMutationActive) {
     throw new TypeError("Settings configuration is currently changing");
   }
@@ -148,7 +152,7 @@ export const orderConfigState = (owner: CoordinatorRuntimeOwner): OrderConfigSta
   return state;
 };
 
-export const agentInstructionsState = (owner: CoordinatorRuntimeOwner): AgentInstructionsState => {
+export const agentInstructionsState = (owner: CoordinatorRuntimeOwner): ProjectAgentInstructionsState => {
   if (owner.settingsMutationActive) {
     throw new TypeError("Settings configuration is currently changing");
   }
@@ -170,53 +174,158 @@ export const agentSkillLibraryState = (): Readonly<{
 });
 
 /**
- * D06.4: read-only affected-work readiness. Projects the currently effective
- * selection for every assignment and the retained selection of every admitted
- * chain; it never re-resolves, mutates or replays admitted work.
+ * D06.4/S-03: read-only, exact-Project readiness. This is a thin projection of
+ * S-04/a's single `projectInstructionModelReadiness` matcher; it never builds a
+ * second readiness rule. Both the ProjectId and its canonical Git root fence
+ * the projection so another READY Project's selection cannot leak in.
  */
-export const agentInstructionsModelReadiness = (owner: CoordinatorRuntimeOwner): InstructionModelReadiness =>
-  projectInstructionModelReadiness(owner.current, agentInstructionsState(owner).configuration);
+export const agentInstructionsModelReadiness = (
+  owner: CoordinatorRuntimeOwner,
+  projectId: ProjectId,
+  repositoryRoot: string,
+): InstructionModelReadiness =>
+  projectInstructionModelReadiness(owner.current, agentInstructionsState(owner).configuration, {
+    projectId,
+    repositoryRoot: AbsoluteDirectoryPathSchema.parse(repositoryRoot),
+  });
+
+type ConditionalSelector = Readonly<{ skillId: string; projectId: string; concernId?: string }>;
+
+const selectorKey = (selector: ConditionalSelector): string =>
+  JSON.stringify([selector.skillId, selector.projectId, selector.concernId ?? null]);
+
+// settings-readiness still exposes its historical config projection at this
+// boundary; the live states it returns are derived only from repositoryRoots.
+const readConnectedStates = (config: OrderConfigV5, runtime?: CoordinatorRuntime) =>
+  connectedRepositoryStates(config as unknown as Parameters<typeof connectedRepositoryStates>[0], runtime);
+
+const readReadyRoots = (config: OrderConfigV5) =>
+  readyRepositoryRoots(config as unknown as Parameters<typeof readyRepositoryRoots>[0]);
 
 /**
- * D05.2a: a new or changed conditional selector must point at a currently
- * configured READY project and an exact manifest concern. An unchanged
- * selector may be retained when its project disconnects or concern is renamed;
- * it is displayed as inactive and never silently rewritten.
+ * The live READY registry is the only admission source: a canonical Git root
+ * plus the exact ProjectId its validated manifest declares. A ProjectId reused
+ * from another root cannot match, and a disconnected/ATTENTION root is absent.
  */
-export const validateInstructionSelectors = async (
-  config: OrderConfig,
-  current: AgentInstructionsConfig,
-  proposed: AgentInstructionsConfig,
-): Promise<void> => {
-  const readyRoots = new Map<string, string>();
-  for (const state of await connectedRepositoryStates(config)) {
-    if (state.status === "READY" && state.projectId !== null && !readyRoots.has(state.projectId)) {
-      readyRoots.set(state.projectId, state.repositoryRoot);
+const readyProjectRegistry = async (config: OrderConfigV5): Promise<Map<ProjectId, string>> => {
+  const ready = new Map<ProjectId, string>();
+  for (const state of await readConnectedStates(config)) {
+    if (state.status === "READY" && state.projectId !== null && !ready.has(state.projectId)) {
+      ready.set(state.projectId, state.repositoryRoot);
     }
   }
-  const triple = (selector: { skillId: string; projectId: string; concernId: string }): string =>
-    JSON.stringify([selector.skillId, selector.projectId, selector.concernId]);
+  return ready;
+};
+
+const assertReadyProjectRow = (
+  registry: ReadonlyMap<ProjectId, string>,
+  projectId: ProjectId,
+  repositoryRoot: string,
+): void => {
+  const root = registry.get(projectId);
+  if (root === undefined) {
+    throw new TypeError(`strict v5 Project row requires a configured READY project: ${projectId}`);
+  }
+  if (root !== repositoryRoot) {
+    throw new TypeError(`strict v5 Project row requires the exact canonical Git root: ${projectId}`);
+  }
+};
+
+/**
+ * D05.2a/S-03: a new or changed conditional selector must point at the exact
+ * currently READY ProjectId and canonical root, and, for a manifest concern
+ * triple, at a concern that root's validated manifest actually declares. An
+ * unchanged selector may be retained when its Project disconnects or a concern
+ * is renamed; it stays inactive and is never silently rewritten.
+ */
+export const validateInstructionSelectors = async (
+  config: OrderConfigV5,
+  current: AgentInstructionsConfigV3,
+  proposed: AgentInstructionsConfigV3,
+): Promise<void> => {
+  const ready = await readyProjectRegistry(config);
+  const retained = new Set<string>();
+  for (const assignment of current.assignments)
+    for (const selector of assignment.conditional) retained.add(selectorKey(selector));
+  for (const row of current.projectSettings)
+    for (const override of row.assignmentOverrides)
+      for (const selector of override.conditional) retained.add(selectorKey(selector));
+
+  const proposedSelectors: readonly { selector: ConditionalSelector; enclosingRoot: string | null }[] = [
+    ...proposed.assignments.flatMap((assignment) =>
+      assignment.conditional.map((selector) => ({ selector: selector as ConditionalSelector, enclosingRoot: null })),
+    ),
+    ...proposed.projectSettings.flatMap((row) =>
+      row.assignmentOverrides.flatMap((override) =>
+        override.conditional.map((selector) => ({
+          selector: selector as ConditionalSelector,
+          enclosingRoot: row.repositoryRoot,
+        })),
+      ),
+    ),
+  ];
+
   const manifests = new Map<string, Awaited<ReturnType<typeof loadValidatedProjectManifest>>>();
-  for (const assignment of proposed.assignments) {
-    const prior = current.assignments.find((candidate) => assignmentKey(candidate) === assignmentKey(assignment));
-    const retained = new Set((prior?.conditional ?? []).map(triple));
-    for (const selector of assignment.conditional) {
-      if (retained.has(triple(selector))) continue;
-      const root = readyRoots.get(selector.projectId);
-      if (root === undefined) {
-        throw new TypeError(
-          `conditional instruction selector requires a configured READY project: ${selector.projectId}`,
-        );
-      }
-      let manifest = manifests.get(root);
-      if (manifest === undefined) {
-        manifest = await loadValidatedProjectManifest(root);
-        manifests.set(root, manifest);
-      }
-      if (!Object.hasOwn(manifest.concerns, selector.concernId)) {
-        throw new TypeError(
-          `conditional instruction selector requires an exact manifest concern: ${selector.concernId}`,
-        );
+  for (const { selector, enclosingRoot } of proposedSelectors) {
+    if (retained.has(selectorKey(selector))) continue;
+    const readyRoot = ready.get(selector.projectId as ProjectId);
+    if (readyRoot === undefined) {
+      throw new TypeError(
+        `conditional instruction selector requires a configured READY project: ${selector.projectId}`,
+      );
+    }
+    if (enclosingRoot !== null && enclosingRoot !== readyRoot) {
+      throw new TypeError(
+        `conditional instruction selector requires the exact canonical Git root: ${selector.projectId}`,
+      );
+    }
+    if (selector.concernId === undefined) continue;
+    let manifest = manifests.get(readyRoot);
+    if (manifest === undefined) {
+      manifest = await loadValidatedProjectManifest(readyRoot);
+      manifests.set(readyRoot, manifest);
+    }
+    if (!Object.hasOwn(manifest.concerns, selector.concernId)) {
+      throw new TypeError(`conditional instruction selector requires an exact manifest concern: ${selector.concernId}`);
+    }
+  }
+};
+
+/** The one authenticated instruction PUT shape: a whole v3 document + expected SHA. */
+export type ProjectAgentInstructionsPut = Readonly<{
+  configuration: AgentInstructionsConfigV3;
+  expectedSha256: Sha256;
+}>;
+
+const changedProjectRows = (
+  current: AgentInstructionsConfigV3,
+  proposed: AgentInstructionsConfigV3,
+): readonly ProjectWorkflowSettings[] => {
+  const prior = new Map(current.projectSettings.map((row) => [row.projectId, row]));
+  return proposed.projectSettings.filter((row) => {
+    const saved = prior.get(row.projectId);
+    return saved === undefined || JSON.stringify(saved) !== JSON.stringify(row);
+  });
+};
+
+const assertRowsAdmitted = (
+  registry: ReadonlyMap<ProjectId, string>,
+  rows: readonly ProjectWorkflowSettings[],
+): void => {
+  for (const row of rows) assertReadyProjectRow(registry, row.projectId, row.repositoryRoot);
+};
+
+const assertRowModelsAvailable = (
+  rows: readonly ProjectWorkflowSettings[],
+  models: readonly OpenCodeModelRef[],
+): void => {
+  for (const row of rows) {
+    const selected = [row.defaultModel, ...row.assignmentModels.map((entry) => entry.model)].filter(
+      (model): model is OpenCodeModelRef => model !== null,
+    );
+    for (const model of selected) {
+      if (!models.some((entry) => entry.providerID === model.providerID && entry.id === model.id)) {
+        throw new TypeError("selected OpenCode model is not currently available");
       }
     }
   }
@@ -225,8 +334,8 @@ export const validateInstructionSelectors = async (
 /** Validate and persist a whole-document instruction edit under the existing Settings exclusion. */
 export const saveAgentInstructionsExpected = async (
   owner: CoordinatorRuntimeOwner,
-  input: AgentInstructionsPut,
-): Promise<AgentInstructionsState> => {
+  input: ProjectAgentInstructionsPut,
+): Promise<ProjectAgentInstructionsState> => {
   const runtime = owner.current;
   requireRuntimeInfrastructureSound(runtime);
   if (
@@ -254,20 +363,13 @@ export const saveAgentInstructionsExpected = async (
     if (current.sha256 !== input.expectedSha256) {
       throw new TypeError("Order agent instructions changed since they were loaded");
     }
-    const prior = current.configuration.modelSelection?.assignmentModels ?? [];
-    const changed = (input.configuration.modelSelection?.assignmentModels ?? []).filter(
-      (entry) =>
-        !prior.some(
-          (saved) =>
-            saved.kind === entry.kind &&
-            saved.stage === entry.stage &&
-            saved.role === entry.role &&
-            saved.qa === entry.qa &&
-            saved.model.providerID === entry.model.providerID &&
-            saved.model.id === entry.model.id,
-        ),
-    );
-    await validateInstructionSelectors(runtime.config, current.configuration, input.configuration);
+    const changed = changedProjectRows(current.configuration, input.configuration);
+
+    // First async preflight: the live READY registry and exact manifest concerns.
+    assertRowsAdmitted(await readyProjectRegistry(loadedConfig.config), changed);
+    await validateInstructionSelectors(loadedConfig.config, current.configuration, input.configuration);
+
+    // Second async preflight: the common account/provider catalog.
     if (changed.length !== 0) {
       const account = await openCodeAccountState(runtime);
       if (
@@ -276,12 +378,7 @@ export const saveAgentInstructionsExpected = async (
       ) {
         throw new TypeError("selected OpenCode model requires a usable active account");
       }
-      const models = await availableOpenCodeModels(owner);
-      for (const entry of changed) {
-        if (!models.some((model) => model.providerID === entry.model.providerID && model.id === entry.model.id)) {
-          throw new TypeError("selected OpenCode model is not currently available");
-        }
-      }
+      assertRowModelsAvailable(changed, await availableOpenCodeModels(owner));
       const confirmed = await openCodeAccountState(runtime);
       if (
         confirmed.activeAccountId !== account.activeAccountId ||
@@ -290,6 +387,11 @@ export const saveAgentInstructionsExpected = async (
         throw new TypeError("OpenCode account changed during Settings validation");
       }
     }
+
+    // Re-prove every admission after the awaits: no changed row may become
+    // effective against a stale registry, config, account or instruction SHA.
+    assertRowsAdmitted(await readyProjectRegistry(loadedConfig.config), changed);
+    await validateInstructionSelectors(loadedConfig.config, current.configuration, input.configuration);
     const confirmedConfig = readOrderConfigState(runtime.stateRoot);
     if (
       owner.current !== runtime ||
@@ -312,6 +414,51 @@ export const saveAgentInstructionsExpected = async (
   } finally {
     owner.settingsMutationActive = false;
   }
+};
+
+/** One exact Project model row mutation; the only productive model writer. */
+export type ProjectModelMutation = Readonly<{
+  projectId: ProjectId;
+  repositoryRoot: string;
+  expectedInstructionSha256: Sha256;
+  defaultModel?: OpenCodeModelRef | null;
+  assignmentModels?: readonly InstructionAssignmentModelRef[];
+}>;
+
+export const setProjectModel = async (
+  owner: CoordinatorRuntimeOwner,
+  input: ProjectModelMutation,
+): Promise<ProjectAgentInstructionsState> => {
+  const current = agentInstructionsState(owner);
+  const repositoryRoot = AbsoluteDirectoryPathSchema.parse(input.repositoryRoot);
+  const index = current.configuration.projectSettings.findIndex(
+    (row) => row.projectId === input.projectId && row.repositoryRoot === repositoryRoot,
+  );
+  const base: ProjectWorkflowSettings =
+    index < 0
+      ? ProjectWorkflowSettingsSchema.parse({
+          projectId: input.projectId,
+          repositoryRoot,
+          defaultModel: null,
+          assignmentOverrides: [],
+          assignmentModels: [],
+          promptOverrides: [],
+          skillOverrides: [],
+        })
+      : current.configuration.projectSettings[index]!;
+  const row = ProjectWorkflowSettingsSchema.parse({
+    ...base,
+    ...(input.defaultModel === undefined ? {} : { defaultModel: input.defaultModel }),
+    ...(input.assignmentModels === undefined ? {} : { assignmentModels: input.assignmentModels }),
+  });
+  const projectSettings = [...current.configuration.projectSettings];
+  if (index < 0) projectSettings.push(row);
+  else projectSettings[index] = row;
+  const configuration = AgentInstructionsConfigV3Schema.parse({ ...current.configuration, projectSettings });
+  return saveAgentInstructionsExpected(owner, {
+    configuration,
+    expectedSha256: input.expectedInstructionSha256,
+  });
 };
 
 const assertNoOverlap = (repositories: readonly string[], references: readonly string[]): void => {
@@ -400,8 +547,16 @@ export const updateRepositoryGitIdentity = async (
   }
 };
 
-const proposedRuntime = (current: CoordinatorRuntime, config: OrderConfig): CoordinatorRuntime => {
-  const candidate = createCoordinatorRuntime(current.database, current.stateRoot, current.environment, config);
+const proposedRuntime = (current: CoordinatorRuntime, config: OrderConfigV5): CoordinatorRuntime => {
+  // The runtime owner's public config projection is still typed against the
+  // historical config shape; the document it stores here is strict v5. This
+  // boundary assertion is the only v5/runtime bridge and carries no fallback.
+  const candidate = createCoordinatorRuntime(
+    current.database,
+    current.stateRoot,
+    current.environment,
+    config as unknown as Parameters<typeof createCoordinatorRuntime>[3],
+  );
   candidate.openCodeAccountLoginTerminal = current.openCodeAccountLoginTerminal;
   for (const root of current.repositorySourceAttention)
     if (config.repositoryRoots.includes(root)) candidate.repositorySourceAttention.add(root);
@@ -409,21 +564,21 @@ const proposedRuntime = (current: CoordinatorRuntime, config: OrderConfig): Coor
 };
 
 export type SettingsActivationResult = Readonly<{
-  configState: OrderConfigState;
+  configState: OrderConfigV5State;
   readiness: InstallationReadiness;
 }>;
 
 const activateConfigurationUnlocked = async (
   owner: CoordinatorRuntimeOwner,
   oldRuntime: CoordinatorRuntime,
-  expectedConfigSha256: OrderConfigState["sha256"],
-  proposed: OrderConfig,
+  expectedConfigSha256: OrderConfigV5State["sha256"],
+  proposed: OrderConfigV5,
   requireCandidate: () => Promise<void> = async () => {},
 ): Promise<SettingsActivationResult> => {
   const oldSchedulerStopped = oldRuntime.schedulerStopped;
   const oldState = readOrderConfigState(oldRuntime.stateRoot);
   let candidate: CoordinatorRuntime | null = null;
-  let persisted: OrderConfigState | null = null;
+  let persisted: OrderConfigV5State | null = null;
   let activationEffectsStarted = false;
   let predecessorDrained = false;
 
@@ -435,7 +590,7 @@ const activateConfigurationUnlocked = async (
       throw new TypeError("persisted Order configuration differs from the active runtime");
     }
 
-    const canonical = OrderConfigSchema.parse(proposed);
+    const canonical = OrderConfigV5Schema.parse(proposed);
     const removed = oldRuntime.config.repositoryRoots.filter((root) => !canonical.repositoryRoots.includes(root));
     if (
       removed.some(
@@ -444,7 +599,7 @@ const activateConfigurationUnlocked = async (
       )
     )
       throw new TypeError("repository disconnect is blocked by signed work or an active Run");
-    const candidateRoots = await readyRepositoryRoots(canonical);
+    const candidateRoots = await readReadyRoots(canonical);
 
     activationEffectsStarted = true;
     await stopCoordinatorScheduler(oldRuntime);
@@ -537,7 +692,11 @@ export const connectRepository = async (
     if ((await proveRepositoryRoot(root)) !== root)
       throw new TypeError("connected repository must be supplied as its exact canonical Git root");
     if (current.config.repositoryRoots.includes(root)) throw new TypeError("repository is already connected");
-    for (const other of [runtime.stateRoot, ...current.config.repositoryRoots, ...current.config.referenceRoots])
+    for (const other of [
+      runtime.stateRoot,
+      ...current.config.repositoryRoots,
+      ...current.config.projectReferences.flatMap((reference) => reference.referenceRoots),
+    ])
       if (canonicalAbsolutePathIsWithinRoot(root, other) || canonicalAbsolutePathIsWithinRoot(other, root))
         throw new TypeError("repository roots must remain path-disjoint");
     const before = await inspectRepositoryCandidate(root);
@@ -549,7 +708,7 @@ export const connectRepository = async (
       before.bootstrapManifestSha256 !== command.createManifestSha256
     )
       throw new TypeError("repository manifest or Git identity changed since consent; inspect again");
-    const connected = await connectedRepositoryStates(current.config);
+    const connected = await readConnectedStates(current.config);
     if (connected.some((state) => state.projectId === before.projectId))
       throw new TypeError("projectId is already connected");
     if (command.createManifestSha256 !== null) {
@@ -575,12 +734,12 @@ export const connectRepository = async (
       command.authorName,
       command.authorEmail,
     );
-    const proposed = OrderConfigSchema.parse({
+    const proposed = OrderConfigV5Schema.parse({
       ...current.config,
       repositoryRoots: [...current.config.repositoryRoots, root],
     });
     const requireCandidate = async (): Promise<void> => {
-      const observed = (await connectedRepositoryStates(proposed)).find((state) => state.repositoryRoot === root);
+      const observed = (await readConnectedStates(proposed)).find((state) => state.repositoryRoot === root);
       if (
         observed?.status !== "READY" ||
         observed.projectId !== admitted.manifest.projectId ||
@@ -660,7 +819,7 @@ export const disconnectRepository = async (
       owner,
       runtime,
       input.expectedConfigSha256,
-      OrderConfigSchema.parse({
+      OrderConfigV5Schema.parse({
         ...current.config,
         repositoryRoots: current.config.repositoryRoots.filter((root) => root !== input.repositoryRoot),
       }),
@@ -670,13 +829,25 @@ export const disconnectRepository = async (
   }
 };
 
-export const updateConfiguredModel = async (
+/** One exact Project reference grant row mutation; no installation-global path. */
+export type ProjectReferenceMutation = Readonly<{
+  projectId: ProjectId;
+  repositoryRoot: string;
+  expectedConfigSha256: Sha256;
+  referenceRoots: readonly string[];
+}>;
+
+/**
+ * S-03: the only productive external-reference writer. It changes exactly one
+ * projectReferences row, through the one OrderConfig activation owner, and
+ * re-proves the exact READY ProjectId/canonical root after every async
+ * preflight. An unrelated Project's grant and all inactive saved rows remain
+ * byte-identical; a stale SHA, reused root or absent registration writes nothing.
+ */
+export const setProjectReferenceRoots = async (
   owner: CoordinatorRuntimeOwner,
-  input: UpdateConfiguredModel,
+  input: ProjectReferenceMutation,
 ): Promise<SettingsActivationResult> => {
-  // The provider/catalog reads are part of the Settings mutation admission.
-  // Acquiring the exclusion after those awaits allowed account/configuration
-  // changes to race the model decision.
   const runtime = beginSettingsMutation(owner);
   try {
     const current = readOrderConfigState(runtime.stateRoot);
@@ -686,84 +857,43 @@ export const updateConfiguredModel = async (
     ) {
       throw new TypeError("Order configuration changed since it was loaded");
     }
+    const repositoryRoot = AbsoluteDirectoryPathSchema.parse(input.repositoryRoot);
+    assertReadyProjectRow(await readyProjectRegistry(current.config), input.projectId, repositoryRoot);
 
-    const account = await openCodeAccountState(runtime);
-    const activeAccount = usableActiveOpenCodeAccount(account.accounts);
-    if (activeAccount === undefined || activeAccount.id !== account.activeAccountId) {
-      throw new TypeError("selected OpenCode model requires a usable active account");
-    }
-    const models = await availableOpenCodeModels(owner);
-    if (!models.some((model) => model.providerID === input.model.providerID && model.id === input.model.id)) {
-      throw new TypeError("selected OpenCode model is not currently available");
-    }
-
-    const proposed = OrderConfigSchema.parse({ ...current.config, model: input.model });
-    const requireStableAdmission = async (): Promise<void> => {
-      const active = owner.current;
-      const persisted = readOrderConfigState(runtime.stateRoot);
-      if (owner.current === runtime) {
-        if (
-          persisted.sha256 !== current.sha256 ||
-          JSON.stringify(persisted.config) !== JSON.stringify(current.config)
-        ) {
-          throw new TypeError("Order configuration changed during model activation");
-        }
-      } else if (JSON.stringify(persisted.config) !== JSON.stringify(active.config)) {
-        throw new TypeError("persisted Order configuration differs from the active runtime");
+    const references = proveConfiguredDirectoryRoots(input.referenceRoots);
+    const otherGrants = current.config.projectReferences
+      .filter((row) => !(row.projectId === input.projectId && row.repositoryRoot === repositoryRoot))
+      .flatMap((row) => row.referenceRoots);
+    assertNoOverlap([...current.config.repositoryRoots, ...otherGrants], references);
+    for (const reference of references) {
+      if (canonicalAbsolutePathIsWithinRoot(runtime.stateRoot, reference)) {
+        throw new TypeError("project reference root must remain path-disjoint from the state root");
       }
+    }
 
-      const observedAccount = await openCodeAccountState(active);
-      const observedActive = usableActiveOpenCodeAccount(observedAccount.accounts);
-      if (
-        observedActive === undefined ||
-        observedAccount.activeAccountId !== activeAccount.id ||
-        observedActive.id !== activeAccount.id
-      ) {
-        throw new TypeError("OpenCode account changed during model activation");
-      }
-      const available = await availableOpenCodeModels(owner);
-      const selected = active === runtime ? input.model : active.config.model;
-      if (
-        selected === null ||
-        !available.some((model) => model.providerID === selected.providerID && model.id === selected.id)
-      ) {
-        throw new TypeError("selected OpenCode model is no longer available");
+    const index = current.config.projectReferences.findIndex(
+      (row) => row.projectId === input.projectId && row.repositoryRoot === repositoryRoot,
+    );
+    const row = ProjectReferenceSchema.parse({
+      projectId: input.projectId,
+      repositoryRoot,
+      referenceRoots: references,
+    });
+    const projectReferences = [...current.config.projectReferences];
+    if (index < 0) projectReferences.push(row);
+    else projectReferences[index] = row;
+    const proposed = OrderConfigV5Schema.parse({ ...current.config, projectReferences });
+
+    const requireCandidate = async (): Promise<void> => {
+      const registry = await readyProjectRegistry(proposed);
+      assertReadyProjectRow(registry, input.projectId, repositoryRoot);
+      const observed = (await readConnectedStates(proposed)).find((state) => state.repositoryRoot === repositoryRoot);
+      if (observed?.status !== "READY" || observed.projectId !== input.projectId) {
+        throw new TypeError("Project reference grant requires the exact READY Project/root");
       }
     };
-
-    return await activateConfigurationUnlocked(
-      owner,
-      runtime,
-      input.expectedConfigSha256,
-      proposed,
-      requireStableAdmission,
-    );
-  } finally {
-    owner.settingsMutationActive = false;
-  }
-};
-
-export const updateReferenceRoots = async (
-  owner: CoordinatorRuntimeOwner,
-  input: UpdateReferenceRoots,
-): Promise<SettingsActivationResult> => {
-  const runtime = beginSettingsMutation(owner);
-  try {
-    const current = readOrderConfigState(runtime.stateRoot);
-    if (
-      current.sha256 !== input.expectedConfigSha256 ||
-      JSON.stringify(current.config) !== JSON.stringify(runtime.config)
-    ) {
-      throw new TypeError("Order configuration changed since it was loaded");
-    }
-    const references = proveConfiguredDirectoryRoots(input.referenceRoots);
-    assertNoOverlap(current.config.repositoryRoots, references);
-    return await activateConfigurationUnlocked(
-      owner,
-      runtime,
-      input.expectedConfigSha256,
-      OrderConfigSchema.parse({ ...current.config, referenceRoots: references }),
-    );
+    await requireCandidate();
+    return await activateConfigurationUnlocked(owner, runtime, input.expectedConfigSha256, proposed, requireCandidate);
   } finally {
     owner.settingsMutationActive = false;
   }

@@ -27,6 +27,7 @@ import type {
   ModelPreflightOutput,
   ModelSelectionOutput,
   ProviderUnavailableOutput,
+  SharedSkillOutput,
   StructuralRecoveryOutput,
   UndrainedOutput,
 } from "./daemon-settings-scenarios.ts";
@@ -378,6 +379,20 @@ describe("settings model-selection persistence (D06.1)", () => {
     // fails under the fixed-inventory owner. Both mutations remain refused.
     expect(output.changedSkillId).toContain("unresolved required skill research");
     expect(output.changedAssignmentKey).toContain("fixed");
+  });
+
+  it("S-UAT-02 saves shared skill without changing unrelated Project", () => {
+    const state = tempDir("order-settings-shared-skill-");
+    const output = runScenario<SharedSkillOutput>(
+      "shared-skill-unrelated-project",
+      [state],
+    );
+    expect(output.saved).toBe(true);
+    expect(output.newSkillPresent).toBe(true);
+    expect(output.bothRowsPresent).toBe(true);
+    expect(output.aUnchanged).toBe(true);
+    expect(output.bUnchanged).toBe(true);
+    expect(output.configUnchanged).toBe(true);
   });
 
 });

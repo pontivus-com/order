@@ -20,13 +20,18 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import {
-  AgentInstructionsConfigSchema,
+  type AgentInstructionsConfig,
+  type AgentInstructionsConfigV3,
+  AgentInstructionsConfigV3Schema,
   type ConnectedRepositoryState,
   ConnectedRepositoryStateSchema,
   type InstallationReadiness,
   InstallationReadinessSchema,
-  type OrderConfig,
+  type OpenCodeModelRef,
+  type OrderConfigV5,
   InstructionSkillV2Schema,
+  type ProjectWorkflowSettings,
+  ProjectWorkflowSettingsSchema,
   type WorkItem,
   WorkItemSchema,
 } from "../src/core/contracts.ts";
@@ -42,16 +47,14 @@ import {
   stopCoordinatorScheduler,
 } from "../src/daemon/coordinator.ts";
 import {
-  classifyHttpFailure,
-} from "../src/daemon/server.ts";
-import {
   agentSkillLibraryState,
   connectRepository,
   disconnectRepository,
   migrateWorkItemDocumentRoot,
   orderConfigState,
-  updateConfiguredModel,
-  updateReferenceRoots,
+  saveAgentInstructionsExpected,
+  setProjectModel,
+  setProjectReferenceRoots,
   validateInstructionSelectors,
 } from "../src/daemon/settings.ts";
 import {
@@ -69,10 +72,12 @@ import {
 } from "../src/daemon/runtime.ts";
 import {
   assertInstructionCatalogIntegrity,
+  convertAgentInstructionsForAdoption,
   readAgentInstructionsState,
   readAgentSkillLibrary,
   writeAgentInstructionsExpected,
 } from "../src/shell/agent-instructions-config.ts";
+import { createRepository } from "./daemon-support.ts";
 import {
   buildOrderConfig,
   readOrderConfig,
@@ -118,8 +123,76 @@ const openDatabase = (stateRoot: string) => {
   process.env.PONTIVUS_ORDER_STATE_ROOT = stateRoot;
   return openOrderDatabase(stateRoot);
 };
-const MODEL = { providerID: "opencode", id: "glm-5.3-flash-free" } as const;
+/** Historical v4 global-model preimage: retained only as migration evidence,
+ *  never used as a productive v5/v3 value. */
+const LEGACY_V4_GLOBAL_MODEL = { providerID: "opencode", id: "glm-5.3-flash-free" } as const;
+const AVAILABLE_MODEL: OpenCodeModelRef = { providerID: "opencode", id: "glm-5.3-flash-free" };
 const shaOf = (digit: string): string => "sha256:" + digit.repeat(64);
+
+/** Shipped catalog converted once through the S-01/S-02 adoption owner; its
+ *  productive v3 shape has no global modelSelection and no implicit Project. */
+const shippedBytes = (): Uint8Array =>
+  new Uint8Array(readFileSync("resources/agent-instructions.json"));
+
+/** Historical v2 preimage, retained as read-only migration evidence. */
+const shippedV2 = () => parseAgentInstructionsConfig(shippedBytes());
+
+const shippedV3 = (): AgentInstructionsConfigV3 =>
+  convertAgentInstructionsForAdoption(shippedV2()).config;
+
+/** One explicit v3 Project workflow row, fenced to an exact ProjectId/root. */
+const projectRow = (
+  projectId: string,
+  repositoryRoot: string,
+  defaultModel: OpenCodeModelRef = AVAILABLE_MODEL,
+): ProjectWorkflowSettings =>
+  ProjectWorkflowSettingsSchema.parse({
+    projectId,
+    repositoryRoot,
+    defaultModel,
+    assignmentOverrides: [],
+    assignmentModels: [],
+    promptOverrides: [],
+    skillOverrides: [],
+  });
+
+/** settings-readiness still exposes its historical config projection here;
+ *  live states are derived only from repositoryRoots of the strict v5 document. */
+const connectedFor = (config: OrderConfigV5) =>
+  connectedRepositoryStates(config as unknown as Parameters<typeof connectedRepositoryStates>[0]);
+const readyRootsFor = (config: OrderConfigV5) =>
+  readyRepositoryRoots(config as unknown as Parameters<typeof readyRepositoryRoots>[0]);
+
+/** The runtime owner's public config projection is still typed against the
+ *  historical shape; the document stored here is strict v5. Test-only bridge. */
+const runtimeFor = (
+  database: ReturnType<typeof openOrderDatabase>,
+  stateRoot: string,
+  environment: NodeJS.ProcessEnv,
+  config: OrderConfigV5,
+) =>
+  createCoordinatorRuntime(
+    database,
+    stateRoot,
+    environment,
+    config as unknown as Parameters<typeof createCoordinatorRuntime>[3],
+  );
+
+/** Persist one exact Project row through the one expected-SHA instruction writer. */
+const saveProjectRow = (
+  stateRoot: string,
+  row: ProjectWorkflowSettings,
+  rows: readonly ProjectWorkflowSettings[] = [],
+): AgentInstructionsConfigV3 => {
+  const current = readAgentInstructionsState(stateRoot);
+  const configuration = AgentInstructionsConfigV3Schema.parse({
+    ...current.configuration,
+    projectSettings: [...rows, row],
+  });
+  const written = writeAgentInstructionsExpected(stateRoot, current.sha256, configuration);
+  if (written === null) throw new TypeError("fixture Project row could not be adopted");
+  return written.configuration;
+};
 const requireGitIdentity = (
   candidate: ConnectedRepositoryState,
 ): NonNullable<ConnectedRepositoryState["gitIdentity"]> => {
@@ -147,9 +220,9 @@ const affectedReadinessScenario = async (args: ScenarioArgs): Promise<void> => {
   try {
     writeOrderConfig(
       stateRoot,
-      buildOrderConfig(MODEL, [readyRepository, driftedRepository], []),
+      buildOrderConfig([readyRepository, driftedRepository], []),
     );
-    const runtime = createCoordinatorRuntime(
+    const runtime = runtimeFor(
       database,
       stateRoot,
       process.env,
@@ -198,16 +271,14 @@ const independentModelScenario = async (args: ScenarioArgs): Promise<void> => {
   const stateRoot = requireArg(args, 1);
   const database = openDatabase(stateRoot);
   try {
-    writeOrderConfig(
-      stateRoot,
-      buildOrderConfig({ providerID: "opencode", id: "unavailable-default" }, [repositoryRoot], []),
-    );
-    const runtime = createCoordinatorRuntime(
-      database,
-      stateRoot,
-      process.env,
-      readOrderConfig(stateRoot),
-    );
+    const config = buildOrderConfig([repositoryRoot], []);
+    writeOrderConfig(stateRoot, config);
+    // Productive v3 row for the exact READY Project, with an unavailable model.
+    saveProjectRow(stateRoot, projectRow("settings-independent-model", repositoryRoot, {
+      providerID: "opencode",
+      id: "unavailable-default",
+    }));
+    const runtime = runtimeFor(database, stateRoot, process.env, config);
     const owner = createCoordinatorRuntimeOwner(runtime);
     const output = IndependentModelSchema.parse({
       installation: await installationReadiness(owner),
@@ -238,14 +309,14 @@ const structuralRecoveryScenario = async (args: ScenarioArgs): Promise<void> => 
   const stateRoot = requireArg(args, 1);
   const database = openDatabase(stateRoot);
   try {
-    const config = buildOrderConfig(null, [repositoryRoot], []);
+    const config = buildOrderConfig([repositoryRoot], []);
     writeOrderConfig(stateRoot, config);
-    const runtime = createCoordinatorRuntime(database, stateRoot, process.env, config);
+    const runtime = runtimeFor(database, stateRoot, process.env, config);
     runtime.schedulerStopped = true;
     const owner = createCoordinatorRuntimeOwner(runtime);
     renameSync(join(repositoryRoot, "AGENTS.md"), join(repositoryRoot, "authority-recovery.md"));
-    const observed = await connectedRepositoryStates(config);
-    const roots = await readyRepositoryRoots(config);
+    const observed = await connectedFor(config);
+    const roots = await readyRootsFor(config);
     const projects = await loadConfiguredProjects(roots);
     const created = await createWorkItem(
       runtime,
@@ -278,7 +349,7 @@ const structuralRecoveryScenario = async (args: ScenarioArgs): Promise<void> => 
     mkdirSync(outside);
     renameSync(join(repositoryRoot, "docs"), join(repositoryRoot, "retained-docs"));
     symlinkSync(outside, join(repositoryRoot, "docs"));
-    const unsafe = await connectedRepositoryStates(config);
+    const unsafe = await connectedFor(config);
     if (
       unsafe[0]?.status !== "ATTENTION" ||
       !unsafe[0].attention.includes("WORKITEM_ROOT_INVALID") ||
@@ -345,8 +416,8 @@ const connectRepositoryScenario = async (args: ScenarioArgs): Promise<void> => {
   const stateRoot = requireArg(args, 1);
   const database = openDatabase(stateRoot);
   try {
-    writeOrderConfig(stateRoot, buildOrderConfig(null, [], []));
-    const runtime = createCoordinatorRuntime(
+    writeOrderConfig(stateRoot, buildOrderConfig([], []));
+    const runtime = runtimeFor(
       database,
       stateRoot,
       process.env,
@@ -410,20 +481,19 @@ const undrainedPredecessorScenario = async (args: ScenarioArgs): Promise<void> =
   const stateRoot = requireArg(args, 0);
   const database = openDatabase(stateRoot);
   try {
-    writeOrderConfig(stateRoot, buildOrderConfig(null, [], []));
-    const runtime = createCoordinatorRuntime(
-      database,
-      stateRoot,
-      process.env,
-      readOrderConfig(stateRoot),
-    );
+    const repositoryRoot = createRepository("undrained-project");
+    const config = buildOrderConfig([repositoryRoot], []);
+    writeOrderConfig(stateRoot, config);
+    const runtime = runtimeFor(database, stateRoot, process.env, config);
     const owner = createCoordinatorRuntimeOwner(runtime);
     const before = readOrderConfigState(runtime.stateRoot);
     const drain = Promise.reject(new Error("unproved effect"));
     drain.catch(() => undefined);
     runtime.executionDrives.set("retained-test-drive", drain);
     const failure = await outcome(async () => {
-      await updateReferenceRoots(owner, {
+      await setProjectReferenceRoots(owner, {
+        projectId: "undrained-project",
+        repositoryRoot,
         expectedConfigSha256: before.sha256,
         referenceRoots: [],
       });
@@ -460,8 +530,8 @@ const disconnectHistoryScenario = async (args: ScenarioArgs): Promise<void> => {
   const stateRoot = requireArg(args, 1);
   const database = openDatabase(stateRoot);
   try {
-    writeOrderConfig(stateRoot, buildOrderConfig(null, [repositoryRoot], []));
-    const runtime = createCoordinatorRuntime(
+    writeOrderConfig(stateRoot, buildOrderConfig([repositoryRoot], []));
+    const runtime = runtimeFor(
       database,
       stateRoot,
       process.env,
@@ -506,8 +576,8 @@ const blockedAdmissionScenario = async (args: ScenarioArgs): Promise<void> => {
   const stateRoot = requireArg(args, 1);
   const database = openDatabase(stateRoot);
   try {
-    writeOrderConfig(stateRoot, buildOrderConfig(null, [], []));
-    const runtime = createCoordinatorRuntime(
+    writeOrderConfig(stateRoot, buildOrderConfig([], []));
+    const runtime = runtimeFor(
       database,
       stateRoot,
       process.env,
@@ -570,8 +640,8 @@ const providerUnavailableScenario = async (args: ScenarioArgs): Promise<void> =>
   const missingBinary = requireArg(args, 2);
   const database = openDatabase(stateRoot);
   try {
-    writeOrderConfig(stateRoot, buildOrderConfig(null, [], []));
-    const runtime = createCoordinatorRuntime(
+    writeOrderConfig(stateRoot, buildOrderConfig([], []));
+    const runtime = runtimeFor(
       database,
       stateRoot,
       { ...process.env, PONTIVUS_ORDER_OPENCODE_BIN: missingBinary },
@@ -600,7 +670,7 @@ const providerUnavailableScenario = async (args: ScenarioArgs): Promise<void> =>
       failure = messageOf(error);
     }
     const after = readOrderConfigState(stateRoot);
-    const connected = await connectedRepositoryStates(after.config);
+    const connected = await connectedFor(after.config);
     const output = ProviderUnavailableSchema.parse({
       failure,
       readiness: activated === null ? null : activated.readiness,
@@ -637,20 +707,20 @@ const modelPreflightScenario = async (args: ScenarioArgs): Promise<void> => {
   const stateRoot = requireArg(args, 0);
   const database = openDatabase(stateRoot);
   try {
-    writeOrderConfig(stateRoot, buildOrderConfig(null, [], []));
-    const runtime = createCoordinatorRuntime(
-      database,
-      stateRoot,
-      process.env,
-      readOrderConfig(stateRoot),
-    );
+    const repositoryRoot = createRepository("model-preflight-project");
+    const config = buildOrderConfig([repositoryRoot], []);
+    writeOrderConfig(stateRoot, config);
+    const runtime = runtimeFor(database, stateRoot, process.env, config);
     runtime.schedulerStopped = true;
     const owner = createCoordinatorRuntimeOwner(runtime);
     const before = readOrderConfigState(stateRoot);
+    const instructionBefore = readAgentInstructionsState(stateRoot);
     const failure = await outcome(async () => {
-      await updateConfiguredModel(owner, {
-        expectedConfigSha256: before.sha256,
-        model: { providerID: "opencode", id: "not-available" },
+      await setProjectModel(owner, {
+        projectId: "model-preflight-project",
+        repositoryRoot,
+        expectedInstructionSha256: instructionBefore.sha256,
+        defaultModel: { providerID: "opencode", id: "not-available" },
       });
     });
     const output = ModelPreflightSchema.parse({
@@ -679,8 +749,8 @@ const accountBlockerScenario = async (args: ScenarioArgs): Promise<void> => {
   const stateRoot = requireArg(args, 1);
   const database = openDatabase(stateRoot);
   try {
-    writeOrderConfig(stateRoot, buildOrderConfig(null, [], []));
-    const runtime = createCoordinatorRuntime(
+    writeOrderConfig(stateRoot, buildOrderConfig([], []));
+    const runtime = runtimeFor(
       database,
       stateRoot,
       process.env,
@@ -749,8 +819,8 @@ const activeRunScenario = async (args: ScenarioArgs): Promise<void> => {
   const stateRoot = requireArg(args, 2);
   const database = openDatabase(stateRoot);
   try {
-    writeOrderConfig(stateRoot, buildOrderConfig(null, [repositoryRoot], []));
-    const runtime = createCoordinatorRuntime(
+    writeOrderConfig(stateRoot, buildOrderConfig([repositoryRoot], []));
+    const runtime = runtimeFor(
       database,
       stateRoot,
       process.env,
@@ -833,15 +903,11 @@ const documentRootScenario = async (args: ScenarioArgs): Promise<void> => {
   const stateRoot = requireArg(args, 1);
   const database = openDatabase(stateRoot);
   try {
-    const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-      version: 4,
-      model: null,
-      repositoryRoots: [repositoryRoot],
-      referenceRoots: [],
-    });
+    const config = buildOrderConfig([repositoryRoot], []);
+    const runtime = runtimeFor(database, stateRoot, process.env, config);
     runtime.schedulerStopped = true;
     const owner = createCoordinatorRuntimeOwner(runtime);
-    writeOrderConfig(runtime.stateRoot, runtime.config);
+    writeOrderConfig(runtime.stateRoot, config);
     const originalConfig = orderConfigState(owner);
     const created = await createWorkItem(runtime, {
       projectId: "document-root-admission",
@@ -972,7 +1038,7 @@ export type LibrarySaveOutput = z.infer<typeof LibrarySaveSchema>;
 
 const librarySaveAdoptScenario = async (args: ScenarioArgs): Promise<void> => {
   const stateRoot = requireArg(args, 0);
-  writeOrderConfig(stateRoot, buildOrderConfig(null, [], []));
+  writeOrderConfig(stateRoot, buildOrderConfig([], []));
   const before = readAgentInstructionsState(stateRoot);
   const library = agentSkillLibraryState();
   const curated = before.configuration.skills.filter((skill) => {
@@ -1011,7 +1077,7 @@ export type LibraryConflictOutput = z.infer<typeof LibraryConflictSchema>;
 
 const librarySaveConflictScenario = async (args: ScenarioArgs): Promise<void> => {
   const stateRoot = requireArg(args, 0);
-  writeOrderConfig(stateRoot, buildOrderConfig(null, [], []));
+  writeOrderConfig(stateRoot, buildOrderConfig([], []));
   const before = readAgentInstructionsState(stateRoot);
   const stale = writeAgentInstructionsExpected(
     stateRoot,
@@ -1020,7 +1086,7 @@ const librarySaveConflictScenario = async (args: ScenarioArgs): Promise<void> =>
   );
   const unqualified = syncOutcome(() => {
     assertInstructionCatalogIntegrity(
-      AgentInstructionsConfigSchema.parse({
+      AgentInstructionsConfigV3Schema.parse({
         ...before.configuration,
         skills: [
           ...before.configuration.skills,
@@ -1035,15 +1101,16 @@ const librarySaveConflictScenario = async (args: ScenarioArgs): Promise<void> =>
     );
   });
   const tampered = syncOutcome(() => {
+    const historical = shippedV2();
     validateSkillSourceRecords(
-      AgentInstructionsConfigSchema.parse({
-        ...before.configuration,
-        skills: before.configuration.skills.map((skill) =>
+      {
+        ...historical,
+        skills: historical.skills.map((skill) =>
           "origin" in skill && skill.origin.kind === "CURATED"
             ? { ...skill, markdown: "# tampered" }
             : skill,
         ),
-      }),
+      } as AgentInstructionsConfig,
       readAgentSkillLibrary(),
       (value: string) => sha256Text(value),
     );
@@ -1055,7 +1122,7 @@ const librarySaveConflictScenario = async (args: ScenarioArgs): Promise<void> =>
     markdown: "# Local method",
     origin: { kind: "LOCAL" },
   };
-  const candidate = AgentInstructionsConfigSchema.parse({
+  const candidate = AgentInstructionsConfigV3Schema.parse({
     ...after.configuration,
     skills: [...after.configuration.skills, newSkill],
   });
@@ -1063,7 +1130,7 @@ const librarySaveConflictScenario = async (args: ScenarioArgs): Promise<void> =>
   const current = readAgentInstructionsState(stateRoot);
   const invalidOrigin = syncOutcome(() => {
     assertInstructionCatalogIntegrity(
-      AgentInstructionsConfigSchema.parse({
+      AgentInstructionsConfigV3Schema.parse({
         ...current.configuration,
         skills: current.configuration.skills.map((skill) =>
           skill.id === newSkill.id
@@ -1094,8 +1161,8 @@ const librarySaveConflictScenario = async (args: ScenarioArgs): Promise<void> =>
         JSON.stringify(before.configuration.assignments) &&
       JSON.stringify(current.configuration.prompts) ===
         JSON.stringify(before.configuration.prompts) &&
-      JSON.stringify(current.configuration.modelSelection) ===
-        JSON.stringify(before.configuration.modelSelection),
+      JSON.stringify(current.configuration.projectSettings) ===
+        JSON.stringify(before.configuration.projectSettings),
     invalidOrigin,
     removed,
   });
@@ -1122,72 +1189,89 @@ export type ModelSelectionOutput = z.infer<typeof ModelSelectionSchema>;
 
 const modelSelectionScenario = async (args: ScenarioArgs): Promise<void> => {
   const stateRoot = requireArg(args, 0);
-  writeOrderConfig(stateRoot, buildOrderConfig(null, [], []));
-  const before = readAgentInstructionsState(stateRoot);
-  const assignmentModels = [
-    {
-      kind: "CHANGE",
-      stage: "EXECUTION",
-      role: "BUILDER",
-      qa: false,
-      model: { providerID: "opencode", id: "assignment-only-model" },
-    },
-  ];
-  const proposed = AgentInstructionsConfigSchema.parse({
-    ...before.configuration,
-    modelSelection: { assignmentModels },
-  });
-  const saved = writeAgentInstructionsExpected(stateRoot, before.sha256, proposed);
-  const afterSave = readAgentInstructionsState(stateRoot);
-  const stale = writeAgentInstructionsExpected(stateRoot, before.sha256, proposed);
-  const afterStale = readAgentInstructionsState(stateRoot);
-  const conflict = classifyHttpFailure(
-    new TypeError("Order agent instructions changed since they were loaded"),
-  );
-  const changedSkillId = syncOutcome(() => {
-    writeAgentInstructionsExpected(
-      stateRoot,
-      afterStale.sha256,
-      AgentInstructionsConfigSchema.parse({
+  const repositoryRoot = createRepository("model-selection-project");
+  const config = buildOrderConfig([repositoryRoot], []);
+  writeOrderConfig(stateRoot, config);
+  const database = openDatabase(stateRoot);
+  try {
+    const runtime = runtimeFor(database, stateRoot, process.env, config);
+    runtime.schedulerStopped = true;
+    const owner = createCoordinatorRuntimeOwner(runtime);
+    const before = readAgentInstructionsState(stateRoot);
+
+    // Historical v1/v2/v4 evidence: a saved global modelSelection/global model
+    // was once productive. It is retained as a preimage only; the productive
+    // save below is an exact v3 Project row with no global fallback.
+    const historicalGlobalModel = LEGACY_V4_GLOBAL_MODEL;
+
+    const assignmentModels = [
+      {
+        kind: "CHANGE" as const,
+        stage: "EXECUTION" as const,
+        role: "BUILDER" as const,
+        qa: false,
+        model: AVAILABLE_MODEL,
+      },
+    ];
+    const saved = await setProjectModel(owner, {
+      projectId: "model-selection-project",
+      repositoryRoot,
+      expectedInstructionSha256: before.sha256,
+      assignmentModels,
+    });
+    const afterSave = readAgentInstructionsState(stateRoot);
+    const stale = writeAgentInstructionsExpected(stateRoot, before.sha256, afterSave.configuration);
+    const afterStale = readAgentInstructionsState(stateRoot);
+    // S-03/b owns the HTTP owner and will retire the stale global imports;
+    // load it lazily so the CAS proof itself is not coupled to that handoff.
+    const { classifyHttpFailure } = await import("../src/daemon/server.ts");
+    const conflict = classifyHttpFailure(
+      new TypeError("Order agent instructions changed since they were loaded"),
+    );
+    const changedSkillId = syncOutcome(() => {
+      AgentInstructionsConfigV3Schema.parse({
         ...afterStale.configuration,
         skills: afterStale.configuration.skills.map((skill, index) =>
           index === 0 ? { ...skill, id: "mutated-skill-id" } : skill,
         ),
-      }),
-    );
-  });
-  const changedAssignmentKey = syncOutcome(() => {
-    writeAgentInstructionsExpected(
-      stateRoot,
-      afterStale.sha256,
-      AgentInstructionsConfigSchema.parse({
+      });
+    });
+    const changedAssignmentKey = syncOutcome(() => {
+      writeAgentInstructionsExpected(stateRoot, afterStale.sha256, {
         ...afterStale.configuration,
         assignments: afterStale.configuration.assignments.map((assignment, index) =>
           index === 0 ? { ...assignment, qa: !assignment.qa } : assignment,
         ),
-      }),
+      });
+    });
+    const savedRow = saved.configuration.projectSettings.find(
+      (row) => row.projectId === "model-selection-project",
     );
-  });
-  const output = ModelSelectionSchema.parse({
-    beforeSha: before.sha256,
-    savedSha: saved === null ? null : saved.sha256,
-    savedModel:
-      saved === null ? null : saved.configuration.modelSelection?.assignmentModels[0]?.model ?? null,
-    afterSaveSha: afterSave.sha256,
-    afterSaveHasInventory:
-      afterSave.configuration.skills.length +
-      "/" +
-      afterSave.configuration.prompts.length +
-      "/" +
-      afterSave.configuration.assignments.length,
-    stale,
-    afterStaleSha: afterStale.sha256,
-    bufferPreserved: JSON.stringify(afterSave) === JSON.stringify(afterStale),
-    conflict: { status: conflict.status, code: conflict.code },
-    changedSkillId,
-    changedAssignmentKey,
-  });
-  process.stdout.write(JSON.stringify(output) + "\n");
+    const output = ModelSelectionSchema.parse({
+      beforeSha: before.sha256,
+      savedSha: saved.sha256,
+      savedModel: savedRow?.assignmentModels[0]?.model ?? null,
+      afterSaveSha: afterSave.sha256,
+      afterSaveHasInventory:
+        afterSave.configuration.skills.length +
+        "/" +
+        afterSave.configuration.prompts.length +
+        "/" +
+        afterSave.configuration.assignments.length,
+      stale,
+      afterStaleSha: afterStale.sha256,
+      bufferPreserved: JSON.stringify(afterSave) === JSON.stringify(afterStale),
+      conflict: { status: conflict.status, code: conflict.code },
+      changedSkillId,
+      changedAssignmentKey,
+    });
+    if (historicalGlobalModel.id !== AVAILABLE_MODEL.id) {
+      throw new TypeError("fixture preimage drifted from its historical global model");
+    }
+    process.stdout.write(JSON.stringify(output) + "\n");
+  } finally {
+    database.close();
+  }
 };
 
 /* ------------------------------------------------------------------------- *
@@ -1204,28 +1288,17 @@ export type ConditionalSelectorsOutput = z.infer<typeof ConditionalSelectorsSche
 
 const conditionalSelectorsScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
-  const shipped = parseAgentInstructionsConfig(
-    new Uint8Array(readFileSync("resources/agent-instructions.json")),
-  );
-  const connected = buildOrderConfig(MODEL, [repositoryRoot], []);
-  const disconnected = buildOrderConfig(null, [], []);
-  const assignmentModels = [
-    {
-      kind: "CHANGE",
-      stage: "EXECUTION",
-      role: "BUILDER",
-      qa: false,
-      model: { providerID: "opencode", id: "assignment-only-model" },
-    },
-  ];
+  const shipped = shippedV3();
+  const connected = buildOrderConfig([repositoryRoot], []);
+  const disconnected = buildOrderConfig([], []);
   const firstSkillId = shipped.skills[0]?.id;
   if (firstSkillId === undefined) throw new TypeError("shipped instructions have no skill");
+  const base = {
+    ...shipped,
+    projectSettings: [projectRow("registered-alpha", repositoryRoot)],
+  };
   const withSelection = (assignments: typeof shipped.assignments) =>
-    AgentInstructionsConfigSchema.parse({
-      ...shipped,
-      modelSelection: { assignmentModels },
-      assignments,
-    });
+    AgentInstructionsConfigV3Schema.parse({ ...base, assignments });
   const selector = (projectId: string, concernId: string) => ({
     skillId: firstSkillId,
     projectId,
@@ -1243,9 +1316,9 @@ const conditionalSelectorsScenario = async (args: ScenarioArgs): Promise<void> =
       ),
     );
   const validate = (
-    config: OrderConfig,
+    config: OrderConfigV5,
     proposed: ReturnType<typeof withSelection>,
-    prior: ReturnType<typeof withSelection> | typeof shipped = shipped,
+    prior: ReturnType<typeof withSelection> | typeof base = base,
   ) =>
     outcome(async () => {
       await validateInstructionSelectors(config, prior, proposed);
@@ -1271,6 +1344,97 @@ const conditionalSelectorsScenario = async (args: ScenarioArgs): Promise<void> =
     ),
   });
   process.stdout.write(JSON.stringify(output) + "\n");
+};
+
+/* ------------------------------------------------------------------------- *
+ * S-UAT-02: a shared Skill-library Save-as-new leaves both exact Projects'
+ * v3 workflow rows byte-identical (no implicit A→B adoption).
+ * ------------------------------------------------------------------------- */
+const SharedSkillSchema = z.strictObject({
+  saved: z.boolean(),
+  aUnchanged: z.boolean(),
+  bUnchanged: z.boolean(),
+  newSkillPresent: z.boolean(),
+  configUnchanged: z.boolean(),
+  bothRowsPresent: z.boolean(),
+});
+export type SharedSkillOutput = z.infer<typeof SharedSkillSchema>;
+
+const sharedSkillUnrelatedProjectScenario = async (args: ScenarioArgs): Promise<void> => {
+  const stateRoot = requireArg(args, 0);
+  const repositoryRootA = createRepository("project-a");
+  const repositoryRootB = createRepository("project-b");
+  const config = buildOrderConfig([repositoryRootA, repositoryRootB], []);
+  writeOrderConfig(stateRoot, config);
+  const beforeConfigSha = readOrderConfigState(stateRoot).sha256;
+  const database = openDatabase(stateRoot);
+  try {
+    const runtime = runtimeFor(database, stateRoot, process.env, config);
+    runtime.schedulerStopped = true;
+    const owner = createCoordinatorRuntimeOwner(runtime);
+    const base = readAgentInstructionsState(stateRoot);
+    const methodA = "# Project A method\n\nA-only bytes.\n";
+    const methodB = "# Project B method\n\nB-only bytes.\n";
+    const rowA = ProjectWorkflowSettingsSchema.parse({
+      projectId: "project-a",
+      repositoryRoot: repositoryRootA,
+      defaultModel: AVAILABLE_MODEL,
+      assignmentOverrides: [],
+      assignmentModels: [],
+      promptOverrides: [{ id: "change-r1", markdown: methodA }],
+      skillOverrides: [{ id: "research", markdown: "# A skill\n" }],
+    });
+    const rowB = ProjectWorkflowSettingsSchema.parse({
+      projectId: "project-b",
+      repositoryRoot: repositoryRootB,
+      defaultModel: { providerID: "opencode", id: "project-b-only-model" },
+      assignmentOverrides: [],
+      assignmentModels: [],
+      promptOverrides: [{ id: "change-r1", markdown: methodB }],
+      skillOverrides: [{ id: "research", markdown: "# B skill\n" }],
+    });
+    const withRows = AgentInstructionsConfigV3Schema.parse({
+      ...base.configuration,
+      projectSettings: [rowA, rowB],
+    });
+    const adopted = writeAgentInstructionsExpected(stateRoot, base.sha256, withRows);
+    if (adopted === null) throw new TypeError("fixture Project rows could not be adopted");
+
+    const newSkill = {
+      id: "local/12345678-1234-4123-8123-123456789abc",
+      name: "Shared authored skill",
+      markdown: "# Shared skill\n",
+      origin: { kind: "LOCAL" as const },
+    };
+    const proposed = AgentInstructionsConfigV3Schema.parse({
+      ...adopted.configuration,
+      skills: [...adopted.configuration.skills, newSkill],
+    });
+    const saved = await saveAgentInstructionsExpected(owner, {
+      configuration: proposed,
+      expectedSha256: adopted.sha256,
+    });
+    const after = readAgentInstructionsState(stateRoot);
+    const rowsBefore = adopted.configuration.projectSettings;
+    const rowsAfter = after.configuration.projectSettings;
+    const output = SharedSkillSchema.parse({
+      saved: saved.sha256 === after.sha256,
+      aUnchanged:
+        JSON.stringify(rowsBefore.find((row) => row.projectId === "project-a")) ===
+        JSON.stringify(rowsAfter.find((row) => row.projectId === "project-a")),
+      bUnchanged:
+        JSON.stringify(rowsBefore.find((row) => row.projectId === "project-b")) ===
+        JSON.stringify(rowsAfter.find((row) => row.projectId === "project-b")),
+      newSkillPresent:
+        after.configuration.skills.some((skill) => skill.id === newSkill.id) &&
+        !rowsAfter.some((row) => JSON.stringify(row).includes(newSkill.id)),
+      configUnchanged: readOrderConfigState(stateRoot).sha256 === beforeConfigSha,
+      bothRowsPresent: rowsAfter.length === 2,
+    });
+    process.stdout.write(JSON.stringify(output) + "\n");
+  } finally {
+    database.close();
+  }
 };
 
 /* ------------------------------------------------------------------------- *
@@ -1312,6 +1476,8 @@ const main = async (): Promise<void> => {
       return librarySaveConflictScenario(args);
     case "model-selection":
       return modelSelectionScenario(args);
+    case "shared-skill-unrelated-project":
+      return sharedSkillUnrelatedProjectScenario(args);
     case "conditional-selectors":
       return conditionalSelectorsScenario(args);
     default:
