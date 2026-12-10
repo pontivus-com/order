@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import {
   AbsoluteDirectoryPathSchema,
   ActivateOpenCodeAccountSchema,
-  AgentInstructionsConfigV3Schema,
+  AgentInstructionsV3PutSchema,
   ApprovalIdSchema,
   ArtifactRefIdSchema,
   AuthorityRefSchema,
@@ -853,14 +853,9 @@ const routeApi = async (
   if (request.method === "PUT" && url.pathname === "/api/settings/agent-instructions") {
     // The one authenticated instruction PUT is the whole strict v3 document
     // plus the expected Settings SHA consumed by the one CAS writer.
-    const body = await parseRequest(async () => {
-      const raw = await readJsonBody(request);
-      const { expectedSha256, ...configuration } = raw as Record<string, unknown>;
-      return {
-        configuration: AgentInstructionsConfigV3Schema.parse(configuration),
-        expectedSha256: Sha256Schema.parse(expectedSha256),
-      };
-    });
+    const body = await parseRequest(async () =>
+      AgentInstructionsV3PutSchema.parse(await readJsonBody(request)),
+    );
     return jsonResponse(await saveAgentInstructionsExpected(owner, body));
   }
 

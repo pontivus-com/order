@@ -2576,6 +2576,13 @@ export const AgentInstructionsPutSchema = z.strictObject({
 });
 export type AgentInstructionsPut = Readonly<z.infer<typeof AgentInstructionsPutSchema>>;
 
+/** The one authenticated PUT owns a whole strict v3 document plus its Settings SHA. */
+export const AgentInstructionsV3PutSchema = z.strictObject({
+  configuration: AgentInstructionsConfigV3Schema,
+  expectedSha256: Sha256Schema,
+});
+export type AgentInstructionsV3Put = Readonly<z.infer<typeof AgentInstructionsV3PutSchema>>;
+
 export const InstructionMethodSchema = z
   .strictObject({
     kind: WorkItemKindSchema,

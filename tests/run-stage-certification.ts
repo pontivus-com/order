@@ -1784,7 +1784,7 @@ setupExit = await cli.runCli(
     throw new Error(text);
   },
   async (prompt) => {
-    if (/^Select model(?: \[\d+\])?:/.test(prompt)) {
+    if (/^Select model(?: for Project [^:]+)?(?: \[\d+\])?:/.test(prompt)) {
       const exact = setupOutput.split("\n").filter(line =>
         line.trim().endsWith(". " + model.providerID + "/" + model.id));
       assert(exact.length === 1, "fixture model missing or ambiguous in actual setup catalog: " + setupOutput);
@@ -1793,6 +1793,15 @@ setupExit = await cli.runCli(
       return index[1]!;
     }
     if (/^New first (target|STAGE reference) root/.test(prompt)) return "";
+    if (/^Target repository root:/.test(prompt)) return "";
+    if (/^STAGE reference roots for Project /.test(prompt)) return "";
+    if (/^Replacement for /.test(prompt)) return "";
+    if (/^Configure Project number:/.test(prompt)) return "1";
+    if (/^Retain saved OpenCode credentials or login again/.test(prompt)) return "";
+    if (/^Use Project .+ at .+\? \[yes\/no\]:/.test(prompt)) return "yes";
+    if (/^Confirm repository-local Git identity\?/.test(prompt)) return "yes";
+    // Historical preimages are evidence only: never adopt them into a new productive Project.
+    if (/^Adopt (historical reference roots|saved instructions) for Project /.test(prompt)) return "no";
     throw new Error("Unexpected setup question: " + prompt);
   },
 );
@@ -3553,7 +3562,12 @@ try {
                     role: z.string(),
                     qa: z.boolean(),
                     model: OpenCodeModelRefSchema,
-                    modelOrigin: z.enum(["ASSIGNMENT", "INHERITED"]),
+                    modelOrigin: z.enum([
+                      "ASSIGNMENT",
+                      "INHERITED",
+                      "PROJECT_ASSIGNMENT",
+                      "PROJECT_DEFAULT",
+                    ]),
                   }),
                 ),
               })
@@ -3581,7 +3595,7 @@ try {
               effective: {
                 model: method.model,
                 origin:
-                  method.modelOrigin === "ASSIGNMENT"
+                  method.modelOrigin === "ASSIGNMENT" || method.modelOrigin === "PROJECT_ASSIGNMENT"
                     ? "assignment"
                     : ("inherited" as const),
               },
