@@ -92,8 +92,7 @@
 
 /* 2. Order-only structural/readability roles. */
 :root {
-  --order-toolbar-height: 3.25rem;
-  --order-identity-height: 3rem;
+  --order-toolbar-height: 2.75rem;
   --order-context-width: 22rem;
   --order-context-max-width: 24rem;
   --order-master-width: 18rem;
@@ -163,7 +162,10 @@
 }
 .order-workbench-current-destination {
   grid-template-columns: auto minmax(2ch, 1fr);
+  align-items: center;
+  column-gap: var(--spacing-1);
   flex: 1 1 auto;
+  min-width: 0;
 }
 .order-workbench-destination-label {
   color: var(--color-text-primary);
@@ -213,7 +215,7 @@
 }
 .order-workbench-account-readiness {
   color: var(--color-text-secondary);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   font-weight: 600;
 }
 .order-workbench-account-readiness[data-tone="success"] {
@@ -306,15 +308,17 @@
   min-width: 0;
   background: var(--color-background-surface);
 }
+/* WorkbenchIdentity is portaled into the merged toolbar's current-destination
+   slot. It keeps its internal title/utilities presentation but is an inline
+   identity region, never a second identity/currentness/status band. */
+.order-workitem-toolbar-identity {
+  min-width: 0;
+}
 .order-workbench-identity {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "identity utilities";
+  min-width: 0;
+  display: flex;
   align-items: center;
-  min-height: var(--order-identity-height);
-  padding: var(--spacing-1) var(--spacing-5);
-  column-gap: var(--spacing-4);
-  background: var(--color-background-surface);
+  gap: var(--spacing-2);
 }
 .order-workbench-identity-primary,
 .order-workbench-identity-utilities {
@@ -323,11 +327,11 @@
   min-width: 0;
 }
 .order-workbench-identity-primary {
-  grid-area: identity;
+  flex: 1 1 auto;
   justify-content: flex-start;
 }
 .order-workbench-identity-utilities {
-  grid-area: utilities;
+  flex: 0 0 auto;
   justify-content: flex-end;
   gap: var(--spacing-1);
 }
@@ -350,16 +354,23 @@
 }
 .order-workbench-rail ol {
   margin: 0;
-  padding: var(--spacing-2) 0;
+  padding: var(--spacing-1) 0;
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
+  align-items: center;
+  min-height: 2.75rem;
   list-style: none;
   min-width: 0;
 }
 .order-workbench-rail li {
   min-width: 0;
   position: relative;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: var(--spacing-0-5);
+  padding-inline: var(--spacing-1);
 }
 .order-workbench-rail li::before,
 .order-workbench-rail li::after {
@@ -383,15 +394,15 @@
   content: none;
 }
 .order-workbench-rail button {
-  width: 100%;
-  height: 100%;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
   position: relative;
-  display: grid;
-  grid-template-rows: var(--spacing-6) auto minmax(var(--spacing-4), auto);
-  justify-items: center;
+  display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--spacing-1);
-  padding: 0 var(--spacing-1);
+  padding: var(--spacing-0-5) var(--spacing-1);
   border: 0;
   background: transparent;
   color: var(--color-text-secondary);
@@ -400,12 +411,34 @@
   font-size: var(--font-size-sm);
   white-space: nowrap;
 }
+.order-workbench-rail-inspect {
+  min-height: var(--spacing-5);
+}
+/* Inspect and the direct command are siblings with independent accessible
+   names, hit areas and focus order. The command keeps a readable verb. */
+.order-workbench-rail-command {
+  min-height: var(--spacing-6);
+  padding-inline: var(--spacing-2);
+  border: 1px solid var(--color-border-emphasized);
+  border-radius: var(--radius-element);
+  color: var(--color-text-accent);
+  font-weight: 600;
+}
+.order-workbench-rail-command:disabled {
+  color: var(--color-text-secondary);
+  cursor: default;
+}
+.order-workbench-rail-command-label {
+  min-width: 0;
+  font-size: var(--font-size-sm);
+}
 .order-workbench-process-marker {
   box-sizing: border-box;
   position: relative;
   z-index: 1;
-  width: var(--spacing-6);
-  height: var(--spacing-6);
+  flex: 0 0 auto;
+  width: var(--spacing-5);
+  height: var(--spacing-5);
   display: grid;
   place-items: center;
   border: 1px solid var(--color-border-emphasized);
@@ -451,10 +484,10 @@
 }
 .order-workbench-rail-label {
   min-width: 0;
+  font-size: var(--font-size-sm);
 }
 .order-workbench-rail-status {
-  grid-row: 3;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   text-transform: capitalize;
   font-weight: 400;
 }
@@ -480,7 +513,7 @@
 }
 .order-workbench-surface-attention {
   flex: 0 0 auto;
-  padding: var(--spacing-3) var(--spacing-6) 0;
+  padding: var(--spacing-2) var(--spacing-4) 0;
 }
 .order-workbench-surface-material {
   flex: 1 1 auto;
@@ -493,8 +526,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--spacing-4);
-  padding: var(--spacing-3) var(--spacing-4);
+  gap: var(--spacing-3);
+  padding: var(--spacing-2) var(--spacing-3);
   border-inline-start: var(--spacing-1) solid var(--color-accent);
   border-start-end-radius: var(--radius-element);
   border-end-end-radius: var(--radius-element);
@@ -505,7 +538,7 @@
   min-width: 0;
   flex: 1 1 auto;
   display: grid;
-  gap: var(--spacing-2);
+  gap: var(--spacing-1);
 }
 .order-workbench-attention h2 {
   margin: 0;
@@ -544,7 +577,7 @@
   min-width: 0;
   display: grid;
   grid-template-rows: minmax(0, 1fr);
-  padding: var(--spacing-4) var(--spacing-6);
+  padding: var(--spacing-3) var(--spacing-4);
   overflow: hidden;
 }
 .order-workbench-dialogue-chat {
@@ -567,11 +600,13 @@
   align-self: flex-end;
   background: var(--color-accent-muted);
 }
+/* Real in-flow row below the transcript scrollport: a state/decision row and
+   the composer row at most. Reduce padding/gaps, never the decision text. */
 .order-workbench-dialogue-footer {
   min-width: 0;
   display: grid;
-  gap: var(--spacing-3);
-  padding-block-start: var(--spacing-3);
+  gap: var(--spacing-2);
+  padding-block-start: var(--spacing-2);
   border-top: 1px solid var(--color-border-emphasized);
   background: var(--color-background-surface);
 }
@@ -854,8 +889,7 @@
   z-index: 1;
   min-width: 0;
   display: grid;
-  gap: var(--spacing-2);
-  padding-block: var(--spacing-2);
+  padding-block: var(--spacing-1);
   background: var(--color-background-surface);
   border-bottom: 1px solid var(--color-border-emphasized);
 }
@@ -871,24 +905,14 @@
   gap: var(--spacing-2);
   flex-wrap: wrap;
 }
-.order-workbench-timeline-controls {
-  min-width: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--spacing-2);
-}
-.order-workbench-timeline-controls > * {
-  width: 100%;
-  min-width: 0;
-}
 .order-workbench-timeline-attempt > span {
   color: var(--color-text-secondary);
 }
 .order-workbench-timeline-group {
   min-width: 0;
-  padding-block: var(--spacing-2);
+  padding-block: var(--spacing-1);
   color: var(--color-text-secondary);
-  font-size: var(--order-font-size-technical-xs);
+  font-size: var(--font-size-sm);
   font-weight: 500;
 }
 .order-workbench-resource-list {
@@ -1040,7 +1064,7 @@
   padding: var(--spacing-2) var(--spacing-4);
   border-inline-start: var(--spacing-0-5) solid var(--color-border-emphasized);
   color: var(--color-text-secondary);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   font-weight: 600;
 }
 .order-workbench-master-attempts {
@@ -1299,7 +1323,7 @@
 .order-workbench-timeline-meta {
   flex: 0 0 auto;
   color: var(--color-text-secondary);
-  font-size: var(--order-font-size-technical-xs);
+  font-size: var(--font-size-sm);
   white-space: nowrap;
 }
 .order-workbench-timeline-body {
@@ -1559,7 +1583,7 @@
   gap: var(--spacing-3);
 }
 .order-workbench-dialogue-activity:has(> .order-workbench-dialogue-related) {
-  grid-template-rows: minmax(0, 1fr) fit-content(33%);
+  grid-template-rows: minmax(0, 1fr) fit-content(25%);
   gap: var(--spacing-2);
 }
 .order-workbench-dialogue-related {
@@ -2290,7 +2314,7 @@
     gap: var(--spacing-2);
   }
   .order-workbench-identity {
-    gap: var(--spacing-3);
+    gap: var(--spacing-2);
   }
   .order-queue-search {
     min-width: min-content;
@@ -2345,11 +2369,13 @@
     width: auto;
     min-width: min-content;
   }
+  /* Keep the portaled identity inline in the one merged toolbar row; only
+     lower-priority utility controls use the canonical overflow affordance. */
   .order-workbench-identity {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "identity" "utilities";
-    gap: var(--spacing-1) var(--spacing-2);
-    padding: var(--spacing-2) var(--spacing-3);
+    gap: var(--spacing-1);
+  }
+  .order-workbench-identity-primary {
+    flex: 1 1 auto;
   }
   .order-workbench-identity-utilities {
     justify-content: safe end;
@@ -2425,9 +2451,6 @@
   }
   .order-workbench-resource-list > li:has(> span:last-child > button) > span:last-child {
     justify-self: start;
-  }
-  .order-workbench-timeline-controls > * {
-    max-width: 100%;
   }
   .order-workbench-timeline-actions {
     justify-content: flex-start;
