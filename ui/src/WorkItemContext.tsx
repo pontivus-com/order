@@ -13,13 +13,12 @@ import {
   instructionPromptIds,
   modelOriginLabel,
   modelRefLabel,
-  parseInstructionBindingEvidence,
   parseInstructionBindingReferenceEvidence,
   parsePreparedRequestEvidence,
   parseProviderSubmissionEvidence,
   providerSubmissionLabel,
   readBindingModelSelections,
-  readTurnModelSelection,
+  retainedRunInspection,
   runInstructionEvidence,
   validInstructionBindingReference,
   validInstructionBindingRoot,
@@ -327,8 +326,11 @@ export const WorkItemContext = ({
     },
     enabled: rootRunId !== null && rootEvidencePath !== null,
   });
-  const parsedRootBinding =
-    rootBindingQuery.data === undefined ? null : parseInstructionBindingEvidence(rootBindingQuery.data);
+  // S-05/c: the sole retained-Run inspection helper reads only the exact
+  // linked binding bytes. Absent bytes yield no binding; no current default is
+  // reconstructed for a historical or unrecorded Run.
+  const rootBindingInspection = retainedRunInspection(rootBindingQuery.data ?? null, null);
+  const parsedRootBinding = rootBindingInspection.binding;
   const rootBinding =
     parsedRootBinding !== null && rootRun !== null && validInstructionBindingRoot(parsedRootBinding, rootRun)
       ? parsedRootBinding
@@ -406,8 +408,9 @@ export const WorkItemContext = ({
           });
           const { prepared, submission } = validated;
           const linkedRequest = validated.requestRef;
+          const retainedTurnInspection = retainedRunInspection(null, preparedBytes ?? null);
           const turnModelSelection =
-            prepared === null || preparedBytes === undefined ? null : readTurnModelSelection(preparedBytes);
+            prepared === null || preparedBytes === undefined ? null : retainedTurnInspection.turn;
           const selectedModel =
             prepared?.version === 2
               ? prepared.model === undefined || prepared.modelOrigin === undefined
@@ -682,6 +685,29 @@ export const WorkItemContext = ({
                   }
                 />
                 {instructionPending ? <WorkbenchNotice tone="info" title="Resolving Run instruction evidence" /> : null}
+                <WorkbenchFacts
+                  label="Retained Run inspection"
+                  items={[
+                    {
+                      id: "retained-binding-record",
+                      label: "Retained binding record",
+                      value:
+                        rootBindingInspection.binding === null ? (
+                          "Not recorded"
+                        ) : (
+                          <code>{rootBindingInspection.binding.origin}</code>
+                        ),
+                    },
+                    {
+                      id: "retained-turn-records",
+                      label: "Turns with a retained model",
+                      value: String(
+                        turnInspections.filter((turn) => turn.selectedModel !== null || turn.admittedModel !== null)
+                          .length,
+                      ),
+                    },
+                  ]}
+                />
                 {rootBindingQuery.isError || referenceQuery.isError ? (
                   <WorkbenchNotice
                     tone="warning"

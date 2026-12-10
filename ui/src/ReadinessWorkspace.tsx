@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import {
   type ArtifactRef,
   MarkdownTextSchema,
+  OrderConfigV5StateSchema,
   type Run,
   type RunEvent,
   type Sha256,
@@ -20,12 +21,14 @@ import { EvidenceViewer } from "./EvidenceViewer.tsx";
 import * as api from "./http.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchIcon } from "./primitives/WorkbenchIcon.tsx";
+import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchResourceList } from "./primitives/WorkbenchResourceList.tsx";
 import { WorkbenchReview } from "./primitives/WorkbenchReview.tsx";
 import { WorkbenchSectionHeader } from "./primitives/WorkbenchSectionHeader.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { workbenchQueryKeys } from "./query-keys.ts";
 import { type ActivityTimelineViewState, eventEvidence } from "./run-event-presentation.ts";
+import { installedProjects } from "./settings-queries.ts";
 import {
   type ActivityDraft,
   type ActivityDraftUpdate,
@@ -33,9 +36,12 @@ import {
   exactReadinessPackageDocuments,
   lifecycleArtifactLabel,
   materialPresentationStateLabel,
+  type ProjectRecoveryTarget,
   type ProposalSelection,
+  type ReadinessRecoveryDestination,
   type RunEventDetailSelection,
   readinessOutcomeLabel,
+  readinessRecoveryDestination,
   runIsActive,
   runStatusLabel,
   type WorkflowMaterial,
@@ -179,6 +185,40 @@ export const ReadinessWorkspace = ({
   const readinessMarkdown =
     readinessContentQuery.data === undefined ? null : decodeCanonicalMarkdown(readinessContentQuery.data);
   const findingsMarkdown = readinessMarkdown === null ? null : readinessFindingsMarkdown(readinessMarkdown);
+
+  // S-05/c: Project-specific recovery destinations are derived only from the
+  // sole S-05/a readiness mapping. The WorkItem's Project is admitted only as
+  // one exact registered READY root; a reused id, ATTENTION or disconnected
+  // repository yields no Project recovery link and no global fallback.
+  const configQuery = useQuery({
+    queryKey: workbenchQueryKeys.settingsConfig,
+    queryFn: api.getOrderConfigState,
+  });
+  const repositoriesQuery = useQuery({
+    queryKey: workbenchQueryKeys.settingsRepositories,
+    queryFn: api.getConnectedRepositories,
+  });
+  const installationReadinessQuery = useQuery({
+    queryKey: workbenchQueryKeys.settingsReadiness,
+    queryFn: api.getInstallationReadiness,
+  });
+  const projectRecoveryTarget: ProjectRecoveryTarget | null = (() => {
+    const parsed = OrderConfigV5StateSchema.safeParse(configQuery.data);
+    const repositories = repositoriesQuery.data;
+    if (!parsed.success || repositories === undefined) return null;
+    const exact = installedProjects(parsed.data.config, repositories).filter(
+      (row) => row.projectId === workItem.projectId && row.status === "READY",
+    );
+    return exact.length === 1 ? { projectId: exact[0]!.projectId, repositoryRoot: exact[0]!.repositoryRoot } : null;
+  })();
+  const projectRecoveryDestinations: readonly ReadinessRecoveryDestination[] =
+    projectRecoveryTarget === null ||
+    installationReadinessQuery.data === undefined ||
+    installationReadinessQuery.data.ready
+      ? []
+      : installationReadinessQuery.data.blockers
+          .map((blocker) => readinessRecoveryDestination(blocker, projectRecoveryTarget))
+          .filter((destination) => destination.owner === "PROJECT");
 
   const outcome =
     completion?.completion.stage === "R3" &&
@@ -556,6 +596,26 @@ export const ReadinessWorkspace = ({
             content: (
               <>
                 {reviewNotice}
+                {projectRecoveryDestinations.length > 0 ? (
+                  <WorkbenchNotice
+                    tone="warning"
+                    title="Project configuration requires attention"
+                    description={
+                      <>
+                        Installation readiness is unresolved for this WorkItem's exact Project:{" "}
+                        {projectRecoveryDestinations
+                          .map((destination) =>
+                            destination.owner === "PROJECT"
+                              ? `${destination.section} · ${destination.project.projectId} @ ${destination.project.repositoryRoot}`
+                              : "",
+                          )
+                          .filter((text) => text.length > 0)
+                          .join(" · ")}
+                        . No global or first-option Project is substituted.
+                      </>
+                    }
+                  />
+                ) : null}
                 {outcome?.startsWith("RETURN_TO_") ? <strong>{readinessOutcomeLabel(outcome)}</strong> : null}
                 {reviewMaterial}
               </>

@@ -1,7 +1,6 @@
-import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import {
   admittedGitIdentityValue,
@@ -44,7 +43,13 @@ const repositoryAttentionLabel = (attention: ConnectedRepositoryState["attention
 const repositoryAttentionText = (repository: ConnectedRepositoryState): string =>
   repository.attention.length === 0 ? "Ready" : repository.attention.map(repositoryAttentionLabel).join(" · ");
 
-export const RepositorySettings = ({ onDirtyChange }: Readonly<{ onDirtyChange?: (dirty: boolean) => void }>) => {
+/**
+ * Repository registration, document-root migration and Git custody only.
+ * The STAGE reference editor moved to ProjectReferenceSettings (S-05/c).
+ * onDirtyChange is kept for the existing Installation Settings caller; this
+ * custody surface no longer owns an editable field.
+ */
+export const RepositorySettings = (_props: Readonly<{ onDirtyChange?: (dirty: boolean) => void }>) => {
   const queryClient = useQueryClient();
   const [repositoryRoot, setRepositoryRoot] = useState("");
   const [candidate, setCandidate] = useState<ConnectedRepositoryState | null>(null);
@@ -56,9 +61,6 @@ export const RepositorySettings = ({ onDirtyChange }: Readonly<{ onDirtyChange?:
   const [authorEmail, setAuthorEmail] = useState("");
   const [addRepositoryOpen, setAddRepositoryOpen] = useState(false);
   const [disconnectRepositoryRoot, setDisconnectRepositoryRoot] = useState<string | null>(null);
-  const [referenceRootsText, setReferenceRootsText] = useState("");
-  const [referenceBase, setReferenceBase] = useState<Readonly<{ sha256: string; text: string }> | null>(null);
-  const [referenceConflict, setReferenceConflict] = useState(false);
   const [migrationRepositoryRoot, setMigrationRepositoryRoot] = useState<string | null>(null);
   const [targetWorkItemsRoot, setTargetWorkItemsRoot] = useState("");
 
@@ -70,25 +72,6 @@ export const RepositorySettings = ({ onDirtyChange }: Readonly<{ onDirtyChange?:
     queryKey: workbenchQueryKeys.settingsRepositories,
     queryFn: api.getConnectedRepositories,
   });
-
-  const referenceDirty = referenceBase !== null && referenceRootsText !== referenceBase.text;
-  const referenceStale =
-    referenceBase !== null && configQuery.data !== undefined && configQuery.data.sha256 !== referenceBase.sha256;
-  useEffect(() => {
-    const config = configQuery.data;
-    if (config === undefined || config.sha256 === referenceBase?.sha256) return;
-    if (referenceDirty || referenceConflict) {
-      setReferenceConflict(true);
-      return;
-    }
-    const text = config.config.referenceRoots.join("\n");
-    setReferenceBase({ sha256: config.sha256, text });
-    setReferenceRootsText(text);
-  }, [configQuery.data, referenceBase, referenceDirty, referenceConflict]);
-  useEffect(() => {
-    onDirtyChange?.(referenceDirty || referenceConflict);
-    return () => onDirtyChange?.(false);
-  }, [referenceDirty, referenceConflict, onDirtyChange]);
 
   const inspectCandidate = useMutation({
     mutationFn: (root: string) => api.inspectRepositoryCandidate(root),
@@ -169,35 +152,6 @@ export const RepositorySettings = ({ onDirtyChange }: Readonly<{ onDirtyChange?:
     },
     onSuccess: async () => {
       setDisconnectRepositoryRoot(null);
-      await invalidateSettings(queryClient);
-    },
-  });
-
-  const updateReferences = useMutation({
-    mutationFn: () => {
-      const config = configQuery.data;
-      if (
-        config === undefined ||
-        referenceBase === null ||
-        referenceConflict ||
-        config.sha256 !== referenceBase.sha256
-      ) {
-        throw new TypeError("Reference roots configuration changed; reload before saving");
-      }
-      return api.updateReferenceRoots({
-        expectedConfigSha256: referenceBase.sha256,
-        referenceRoots: referenceRootsText
-          .split("\n")
-          .map((value) => value.trim())
-          .filter((value) => value.length > 0),
-      });
-    },
-    onSuccess: async (state) => {
-      const text = state.config.referenceRoots.join("\n");
-      setReferenceBase({ sha256: state.sha256, text });
-      setReferenceRootsText(text);
-      setReferenceConflict(false);
-      queryClient.setQueryData(workbenchQueryKeys.settingsConfig, state);
       await invalidateSettings(queryClient);
     },
   });
@@ -467,7 +421,7 @@ export const RepositorySettings = ({ onDirtyChange }: Readonly<{ onDirtyChange?:
     <section className="order-settings-pane" data-testid="settings-repositories">
       <WorkbenchSectionHeader
         title="Repositories"
-        description="Target repositories own WorkItems and their governed Markdown. STAGE reference roots are read-only context."
+        description="Target repositories own WorkItems and their governed Markdown. STAGE reference roots are configured per exact Project."
         action={<WorkbenchAction label="Add repository" tone="primary" onClick={() => setAddRepositoryOpen(true)} />}
       />
 
@@ -602,72 +556,6 @@ export const RepositorySettings = ({ onDirtyChange }: Readonly<{ onDirtyChange?:
           }))}
         />
       ) : null}
-
-      <WorkbenchSection
-        title="STAGE reference roots"
-        description="Read-only context sources for productive stages. These never become target repositories."
-        content={
-          <WorkbenchForm
-            content={
-              <TextArea
-                label="Reference roots"
-                description="One absolute read-only reference root per line."
-                rows={4}
-                value={referenceRootsText}
-                onChange={(value) => {
-                  if (!updateReferences.isPending) setReferenceRootsText(value);
-                }}
-                width="100%"
-              />
-            }
-            actions={
-              <WorkbenchAction
-                label="Save reference roots"
-                tone="primary"
-                loading={updateReferences.isPending}
-                disabled={
-                  updateReferences.isPending ||
-                  !referenceDirty ||
-                  referenceConflict ||
-                  referenceStale ||
-                  referenceBase === null ||
-                  configQuery.data === undefined
-                }
-                onClick={() => updateReferences.mutate()}
-              />
-            }
-            feedback={
-              referenceConflict || (referenceDirty && referenceStale) ? (
-                <WorkbenchNotice
-                  tone="danger"
-                  title="Reference roots changed while editing"
-                  description="Your draft was retained. Reload the current configuration before saving."
-                  action={
-                    <WorkbenchAction
-                      label="Reload reference roots"
-                      onClick={() => {
-                        const current = configQuery.data;
-                        if (current === undefined) return;
-                        const text = current.config.referenceRoots.join("\n");
-                        setReferenceBase({ sha256: current.sha256, text });
-                        setReferenceRootsText(text);
-                        setReferenceConflict(false);
-                        updateReferences.reset();
-                      }}
-                    />
-                  }
-                />
-              ) : updateReferences.error ? (
-                <WorkbenchNotice
-                  tone="danger"
-                  title="Reference roots could not be saved"
-                  description={errorText(updateReferences.error)}
-                />
-              ) : undefined
-            }
-          />
-        }
-      />
 
       <WorkbenchConfirmation
         kind="safety"
