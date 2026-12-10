@@ -57,31 +57,11 @@ import {
 
 export type PreSignoffStage = "R1" | "R2" | "DESIGN" | "PLAN" | "R3";
 
-const statusTone = (status: Run["status"]): "danger" | "warning" | "success" | "info" | "neutral" =>
-  status === "FAILED" || status === "BLOCKED"
-    ? "danger"
-    : status === "WAITING_FOR_INPUT"
-      ? "warning"
-      : status === "COMPLETED"
-        ? "success"
-        : status === "RUNNING"
-          ? "info"
-          : "neutral";
-
 const latestStageRun = (runs: readonly Run[], stage: PreSignoffStage): Run | null =>
   [...runs]
     .filter((run) => run.role === "STAGE" && run.stage === stage)
     .sort((a, b) => a.attempt - b.attempt || a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id))
     .at(-1) ?? null;
-
-const interactionLabel = (run: Run, interaction: StageRunInteraction | null): string | null =>
-  interaction?.tag === "PROCESSING"
-    ? "Processing"
-    : interaction?.tag === "OPEN"
-      ? null
-      : interaction?.tag === "REQUIRED_INPUT"
-        ? "Waiting for you"
-        : runStatusLabel(run.status);
 
 const actionFailureTitle = (error: unknown): string => {
   if (!api.isOrderHttpRequestFailure(error)) return "Workflow action failed";
@@ -134,6 +114,7 @@ export const StageDecisionRegion = ({
   onMutationRefresh,
   onMutationError,
   onRevise,
+  footerActions,
 }: Readonly<{
   workItem: WorkItem;
   run: Run;
@@ -150,6 +131,8 @@ export const StageDecisionRegion = ({
   onMutationRefresh: (acceptedEvent?: RunEvent) => Promise<void>;
   onMutationError?: (error: unknown) => void;
   onRevise: () => void;
+  /** Already-owned compact sibling controls (Cancel/local state action) shown in the same action row. */
+  footerActions?: ReactNode;
 }>) => {
   const queryClient = useQueryClient();
   const [returnOpen, setReturnOpen] = useState(false);
@@ -349,53 +332,64 @@ export const StageDecisionRegion = ({
       : false;
   const recordedLabel = acceptanceCurrent ? "Stage accepted · progressing internally" : null;
 
+  // One concise state/action row owns the current status, only the decision
+  // controls that are admissible now, and the already-owned Cancel / local
+  // action. A proposed outcome remains visible while its eligibility settles;
+  // with no admitted outcome there is no strip of disabled decision buttons.
+  const status =
+    proposedLabel === null ? (
+      <span data-testid="stage-decision-pending">No outcome proposed yet · continue the conversation.</span>
+    ) : (
+      <span data-testid="stage-decision-outcome">
+        Proposed outcome: <strong>{proposedLabel}</strong>
+        {target === null ? " · target resolving" : null}
+      </span>
+    );
+  const receiptStatus =
+    acceptedReceipt !== null ? (
+      <WorkbenchStatus tone="success" label="Stage accepted" />
+    ) : returnReceipt !== null ? (
+      <WorkbenchStatus tone="warning" label="Return recorded" />
+    ) : recordedLabel !== null ? (
+      <WorkbenchStatus tone="success" label={recordedLabel} />
+    ) : null;
+
   return (
     <div className="order-stage-decision" data-testid="stage-decision-region">
-      <div className="order-stage-decision-summary">
-        {proposedLabel === null ? (
-          <span data-testid="stage-decision-pending">
-            No outcome is proposed yet. Continue the conversation to review the current draft.
-          </span>
-        ) : (
-          <span data-testid="stage-decision-outcome">
-            Proposed outcome for your decision: <strong>{proposedLabel}</strong>
-            {target === null ? " · reviewed target is being resolved" : null}
-          </span>
+      <div className="order-inline-actions" data-testid="stage-decision-actions">
+        <div className="order-stage-decision-status">
+          {status}
+          {receiptStatus}
+        </div>
+        {activeProposed === null || target === null ? null : (
+          <WorkbenchAction
+            label="Accept and continue"
+            testId="stage-decision-accept"
+            tone="primary"
+            loading={dispatch.isPending}
+            disabled={!canAccept || dispatch.isPending || acceptedReceipt !== null}
+            onClick={() => {
+              dispatch.mutate({ tag: "ACCEPT", outcomeEventId: activeProposed.id, target });
+            }}
+          />
         )}
-        {acceptedReceipt !== null ? (
-          <WorkbenchStatus tone="success" label="Stage accepted" />
-        ) : returnReceipt !== null ? (
-          <WorkbenchStatus tone="warning" label="Return recorded" />
-        ) : recordedLabel !== null ? (
-          <WorkbenchStatus tone="success" label={recordedLabel} />
+        {isCurrent && !mutationsDisabled && !dispatch.isPending ? (
+          <WorkbenchAction
+            label="Request revision"
+            testId="stage-decision-revise"
+            tone="secondary"
+            onClick={onRevise}
+          />
         ) : null}
-      </div>
-      <div className="order-inline-actions">
-        <WorkbenchAction
-          label="Accept and continue"
-          testId="stage-decision-accept"
-          tone="primary"
-          loading={dispatch.isPending}
-          disabled={!canAccept || dispatch.isPending || acceptedReceipt !== null}
-          onClick={() => {
-            if (target === null || activeProposed === null) return;
-            dispatch.mutate({ tag: "ACCEPT", outcomeEventId: activeProposed.id, target });
-          }}
-        />
-        <WorkbenchAction
-          label="Request revision"
-          testId="stage-decision-revise"
-          tone="secondary"
-          disabled={!isCurrent || dispatch.isPending}
-          onClick={onRevise}
-        />
-        <WorkbenchAction
-          label="Return to an earlier step"
-          testId="stage-decision-return"
-          tone="secondary"
-          disabled={!canReturn || dispatch.isPending}
-          onClick={() => setReturnOpen((value) => !value)}
-        />
+        {canReturn && !dispatch.isPending ? (
+          <WorkbenchAction
+            label="Return to an earlier step"
+            testId="stage-decision-return"
+            tone="secondary"
+            onClick={() => setReturnOpen((value) => !value)}
+          />
+        ) : null}
+        {footerActions}
       </div>
       {returnOpen ? (
         <form
@@ -726,25 +720,32 @@ export const StageRunMaterial = ({
   );
 
   const actionError = inputError ?? cancel.error;
-  const interactionStatus = interactionLabel(selectedRun, interaction);
-  const header = (
-    <div className="order-activity-heading" data-testid="selected-run-header">
-      <WorkbenchSectionHeader
-        title="Conversation"
-        description={
-          workflowPresentation(stage).label +
-          " · Attempt " +
-          selectedRun.attempt +
-          " · " +
-          new Date(selectedRun.startedAt).toLocaleString()
-        }
-      />
-      {interactionStatus === null ? null : (
-        <WorkbenchStatus tone={statusTone(selectedRun.status)} label={interactionStatus} />
-      )}
-    </div>
+  // A single compact attempt identity inside the transcript, not a second
+  // Conversation heading or a repeated status band above the messages.
+  const transcriptIdentity = (
+    <p className="order-activity-transcript-identity" data-testid="selected-run-header">
+      {workflowPresentation(stage).label} · Attempt {selectedRun.attempt} ·{" "}
+      {new Date(selectedRun.startedAt).toLocaleString()}
+    </p>
   );
 
+  // Cancel and any local state action are already-owned controls. They share
+  // the decision region's single state/action row instead of a second band.
+  const cancelAction = cancelAdmitted ? (
+    <WorkbenchAction
+      label="Cancel current activity"
+      tone="secondary"
+      loading={cancel.isPending}
+      disabled={mutationsDisabled || cancel.isPending}
+      onClick={() => cancel.mutate()}
+    />
+  ) : null;
+  const footerActions: ReactNode = (
+    <>
+      {stateAction}
+      {cancelAction}
+    </>
+  );
   const decisionRegion =
     selectedIsCurrent && workItem !== undefined && workItem.stage === stage ? (
       <StageDecisionRegion
@@ -763,6 +764,7 @@ export const StageRunMaterial = ({
         onMutationRefresh={onMutationRefresh}
         onMutationError={onMutationError}
         onRevise={() => setComposerFocusToken((token) => token + 1)}
+        footerActions={stateAction === undefined && cancelAction === null ? undefined : footerActions}
       />
     ) : null;
   const sourceClarification =
@@ -788,7 +790,7 @@ export const StageRunMaterial = ({
         <WorkbenchDialogue
           transcript={
             <>
-              {header}
+              {transcriptIdentity}
               {transcript}
               {draftPreview}
               {sourceClarification}
@@ -807,21 +809,12 @@ export const StageRunMaterial = ({
                   />
                 ) : null}
                 {stateNotice}
-                {decisionRegion}
-                {stateAction === undefined && !cancelAdmitted ? null : (
-                  <div className="order-inline-actions">
-                    {stateAction}
-                    {cancelAdmitted ? (
-                      <WorkbenchAction
-                        label="Cancel current activity"
-                        tone="secondary"
-                        loading={cancel.isPending}
-                        disabled={mutationsDisabled || cancel.isPending}
-                        onClick={() => cancel.mutate()}
-                      />
-                    ) : null}
-                  </div>
-                )}
+                {decisionRegion ??
+                  (stateAction === undefined && cancelAction === null ? null : (
+                    <div className="order-inline-actions" data-testid="activity-state-actions">
+                      {footerActions}
+                    </div>
+                  ))}
               </div>
             )
           }

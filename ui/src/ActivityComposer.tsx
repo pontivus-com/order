@@ -108,10 +108,9 @@ export const ActivityComposer = ({
   if (draft !== null && (!canReply || !matches)) {
     return (
       <div ref={regionRef} tabIndex={-1} data-testid="activity-unsent-draft" className="order-activity-composer">
-        <div className="order-activity-composer-context">
-          <strong>Unsent message</strong>
-          <span>{draft.text}</span>
+        <div className="order-activity-composer-context" data-testid="activity-composer-state">
           <span>
+            <strong>Unsent message</strong> · {draft.text} ·{" "}
             {draft.sending
               ? "Waiting for the submitted message to settle."
               : canReply
@@ -152,11 +151,8 @@ export const ActivityComposer = ({
         className="order-activity-composer"
         aria-disabled="true"
       >
-        <div className="order-activity-composer-context">
-          <strong>Conversation</strong>
-          <span data-testid="activity-composer-state">
-            {stateLabel ?? "The current turn is not accepting messages."}
-          </span>
+        <div className="order-activity-composer-context" data-testid="activity-composer-state">
+          {stateLabel ?? "The current turn is not accepting messages. Your unsent text stays here."}
         </div>
         <form className="order-activity-message-form" onSubmit={(event) => event.preventDefault()}>
           <TextInput
@@ -185,21 +181,12 @@ export const ActivityComposer = ({
           description={input.error instanceof Error ? input.error.message : String(input.error)}
         />
       ) : null}
-      <div className="order-activity-composer-context">
-        <strong>{required ? "Your response" : "Continue conversation"}</strong>
-        <span data-testid="activity-current-action">
-          {required
-            ? "Current action: answer the current agent question."
-            : "Current action: continue the current workflow stage."}
-        </span>
-        {required ? <span>Answer the current agent question to continue.</span> : null}
-        {durableDecision ? (
-          <span data-testid="durable-decision-guidance">
-            Your reply is not itself durable authority. Progression requires adoption of the owning governed artifact or
-            proposal.
-          </span>
-        ) : null}
-      </div>
+      {durableDecision ? (
+        <div className="order-activity-composer-context" data-testid="durable-decision-guidance">
+          Your reply is not itself durable authority. Progression requires adoption of the owning governed artifact or
+          proposal.
+        </div>
+      ) : null}
       <form
         className="order-activity-message-form"
         onSubmit={(event) => {

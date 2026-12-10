@@ -25,10 +25,23 @@ const markerPresentation = (
   }
 };
 
+export type WorkflowRailCommand = Readonly<{
+  stage: WorkStage;
+  label: string;
+  onInvoke: () => void;
+  disabled?: boolean;
+  pending?: boolean;
+}>;
+
 export const WorkflowRail = ({
   items,
-  onSelect,
-}: Readonly<{ items: readonly WorkflowRailItem[]; onSelect: (stage: WorkStage) => void }>) => (
+  onInspect,
+  command,
+}: Readonly<{
+  items: readonly WorkflowRailItem[];
+  onInspect: (stage: WorkStage) => void;
+  command?: WorkflowRailCommand;
+}>) => (
   <WorkbenchRail
     items={items.map((item) => ({
       id: item.stage,
@@ -36,7 +49,17 @@ export const WorkflowRail = ({
       state: item.reach === "CURRENT" ? "current" : item.reach === "REACHED_HISTORICAL" ? "reached" : "unreached",
       selected: item.selected,
       ...markerPresentation(item.marker),
-      onSelect: () => onSelect(item.stage),
+      onInspect: () => onInspect(item.stage),
+      ...(command?.stage === item.stage
+        ? {
+            command: {
+              label: command.label,
+              onInvoke: command.onInvoke,
+              disabled: command.disabled,
+              pending: command.pending,
+            },
+          }
+        : {}),
     }))}
   />
 );

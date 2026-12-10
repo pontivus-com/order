@@ -1,12 +1,8 @@
 import { List, ListItem } from "@astryxdesign/core/List";
+import { Selector } from "@astryxdesign/core/Selector";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { WorkbenchAction } from "./WorkbenchAction.tsx";
-import {
-  WorkbenchChoiceField,
-  type WorkbenchCommand,
-  WorkbenchCommandAction,
-  type WorkbenchControlledChoice,
-} from "./WorkbenchForm.tsx";
+import { type WorkbenchCommand, WorkbenchCommandAction, type WorkbenchControlledChoice } from "./WorkbenchForm.tsx";
 import { WorkbenchIcon, type WorkbenchIconName } from "./WorkbenchIcon.tsx";
 import type { WorkbenchStatusTone } from "./WorkbenchStatus.tsx";
 
@@ -25,6 +21,9 @@ export type WorkbenchTimelineItem = Readonly<{
 
 /** Chronology edge that new rows enter. The primitive owns the scroll grammar. */
 export type WorkbenchTimelineLiveEdge = "start" | "end";
+
+/** Pinned compact width for the inline view/order selectors in the header row. */
+const HEADER_SELECTOR_WIDTH = 148;
 
 type ScrollAnchor = Readonly<{ id: string; offset: number }>;
 
@@ -137,28 +136,56 @@ export const WorkbenchTimeline = ({
   return (
     <section className="order-workbench-timeline" aria-label={label} ref={scrollport} onScroll={handleScroll}>
       <header className="order-workbench-timeline-header" ref={headerRef}>
-        <h2>{label}</h2>
-        {identity === undefined ? null : (
-          <div className="order-workbench-timeline-attempt">
-            <strong>{identity.title}</strong>
-            {identity.detail === undefined ? null : <span>{identity.detail}</span>}
-          </div>
-        )}
-        {selectionControls === undefined ? null : (
-          <div className="order-workbench-timeline-controls">
-            {selectionControls.map((control) => (
-              <WorkbenchChoiceField key={control.label} {...control} />
-            ))}
-          </div>
-        )}
-        {rowsChangedAwayFromEdge ? (
-          <WorkbenchAction
-            label="Return to latest activity"
-            tone="ghost"
-            testId="timeline-return-live-edge"
-            onClick={moveToLiveEdge}
-          />
-        ) : null}
+        <div
+          className="order-workbench-timeline-header-row"
+          style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "var(--spacing-2)", minWidth: 0 }}
+        >
+          <h2>{label}</h2>
+          {identity === undefined ? null : (
+            <div className="order-workbench-timeline-attempt">
+              <strong>{identity.title}</strong>
+              {identity.detail === undefined ? null : <span>{identity.detail}</span>}
+            </div>
+          )}
+          {selectionControls === undefined ? null : (
+            <div
+              className="order-workbench-timeline-selectors"
+              style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "var(--spacing-2)", minWidth: 0 }}
+            >
+              {selectionControls.map((control) => (
+                <Selector
+                  key={control.label}
+                  label={control.label}
+                  isLabelHidden
+                  value={control.value ?? ""}
+                  size="sm"
+                  variant="secondary"
+                  width={HEADER_SELECTOR_WIDTH}
+                  presentation="adaptive"
+                  isDisabled={control.disabled}
+                  options={control.items.map((item) => ({
+                    value: item.id,
+                    label: item.label,
+                    description: item.detail,
+                    disabled: item.disabled,
+                  }))}
+                  onChange={(id) => {
+                    if (!control.disabled && control.items.some((item) => item.id === id && !item.disabled))
+                      control.onChange(id);
+                  }}
+                />
+              ))}
+            </div>
+          )}
+          {rowsChangedAwayFromEdge ? (
+            <WorkbenchAction
+              label="Return to latest activity"
+              tone="ghost"
+              testId="timeline-return-live-edge"
+              onClick={moveToLiveEdge}
+            />
+          ) : null}
+        </div>
       </header>
       <List density="compact" hasDividers edge="flush" className="order-workbench-timeline-list">
         {items.length === 0 && empty !== undefined ? (

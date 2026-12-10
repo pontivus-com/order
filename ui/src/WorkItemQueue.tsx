@@ -301,6 +301,7 @@ export const WorkItemQueue = ({
           <div className="order-queue-scan-content">
             <WorkbenchSectionHeader
               title="Work items"
+              level={1}
               description={
                 showArchived
                   ? "Active and archived governed work from repository-backed WorkItem sources."

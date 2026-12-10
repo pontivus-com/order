@@ -518,12 +518,16 @@ export const App = () => {
   const switchProject = (nextProjectId: string): void => {
     if (projectOptions.includes(nextProjectId)) requestDestination(queueDestination(nextProjectId));
   };
+  // Mirrors the only branch that mounts WorkItemWorkspace. Queue, Settings,
+  // loading and error destinations keep the ordinary destination label.
+  const workItemSlotActive = selectedWorkItem !== null && settingsSection === null && !workItemsQuery.isError;
   const toolbar = (
     <WorkbenchToolbar
       orientation={{
         productLabel: "Order",
         destinationLabel: applicationDestination,
       }}
+      workItemSlotActive={workItemSlotActive}
       projectContext={
         toolbarProjectId === null
           ? undefined

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type ArtifactRef,
   MarkdownTextSchema,
@@ -34,6 +34,20 @@ import {
   materialPresentationStateLabel,
   workflowPresentation,
 } from "./workbench-presentation.ts";
+
+// The accepted-save toast is document-local and out of flow: its anchor and
+// overlay positions use inline geometry so the source body never shifts when
+// the toast appears or disappears. Visual styling reuses existing status/theme
+// classes through WorkbenchStatus; no notification framework or theme.css edit.
+const SOURCE_SAVE_TOAST_ANCHOR_STYLE = { position: "relative" } as const;
+const SOURCE_SAVE_TOAST_STYLE = {
+  position: "absolute",
+  insetBlockStart: 0,
+  insetInlineEnd: 0,
+  padding: "var(--spacing-2) var(--spacing-4)",
+  pointerEvents: "none",
+  zIndex: 1,
+} as const;
 
 const materialMaturityTone = (state: MaterialPresentationState): WorkbenchStatusTone => {
   switch (state.tag) {
@@ -95,6 +109,39 @@ export const SourceDocumentMaterial = ({
 }>) => {
   const queryClient = useQueryClient();
   const [dirty, setDirty] = useState(false);
+  const [acceptedSave, setAcceptedSave] = useState(false);
+  const acceptedSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearAcceptedSaveToast = useCallback((): void => {
+    if (acceptedSaveTimer.current !== null) {
+      clearTimeout(acceptedSaveTimer.current);
+      acceptedSaveTimer.current = null;
+    }
+    setAcceptedSave(false);
+  }, []);
+
+  const showAcceptedSaveToast = useCallback((): void => {
+    clearAcceptedSaveToast();
+    setAcceptedSave(true);
+    acceptedSaveTimer.current = setTimeout(() => {
+      acceptedSaveTimer.current = null;
+      setAcceptedSave(false);
+    }, 4000);
+  }, [clearAcceptedSaveToast]);
+
+  // Navigation (different WorkItem) or a newly proposed body clears any prior
+  // success feedback so it is never shown against unrelated material.
+  useEffect(() => {
+    clearAcceptedSaveToast();
+  }, [workItem.id, proposedBodyMarkdown, clearAcceptedSaveToast]);
+
+  useEffect(
+    () => () => {
+      if (acceptedSaveTimer.current !== null) clearTimeout(acceptedSaveTimer.current);
+    },
+    [],
+  );
+
   const sourceReadOnly =
     readOnly ||
     authoringLocked ||
@@ -150,36 +197,20 @@ export const SourceDocumentMaterial = ({
     );
   }
 
-  const gitStatus = sourceReadOnly ? (
-    <WorkbenchStatus tone="neutral" label="Read-only" />
-  ) : (
-    <span data-testid="document-git-state">
-      <WorkbenchStatus tone={documentationGitTone(dirty, git)} label={git.statusLabel} />
-    </span>
-  );
-
+  // The Work request identity/currentness is already owned by the two chrome
+  // rows above this material. Suppress only its redundant WorkbenchDocument
+  // header; the canonical Markdown bytes and their real headings are untouched.
+  // Git state is no longer a permanent strip: it is reachable contextually
+  // through the editor toolbar Git action, review and feedback.
   return (
-    <div className="order-document-material" data-testid="source-document-material">
+    <div
+      className="order-document-material"
+      data-testid="source-document-material"
+      style={SOURCE_SAVE_TOAST_ANCHOR_STYLE}
+    >
       <WorkbenchDocument
         title="Work request"
-        description={
-          readOnly
-            ? "Read-only supporting Work request context."
-            : workItem.stage === "EXECUTION" ||
-                workItem.stage === "AWAITING_ACCEPTANCE" ||
-                workItem.stage === "COMPLETE"
-              ? "Read-only in execution/completed state."
-              : mutationsDisabled
-                ? (authoringBlockedReason ??
-                  "Document authoring is unavailable while the current workflow state is reconciled.")
-                : "Canonical human-authored work definition."
-        }
-        status={gitStatus}
-        action={
-          sourceReadOnly ? undefined : (
-            <DocumentationGitAction dirty={dirty} projection={git} mutationsDisabled={mutationsDisabled} />
-          )
-        }
+        omitHeader
         details={{
           label: "Work request context",
           content: (
@@ -218,6 +249,16 @@ export const SourceDocumentMaterial = ({
         content={
           <>
             {sourceReadOnly ? null : <DocumentationGitFeedback projection={git} />}
+            {!readOnly && mutationsDisabled ? (
+              <WorkbenchNotice
+                tone="info"
+                title="Document authoring is unavailable"
+                description={
+                  authoringBlockedReason ??
+                  "Document authoring is unavailable while the current workflow state is reconciled."
+                }
+              />
+            ) : null}
             {proposedBodyMarkdown === null ? null : (
               <WorkbenchNotice
                 tone="info"
@@ -238,23 +279,33 @@ export const SourceDocumentMaterial = ({
                   ? undefined
                   : "Saving a changed Work request returns workflow ownership to Research and invalidates affected downstream conformance. Prior material remains available for inspection."
               }
+              toolbarAccessory={
+                sourceReadOnly ? undefined : (
+                  <DocumentationGitAction dirty={dirty} projection={git} mutationsDisabled={mutationsDisabled} />
+                )
+              }
               onDirtyChange={(value) => {
                 setDirty(value);
                 onDirtyChange(value);
               }}
               onSave={async (expectedSha256, value) => {
+                // A new save supersedes any prior success feedback immediately;
+                // stale/conflict/blocker/error material stays in its own owner.
+                clearAcceptedSaveToast();
                 try {
-                  if (settledWriteFence === null) {
-                    return await api.saveWorkItemSourceBody(workItem.id, {
-                      expectedSha256,
-                      bodyMarkdown: value,
-                    });
-                  }
-                  return await api.saveWorkItemSourceBody(workItem.id, {
-                    expectedSha256,
-                    bodyMarkdown: value,
-                    ...settledWriteFence,
-                  });
+                  const result =
+                    settledWriteFence === null
+                      ? await api.saveWorkItemSourceBody(workItem.id, {
+                          expectedSha256,
+                          bodyMarkdown: value,
+                        })
+                      : await api.saveWorkItemSourceBody(workItem.id, {
+                          expectedSha256,
+                          bodyMarkdown: value,
+                          ...settledWriteFence,
+                        });
+                  if (result.tag === "UPDATED") showAcceptedSaveToast();
+                  return result;
                 } catch (error) {
                   onMutationError?.(error);
                   throw error;
@@ -267,6 +318,9 @@ export const SourceDocumentMaterial = ({
         }
       />
       {sourceReadOnly ? null : <DocumentationGitReview projection={git} />}
+      <div role="status" aria-live="polite" style={SOURCE_SAVE_TOAST_STYLE}>
+        {acceptedSave ? <WorkbenchStatus tone="success" label="Work request saved" /> : null}
+      </div>
     </div>
   );
 };

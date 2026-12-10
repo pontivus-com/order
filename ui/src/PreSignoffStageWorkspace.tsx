@@ -14,7 +14,6 @@ import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchIcon } from "./primitives/WorkbenchIcon.tsx";
 import { WorkbenchResourceList } from "./primitives/WorkbenchResourceList.tsx";
 import { WorkbenchSection } from "./primitives/WorkbenchSection.tsx";
-import { WorkbenchSectionHeader } from "./primitives/WorkbenchSectionHeader.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import type { ActivityTimelineViewState } from "./run-event-presentation.ts";
 import {
@@ -236,13 +235,9 @@ export const PreSignoffStageWorkspace = ({
           ...supportingItems,
         ]
       : supportingItems;
-  const onlyRelated = dialogueItems.length === 1 ? dialogueItems[0] : undefined;
-  const dialogueSupport =
-    dialogueItems.length === 0 ? undefined : onlyRelated !== undefined ? (
-      <WorkbenchSectionHeader title={onlyRelated.label} description={onlyRelated.detail} action={onlyRelated.action} />
-    ) : (
-      <WorkbenchResourceList items={dialogueItems} />
-    );
+  // One compact bounded resource list owns every related-resource action,
+  // including the single-item case; no oversized section-header duplicate.
+  const dialogueSupport = dialogueItems.length === 0 ? undefined : <WorkbenchResourceList items={dialogueItems} />;
 
   const primary = (() => {
     switch (material.kind) {

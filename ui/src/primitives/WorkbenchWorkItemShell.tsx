@@ -4,12 +4,10 @@ import type { ReactNode } from "react";
 import { useWorkbenchResponsiveClass } from "./workbench-responsive.ts";
 
 export const WorkbenchWorkItemShell = ({
-  identity,
   workflowRail,
   primary,
   context,
 }: Readonly<{
-  identity: ReactNode;
   workflowRail: ReactNode;
   primary: ReactNode;
   context: Readonly<{
@@ -32,10 +30,7 @@ export const WorkbenchWorkItemShell = ({
         padding={0}
         header={
           <LayoutHeader padding={0}>
-            <div className="order-workbench-chrome">
-              {identity}
-              {workflowRail}
-            </div>
+            <div className="order-workbench-chrome">{workflowRail}</div>
           </LayoutHeader>
         }
         content={<LayoutContent padding={0}>{primary}</LayoutContent>}

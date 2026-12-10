@@ -54,17 +54,18 @@ export const WorkbenchDialogue = ({
     <section className={className}>
       <div className="order-workbench-dialogue-conversation">
         {/* ChatLayout owns the transcript scrollport and bottom-lock follow.
-            Its composer slot is in flow in self-scroll mode; the footer is an
-            opaque theme surface inside that public slot, never over messages. */}
+            With no external scrollRef its dock stays in flow: the footer below
+            is a measured row after the scrollport, never an absolute overlay. */}
         <ChatLayout
           className="order-workbench-dialogue-chat"
+          data-testid="workbench-dialogue-transcript"
           density="compact"
           composer={
             composer === undefined && state === undefined ? null : (
-              <div className="order-workbench-dialogue-footer">
+              <footer className="order-workbench-dialogue-footer" data-testid="workbench-dialogue-footer">
                 {state === undefined ? null : <div className="order-workbench-dialogue-state">{state}</div>}
                 {composer}
-              </div>
+              </footer>
             )
           }
           scrollButton={null}

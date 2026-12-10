@@ -1,6 +1,7 @@
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
-import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { deriveAcceptanceDecision, reconstructCandidateRounds } from "../../src/core/candidate-verification";
 import { executionTaskRuns, latestCurrentStageRun } from "../../src/core/canonical";
 import type {
@@ -49,6 +50,7 @@ import { WorkbenchIcon } from "./primitives/WorkbenchIcon.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchEmptyState, WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchSurface } from "./primitives/WorkbenchSurface.tsx";
+import { WORK_ITEM_TOOLBAR_SLOT_ID } from "./primitives/WorkbenchToolbar.tsx";
 import { WorkbenchWorkItemShell } from "./primitives/WorkbenchWorkItemShell.tsx";
 import { workbenchQueryKeys } from "./query-keys.ts";
 import { type ActivityTimelineViewState, runEventPresentation } from "./run-event-presentation.ts";
@@ -67,7 +69,7 @@ import {
   useWorkItemCoreObservation,
   useWorkItemInspectionObservation,
 } from "./useWorkItemObservation.ts";
-import { WorkflowRail } from "./WorkflowRail.tsx";
+import { type WorkflowRailCommand, WorkflowRail } from "./WorkflowRail.tsx";
 import { WorkItemIdentityRow } from "./WorkItemIdentityRow.tsx";
 import {
   type ActivityDraft,
@@ -189,6 +191,13 @@ export const WorkItemWorkspace = ({
   const [sourceClarificationDraft, setSourceClarificationDraft] = useState<string | null>(null);
   const [unavailableEventDetail, setUnavailableEventDetail] = useState<RunEventDetailSelection | null>(null);
   const [focusedRequiredInputEventId, setFocusedRequiredInputEventId] = useState<RunEvent["id"] | null>(null);
+  // The toolbar owns the single identity mount. Resolve its portal target after
+  // commit so a missing target never falls back to a second inline identity row.
+  const [toolbarSlotTarget, setToolbarSlotTarget] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    setToolbarSlotTarget(document.getElementById(WORK_ITEM_TOOLBAR_SLOT_ID));
+    return () => setToolbarSlotTarget(null);
+  }, [workItem.id]);
   const priorActiveRunIds = useRef<readonly Run["id"][]>([]);
   const mutationConflictObservation = useRef<string | null>(null);
   const mutationConflictWorkItemUpdatedAt = useRef<number | null>(null);
@@ -948,11 +957,12 @@ export const WorkItemWorkspace = ({
   ].join(":");
 
   useEffect(() => {
+    if (toolbarSlotTarget === null) return;
     headingRef.current?.focus();
     return () => {
       returnFocusCleanup.current?.();
     };
-  }, [workItem.id]);
+  }, [workItem.id, toolbarSlotTarget]);
 
   // A scoped inspection notice is presentation-local and clears on a real
   // selection change, never persisted workflow state.
@@ -1082,14 +1092,15 @@ export const WorkItemWorkspace = ({
   };
 
   const resumeCommand = selectAdmittedResumeCommand({ workItem, runs });
+  // Core alone decides domain eligibility. These local checks may only suppress
+  // the already-admitted command for dirty/pending/stale/confirmation safety.
   const canResume =
     !interactionMutationsDisabled &&
     sourceSettlement === null &&
     !dirty &&
     authorityReady &&
     pendingSave === null &&
-    recovery.tag === "RESUME_CURRENT_OWNER" &&
-    (continuationHold !== null || resumeCommand !== null);
+    resumeCommand !== null;
   const authorityCommand = selectAdmittedAuthorityReconciliation({
     workItem,
     recoveryReady: authorityRecoveryReady,
@@ -1105,12 +1116,9 @@ export const WorkItemWorkspace = ({
   const sourceCommand = selectAdmittedSourceReconciliation(
     workItem.id,
     pendingSave?.id ?? null,
-    (recovery.tag === "RECONCILE_AUTHORITY" || sourceSettlement !== null) && sourceAuthorityRequiresReconciliation,
+    sourceAuthorityRequiresReconciliation,
   );
-  const canReconcile =
-    !interactionMutationsDisabled &&
-    (sourceCommand !== null ||
-      ((recovery.tag === "RECONCILE_AUTHORITY" || sourceSettlement !== null) && authorityCommand !== null));
+  const canReconcile = !interactionMutationsDisabled && (sourceCommand !== null || authorityCommand !== null);
   // The continuation-required observation admits only the exact successor,
   // not ordinary activity mutations. Render and dispatch use the same command.
   const stageStartReady =
@@ -1122,7 +1130,7 @@ export const WorkItemWorkspace = ({
     authorityRecoveryReady &&
     currentness.tag !== "STALE" &&
     validationObservationError === null;
-  const startCommand = selectAdmittedStartCommand({
+  const startCommandInput = {
     workItem,
     runs,
     events: allRunEvents,
@@ -1131,7 +1139,8 @@ export const WorkItemWorkspace = ({
     proposal: proposalDecision,
     currentness,
     independentPredecessor,
-  });
+  };
+  const startCommand = selectAdmittedStartCommand(startCommandInput);
   const canStart =
     stageStartReady &&
     authorityReady &&
@@ -1139,10 +1148,23 @@ export const WorkItemWorkspace = ({
     startCommand !== null &&
     !("expectedTerminalRunId" in startCommand) &&
     !("continueFromRunId" in startCommand);
-  const canRetry =
+  // The typed admitted Start shape, not a recovery tag, selects retry vs new
+  // attempt. The same narrowed value labels the rail command and confirmation.
+  const retryCommand =
     stageStartReady &&
     startCommand !== null &&
-    ("expectedTerminalRunId" in startCommand || "continueFromRunId" in startCommand);
+    ("expectedTerminalRunId" in startCommand || "continueFromRunId" in startCommand)
+      ? startCommand
+      : null;
+  // The alternate Start is offered only when the same core selector admits it
+  // for that predecessor; no recovery-tag branch is reimplemented in render.
+  const independentAttemptAdmitted =
+    retryCommand !== null && "continueFromRunId" in retryCommand
+      ? selectAdmittedStartCommand({
+          ...startCommandInput,
+          independentPredecessor: retryCommand.continueFromRunId,
+        }) !== null
+      : false;
 
   const start = useMutation(
     createStartMutationConfig({
@@ -1510,52 +1532,13 @@ export const WorkItemWorkspace = ({
           void authorityCurrentnessQuery.refetch();
         }}
       />
-    ) : canRetry ? (
-      <>
-        <WorkbenchAction
-          label={(recovery.tag === "START_NEW_STAGE_ATTEMPT" ? "Start new " : "Retry ") + workflow.label}
-          tone="primary"
-          loading={start.isPending}
-          disabled={mutationsDisabled || dirty || start.isPending}
-          onClick={() => start.mutate(null)}
-        />
-        {recovery.tag === "RETRY_CURRENT_STAGE" && currentStageRun !== null ? (
-          <WorkbenchAction
-            label="Start independent attempt"
-            disabled={mutationsDisabled || dirty || start.isPending}
-            onClick={() => setIndependentPredecessor(currentStageRun.id)}
-          />
-        ) : null}
-      </>
-    ) : canResume ? (
+    ) : independentAttemptAdmitted && retryCommand !== null && "continueFromRunId" in retryCommand ? (
+      // Explicit confirmation of an alternate admitted Start stays with the
+      // material. The rail owns the single direct command; no duplicate dispatch.
       <WorkbenchAction
-        label="Resume resolved blocker"
-        tone="primary"
-        loading={resumeCurrent.isPending}
-        disabled={mutationsDisabled || resumeCurrent.isPending}
-        onClick={() => resumeCurrent.mutate()}
-      />
-    ) : canReconcile ? (
-      <WorkbenchAction
-        label={
-          sourceAuthorityRequiresReconciliation
-            ? "Reconcile source authority"
-            : currentness.tag === "STALE"
-              ? `Return to ${workflowPresentation(currentness.owner).label}`
-              : "Reconcile authority"
-        }
-        tone="primary"
-        loading={reconcileAuthority.isPending}
-        disabled={mutationsDisabled || reconcileAuthority.isPending}
-        onClick={() => reconcileAuthority.mutate()}
-      />
-    ) : canStart ? (
-      <WorkbenchAction
-        label={startLabelForStage(workItem.stage)}
-        tone="primary"
-        loading={start.isPending}
+        label="Start independent attempt"
         disabled={mutationsDisabled || dirty || start.isPending}
-        onClick={() => start.mutate(null)}
+        onClick={() => setIndependentPredecessor(retryCommand.continueFromRunId)}
       />
     ) : null;
 
@@ -1751,7 +1734,65 @@ export const WorkItemWorkspace = ({
       (detail === undefined ? (task?.objective ?? workflowMaterialLabel(target)) : lifecycleArtifactLabel(detail.role))
     );
   })();
-  const workflowRail = <WorkflowRail items={railItems} onSelect={inspectWorkflowStep} />;
+  // One admitted command reaches exactly one entitled rail cell. The typed
+  // shape and local safety gates decide presence; no recovery/Run-status or
+  // adopted-event interpretation happens here.
+  const directStageCommand = ((): WorkflowRailCommand | null => {
+    if (independentPredecessor !== null) return null;
+    if (canReconcile) {
+      return {
+        stage: workItem.stage,
+        label:
+          sourceCommand !== null && sourceAuthorityRequiresReconciliation
+            ? "Reconcile source authority"
+            : currentness.tag === "STALE"
+              ? `Return to ${workflowPresentation(currentness.owner).label}`
+              : "Reconcile authority",
+        onInvoke: () => {
+          void reconcileAuthority.mutate();
+        },
+        disabled: mutationsDisabled || reconcileAuthority.isPending,
+        pending: reconcileAuthority.isPending,
+      };
+    }
+    if (canResume) {
+      return {
+        stage: workItem.stage,
+        label: "Resume resolved blocker",
+        onInvoke: () => {
+          void resumeCurrent.mutate();
+        },
+        disabled: mutationsDisabled || resumeCurrent.isPending,
+        pending: resumeCurrent.isPending,
+      };
+    }
+    if (retryCommand !== null) {
+      return {
+        stage: workItem.stage,
+        label: "expectedTerminalRunId" in retryCommand ? `Start new ${workflow.label}` : `Retry ${workflow.label}`,
+        onInvoke: () => {
+          void start.mutate(null);
+        },
+        disabled: mutationsDisabled || dirty || start.isPending,
+        pending: start.isPending,
+      };
+    }
+    if (canStart) {
+      return {
+        stage: "R1",
+        label: startLabelForStage(workItem.stage),
+        onInvoke: () => {
+          void start.mutate(null);
+        },
+        disabled: mutationsDisabled || dirty || start.isPending,
+        pending: start.isPending,
+      };
+    }
+    return null;
+  })();
+  const workflowRail = (
+    <WorkflowRail items={railItems} onInspect={inspectWorkflowStep} command={directStageCommand ?? undefined} />
+  );
 
   const acceptanceMaterial =
     selectedStep === "AWAITING_ACCEPTANCE"
@@ -2244,8 +2285,8 @@ export const WorkItemWorkspace = ({
 
   return (
     <>
+      {toolbarSlotTarget === null ? null : createPortal(identity, toolbarSlotTarget)}
       <WorkbenchWorkItemShell
-        identity={identity}
         workflowRail={workflowRail}
         primary={primary}
         context={{

@@ -1,5 +1,12 @@
 import type { WorkbenchStatusTone } from "./WorkbenchStatus.tsx";
 
+export type WorkbenchRailCommand = Readonly<{
+  label: string;
+  onInvoke: () => void;
+  disabled?: boolean;
+  pending?: boolean;
+}>;
+
 export type WorkbenchRailItem = Readonly<{
   id: string;
   label: string;
@@ -8,7 +15,8 @@ export type WorkbenchRailItem = Readonly<{
   statusLabel?: string;
   statusTone?: WorkbenchStatusTone;
   markerSymbol?: string;
-  onSelect: () => void;
+  onInspect: () => void;
+  command?: WorkbenchRailCommand;
 }>;
 
 export const WorkbenchRail = ({ items }: Readonly<{ items: readonly WorkbenchRailItem[] }>) => (
@@ -28,11 +36,12 @@ export const WorkbenchRail = ({ items }: Readonly<{ items: readonly WorkbenchRai
           >
             <button
               type="button"
-              aria-label={item.label}
+              className="order-workbench-rail-inspect"
+              aria-label={`Inspect ${item.label}`}
               aria-describedby={descriptionId}
               aria-current={item.state === "current" ? "step" : undefined}
               aria-pressed={item.selected}
-              onClick={item.onSelect}
+              onClick={item.onInspect}
             >
               <span className="order-workbench-process-marker" aria-hidden="true" title={description}>
                 {reached ? "✓" : (item.markerSymbol ?? index + 1)}
@@ -42,6 +51,18 @@ export const WorkbenchRail = ({ items }: Readonly<{ items: readonly WorkbenchRai
                 {description}
               </span>
             </button>
+            {item.command === undefined ? null : (
+              <button
+                type="button"
+                className="order-workbench-rail-command"
+                aria-label={item.command.label}
+                aria-busy={item.command.pending === true}
+                disabled={item.command.disabled === true || item.command.pending === true}
+                onClick={item.command.onInvoke}
+              >
+                <span className="order-workbench-rail-command-label">{item.command.label}</span>
+              </button>
+            )}
           </li>
         );
       })}

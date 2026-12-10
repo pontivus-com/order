@@ -28,8 +28,11 @@ const themes = [
   { value: "dark", label: "Dark" },
 ] as const;
 
+export const WORK_ITEM_TOOLBAR_SLOT_ID = "order-workitem-toolbar-slot";
+
 export const WorkbenchToolbar = ({
   orientation,
+  workItemSlotActive,
   projectContext,
   account,
   navigation,
@@ -39,6 +42,7 @@ export const WorkbenchToolbar = ({
     productLabel: string;
     destinationLabel: string;
   }>;
+  workItemSlotActive: boolean;
   projectContext?: Readonly<{
     value: string;
     options: readonly string[];
@@ -113,9 +117,13 @@ export const WorkbenchToolbar = ({
           )}
           <li className="order-workbench-current-destination" aria-current="page">
             <Icon icon="chevronRight" size="sm" color="secondary" />
-            <span className="order-workbench-destination-label" title={orientation.destinationLabel}>
-              {orientation.destinationLabel}
-            </span>
+            {workItemSlotActive ? (
+              <div id={WORK_ITEM_TOOLBAR_SLOT_ID} />
+            ) : (
+              <span className="order-workbench-destination-label" title={orientation.destinationLabel}>
+                {orientation.destinationLabel}
+              </span>
+            )}
           </li>
         </ol>
       </nav>
