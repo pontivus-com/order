@@ -16,6 +16,8 @@ import {
   ExecutionTaskSchema,
   OrderHttpErrorSchema,
   OrderConfigSchema,
+  OrderConfigV5Schema,
+  AgentInstructionsConfigV3Schema,
   IsoDateTimeSchema,
   ProjectManifestSchema,
   RepositoryPathSchema,
@@ -176,6 +178,14 @@ import {
   stageProviderTags,
   builderProviderTags,
 } from "../src/core/execution.ts";
+import { buildOrderConfig } from "../src/shell/config.ts";
+import {
+  buildProjectScopedFixtures,
+  registerDaemonCleanup,
+  tempDir,
+} from "./daemon-support.ts";
+
+registerDaemonCleanup();
 
 const uuidA = "11111111-1111-4111-8111-111111111111";
 const uuidB = "22222222-2222-4222-8222-222222222222";
@@ -297,6 +307,57 @@ describe("productive configuration policy", () => {
       ),
     ).toBe(false);
     expect(canonicalAbsolutePathIsWithinRoot("/anything", "/")).toBe(true);
+  });
+
+  it("accepts only strict v5 Project-root-fenced config and v3 Project workflow state", () => {
+    const rootA = tempDir("order-core-v5-root-a-");
+    const rootB = tempDir("order-core-v5-root-b-");
+    const fixtures = buildProjectScopedFixtures({
+      repositoryRootA: rootA,
+      repositoryRootB: rootB,
+    });
+
+    // Productive v5 is exactly two registered roots, each fenced to its own
+    // Project; there is no installation-global model or reference root.
+    expect(fixtures.orderConfig.version).toBe(5);
+    expect(OrderConfigV5Schema.safeParse(fixtures.orderConfig).success).toBe(true);
+    expect(fixtures.orderConfig.projectReferences.map((reference) => reference.projectId))
+      .toEqual([fixtures.projectAId, fixtures.projectBId]);
+    expect(fixtures.orderConfig).not.toHaveProperty("model");
+    expect(fixtures.orderConfig).not.toHaveProperty("referenceRoots");
+
+    // A v4 global-model config is retained only as legacy evidence; the
+    // productive v5 schema refuses it and refuses an added global field.
+    expect(OrderConfigV5Schema.safeParse({
+      version: 4,
+      model: fixtures.modelA,
+      repositoryRoots: [rootA],
+      referenceRoots: [],
+    }).success).toBe(false);
+    expect(OrderConfigV5Schema.safeParse({ ...fixtures.orderConfig, model: fixtures.modelA }).success)
+      .toBe(false);
+    expect(OrderConfigV5Schema.safeParse({ ...fixtures.orderConfig, referenceRoots: [] }).success)
+      .toBe(false);
+
+    // A Project grant cannot name an unregistered repository root.
+    expect(() => buildOrderConfig([rootA], [{
+      projectId: fixtures.projectBId,
+      repositoryRoot: rootB,
+      referenceRoots: [],
+    }])).toThrow(/not a configured repository/);
+
+    // Saved v3 state keeps two independent Project method/model rows with no
+    // global modelSelection; no choice for A leaks into B.
+    expect(AgentInstructionsConfigV3Schema.safeParse(fixtures.instructions).success).toBe(true);
+    expect(fixtures.instructions).not.toHaveProperty("modelSelection");
+    expect(fixtures.instructions.projectSettings.map((settings) => settings.projectId))
+      .toEqual([fixtures.projectAId, fixtures.projectBId]);
+    const settingsA = fixtures.instructions.projectSettings[0]!;
+    const settingsB = fixtures.instructions.projectSettings[1]!;
+    expect(settingsA.defaultModel).toEqual(fixtures.modelA);
+    expect(settingsB.defaultModel).toEqual(fixtures.modelB);
+    expect(settingsA.promptOverrides[0]?.markdown).toBe(fixtures.methodMarkdownA);
+    expect(settingsB.promptOverrides[0]?.markdown).toBe(fixtures.methodMarkdownB);
   });
 });
 

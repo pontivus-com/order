@@ -4,8 +4,13 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { orderVersion } from "../src/version.ts";
+import { OrderConfigV5Schema } from "../src/core/contracts.ts";
+import { readOrderConfigState, writeOrderConfig } from "../src/shell/config.ts";
 
 import {
+  buildProductiveBOrderConfig,
+  buildPriorOrderConfig,
+  buildProjectScopedFixtures,
   createFakeOpenCode,
   createRepository,
   ensureFixtureDist,
@@ -86,6 +91,52 @@ describe("daemon control plane", () => {
       attention: ["REPOSITORY_UNAVAILABLE"],
     })]);
     expect(drift.schedulerStopped).toBe(false);
+  });
+
+  it("converges daemon boot configuration to strict v5 Project fences and v3 instructions", () => {
+    const rootA = tempDir("order-daemon-v5-root-a-");
+    const rootB = tempDir("order-daemon-v5-root-b-");
+    const state = tempDir("order-daemon-v5-state-");
+    const fixtures = buildProjectScopedFixtures({
+      repositoryRootA: rootA,
+      repositoryRootB: rootB,
+    });
+
+    // The boot config the daemon reads is strict v5: two exact ProjectId/root
+    // fences, no installation-global model and no global reference roots.
+    expect(fixtures.orderConfig.version).toBe(5);
+    expect(OrderConfigV5Schema.safeParse(fixtures.orderConfig).success).toBe(true);
+    expect(fixtures.orderConfig.projectReferences.map((reference) => reference.projectId))
+      .toEqual([fixtures.projectAId, fixtures.projectBId]);
+    expect(fixtures.orderConfig).not.toHaveProperty("model");
+    expect(fixtures.orderConfig).not.toHaveProperty("referenceRoots");
+
+    // The canonical shell writers persist and read back that exact v5 state.
+    writeOrderConfig(state, fixtures.orderConfig);
+    expect(readOrderConfigState(state).config).toEqual(fixtures.orderConfig);
+
+    // A remains unregistered while B alone stays fully productive.
+    const productiveB = buildProductiveBOrderConfig({ repositoryRootB: rootB });
+    expect(productiveB.repositoryRoots).toHaveLength(1);
+    expect(productiveB.projectReferences).toEqual([{
+      projectId: fixtures.projectBId,
+      repositoryRoot: productiveB.repositoryRoots[0],
+      referenceRoots: [],
+    }]);
+
+    // Rollback restores registered roots with no Project grants; no historical
+    // global model or unscoped reference root becomes a productive default.
+    const prior = buildPriorOrderConfig([rootA, rootB]);
+    expect(prior.projectReferences).toEqual([]);
+    expect(prior.repositoryRoots).toHaveLength(2);
+    expect(prior).not.toHaveProperty("model");
+    expect(prior).not.toHaveProperty("referenceRoots");
+
+    // Saved v3 workflow state stays Project-fenced; no global modelSelection
+    // fallback can select a model for either Project.
+    expect(fixtures.instructions.projectSettings.map((settings) => settings.projectId))
+      .toEqual([fixtures.projectAId, fixtures.projectBId]);
+    expect(fixtures.instructions).not.toHaveProperty("modelSelection");
   });
 
   it("blocks account removal during active Runs and reports account-required readiness after final removal", () => {
