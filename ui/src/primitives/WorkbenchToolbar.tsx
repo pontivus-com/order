@@ -34,6 +34,7 @@ export const WorkbenchToolbar = ({
   orientation,
   workItemSlotActive,
   projectContext,
+  configureProject,
   account,
   navigation,
   theme,
@@ -49,6 +50,10 @@ export const WorkbenchToolbar = ({
     href: string;
     onNavigate: () => void;
     onChange: (projectId: string) => void;
+  }>;
+  configureProject?: Readonly<{
+    href: string;
+    onNavigate?: () => void;
   }>;
   account?: Readonly<{
     label: string;
@@ -91,6 +96,19 @@ export const WorkbenchToolbar = ({
               >
                 {projectContext.value}
               </Link>
+              {configureProject === undefined ? null : (
+                <Link
+                  href={configureProject.href}
+                  onClick={navigate(configureProject.onNavigate)}
+                  color="secondary"
+                  isStandalone
+                  size="sm"
+                  maxLines={1}
+                  data-testid="configure-project-link"
+                >
+                  Configure Project
+                </Link>
+              )}
               {projectContext.options.length <= 1 ? null : (
                 <DropdownMenu
                   presentation="adaptive"

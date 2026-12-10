@@ -638,6 +638,14 @@ export const App = () => {
         destinationLabel: applicationDestination,
       }}
       workItemSlotActive={workItemSlotActive}
+      configureProject={
+        toolbarProjectId === null
+          ? undefined
+          : {
+              href: projectConfigurationPath("models", toolbarProjectId),
+              onNavigate: () => requestDestination(projectConfigurationDestination("models", toolbarProjectId)),
+            }
+      }
       projectContext={
         toolbarProjectId === null
           ? undefined
