@@ -6,9 +6,9 @@ import { chromium, type Browser, type Page } from "@playwright/test";
 import { build, preview } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  AgentInstructionsConfigSchema, AgentInstructionsPutSchema, ArtifactRefSchema,
+  AgentInstructionsConfigSchema, AgentInstructionsConfigV3Schema, AgentInstructionsPutSchema, ArtifactRefSchema,
   ApprovalSchema, ExecutionTaskSchema, SignoffPackageSchema,
-  ConnectedRepositoryStateSchema, ProjectManifestSchema, RunEventSchema,
+  ConnectedRepositoryStateSchema, OrderConfigV5Schema, ProjectManifestSchema, RunEventSchema,
   RunSchema, WorkItemSchema, WorkItemSourceSnapshotSchema,
   type AgentInstructionsConfig, type RunEvent,
 } from "../src/core/contracts.ts";
@@ -50,6 +50,99 @@ const reverseObjectKeys = (value: unknown): unknown => {
   }
   return value;
 };
+
+// One exact registered READY Project at one canonical Git root: the two
+// configuration destinations share this inventory and never guess a Project.
+const configurationFixture = () => {
+  const shipped = AgentInstructionsConfigSchema.parse(JSON.parse(
+    readFileSync("resources/agent-instructions.json", "utf8")));
+  const config = OrderConfigV5Schema.parse({
+    version: 5,
+    repositoryRoots: ["/tmp/order"],
+    projectReferences: [{ projectId: "order", repositoryRoot: "/tmp/order", referenceRoots: [] }],
+  });
+  const instructions = AgentInstructionsConfigV3Schema.parse({
+    ...shipped,
+    version: 3,
+    projectSettings: [{
+      projectId: "order", repositoryRoot: "/tmp/order", defaultModel: null,
+      assignmentOverrides: [], assignmentModels: [], promptOverrides: [], skillOverrides: [],
+    }],
+  } as unknown);
+  const instructionSha = "sha256:" + createHash("sha256").update(JSON.stringify(instructions)).digest("hex");
+  return { config, instructions, instructionSha };
+};
+
+// Real Chromium DOM measurement: computed typography, bounding boxes and
+// accessible names are read from the rendered candidate, never from CSS text.
+const collectGeometry = async (page: Page) => page.evaluate(() => {
+  const describe = (element: Element) => {
+    const style = getComputedStyle(element);
+    const box = element.getBoundingClientRect();
+    const className = typeof element.className === "string" ? element.className.trim() : "";
+    return {
+      selector: element.tagName.toLowerCase() + (className.length === 0 ? "" : "." + className.split(/\s+/).join(".")),
+      text: (element.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 160),
+      fontSize: Number.parseFloat(style.fontSize),
+      fontWeight: style.fontWeight,
+      lineHeight: style.lineHeight,
+      top: box.top, bottom: box.bottom, left: box.left, right: box.right,
+      width: box.width, height: box.height,
+    };
+  };
+  const one = (selector: string) => {
+    const element = document.querySelector(selector);
+    return element === null ? null : describe(element);
+  };
+  const many = (selector: string) => Array.from(document.querySelectorAll(selector)).map(describe);
+  const transcript = document.querySelector<HTMLElement>('[data-testid="workbench-dialogue-transcript"]');
+  if (transcript !== null) {
+    transcript.scrollTop = transcript.scrollHeight;
+    for (const candidate of Array.from(transcript.querySelectorAll<HTMLElement>("*"))) {
+      if (candidate.scrollHeight > candidate.clientHeight + 1) candidate.scrollTop = candidate.scrollHeight;
+    }
+  }
+  const messages = Array.from(document.querySelectorAll(".order-workbench-dialogue-message"));
+  const footers = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="workbench-dialogue-footer"]'));
+  const footerTop = footers.length === 0 ? Number.POSITIVE_INFINITY : footers[0]!.getBoundingClientRect().top;
+  const lastMessage = messages.length === 0 ? null : describe(messages[messages.length - 1]!);
+  const rootStyle = getComputedStyle(document.documentElement);
+  const tokens: Record<string, string> = {};
+  for (const token of [
+    "--font-size-xl", "--font-size-lg", "--font-size-sm", "--order-font-size-section",
+    "--order-font-size-technical-xs", "--order-toolbar-height",
+  ]) tokens[token] = rootStyle.getPropertyValue(token).trim();
+  const command = document.querySelector<HTMLElement>(".order-workbench-rail-command");
+  const railSiblingInspect =
+    command?.parentElement?.querySelector<HTMLElement>('button[aria-label^="Inspect "]')?.getAttribute("aria-label") ??
+    null;
+  return {
+    theme: document.documentElement.getAttribute("data-theme"),
+    devicePixelRatio: window.devicePixelRatio,
+    tokens,
+    h1: many("h1"),
+    headings: many("h1,h2,h3"),
+    toolbar: one('[data-testid="workbench-toolbar"]'),
+    rail: one('[data-testid="workflow-rail"]'),
+    railCells: document.querySelectorAll(".order-workbench-rail ol > li").length,
+    railLabels: many(".order-workbench-rail-label"),
+    railCommands: many(".order-workbench-rail-command-label"),
+    railSiblingInspect,
+    identity: many('[data-testid="work-item-toolbar-identity"]'),
+    destinationLabel: one(".order-workbench-destination-label"),
+    firstWorkRequest: one('[data-testid="source-document-material"]'),
+    footer: one('[data-testid="workbench-dialogue-footer"]'),
+    transcript: one('[data-testid="workbench-dialogue-transcript"]'),
+    activityHeader: one(".order-workbench-timeline-header-row"),
+    lastMessage,
+    lastMessageAboveFooter: lastMessage === null ? null : lastMessage.bottom <= footerTop + 2,
+    configWorkspace: one('[data-testid="project-configuration-workspace"]'),
+    settingsWorkspace: one('[data-testid="settings-workspace"]'),
+    queue: one('[data-testid="work-item-queue"]'),
+    sectionHeaders: many(".order-workbench-section-header"),
+    horizontalOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  };
+});
 
 describe("U2 reported Workbench browser regressions", () => {
   let browser: Browser | undefined;
@@ -393,7 +486,7 @@ describe("U2 reported Workbench browser regressions", () => {
       const currentStatus = await current.getAttribute("aria-describedby");
       const marker = page.locator("#" + currentStatus);
       const ready = await marker.textContent();
-      await rail.getByRole("button",{name:"Research",exact:true}).click();
+      await rail.getByRole("button",{name:"Inspect Research",exact:true}).click();
       await expect.poll(()=>historicalObserved,{timeout:10000}).toBe(true);
       expect(await marker.textContent()).toBe(ready);
       expect(await next.count()).toBe(0);
@@ -673,7 +766,7 @@ describe("U2 reported Workbench browser regressions", () => {
       await page.goto(baseUrl + "/?project=order&workItem=" + workId);
       const rail = page.getByTestId("workflow-rail");
       await expect.poll(() => rail.locator("button[aria-current=step]").getAttribute("aria-label"), { timeout: 10000 })
-        .toBe("Research");
+        .toBe("Inspect Research");
       expect(await page.getByTestId("proposed-source-wording").count()).toBe(0);
       expect(writes).toBe(1);
       expect(errors).toEqual([]);
@@ -825,5 +918,296 @@ describe("U2 reported Workbench browser regressions", () => {
       expect(unexpectedMutations).toEqual([]);
       expect(errors).toEqual([]);
     } finally {await page.close();}
+  });
+
+  it("W-UAT-05 measures shared typography and density across configuration and Workbench services", async () => {
+    const { page, errors } = await openPage();
+    const { config, instructions, instructionSha } = configurationFixture();
+    const workId = "work_11111111-1111-4111-8111-111111111111";
+    const stamp = "2026-12-07T00:00:00.000Z";
+    const work = WorkItemSchema.parse({
+      id: workId, projectId: "order", repositoryRoot: "/tmp/order", title: "Shared typography measurement",
+      origin: "test", schemaId: "change-v1", sourcePath: "docs/order/work-items/" + workId + ".md",
+      sourceSha256: sha, derivedFromWorkItemId: null, stage: "IDEA", status: "ACTIVE",
+      outcome: null, concernIds: ["ui"], archived: false, createdAt: stamp,
+    });
+    const research = WorkItemSchema.parse({ ...work, stage: "R1" });
+    const source = WorkItemSourceSnapshotSchema.parse({
+      path: work.sourcePath, sha256: sha,
+      metadata: { formatVersion: 1, id: workId, projectId: "order", concernIds: ["ui"], schemaId: "change-v1" },
+      markdown: "# Shared typography measurement\n", bodyMarkdown: "# Shared typography measurement\n",
+    });
+    const run = RunSchema.parse({
+      id: "run_22222222-2222-4222-8222-222222222222", workItemId: workId, executionTaskId: null,
+      stage: "R1", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null,
+      status: "RUNNING", attempt: 1, baselineCommit: "a".repeat(40), contextHash: sha,
+      providerSessionId: null, terminalClassification: null, startedAt: stamp, endedAt: null,
+    });
+    const event = (sequence: number, payload: RunEvent["event"]): RunEvent => RunEventSchema.parse({
+      id: "event_aaaaaaaa-aaaa-4aaa-8aaa-" + String(sequence).padStart(12, "0"),
+      runId: run.id, sequence, occurredAt: stamp, event: payload,
+    });
+    const started = event(1, { tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: run.contextHash });
+    const finalMessage = event(2, { tag: "AGENT_MESSAGE_FINAL", text: "Final measurable transcript message", evidence: [] });
+    const itemPath = "/api/work-items/" + workId;
+    const destinations = [
+      { name: "Queue", path: "/?project=order", testId: "work-item-queue" },
+      { name: "Installation Settings", path: "/settings/skills", testId: "settings-workspace" },
+      { name: "Project configuration", path: "/projects/configuration/models?project=order", testId: "project-configuration-workspace" },
+      { name: "WorkItem", path: "/?project=order&workItem=" + workId, testId: "work-item-workspace" },
+    ] as const;
+    const viewports = [[1914, 946], [1366, 768], [1024, 768], [768, 900], [390, 844]] as const;
+    const historicalComparator: { footerHeight: number | null; chromeHeight: number | null } =
+      { footerHeight: null, chromeHeight: null };
+    const records: Array<{
+      theme: string; zoom: number; viewport: string; service: string; footerRatio: string | number;
+    }> = [];
+    let currentWorkItem = work;
+    let admitted = false;
+    const cdp = await page.context().newCDPSession(page);
+    const applyViewport = async (width: number, height: number, zoom: number): Promise<void> => {
+      await page.setViewportSize({ width, height });
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: zoom, mobile: false });
+      await page.waitForFunction((expected) => window.devicePixelRatio === expected, zoom);
+    };
+    const assertTypography = (
+      geometry: Awaited<ReturnType<typeof collectGeometry>>, label: string,
+    ): void => {
+      expect(geometry.h1, label + " has one h1").toHaveLength(1);
+      const title = geometry.h1[0]!;
+      expect(title.text.length, label + " h1 has visible text").toBeGreaterThan(0);
+      expect(title.fontSize, label + " h1 rendered size").toBeGreaterThan(11);
+      expect(title.fontWeight, label + " h1 is not body weight").not.toBe("400");
+      expect(title.lineHeight.length, label + " h1 has a line height").toBeGreaterThan(0);
+      expect(
+        geometry.headings.every((heading) => ["h1", "h2", "h3"].includes(heading.selector.split(".")[0]!)),
+        label + " heading hierarchy",
+      ).toBe(true);
+      expect(geometry.horizontalOverflow, label + " clips no action horizontally").toBeLessThanOrEqual(1);
+      expect(Object.values(geometry.tokens).every((value) => value.length > 0), label + " public tokens").toBe(true);
+    };
+    try {
+      await page.route("**/api/**", async route => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        let body: unknown = commonResponse(path, "order");
+        if (path === "/api/settings/config") body = { config, sha256: sha };
+        else if (path === "/api/settings/agent-instructions") body = { configuration: instructions, sha256: instructionSha };
+        else if (path === "/api/settings/models") body = [{ providerID: "opencode", id: "model-a" }];
+        else if (path === "/api/work-items") body = [currentWorkItem];
+        else if (path === itemPath) body = currentWorkItem;
+        else if (path === itemPath + "/source") body = source;
+        else if (path === itemPath + "/runs") {
+          if (request.method() === "POST") {
+            admitted = true;
+            currentWorkItem = research;
+            body = run;
+          } else body = admitted ? [run] : [];
+        } else if (path === "/api/runs/" + run.id + "/events") {
+          const after = Number(new URL(request.url()).searchParams.get("afterSequence") ?? 0);
+          body = (admitted ? [started, finalMessage] : []).filter(message => message.sequence > after);
+        } else if (request.method() !== "GET") throw new Error("Unexpected mutation " + path);
+        await route.fulfill({ json: body });
+      });
+      await page.goto(baseUrl + "/settings/repositories?project=order");
+      for (const theme of ["Light", "Dark", "System"] as const) {
+        await applyViewport(1914, 946, 1);
+        await page.getByRole("radio", { name: theme, exact: true }).click();
+        await page.waitForFunction((expected) => {
+          const actual = document.documentElement.getAttribute("data-theme");
+          return expected === "system" ? actual === null : actual === expected;
+        }, theme.toLowerCase());
+        for (const zoom of [1, 1.25, 2]) {
+          const parity: Array<Awaited<ReturnType<typeof collectGeometry>>> = [];
+          for (const destination of destinations) {
+            currentWorkItem = work;
+            admitted = false;
+            await page.goto(baseUrl + destination.path);
+            await applyViewport(1914, 946, zoom);
+            await page.getByTestId(destination.testId).waitFor({ state: "visible" });
+            if (destination.name !== "WorkItem") {
+              for (const [width, height] of viewports) {
+                await applyViewport(width, height, zoom);
+                const geometry = await collectGeometry(page);
+                const label = `${theme}/${zoom * 100}%/${width}x${height}/${destination.name}`;
+                assertTypography(geometry, label);
+                expect(geometry.identity, label + " has no identity band").toHaveLength(0);
+                expect(geometry.railCells, label + " has no WorkItem rail").toBe(0);
+                if (destination.name === "Project configuration") {
+                  expect(
+                    geometry.sectionHeaders.some((header) => header.selector.startsWith("h3")),
+                    label + " has subordinate SectionHeader levels",
+                  ).toBe(true);
+                }
+                for (const subordinate of geometry.sectionHeaders.filter((header) => !header.selector.startsWith("h1"))) {
+                  expect(Number.parseFloat(subordinate.fontWeight), label + " section header is semibold").toBeGreaterThanOrEqual(600);
+                  expect(subordinate.fontSize, label + " section header is readable").toBeGreaterThanOrEqual(15);
+                  expect(subordinate.fontSize, label + " section header is below the page title").toBeLessThan(geometry.h1[0]!.fontSize);
+                }
+                expect(geometry.destinationLabel, label + " renders supporting text").not.toBeNull();
+                expect(geometry.destinationLabel!.fontSize, label + " supporting text is readable").toBeGreaterThan(11);
+                expect(geometry.destinationLabel!.fontSize, label + " supporting text is below the title").toBeLessThan(geometry.h1[0]!.fontSize);
+                if (width === 1914) parity.push(geometry);
+                records.push({ theme, zoom, viewport: `${width}x${height}`, service: destination.name, footerRatio: "UNAVAILABLE" });
+              }
+              continue;
+            }
+            for (const [width, height] of viewports) {
+              await applyViewport(width, height, zoom);
+              const geometry = await collectGeometry(page);
+              const label = `${theme}/${zoom * 100}%/${width}x${height}/${destination.name} rail`;
+              assertTypography(geometry, label);
+              expect(geometry.h1[0]!.text, label + " title lives in the toolbar").toBe(work.title);
+              expect(geometry.identity, label + " has one toolbar identity").toHaveLength(1);
+              expect(geometry.identity[0]!.top, label + " identity inside toolbar").toBeGreaterThanOrEqual(geometry.toolbar!.top - 1);
+              expect(geometry.identity[0]!.bottom, label + " identity inside toolbar").toBeLessThanOrEqual(geometry.toolbar!.bottom + 1);
+              expect(geometry.railCells, label + " has ten rail cells").toBe(10);
+              expect(geometry.railLabels, label + " has ten readable rail labels").toHaveLength(10);
+              expect(geometry.railLabels.every((cell) => cell.fontSize > 11), label + " rail labels avoid technical-xs").toBe(true);
+              expect(geometry.railCommands, label + " has one admitted rail command").toHaveLength(1);
+              expect(geometry.railCommands[0]!.text, label + " released direct command").toBe("Start Research");
+              expect(geometry.railCommands.every((cell) => cell.fontSize > 11), label + " command avoids technical-xs").toBe(true);
+              expect(geometry.railSiblingInspect, label + " sibling Inspect accessible name").toBe("Inspect Research");
+              expect(geometry.firstWorkRequest, label + " renders the first Work request").not.toBeNull();
+              expect(geometry.firstWorkRequest!.top, label + " first Work request within 160px").toBeLessThanOrEqual(160);
+              expect(geometry.footer, label + " has no footer before a Run").toBeNull();
+              expect(Number.parseFloat(geometry.h1[0]!.fontWeight), label + " title is semibold").toBeGreaterThanOrEqual(600);
+              if (width === 1914 && zoom === 1) {
+                expect(geometry.h1[0]!.fontSize, label + " title uses the xl scale").toBeGreaterThan(16);
+                expect(geometry.h1[0]!.fontSize, label + " title uses the xl scale").toBeLessThanOrEqual(24);
+                expect(geometry.toolbar!.height, label + " toolbar 40-44px at baseline").toBeGreaterThanOrEqual(40);
+                expect(geometry.toolbar!.height, label + " toolbar 40-44px at baseline").toBeLessThanOrEqual(44);
+                expect(geometry.rail!.height, label + " rail 44-56px").toBeGreaterThanOrEqual(44);
+                expect(geometry.rail!.height, label + " rail 44-56px").toBeLessThanOrEqual(56);
+              }
+              records.push({ theme, zoom, viewport: `${width}x${height}`, service: destination.name + " rail", footerRatio: "UNAVAILABLE" });
+            }
+            await applyViewport(1914, 946, zoom);
+            await page.getByRole("button", { name: "Start Research", exact: true }).click();
+            await expect.poll(() => page.getByText("Final measurable transcript message", { exact: true }).count()).toBe(1);
+            for (const [width, height] of viewports) {
+              await applyViewport(width, height, zoom);
+              const geometry = await collectGeometry(page);
+              const label = `${theme}/${zoom * 100}%/${width}x${height}/${destination.name} dialogue`;
+              assertTypography(geometry, label);
+              expect(geometry.h1[0]!.text, label + " still one title").toBe(work.title);
+              expect(geometry.footer, label + " has an in-flow footer").not.toBeNull();
+              expect(geometry.footer!.height, label + " ordinary footer within 110px").toBeLessThanOrEqual(110);
+              expect(geometry.activityHeader, label + " has one Activity header").not.toBeNull();
+              expect(geometry.activityHeader!.height, label + " Activity header within 52px").toBeLessThanOrEqual(52);
+              expect(geometry.lastMessage, label + " records the last message").not.toBeNull();
+              expect(geometry.lastMessage!.text, label + " keeps the last message text").toContain("Final measurable transcript message");
+              expect(geometry.lastMessageAboveFooter, label + " last message above footer at scroll end").toBe(true);
+              const footerRatio = historicalComparator.footerHeight === null
+                ? "UNAVAILABLE"
+                : geometry.footer!.height / historicalComparator.footerHeight;
+              if (typeof footerRatio === "number") expect(footerRatio).toBeLessThanOrEqual(0.5);
+              records.push({ theme, zoom, viewport: `${width}x${height}`, service: destination.name + " dialogue", footerRatio });
+            }
+          }
+          expect(parity, `${theme}/${zoom * 100}% records every page-heading service`).toHaveLength(destinations.length - 1);
+          const sizes = parity.map((item) => item.h1[0]!.fontSize);
+          expect(Math.max(...sizes) - Math.min(...sizes), `${theme}/${zoom * 100}% shared h1 size`).toBeLessThanOrEqual(0.5);
+          expect(new Set(parity.map((item) => item.h1[0]!.fontWeight)).size, `${theme}/${zoom * 100}% shared h1 weight`).toBe(1);
+          expect(
+            new Set(parity.map((item) => item.h1[0]!.lineHeight)).size,
+            `${theme}/${zoom * 100}% shared h1 line height`,
+          ).toBe(1);
+        }
+      }
+      expect(records.length).toBeGreaterThan(0);
+      expect(errors).toEqual([]);
+    } finally {
+      await cdp.detach();
+      await page.close();
+    }
+  });
+
+  it("W-UAT-03 configuration destinations stay distinct under direct link, refresh, history and dirty guard", async () => {
+    const { page, errors } = await openPage();
+    const { config, instructions, instructionSha } = configurationFixture();
+    const workId = "work_11111111-1111-4111-8111-111111111111";
+    const stamp = "2026-12-07T00:00:00.000Z";
+    const work = WorkItemSchema.parse({
+      id: workId, projectId: "order", repositoryRoot: "/tmp/order", title: "Configuration destinations",
+      origin: "test", schemaId: "change-v1", sourcePath: "docs/order/work-items/" + workId + ".md",
+      sourceSha256: sha, derivedFromWorkItemId: null, stage: "IDEA", status: "ACTIVE",
+      outcome: null, concernIds: ["ui"], archived: false, createdAt: stamp,
+    });
+    const itemPath = "/api/work-items/" + workId;
+    let writes = 0;
+    try {
+      await page.route("**/api/**", async route => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        let body: unknown = commonResponse(path, "order");
+        if (path === "/api/settings/config") body = { config, sha256: sha };
+        else if (path === "/api/settings/agent-instructions") {
+          if (request.method() === "PUT") {
+            const input = request.postDataJSON();
+            expect(input.expectedSha256).toBe(instructionSha);
+            writes += 1;
+            body = { configuration: input.configuration, sha256: instructionSha };
+          } else body = { configuration: instructions, sha256: instructionSha };
+        } else if (path === "/api/settings/models") {
+          body = [{ providerID: "opencode", id: "model-a" }, { providerID: "opencode", id: "model-b" }];
+        } else if (path === "/api/work-items") body = [work];
+        else if (path === itemPath) body = work;
+        else if (path === "/api/work-items/" + workId + "/source") body = WorkItemSourceSnapshotSchema.parse({
+          path: work.sourcePath, sha256: sha,
+          metadata: { formatVersion: 1, id: workId, projectId: "order", concernIds: ["ui"], schemaId: "change-v1" },
+          markdown: "# Configuration destinations\n", bodyMarkdown: "# Configuration destinations\n",
+        });
+        else if (path === itemPath + "/runs") body = [];
+        else if (request.method() !== "GET") throw new Error("Unexpected mutation " + path);
+        await route.fulfill({ json: body });
+      });
+
+      await page.goto(baseUrl + "/settings/skills");
+      expect(await page.getByRole("heading", { name: "Settings", exact: true }).count()).toBe(1);
+      expect(await page.getByRole("navigation", { name: "Settings sections" }).count()).toBe(1);
+      expect(await page.getByRole("navigation", { name: "Project configuration sections" }).count()).toBe(0);
+      await page.getByTestId("settings-workspace").waitFor({ state: "visible" });
+
+      await page.goto(baseUrl + "/projects/configuration/models?project=order");
+      expect(await page.getByRole("heading", { name: "Project configuration", exact: true }).count()).toBe(1);
+      expect(await page.getByRole("navigation", { name: "Project configuration sections" }).count()).toBe(1);
+      expect(await page.getByRole("navigation", { name: "Settings sections" }).count()).toBe(0);
+      await page.getByTestId("project-configuration-workspace").waitFor({ state: "visible" });
+      await page.getByTestId("settings-model").waitFor({ state: "visible" });
+      await page.getByRole("button", { name: "Save model", exact: true }).waitFor({ state: "visible" });
+      await page.getByRole("button", { name: "Discard changes", exact: true }).waitFor({ state: "visible" });
+
+      await page.reload();
+      expect(await page.getByRole("heading", { name: "Project configuration", exact: true }).count()).toBe(1);
+      await page.getByTestId("settings-model").waitFor({ state: "visible" });
+
+      await page.goto(baseUrl + "/?project=order");
+      expect(await page.getByRole("heading", { name: "Work items", exact: true }).count()).toBe(1);
+      await page.getByTestId("work-item-queue").waitFor({ state: "visible" });
+      await page.getByTestId("configure-project-link").click();
+      expect(await page.getByRole("heading", { name: "Project configuration", exact: true }).count()).toBe(1);
+      await expect.poll(() => new URL(page.url()).pathname).toBe("/projects/configuration/models");
+      await page.goBack();
+      await page.getByTestId("work-item-queue").waitFor({ state: "visible" });
+      await page.goForward();
+      await page.getByTestId("project-configuration-workspace").waitFor({ state: "visible" });
+      expect(await page.getByRole("heading", { name: "Project configuration", exact: true }).count()).toBe(1);
+
+      await page.getByRole("button", { name: /Project default model/ }).first().click();
+      await page.getByRole("option", { name: /opencode\/model-b/ }).click();
+      await expect.poll(() => page.getByRole("button", { name: "Discard changes", exact: true }).isEnabled()).toBe(true);
+      await page.getByRole("link", { name: "Workflows", exact: true }).click();
+      const confirmation = page.getByRole("dialog");
+      await confirmation.waitFor({ state: "visible" });
+      expect(await confirmation.getByText("Discard unsaved Markdown?", { exact: true }).count()).toBe(1);
+      await confirmation.getByRole("button", { name: "Discard unsaved changes", exact: true }).click();
+      await page.getByTestId("project-configuration-workspace").waitFor({ state: "visible" });
+      await expect.poll(() => new URL(page.url()).pathname).toBe("/projects/configuration/workflows");
+      expect(writes).toBe(0);
+      expect(errors).toEqual([]);
+    } finally {
+      await page.close();
+    }
   });
 });
