@@ -52,7 +52,7 @@ Order follows **preserve first, prompt second**.
 On install/update:
 
 1. valid current configuration is retained;
-2. supported predecessor configuration is migrated when it can be mapped unambiguously to the current contract;
+2. the installer alone converts supported predecessor formats under its exclusive custody; unattributed global model, workflow and reference choices require explicit adoption for an exact registered Project/root rather than inferred migration;
 3. repository-native WorkItem/lifecycle documents are retained or migrated according to their canonical document owner;
 4. existing OpenCode saved-account state is retained when it already resides in the installation-owned private OpenCode namespace being preserved/migrated;
 5. configuration that cannot be proven or mapped safely is not guessed.
@@ -247,7 +247,7 @@ A successful update reports any configuration that still requires operator actio
 
 **Required behavior:** install/update retains valid current configuration and deterministically migrates supported predecessor configuration before asking for replacement input.
 
-**Acceptance criterion:** upgrading a valid configured installation preserves its model, repository and other still-valid productive choices without unnecessary re-entry.
+**Acceptance criterion:** upgrading retains proven current Project-scoped model, repository and other productive choices without unnecessary re-entry; unscoped historical choices remain protected adoption evidence until explicitly attributed to a registered Project.
 
 **Failure/negative behavior:** updates must not reset valid configuration to defaults or prompt for data that can be proven from canonical existing state.
 
