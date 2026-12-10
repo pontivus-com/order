@@ -66,6 +66,7 @@ import type {
   ExecutionTask,
   ExecutionTaskId,
   GitCommit,
+  OpenCodeModelRef,
   Run,
   RunEvent,
   Sha256,
@@ -75,6 +76,7 @@ import type {
 import {
   ApprovalSchema,
   CandidateReviewEventSchema,
+  ProjectIdSchema,
   ProviderDiagnosticRecordSchema,
   WorkItemIdSchema,
 } from "../src/core/contracts.ts";
@@ -135,6 +137,7 @@ import { cancelRun } from "../src/daemon/run-control.ts";
 import { readEvidenceRef, writeRunEvidence } from "../src/daemon/run-evidence.ts";
 import { createCoordinatorRuntime, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
 import { runRequiredGates, validationFailure } from "../src/daemon/validation.ts";
+import { readOrderConfig } from "../src/shell/config.ts";
 import { runVerificationGate } from "../src/shell/process.ts";
 import { createFreshCheckout, readCommittedFile, resolveHeadCommit } from "../src/shell/repository.ts";
 import {
@@ -169,7 +172,13 @@ import {
   prepareSignoffFixture,
   seedCandidateFixture,
   signOffFixture,
+  writeProjectScopedFixtureState,
 } from "./daemon-fixtures.ts";
+import {
+  buildProjectScopedFixtures,
+  FIXTURE_METHOD_MARKDOWN_A,
+  tempDir,
+} from "./daemon-support.ts";
 
 type Row = Readonly<Record<string, unknown>>;
 type ScenarioArgs = readonly string[];
@@ -236,17 +245,47 @@ const refusedAsync = async (
   }
 };
 
+/** The WorkItem fixture's canonical ProjectId: the signed manifest and the
+ * stored WorkItem agree on it, and the exact v3 row is fenced to its root. */
+const EXECUTION_PROJECT_ID = ProjectIdSchema.parse("fixture");
+
+/** The one model the fake provider offers and the case observes. It is bound
+ * only through the exact Project's v3 instruction row, never a global config
+ * default or an environment fallback. */
+const EXECUTION_MODEL: OpenCodeModelRef = { providerID: "opencode", id: "glm-5.3-flash-free" };
+
 const openRuntime = (repositoryRoot: string, stateRoot: string, binary: string) => {
   process.env.PONTIVUS_ORDER_STATE_ROOT = stateRoot;
   process.env.PONTIVUS_ORDER_OPENCODE_BIN = binary;
-  process.env.PONTIVUS_ORDER_OPENCODE_MODEL = "opencode/glm-5.3-flash-free";
   const database = openOrderDatabase(stateRoot);
-  const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model: { providerID: "opencode", id: "glm-5.3-flash-free" },
-    repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+  // S-06/a's released Project-scoped fixtures supply the strict v5 shape
+  // (two exact ProjectId/canonical-root fences, no global model or
+  // referenceRoots) and saved v3 instructions (Project A's exact model +
+  // method bytes). Bind that exact row to the fixture WorkItem's own
+  // Project/root; the second Project stays a disjoint, ungranted evidence row.
+  const fixtures = buildProjectScopedFixtures({
+    repositoryRootA: repositoryRoot,
+    repositoryRootB: tempDir("order-daemon-execution-b-"),
+    defaultModelA: EXECUTION_MODEL,
+    defaultModelB: EXECUTION_MODEL,
+    methodMarkdownA: FIXTURE_METHOD_MARKDOWN_A,
   });
+  const [grant] = fixtures.orderConfig.projectReferences;
+  const [projectRow] = fixtures.instructions.projectSettings;
+  if (grant === undefined || projectRow === undefined) throw new TypeError("S-06/a fixture has no Project row");
+  const scopedFixtures = {
+    ...fixtures,
+    orderConfig: {
+      ...fixtures.orderConfig,
+      projectReferences: [{ ...grant, projectId: EXECUTION_PROJECT_ID, repositoryRoot }],
+    },
+    instructions: {
+      ...fixtures.instructions,
+      projectSettings: [{ ...projectRow, projectId: EXECUTION_PROJECT_ID, repositoryRoot }],
+    },
+  };
+  writeProjectScopedFixtureState(stateRoot, scopedFixtures);
+  const runtime = createCoordinatorRuntime(database, stateRoot, process.env, readOrderConfig(stateRoot));
   return { database, runtime };
 };
 
