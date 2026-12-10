@@ -1482,12 +1482,7 @@ export const startOrderDaemon = async (environment: NodeJS.ProcessEnv = process.
   try {
     const config = readOrderConfig(stateRoot);
     database = openOrderDatabase(stateRoot);
-    // The runtime owner's public config projection is still typed against the
-    // historical shape; the document it stores here is strict v5. This is the
-    // same boundary assertion the Settings activation owner uses, not a fallback.
-    const runtimeConfig = config as unknown as Parameters<typeof createCoordinatorRuntime>[3];
-    const readinessConfig = config as unknown as Parameters<typeof readyRepositoryRoots>[0];
-    const initial = createCoordinatorRuntime(database, stateRoot, environment, runtimeConfig);
+    const initial = createCoordinatorRuntime(database, stateRoot, environment, config);
     requireDurableCoordinatorOwnership(initial);
     const daemonToken = loadOrCreateDaemonToken(stateRoot);
     owner = createCoordinatorRuntimeOwner(initial);
@@ -1500,9 +1495,9 @@ export const startOrderDaemon = async (environment: NodeJS.ProcessEnv = process.
     // Structural root discovery is deliberately separate from post-reconcile
     // readiness. Each structurally coherent root gets its own source pass;
     // only roots that prove source convergence may enter cold recovery.
-    const configuredRoots = await readyRepositoryRoots(readinessConfig);
+    const configuredRoots = await readyRepositoryRoots(config);
     await reconcileCoherentRepositorySources(initial, configuredRoots);
-    const coherentRoots = await readyRepositoryRoots(readinessConfig, initial);
+    const coherentRoots = await readyRepositoryRoots(config, initial);
     await recoverInterruptedRuns(initial, coherentRoots);
     await resumeSchedulerForReadiness(owner);
 

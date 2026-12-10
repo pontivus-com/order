@@ -34,7 +34,6 @@ import {
   EvidenceRefSchema,
   type ExecutionTask,
   type HumanInputCategory,
-  OpenCodeModelRefSchema,
   ProviderPreparedRequestSchema,
   ProviderSubmissionSchema,
   type Run,
@@ -243,10 +242,9 @@ const openRuntime = (repositoryRoot: string, stateRoot: string): Opened => {
   process.env.PONTIVUS_ORDER_STATE_ROOT = stateRoot;
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model: MODEL,
+    version: 5,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   });
   return { database, runtime };
 };
@@ -1066,10 +1064,9 @@ const intentRecoveryScenario = async (args: ScenarioArgs): Promise<void> => {
   const stateRoot = requireArg(args, 1);
   const boundary = requireArg(args, 2) as IntentBoundary;
   const config = {
-    version: 4 as const,
-    model: boundary === "provider-unready" ? null : MODEL,
+    version: 5 as const,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   };
   claimStateRootCustody(stateRoot);
   let database = openOrderDatabase(stateRoot);
@@ -1307,10 +1304,9 @@ const competingProposalsScenario = async (args: ScenarioArgs): Promise<void> => 
     throw new TypeError("fixture commit failed");
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model: MODEL,
+    version: 5,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   });
   const seed = async (name: string, targetPath: string, before: string, after: string) => {
     const created = await createWorkItem(runtime, {
@@ -1555,10 +1551,9 @@ const planProposalRejectScenario = async (args: ScenarioArgs): Promise<void> => 
     throw new TypeError("fixture commit failed");
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model: MODEL,
+    version: 5,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   });
   try {
     const created = await createWorkItem(runtime, {
@@ -1664,10 +1659,9 @@ const planProposalEligibilityScenario = async (args: ScenarioArgs): Promise<void
     throw new TypeError("fixture commit failed");
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model: MODEL,
+    version: 5,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   });
   const baseline = await resolveHeadCommit(repositoryRoot);
   const make = async (title: string) => {
@@ -1778,10 +1772,9 @@ const planProposalRecoveryScenario = async (args: ScenarioArgs): Promise<void> =
     throw new TypeError("fixture commit failed");
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model: MODEL,
+    version: 5,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   });
   try {
     const created = await createWorkItem(runtime, {
@@ -1941,10 +1934,9 @@ const manifestPrecedenceScenario = async (args: ScenarioArgs): Promise<void> => 
   const stateRoot = requireArg(args, 1);
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model: MODEL,
+    version: 5,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   });
   try {
     const created = await createWorkItem(runtime, {
@@ -2007,10 +1999,9 @@ const authorityPinScenario = async (args: ScenarioArgs): Promise<void> => {
   const schema = requireArg(args, 2) as "change-v1" | "change-v2";
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model: MODEL,
+    version: 5,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   });
   try {
     const created = await createWorkItem(runtime, {
@@ -2050,10 +2041,9 @@ const catalogTemplateScenario = async (args: ScenarioArgs): Promise<void> => {
   const stateRoot = requireArg(args, 1);
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model: MODEL,
+    version: 5,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   });
   const bound = (context: Awaited<ReturnType<typeof resolveStageContextState>>["context"]) =>
     context.artifacts
@@ -2116,10 +2106,9 @@ const producingAuthorityScenario = async (args: ScenarioArgs): Promise<void> => 
   process.env.PONTIVUS_ORDER_OPENCODE_MODEL = "opencode/glm-5.3-flash-free";
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model: MODEL,
+    version: 5,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   });
   try {
     const created = await createWorkItem(runtime, {
@@ -2194,10 +2183,9 @@ const governanceProposalScenario = async (args: ScenarioArgs): Promise<void> => 
     throw new TypeError("fixture commit failed");
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model: MODEL,
+    version: 5,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   });
   try {
     const created = await createWorkItem(runtime, {
@@ -2501,10 +2489,9 @@ const retainedBindingScenario = async (args: ScenarioArgs): Promise<void> => {
   const stateRoot = requireArg(args, 1);
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model: MODEL,
+    version: 5,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   });
   const { createInvocationEvidenceSink, readConfirmedProviderTurnEvidence } =
     await import("../src/daemon/provider-invocation.ts");
@@ -2855,10 +2842,9 @@ const retainedLegacyRoleScenario = async (args: ScenarioArgs): Promise<void> => 
   process.env.PONTIVUS_ORDER_OPENCODE_MODEL = "opencode/glm-5.3-flash-free";
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model: MODEL,
+    version: 5,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   });
   const { canonicalTasksForApproval } = await import("../src/daemon/approval-authority.ts");
   const { createExecutionRun } = await import("../src/daemon/execution.ts");
@@ -2878,14 +2864,13 @@ const retainedLegacyRoleScenario = async (args: ScenarioArgs): Promise<void> => 
       role,
       qa: false,
     });
-    const defaultModel = OpenCodeModelRefSchema.parse(runtime.config.model);
+    // Strict v5 has no installation-global default model. The fixture's exact
+    // v3 Project row carries the default; the retained v1 role binding is
+    // proven against its own recorded model, never a runtime config fallback.
+    const defaultModel = MODEL;
     const originalModel = { ...defaultModel, id: "legacy-actual-builder" };
-    const differentModel = { ...defaultModel, id: "changed-default" };
-    const edited = createCoordinatorRuntime(database, stateRoot, process.env, {
-      ...runtime.config,
-      model: differentModel,
-    });
     const methodConfig = readAgentInstructionsState(runtime.stateRoot);
+    const edited = createCoordinatorRuntime(database, stateRoot, process.env, runtime.config);
     // Explicit historical v2 preimage: the retained v1 role binding is read
     // against the original grammar, never the released per-Project v3 state.
     const legacyConfig = parseAgentInstructionsConfig(readFileSync("resources/agent-instructions.json"));
@@ -3027,10 +3012,9 @@ const retainedStageChainScenario = async (args: ScenarioArgs): Promise<void> => 
   const stateRoot = requireArg(args, 1);
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model: MODEL,
+    version: 5,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   });
   try {
     const workItem = await createWorkItem(runtime, {
@@ -3144,10 +3128,9 @@ const feedbackSettlementScenario = async (args: ScenarioArgs): Promise<void> => 
   process.env.PONTIVUS_ORDER_OPENCODE_MODEL = "opencode/glm-5.3-flash-free";
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model: MODEL,
+    version: 5,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   });
   const { startStageRun, submitRunInput } = await import("../src/daemon/coordinator.ts");
   const { readStageConformanceFeedback } = await import("../src/daemon/stage-feedback.ts");
@@ -3280,10 +3263,9 @@ const r2ClarificationProviderScenario = async (args: ScenarioArgs): Promise<void
   process.env.PONTIVUS_ORDER_OPENCODE_MODEL = "opencode/glm-5.3-flash-free";
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model: MODEL,
+    version: 5,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   });
   try {
     const created = await createWorkItem(runtime, {
@@ -3372,10 +3354,9 @@ const feedbackPromptScenario = async (args: ScenarioArgs): Promise<void> => {
   process.env.PONTIVUS_ORDER_OPENCODE_MODEL = "opencode/glm-5.3-flash-free";
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model: MODEL,
+    version: 5,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   });
   const { startStageRun } = await import("../src/daemon/coordinator.ts");
   const { cancelRun } = await import("../src/daemon/run-control.ts");
@@ -3527,10 +3508,9 @@ const runningSourceDriftScenario = async (args: ScenarioArgs): Promise<void> => 
   process.env.PONTIVUS_ORDER_OPENCODE_MODEL = "opencode/glm-5.3-flash-free";
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model: MODEL,
+    version: 5,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   });
   const { runCoordinatorTick, waitForExecutionDrains } = await import("../src/daemon/coordinator.ts");
   const { readWorkItemSource, replaceWorkItemSourceFile } = await import("../src/shell/work-item-source.ts");
@@ -3585,10 +3565,9 @@ const f02MandatoryScenario = async (args: ScenarioArgs): Promise<void> => {
   process.env.PONTIVUS_ORDER_OPENCODE_MODEL = "opencode/glm-5.3-flash-free";
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model: MODEL,
+    version: 5,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   });
   const { startStageRun } = await import("../src/daemon/coordinator.ts");
   const { cancelRun } = await import("../src/daemon/run-control.ts");
@@ -3715,10 +3694,9 @@ const f02ReviewScenario = async (args: ScenarioArgs): Promise<void> => {
   process.env.PONTIVUS_ORDER_OPENCODE_MODEL = "opencode/glm-5.3-flash-free";
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model: MODEL,
+    version: 5,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   });
   try {
     const work = await prepareSignoffFixture(runtime, repositoryRoot, "change-v2", scenario.plan);
@@ -3994,10 +3972,9 @@ const readinessApprovalScenario = async (args: ScenarioArgs): Promise<void> => {
   process.env.PONTIVUS_ORDER_OPENCODE_MODEL = "opencode/glm-5.3-flash-free";
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model: MODEL,
+    version: 5,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   });
   const { startStageRun } = await import("../src/daemon/coordinator.ts");
   const { readAgentInstructionsState, writeAgentInstructionsExpected } =

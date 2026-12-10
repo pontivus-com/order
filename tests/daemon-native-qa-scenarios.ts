@@ -73,7 +73,6 @@ const errorDetail = (action: () => unknown): string => {
   }
 };
 
-const MODEL = { providerID: "opencode", id: "glm-5.3-flash-free" } as const;
 const STAGES = ["R1", "R2", "DESIGN", "PLAN", "R3"] as const;
 const STAGE_PATHS = {
   R1: "docs/r1.md",
@@ -98,10 +97,9 @@ const nestedReviewEvidenceScenario = async (args: ScenarioArgs): Promise<void> =
   const database = openOrderDatabase(stateRoot);
   try {
     const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-      version: 4,
-      model: MODEL,
+      version: 5,
       repositoryRoots: [repositoryRoot],
-      referenceRoots: [],
+      projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
     });
     const prepared = await prepareSignoffFixture(runtime, repositoryRoot, "change-v1", null);
     for (const stage of STAGES) {

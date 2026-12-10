@@ -31,8 +31,7 @@ import {
   type CreateWorkItemSource,
   ExpectedHashMarkdownWriteSchema,
   OpenCodeAccountIdSchema,
-  OrderConfigSchema,
-  type OrderConfig,
+  type OrderConfigV5,
   ReconcileWorkItemSourcesCommandSchema,
   RunEventPayloadSchema,
   RunSchema,
@@ -85,6 +84,7 @@ import { reconcileCoherentRepositorySources, reconcileExactRepositorySources } f
 import { connectedRepositoryStates } from "../src/daemon/settings-readiness.ts";
 import { classifyHttpFailure } from "../src/daemon/server.ts";
 import { runStageTurn } from "../src/daemon/stage.ts";
+import { buildOrderConfig } from "../src/shell/config.ts";
 import { removeRegularFileExpectedHash } from "../src/shell/file-write.ts";
 import { readProjectManifestSnapshot } from "../src/shell/project.ts";
 import { resolveHeadCommit } from "../src/shell/repository.ts";
@@ -113,17 +113,17 @@ const requireArg = (args: readonly string[], index: number): string => {
   return value;
 };
 
-const config = (roots: readonly string[], model: OrderConfig["model"] = null): OrderConfig =>
-  OrderConfigSchema.parse({ version: 4, model, repositoryRoots: roots, referenceRoots: [] });
-
-const shellModel = { providerID: "opencode", id: "glm-5.3-flash-free" };
+const config = (roots: readonly string[]): OrderConfigV5 =>
+  buildOrderConfig(
+    roots,
+    roots.slice(0, 1).map((repositoryRoot) => ({ projectId: "fixture", repositoryRoot, referenceRoots: [] })),
+  );
 
 const runtimeFor = (
   database: Database,
   stateRoot: string,
   roots: readonly string[],
-  model: OrderConfig["model"] = shellModel,
-): CoordinatorRuntime => createCoordinatorRuntime(database, stateRoot, process.env, config(roots, model));
+): CoordinatorRuntime => createCoordinatorRuntime(database, stateRoot, process.env, config(roots));
 
 const settlementBody = (bodyMarkdown: string): string =>
   `${bodyMarkdown}\n\nExact settlement recovery proof.\n`;
@@ -273,7 +273,7 @@ const sourceSettlement = async (args: readonly string[]): Promise<void> => {
 
   const database = openOrderDatabase(state);
   try {
-    const runtime = runtimeFor(database, state, [repository, unrelated], null);
+    const runtime = runtimeFor(database, state, [repository, unrelated]);
     const owner = createCoordinatorRuntimeOwner(runtime);
     const manifest = readProjectManifestSnapshot(repository);
     const sourceRoot = manifest.manifest.workItems.root;
@@ -464,7 +464,7 @@ const rootRecovery = async (args: readonly string[]): Promise<void> => {
   const state = requireArg(args, 2);
   const database = openOrderDatabase(state);
   try {
-    const settingsConfig = config([selected, other], null);
+    const settingsConfig = config([selected, other]);
     const newRuntime = () => createCoordinatorRuntime(database, state, process.env, settingsConfig);
     const runtime = newRuntime();
     const one = await createWorkItem(runtime, createInput("root-recovery-selected", "Selected root"));

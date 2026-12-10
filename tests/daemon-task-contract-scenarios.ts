@@ -409,10 +409,9 @@ const defectiveR3Scenario = async (args: ScenarioArgs): Promise<void> => {
   const database = openDatabase(stateRoot);
   try {
     const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-      version: 4,
-      model: MODEL,
+      version: 5,
       repositoryRoots: [repositoryRoot],
-      referenceRoots: [],
+      projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
     });
     const prepared = await prepareSignoffFixture(runtime, repositoryRoot, "change-v1", null);
     const artifacts = await conformAllStages(runtime, prepared);
@@ -481,10 +480,9 @@ const missingConcernGateScenario = async (args: ScenarioArgs): Promise<void> => 
   const database = openDatabase(stateRoot);
   try {
     const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-      version: 4,
-      model: MODEL,
+      version: 5,
       repositoryRoots: [repositoryRoot],
-      referenceRoots: [],
+      projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
     });
     const error = await refusesAsync(async () => {
       const prepared = await prepareSignoffFixture(runtime, repositoryRoot, "change-v1", null);
@@ -509,10 +507,9 @@ const rootPolicyScenario = async (args: ScenarioArgs): Promise<void> => {
   const database = openDatabase(stateRoot);
   try {
     const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-      version: 4,
-      model: MODEL,
+      version: 5,
       repositoryRoots: [allowedRoot],
-      referenceRoots: [],
+      projectReferences: [{ projectId: "fixture", repositoryRoot: allowedRoot, referenceRoots: [] }],
     });
     let rejected = false;
     try {
@@ -599,10 +596,9 @@ const normalizeApprovalIdentityScenario = async (args: ScenarioArgs): Promise<vo
   const database = openDatabase(stateRoot);
   try {
     const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-      version: 4,
-      model: MODEL,
+      version: 5,
       repositoryRoots: [repositoryRoot],
-      referenceRoots: [],
+      projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
     });
     const prepared = await prepareSignoffFixture(runtime, repositoryRoot, "change-v1", null);
     await conformAllStages(runtime, prepared);
@@ -622,10 +618,9 @@ const blankApprovalIdentityScenario = async (args: ScenarioArgs): Promise<void> 
   const database = openDatabase(stateRoot);
   try {
     const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-      version: 4,
-      model: MODEL,
+      version: 5,
       repositoryRoots: [repositoryRoot],
-      referenceRoots: [],
+      projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
     });
     const error = await refusesAsync(async () => {
       const prepared = await prepareSignoffFixture(runtime, repositoryRoot, "change-v1", null);
@@ -645,10 +640,9 @@ const vacuousV2SignoffScenario = async (args: ScenarioArgs): Promise<void> => {
   const database = openDatabase(stateRoot);
   try {
     const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-      version: 4,
-      model: MODEL,
+      version: 5,
       repositoryRoots: [repositoryRoot],
-      referenceRoots: [],
+      projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
     });
     const error = await refusesAsync(async () => {
       const prepared = await prepareSignoffFixture(
@@ -686,10 +680,9 @@ const vacuousV2StageScenario = async (
   const database = openDatabase(stateRoot);
   try {
     const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-      version: 4,
-      model: MODEL,
+      version: 5,
       repositoryRoots: [repositoryRoot],
-      referenceRoots: [],
+      projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
     });
     const created = await createWorkItem(runtime, {
       projectId: "fixture",

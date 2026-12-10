@@ -194,13 +194,11 @@ type ConditionalSelector = Readonly<{ skillId: string; projectId: string; concer
 const selectorKey = (selector: ConditionalSelector): string =>
   JSON.stringify([selector.skillId, selector.projectId, selector.concernId ?? null]);
 
-// settings-readiness still exposes its historical config projection at this
-// boundary; the live states it returns are derived only from repositoryRoots.
+// The live states returned here are derived only from the strict v5 repositoryRoots.
 const readConnectedStates = (config: OrderConfigV5, runtime?: CoordinatorRuntime) =>
-  connectedRepositoryStates(config as unknown as Parameters<typeof connectedRepositoryStates>[0], runtime);
+  connectedRepositoryStates(config, runtime);
 
-const readReadyRoots = (config: OrderConfigV5) =>
-  readyRepositoryRoots(config as unknown as Parameters<typeof readyRepositoryRoots>[0]);
+const readReadyRoots = (config: OrderConfigV5) => readyRepositoryRoots(config);
 
 /**
  * The live READY registry is the only admission source: a canonical Git root
@@ -548,15 +546,7 @@ export const updateRepositoryGitIdentity = async (
 };
 
 const proposedRuntime = (current: CoordinatorRuntime, config: OrderConfigV5): CoordinatorRuntime => {
-  // The runtime owner's public config projection is still typed against the
-  // historical config shape; the document it stores here is strict v5. This
-  // boundary assertion is the only v5/runtime bridge and carries no fallback.
-  const candidate = createCoordinatorRuntime(
-    current.database,
-    current.stateRoot,
-    current.environment,
-    config as unknown as Parameters<typeof createCoordinatorRuntime>[3],
-  );
+  const candidate = createCoordinatorRuntime(current.database, current.stateRoot, current.environment, config);
   candidate.openCodeAccountLoginTerminal = current.openCodeAccountLoginTerminal;
   for (const root of current.repositorySourceAttention)
     if (config.repositoryRoots.includes(root)) candidate.repositorySourceAttention.add(root);

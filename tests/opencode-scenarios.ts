@@ -461,10 +461,9 @@ const accountOwnership = async (args: ScenarioArgs): Promise<void> => {
   const state = requireArg(args, 0);
   const database = openOrderDatabase(state);
   const runtime = createCoordinatorRuntime(database, state, process.env, {
-    version: 4,
-    model: null,
+    version: 5,
     repositoryRoots: [],
-    referenceRoots: [],
+    projectReferences: [],
   });
   const rejection = async (operation: Promise<unknown>): Promise<string | null> => {
     try {

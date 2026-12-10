@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import type { Database } from "bun:sqlite";
 
 import { OrderHttpErrorSchema, RunIdSchema, WorkItemSchema, WorkItemSourceReconciliationSchema } from "../src/core/contracts.ts";
-import type { Approval, ArtifactRef, Run, RunId, WorkItem, WorkItemId } from "../src/core/contracts.ts";
+import type { Approval, ArtifactRef, OpenCodeModelRef, Run, RunId, WorkItem, WorkItemId } from "../src/core/contracts.ts";
 import { parseWorkItemSourceMarkdown, workItemDocumentPath } from "../src/core/work-item-source.ts";
 import { saveArtifactContent as saveArtifactContentCommand } from "../src/daemon/artifact-commands.ts";
 import { approvalContext, listExecutionTasks } from "../src/daemon/approval-authority.ts";
@@ -323,15 +323,11 @@ const firstEvent = (runtime: CoordinatorRuntime, runId: RunId): unknown => {
   return first.event;
 };
 
-type OrderModel = Parameters<typeof createCoordinatorRuntime>[3]["model"];
-
-const providerRef: NonNullable<OrderModel> = { providerID: "opencode", id: "glm-5.3-flash-free" };
-const providerModel: OrderModel = providerRef;
+const providerRef: OpenCodeModelRef = { providerID: "opencode", id: "glm-5.3-flash-free" };
 
 const openRuntime = (
   repositoryRoot: string,
   stateRoot: string,
-  model: OrderModel,
   binary?: string,
 ): { database: Database; runtime: CoordinatorRuntime } => {
   if (binary !== undefined) {
@@ -341,10 +337,9 @@ const openRuntime = (
   }
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model,
+    version: 5,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   });
   return { database, runtime };
 };
@@ -439,10 +434,9 @@ const openOwnedDaemon = async (runtime: CoordinatorRuntime): Promise<{
 const settlementHttp = async (repository: string, state: string): Promise<void> => {
   const database = openOrderDatabase(state);
   const runtime = createCoordinatorRuntime(database, state, process.env, {
-    version: 4,
-    model: null,
+    version: 5,
     repositoryRoots: [repository],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot: repository, referenceRoots: [] }],
   });
   try {
     const created = await createWorkItem(runtime, {
@@ -539,10 +533,9 @@ const settlementHttp = async (repository: string, state: string): Promise<void> 
 const settlementHttpCommit = async (repository: string, state: string): Promise<void> => {
   const database = openOrderDatabase(state);
   const runtime = createCoordinatorRuntime(database, state, process.env, {
-    version: 4,
-    model: null,
+    version: 5,
     repositoryRoots: [repository],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot: repository, referenceRoots: [] }],
   });
   const work = await createWorkItem(runtime, {
     projectId: "fixture",
@@ -664,10 +657,9 @@ const classifyHttpFailures = async (): Promise<void> => {
 const sourceConflict = async (repository: string, state: string): Promise<void> => {
   const database = openOrderDatabase(state);
   const runtime = createCoordinatorRuntime(database, state, process.env, {
-    version: 4,
-    model: providerModel,
+    version: 5,
     repositoryRoots: [repository],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot: repository, referenceRoots: [] }],
   });
   try {
     const created = await createWorkItem(runtime, {
@@ -696,7 +688,7 @@ const sourceConflict = async (repository: string, state: string): Promise<void> 
 };
 
 const orphanCandidate = async (repository: string, state: string): Promise<void> => {
-  const { database, runtime } = openRuntime(repository, state, providerModel);
+  const { database, runtime } = openRuntime(repository, state);
   try {
     const { work, approval } = await seedSignedFixture(runtime, repository);
     const tasks = await listExecutionTasks(runtime, work.id);
@@ -726,7 +718,7 @@ const orphanCandidate = async (repository: string, state: string): Promise<void>
 };
 
 const apiT05 = async (repository: string, state: string): Promise<void> => {
-  const { database, runtime } = openRuntime(repository, state, providerModel);
+  const { database, runtime } = openRuntime(repository, state);
   try {
     const { work, approval } = await seedSignedFixture(runtime, repository);
     const fixture = await seedCandidateFixture(runtime, work, approval, {
@@ -796,7 +788,7 @@ const apiT05 = async (repository: string, state: string): Promise<void> => {
 };
 
 const stageStartVisibility = async (repository: string, state: string, binary: string, providerStarted: string, providerRelease: string): Promise<void> => {
-  const { database, runtime } = openRuntime(repository, state, providerModel, binary);
+  const { database, runtime } = openRuntime(repository, state, binary);
   try {
     const created = await createWorkItem(runtime, {
       projectId: "fixture",
@@ -854,7 +846,7 @@ const retryStartedFrom = (runtime: CoordinatorRuntime, run: Run | null): Record<
   run === null ? null : objectMap(firstEvent(runtime, run.id));
 
 const apiT01 = async (repository: string, state: string, binary: string): Promise<void> => {
-  const { database, runtime } = openRuntime(repository, state, providerModel, binary);
+  const { database, runtime } = openRuntime(repository, state, binary);
   try {
     const a = (await createWorkItem(runtime, {
       projectId: "fixture",
@@ -1002,7 +994,7 @@ const apiT01 = async (repository: string, state: string, binary: string): Promis
 };
 
 const apiT06 = async (repository: string, state: string): Promise<void> => {
-  const { database, runtime } = openRuntime(repository, state, providerModel);
+  const { database, runtime } = openRuntime(repository, state);
   try {
     const { work, approval } = await seedSignedFixture(runtime, repository);
     const b = (await createWorkItem(runtime, {
@@ -1086,7 +1078,7 @@ const apiT06 = async (repository: string, state: string): Promise<void> => {
 };
 
 const apiT02 = async (repository: string, state: string, binary: string): Promise<void> => {
-  const { database, runtime } = openRuntime(repository, state, providerModel, binary);
+  const { database, runtime } = openRuntime(repository, state, binary);
   try {
     const path = await import("node:path");
     const instruction = "# Fixture instruction\n";
@@ -1282,7 +1274,7 @@ const apiT02 = async (repository: string, state: string, binary: string): Promis
 };
 
 const apiT04 = async (repository: string, state: string): Promise<void> => {
-  const { database, runtime } = openRuntime(repository, state, providerModel);
+  const { database, runtime } = openRuntime(repository, state);
   try {
     const instruction = "# Fixture instruction\n";
     const instructionHash = sha256Text(instruction);
@@ -1457,7 +1449,7 @@ const apiT04 = async (repository: string, state: string): Promise<void> => {
 };
 
 const stageEvidence = async (repository: string, state: string, binary: string, mode: string): Promise<void> => {
-  const { database, runtime } = openRuntime(repository, state, providerModel, binary);
+  const { database, runtime } = openRuntime(repository, state, binary);
   try {
     const created = await createWorkItem(runtime, {
       projectId: "fixture",
@@ -1526,7 +1518,7 @@ const stageEvidence = async (repository: string, state: string, binary: string, 
 };
 
 const evidenceOrigin = async (repository: string, state: string, binary: string, kind: "sqlite" | "nonregular" | "unreadable"): Promise<void> => {
-  const { database, runtime } = openRuntime(repository, state, providerModel, binary);
+  const { database, runtime } = openRuntime(repository, state, binary);
   try {
     const created = await createWorkItem(runtime, {
       projectId: "fixture",
@@ -1559,7 +1551,7 @@ const evidenceOrigin = async (repository: string, state: string, binary: string,
 };
 
 const invalidStageBatch = async (repository: string, state: string, binary: string): Promise<void> => {
-  const { database, runtime } = openRuntime(repository, state, providerModel, binary);
+  const { database, runtime } = openRuntime(repository, state, binary);
   try {
     const created = await createWorkItem(runtime, {
       projectId: "fixture",

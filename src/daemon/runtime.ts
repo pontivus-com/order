@@ -5,7 +5,7 @@ import {
   type OpenCodeAccountLabel,
   type OpenCodeAccountLoginAttempt,
   type OpenCodeAccountLoginAttemptId,
-  type OrderConfig,
+  type OrderConfigV5,
   type RepositoryPath,
   RepositoryPathSchema,
   type Run,
@@ -51,7 +51,7 @@ export type OpenCodeAccountLoginControl = {
 export type CoordinatorRuntime = {
   readonly database: Database;
   readonly stateRoot: string;
-  readonly config: OrderConfig;
+  readonly config: OrderConfigV5;
   readonly environment: NodeJS.ProcessEnv;
   readonly activeProviders: Map<RunId, ActiveProvider>;
   readonly activeProviderDrains: Map<RunId, Promise<void>>;
@@ -83,7 +83,7 @@ export const createCoordinatorRuntime = (
   database: Database,
   stateRoot: string,
   environment: NodeJS.ProcessEnv,
-  config: OrderConfig,
+  config: OrderConfigV5,
 ): CoordinatorRuntime => ({
   database,
   stateRoot,

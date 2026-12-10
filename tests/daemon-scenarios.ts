@@ -13,7 +13,6 @@ import {
   GitIdentityValueSchema,
   RepositoryPathSchema,
   type GitCommit,
-  type OpenCodeModelRef,
   type OrderConfigV5,
   type RepositoryGitIdentity,
 } from "../src/core/contracts.ts";
@@ -71,23 +70,14 @@ const requireArg = (args: readonly string[], index: number): string => {
   return value;
 };
 
-const shellModel: OpenCodeModelRef = { providerID: "opencode", id: "glm-5.3-flash-free" };
-
-/** The persisted config is strict v5; the in-memory runtime still carries the
- * v4 projection production reads (no global fallback survives into v5 bytes). */
+/** The runtime carries the exact strict v5 config; there is no global model
+ * fallback to project into it. */
 const runtimeFor = (
   database: Parameters<typeof createCoordinatorRuntimeOwner>[0]["database"],
   stateRoot: string,
   environment: NodeJS.ProcessEnv,
   config: OrderConfigV5,
-  model: OpenCodeModelRef | null = shellModel,
-): CoordinatorRuntime =>
-  createCoordinatorRuntime(database, stateRoot, environment, {
-    version: 4,
-    model,
-    repositoryRoots: config.repositoryRoots,
-    referenceRoots: config.projectReferences.flatMap((reference) => reference.referenceRoots),
-  });
+): CoordinatorRuntime => createCoordinatorRuntime(database, stateRoot, environment, config);
 
 const freeLoopbackPort = async (): Promise<number> => {
   const probe = Bun.serve({
@@ -303,7 +293,6 @@ const settingsReconnect = async (args: readonly string[]): Promise<void> => {
       state,
       { ...process.env, PONTIVUS_ORDER_OPENCODE_BIN: binary },
       readOrderConfig(state),
-      null,
     );
     runtime.schedulerStopped = true;
     const owner = createCoordinatorRuntimeOwner(runtime);
@@ -370,7 +359,6 @@ const settingsHttpSwap = async (args: readonly string[]): Promise<void> => {
     state,
     { ...process.env, PONTIVUS_ORDER_OPENCODE_BIN: binary },
     readOrderConfig(state),
-    null,
   );
   initial.schedulerStopped = true;
   const owner = createCoordinatorRuntimeOwner(initial);
@@ -496,7 +484,6 @@ const documentRootMigration = async (args: readonly string[]): Promise<void> => 
         [repositoryRoot],
         [{ projectId: "document-root", repositoryRoot, referenceRoots: [] }],
       ),
-      null,
     );
     runtime.schedulerStopped = true;
     const owner = createCoordinatorRuntimeOwner(runtime);
@@ -621,7 +608,6 @@ const documentRootRollback = async (args: readonly string[]): Promise<void> => {
         [repositoryRoot],
         [{ projectId: "document-root-rollback", repositoryRoot, referenceRoots: [] }],
       ),
-      null,
     );
     runtime.schedulerStopped = true;
     const owner = createCoordinatorRuntimeOwner(runtime);

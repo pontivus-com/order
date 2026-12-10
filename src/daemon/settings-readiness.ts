@@ -8,7 +8,6 @@ import {
   type InstallationReadiness,
   InstallationReadinessSchema,
   type OpenCodeModelRef,
-  type OrderConfig,
   type OrderConfigV5,
   type ProjectId,
   type WorkItemId,
@@ -163,7 +162,7 @@ export const inspectRepositoryCandidate = async (root: string): Promise<Connecte
   repositoryState(AbsoluteDirectoryPathSchema.parse(root), true);
 
 export const connectedRepositoryStates = async (
-  config: OrderConfig,
+  config: OrderConfigV5,
   runtime?: CoordinatorRuntime,
 ): Promise<readonly ConnectedRepositoryState[]> => {
   const states = await Promise.all(
@@ -202,7 +201,7 @@ export const connectedRepositoryStates = async (
 };
 
 export const readyRepositoryRoots = async (
-  config: OrderConfig,
+  config: OrderConfigV5,
   runtime?: CoordinatorRuntime,
 ): Promise<readonly string[]> =>
   (await connectedRepositoryStates(config, runtime))
@@ -266,21 +265,22 @@ export const providerReadinessBlockers = async (
     blockers.push("OPENCODE_ACCOUNT_REQUIRED");
   }
 
-  if (runtime.config.model === null) {
-    blockers.push("MODEL_INVALID");
-  } else if (usableAccount && requireAvailableDefault) {
-    try {
-      const models = await availableOpenCodeModels(owner);
-      if (
-        !models.some(
-          (model) => model.providerID === runtime.config.model?.providerID && model.id === runtime.config.model?.id,
-        )
-      ) {
-        blockers.push("MODEL_INVALID");
-      }
-    } catch {
-      blockers.push("OPENCODE_MODEL_OBSERVATION_FAILED");
+  // Strict v5 has no installation-global model. Model readiness is the released
+  // per-Project projection; an installation-level MODEL_INVALID is reported only
+  // when no configured READY Project has an explicitly usable productive model.
+  // A selected but unavailable model blocks only its own Project, never the
+  // installation or an unrelated READY Project.
+  if (requireAvailableDefault) {
+    const projects = (await connectedRepositoryStates(runtime.config, runtime)).filter(
+      (state) => state.status === "READY" && state.projectId !== null,
+    );
+    let hasUsableProjectModel = false;
+    for (const state of projects) {
+      if (state.projectId === null) continue;
+      const projectBlockers = await projectProductiveBlockers(owner, state.projectId, state.repositoryRoot);
+      if (!projectBlockers.includes("MODEL_INVALID")) hasUsableProjectModel = true;
     }
+    if (!hasUsableProjectModel) blockers.push("MODEL_INVALID");
   }
 
   return blockers;
@@ -339,7 +339,7 @@ export const projectProductiveBlockers = async (
     }
   }
 
-  if (!projectReferenceRootsAreReady(runtime.config as unknown as OrderConfigV5, projectId, canonicalRoot)) {
+  if (!projectReferenceRootsAreReady(runtime.config, projectId, canonicalRoot)) {
     blockers.push("REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION");
   }
   return [...new Set(blockers)];
@@ -377,7 +377,7 @@ export const installationReadiness = async (owner: CoordinatorRuntimeOwner): Pro
   if (!(await orderAuthorityAvailable())) blockers.push("ORDER_AUTHORITY_REQUIRED");
   // Installation status aggregates each registered Project's own v5 grant;
   // there is no installation-global referenceRoots field to prove.
-  const config = runtime.config as unknown as OrderConfigV5;
+  const config = runtime.config;
   if (
     config.projectReferences.some(
       (grant) => !projectReferenceRootsAreReady(config, grant.projectId, grant.repositoryRoot),

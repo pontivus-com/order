@@ -276,10 +276,9 @@ const openRuntime = (
   }
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 4,
-    model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+    version: 5,
     repositoryRoots: [repositoryRoot],
-    referenceRoots: [],
+    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
   });
   return { database, runtime };
 };
