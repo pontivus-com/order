@@ -2326,7 +2326,17 @@ const patchFor = (path: string, text: string) =>
   "\n";
 const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[]) => {
   let work = initial;
-  const stageResults = [];
+  let nextOwner: Run | null = null;
+  const stageResults: Readonly<{
+    stage: string;
+    next: string;
+    proposing: Run;
+    completed: Run;
+    adopted: z.infer<typeof ArtifactRefSchema>;
+    proposalTrace: unknown;
+    completionTrace: unknown;
+    history: readonly RunEvent[];
+  }>[] = [];
   for (const stage of ["R1", "R2", "DESIGN", "PLAN", "R3"] as const) {
     const path = sources.workItemDocumentPath(
       "docs/order/work-items",
@@ -2334,6 +2344,15 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
       stage,
     );
     const markdown = stageMarkdown(stage, keys);
+    const completion = StageCompletionSchema.parse({
+      stage,
+      outcome:
+        stage === "R1"
+          ? "CONFIRMED"
+          : stage === "R3"
+            ? "READY_FOR_SIGNOFF"
+            : "ACCEPTED",
+    });
     const proposal = [
       {
         tag: "AGENT_MESSAGE_FINAL",
@@ -2348,7 +2367,9 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
         authorityLayer: null,
         unifiedDiff: patchFor(path, markdown),
         rationale: "Exact stage fixture",
+        supersedesProposalEventId: null,
       },
+      { tag: "STAGE_OUTCOME_PROPOSED", completion },
     ];
     const requiredContext = [
       "Order authority (read-only):",
@@ -2401,7 +2422,8 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
           : [],
     };
     const proposalCase = keys === undefined ? launch(firstTurn) : launchRegistered(firstTurn);
-    const proposing = await begin(work);
+    const proposing: Run = nextOwner ?? await begin(work);
+    nextOwner = null;
     if ("register" in proposalCase) await proposalCase.register(proposing);
     assert(proposing.stage === stage, "wrong owning stage");
     let initialSession: string | null = null;
@@ -2452,14 +2474,60 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
       baseResult.status === 200 && (await baseResult.text()) === "",
       "absent proposal target did not prove absence",
     );
-    const adopted = ArtifactRefSchema.parse(
-      await json("POST", "/api/run-events/" + proposed.id + "/adopt", {}),
+    const outcome = await waitEvent(work, proposing, "STAGE_OUTCOME_PROPOSED");
+    assert(outcome.event.tag === "STAGE_OUTCOME_PROPOSED",
+      "proposal run has no current outcome");
+    // ACCEPT publishes the draft and atomically admits its conformance
+    // successor; the producer's Drive turn must be launched before consent.
+    const completionScenario = {
+      prompt: "Order lifecycle stage: " + stage,
+      requiredContext,
+      forbiddenContext: [dependencyMarker],
+      steps: [],
+      completion: { completion, path, sha256: hash(markdown) },
+      finalEvents: [{ tag: "AGENT_MESSAGE_FINAL", text: "Exact adopted output " + path + " at " + hash(markdown) + " resolves the selected stage and prior feedback. " +
+        (stage === "R1" && keys === undefined ? "Confirm export value 2. " : "") +
+        "Each declared task is independent on the committed baseline.", evidence: [] }],
+    };
+    const completeCase = keys === undefined ? launch(completionScenario) : launchRegistered(completionScenario);
+    const decision = RunEventSchema.parse(
+      await json("POST", workPath(work.id) + "/stage-decision", {
+        expectedStage: stage,
+        expectedRunId: proposing.id,
+        expectedRunEventSequence: Math.max(...(await events(proposing)).map((event) => event.sequence)),
+        decision: {
+          tag: "ACCEPT",
+          outcomeEventId: outcome.id,
+          target: { tag: "PROPOSAL", proposalEventId: proposed.id },
+        },
+      }),
     );
-    assert(
-      adopted.sha256 === hash(markdown) &&
-        readFileSync(join(work.repositoryRoot, path), "utf8") === markdown,
-      "adopted bytes differ from controlled proposal",
-    );
+    assert(decision.event.tag === "STAGE_DECISION_RECORDED" &&
+      decision.event.decision.tag === "ACCEPT" &&
+      decision.event.owningStage === stage,
+      "stage ACCEPT decision was not recorded");
+    const successor = await wait("accepted conformance successor " + stage, async () => {
+      for (const candidate of await runs(work)) {
+        if (candidate.stage !== stage || candidate.role !== "STAGE") continue;
+        const start = (await events(candidate)).find((event) =>
+          event.event.tag === "STAGE_STARTED" && "acceptedDecisionEventId" in event.event &&
+          event.event.acceptedDecisionEventId === decision.id);
+        if (start !== undefined) return candidate;
+      }
+      return null;
+    });
+    if ("register" in completeCase) await completeCase.register(successor);
+    const completed = await waitRun(work, successor, "COMPLETED");
+    const completionTrace = await settle(completeCase);
+    await waitForStageRunDrain(successor);
+    const history = await events(successor);
+    const adopted = await wait("published exact artifact " + stage, async () => {
+      const artifacts = ArtifactRefSchema.array().parse(await json("GET", workPath(work.id) + "/artifacts"));
+      return artifacts.find((row) => row.role === stage && row.repositoryPath === path &&
+        row.sha256 === hash(markdown)) ?? null;
+    });
+    assert(readFileSync(join(work.repositoryRoot, path), "utf8") === markdown,
+      "accepted publication did not write exact governed bytes");
     const disposition = await waitEvent(
       work,
       proposing,
@@ -2467,6 +2535,7 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
     );
     assert(
       disposition.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+        disposition.event.disposition === "ADOPTED" &&
         disposition.event.adoptedArtifactRefId === adopted.id,
       "wrong adoption lineage",
     );
@@ -2483,44 +2552,21 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
         text: "Continue after canonical adoption.", requestEventId: null,
       });
       const refusal = z.object({code:z.string(),message:z.string()}).parse(await refused.json());
-      assert(refused.status === 409 && refusal.code === "STAGE_CONTINUATION_REQUIRED" &&
+      assert(refused.status === 409 &&
+        (refusal.code === "STAGE_CONTINUATION_REQUIRED" ||
+          (refusal.code === "CURRENT_STATE_CONFLICT" && refusal.message === "WORKITEM_MUTATION_IN_PROGRESS")) &&
         canonicalJson(await currentRun(work, proposing)) === canonicalJson(before) &&
         canonicalJson(await events(proposing)) === canonicalJson(beforeEvents),
         "post-adoption input did not refuse without effect");
     }
     work = WorkItemSchema.parse(await json("GET", workPath(work.id)));
-    const completion = StageCompletionSchema.parse({
-      stage,
-      outcome:
-        stage === "R1"
-          ? "CONFIRMED"
-          : stage === "R3"
-            ? "READY_FOR_SIGNOFF"
-            : "ACCEPTED",
-    });
-    const completionScenario = {
-      prompt: "Order lifecycle stage: " + stage,
-      requiredContext,
-      forbiddenContext: [dependencyMarker],
-      steps: [],
-      completion: { completion, path, sha256: adopted.sha256 },
-      finalEvents: [{ tag: "AGENT_MESSAGE_FINAL", text: "Exact adopted output " + path + " at " + adopted.sha256 + " resolves the selected stage and prior feedback. " +
-        (stage === "R1" && keys === undefined ? "Confirm export value 2. " : "") +
-        "Each declared task is independent on the committed baseline.", evidence: [] }],
-    };
-    const completeCase = keys === undefined ? launch(completionScenario) : launchRegistered(completionScenario);
-    const completing = await begin(work, { mode: "INTERACTIVE", continueFromRunId: proposing.id, expectedAdoptedArtifactRefId: adopted.id });
-    if ("register" in completeCase) await completeCase.register(completing);
-    const completed = await waitRun(work, completing, "COMPLETED");
-    const completionTrace = await settle(completeCase);
-    await waitForStageRunDrain(completing);
-    const history = await events(completing);
     const retired = await currentRun(work, proposing);
     assert(retired.status === "CANCELLED" && retired.providerSessionId === null &&
       !daemon.coordinator.activeProviders.has(proposing.id) &&
       !daemon.coordinator.activeProviderDrains.has(proposing.id) &&
-      history.some(event => event.event.tag === "STAGE_STARTED" && event.event.continuedFromRunId === proposing.id),
-      "linked Continue did not retire the exact predecessor and preserve lineage");
+      history.some(event => event.event.tag === "STAGE_STARTED" && "acceptedDecisionEventId" in event.event &&
+        event.event.acceptedDecisionEventId === decision.id),
+      "accepted conformance did not retire the exact predecessor and preserve lineage");
     assert(
       completed.providerSessionId !== null &&
         completed.providerSessionId !== current.providerSessionId,
@@ -2551,6 +2597,15 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
       R3: "AWAITING_SIGNOFF",
     }[stage];
     assert(work.stage === next, "actual lifecycle promotion failed");
+    if (next !== "AWAITING_SIGNOFF") {
+      nextOwner = await wait("automatic next-stage owner " + next, async () => {
+        const candidate = (await runs(work)).find((row) =>
+          row.stage === next && row.role === "STAGE" &&
+          !stageResults.some((entry) => entry.proposing.id === row.id || entry.completed.id === row.id) &&
+          ["RUNNING", "WAITING_FOR_INPUT"].includes(row.status));
+        return candidate ?? null;
+      });
+    }
     stageResults.push({
       stage,
       next,
@@ -7606,12 +7661,13 @@ CREATE TABLE candidateReviewEvents (
         rmSync(join(target, "escape"), { recursive: true, force: true });
       }
       // The queue is reserved for the exact execution roles above; STAGE again
-      // selects an isolated single provider case.
-      assert(
-        readFileSync(join(harness, "case-queue"), "utf8") === "",
-        "unexpected unused execution scenario",
-      );
-      rmSync(join(harness, "case-queue"));
+      // selects an isolated single provider case. Scopes without queued
+      // execution producers never create the queue file.
+      const caseQueue = join(harness, "case-queue");
+      if (existsSync(caseQueue)) {
+        assert(readFileSync(caseQueue, "utf8") === "", "unexpected unused execution scenario");
+        rmSync(caseQueue);
+      }
       const waitingCase = () =>
         launch({
           prompt: "Order lifecycle stage: R1",
