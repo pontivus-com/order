@@ -138,7 +138,10 @@ export type ProjectAgentInstructionsState = Readonly<{
   sha256: Sha256;
 }>;
 
-const stateFromBytes = (configuration: AgentInstructionsConfigV3, bytes: Uint8Array): ProjectAgentInstructionsState => ({
+const stateFromBytes = (
+  configuration: AgentInstructionsConfigV3,
+  bytes: Uint8Array,
+): ProjectAgentInstructionsState => ({
   configuration,
   sha256: Sha256Schema.parse(sha256(bytes)),
 });

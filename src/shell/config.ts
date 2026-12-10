@@ -236,7 +236,10 @@ const canonicalCurrentOrderConfig = (stateRoot: string, value: unknown): OrderCo
       referenceRoots: storedRoots(reference.referenceRoots),
     })),
   });
-  if (new Set(canonical.projectReferences.map((reference) => reference.projectId)).size !== canonical.projectReferences.length) {
+  if (
+    new Set(canonical.projectReferences.map((reference) => reference.projectId)).size !==
+    canonical.projectReferences.length
+  ) {
     throw new TypeError("projectReferences must be unique by projectId");
   }
   for (const reference of canonical.projectReferences) {
@@ -293,10 +296,7 @@ const canonicalLegacyOrderConfigV2 = (stateRoot: string, value: unknown): Legacy
 };
 
 /** Read-only historical reader (v1–v4). Never used for productive state. */
-export const readOrderConfigForUpgrade = (
-  stateRoot: string,
-  admittedBytes?: Uint8Array,
-): HistoricalOrderConfig => {
+export const readOrderConfigForUpgrade = (stateRoot: string, admittedBytes?: Uint8Array): HistoricalOrderConfig => {
   const value = admittedBytes === undefined ? readConfigValue(stateRoot) : parseConfigBytes(admittedBytes);
   const historical = HistoricalOrderConfigSchema.parse(value);
   switch (historical.version) {

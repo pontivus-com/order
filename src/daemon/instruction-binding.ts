@@ -110,9 +110,7 @@ export type RetainedModelSelection = Readonly<{
 
 /** Extract the immutable Project identity from a v3 binding, or null for historical v1/v2 bytes. */
 export const bindingProjectIdentity = (binding: BoundInstructionBinding): BoundProjectIdentity | null =>
-  binding.version === 3
-    ? { projectId: binding.projectId, repositoryRoot: binding.repositoryRoot }
-    : null;
+  binding.version === 3 ? { projectId: binding.projectId, repositoryRoot: binding.repositoryRoot } : null;
 
 export const isModelRef = (value: unknown): value is OpenCodeModelRef =>
   typeof value === "object" &&
@@ -339,11 +337,7 @@ const assertRootBindingIdentity = (
 };
 
 /** Resolve the one root Run a retained reference points at, for v1/v2 or v3 grammar. */
-const referenceRootRun = (
-  runtime: CoordinatorRuntime,
-  run: Run,
-  reference: BoundInstructionBindingReference,
-): Run => {
+const referenceRootRun = (runtime: CoordinatorRuntime, run: Run, reference: BoundInstructionBindingReference): Run => {
   if (reference.version !== 3) {
     const root = getRun(runtime, reference.rootRunId);
     if (root.id === run.id) throw new TypeError("retained instruction binding reference cannot root at itself");
@@ -834,15 +828,14 @@ export const assertProviderProjectModel = (
 ): BoundProjectIdentity | null => {
   const project = assertProviderBindingRoot(runtime, run, approvalId, binding);
   if (project === null) return null;
-  if (selectedModel === null) throw new TypeError("v3 Run requires its retained Project model at the provider boundary");
+  if (selectedModel === null)
+    throw new TypeError("v3 Run requires its retained Project model at the provider boundary");
   const root = getRun(runtime, binding.rootRunId);
   const rootBinding = readInstructionBindingRoot(runtime, root, approvalId);
   if (bindingProjectIdentity(rootBinding) === null) {
     throw new TypeError("v3 Run reference does not resolve to a Project-qualified root");
   }
-  const admitted = rootBinding.methods.filter(
-    (method) => method.stage === run.stage && method.role === run.role,
-  );
+  const admitted = rootBinding.methods.filter((method) => method.stage === run.stage && method.role === run.role);
   if (
     admitted.length === 0 ||
     !admitted.some(

@@ -73,9 +73,7 @@ export const SettingsDiagnostics = ({ section, selectedSubject, projectTarget = 
   const instructionState = agentInstructionsQuery.data;
   const configuration = instructionState?.configuration;
   const selectedSkill =
-    section === "skills"
-      ? configuration?.skills.find((item) => item.id === selectedSubject)
-      : undefined;
+    section === "skills" ? configuration?.skills.find((item) => item.id === selectedSubject) : undefined;
   const sourceId = selectedSkill?.origin.kind === "CURATED" ? selectedSkill.origin.sourceId : selectedSubject;
   const selectedSource =
     section === "skills"
