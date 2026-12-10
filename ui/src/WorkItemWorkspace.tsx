@@ -1596,6 +1596,9 @@ export const WorkItemWorkspace = ({
       </>
     ) : undefined;
 
+  // Generic "ready for your action" banners are not a surface: the canonical
+  // rail owns admitted direct actions. Only a genuine unresolved blocker is
+  // rendered here, attached to its owning material.
   const currentInteractionAttention =
     !inspectedHistorical && summaryBlocker !== null ? (
       <WorkbenchAttention
@@ -1603,8 +1606,6 @@ export const WorkItemWorkspace = ({
         description={summaryBlocker.description}
         action={currentMaterialAction}
       />
-    ) : !inspectedHistorical && currentMaterialAction != null ? (
-      <WorkbenchAttention title={`${workflow.label} is ready for your action`} action={currentMaterialAction} />
     ) : undefined;
 
   const semanticWorkItemKind = schemas.find((schema) => schema.schemaId === workItem.schemaId)?.kind;
