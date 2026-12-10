@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { canonicalJson } from "../src/core/canonical.ts";
 import { captureCandidate } from "../src/shell/candidate-workspace.ts";
+import { isSupportedOpenCodeVersion, openCodeVersionPolicy } from "../src/shell/opencode.ts";
 import {
   proveRepositoryRoot,
   resolveHeadCommit,
@@ -174,19 +175,9 @@ async function main(): Promise<void> {
     .openCodeVersion;
   if (typeof openCodeVersion !== "string")
     throw new Error("certification OpenCode version missing");
-  const versionMatch = /^opencode v(\d+)\.(\d+)\.(\d+)$/.exec(
-    openCodeVersion.trim(),
-  );
-  if (versionMatch === null)
+  if (!isSupportedOpenCodeVersion(openCodeVersion))
     throw new Error(
-      "certification OpenCode version malformed: " + openCodeVersion,
-    );
-  const versionMajor = Number(versionMatch[1]),
-    versionMinor = Number(versionMatch[2]),
-    versionPatch = Number(versionMatch[3]);
-  if (versionMajor !== 2 || versionMinor !== 4 || versionPatch !== 4)
-    throw new Error(
-      "certification OpenCode version must be exact 2.4.4: " + openCodeVersion,
+      `certification OpenCode version must be a supported ${openCodeVersionPolicy.label} release: ${openCodeVersion}`,
     );
   const required = {
     ...identity,

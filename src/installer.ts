@@ -22,6 +22,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import type { InstallerDatabaseCustody, LegacyDatabaseArchive } from "./shell/installer-database.ts";
+import { isSupportedOpenCodeVersion, openCodeVersionPolicy } from "./shell/opencode.ts";
 import type { InstalledServiceContainment, ServiceContainmentEffects } from "./shell/process.ts";
 import type {
   InstallerConfigPublication,
@@ -32,7 +33,7 @@ import type {
 
 const bunVersion = "1.4.4";
 const nodeVersion = "26.13.0";
-const openCodeVersion = "2.4.4";
+const openCodeInstallSpec = `^${openCodeVersionPolicy.baseline.join(".")}`;
 
 type InstallerArguments = Readonly<{
   sourceRoot: string;
@@ -394,14 +395,15 @@ const installOpenCode = (staging: string, sourceRoot: string, bun: string, node:
     BUN_INSTALL_CACHE_DIR: cache,
     PATH: `${dirname(bun)}:${dirname(node)}:${process.env.PATH ?? ""}`,
   };
-  runCommand([bun, "install", "-g", "--trust", `@opencode/cli@${openCodeVersion}`], sourceRoot, environment, true);
+  runCommand([bun, "install", "-g", "--trust", `@opencode/cli@${openCodeInstallSpec}`], sourceRoot, environment, true);
   const installed = join(bin, "opencode");
   if (!existsSync(installed)) fail("OpenCode install did not produce the expected binary");
   const materialized = join(runtime, "opencode", "opencode");
   copyFileSync(installed, materialized);
   chmodSync(materialized, 0o755);
-  if (runCommand([materialized, "--version"], sourceRoot).trim() !== `opencode v${openCodeVersion}`) {
-    fail(`installed OpenCode version does not match opencode v${openCodeVersion}`);
+  const installedVersion = runCommand([materialized, "--version"], sourceRoot).trim();
+  if (!isSupportedOpenCodeVersion(installedVersion)) {
+    fail(`installed OpenCode version ${installedVersion} is not a supported ${openCodeVersionPolicy.label} release`);
   }
   return materialized;
 };

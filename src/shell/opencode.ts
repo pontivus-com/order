@@ -26,24 +26,34 @@ import { type ManagedProcess, processOutputLimitBytes, runProcess, startManagedP
 import { enumerateAgentInstructions, readWorkingTreeFile } from "./repository.ts";
 import { secureTokenHex, sha256 } from "./runtime.ts";
 
-const openCodeVersion = "2.4.4";
-
-const _openCodeVersionOutput = `opencode v${openCodeVersion}`;
-// The installed productive binary and generated client are one exact audited
-// OpenCode release; a version family or newer binary is not admissible.
+// OpenCode releases weekly; exact-version admission would make every upstream
+// release a governed dependency change. Admit the audited 2.x family at or
+// above the certified baseline and record the actually observed version in
+// readiness/certification evidence. Relied-upon capabilities are re-proved at
+// runtime (authenticated server info, session identity and permission rules),
+// so a newer family member is never assumed compatible from its number alone.
+export const openCodeVersionPolicy = {
+  familyMajor: 2,
+  baseline: [2, 4, 4] as const,
+  label: "OpenCode 2.x >= 2.4.4",
+} as const;
 
 type OpenCodeSemver = readonly [number, number, number];
 
-const minimumOpenCodeVersion: OpenCodeSemver = [2, 4, 4];
-
-const parseOpenCodeVersion = (value: string): OpenCodeSemver | null => {
+export const parseOpenCodeVersion = (value: string): OpenCodeSemver | null => {
   const match = /^(?:opencode v)?(\d+)\.(\d+)\.(\d+)$/.exec(value.trim());
   return match === null ? null : [Number(match[1]), Number(match[2]), Number(match[3])];
 };
 
-const supportedOpenCodeVersion = (value: string): boolean => {
+export const isSupportedOpenCodeVersion = (value: string): boolean => {
   const parsed = parseOpenCodeVersion(value);
-  return parsed?.every((part, index) => part === minimumOpenCodeVersion[index]) as boolean;
+  if (parsed === null || parsed[0] !== openCodeVersionPolicy.familyMajor) return false;
+  const baseline = openCodeVersionPolicy.baseline;
+  for (let index = 0; index < baseline.length; index += 1) {
+    if (parsed[index]! > baseline[index]) return true;
+    if (parsed[index]! < baseline[index]) return false;
+  }
+  return true;
 };
 
 export const startupTimeoutMillis = 60_000;
@@ -328,8 +338,8 @@ export const assertOpenCodeBinaryVersion = async (
   if (result.timedOut || result.cancelled || result.exitCode !== 0) {
     throw new TypeError("OpenCode binary version probe failed");
   }
-  if (!supportedOpenCodeVersion(decodeText(result.stdout))) {
-    throw new TypeError(`OpenCode binary must be exact version ${openCodeVersion}`);
+  if (!isSupportedOpenCodeVersion(decodeText(result.stdout))) {
+    throw new TypeError(`OpenCode binary must be a supported ${openCodeVersionPolicy.label} release`);
   }
 };
 
@@ -450,13 +460,15 @@ const waitForServerInfo = async (client: OpenCodeClient, deadline: number): Prom
       const info = await client.server.info({
         signal: withDeadlineSignal(deadline, 2_000),
       });
-      if (!supportedOpenCodeVersion(info.version)) {
-        throw new TypeError(`OpenCode server version ${info.version} is not exact version ${openCodeVersion}`);
+      if (!isSupportedOpenCodeVersion(info.version)) {
+        throw new TypeError(
+          `OpenCode server version ${info.version} is not a supported ${openCodeVersionPolicy.label} release`,
+        );
       }
       return;
     } catch (error) {
       lastError = error;
-      if (error instanceof TypeError && error.message.includes("is not a supported 2.x release")) throw error;
+      if (error instanceof TypeError && error.message.includes("is not a supported")) throw error;
       await sleep(100);
     }
   }

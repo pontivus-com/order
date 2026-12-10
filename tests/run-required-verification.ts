@@ -13,6 +13,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { chromium } from "@playwright/test";
 import { captureCandidate } from "../src/shell/candidate-workspace.ts";
+import { isSupportedOpenCodeVersion, openCodeVersionPolicy } from "../src/shell/opencode.ts";
 import {
   proveRepositoryRoot,
   resolveHeadCommit,
@@ -64,16 +65,8 @@ function requireVersion(actual: unknown, expected: string, name: string): void {
 }
 function requireSupportedOpenCode(actual: unknown): void {
   if (typeof actual !== "string") throw new Error("OpenCode version missing");
-  const match = /^opencode v(\d+)\.(\d+)\.(\d+)$/.exec(actual.trim());
-  if (match === null)
-    throw new Error(
-      "OpenCode version must be 'opencode vX.Y.Z'; got " + actual,
-    );
-  const major = Number(match[1]);
-  const minor = Number(match[2]);
-  const patch = Number(match[3]);
-  if (major !== 2 || minor !== 4 || patch !== 4) {
-    throw new Error("OpenCode requires exact version 2.4.4; got " + actual);
+  if (!isSupportedOpenCodeVersion(actual)) {
+    throw new Error(`OpenCode requires a supported ${openCodeVersionPolicy.label} release; got ${actual}`);
   }
 }
 function sha256(bytes: Uint8Array): string {

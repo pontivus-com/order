@@ -13,6 +13,7 @@ import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { ScenarioOutputs } from "./opencode-scenarios.ts";
+import { isSupportedOpenCodeVersion } from "../src/shell/opencode.ts";
 
 const temporary: string[] = [];
 
@@ -769,7 +770,7 @@ describe("OpenCode shell", () => {
       if (child.status !== 0)
         throw new Error(child.stderr || String(child.error));
       const output = JSON.parse(child.stdout.trim().split("\n").at(-1)!);
-      expect(output.version).toBe("2.4.4");
+      expect(isSupportedOpenCodeVersion(output.version)).toBe(true);
       expect(output.model).toMatchObject({
         providerID: "simulation",
         id: "order-sim-model",

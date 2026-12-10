@@ -21,7 +21,7 @@ The exact v1 OpenCode server/client pins and their provenance are owned exclusiv
 - network: loopback only;
 - server authentication: V2 `OPENCODE_PASSWORD`, username `opencode`.
 
-The server binary and client package must have the same exact version. Order checks the binary version and authenticated `GET /api/info` (`client.server.info()`) before using the provider and rejects a version mismatch. "Latest OpenCode" is never an admissible runtime configuration; the exact audited version is.
+The admissible server binary family and compatible client range are owned by `GW-DOC-EXTERNAL-FACTS`. Order checks the binary version and authenticated `GET /api/info` (`client.server.info()`) before using the provider, admits a supported family member at or above the audited baseline, and re-proves the relied-upon V2 session, permission and instruction-ingress capabilities at runtime. An unsupported major version or a capability regression is refused; the actually observed version is recorded in readiness and certification evidence. "Latest OpenCode" is never an admissible configuration merely because it is newest; a proven supported family member is.
 
 Order does not use the OpenCode shared/background service and does not depend on repeated `opencode run --session` process invocations for interaction.
 
