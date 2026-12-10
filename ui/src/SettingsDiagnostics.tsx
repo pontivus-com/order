@@ -51,7 +51,7 @@ export const SettingsDiagnostics = ({ section, selectedSubject, projectTarget = 
   });
   const agentInstructionsQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsAgentInstructions,
-    queryFn: api.getAgentInstructionsState,
+    queryFn: () => api.getProjectAgentInstructionsState(),
   });
   const readinessQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsReadiness,
@@ -73,8 +73,8 @@ export const SettingsDiagnostics = ({ section, selectedSubject, projectTarget = 
   const instructionState = agentInstructionsQuery.data;
   const configuration = instructionState?.configuration;
   const selectedSkill =
-    section === "skills" && configuration?.version === 2
-      ? configuration.skills.find((item) => item.id === selectedSubject)
+    section === "skills"
+      ? configuration?.skills.find((item) => item.id === selectedSubject)
       : undefined;
   const sourceId = selectedSkill?.origin.kind === "CURATED" ? selectedSkill.origin.sourceId : selectedSubject;
   const selectedSource =
