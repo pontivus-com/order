@@ -209,13 +209,14 @@ The canonical cross-step WorkItem transition relation remains owned by `GW-DOC-W
 - root cause/producing boundary;
 - affected execution path;
 - relevant authority;
-- whether the issue is confirmed, disproven, duplicate, already satisfied, blocked, or needs a decision.
+- whether evidence confirms, contradicts, duplicates or shows prior satisfaction of a claim, and which factual questions remain unresolved. These are **advisory factual findings**, not authority to dismiss a `CHANGE`/`DEFECT`, change its intended work, or choose a terminal lifecycle outcome.
 
 **Must not decide:**
 
 - new product behavior;
 - architecture;
-- implementation solution.
+- implementation solution;
+- whether a human-authored `CHANGE`/`DEFECT` WorkItem should stop, be archived, be skipped or jump to a terminal state. Those are operator decisions, never R1 agent outcomes.
 
 **Produces:**
 
@@ -223,9 +224,9 @@ The canonical cross-step WorkItem transition relation remains owned by `GW-DOC-W
 - evidence references;
 - authority references;
 - unresolved factual questions;
-- R1 verdict.
+- factual R1 assessment for human review, with no Change/Defect dismissal direction.
 
-**Promotion requirement:** factual claims are evidence-backed and do not contradict higher authority.
+**Promotion requirement:** factual claims are evidence-backed, do not contradict higher authority, and an exact current human ACCEPT governs any lawful completion. For Change/Defect the only new successful R1 progression outcome is `CONFIRMED`; other assessments remain evidence for revision, dialogue or explicit operator archive. An agent's words or completion event cannot settle the WorkItem.
 
 ### R2 — Product intent and functional requirements
 

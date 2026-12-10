@@ -14,7 +14,7 @@ The pre-execution pipeline is therefore intentionally more rigorous than the exe
 
 All packages must satisfy the [GW-DOC-SPECIFICATION-STANDARD](specification-standard.md), every agent stage is governed by [GW-DOC-LIFECYCLE-CONTEXT](lifecycle-context.md), and execution cannot reach `CANDIDATE_DONE` except through the [GW-DOC-VALIDATION-STANDARD-V1](validation-standard.md).
 
-No lifecycle transition is valid merely because the producing agent finished. Each R1/R2/DESIGN/PLAN/R3 stage requires explicit human acceptance of exact output and typed outcome, followed by current conformance against resolved higher authority. Order internally admits the lawful successor; exact sign-off remains separate.
+No lifecycle transition is valid merely because the producing agent finished or issued a verdict. Each R1/R2/DESIGN/PLAN/R3 stage requires explicit human acceptance of exact output and an admissible typed outcome, followed by current conformance against higher authority. For `CHANGE` and `DEFECT`, R1 findings about disproval, duplication or existing satisfaction are evidence for the operator, not a terminal workflow choice: a provider must not admit a new dismissal completion, and human acceptance of such a proposed dismissal cannot close the WorkItem. The operator may request revision, proceed through conformant accepted output, return where admitted, or explicitly archive. Order internally admits only the lawful successor; exact sign-off remains separate.
 
 ## 2. Canonical stages
 
@@ -48,8 +48,8 @@ R1 completion values are kind-gated by the pinned WorkItem schema under `GW-DOC-
 
 For `CHANGE` and `DEFECT`:
 
-- `CONFIRMED` may progress to R2;
-- `DISPROVEN`, `DUPLICATE`, and `ALREADY_SATISFIED` are terminal outcomes.
+- the only newly admissible successful R1 completion is `CONFIRMED`, which requires exact human acceptance and conformance to progress to R2;
+- findings that the original claim appears disproven, duplicate or already satisfied belong in the R1 evidence and human dialogue. They do **not** authorize a new `DISPROVEN`, `DUPLICATE` or `ALREADY_SATISFIED` terminal completion or an agent-selected decision to abandon the WorkItem. The operator retains the existing revision, lawful return and explicit archive controls. Previously recorded completions retain their original historical meaning.
 
 For `INVESTIGATION`:
 
@@ -190,7 +190,7 @@ This subsection is the canonical P3 cross-workflow-step state model. It closes t
 The state notation below is `STAGE / WorkStatus`. `BLOCKED` is an operational condition of the current owning stage, not another lifecycle stage.
 
 ```text
-                                      R1 terminal outcome
+                                  INVESTIGATION/AUDIT R1 terminal outcome
                                   +-------------------------> COMPLETE / COMPLETE
                                   |
 IDEA / ACTIVE -- Start Research --> R1 / ACTIVE
@@ -253,7 +253,7 @@ The following table is exhaustive for WorkItem-stage changes. A command/event no
 | R1/R2/DESIGN/PLAN/R3 | productive turn, draft/revision, proposed outcome or exact required input | remain current / ACTIVE; no promotion |
 | R1/R2/DESIGN/PLAN/R3 | exact human ACCEPT; publication or unchanged-byte proof and conformance pending | remain current / ACTIVE until conformance settles |
 | R1 | human-accepted schema-valid `CONFIRMED` + conformance passed | R2 / ACTIVE; internal initial turn |
-| R1 | human-accepted schema-valid terminal outcome + conformance passed | COMPLETE / COMPLETE with that WorkOutcome |
+| R1 (`INVESTIGATION`/`AUDIT` only) | human-accepted kind-valid terminal analysis outcome + conformance passed | COMPLETE / COMPLETE with that WorkOutcome; not an authorization to terminate CHANGE/DEFECT |
 | R2 | human-accepted output + conformance passed | DESIGN / ACTIVE; internal initial turn |
 | DESIGN | human-accepted output + conformance passed | PLAN / ACTIVE; internal initial turn |
 | PLAN | human-accepted output + conformance passed | R3 / ACTIVE; internal initial turn |

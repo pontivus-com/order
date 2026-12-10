@@ -115,7 +115,7 @@ Lifecycle prerequisite ordering and stage ownership remain governed solely by `G
 
 Templates guide content; they do not create a second definition of R1/R2/DESIGN/PLAN/R3 semantics. Stage templates must cite and conform to the canonical stage owner rather than restating those rules as an independent specification.
 
-Published schema identifiers are immutable semantic pins. A material change to a schema's template or structural validation semantics requires a new schema identifier; an existing published identifier must remain resolvable with its original meaning for previously authored WorkItems.
+Published schema identifiers are immutable semantic pins. A material change to a schema's template or structural validation semantics requires a new schema identifier; an existing published identifier must remain resolvable with its original meaning for previously authored WorkItems. Retained `change-v1`/`defect-v1`/`change-v2`/`defect-v2` completion and source records, including historical negative R1 outcomes, therefore remain parseable and retain their recorded meaning. That historical preservation never licenses a **new** Change/Defect negative terminal admission: the P3 human-led lifecycle owner rejects those prospective workflow actions without altering the published templates or past human consent.
 
 ### 6.1 Delivery schema v2 authority-hygiene correction
 

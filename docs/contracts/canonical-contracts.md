@@ -164,8 +164,8 @@ Invariants:
 - `kind` is never persisted beside `schemaId`; it is derived through the canonical WorkItem schema catalog;
 - `sourcePath`, `sourceSha256`, `schemaId`, `derivedFromWorkItemId`, title/project/concerns and stable id are projections of the currently reconciled portable source, not independent authority;
 - `archived` is the projection of the deterministic repository-native archive marker defined in §34; it is not lifecycle state and is not sourced from Work request Markdown;
-- R1 `CONFIRMED` promotes to R2 only for `CHANGE`/`DEFECT`;
-- R1 `INVESTIGATION_COMPLETE` and `AUDIT_COMPLETE` terminalize their matching kinds directly without R2/DESIGN/PLAN/R3/EXECUTION;
+- R1 `CONFIRMED` is the only newly admissible successful completion for `CHANGE`/`DEFECT`; it promotes to R2 only after current exact human ACCEPT and conformance. Their factual negative findings cannot become a new `DISPROVEN`, `DUPLICATE` or `ALREADY_SATISFIED` terminal workflow action. Retained old terminal WorkOutcomes/RunEvents remain readable with their original identities;
+- R1 `INVESTIGATION_COMPLETE` and `AUDIT_COMPLETE` terminalize their matching kinds directly only after exact human ACCEPT and conformance, retaining their kind-valid `DUPLICATE`/`ALREADY_SATISFIED` historical and newly admitted analysis outcomes;
 - a terminal R1/R2 `NEEDS_DECISION` or `BLOCKED` leaves the item at its owning stage with `status = "BLOCKED"`; an admitted required-input question is not such a terminal result. Its owning Run enters `WAITING_FOR_INPUT` under §10 and the WorkItem remains at its active stage; apply `GW-DOC-LIFECYCLE-CONTEXT` to distinguish clarifiable intent from a genuine blocker;
 - the closed derived workflow-state language owned by `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2` is **not persisted on WorkItem**. Reach, interaction, proposal-decision, currentness, recovery, observation-coherence, current-attention and rail-marker values remain pure projections over canonical facts.
 
@@ -498,6 +498,9 @@ type StageCompletion =
         | "RETURN_TO_PLAN";
     };
 
+// StageCompletion retains the historical union for persisted evidence. For a newly
+// admitted CHANGE/DEFECT R1 decision, only CONFIRMED is a valid successful outcome;
+// the legacy negative R1 values do not create prospective dismissal authority.
 type StageDecision =
   | {
       tag: "ACCEPT";
@@ -713,7 +716,7 @@ Reject explicitly discards only the exact current unaccepted head, with no durab
 
 ### 11.1 Human stage decision and internal conformance admission
 
-Current productive policy applies only to compatible retained schema/template pins; preserve published pins and allowed outcome sets, require explicit governed new pin/re-entry for incompatible semantics. Historical event bytes and admitted intent custody retain original meaning; re-admit retained pending drafts against exact base/lineage, never infer human decisions from historical completion or publication. Signed execution and retained QA settlement follow §38.
+Published schema/template pins and historical completion encodings retain their original parsing and already-admitted semantics. A newly submitted stage action cannot derive authority from an old retained negative outcome merely because that value remains parseable. This restores the original human-led lifecycle boundary without rewriting pinned templates: new CHANGE/DEFECT R1 provider projections, typed stage acceptance and new conformance settlement admit only `CONFIRMED` for R1 progression. Previously recorded exact human ACCEPT and its already-entitled linked conformance can recover under their original accepted lineage. Never infer a human decision from historical completion/publication, reinterpret old bytes, or replay a negative dismissal as a new decision. Signed execution and QA settlement remain governed by §38.
 
 ACCEPT binds the current ACTIVE owning STAGE Run, its exact latest sequence, still-current STAGE_OUTCOME_PROPOSED event and reviewed target. Require settled OPEN, no unresolved question, competing mutation, unproved authority or durable publication intent. An outstanding permanent-authority head must be separately consented/discarded; it cannot be accepted as lifecycle output. Append STAGE_DECISION_RECORDED once under the existing owner guard before effects. A lifecycle proposal acceptance authorizes only its proved patch/postimage publication through §11; an existing ArtifactRef acceptance requires unchanged exact bytes and no write. Separate governance consent remains distinct. Chat, source Save, proposal creation and provider assertion are not stage acceptance.
 
