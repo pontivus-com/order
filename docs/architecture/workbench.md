@@ -428,7 +428,7 @@ Marker mapping is exactly the P3 §21.11 law. Historical/unreached cells carry `
 
 `WorkflowRail.tsx` may translate labels/icons/accessibility text but does not derive reach or marker semantics. `WorkbenchRail` remains domain-blind and receives the already-derived presentation values.
 
-The dependency is one-way: command admission and lifecycle policy never consume a rail item/marker.
+The rail marker remains a pure read-only projection. A direct command is selected separately by the existing canonical stage-command owner and passed to the entitled cell without deriving eligibility from marker, selection or `deriveWorkflowRail`. `WorkflowRail.tsx` adapts that admitted command and the observational inspect handler; `WorkItemWorkspace.tsx` uses its existing mutation factory and the daemon rechecks admission. Command admission and lifecycle policy never consume a rail item/marker.
 
 ## 5. Daemon command architecture
 
@@ -659,50 +659,42 @@ The UI displays a neutral updating/processing state during this short reconcilia
 
 ### 8.1 Structural shell and layout ownership
 
-The Workbench has one outer layout topology:
+A selected WorkItem has **exactly two persistent upper regions**:
 
 ```text
-application toolbar
-work-item identity row
-workflow rail
-primary task surface [ + explicit Context when opened ]
+WorkbenchAppShell / existing AppShell.topNav
+  one WorkbenchToolbar: global orientation, Project, WorkItem title/actions, account, Settings, theme
+WorkbenchWorkItemShell / one LayoutHeader
+  ten-stage WorkbenchRail: Inspect + separately admitted direct stage commands
+WorkbenchWorkItemShell / primary LayoutContent
+  one Document, Dialogue, Review, Implementation, Evidence or terminal-result composition
+WorkbenchWorkItemShell / optional Context
+  explicit bounded inspector, never an extra persistent header
 ```
 
-The first three rows are structurally stable. Their geometry is owned by the Workbench shell, not by the selected workflow material. No generic step-summary/current-attention band exists. When the selected interaction has genuine current human attention, that interaction composes the exact bounded attention/action treatment authorized by §8.4-§8.8; absent attention adds no structural row or reserved height.
+Queue, Installation Settings and Project configuration share `WorkbenchAppShell` without WorkItem title/rail. The WorkItem identity/action subtree renders **inside** the existing toolbar's current-destination slot; there is no `WorkbenchWorkItemShell.identity` prop, extra title row, generic current-status band or supplemental toolbar. Canonical currentness/attention changes content and enabled actions, not shell topology. Context is the only optional wide trailing region or constrained overlay.
 
-No step component may insert another persistent outer navigation column into that topology merely because its local collection grows.
+### 8.2 Toolbar identity/actions and WorkItem owner handoff
 
-### 8.2 WorkItem identity row
+`app.tsx` alone mounts `WorkbenchToolbar` and sets `workItemSlotActive` only for the selected WorkItem. W-01 exports `WORK_ITEM_TOOLBAR_SLOT_ID = "order-workitem-toolbar-slot"`; the toolbar renders one stable target **inside its existing current-destination item**, instead of the ordinary label, and no target for other destinations.
 
-Wide identity layout uses exactly three structural groups:
+`WorkItemWorkspace.tsx` retains title and inline Edit/Save/Cancel state, source-SHA/dirty/pending/conflict feedback, WorkItem kind, Context toggle, Archive/Restore and confirmation handlers. `WorkItemIdentityRow` remains a thin state-free adapter into `WorkbenchIdentity`; its identity/utilities children render in that toolbar target. W-02 portals the existing subtree after commit and clears it on route unmount. A missing target blocks integration rather than allowing a second row. Preserve title editor focus/draft through ordinary observation refresh. W-01 releases toolbar/shell interfaces to W-02, then transfers `app.tsx` to S-05/d.
+
+Desktop order is product/queue → Project/switch/Configure Project → WorkItem title/editor → Context/Archive → OpenCode → Installation Settings → theme. `WorkbenchIdentity` owns compact inline WorkItem identity/action *presentation*, not a second band or domain mutation. At constrained widths, lower-priority global utilities use the existing overflow composition; title editing, current entitled action and Context close remain accessible. No second AppShell, breakpoint, font scale or shadow title state.
+
+### 8.3 Workflow rail: inspection and direct commands
+
+`WorkbenchRail` is a domain-blind **ten-cell** ordered stage navigation/action primitive. Wide geometry:
 
 ```css
-grid-template-columns: auto minmax(0, 1fr) auto;
+grid-template-columns: repeat(10, minmax(0, 1fr));
 ```
 
-1. navigation controls such as Back;
-2. WorkItem identity/title plus concise overall status;
-3. true WorkItem-level utilities such as Context/archive.
+Each stage has an independent **Inspect [stage]** target; an optional separately admitted direct command uses a **sibling interactive target**, never a nested button or mutation on inspection/marker selection. The primitive owns stable item geometry, horizontal scrolling, focus/keyboard mechanics, accessible labels and distinction between marker, inspect and command. `WorkflowRail.tsx` maps stage labels/currentness and the selected admitted command; it never decides eligibility.
 
-There is no unused/future placeholder column and no content-sized middle utility column.
+`WorkItemWorkspace.tsx` consumes the existing canonical stage-admission decision and exact mutation factory. Dirty/pending/coherence/confirmation guards may only suppress an admitted command, not infer another. The handler dispatches one admitted effect and daemon admission rechecks authority. At IDEA **Start Research** appears in the Research cell while Work request remains CURRENT, with inspection observational. Retry/Resume/Reconcile belong to the exact current entitled stage. Proposal acceptance, required input, Approval sign-off, source/Git edits, task-specific commands and QA settlement stay with their primary interaction owners. When a direct stage command moves into the rail, its duplicate generic Start/ready banner disappears.
 
-The title is single-line/truncated at wide/medium widths. Adding/removing an action or changing action text does not change the structural column count or create a new row.
-
-At narrow width the same three semantic groups may recompose into a deterministic two-row layout; content length does not create an arbitrary third row.
-
-### 8.3 Workflow rail
-
-Wide:
-
-```css
-grid-template-columns: repeat(9, minmax(0, 1fr));
-```
-
-All ten stage cells occupy one stable rail. State/current markers render inside the cell and never change border/width metrics.
-
-Medium/narrow layout keeps one horizontal rail with stable item geometry and horizontal overflow. It never wraps into multiple lifecycle-navigation rows.
-
-Responsive scrolling is confined to the workflow rail; the page itself must not require horizontal scrolling to identify the current step or primary action.
+The 44–56px baseline rail height must accommodate readable stage/command labels and two independently accessible sibling targets when present. Medium/narrow rails retain predictable width through horizontal overflow, not multiple rows; no hidden Inspect, technical-xs action text or CSS-based command suppression may manufacture density.
 
 ### 8.4 Interaction-class composition boundary
 
@@ -864,14 +856,14 @@ The table defines **canonical target responsibilities and semantic APIs**, indep
 | Primitive | Sole Order-owned responsibility | Deliberately absent flexibility |
 |---|---|---|
 | `WorkbenchAppShell` | the one application-global topology over one Astryx `AppShell`; mounted once at the application root and owns the global toolbar plus exactly one current destination slot | no WorkItem-specific identity/rail/context logic; no SideNav merely because AppShell supports it; no arbitrary caller shell geometry; no domain/query logic |
-| `WorkbenchWorkItemShell` | selected-WorkItem structural composition inside `WorkbenchAppShell`: identity, workflow rail, primary workflow destination and optional Context placement | no second AppShell/toolbar; no feature-owned sidebar/columns; no caller breakpoint/width values; no workflow/domain policy |
-| `WorkbenchToolbar` | the closed application-global orientation/context/utility composition mounted by the application shell | no arbitrary `start`/`end` ReactNode regions; no workflow policy; no specialist editor/search responsibilities; no arbitrary structural row creation |
+| `WorkbenchWorkItemShell` | selected-WorkItem structural composition beneath the application toolbar: ten-stage rail, primary material and optional Context | no `identity` prop, second row/AppShell, feature sidebar, caller breakpoint/width or domain policy |
+| `WorkbenchToolbar` | global orientation/Project/utility composition plus one named WorkItem-only current-destination title/action target | no arbitrary slots, independent title state, second row, workflow policy or specialist editor/search |
 | `WorkbenchUtilityLink` | compact toolbar navigation affordance over Astryx `Link`, with primary label + optional secondary state for destinations such as Settings/account management | navigation only; no command mutation semantics; no feature-owned button chrome or popover/drawer geometry |
-| `WorkbenchIdentity` | stable three-group WorkItem identity row: navigation, identity/status, utilities | no fourth placeholder/action column; no content-driven topology |
-| `WorkbenchRail` | stable equal-cell workflow navigation with constrained-width scrolling | no content/status-derived widths; no wrapping/multi-row lifecycle navigation |
+| `WorkbenchIdentity` | compact WorkItem title/kind, inline title editor/feedback and Context/Archive utility grouping inside toolbar target | no standalone identity band, separate navigation column, duplicate title or mutation policy |
+| `WorkbenchRail` | stable ten-cell stage inspection with optional direct-command sibling, focus/keyboard behavior and constrained-width scrolling | no eligibility/recovery decisions, nested buttons, action-on-inspection, status-derived width or wrapped extra row |
 | `WorkbenchSurface` | one primary material region plus an optional genuine current-attention region | no selector/material-navigation slot; no persistent side/master slot; no generic heading/top-content slot; no caller responsive topology choice |
 | `WorkbenchAttention` | one human-facing condition that presently requires operator awareness/action: headline, optional explanation/feedback, and at most one current action region | no `Current attention:` taxonomy prefix; no generic stage purpose; no workflow/material status tuple or badge stack; no lifecycle/current-attention derivation; no competing action owner |
-| `WorkbenchSectionHeader` | heading/description/local-action atom used by an owning semantic section or specialist renderer | no independent section boundary, page/surface topology or feature-local spacing system |
+| `WorkbenchSectionHeader` | heading/description/local-action atom with explicit semantic heading level from owning screen (existing consumers retain their default) | no duplicate page title, guessed hierarchy, independent section boundary or feature-local type scale |
 | `WorkbenchSection` | one bounded semantic content section: optional heading/description/local action plus one leaf-content region, with canonical section spacing/boundary behavior | no arbitrary panel variants, caller geometry, nested section system or competing primary-action owner |
 | `WorkbenchFacts` | compact structured label/value facts whose visibility/classification has already been decided by P3/DESIGN; owns shared fact rhythm, wrapping and emphasis rules | no domain derivation, no technical-detail promotion, no arbitrary card chrome, no use as a substitute for Context/Evidence |
 | `WorkbenchDocument` | complete Document-class composition: document identity/currentness/action, exactly one governed document/editor content owner, and an optional specifically named same-task details disclosure after the primary content | no generic workflow summary/material selector; no always-open metadata/facts slab before content; no second outer document heading; no technical-inspection lane; no caller-defined side layout; editor controls remain owned by the specialist editor |
@@ -984,7 +976,7 @@ Pinned Astryx guidance is incorporated as follows:
 
 | Order concern | Pinned Astryx realization / best-practice consequence |
 |---|---|
-| application shell | `WorkbenchAppShell` composes the one outer `AppShell`; `WorkbenchWorkItemShell` composes selected-WorkItem identity/rail/primary/Context beneath it; neither recreates viewport shell/skip-to-content/responsive app-frame mechanics in raw containers |
+| application shell | `WorkbenchAppShell` composes one outer `AppShell`/toolbar with WorkItem identity hosted in its named target; `WorkbenchWorkItemShell` composes rail/primary/Context without recreating app-frame mechanics |
 | named sub-page regions | use `Layout` for genuine named header/start/content/end/footer regions; use HStack/VStack/Grid-style layout primitives for simple stacking rather than a five-slot layout |
 | action | `WorkbenchAction` delegates to `Button` or `IconButton`; one primary action per view, explicit verb/object labels, loading state for asynchronous actions, accessible label/tooltip for icon-only actions |
 | navigation | pure navigation uses Astryx `Link`/native link semantics in the owning Toolbar/Identity/content slot; application history interception may preserve SPA behavior, but the rendered affordance is not a command Button |
@@ -1021,7 +1013,6 @@ The primitive APIs are intentionally narrow. These shapes define semantic slots 
 ```ts
 WorkbenchAppShell({ toolbar, destination })
 WorkbenchWorkItemShell({
-  identity,
   workflowRail,
   primary,
   context: { open, onOpenChange, content } | null,
@@ -1033,6 +1024,7 @@ WorkbenchWorkItemShell({
 ```ts
 WorkbenchToolbar({
   orientation: { productLabel, destinationLabel },
+  workItemSlotActive: boolean,
   projectContext?: {
     value: string,
     options: readonly string[],
@@ -1051,11 +1043,30 @@ WorkbenchToolbar({
   theme: { value: "system" | "light" | "dark", onChange },
 })
 WorkbenchUtilityLink({ label, detail?, icon?, href, onNavigate? })
-WorkbenchIdentity({ navigation, identity, utilities })
+WorkbenchIdentity({ identity, utilities })
 WorkbenchRail({ items })
+WorkbenchSectionHeader({ title, description?, action?, level?: 1 | 2 | 3 })
 ```
 
-Toolbar/identity/rail geometry is primitive-owned. `WorkbenchToolbar` receives only the P3-authorized orientation, optional Project context and exact global utilities; it exposes no generic content slots through which a caller can rebuild another header. `projectContext.value/options` are opaque presentation strings whose caller-supplied values must be exact canonical `ProjectId` values from the configured Project catalog; the primitive imports no Project/domain contract; when `options.length > 1` and `onChange` is present the primitive owns the compact Project selector, otherwise it renders orientation-only Project context without inventing another choice. The Project-context `configure` affordance is navigation-only and remains available with a single registered Project. The application route/dirty guard owns contextual Project switching, retaining the selected configuration sub-area. A selected WorkItem may have no `onChange`, so it cannot be retargeted across Projects. `account.readiness` is already-humanized status presentation only. `navigation` is the single global utility: `Settings` outside Installation Settings and `Work queue` inside Installation Settings. Project configuration retains access to global Settings and has one separate Project-context Configure action. `WorkbenchUtilityLink` is navigation-only and renders link semantics; it never converts Settings/account navigation into a command button. `WorkbenchToolbar` is application-global only. The Markdown source editor's compact editor-control region is specialist content owned by `GW-DOC-MARKDOWN-WORKBENCH`; it may compose approved atomic actions/formatting controls but must not consume `WorkbenchToolbar` or emulate application orientation/Project/account/theme utilities. `WorkbenchRail.items` carries only generic id/label/state/selected/onSelect presentation; callers cannot set cell width.
+The closed presentation-only rail item shape is:
+
+```ts
+type WorkbenchRailItem = Readonly<{
+  id: string;
+  label: string;
+  state: "current" | "reached" | "unreached";
+  selected: boolean;
+  statusLabel?: string;
+  statusTone?: WorkbenchStatusTone;
+  markerSymbol?: string;
+  onInspect: () => void;
+  command?: Readonly<{ label: string; onInvoke: () => void; disabled?: boolean; pending?: boolean }>;
+}>;
+```
+
+`WorkbenchRail` supplies **Inspect [label]** and the optional direct command as independently accessible sibling controls, not arbitrary ReactNode slots. The adapter supplies generic inputs from existing core command admission and the existing WorkItem mutation owner; `disabled`/`pending` express only current local safety suppression. `WorkbenchSectionHeader.level` selects semantic heading markup in the owning renderer (default unchanged for existing consumers), and the theme alone controls typography. The Queue's primary page heading is level 1; section headings remain subordinate. No persisted rail state, DTO, new rail-policy function or action-slot framework is created.
+
+Toolbar/identity/rail geometry is primitive-owned. `WorkbenchToolbar` receives only the P3-authorized orientation, optional Project context and exact global utilities; it exposes no generic content slots through which a caller can rebuild another header. `projectContext.value/options` are opaque presentation strings whose caller-supplied values must be exact canonical `ProjectId` values from the configured Project catalog; the primitive imports no Project/domain contract; when `options.length > 1` and `onChange` is present the primitive owns the compact Project selector, otherwise it renders orientation-only Project context without inventing another choice. The Project-context `configure` affordance is navigation-only and remains available with a single registered Project. The application route/dirty guard owns contextual Project switching, retaining the selected configuration sub-area. A selected WorkItem may have no `onChange`, so it cannot be retargeted across Projects. `account.readiness` is already-humanized status presentation only. `navigation` is the single global utility: `Settings` outside Installation Settings and `Work queue` inside Installation Settings. Project configuration retains access to global Settings and has one separate Project-context Configure action. `WorkbenchUtilityLink` is navigation-only and renders link semantics; it never converts Settings/account navigation into a command button. `WorkbenchToolbar` is application-global only. The Markdown source editor's compact editor-control region is specialist content owned by `GW-DOC-MARKDOWN-WORKBENCH`; it may compose approved atomic actions/formatting controls but must not consume `WorkbenchToolbar` or emulate application orientation/Project/account/theme utilities. `WorkbenchRail.items` carries only the closed generic state/Inspect/optional-command presentation above. Callers cannot set width or derive admission from markers. WorkItem identity/actions are portaled into the one toolbar target, not a second identity row.
 
 ```ts
 WorkbenchSurface({ attention?, material })
@@ -1300,11 +1311,11 @@ Canonical application services resolve as:
 
 | Service/material | Required primitive composition |
 |---|---|
-| Work queue | `WorkbenchAppShell -> WorkbenchSurface(attention absent, material SectionHeader + WorkbenchTable)`; readiness/source diagnostics use `WorkbenchNotice` |
+| Work queue | `WorkbenchAppShell -> WorkbenchSurface(attention absent, material WorkbenchSectionHeader(level 1) + WorkbenchTable)`; readiness/source diagnostics use `WorkbenchNotice`; no WorkItem title/rail |
 | Create WorkItem/remediation | `WorkbenchAppShell` hosts the current destination and `WorkbenchTaskPanel -> WorkbenchForm` contains the transient creation/configuration task; Astryx field-owning controls are leaves and `WorkbenchField` is only for a control without its own field shell |
 | Installation Settings | `WorkbenchAppShell -> WorkbenchSettingsLayout -> WorkbenchForm` + field-owning controls / Field fallback + Status/Notice/Confirmation; repositories, accounts, shared skills |
 | Project configuration | `WorkbenchAppShell -> WorkbenchSettingsLayout -> WorkbenchForm` with one routed Project identity; Models, Workflows and References are exclusive Form/configuration screens, never WorkItem lifecycle screens |
-| WorkItem shell | `WorkbenchAppShell -> WorkbenchWorkItemShell -> WorkbenchIdentity + WorkbenchRail + one primary composition + optional WorkbenchContextPanel` |
+| WorkItem shell | `WorkbenchAppShell -> WorkbenchToolbar(WorkItem target hosting WorkbenchIdentity) + WorkbenchWorkItemShell(WorkbenchRail + one primary composition + optional WorkbenchContextPanel)` |
 | Work request/lifecycle document | direct `WorkbenchDocument` composition with DESIGN-authorized `WorkbenchFacts` and one specialized document/editor content leaf; where the selected/current Document interaction has genuine human attention, the Document owner may compose the one optional `WorkbenchAttention` region defined by its exact interaction contract; no generic `WorkbenchSelector` or outer workflow wrapper |
 | Active/historical STAGE Run | direct `WorkbenchDialogue`; current human-action feedback/composer/state remains Dialogue-owned, while historical current-owner return uses the one explicitly authorized attention/action treatment outside the transcript only when that return is genuinely current |
 | Proposal / Readiness / Approval / Acceptance | one direct `WorkbenchReview` primary composition built from one `WorkbenchReviewVerdict` plus DESIGN-declared `WorkbenchReviewSection` children; structured facts use `WorkbenchFacts`, repeated package/history/evidence access uses `WorkbenchResourceList`, Proposal mutation content uses the approved document-change specialist, exact technical identity routes to WorkItem Context/Evidence, and REQUIRED_INPUT in Readiness replaces Review with Dialogue for that turn; no arbitrary body hierarchy, selector/disclosure/outer `WorkbenchSurface`/`WorkbenchAttention` wrapper |
@@ -1357,17 +1368,17 @@ The following matrix covers the PR #59 production TSX renderers plus the two exp
 
 | Production renderer | Target UI-language coverage | Current mechanism specifically superseded where applicable |
 |---|---|---|
-| `app.tsx` | Layout, Toolbar, UtilityLink, TaskPanel, Confirmation, Notice/State + approved theme choice leaf | direct Drawer/AlertDialog and bespoke theme/account utility chrome |
+| `app.tsx` | Layout, Toolbar with WorkItem-only title target and Project Configure link, UtilityLink, TaskPanel, Confirmation, Notice/State + theme choice leaf | second WorkItem header, direct Drawer/AlertDialog or bespoke utility chrome |
 | `SettingsWorkspace.tsx` | Installation Settings only: SettingsLayout + Form + field-owning controls / Field fallback + SectionHeader + Status/Notice + Confirmation + Action | bespoke settings sidebar/buttons/cards/form controls |
 | `ProjectConfigurationWorkspace.tsx` (S-05 new) | selected READY Project/root from application route, single Models/Workflows/References navigation with existing SettingsLayout, no editor-local Project picker | duplicate installation Settings editor or new Project registry |
 | `ProjectReferenceSettings.tsx` (S-05 new) | Project-only STAGE external-reference grant Form using existing OrderConfig expected-SHA mutation | global reference-root editor in RepositorySettings or separate writer |
 | `AgentInstructionsSettings.tsx` | shared Form/embedded MarkdownEditor editing behavior consumed separately by installation Skill library and Project Workflows; category/role peers and fieldGroups under D05.3/5, same whole-document expected-SHA custody | feature-owned selection/editor columns, repeat-row mechanics, operational MasterDetail in Settings, competing persistent navigation, nested sections, facts-first detail, fractional/clipped editor, duplicate form/Save and shadow instruction store |
 | `OpenCodeAccountSettings.tsx` | Form + Astryx field-owning controls / Field fallback + SectionHeader + Status/Notice + Confirmation + Action/ResourceRow | bespoke account rows/input styling and direct AlertDialog |
 | `CreateWorkItem.tsx` | TaskPanel header/body/footer + Astryx field-owning controls / Field fallback + Status/Notice | raw feature-styled select/input/form spacing; Form actions inside Dialog body; local Technical-details disclosure |
-| `WorkItemQueue.tsx` | Surface + Table + Status + Action | direct table grammar plus feature-owned responsive row styling |
-| `WorkItemWorkspace.tsx` | Identity + Rail + Confirmation + canonical primary composition | native workflow buttons, identity grid and direct AlertDialog |
-| `WorkItemIdentityRow.tsx` | thin identity adapter -> `WorkbenchIdentity` | no independent identity grid/chrome; adapter remains state/policy-free |
-| `WorkflowRail.tsx` | thin workflow-navigation adapter -> `WorkbenchRail` | no independent rail geometry/status styling or responsive ownership |
+| `WorkItemQueue.tsx` | Surface + WorkbenchSectionHeader(level 1) + Table + Status + Action, with a single page heading | orphan screen-level `h3`, direct table grammar or feature-owned responsive row styling |
+| `WorkItemWorkspace.tsx` | WorkItem-owned title/editor/Context/Archive subtree portaled to Toolbar target + Rail/Confirmation + canonical primary material | duplicate identity row, generic current-owner Start banner, independently inferred rail command or native workflow buttons |
+| `WorkItemIdentityRow.tsx` | thin identity adapter -> `WorkbenchIdentity` inside the toolbar target | no standalone identity header, mutation or duplicated WorkItem title |
+| `WorkflowRail.tsx` | thin stage-label/marker/admitted-command adapter -> `WorkbenchRail` with independent Inspect/command controls | no eligibility decision, hidden mutation-on-select or own rail geometry |
 | `PreSignoffStageWorkspace.tsx` | direct canonical Document/Dialogue/Review/Evidence/State selection and composition; subordinate attempts/upstream/evidence use interaction-specific resources/actions only | generic workflow-step frame/summary; heterogeneous workflow-material selector; count-selected side index; duplicate Supporting-material/history disclosure |
 | `ActivityWorkspace.tsx` | Dialogue + Status/Notice + Timeline + Action; selected technical identity routes to Context | bespoke dialogue heading/composer geometry; local Technical-details disclosure |
 | `ActivityComposer.tsx` | Dialogue composer slot + approved Chat leaf + Notice/State | feature-level composer layout |
@@ -1629,7 +1640,7 @@ Current implementation evidence shows that `WorkItemWorkspace.tsx` contains seve
 The target ownership is:
 
 - `WorkItemWorkspace.tsx` — selected WorkItem workflow composition, subordinate canonical queries, dirty-buffer selection guard and step dispatch;
-- `WorkItemIdentityRow.tsx` — pure WorkItem adapter over `WorkbenchIdentity`; title/status/utilities and mutations/state are supplied by the parent, while three-group geometry remains primitive-owned;
+- `WorkItemIdentityRow.tsx` — pure WorkItem adapter over `WorkbenchIdentity`; title/editor/Context/Archive state and mutation handlers remain in its parent and the primitive renders as a compact in-toolbar grouping, never a separate three-column band;
 - `WorkflowRail.tsx` — pure adapter from the canonical `deriveWorkflowRail(...)` projection into `WorkbenchRail`; it owns labels/accessibility wiring only and contains no reach/current-marker policy;
 - `WorkflowStepFrame.tsx` / `WorkflowMaterialSelector.tsx` — required absent; their generic workflow-summary/material-selection responsibilities are superseded and may not be recreated under another name;
 - `ActivityWorkspace.tsx` / `ActivityComposer.tsx` — dialogue content/admitted-interaction adapters over `WorkbenchDialogue`; transcript/composer geometry remains primitive-owned;
@@ -1648,7 +1659,7 @@ Proposal, Readiness and Approval map into `WorkbenchReview`; they do not reuse a
 
 Implementation maps into `WorkbenchMasterDetail`; feature code does not create its own persistent grid columns.
 
-`WorkbenchAppShell` owns application-global outer topology. `WorkbenchWorkItemShell` owns selected-WorkItem identity/rail/primary/Context placement and consumes the single responsive-class owner; `WorkbenchContextPanel` owns only the Context body/close affordance. `WorkItemWorkspace.tsx` owns the Context open/close boolean and supplies a true toggle. No deleted `WorkbenchLayout` responsibility survives as a hidden compatibility owner.
+`WorkbenchAppShell` owns application-global toolbar/topology, including the selected WorkItem's portal-hosted identity; `WorkbenchWorkItemShell` owns only the selected WorkItem's rail/primary/Context placement and consumes the single responsive-class owner. `WorkbenchContextPanel` owns only the Context body/close affordance. `WorkItemWorkspace.tsx` owns the Context open/close boolean and supplies a true toggle. No deleted `WorkbenchLayout` responsibility survives as a hidden compatibility owner.
 
 Dirty/destructive navigation confirmation uses `WorkbenchConfirmation`; the navigation guard owns the policy/state while the primitive owns modal interaction mechanics.
 
@@ -1953,7 +1964,7 @@ Browser tests prove all `GW-DOC-WORKBENCH-UX-V2 §23` certification scenarios, i
 - stable Implementation master width;
 - Readiness/Approval review hierarchy without generic side-index dominance;
 - explicit open **and close** Context behavior;
-- wide identity-row three-group geometry;
+- merged toolbar with one WorkItem title/editor, Context/Archive and global utilities without a second identity row, and ten independently accessible stage Inspect/admitted-command targets;
 - Dialogue transcript/composer geometry remains stable across active/historical state and wide/medium/narrow recomposition; absence of an admissible composer does not create another screen topology;
 - dirty/destructive confirmation uses one accessible modal mechanic with focus return and leaves the underlying primary screen mounted;
 - every P3 primary interaction class and auxiliary class is exercised through its §8.15 canonical primitive composition;
@@ -1962,7 +1973,7 @@ Browser tests prove all `GW-DOC-WORKBENCH-UX-V2 §23` certification scenarios, i
 - form labels/help/errors, status/notices, operational tables, timeline rows, disclosure and task-panel/confirmation interaction are visually and keyboard consistent across representative services;
 - Astryx-backed primitives preserve the pinned foundation behavior: one primary action, focus-retaining loading/disabled actions, correct field ownership, visible Drawer close/focus return, Dialog form-dismissal safety, AlertDialog pending-action behavior, sparse Badge use and non-duplicated Banner announcements;
 - lifecycle rail certification proves it is neither SegmentedControl nor Stepper and still exposes all ten canonical stages accessibly;
-- typography/readable measures, compact control/row density and focus indicators remain within `GW-DOC-WORKBENCH-THEME-V1` token roles at wide/medium/narrow widths;
+- one true page/WorkItem `h1` and subordinate headings through `WorkbenchSectionHeader` with an explicit semantic level, preserving typography/readable measures, density and focus indicators under `GW-DOC-WORKBENCH-THEME-V1` at wide/medium/narrow widths;
 - responsive continuity with no page-level horizontal overflow for current action/identity.
 
 ### 14.6 Architecture fitness

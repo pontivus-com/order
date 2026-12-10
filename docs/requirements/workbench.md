@@ -193,7 +193,7 @@ For each of the ten lifecycle stages it presents:
 
 The rail summary never replaces the detailed owning material. It gives continuous lifecycle orientation while the current-attention surface explains the exact cause and action.
 
-Historical and unreached cells do not acquire pseudo-current blocker/processing markers from old Runs or artifacts.
+Historical and unreached cells do not acquire pseudo-current blocker/processing markers from old Runs or artifacts. When a direct stage command is canonically admitted it is a **separate control** whose eligibility and dispatch come from the existing command owner, not from the read-only rail projection. Selecting a stage for inspection is observational and never executes that command.
 
 ## 4. Global workflow invariants
 
@@ -510,12 +510,13 @@ The Workbench is a dense productivity surface, not a dashboard and not a stack o
 The visual grammar is:
 
 ~~~text
-application toolbar
-work-item identity row
-workflow rail
-primary task surface
-optional on-demand context
+application toolbar: global orientation + selected WorkItem identity/actions when present
+workflow rail: ten stage inspection targets + separately admitted direct commands (WorkItem only)
+primary task surface: one selected interaction and its own editing/decision controls
+optional on-demand Context: WorkItem technical inspection
 ~~~
+
+The selected WorkItem adds **no separate identity row** beneath the application toolbar. Queue, Installation Settings and Project configuration do not render the workflow rail. The app shell remains one persistent outer topology; each destination composes only its own authorized regions.
 
 Queue, WorkItem, Installation Settings and Project configuration are exclusive destinations in this one shell. Project configuration is a Form/configuration screen, not a WorkItem lifecycle rail or Context. No second persistent outer navigation layer is permitted.
 
@@ -548,51 +549,39 @@ The following are prohibited:
 
 A layout region may change only when the operator intentionally opens/closes a secondary surface or when the viewport crosses a responsive layout class.
 
-### 11.2 WorkItem identity row
+### 11.2 Functional placement in the merged Workbench
 
-The identity row is one compact stable-height row.
+The **two persistent upper regions** above a selected WorkItem's primary task are one combined application/WorkItem toolbar and the ten-stage workflow rail. Removing the former identity row changes placement, not functional ownership, availability, admission, confirmation or history. The WorkItem's title and editor remain WorkItem-owned; its errors remain legible in that interaction without creating a second persistent header.
 
-It contains only:
+| Function | Single visible/on-demand location | Required preservation |
+|---|---|---|
+| Product identity, queue/back navigation and current destination | Existing application toolbar orientation/current-destination region | Back returns to the same Project queue; no WorkItem retargeting. |
+| Registered Project identity, switch and **Configure Project** | Toolbar Project context | Available even with one Project; guarded switch, without a second editor Project picker. |
+| WorkItem title, kind/concise orientation, title Edit/Save/Cancel | **Same toolbar current-destination region**, with inline editor replacing the title | One title/editor owner; retain source-SHA conflict, draft, pending, feedback and focus; no extra identity band. |
+| WorkItem **Context** open/close, **Archive/Restore** | Toolbar WorkItem utility group adjacent to title | Preserve confirmation, archived/run/dirty restrictions and accessible Context close. |
+| OpenCode account/readiness, Installation Settings and System/Light/Dark | Toolbar's existing global utility group | Available from all destinations, using constrained-width overflow rather than another row. |
+| Queue search, filter, archived visibility, WorkItem list, New WorkItem | Queue primary content | Create or linked-remediation inputs, Cancel/Submit remain in the existing bounded TaskPanel; no lifecycle rail in Queue. |
+| Ten stages, reach/currentness and historical selection | WorkItem workflow rail | **Inspect [stage]** is observational; markers come from canonical lifecycle facts only. |
+| Admitted stage-level **Start Research / Retry / Resume / Reconcile** | Separate visibly labeled command **inside its exact stage rail cell**, next to independent Inspect | One admitted command and one dispatch owner; never an implicit stage-selection action or a duplicate Start/ready banner. |
+| Work request Markdown Edit/Save/Cancel, Git review/commit, source feedback | Work request Document/Markdown editor, its adjacent editor/Git controls and material feedback | Source Save and Git commit remain separate guarded effects; no permanent duplicate Git-status strip or loss of persisted Markdown. |
+| Research/R2/DESIGN/PLAN dialogue, prompt reply, Send/Cancel, attempts and Activity | Selected primary Dialogue with in-flow footer, subordinate Activity timeline/resources | Keep questions, current processing/proposal/blocker, historical access and transcript continuity; no second Conversation heading. |
+| Proposal document changes, inspect and human accept/revise/return | Proposal Review and owned decision region | Never move proposal adoption, evidence-dependent acceptance or consent into the rail. |
+| Readiness verdict/findings, Approval package/approver/sign-off | Each stage's primary Review and decision region | Keep package currentness, consent, signed controls and exact recovery with the Review owner. |
+| Implementation task selection, attempt, task actions/cancellation, validation/events/evidence | Implementation master/detail and selected task/evidence interaction | No task queue or manual QA commands in the lifecycle rail. |
+| Automatic QA/Acceptance result, hold/recovery, historical proof | Acceptance Review, selected hold interaction and Evidence | No synthetic manual Accept/Retest; only a separately admitted direct stage recovery may appear in rail. |
+| Complete outcome, resulting material and permitted follow-up | Complete terminal-result composition | No duplicated terminal status or invented rail command. |
+| IDs, hashes, raw paths, provider/Run diagnostics, inspected bytes | Intentionally opened WorkItem Context/Evidence or Installation Settings diagnostics | Human-facing blocker/action remains with the primary task rather than technical inspection. |
+| Shared installation capabilities vs productive Project-specific model/method/skill/reference edits | Installation Settings vs selected Project configuration Form | Existing navigation/Save owners, without WorkItem rail, global productive model or local Project selector. |
 
-- Back to queue;
-- WorkItem title/identity;
-- concise overall status where necessary;
-- true WorkItem-level utilities.
-
-It does not contain:
-
-- workflow-step navigation;
-- task-local Start/Retry/Resume;
-- document controls;
-- hashes;
-- paths;
-- project/schema dumps;
-- Run technical details.
-
-Long titles truncate rather than change row height.
+Commands remain with **the effect they own**: the rail contains only already-admitted direct stage commands; Document, Dialogue, Review, task/QA, confirmation and configuration effects remain at their current primary owners. No additional command eligibility or execution channel is created.
 
 ### 11.3 Workflow rail
 
-The workflow rail is the single persistent lifecycle navigation control.
+The rail is the one ten-stage lifecycle orientation and inspection region. Each stage cell has an explicitly named **Inspect [stage]** control. Mouse/keyboard activation selects the stage or its governed material and never dispatches a mutation. An eligible direct stage-level Start/Retry/Resume/Reconcile command appears **only as a separately labeled sibling target** in that stage's cell when the existing canonical admission policy permits it. Neither the marker nor inspection label triggers the command; nested buttons, hidden action-on-select, menu-only Start and detached duplicate Start banners are prohibited.
 
-On wide workbench layouts it uses stable step cells across the available rail. The current/reached/unreached visual state must not change cell width.
+Readiness/reach/currentness are canonical read-only projections and never determine mutation eligibility. Required-input replies, proposal/Approval decisions, source/Git edits, task-specific commands, QA settlement and technical inspection retain their §11.2 owners. The current blocker/evidence-dependent human decision stays visible and reachable while historical material is inspected. No historical stage acquires mutation from selection.
 
-The rail shows ordinary-language stages:
-
-- Work request;
-- Research;
-- Requirements;
-- Solution design;
-- Implementation plan;
-- Readiness review;
-- Approval;
-- Implementation;
-- Acceptance;
-- Complete.
-
-Step selection is non-mutating inspection.
-
-On constrained widths the same rail may become horizontally scrollable or compact, but individual step geometry remains predictable and the rail does not become a wrapping multi-row navigation block.
+Wide rail cells remain equal in geometry even when direct command visibility changes; at constrained widths the rail scrolls horizontally and does not wrap. Inspect and command are independently focusable/keyboard-operable with distinct verb/object accessible names and ordinary readable control typography. The rail is neither Stepper nor SegmentedControl.
 
 ### 11.4 No conditional pre-signoff side rail
 
