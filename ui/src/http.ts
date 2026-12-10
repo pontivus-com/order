@@ -1,7 +1,11 @@
+import { z } from "zod";
 import {
   AbsoluteDirectoryPathSchema,
+  type AbsoluteDirectoryPath,
   type ActivateOpenCodeAccount,
   ActivateOpenCodeAccountSchema,
+  type AgentInstructionsConfigV3,
+  AgentInstructionsConfigV3Schema,
   type AgentInstructionsPut,
   AgentInstructionsPutSchema,
   type AgentInstructionsState,
@@ -37,6 +41,7 @@ import {
   ExpectedHashWriteResultSchema,
   type InstallationReadiness,
   InstallationReadinessSchema,
+  InstructionModelReadinessSchema,
   type MigrateWorkItemDocumentRoot,
   MigrateWorkItemDocumentRootSchema,
   type OpenCodeAccountId,
@@ -49,10 +54,16 @@ import {
   OpenCodeModelRefSchema,
   type OrderConfigState,
   OrderConfigStateSchema,
+  type OrderConfigV5State,
+  OrderConfigV5StateSchema,
   type OrderHttpError,
   OrderHttpErrorSchema,
+  type ProjectId,
+  ProjectIdSchema,
   type ProjectManifest,
   ProjectManifestSchema,
+  type ProjectReference,
+  ProjectReferenceSchema,
   QaPrepareTestCopyCommandSchema,
   QaReanalysisCommandSchema,
   QaResumeCommandSchema,
@@ -82,10 +93,6 @@ import {
   StartOpenCodeAccountLoginSchema,
   type StartWorkItemRun,
   StartWorkItemRunSchema,
-  type UpdateConfiguredModel,
-  UpdateConfiguredModelSchema,
-  type UpdateReferenceRoots,
-  UpdateReferenceRootsSchema,
   type UpdateRepositoryGitIdentity,
   UpdateRepositoryGitIdentitySchema,
   type UpdateWorkItemTitle,
@@ -673,6 +680,56 @@ export const putAgentInstructions = async (input: AgentInstructionsPut): Promise
     await json("/api/settings/agent-instructions", mutation("PUT", AgentInstructionsPutSchema.parse(input))),
   );
 
+/**
+ * S-03/S-05: strict v3 instruction state. The server returns the canonical v3
+ * configuration; with an exact ProjectId and canonical root it also returns the
+ * per-Project model readiness projection. Both query arguments are required
+ * together — one alone is refused rather than falling back to a global view.
+ */
+const ProjectInstructionStateSchema = z.strictObject({
+  configuration: AgentInstructionsConfigV3Schema,
+  sha256: Sha256Schema,
+  modelReadiness: InstructionModelReadinessSchema.optional(),
+});
+export type ProjectInstructionState = Readonly<z.infer<typeof ProjectInstructionStateSchema>>;
+
+export const getProjectAgentInstructionsState = async (
+  projectId: ProjectId | null = null,
+  repositoryRoot: AbsoluteDirectoryPath | null = null,
+): Promise<ProjectInstructionState> => {
+  if ((projectId === null) !== (repositoryRoot === null)) {
+    throw new TypeError("Project instruction readiness requires both projectId and repositoryRoot");
+  }
+  const query =
+    projectId === null || repositoryRoot === null
+      ? ""
+      : `?${new URLSearchParams({
+          projectId: ProjectIdSchema.parse(projectId),
+          repositoryRoot: AbsoluteDirectoryPathSchema.parse(repositoryRoot),
+        }).toString()}`;
+  return ProjectInstructionStateSchema.parse(await json(`/api/settings/agent-instructions${query}`));
+};
+
+/**
+ * The one model/workflow edit transport: a whole strict v3 document plus the
+ * instruction Settings expected SHA. The Project identity is already fenced
+ * inside that document's exact Project row; no separate global model write and
+ * no OrderConfig mutation is performed here.
+ */
+export const putProjectAgentInstructions = async (
+  configuration: AgentInstructionsConfigV3,
+  expectedSha256: Sha256,
+): Promise<ProjectInstructionState> =>
+  ProjectInstructionStateSchema.parse(
+    await json(
+      "/api/settings/agent-instructions",
+      mutation("PUT", {
+        configuration: AgentInstructionsConfigV3Schema.parse(configuration),
+        expectedSha256: Sha256Schema.parse(expectedSha256),
+      }),
+    ),
+  );
+
 export const getInstallationReadiness = async (): Promise<InstallationReadiness> =>
   InstallationReadinessSchema.parse(await json("/api/settings/readiness"));
 
@@ -712,20 +769,38 @@ export const updateRepositoryGitIdentity = async (
 export const disconnectRepository = async (input: DisconnectRepository) =>
   await json("/api/settings/repositories/disconnect", mutation("POST", DisconnectRepositorySchema.parse(input)));
 
-const activatedConfigState = (response: unknown): OrderConfigState => {
+const activatedConfigState = (response: unknown): OrderConfigV5State => {
   if (typeof response !== "object" || response === null || !("configState" in response)) {
     throw new TypeError("Settings activation response has no configuration state");
   }
-  return OrderConfigStateSchema.parse(response.configState);
+  return OrderConfigV5StateSchema.parse(response.configState);
 };
 
-export const updateConfiguredModel = async (input: UpdateConfiguredModel): Promise<OrderConfigState> =>
-  activatedConfigState(await json("/api/settings/model", mutation("PUT", UpdateConfiguredModelSchema.parse(input))));
+/**
+ * S-03/S-05: the only reference edit transport. It carries one exact
+ * ProjectId/canonical-root grant and the OrderConfig expected SHA; there is no
+ * global reference-root write and no cross-file atomic Save.
+ */
+export type ProjectReferenceSave = Readonly<{
+  projectId: ProjectId;
+  repositoryRoot: AbsoluteDirectoryPath;
+  referenceRoots: readonly AbsoluteDirectoryPath[];
+  expectedConfigSha256: Sha256;
+}>;
 
-export const updateReferenceRoots = async (input: UpdateReferenceRoots): Promise<OrderConfigState> =>
-  activatedConfigState(
-    await json("/api/settings/reference-roots", mutation("PUT", UpdateReferenceRootsSchema.parse(input))),
+export const saveProjectReferences = async (input: ProjectReferenceSave): Promise<OrderConfigV5State> => {
+  const grant: ProjectReference = ProjectReferenceSchema.parse({
+    projectId: input.projectId,
+    repositoryRoot: input.repositoryRoot,
+    referenceRoots: input.referenceRoots,
+  });
+  return activatedConfigState(
+    await json(
+      "/api/settings/reference-roots",
+      mutation("PUT", { ...grant, expectedConfigSha256: Sha256Schema.parse(input.expectedConfigSha256) }),
+    ),
   );
+};
 
 export const migrateWorkItemDocumentRoot = async (
   input: MigrateWorkItemDocumentRoot,

@@ -4,12 +4,15 @@ import {
   terminalExecutionMembers,
 } from "../../src/core/candidate-verification";
 import type {
+  AbsoluteDirectoryPath,
   Approval,
   ArtifactRef,
   CandidateReviewEvent,
   EvidencePath,
   ExecutionTask,
   InstallationReadinessBlocker,
+  InstructionModelReadiness,
+  ProjectId,
   Run,
   RunEvent,
   RunEventId,
@@ -26,6 +29,11 @@ import {
   type ExecutionTaskStateTag,
   reachStateForStage,
 } from "../../src/core/workflow-observation";
+import type {
+  InstallationSettingsSection,
+  InstalledProjectStatus,
+  ProjectConfigurationSection,
+} from "./settings-queries.ts";
 
 type StageCompletionEvent = Extract<RunEvent["event"], { readonly tag: "STAGE_COMPLETED" }>;
 type ReadinessOutcome = Extract<StageCompletionEvent["completion"], { readonly stage: "R3" }>["outcome"];
@@ -103,14 +111,86 @@ export const stageCompletionProductLabel = (completion: StageCompletionEvent["co
   }
 };
 
+// Legacy installation-only vocabulary retained for the existing readiness
+// notice callers; Project recovery destinations use the typed owner below.
 export type SettingsDestination = "repositories" | "opencode" | "model";
 
-export const settingsDestinationForReadinessBlocker = (blocker: InstallationReadinessBlocker): SettingsDestination =>
-  blocker === "OPENCODE_ACCOUNT_REQUIRED" || blocker === "OPENCODE_ACCOUNT_OBSERVATION_FAILED"
-    ? "opencode"
-    : blocker === "MODEL_INVALID" || blocker === "OPENCODE_MODEL_OBSERVATION_FAILED"
-      ? "model"
-      : "repositories";
+/** Exact selected-Project identity required before any Project recovery link is produced. */
+export type ProjectRecoveryTarget = Readonly<{
+  projectId: ProjectId;
+  repositoryRoot: AbsoluteDirectoryPath;
+}>;
+
+export type ReadinessRecoveryDestination =
+  | Readonly<{ owner: "INSTALLATION"; section: InstallationSettingsSection }>
+  | Readonly<{
+      owner: "PROJECT";
+      section: ProjectConfigurationSection;
+      project: ProjectRecoveryTarget;
+    }>;
+
+/**
+ * GW-DOC-INSTALLATION-READINESS §7/D05.5 — the ONE readiness -> recovery
+ * mapping. It consumes the released InstallationReadinessBlocker vocabulary,
+ * which is also the vocabulary of the released per-Project blocker projection.
+ * Installation concerns go to Installation Settings; a model/reference concern
+ * reaches Project configuration only with the exact registered ProjectId and
+ * canonical root supplied by the caller. There is no global productive fallback
+ * and no second readiness rule.
+ */
+export const readinessRecoveryDestination = (
+  blocker: InstallationReadinessBlocker,
+  project: ProjectRecoveryTarget | null = null,
+): ReadinessRecoveryDestination => {
+  switch (blocker) {
+    case "REPOSITORY_REQUIRED":
+    case "REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION":
+    case "REPOSITORY_GIT_IDENTITY_REQUIRED":
+    case "ORDER_AUTHORITY_REQUIRED":
+      return { owner: "INSTALLATION", section: "repositories" };
+    case "OPENCODE_ACCOUNT_REQUIRED":
+    case "OPENCODE_ACCOUNT_OBSERVATION_FAILED":
+    case "OPENCODE_MODEL_OBSERVATION_FAILED":
+      return { owner: "INSTALLATION", section: "opencode" };
+    case "MODEL_INVALID":
+      // With no exact Project target this is an installation/provider concern,
+      // never a global productive model editor.
+      return project === null
+        ? { owner: "INSTALLATION", section: "opencode" }
+        : { owner: "PROJECT", section: "models", project };
+    case "REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION":
+      return project === null
+        ? { owner: "INSTALLATION", section: "repositories" }
+        : { owner: "PROJECT", section: "references", project };
+  }
+};
+
+/** Legacy installation-only view, now derived from the one mapping above. */
+export const settingsDestinationForReadinessBlocker = (blocker: InstallationReadinessBlocker): SettingsDestination => {
+  const section = readinessRecoveryDestination(blocker, null).section;
+  return section === "opencode" || section === "repositories" ? section : "model";
+};
+
+/** Per-Project model readiness: a missing local selection recovers to that Project's Models. */
+export const projectModelReadinessRecovery = (
+  target: ProjectRecoveryTarget,
+  readiness: InstructionModelReadiness,
+): ReadinessRecoveryDestination | null =>
+  readiness.assignments.some((assignment) => assignment.origin === "MISSING")
+    ? { owner: "PROJECT", section: "models", project: target }
+    : null;
+
+/** READY / ATTENTION / disconnected recovery from the exact installed-project view. */
+export const installedProjectReadinessRecovery = (
+  status: InstalledProjectStatus,
+  target: ProjectRecoveryTarget,
+  readiness: InstructionModelReadiness | null,
+): ReadinessRecoveryDestination | null => {
+  if (status === "DISCONNECTED" || status === "ATTENTION") {
+    return { owner: "INSTALLATION", section: "repositories" };
+  }
+  return readiness === null ? null : projectModelReadinessRecovery(target, readiness);
+};
 
 export const installationReadinessBlockerText = (blocker: InstallationReadinessBlocker): string => {
   switch (blocker) {

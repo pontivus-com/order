@@ -1,3 +1,4 @@
+import { type ProjectEffectiveMethodInput, previewProjectEffectiveMethod } from "../../src/core/agent-instructions.ts";
 import {
   type EvidencePath,
   type EvidenceRef,
@@ -268,3 +269,28 @@ export const readTurnModelSelection = (bytes: Uint8Array): EffectiveModelSelecti
     ? null
     : { model: prepared.model, origin: prepared.modelOrigin };
 };
+
+/**
+ * Settings effective-method preview. This delegates to the one S-01 pure
+ * Project-effective selector: no second config matcher, no DTO, no Run effect
+ * and no persistence. A Project id is admissible only with its exact canonical
+ * root; the selector itself refuses a reused id from a different root.
+ */
+export const projectEffectiveMethodPreview = (input: ProjectEffectiveMethodInput) =>
+  previewProjectEffectiveMethod(input);
+
+/**
+ * Retained Run inspection reports only what the canonical bound evidence
+ * actually recorded. An absent binding/turn record yields null — it is never
+ * back-filled from the pending draft or from a newer global default.
+ */
+export const retainedRunInspection = (
+  bindingBytes: Uint8Array | null,
+  turnBytes: Uint8Array | null,
+): Readonly<{
+  binding: ReturnType<typeof parseInstructionBindingEvidence>;
+  turn: EffectiveModelSelection | null;
+}> => ({
+  binding: bindingBytes === null ? null : parseInstructionBindingEvidence(bindingBytes),
+  turn: turnBytes === null ? null : readTurnModelSelection(turnBytes),
+});

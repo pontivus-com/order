@@ -5,6 +5,8 @@ import {
   type AgentInstructionsConfig,
   AgentInstructionsConfigSchema,
   type AgentInstructionsConfigV2,
+  type AgentInstructionsConfigV3,
+  AgentInstructionsConfigV3Schema,
   AgentInstructionsPutSchema,
   type ExpectedHashWriteResult,
   type Sha256,
@@ -53,26 +55,43 @@ export const invalidateInstructions = (queryClient: ReturnType<typeof useQueryCl
   void queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.settingsAgentInstructions }).catch(() => {});
 };
 
-// Both configuration editors use the same parsed PUT/readback boundary. A
-// rejected busy admission is not staleness, and unavailable evidence is not
-// permission to replay a write.
+// Both configuration editors use the same parsed PUT/readback boundary and the
+// same expected-SHA custody. A rejected busy admission is not staleness, and
+// unavailable evidence is not permission to replay a write. Strict v3 Project
+// configuration is written through the v3 transport with the same owner —
+// there is no second persistence owner and no cross-file atomic Save.
+const canonicalConfigJson = (configuration: AgentInstructionsConfig | AgentInstructionsConfigV3): string =>
+  JSON.stringify(
+    configuration.version === 3
+      ? AgentInstructionsConfigV3Schema.parse(configuration)
+      : AgentInstructionsConfigSchema.parse(configuration),
+  );
+
 export const saveConfiguration = async (
   queryClient: ReturnType<typeof useQueryClient>,
-  configuration: AgentInstructionsConfig,
+  configuration: AgentInstructionsConfig | AgentInstructionsConfigV3,
   expectedSha256: Sha256,
   onUncertain: () => void,
 ): Promise<ExpectedHashWriteResult> => {
-  const input = AgentInstructionsPutSchema.parse({ configuration, expectedSha256 });
   const queryKey = workbenchQueryKeys.settingsAgentInstructions;
   await queryClient.cancelQueries({ queryKey });
-  let updated: Awaited<ReturnType<typeof api.putAgentInstructions>>;
+  const submitted = canonicalConfigJson(configuration);
+  let updated: Awaited<ReturnType<typeof api.putAgentInstructions | typeof api.putProjectAgentInstructions>>;
   try {
-    updated = await api.putAgentInstructions(input);
+    updated =
+      configuration.version === 3
+        ? await api.putProjectAgentInstructions(configuration, expectedSha256)
+        : await api.putAgentInstructions(AgentInstructionsPutSchema.parse({ configuration, expectedSha256 }));
   } catch (error) {
     if (api.isCurrentStateConflict(error)) {
-      let observed: Awaited<ReturnType<typeof api.getAgentInstructionsState>>;
+      let observed: Awaited<
+        ReturnType<typeof api.getAgentInstructionsState | typeof api.getProjectAgentInstructionsState>
+      >;
       try {
-        observed = await api.getAgentInstructionsState();
+        observed =
+          configuration.version === 3
+            ? await api.getProjectAgentInstructionsState()
+            : await api.getAgentInstructionsState();
       } catch {
         onUncertain();
         throw new Error("Configuration readback unavailable. The attempted draft has been retained.", { cause: error });
@@ -89,10 +108,7 @@ export const saveConfiguration = async (
   }
   // Both values pass the same closed schema, which reconstructs every object
   // in declared field order. Compare the typed values, not persistence bytes.
-  if (
-    JSON.stringify(AgentInstructionsConfigSchema.parse(updated.configuration)) !==
-    JSON.stringify(AgentInstructionsConfigSchema.parse(input.configuration))
-  ) {
+  if (canonicalConfigJson(updated.configuration) !== submitted) {
     onUncertain();
     throw new Error(
       "The returned configuration does not match the submitted configuration. Reload to reconcile the write.",
