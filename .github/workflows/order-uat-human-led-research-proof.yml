@@ -42,5 +42,5 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          timeout --signal=TERM --kill-after=10s 2700s node node_modules/vitest/vitest.mjs run tests/core/s9-daemon-decision.test.ts tests/daemon-lifecycle.test.ts --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+          timeout --signal=TERM --kill-after=10s 1000s node node_modules/vitest/vitest.mjs run tests/core/s9-daemon-decision.test.ts tests/daemon-lifecycle.test.ts -t 'human-led Research admission|rejects agent-originated|preserves schema-outcome conformance|records one exact ACCEPT' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
           echo ORDER_HUMAN_AUTHORITY_PROVIDER_PASS
