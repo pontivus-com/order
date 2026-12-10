@@ -304,6 +304,34 @@ const server = Bun.serve({
 
     if (request.method === "POST" && suffix === "prompt") {
       const body = await request.json();
+      if (config.externalReadProbe) {
+        // Enforce the exact external_directory rules the production shell bound
+        // to this provider session. A marker outside the admitted Project grant
+        // is refused by the provider workspace, not merely omitted from a rule
+        // list assertion.
+        const rules = session.permissions ?? [];
+        const attempts = [];
+        for (const [name, marker] of Object.entries(config.externalReadProbe.markers)) {
+          const allowed = rules.some((rule) =>
+            rule.action === "external_directory" &&
+            rule.effect === "allow" &&
+            marker.startsWith(rule.resource.replace(/\\*$/, "")),
+          );
+          try {
+            if (!allowed) throw new Error("external_directory read denied: " + marker);
+            attempts.push({ name, path: marker, allowed: true, read: readFileSync(marker, "utf8").trim() });
+          } catch (error) {
+            attempts.push({
+              name,
+              path: marker,
+              allowed: false,
+              read: null,
+              denial: error instanceof Error ? error.message : String(error),
+            });
+          }
+        }
+        writeFileSync(config.externalReadProbe.recordPath, JSON.stringify(attempts));
+      }
       promptCounter += 1;
       if (config.promptRecordPath) {
         writeFileSync(config.promptRecordPath, JSON.stringify({ count: promptCounter, body }));
@@ -429,6 +457,92 @@ const providerEnvironment = (binary: string): Record<string, string> => ({
   PONTIVUS_ORDER_OPENCODE_BIN: binary,
   OPENAI_API_KEY: "must-not-leak",
 });
+
+/**
+ * Bun-only A/B STAGE isolation scenario. It writes a real v5 OrderConfig,
+ * selects each Run Project's grant by exact ProjectId + canonical Git root,
+ * and drives the real production admission/turn against a provider that
+ * enforces the external_directory rules actually bound to its session.
+ */
+const projectIsolationScenarioSource = `
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  type ArtifactRef,
+  ArtifactRefSchema,
+  type OpenCodeModelRef,
+  OpenCodeModelRefSchema,
+} from "../src/core/contracts.ts";
+import { buildOrderConfig, readOrderConfig, writeOrderConfig } from "../src/shell/config.ts";
+import { admitProductiveOpenCode, stopOpenCodeServer } from "../src/shell/opencode.ts";
+import { runOpenCodeTurn } from "../src/shell/opencode-turn.ts";
+import { readWorkingTreeFile } from "../src/shell/repository.ts";
+import { sha256 } from "../src/shell/runtime.ts";
+
+const args = process.argv.slice(2);
+const [state, rootsRoot, workspaceA, workspaceB, binaryA, binaryB, recordA, recordB] = args;
+const MODEL: OpenCodeModelRef = OpenCodeModelRefSchema.parse({ providerID: "opencode", id: "glm-5.3-flash-free" });
+const RUN = { id: "run_11111111-1111-4111-8111-111111111111", contextHash: "sha256:" + "a".repeat(64) };
+const TRIGGER = "event_22222222-2222-4222-8222-222222222222";
+
+const roots = rootsRoot;
+mkdirSync(roots, { recursive: true });
+const repoA = join(roots, "repo-a");
+const repoB = join(roots, "repo-b");
+const refA = join(roots, "reference-a");
+const refB = join(roots, "reference-b");
+for (const root of [repoA, repoB, refA, refB]) mkdirSync(root, { recursive: true });
+writeFileSync(join(refA, "marker.txt"), "A reference evidence\\n");
+writeFileSync(join(refB, "marker.txt"), "B reference evidence\\n");
+writeFileSync(join(workspaceA, "AGENTS.md"), "# A authority\\n");
+writeFileSync(join(workspaceB, "AGENTS.md"), "# B authority\\n");
+
+writeOrderConfig(state, buildOrderConfig([repoA, repoB], [
+  { projectId: "project-a", repositoryRoot: repoA, referenceRoots: [refA] },
+  { projectId: "project-b", repositoryRoot: repoB, referenceRoots: [refB] },
+]));
+const config = readOrderConfig(state);
+const grantFor = (projectId: string, repositoryRoot: string) => {
+  const grants = config.projectReferences.filter(
+    (grant) => grant.projectId === projectId && grant.repositoryRoot === repositoryRoot,
+  );
+  if (grants.length !== 1) throw new Error("no unique v5 reference grant for exact Project/root");
+  return grants[0];
+};
+const artifactFor = (workspace: string): ArtifactRef => ArtifactRefSchema.parse({
+  id: "artifact_11111111-1111-4111-8111-111111111111",
+  workItemId: "work_11111111-1111-4111-8111-111111111111",
+  repositoryPath: "AGENTS.md",
+  role: "R1",
+  authorityLayer: "P1",
+  sha256: sha256(readWorkingTreeFile(workspace, "AGENTS.md")),
+  gitCommit: null,
+});
+const admit = async (workspace: string, binary: string, grant: { referenceRoots: readonly string[] }, recordPath: string) => {
+  const env = { ...process.env, PONTIVUS_ORDER_OPENCODE_BIN: binary };
+  const admission = await admitProductiveOpenCode(
+    state, workspace, MODEL, env, "STAGE", null, [artifactFor(workspace)], grant.referenceRoots,
+  );
+  try {
+    const events = await runOpenCodeTurn(
+      admission.server, admission.sessionId, RUN, TRIGGER, "STAGE", null, grant.referenceRoots,
+      "Return the canonical event array.", null, () => {},
+    );
+    const session = await admission.server.client.session.get({ sessionID: admission.sessionId });
+    return {
+      grantRoots: grant.referenceRoots,
+      permissions: session.permissions ?? [],
+      events,
+      probes: JSON.parse(readFileSync(recordPath, "utf8")),
+    };
+  } finally {
+    await stopOpenCodeServer(admission.server);
+  }
+};
+const a = await admit(workspaceA, binaryA, grantFor("project-a", repoA), recordA);
+const b = await admit(workspaceB, binaryB, grantFor("project-b", repoB), recordB);
+console.log(JSON.stringify({ version: config.version, grants: config.projectReferences, a, b }));
+`;
 
 const taskLiteral = `({
   id: "task_11111111-1111-4111-8111-111111111111",
@@ -857,6 +971,64 @@ describe("OpenCode shell", () => {
     expect(output.builder).not.toContainEqual(
       expect.objectContaining({ action: "external_directory" }),
     );
+  });
+
+  it("S-UAT-04 denies foreign Project references on productive turn", () => {
+    const state = tempDir("order-uat04-state-");
+    const rootsRoot = tempDir("order-uat04-roots-");
+    const workspaceA = tempDir("order-uat04-workspace-a-");
+    const workspaceB = tempDir("order-uat04-workspace-b-");
+    const markerA = join(rootsRoot, "reference-a", "marker.txt");
+    const markerB = join(rootsRoot, "reference-b", "marker.txt");
+    const recordA = join(state, "probe-a.json");
+    const recordB = join(state, "probe-b.json");
+    const binaryA = createFakeOpenCode(workspaceA, {
+      accountConnections: [
+        { type: "credential", id: "cred_uat_a", label: "A", method: "oauth" },
+      ],
+      externalReadProbe: { markers: { own: markerA, foreign: markerB }, recordPath: recordA },
+    });
+    const binaryB = createFakeOpenCode(workspaceB, {
+      accountConnections: [
+        { type: "credential", id: "cred_uat_b", label: "B", method: "oauth" },
+      ],
+      externalReadProbe: { markers: { own: markerB, foreign: markerA }, recordPath: recordB },
+    });
+    const scenario = join(state, "project-isolation-scenario.ts");
+    writeFileSync(scenario, projectIsolationScenarioSource.replaceAll("../src/", `${process.cwd()}/src/`));
+    const result = spawnSync(
+      "bun",
+      [scenario, state, rootsRoot, workspaceA, workspaceB, binaryA, binaryB, recordA, recordB],
+      { cwd: process.cwd(), encoding: "utf8" },
+    );
+    if (result.status !== 0) throw new Error(result.stderr || result.stdout);
+    type Probe = { name: string; path: string; allowed: boolean; read: string | null; denial?: string };
+    const output = JSON.parse(result.stdout.trim().split("\n").at(-1)!) as {
+      version: number;
+      grants: readonly { projectId: string; repositoryRoot: string; referenceRoots: readonly string[] }[];
+      a: { grantRoots: readonly string[]; permissions: readonly { action: string; resource: string; effect: string }[]; events: unknown[]; probes: readonly Probe[] };
+      b: { grantRoots: readonly string[]; permissions: readonly { action: string; resource: string; effect: string }[]; events: unknown[]; probes: readonly Probe[] };
+    };
+
+    expect(output.version).toBe(5);
+    expect(output.grants.map((grant) => grant.projectId).sort()).toEqual(["project-a", "project-b"]);
+    for (const side of ["a", "b"] as const) {
+      const admitted = output[side];
+      const own = admitted.probes.find((probe) => probe.name === "own");
+      const foreign = admitted.probes.find((probe) => probe.name === "foreign");
+      expect(own?.allowed).toBe(true);
+      expect(own?.read).toContain(side.toUpperCase() + " reference evidence");
+      expect(foreign?.allowed).toBe(false);
+      expect(foreign?.read).toBeNull();
+      expect(foreign?.denial).toContain("external_directory read denied");
+      expect(admitted.grantRoots).toEqual([admitted.probes.find((probe) => probe.name === "own")!.path.replace(/\/marker\.txt$/, "")]);
+      expect(admitted.permissions).toContainEqual({
+        action: "external_directory",
+        resource: admitted.grantRoots[0] + "/*",
+        effect: "allow",
+      });
+      expect(admitted.permissions.filter((rule) => rule.action === "external_directory")).toHaveLength(1);
+    }
   });
 
   it("exercises the productive-turn contract through the fake OpenCode fixture", () => {
