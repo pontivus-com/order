@@ -15,6 +15,7 @@ import type {
   ApprovalObservationOutput,
   CliGrammarOutput,
   ProspectiveClosureOutput,
+  ProjectReadinessIsolationOutput,
   ReadinessHttpOutput,
   ReferenceRootsOutput,
   SignedCriterionOutput,
@@ -188,5 +189,25 @@ describe("daemon control plane", () => {
     expect(output.ipv4).toMatchObject({ hostname: "127.0.0.1", port: 7347 });
     expect(output.ipv6).toMatchObject({ hostname: "::1", port: 7347 });
     expect(output.nonLoopbackRejected).toBe(true);
+  });
+
+  it("S-UAT-04 unavailable Project A does not block B", () => {
+    const repositoryA = createRepository("project-a");
+    const repositoryB = createRepository("project-b");
+    const state = tempDir("order-daemon-project-readiness-isolation-");
+    const binary = createFakeOpenCode();
+    const output = runScenario<ProjectReadinessIsolationOutput>(
+      "project-readiness-isolation",
+      [repositoryA, repositoryB, state],
+      providerEnvironment(binary, state),
+    );
+
+    expect(output.aModel).toBe("fixture-model-unavailable");
+    expect(output.bModel).toBe("glm-5.3-flash-free");
+    expect(output.aStageFailure).toContain("MODEL_INVALID");
+    expect(output.bStageFailure).toBeNull();
+    expect(output.bAdmittedWithoutA).toBe(true);
+    expect(output.aAbsentFromRegistry).toBe(true);
+    expect(output.bRoots).toEqual([repositoryB]);
   });
 });

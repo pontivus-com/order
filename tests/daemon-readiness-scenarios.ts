@@ -11,11 +11,15 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 
 import {
+  AgentInstructionsConfigV3Schema,
   AuthorityLayerSchema,
   ExecutionTaskIdSchema,
+  ProjectIdSchema,
+  ProjectWorkflowSettingsSchema,
   RepositoryPathSchema,
   WorkItemIdSchema,
   type ArtifactRef,
+  type OpenCodeModelRef,
   type WorkItemSchemaId,
 } from "../src/core/contracts.ts";
 import { type PreSignoffStage } from "../src/core/governance.ts";
@@ -41,11 +45,18 @@ import {
   observeCurrentApproval,
   startStageRun,
 } from "../src/daemon/coordinator.ts";
+import { agentInstructionsModelReadiness } from "../src/daemon/settings.ts";
 import { classifyHttpFailure, resolveDaemonBind } from "../src/daemon/server.ts";
+import { connectedRepositoryStates, requireStageRunReadiness } from "../src/daemon/settings-readiness.ts";
 import { stagePrompt } from "../src/daemon/stage-prompt.ts";
 import { appendRunEvent, insertRun, nextAttempt } from "../src/daemon/run.ts";
-import { type CoordinatorRuntime } from "../src/daemon/runtime.ts";
+import { createCoordinatorRuntimeOwner, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
 import { runCli } from "../src/cli.ts";
+import {
+  readAgentInstructionsState,
+  writeAgentInstructionsExpected,
+} from "../src/shell/agent-instructions-config.ts";
+import { buildOrderConfig, writeOrderConfig } from "../src/shell/config.ts";
 import { loadOrCreateDaemonToken, newRunEventId, newRunId, sha256Text } from "../src/shell/runtime.ts";
 import { resolveHeadCommit } from "../src/shell/repository.ts";
 import {
@@ -61,33 +72,82 @@ import {
   conformStage,
   prepareSignoffFixture,
   signOffFixture,
+  writeProjectScopedFixtureState,
 } from "./daemon-fixtures.ts";
+import {
+  buildProductiveBOrderConfig,
+  buildProjectScopedFixtures,
+  FIXTURE_MODEL_UNAVAILABLE,
+  FIXTURE_PROJECT_A_ID,
+  FIXTURE_PROJECT_B_ID,
+} from "./daemon-support.ts";
 
 const requireArg = (args: readonly string[], index: number): string => {
   const value = args[index];
   if (value === undefined) throw new TypeError(`scenario argument ${index} is required`);
   return value;
 };
+const failureOf = async (operation: () => Promise<unknown>): Promise<string | null> => {
+  try {
+    await operation();
+    return null;
+  } catch (error) {
+    return String(error);
+  }
+};
 
-const shellModel = { providerID: "opencode", id: "glm-5.3-flash-free" } as const;
+/** Historical v4 global-model preimage: read-only migration evidence only. It
+ *  is never a productive v5/v3 value or a global fallback. */
+const LEGACY_V4_GLOBAL_MODEL = { providerID: "opencode", id: "glm-5.3-flash-free" } as const;
+const shellModel: OpenCodeModelRef = { ...LEGACY_V4_GLOBAL_MODEL };
+const FIXTURE_PROJECT_ID = ProjectIdSchema.parse("fixture");
 
+/** One exact v3 Project row; no global model or referenceRoots. */
+const projectRow = (
+  projectId: typeof FIXTURE_PROJECT_ID,
+  repositoryRoot: string,
+  model: OpenCodeModelRef,
+) =>
+  ProjectWorkflowSettingsSchema.parse({
+    projectId,
+    repositoryRoot,
+    defaultModel: model,
+    assignmentOverrides: [],
+    assignmentModels: [],
+    promptOverrides: [],
+    skillOverrides: [],
+  });
+
+/** Strict v5 config + saved v3 Project row behind the runtime's historical
+ *  config type projection; the document itself has no global model/reference. */
 const runtimeFor = (
   database: Parameters<typeof createCoordinatorRuntime>[0],
   stateRoot: string,
   roots: readonly string[],
-  model: { providerID: string; id: string } | null = shellModel,
-): CoordinatorRuntime =>
-  createCoordinatorRuntime(
+  model: OpenCodeModelRef | null = shellModel,
+): CoordinatorRuntime => {
+  const root = roots[0];
+  if (root === undefined) throw new TypeError("readiness runtime requires one canonical root");
+  const config = buildOrderConfig(roots, [
+    { projectId: FIXTURE_PROJECT_ID, repositoryRoot: root, referenceRoots: [] },
+  ]);
+  writeOrderConfig(stateRoot, config);
+  if (model !== null) {
+    const current = readAgentInstructionsState(stateRoot);
+    const configuration = AgentInstructionsConfigV3Schema.parse({
+      ...current.configuration,
+      projectSettings: [projectRow(FIXTURE_PROJECT_ID, root, model)],
+    });
+    if (writeAgentInstructionsExpected(stateRoot, current.sha256, configuration) === null)
+      throw new TypeError("readiness Project row could not be adopted");
+  }
+  return createCoordinatorRuntime(
     database,
     stateRoot,
     process.env,
-    {
-      version: 4,
-      model: model === null ? null : { providerID: "opencode", id: model.id },
-      repositoryRoots: [...roots],
-      referenceRoots: [],
-    },
+    config as unknown as Parameters<typeof createCoordinatorRuntime>[3],
   );
+};
 
 const LEGACY_STAGE_PATHS: Readonly<Record<PreSignoffStage, string>> = Object.freeze({
   R1: "docs/r1.md",
@@ -388,12 +448,7 @@ const stageSourceDrift = async (args: readonly string[]): Promise<void> => {
   const state = requireArg(args, 1);
   const binary = requireArg(args, 2);
   const database = openOrderDatabase(state);
-  const runtime = createCoordinatorRuntime(database, state, process.env, {
-    version: 4,
-    model: { providerID: "opencode", id: "glm-5.3-flash-free" },
-    repositoryRoots: [repository],
-    referenceRoots: [],
-  });
+  const runtime = runtimeFor(database, state, [repository]);
   try {
     const created = await createWorkItem(runtime, {
       projectId: "fixture",
@@ -736,6 +791,97 @@ const referenceRoots = async (args: readonly string[]): Promise<void> => {
   console.log(JSON.stringify({ prompt }));
 };
 
+const ProjectReadinessIsolationSchema = z.object({
+  aModel: z.string().nullable(),
+  bModel: z.string().nullable(),
+  aStageFailure: z.string().nullable(),
+  bStageFailure: z.string().nullable(),
+  bAdmittedWithoutA: z.boolean(),
+  aAbsentFromRegistry: z.boolean(),
+  bRoots: z.array(z.string()),
+});
+export type ProjectReadinessIsolationOutput = z.infer<typeof ProjectReadinessIsolationSchema>;
+
+/** S-UAT-04: an unavailable Project A (unavailable selected model, then no
+ *  registration at all) must not block an unrelated READY Project B. Both
+ *  Projects come from S-06/a's released v5/v3 fixtures and the readiness view
+ *  is the released exact-Project three-argument projection. */
+const projectReadinessIsolation = async (args: readonly string[]): Promise<void> => {
+  const repositoryRootA = requireArg(args, 0);
+  const repositoryRootB = requireArg(args, 1);
+  const stateRoot = requireArg(args, 2);
+  const database = openOrderDatabase(stateRoot);
+  try {
+    const fixtures = buildProjectScopedFixtures({
+      repositoryRootA,
+      repositoryRootB,
+      defaultModelA: FIXTURE_MODEL_UNAVAILABLE,
+      defaultModelB: shellModel,
+      assignmentModelA: FIXTURE_MODEL_UNAVAILABLE,
+      assignmentModelB: shellModel,
+      methodMarkdownA: "# Project A method\n\nA-only unavailable method bytes.\n",
+      methodMarkdownB: "# Project B method\n\nB-only productive method bytes.\n",
+    });
+    writeProjectScopedFixtureState(stateRoot, fixtures);
+    const runtime = createCoordinatorRuntime(
+      database,
+      stateRoot,
+      process.env,
+      fixtures.orderConfig as unknown as Parameters<typeof createCoordinatorRuntime>[3],
+    );
+    runtime.schedulerStopped = true;
+    const owner = createCoordinatorRuntimeOwner(runtime);
+    const workA = await createWorkItem(
+      runtime,
+      { projectId: FIXTURE_PROJECT_A_ID, schemaId: "change-v1", title: "A unavailable", concernIds: [] },
+      [repositoryRootA],
+    );
+    const workB = await createWorkItem(
+      runtime,
+      { projectId: FIXTURE_PROJECT_B_ID, schemaId: "change-v1", title: "B productive", concernIds: [] },
+      [repositoryRootB],
+    );
+
+    const readinessA = agentInstructionsModelReadiness(owner, FIXTURE_PROJECT_A_ID, repositoryRootA);
+    const readinessB = agentInstructionsModelReadiness(owner, FIXTURE_PROJECT_B_ID, repositoryRootB);
+    const aStageFailure = await failureOf(() => requireStageRunReadiness(owner, workA.id));
+    const bStageFailure = await failureOf(() => requireStageRunReadiness(owner, workB.id));
+
+    // A fully unregistered Project is the second S-UAT-04 arm: removing A from
+    // the v5 registry changes neither B's saved row nor B's admission.
+    const bOnly = buildProductiveBOrderConfig({ repositoryRootB });
+    writeOrderConfig(stateRoot, bOnly);
+    const afterRuntime = createCoordinatorRuntime(
+      database,
+      stateRoot,
+      process.env,
+      bOnly as unknown as Parameters<typeof createCoordinatorRuntime>[3],
+    );
+    afterRuntime.schedulerStopped = true;
+    const afterOwner = createCoordinatorRuntimeOwner(afterRuntime);
+    const bAdmittedWithoutA = (await failureOf(() => requireStageRunReadiness(afterOwner, workB.id))) === null;
+    const aAbsentFromRegistry = !(await connectedRepositoryStates(
+      bOnly as unknown as Parameters<typeof connectedRepositoryStates>[0],
+    )).some((state) => state.projectId === FIXTURE_PROJECT_A_ID);
+
+    console.log(
+      JSON.stringify(
+        ProjectReadinessIsolationSchema.parse({
+          aModel: readinessA.configuredDefault?.id ?? null,
+          bModel: readinessB.configuredDefault?.id ?? null,
+          aStageFailure,
+          bStageFailure,
+          bAdmittedWithoutA,
+          aAbsentFromRegistry,
+          bRoots: [repositoryRootB],
+        }),
+      ),
+    );
+  } finally {
+    database.close();
+  }
+};
+
 const CliGrammarOutputSchema = z.object({
   invalid: z.number(),
   incomplete: z.number(),
@@ -785,6 +931,7 @@ type ScenarioName =
   | "signed-criterion"
   | "signed-membership"
   | "stage-reference-roots"
+  | "project-readiness-isolation"
   | "cli-grammar";
 
 const main = async (): Promise<void> => {
@@ -805,6 +952,8 @@ const main = async (): Promise<void> => {
       return signedMembership(args);
     case "stage-reference-roots":
       return referenceRoots(args);
+    case "project-readiness-isolation":
+      return projectReadinessIsolation(args);
     case "cli-grammar":
       return cliGrammar();
     default:

@@ -9,8 +9,11 @@ import {
   InstallationReadinessSchema,
   type OpenCodeModelRef,
   type OrderConfig,
+  type OrderConfigV5,
+  type ProjectId,
   type WorkItemId,
 } from "../core/contracts.ts";
+import { readAgentInstructionsState } from "../shell/agent-instructions-config.ts";
 import { readCurrentOrderAuthorityCatalog } from "../shell/authority-catalog.ts";
 import { proveConfiguredDirectoryRoots } from "../shell/config.ts";
 import { repositoryLocalIdentity } from "../shell/documentation-git";
@@ -24,6 +27,7 @@ import {
 import { isRepositoryUnavailableFailure, proveRepositoryRoot } from "../shell/repository.ts";
 import { loadWorkItems } from "../shell/sqlite.ts";
 import { isWorkItemRootAccessFailure } from "../shell/work-item-source.ts";
+import { projectInstructionModelReadiness } from "./instruction-binding.ts";
 import { openCodeAccountState } from "./opencode-account.ts";
 import {
   type CoordinatorRuntime,
@@ -205,12 +209,23 @@ export const readyRepositoryRoots = async (
     .filter((state) => state.status === "READY")
     .map((state) => state.repositoryRoot);
 
-export const referenceRootsAreReady = (config: OrderConfig): boolean => {
+/**
+ * S-03: the only reference admission rule is the target Project's exact v5
+ * grant. There is no installation-global `referenceRoots` field in the current
+ * config and no global fallback that could block an unrelated READY Project.
+ */
+const projectReferenceRootsAreReady = (
+  config: OrderConfigV5,
+  projectId: ProjectId,
+  repositoryRoot: string,
+): boolean => {
+  const grant = config.projectReferences.find(
+    (row) => row.projectId === projectId && row.repositoryRoot === repositoryRoot,
+  );
+  if (grant === undefined) return true; // no grant: nothing to admit, not a foreign blocker
   try {
-    const proven = proveConfiguredDirectoryRoots(config.referenceRoots);
-    return (
-      proven.length === config.referenceRoots.length && config.referenceRoots.every((root) => proven.includes(root))
-    );
+    const proven = proveConfiguredDirectoryRoots(grant.referenceRoots);
+    return proven.length === grant.referenceRoots.length && grant.referenceRoots.every((root) => proven.includes(root));
   } catch {
     return false;
   }
@@ -271,6 +286,65 @@ export const providerReadinessBlockers = async (
   return blockers;
 };
 
+/**
+ * S-03/S-UAT-04: productive admission for one exact Project. The model/method
+ * view is the released S-04 `projectInstructionModelReadiness` projection for
+ * that ProjectId + canonical root; a selection that exists but is unavailable
+ * blocks only that Project. A Project with no explicit row has no local
+ * selection to validate here (the binding owner refuses new work), and must not
+ * block an unrelated READY Project.
+ */
+export const projectProductiveBlockers = async (
+  owner: CoordinatorRuntimeOwner,
+  projectId: ProjectId,
+  repositoryRoot: string,
+): Promise<readonly InstallationReadiness["blockers"][number][]> => {
+  const runtime = owner.current;
+  const canonicalRoot = AbsoluteDirectoryPathSchema.parse(repositoryRoot);
+  const blockers: InstallationReadiness["blockers"][number][] = [];
+
+  const state = readAgentInstructionsState(runtime.stateRoot);
+  const readiness = projectInstructionModelReadiness(runtime, state.configuration, {
+    projectId,
+    repositoryRoot: canonicalRoot,
+  });
+  const selected = [
+    readiness.configuredDefault,
+    ...readiness.assignments.map((assignment) => assignment.selectedModel),
+    ...readiness.retainedChains.map((chain) => chain.selectedModel),
+  ].filter((model): model is OpenCodeModelRef => model !== null);
+
+  if (selected.length !== 0) {
+    const accounts = await openCodeAccountState(runtime).catch((error) => {
+      retainUnprovedProcessSettlement(runtime, error);
+      return null;
+    });
+    const usableAccount =
+      accounts !== null &&
+      usableActiveOpenCodeAccount(accounts.accounts)?.id === accounts.activeAccountId &&
+      accounts.activeAccountId !== null;
+    if (accounts === null) {
+      blockers.push("OPENCODE_ACCOUNT_OBSERVATION_FAILED");
+    } else if (!usableAccount) {
+      blockers.push("OPENCODE_ACCOUNT_REQUIRED");
+    } else {
+      const models = await availableOpenCodeModels(owner);
+      if (
+        selected.some(
+          (model) => !models.some((entry) => entry.providerID === model.providerID && entry.id === model.id),
+        )
+      ) {
+        blockers.push("MODEL_INVALID");
+      }
+    }
+  }
+
+  if (!projectReferenceRootsAreReady(runtime.config as unknown as OrderConfigV5, projectId, canonicalRoot)) {
+    blockers.push("REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION");
+  }
+  return [...new Set(blockers)];
+};
+
 export const orderAuthorityAvailable = async (): Promise<boolean> =>
   readCurrentOrderAuthorityCatalog().then(
     () => true,
@@ -301,7 +375,14 @@ export const installationReadiness = async (owner: CoordinatorRuntimeOwner): Pro
   }
 
   if (!(await orderAuthorityAvailable())) blockers.push("ORDER_AUTHORITY_REQUIRED");
-  if (!referenceRootsAreReady(runtime.config)) {
+  // Installation status aggregates each registered Project's own v5 grant;
+  // there is no installation-global referenceRoots field to prove.
+  const config = runtime.config as unknown as OrderConfigV5;
+  if (
+    config.projectReferences.some(
+      (grant) => !projectReferenceRootsAreReady(config, grant.projectId, grant.repositoryRoot),
+    )
+  ) {
     blockers.push("REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION");
   }
 
@@ -316,7 +397,7 @@ export const installationReadiness = async (owner: CoordinatorRuntimeOwner): Pro
 export const affectedProductiveBlockers = async (
   owner: CoordinatorRuntimeOwner,
   repositoryRoot: string,
-  includeReferenceRoots: boolean,
+  projectId?: ProjectId,
 ): Promise<readonly InstallationReadiness["blockers"][number][]> => {
   const runtime = owner.current;
   const blockers: InstallationReadiness["blockers"][number][] = [];
@@ -331,10 +412,11 @@ export const affectedProductiveBlockers = async (
     }
   }
   if (!(await orderAuthorityAvailable())) blockers.push("ORDER_AUTHORITY_REQUIRED");
-  if (includeReferenceRoots && !referenceRootsAreReady(runtime.config)) {
-    blockers.push("REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION");
+  // Only the target Project's own grant/selection is checked. An unrelated
+  // configured root or Project needing attention never blocks this Project.
+  if (projectId !== undefined) {
+    blockers.push(...(await projectProductiveBlockers(owner, projectId, repositoryRoot)));
   }
-  // Productive turns preflight their exact retained model, not the default.
   blockers.push(...(await providerReadinessBlockers(owner, false)));
   return [...new Set(blockers)];
 };
@@ -348,7 +430,7 @@ export const requireStageRunReadiness = async (
   }
   const workItem = loadWorkItems(owner.current.database).find((candidate) => candidate.id === workItemId);
   if (workItem === undefined) throw new TypeError("WorkItem does not exist");
-  const blockers = await affectedProductiveBlockers(owner, workItem.repositoryRoot, true);
+  const blockers = await affectedProductiveBlockers(owner, workItem.repositoryRoot, workItem.projectId);
   if (blockers.length !== 0) {
     throw new TypeError(`productive stage work requires readiness: ${blockers.join(",")}`);
   }
@@ -365,13 +447,25 @@ export const executionReadyRepositoryRoots = async (
   return providerBlockers.length === 0 ? readyRoots : [];
 };
 
-export const requireExecutionReadiness = async (owner: CoordinatorRuntimeOwner): Promise<readonly string[]> => {
+export const requireExecutionReadiness = async (
+  owner: CoordinatorRuntimeOwner,
+  target?: Readonly<{ projectId: ProjectId; repositoryRoot: string }>,
+): Promise<readonly string[]> => {
   if (owner.settingsMutationActive) {
     throw new TypeError("productive work is blocked while Settings configuration is changing");
   }
   const roots = await executionReadyRepositoryRoots(owner);
   if (roots.length === 0) {
     throw new TypeError("productive execution requires a ready repository, model and OpenCode account");
+  }
+  if (target !== undefined) {
+    if (!roots.includes(target.repositoryRoot)) {
+      throw new TypeError("target Project repository is not admitted for productive execution");
+    }
+    const blockers = await projectProductiveBlockers(owner, target.projectId, target.repositoryRoot);
+    if (blockers.length !== 0) {
+      throw new TypeError(`target Project requires readiness: ${blockers.join(",")}`);
+    }
   }
   return roots;
 };

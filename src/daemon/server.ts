@@ -3,9 +3,9 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  AbsoluteDirectoryPathSchema,
   ActivateOpenCodeAccountSchema,
-  AgentInstructionsPutSchema,
-  AgentInstructionsStateSchema,
+  AgentInstructionsConfigV3Schema,
   ApprovalIdSchema,
   ArtifactRefIdSchema,
   AuthorityRefSchema,
@@ -23,6 +23,8 @@ import {
   OpenCodeAccountIdSchema,
   OpenCodeAccountLoginAttemptIdSchema,
   OrderHttpErrorSchema,
+  ProjectIdSchema,
+  ProjectReferenceSchema,
   QaPrepareTestCopyCommandSchema,
   QaReanalysisCommandSchema,
   QaResumeCommandSchema,
@@ -38,8 +40,6 @@ import {
   StageDecisionCommandSchema,
   StartOpenCodeAccountLoginSchema,
   StartWorkItemRunSchema,
-  UpdateConfiguredModelSchema,
-  UpdateReferenceRootsSchema,
   UpdateRepositoryGitIdentitySchema,
   UpdateWorkItemTitleSchema,
   UpstreamReturnStageSchema,
@@ -156,8 +156,7 @@ import {
   resumeSchedulerForReadiness,
   runReadyCoordinatorTick,
   saveAgentInstructionsExpected,
-  updateConfiguredModel,
-  updateReferenceRoots,
+  setProjectReferenceRoots,
   updateRepositoryGitIdentity,
 } from "./settings.ts";
 import {
@@ -645,8 +644,12 @@ const actionEligibilityResponse = async (
     query.expectedRunId === "none" ? null : await parseRequest(() => RunIdSchema.parse(query.expectedRunId));
   if (query.action === "START" || query.action === "RESUME" || query.action === "CONTINUE") {
     requireOpenCodeAccountStableForRunStart(owner);
-    const roots = await requireExecutionReadiness(owner);
-    if (!roots.includes(getWorkItem(runtime, workItemId).repositoryRoot) || owner.current !== runtime)
+    const selected = getWorkItem(runtime, workItemId);
+    const roots = await requireExecutionReadiness(owner, {
+      projectId: selected.projectId,
+      repositoryRoot: selected.repositoryRoot,
+    });
+    if (!roots.includes(selected.repositoryRoot) || owner.current !== runtime)
       throw new TypeError("execution owner readiness unavailable");
   }
   return jsonResponse(
@@ -686,7 +689,10 @@ const resumeWorkItemResponse = async (
     )
       throw new TypeError("empty Resume requires a blocked pre-signoff owner");
     requireOpenCodeAccountStableForRunStart(owner);
-    const roots = await requireExecutionReadiness(owner);
+    const roots = await requireExecutionReadiness(owner, {
+      projectId: selected.projectId,
+      repositoryRoot: selected.repositoryRoot,
+    });
     if (owner.current !== runtime || !roots.includes(selected.repositoryRoot))
       throw new TypeError("stage Resume readiness unavailable");
     return jsonResponse(await resumeWorkItem(runtime, workItemId));
@@ -695,7 +701,10 @@ const resumeWorkItemResponse = async (
   const selected = getWorkItem(runtime, workItemId);
   if (selected.stage !== "EXECUTION") throw new TypeError("execution Resume requires the EXECUTION owner");
   requireOpenCodeAccountStableForRunStart(owner);
-  await requireExecutionReadiness(owner);
+  await requireExecutionReadiness(owner, {
+    projectId: selected.projectId,
+    repositoryRoot: selected.repositoryRoot,
+  });
   if (owner.current !== runtime) throw new TypeError("Order configuration changed before Resume");
   return jsonResponse(
     await resumeWorkItem(runtime, workItemId, executionTaskId, {
@@ -777,9 +786,25 @@ const routeApi = async (
     return jsonResponse(orderConfigState(owner));
   }
   if (request.method === "GET" && url.pathname === "/api/settings/agent-instructions") {
-    const state = AgentInstructionsStateSchema.parse(agentInstructionsState(owner));
-    // D06.4: read-only affected-work readiness on the existing Settings read.
-    return jsonResponse({ ...state, modelReadiness: agentInstructionsModelReadiness(owner) });
+    // The Settings owner returns the canonical strict v3 state; the historical
+    // v1/v2 response schema cannot parse it and is not applied here.
+    const state = agentInstructionsState(owner);
+    // D06.4/S-03: the readiness projection is exact-Project. A caller that has
+    // selected a Project supplies both identity and canonical root; without a
+    // target there is no per-Project projection to return and no global fallback.
+    const projectId = url.searchParams.get("projectId");
+    const repositoryRoot = url.searchParams.get("repositoryRoot");
+    if (projectId === null && repositoryRoot === null) return jsonResponse(state);
+    if (projectId === null || repositoryRoot === null)
+      throw badRequest("agent-instructions readiness requires both projectId and repositoryRoot");
+    const target = await parseRequest(() => ({
+      projectId: ProjectIdSchema.parse(projectId),
+      repositoryRoot: AbsoluteDirectoryPathSchema.parse(repositoryRoot),
+    }));
+    return jsonResponse({
+      ...state,
+      modelReadiness: agentInstructionsModelReadiness(owner, target.projectId, target.repositoryRoot),
+    });
   }
   if (request.method === "GET" && url.pathname === "/api/settings/readiness") {
     if (owner.settingsMutationActive) throw new TypeError("Settings configuration is currently changing");
@@ -810,17 +835,33 @@ const routeApi = async (
     const body = await parseRequest(async () => MigrateWorkItemDocumentRootSchema.parse(await readJsonBody(request)));
     return jsonResponse(await migrateWorkItemDocumentRoot(owner, body));
   }
-  if (request.method === "PUT" && url.pathname === "/api/settings/model") {
-    const body = await parseRequest(async () => UpdateConfiguredModelSchema.parse(await readJsonBody(request)));
-    return jsonResponse(await updateConfiguredModel(owner, body));
-  }
+  // S-03: there is no global model mutation. The only productive model writes
+  // are exact Project rows inside the authenticated agent-instructions PUT.
   if (request.method === "PUT" && url.pathname === "/api/settings/reference-roots") {
-    const body = await parseRequest(async () => UpdateReferenceRootsSchema.parse(await readJsonBody(request)));
-    return jsonResponse(await updateReferenceRoots(owner, body));
+    // Project reference CAS: exact ProjectId + canonical Git root, one
+    // expected OrderConfig SHA, through the one activation owner.
+    const body = await parseRequest(async () => {
+      const raw = await readJsonBody(request);
+      const { expectedConfigSha256, ...grant } = raw as Record<string, unknown>;
+      return {
+        ...ProjectReferenceSchema.parse(grant),
+        expectedConfigSha256: Sha256Schema.parse(expectedConfigSha256),
+      };
+    });
+    return jsonResponse(await setProjectReferenceRoots(owner, body));
   }
   if (request.method === "PUT" && url.pathname === "/api/settings/agent-instructions") {
-    const body = await parseRequest(async () => AgentInstructionsPutSchema.parse(await readJsonBody(request)));
-    return jsonResponse(AgentInstructionsStateSchema.parse(await saveAgentInstructionsExpected(owner, body)));
+    // The one authenticated instruction PUT is the whole strict v3 document
+    // plus the expected Settings SHA consumed by the one CAS writer.
+    const body = await parseRequest(async () => {
+      const raw = await readJsonBody(request);
+      const { expectedSha256, ...configuration } = raw as Record<string, unknown>;
+      return {
+        configuration: AgentInstructionsConfigV3Schema.parse(configuration),
+        expectedSha256: Sha256Schema.parse(expectedSha256),
+      };
+    });
+    return jsonResponse(await saveAgentInstructionsExpected(owner, body));
   }
 
   if (request.method === "GET" && url.pathname === "/api/opencode/accounts") {
@@ -1166,9 +1207,13 @@ const routeApi = async (
       if (url.searchParams.size !== 0) throw badRequest("unsupported Start query");
       const command = await parseRequest(async () => StartWorkItemRunSchema.parse(await readJsonBody(request)));
       requireOpenCodeAccountStableForRunStart(owner);
-      const roots = await requireExecutionReadiness(owner);
+      const selected = getWorkItem(runtime, workItemId);
+      const roots = await requireExecutionReadiness(owner, {
+        projectId: selected.projectId,
+        repositoryRoot: selected.repositoryRoot,
+      });
       requireOpenCodeAccountStableForRunStart(owner);
-      if (owner.current !== runtime || !roots.includes(getWorkItem(runtime, workItemId).repositoryRoot))
+      if (owner.current !== runtime || !roots.includes(selected.repositoryRoot))
         throw new TypeError("stage owner readiness unavailable");
       return jsonResponse(await startStageRun(runtime, workItemId, command), 201);
     }
@@ -1437,7 +1482,12 @@ export const startOrderDaemon = async (environment: NodeJS.ProcessEnv = process.
   try {
     const config = readOrderConfig(stateRoot);
     database = openOrderDatabase(stateRoot);
-    const initial = createCoordinatorRuntime(database, stateRoot, environment, config);
+    // The runtime owner's public config projection is still typed against the
+    // historical shape; the document it stores here is strict v5. This is the
+    // same boundary assertion the Settings activation owner uses, not a fallback.
+    const runtimeConfig = config as unknown as Parameters<typeof createCoordinatorRuntime>[3];
+    const readinessConfig = config as unknown as Parameters<typeof readyRepositoryRoots>[0];
+    const initial = createCoordinatorRuntime(database, stateRoot, environment, runtimeConfig);
     requireDurableCoordinatorOwnership(initial);
     const daemonToken = loadOrCreateDaemonToken(stateRoot);
     owner = createCoordinatorRuntimeOwner(initial);
@@ -1450,9 +1500,9 @@ export const startOrderDaemon = async (environment: NodeJS.ProcessEnv = process.
     // Structural root discovery is deliberately separate from post-reconcile
     // readiness. Each structurally coherent root gets its own source pass;
     // only roots that prove source convergence may enter cold recovery.
-    const configuredRoots = await readyRepositoryRoots(config);
+    const configuredRoots = await readyRepositoryRoots(readinessConfig);
     await reconcileCoherentRepositorySources(initial, configuredRoots);
-    const coherentRoots = await readyRepositoryRoots(config, initial);
+    const coherentRoots = await readyRepositoryRoots(readinessConfig, initial);
     await recoverInterruptedRuns(initial, coherentRoots);
     await resumeSchedulerForReadiness(owner);
 
