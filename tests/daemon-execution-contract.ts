@@ -414,14 +414,15 @@ export type StaleRunningScenarioOutput = z.infer<typeof StaleRunningSchema>;
 export const GenuineContinuationSchema = z.strictObject({ error: z.string().nullable() });
 export type GenuineContinuationScenarioOutput = z.infer<typeof GenuineContinuationSchema>;
 
+const ColdReadinessSnapshotSchema = z.strictObject({
+  runs: z.array(z.object({ status: z.string(), terminalClassification: z.string().nullable() })),
+  task: z.unknown(),
+  drives: z.number().int(),
+  providers: z.number().int(),
+});
 export const ColdReadinessSchema = z.strictObject({
-  cold: z.strictObject({
-    runs: z.array(z.object({ status: z.string(), terminalClassification: z.string().nullable() })),
-    task: z.unknown(),
-    drives: z.number().int(),
-    providers: z.number().int(),
-  }),
-  after: z.unknown(),
+  cold: ColdReadinessSnapshotSchema,
+  after: ColdReadinessSnapshotSchema,
   unready: z.object({ result: z.string() }),
 });
 export type ColdReadinessScenarioOutput = z.infer<typeof ColdReadinessSchema>;
