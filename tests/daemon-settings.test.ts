@@ -384,7 +384,7 @@ describe("settings model-selection persistence (D06.1)", () => {
 
 describe("conditional selector lifecycle under model selection (D06.1/D06.4)", () => {
   it("leaves conditional-selector validation and retention unchanged by model-selection edits", () => {
-    const repository = createRepository("order");
+    const repository = createRepository("registered-alpha");
     const state = tempDir("order-settings-model-selectors-");
     const binary = createFakeOpenCode();
 

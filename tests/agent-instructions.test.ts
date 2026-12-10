@@ -88,21 +88,15 @@ describe("shipped agent-instructions resource (D05.7)", () => {
     }
   });
 
-  it("resolves every prompt and skill reference with unique conditional triples", () => {
-    const skills = new Set(config.skills.map((s) => s.id));
-    const prompts = new Set(config.prompts.map((p) => p.id));
-    for (const a of config.assignments) {
-      expect(prompts.has(a.promptId)).toBe(true);
-      for (const id of a.required) expect(skills.has(id)).toBe(true);
-      const triples = a.conditional.map(
-        (c) => `${c.skillId}/${c.projectId}/${c.concernId}`,
-      );
-      expect(new Set(triples).size).toBe(triples.length);
-      for (const c of a.conditional) {
-        expect(skills.has(c.skillId)).toBe(true);
-        expect(c.projectId.length).toBeGreaterThan(0);
-        expect(c.concernId.length).toBeGreaterThan(0);
-      }
+  it("ships only project-neutral workflow defaults; conditional skills require explicit registration and selection", () => {
+    const skills = new Set(config.skills.map((skill) => skill.id));
+    const prompts = new Set(config.prompts.map((prompt) => prompt.id));
+    expect(config.assignments.flatMap((assignment) => assignment.conditional)).toEqual([]);
+    expect(config.assignments.flatMap((assignment) => assignment.required)).toHaveLength(41);
+    expect(raw).not.toContain('"projectId": "order"');
+    for (const assignment of config.assignments) {
+      expect(prompts.has(assignment.promptId)).toBe(true);
+      for (const id of assignment.required) expect(skills.has(id)).toBe(true);
     }
   });
 
@@ -341,7 +335,7 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
           design.indexOf("#### D05.7 — Governed library and initial defaults"),
         );
         const seedStart = section.indexOf(
-          "**Seed disposition — exact initial curated references.**",
+          "**Seed disposition — project-neutral initial methods.**",
         );
         const seedEnd = section.indexOf(
           "**Competency coverage and residual source disposition.**",
@@ -382,20 +376,9 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
           (p) => p.id === assignment.promptId,
         );
         if (prompt === undefined) throw Error("missing governing prompt");
-        const selectors = [
-          ...new Set(assignment.conditional.map((c) => c.concernId)),
-        ];
         const inputs = [
-          { projectId: "order", concernIds: [] },
-          ...selectors.map((concernId) => ({
-            projectId: "order",
-            concernIds: [concernId],
-          })),
-          { projectId: "order", concernIds: [...selectors, "unmapped"] },
-          {
-            projectId: "other-project",
-            concernIds: [...selectors, "unmapped"],
-          },
+          { projectId: "registered-alpha", concernIds: [] },
+          { projectId: "registered-beta", concernIds: ["foundation", "ui", "verification"] },
         ];
         for (const input of inputs) {
           const method = resolveInstructionMethod({
@@ -496,113 +479,104 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
     expect(() => AgentInstructionsConfigSchemaParse(broken)).toThrow();
   });
 
-  it("selects required skills then deduplicated exact conditional matches", () => {
-    const method = resolveInstructionMethod({
-      config,
-      kind: "CHANGE",
-      stage: "EXECUTION",
-      role: "BUILDER",
-      qa: false,
-      projectId: "order",
-      concernIds: ["ui"],
-      sha256Text,
-      configuredDefault: testDefaultModel,
-    });
-    expect(method.prompt.id).toBe("builder");
-    const ids = method.skills.map((s) => s.id);
-    expect(ids).toContain("engineering");
-    expect(ids).toContain("ui-engineering");
-    expect(new Set(ids).size).toBe(ids.length);
-    expect(method.skills.find((s) => s.id === "engineering")?.selection).toBe(
-      "REQUIRED",
-    );
-    expect(
-      method.skills.find((s) => s.id === "ui-engineering")?.selection,
-    ).toBe("CONDITIONAL");
+  it("never selects a specialist from packaged defaults for any project or concern name", () => {
+    for (const projectId of ["registered-alpha", "registered-beta", "order"]) {
+      const method = resolveInstructionMethod({
+        config,
+        kind: "CHANGE",
+        stage: "EXECUTION",
+        role: "BUILDER",
+        qa: false,
+        projectId,
+        concernIds: ["ui", "core", "foundation", "verification"],
+        sha256Text,
+        configuredDefault: testDefaultModel,
+      });
+      expect(method.skills.map((skill) => skill.id)).toEqual(["engineering"]);
+      expect(method.skills[0]?.selection).toBe("REQUIRED");
+      expect(method.skills[0]?.matches).toEqual([]);
+    }
   });
 
-  it("omits unrelated concerns and never infers a mapping", () => {
-    const method = resolveInstructionMethod({
-      config,
-      kind: "CHANGE",
-      stage: "EXECUTION",
-      role: "BUILDER",
-      qa: false,
-      projectId: "order",
-      concernIds: ["core"],
-      sha256Text,
-      configuredDefault: testDefaultModel,
+  it("selects specialists only for an exact explicitly configured project/concern reference", () => {
+    const selected = AgentInstructionsConfigSchema.parse({
+      ...config,
+      assignments: config.assignments.map((assignment) =>
+        assignment.kind === "CHANGE" &&
+        assignment.stage === "EXECUTION" &&
+        assignment.role === "BUILDER" &&
+        !assignment.qa
+          ? {
+              ...assignment,
+              conditional: [
+                { skillId: "ui-engineering", projectId: "registered-alpha", concernId: "ui" },
+                { skillId: "moka/model-check-design", projectId: "registered-beta", concernId: "core" },
+                { skillId: "engineering", projectId: "registered-alpha", concernId: "ui" },
+              ],
+            }
+          : assignment,
+      ),
     });
-    // "core" admits only the exact model-check-design selector; no other
-    // concern's conditional method is inferred.
-    expect(method.skills.map((s) => s.id)).toEqual([
+    const resolve = (projectId: string, concernIds: string[]) =>
+      resolveInstructionMethod({
+        config: selected,
+        kind: "CHANGE",
+        stage: "EXECUTION",
+        role: "BUILDER",
+        qa: false,
+        projectId,
+        concernIds,
+        sha256Text,
+        configuredDefault: testDefaultModel,
+      });
+    expect(resolve("registered-alpha", ["ui"]).skills.map((skill) => skill.id)).toEqual([
+      "engineering",
+      "ui-engineering",
+    ]);
+    expect(resolve("registered-beta", ["core"]).skills.map((skill) => skill.id)).toEqual([
       "engineering",
       "moka/model-check-design",
     ]);
+    expect(resolve("registered-alpha", ["core"]).skills.map((skill) => skill.id)).toEqual(["engineering"]);
+    expect(resolve("registered-beta", ["ui"]).skills.map((skill) => skill.id)).toEqual(["engineering"]);
+    expect(resolve("unregistered-project", ["ui", "core"]).skills.map((skill) => skill.id)).toEqual(["engineering"]);
+    expect(resolve("order", ["ui", "core"]).skills.map((skill) => skill.id)).toEqual(["engineering"]);
+    expect(resolve("registered-alpha", ["ui"]).skills.find((skill) => skill.id === "engineering")?.selection).toBe("REQUIRED");
   });
 
-  it("selects foundation methods for an exact Order execution concern", () => {
-    const method = resolveInstructionMethod({
-      config,
-      kind: "CHANGE",
-      stage: "EXECUTION",
-      role: "BUILDER",
-      qa: false,
-      projectId: "order",
-      concernIds: ["foundation"],
-      sha256Text,
-      configuredDefault: testDefaultModel,
+  it("never duplicates an explicitly required skill even with matching conditional references", () => {
+    const selected = AgentInstructionsConfigSchema.parse({
+      ...config,
+      assignments: config.assignments.map((assignment) =>
+        assignment.kind === "AUDIT" && assignment.stage === "R1"
+          ? {
+              ...assignment,
+              conditional: [
+                { skillId: "qc", projectId: "registered-alpha", concernId: "verification" },
+                { skillId: "moka/mutation-testing", projectId: "registered-alpha", concernId: "verification" },
+              ],
+            }
+          : assignment,
+      ),
     });
-    expect(method.skills.map((s) => s.id)).toEqual([
-      "engineering",
-      "devops",
-      "documentation",
-      "moka/agent-safety-audit",
-      "moka/write-great-skill",
-    ]);
-  });
-
-  it("selects verification QC for defect research but does not duplicate required audit QC", () => {
-    const facts = {
+    const method = resolveInstructionMethod({
+      config: selected,
+      kind: "AUDIT",
       stage: "R1",
       role: "STAGE",
       qa: false,
-      projectId: "order",
+      projectId: "registered-alpha",
       concernIds: ["verification"],
       sha256Text,
       configuredDefault: testDefaultModel,
-    } as const;
-    expect(
-      resolveInstructionMethod({ config, ...facts, kind: "DEFECT" }).skills.map(
-        (s) => s.id,
-      ),
-    ).toEqual(["research", "moka/bug-triage", "qc"]);
-    expect(
-      resolveInstructionMethod({ config, ...facts, kind: "AUDIT" }).skills.map(
-        (s) => s.id,
-      ),
-    ).toEqual([
+    });
+    expect(method.skills.map((skill) => skill.id)).toEqual([
       "research",
       "qc",
       "moka/adversarial-tester",
       "moka/mutation-testing",
-      "moka/property-testing",
     ]);
-  });
-
-  it("does not infer foundation methods for another project", () => {
-    const method = resolveInstructionMethod({
-      config,
-      kind: "CHANGE",
-      stage: "EXECUTION",
-      role: "BUILDER",
-      qa: false,
-      projectId: "adopter",
-      concernIds: ["foundation", "verification"],
-      sha256Text,
-      configuredDefault: testDefaultModel,
-    });
-    expect(method.skills.map((s) => s.id)).toEqual(["engineering"]);
+    expect(method.skills.find((skill) => skill.id === "qc")?.selection).toBe("REQUIRED");
   });
 
   it("rejects missing assignment and renders labelled non-authority method text", () => {
@@ -620,7 +594,7 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
       stage: "R1",
       role: "STAGE",
       qa: false,
-      projectId: "order",
+      projectId: "registered-alpha",
       concernIds: [],
       sha256Text,
       configuredDefault: testDefaultModel,
@@ -649,7 +623,7 @@ describe("immutable method binding contracts (D05.3a)", () => {
   const methods = resolveTaskInstructionMethods({
     config: parsedConfig,
     kind: "CHANGE",
-    projectId: "order",
+    projectId: "registered-alpha",
     concernIds: ["ui"],
     sha256Text: testSha256Text,
     configuredDefault: testDefaultModel,
@@ -711,7 +685,7 @@ describe("immutable method binding contracts (D05.3a)", () => {
             stage: "R1",
             role: "STAGE",
             qa: false,
-            projectId: "order",
+            projectId: "registered-alpha",
             concernIds: [],
             sha256Text: testSha256Text,
             configuredDefault: testDefaultModel,

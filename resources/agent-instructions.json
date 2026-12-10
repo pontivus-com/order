@@ -265,48 +265,7 @@
       "required": [
         "research"
       ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "qc",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/agent-safety-audit",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/write-great-skill",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
+      "conditional": []
     },
     {
       "kind": "CHANGE",
@@ -318,13 +277,7 @@
         "requirements",
         "moka/grill-me"
       ],
-      "conditional": [
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        }
-      ]
+      "conditional": []
     },
     {
       "kind": "CHANGE",
@@ -335,58 +288,7 @@
       "required": [
         "architecture"
       ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "core"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "moka/agent-safety-audit",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/write-great-skill",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
+      "conditional": []
     },
     {
       "kind": "CHANGE",
@@ -397,68 +299,7 @@
       "required": [
         "planning"
       ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "core"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "moka/legacy-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/property-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/agent-safety-audit",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/write-great-skill",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
+      "conditional": []
     },
     {
       "kind": "CHANGE",
@@ -471,73 +312,7 @@
         "qc",
         "moka/adversarial-tester"
       ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "core"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "moka/legacy-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/mutation-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/property-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/agent-safety-audit",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/write-great-skill",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
+      "conditional": []
     },
     {
       "kind": "CHANGE",
@@ -548,68 +323,7 @@
       "required": [
         "engineering"
       ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ui-engineering",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "core"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "moka/mutation-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/property-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/agent-safety-audit",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/write-great-skill",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
+      "conditional": []
     },
     {
       "kind": "CHANGE",
@@ -622,73 +336,7 @@
         "moka/adversarial-tester",
         "moka/pr-tour"
       ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ui-engineering",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "core"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "moka/mutation-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/property-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/agent-safety-audit",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/write-great-skill",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
+      "conditional": []
     },
     {
       "kind": "CHANGE",
@@ -699,68 +347,7 @@
       "required": [
         "engineering"
       ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ui-engineering",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "core"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "moka/mutation-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/property-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/agent-safety-audit",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/write-great-skill",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
+      "conditional": []
     },
     {
       "kind": "CHANGE",
@@ -773,73 +360,7 @@
         "qc",
         "moka/adversarial-tester"
       ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ui-engineering",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "core"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "moka/mutation-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/property-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/agent-safety-audit",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/write-great-skill",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
+      "conditional": []
     },
     {
       "kind": "CHANGE",
@@ -851,73 +372,7 @@
         "engineering",
         "qa"
       ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ui-engineering",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "core"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "moka/mutation-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/property-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/agent-safety-audit",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/write-great-skill",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
+      "conditional": []
     },
     {
       "kind": "DEFECT",
@@ -929,48 +384,7 @@
         "research",
         "moka/bug-triage"
       ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "qc",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/agent-safety-audit",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/write-great-skill",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
+      "conditional": []
     },
     {
       "kind": "DEFECT",
@@ -982,13 +396,7 @@
         "requirements",
         "moka/grill-me"
       ],
-      "conditional": [
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        }
-      ]
+      "conditional": []
     },
     {
       "kind": "DEFECT",
@@ -999,58 +407,7 @@
       "required": [
         "architecture"
       ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "core"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "moka/agent-safety-audit",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/write-great-skill",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
+      "conditional": []
     },
     {
       "kind": "DEFECT",
@@ -1061,68 +418,7 @@
       "required": [
         "planning"
       ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "core"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "moka/legacy-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/property-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/agent-safety-audit",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/write-great-skill",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
+      "conditional": []
     },
     {
       "kind": "DEFECT",
@@ -1135,73 +431,7 @@
         "qc",
         "moka/adversarial-tester"
       ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "core"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "moka/legacy-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/mutation-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/property-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/agent-safety-audit",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/write-great-skill",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
+      "conditional": []
     },
     {
       "kind": "DEFECT",
@@ -1212,68 +442,7 @@
       "required": [
         "engineering"
       ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ui-engineering",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "core"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "moka/mutation-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/property-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/agent-safety-audit",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/write-great-skill",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
+      "conditional": []
     },
     {
       "kind": "DEFECT",
@@ -1286,73 +455,7 @@
         "moka/adversarial-tester",
         "moka/pr-tour"
       ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ui-engineering",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "core"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "moka/mutation-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/property-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/agent-safety-audit",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/write-great-skill",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
+      "conditional": []
     },
     {
       "kind": "DEFECT",
@@ -1363,68 +466,7 @@
       "required": [
         "engineering"
       ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ui-engineering",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "core"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "moka/mutation-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/property-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/agent-safety-audit",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/write-great-skill",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
+      "conditional": []
     },
     {
       "kind": "DEFECT",
@@ -1437,73 +479,7 @@
         "qc",
         "moka/adversarial-tester"
       ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ui-engineering",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "core"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "moka/mutation-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/property-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/agent-safety-audit",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/write-great-skill",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
+      "conditional": []
     },
     {
       "kind": "DEFECT",
@@ -1515,73 +491,7 @@
         "engineering",
         "qa"
       ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ui-engineering",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "core"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "moka/model-check-design",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "moka/mutation-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/property-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/agent-safety-audit",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/write-great-skill",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
+      "conditional": []
     },
     {
       "kind": "INVESTIGATION",
@@ -1592,48 +502,7 @@
       "required": [
         "research"
       ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "qc",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/agent-safety-audit",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/write-great-skill",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
+      "conditional": []
     },
     {
       "kind": "AUDIT",
@@ -1646,53 +515,7 @@
         "qc",
         "moka/adversarial-tester"
       ],
-      "conditional": [
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "daemon"
-        },
-        {
-          "skillId": "backend",
-          "projectId": "order",
-          "concernId": "shell"
-        },
-        {
-          "skillId": "ux-design",
-          "projectId": "order",
-          "concernId": "ui"
-        },
-        {
-          "skillId": "devops",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "documentation",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/mutation-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/property-testing",
-          "projectId": "order",
-          "concernId": "verification"
-        },
-        {
-          "skillId": "moka/agent-safety-audit",
-          "projectId": "order",
-          "concernId": "foundation"
-        },
-        {
-          "skillId": "moka/write-great-skill",
-          "projectId": "order",
-          "concernId": "foundation"
-        }
-      ]
+      "conditional": []
     }
   ]
 }

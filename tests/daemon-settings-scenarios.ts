@@ -1242,9 +1242,13 @@ const conditionalSelectorsScenario = async (args: ScenarioArgs): Promise<void> =
           : assignment,
       ),
     );
-  const validate = (config: OrderConfig, proposed: ReturnType<typeof withSelection>) =>
+  const validate = (
+    config: OrderConfig,
+    proposed: ReturnType<typeof withSelection>,
+    prior: ReturnType<typeof withSelection> | typeof shipped = shipped,
+  ) =>
     outcome(async () => {
-      await validateInstructionSelectors(config, shipped, proposed);
+      await validateInstructionSelectors(config, prior, proposed);
     });
   const output = ConditionalSelectorsSchema.parse({
     modelOnlyEdit: await validate(connected, withSelection(shipped.assignments)),
@@ -1254,15 +1258,16 @@ const conditionalSelectorsScenario = async (args: ScenarioArgs): Promise<void> =
     ),
     unknownConcern: await validate(
       connected,
-      withExtraSelector(selector("order", "no-such-concern")),
+      withExtraSelector(selector("registered-alpha", "no-such-concern")),
     ),
     retainedAfterDisconnect: await validate(
       disconnected,
-      withSelection(shipped.assignments),
+      withExtraSelector(selector("registered-alpha", "shell")),
+      withExtraSelector(selector("registered-alpha", "shell")),
     ),
     newSelectorAfterDisconnect: await validate(
       disconnected,
-      withExtraSelector(selector("order", "shell")),
+      withExtraSelector(selector("registered-alpha", "shell")),
     ),
   });
   process.stdout.write(JSON.stringify(output) + "\n");
