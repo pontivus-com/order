@@ -1582,13 +1582,10 @@ materialRefs = ["AGENTS.md"]
     );
     expect(output.invalidAfter).toEqual(output.invalidBefore);
     expect(output.retainedConfig).toEqual(output.config);
-    expect(output.config.model).toEqual({
-      providerID: "opencode",
-      id: "glm-5.3-flash-free",
-    });
-    expect(output.config.version).toBe(4);
+    expect(output.config).not.toHaveProperty("model");
+    expect(output.config.version).toBe(5);
     expect(output.config.repositoryRoots).toEqual([workspace]);
-    expect(output.config.referenceRoots).toEqual([]);
+    expect(output.config.projectReferences).toEqual([]);
     expect(output.stdout.join("")).toContain(
       "Order configuration is already valid",
     );
@@ -1725,7 +1722,7 @@ materialRefs = ["AGENTS.md"]
       { path: join(workspace, "pontivus-order.toml"), identified: true },
     ]);
     expect(output.config.repositoryRoots).toEqual([workspace]);
-    expect(output.config.referenceRoots).toEqual([]);
+    expect(output.config.projectReferences).toEqual([]);
     expect(output.manifest.projectId).toBe(basename(workspace).toLowerCase());
     expect(output.manifest.authority.p1).toEqual(["AGENTS.md"]);
     expect(output.stdout.join("")).toContain(
