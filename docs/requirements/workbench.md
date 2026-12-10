@@ -1098,8 +1098,7 @@ Responsive changes preserve the same semantic hierarchy.
 
 ### Wide
 
-- one-line application toolbar;
-- one-line identity;
+- one-line merged application/WorkItem toolbar with inline identity/actions;
 - one-line workflow rail;
 - full primary task width;
 - optional explicit Context;
