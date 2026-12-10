@@ -17,6 +17,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { readAgentInstructionsState } from "../src/shell/agent-instructions-config.ts";
+
 const temporary: string[] = [];
 
 const tempDir = (prefix: string): string => {
@@ -302,15 +304,18 @@ describe("guided productive installer setup", () => {
     const retained = runSetup(home, stateRoot, binary, {}, true);
     expect(retained.code).toBe(0);
     expect(retained.prompts).toEqual([]);
-    expect(retained.config).toEqual({ ...old, version: 4 });
+    expect(retained.config).toEqual({
+      version: 5,
+      repositoryRoots: old.repositoryRoots,
+      projectReferences: [],
+    });
     const absent = runSetup(home, absentState, binary, {}, true);
     expect(absent.code).toBe(0);
     expect(absent.prompts).toEqual([]);
     expect(absent.config).toEqual({
-      version: 4,
-      model: null,
+      version: 5,
       repositoryRoots: [],
-      referenceRoots: [],
+      projectReferences: [],
     });
     expect(existsSync(recordPath)).toBe(false);
   });
@@ -337,21 +342,25 @@ describe("guided productive installer setup", () => {
     );
     const output = runSetup(home, stateRoot, binary, {
       ["Replacement for " + missingTarget + " (blank removes): "]: project,
-      ["Replacement for " + missingReference + " (blank removes): "]: "",
       "Retain saved OpenCode credentials or login again? [retain/login]: ":
         "login",
-      "Select model [1]: ": "",
+      [`Use Project installer-fixture at ${project}? [yes/no]: `]: "yes",
+      "Adopt historical reference roots for Project installer-fixture? [yes/no]: ": "no",
+      "STAGE reference roots for Project installer-fixture (first path, blank for none): ": "",
+      "Select model for Project installer-fixture: ": "1",
     });
     expect(output.code).toBe(0);
     expect(output.config).toEqual({
-      version: 4,
-      model,
+      version: 5,
       repositoryRoots: [project],
-      referenceRoots: [],
+      projectReferences: [],
     });
-    expect(output.prompts.slice(0, 2)).toEqual([
+    expect(output.prompts).toEqual([
       "Replacement for " + missingTarget + " (blank removes): ",
-      "Replacement for " + missingReference + " (blank removes): ",
+      `Use Project installer-fixture at ${project}? [yes/no]: `,
+      "Adopt historical reference roots for Project installer-fixture? [yes/no]: ",
+      "STAGE reference roots for Project installer-fixture (first path, blank for none): ",
+      "Select model for Project installer-fixture: ",
     ]);
     const calls = readFileSync(recordPath, "utf8")
       .trim()
@@ -374,28 +383,38 @@ describe("guided productive installer setup", () => {
     const binary = createFakeOpenCode(fakeRoot, { recordPath });
 
     const output = runSetup(home, stateRoot, binary, {
-      "Select model: ": "1",
       "Target repository root: ": project,
       "Add another target repository root (blank to continue): ": "",
-      "STAGE reference root (blank for none): ": "",
+      [`Use Project installer-fixture at ${project}? [yes/no]: `]: "yes",
+      "STAGE reference roots for Project installer-fixture (first path, blank for none): ": "",
+      "Select model for Project installer-fixture: ": "1",
     });
 
     expect(output.code).toBe(0);
     expect(output.config).toEqual({
-      version: 4,
-      model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+      version: 5,
       repositoryRoots: [project],
-      referenceRoots: [],
+      projectReferences: [],
     });
     expect(output.prompts).toEqual([
       "Target repository root: ",
       "Add another target repository root (blank to continue): ",
-      "STAGE reference root (blank for none): ",
-      "Select model: ",
+      `Use Project installer-fixture at ${project}? [yes/no]: `,
+      "STAGE reference roots for Project installer-fixture (first path, blank for none): ",
+      "Select model for Project installer-fixture: ",
     ]);
     expect(output.stdout).toContain("Order configuration complete.");
     expect(output.stdout).not.toContain("requires operator action");
     expect(output.stdout).not.toContain("browser Settings");
+
+    expect(readAgentInstructionsState(stateRoot).configuration).toMatchObject({
+      version: 3,
+      projectSettings: [{
+        projectId: "installer-fixture",
+        repositoryRoot: project,
+        defaultModel: { providerID: "opencode", id: "glm-5.3-flash-free" },
+      }],
+    });
 
     const calls = readFileSync(recordPath, "utf8")
       .trim()
@@ -411,17 +430,19 @@ describe("guided productive installer setup", () => {
     const fakeRoot = tempDir("order-installer-failure-opencode-");
     const binary = createFakeOpenCode(fakeRoot, { loginExitCode: 2 });
 
+    const project = createProject();
     const output = runSetup(home, stateRoot, binary, {
-      "Target repository root: ": createProject(),
+      "Target repository root: ": project,
       "Add another target repository root (blank to continue): ": "",
-      "STAGE reference root (blank for none): ": "",
+      [`Use Project installer-fixture at ${project}? [yes/no]: `]: "yes",
+      "STAGE reference roots for Project installer-fixture (first path, blank for none): ": "",
+      "Select model for Project installer-fixture: ": "1",
     });
     expect(output.code).toBe(2);
     expect(output.config).toBeNull();
     expect(output.prompts).toEqual([
       "Target repository root: ",
       "Add another target repository root (blank to continue): ",
-      "STAGE reference root (blank for none): ",
     ]);
     expect(output.stdout).not.toContain("requires operator action");
   });

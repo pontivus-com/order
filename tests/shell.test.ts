@@ -189,8 +189,7 @@ describe("runtime shell", () => {
   it("retains current incomplete v4 exactly during installer update without prompting", () => {
     const home = tempDir("order-update-home-");
     const stateRoot = tempDir("order-update-state-");
-    const referenceRoot = tempDir("order-reference-root-");
-    const config = buildOrderConfig(null, [], [referenceRoot]);
+    const config = buildOrderConfig([], []);
     writeOrderConfig(stateRoot, config);
     const before = readOrderConfigState(stateRoot);
 
@@ -261,9 +260,8 @@ describe("runtime shell", () => {
     const repositories = tempDir("order-repositories-");
     const reference = tempDir("order-reference-");
     const config = buildOrderConfig(
-      { providerID: "opencode", id: "glm-5.3-flash-free" },
       [repositories, repositories],
-      [reference],
+      [{ projectId: "fixture", repositoryRoot: repositories, referenceRoots: [reference] }],
     );
     expect(writeOrderConfig(state, config)).toEqual(config);
     expect(readOrderConfig(state)).toEqual(config);
@@ -277,9 +275,8 @@ describe("runtime shell", () => {
     const state = tempDir("order-config-drift-");
     const repository = tempDir("order-config-drift-repository-");
     const config = buildOrderConfig(
-      { providerID: "opencode", id: "glm-5.3-flash-free" },
       [repository],
-      [],
+      [{ projectId: "fixture", repositoryRoot: repository, referenceRoots: [] }],
     );
     writeOrderConfig(state, config);
     rmSync(repository, { recursive: true, force: true });
@@ -289,12 +286,11 @@ describe("runtime shell", () => {
 
   it("supports valid incomplete v4 configuration and expected-hash replacement", () => {
     const state = tempDir("order-config-v4-incomplete-");
-    const incomplete = buildOrderConfig(null, [], []);
+    const incomplete = buildOrderConfig([], []);
     expect(incomplete).toEqual({
-      version: 4,
-      model: null,
+      version: 5,
       repositoryRoots: [],
-      referenceRoots: [],
+      projectReferences: [],
     });
     writeOrderConfig(state, incomplete);
     const current = readOrderConfigState(state);
@@ -309,9 +305,8 @@ describe("runtime shell", () => {
 
     const repository = tempDir("order-config-v4-repository-");
     const replacement = buildOrderConfig(
-      { providerID: "opencode", id: "glm-5.3-flash-free" },
       [repository],
-      [],
+      [{ projectId: "fixture", repositoryRoot: repository, referenceRoots: [] }],
     );
     const updated = writeOrderConfigExpected(state, current.sha256, replacement);
     expect(updated.tag).toBe("UPDATED");
@@ -346,25 +341,22 @@ describe("runtime shell", () => {
     const reference = tempDir("order-reference-disjoint-");
 
     expect(() => buildOrderConfig(
-      { providerID: "opencode", id: "glm-5.3-flash-free" },
       [target],
-      [target],
+      [{ projectId: "fixture", repositoryRoot: target, referenceRoots: [target] }],
     )).toThrow(/path-disjoint/);
 
     const nestedReference = join(target, "reference");
     mkdirSync(nestedReference);
     expect(() => buildOrderConfig(
-      { providerID: "opencode", id: "glm-5.3-flash-free" },
       [target],
-      [nestedReference],
+      [{ projectId: "fixture", repositoryRoot: target, referenceRoots: [nestedReference] }],
     )).toThrow(/path-disjoint/);
 
     const stateInsideTarget = join(target, "state");
     mkdirSync(stateInsideTarget);
     const config = buildOrderConfig(
-      { providerID: "opencode", id: "glm-5.3-flash-free" },
       [target],
-      [reference],
+      [{ projectId: "fixture", repositoryRoot: target, referenceRoots: [reference] }],
     );
     expect(() => writeOrderConfig(stateInsideTarget, config)).toThrow(/path-disjoint/);
   });
