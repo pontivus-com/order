@@ -288,9 +288,9 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
   const sha256Text = (text: string) => `sha256:${"0".repeat(64)}` as const;
 
   // One independently selectable case for every exact D05.7 assignment key.
-  // Expected method identities and selector rows come from the shipped D05.7
-  // default resource — the consolidated governing payload — not from the
-  // selection implementation.
+  // Method identities and required placements come from the shipped D05.7
+  // project-neutral resource; optional selectors exist only in explicit
+  // per-Project settings, never a built-in source-repository default.
   const methodKeys = [
     ["CHANGE", "R1", "STAGE", false],
     ["CHANGE", "R2", "STAGE", false],
@@ -326,10 +326,9 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
         "-" +
         (qa ? "QA" : "ORDINARY"),
       () => {
-        // D05.7 consolidated the byte-exact payload into the shipped resource:
-        // resources/agent-instructions.json is the single effective default
-        // configuration carrying the exact 22-key additions. Verify the governing
-        // design seed table's ten curated IDs before using it as the oracle.
+        // D05.7 retains ten reviewed curated definitions, but only genuinely
+        // required placements are shipped. The source-selection table qualifies
+        // definitions; the seed table carries no implicit Project selectors.
         const design = readFileSync(designPath, "utf8");
         const section = design.slice(
           design.indexOf("#### D05.7 — Governed library and initial defaults"),
@@ -342,7 +341,10 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
         );
         expect(seedStart).toBeGreaterThanOrEqual(0);
         expect(seedEnd).toBeGreaterThan(seedStart);
+        const reviewedSources = section.slice(0, seedStart);
         const seed = section.slice(seedStart, seedEnd);
+        expect(seed).toContain("zero conditional selectors");
+        expect(seed).not.toContain("Conditional additions");
         for (const name of [
           "adversarial-tester",
           "agent-safety-audit",
@@ -355,7 +357,7 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
           "property-testing",
           "write-great-skill",
         ])
-          expect(seed).toContain(name);
+          expect(reviewedSources).toContain(name);
         const authority = config;
         const key = { kind, stage, role, qa };
         const assignment = authority.assignments.find(
