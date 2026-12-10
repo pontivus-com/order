@@ -42,6 +42,7 @@ import {
 import { workItemKindForSchema } from "../core/work-item-source.ts";
 import { readAgentInstructionsState } from "../shell/agent-instructions-config.ts";
 import { captureCandidate, materializeStageInspectionWorkspace } from "../shell/candidate-workspace.ts";
+import { readOrderConfig } from "../shell/config.ts";
 import {
   admitProductiveOpenCode,
   productiveInvocationFailure,
@@ -323,6 +324,21 @@ const retainedStageModel = async (
   return resolveRetainedModelForRun(runtime, run, null, key, observed);
 };
 
+/** The exact v5 reference grant of the Run's registered Project, never a global root set. */
+const projectReferenceRootsForRun = (runtime: CoordinatorRuntime, workItem: WorkItem): readonly string[] => {
+  const config = readOrderConfig(runtime.stateRoot);
+  const grants = config.projectReferences.filter(
+    (grant) => grant.projectId === workItem.projectId && grant.repositoryRoot === workItem.repositoryRoot,
+  );
+  if (grants.length > 1) {
+    throw productiveInvocationFailure(
+      "PRECONDITION_FAILED",
+      new TypeError(`Run Project ${workItem.projectId} has ambiguous v5 reference grants`),
+    );
+  }
+  return grants[0]?.referenceRoots ?? [];
+};
+
 export const runStageTurn = async (
   runtime: CoordinatorRuntime,
   run: Run,
@@ -382,7 +398,7 @@ export const runStageTurn = async (
         "STAGE",
         null,
         context.artifacts,
-        runtime.config.referenceRoots,
+        projectReferenceRootsForRun(runtime, workItem),
         [],
         retainedModel,
       );
@@ -500,7 +516,7 @@ export const runStageTurn = async (
       run.stage,
       context,
       drafts,
-      runtime.config.referenceRoots,
+      projectReferenceRootsForRun(runtime, workItem),
       causalFeedback,
       offeredArtifacts,
       decisionEvidence,
@@ -555,7 +571,7 @@ export const runStageTurn = async (
       triggeringEventId,
       "STAGE",
       null,
-      runtime.config.referenceRoots,
+      projectReferenceRootsForRun(runtime, workItem),
       prompt,
       retainedModel,
       (record, stderr) => {

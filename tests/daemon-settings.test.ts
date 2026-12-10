@@ -356,7 +356,7 @@ describe("settings model-selection persistence (D06.1)", () => {
     expect(output.savedSha).toBe(output.afterSaveSha);
     expect(output.savedModel).toEqual({
       providerID: "opencode",
-      id: "assignment-only-model",
+      id: "glm-5.3-flash-free",
     });
     // The whole-config inventory is derived from the real shipped catalog, not a
     // hardcoded count: the agent-instruction catalog inventory changes over time.
