@@ -1,4 +1,4 @@
-import { resolveEffectiveInstructionModel, resolveInstructionMethod } from "../core/agent-instructions.ts";
+import { selectProjectEffectiveMethod } from "../core/agent-instructions.ts";
 import { latestCurrentStageRun } from "../core/canonical";
 import { canonicalJson } from "../core/canonical.ts";
 import {
@@ -6,6 +6,7 @@ import {
   type ArtifactRefId,
   type EvidenceRef,
   type InstructionMethod,
+  type InstructionMethodV3,
   type Run,
   type RunEvent,
   type RunEventId,
@@ -69,6 +70,7 @@ import {
   staleAuthorityFailure,
 } from "./authority.ts";
 import {
+  type BoundInstructionMethod,
   hasInstructionBinding,
   instructionBindingEvidenceForRun,
   readInstructionBindingRoot,
@@ -141,6 +143,46 @@ import {
   startAcceptedConformanceRunUnlocked,
   submitStageDecisionUnlocked,
 } from "./stage-settlement.ts";
+
+/**
+ * Form the one immutable v3 Project method for a new root binding. A method
+ * already carried by a v3 predecessor binding is retained byte-for-byte; a
+ * freshly Project-selected method gains the exact WorkItem ProjectId and
+ * canonical Git-root fence at the single binding point. No global model or
+ * default is ever a source, and no v1/v2 method is rewritten in place.
+ */
+const toProjectMethod = (
+  method: BoundInstructionMethod,
+  workItem: WorkItem,
+  concerns: InstructionMethodV3["concerns"],
+): InstructionMethodV3 => {
+  if ("projectId" in method) return method;
+  if (method.model === undefined) {
+    throw new TypeError("new v3 instruction binding requires a Project-qualified model");
+  }
+  const modelOrigin =
+    method.modelOrigin === "ASSIGNMENT"
+      ? "PROJECT_ASSIGNMENT"
+      : method.modelOrigin === "INHERITED"
+        ? "PROJECT_DEFAULT"
+        : null;
+  if (modelOrigin === null) {
+    throw new TypeError("new v3 instruction binding requires a Project-qualified model origin");
+  }
+  return {
+    kind: method.kind,
+    stage: method.stage,
+    role: method.role,
+    qa: method.qa,
+    projectId: workItem.projectId,
+    repositoryRoot: workItem.repositoryRoot,
+    concerns,
+    model: method.model,
+    modelOrigin,
+    prompt: method.prompt,
+    skills: method.skills,
+  };
+};
 
 const cancelledStageRun = (runtime: CoordinatorRuntime, runId: RunId): Run | null => {
   const current = getRun(runtime, runId);
@@ -832,7 +874,7 @@ type CreateStageRunInput = Readonly<{
   context: ResolvedContext;
   baselineCommit: Sha256;
   configurationSha256: Sha256;
-  boundMethod: InstructionMethod;
+  boundMethod: BoundInstructionMethod;
   predecessor: Run | null;
   linked: boolean;
   expectedAdoptedArtifactRefId: ArtifactRefId | null;
@@ -849,7 +891,7 @@ type InsertStageRunInput = Readonly<{
   context: ResolvedContext;
   baselineCommit: Sha256;
   configurationSha256: Sha256;
-  boundMethod: InstructionMethod;
+  boundMethod: BoundInstructionMethod;
   predecessorId: RunId | null;
   linked: boolean;
   acceptedDecisionEventId: RunEventId | null;
@@ -922,10 +964,10 @@ const insertStageRunWithEntry = (input: InsertStageRunInput): { value: Run; star
     executionTaskId: null,
     baselineCommit,
     configurationSha256,
+    projectId: workItem.projectId,
+    repositoryRoot: workItem.repositoryRoot,
     origin: "NEW_STAGE",
-    legacyPredecessorRunId: linked ? predecessorId : null,
-    legacyTriggerEventId: null,
-    methods: [boundMethod],
+    methods: [toProjectMethod(boundMethod, workItem, workItem.concernIds)],
   });
   return { value, started };
 };
@@ -1024,21 +1066,19 @@ export const resolveAnchorlessStageBinding = (
     qa: false as const,
   };
   const instructions = readAgentInstructionsState(runtime.stateRoot);
-  const selected = resolveEffectiveInstructionModel(instructions.configuration, stageKey, runtime.config.model);
+  // S-01's one pure Project selector: exact READY ProjectId + canonical Git
+  // root, never the v4/global model or a default copied into a new Run.
   return {
     configurationSha256: instructions.sha256,
-    boundMethod: {
-      ...resolveInstructionMethod({
-        config: instructions.configuration,
-        ...stageKey,
-        projectId: workItem.projectId,
-        concernIds: workItem.concernIds,
-        sha256Text,
-        configuredDefault: runtime.config.model,
-      }),
-      model: selected.model,
-      modelOrigin: selected.origin,
-    },
+    boundMethod: selectProjectEffectiveMethod({
+      config: instructions.configuration,
+      ...stageKey,
+      projectId: workItem.projectId,
+      repositoryRoot: workItem.repositoryRoot,
+      concernIds: workItem.concernIds,
+      configuredDefault: null,
+      sha256Text,
+    }).method,
   };
 };
 
@@ -1055,7 +1095,7 @@ export type AnchorlessStageSuccessorInput = Readonly<{
   context: ResolvedContext;
   baselineCommit: Sha256;
   configurationSha256: Sha256;
-  boundMethod: InstructionMethod;
+  boundMethod: BoundInstructionMethod;
 }>;
 
 export type AnchorlessStageSuccessor = Readonly<{
@@ -1211,39 +1251,30 @@ const prepareStageRunUnlocked = async (
     role: "STAGE" as const,
     qa: false as const,
   };
-  // D06.2: resolve the effective model exactly once at the D05.3 binding
-  // point and retain it with the method evidence. resolveEffectiveInstructionModel
-  // fails closed on missing/ambiguous selection before any Run is created.
+  // The one immutable v3 Project selection is either retained from the linked
+  // predecessor's root binding or resolved once by S-01's pure selector for the
+  // exact READY ProjectId + canonical Git root. No global model/default is
+  // copied into a new Run.
   const binding =
     retainedBinding !== null && predecessor !== null
-      ? await (async () => {
-          const method = resolveBoundInstructionMethod(runtime, predecessor, null, stageKey);
-          const model = await retainedStageModel(runtime, predecessor, stageKey);
-          if (model === null) throw new TypeError("linked stage predecessor has no proved retained model");
-          if (model.origin === "LEGACY_DEFAULT")
-            throw new TypeError("linked STAGE cannot inherit a new legacy default");
-          return {
-            configurationSha256: retainedBinding.configurationSha256,
-            boundMethod: { ...method, model: model.model, modelOrigin: model.origin },
-          };
-        })()
+      ? {
+          configurationSha256: retainedBinding.configurationSha256,
+          // Consume the predecessor's immutable recorded method bytes and model.
+          boundMethod: resolveBoundInstructionMethod(runtime, predecessor, null, stageKey),
+        }
       : (() => {
           const instructions = readAgentInstructionsState(runtime.stateRoot);
-          const selected = resolveEffectiveInstructionModel(instructions.configuration, stageKey, runtime.config.model);
           return {
             configurationSha256: instructions.sha256,
-            boundMethod: {
-              ...resolveInstructionMethod({
-                config: instructions.configuration,
-                ...stageKey,
-                projectId: workItem.projectId,
-                concernIds: workItem.concernIds,
-                sha256Text,
-                configuredDefault: runtime.config.model,
-              }),
-              model: selected.model,
-              modelOrigin: selected.origin,
-            },
+            boundMethod: selectProjectEffectiveMethod({
+              config: instructions.configuration,
+              ...stageKey,
+              projectId: workItem.projectId,
+              repositoryRoot: workItem.repositoryRoot,
+              concernIds: workItem.concernIds,
+              configuredDefault: null,
+              sha256Text,
+            }).method,
           };
         })();
   return async () => {

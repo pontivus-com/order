@@ -1,4 +1,4 @@
-import { modelSelectionForMethods, resolveTaskInstructionMethods } from "../core/agent-instructions.ts";
+import { selectProjectEffectiveMethod, TASK_INSTRUCTION_VARIANTS } from "../core/agent-instructions.ts";
 import { candidateSubmissionEvents, linkedSubmission } from "../core/candidate-verification.ts";
 import { canonicalJson } from "../core/canonical.ts";
 import {
@@ -6,6 +6,7 @@ import {
   type CandidateReviewEvent,
   type ExecutionTask,
   type ExecutionTaskId,
+  type InstructionMethodV3,
   ProviderSubmissionSchema,
   type Run,
   type RunEventId,
@@ -66,6 +67,7 @@ import { drainRetiredExecutionEffects, settleExecutionRunFailure } from "./execu
 import { applyExecutionBlockDecision, blockOldApprovalAndReturn, markTaskState } from "./execution-settlement.ts";
 import { executeMutatingRun, executeReviewerRun, reviewFailureReaction } from "./execution-turn.ts";
 import {
+  type BoundInstructionMethod,
   findTaskInstructionBindingRoot,
   legacyReferenceSelection,
   readInstructionBindingRoot,
@@ -88,6 +90,46 @@ import {
   withWorkItemOperatorMutation,
 } from "./runtime.ts";
 import { validationFailure } from "./validation.ts";
+
+/**
+ * Form the one immutable v3 Project method for a new task-chain root binding.
+ * An already Project-qualified method is retained byte-for-byte; a freshly
+ * Project-selected method gains the exact WorkItem ProjectId and canonical
+ * Git-root fence at the single binding point. No global model/default is a
+ * source, and no v1/v2 method is rewritten in place.
+ */
+const toProjectMethod = (
+  method: BoundInstructionMethod,
+  workItem: WorkItem,
+  concerns: InstructionMethodV3["concerns"],
+): InstructionMethodV3 => {
+  if ("projectId" in method) return method;
+  if (method.model === undefined) {
+    throw new TypeError("new v3 instruction binding requires a Project-qualified model");
+  }
+  const modelOrigin =
+    method.modelOrigin === "ASSIGNMENT"
+      ? "PROJECT_ASSIGNMENT"
+      : method.modelOrigin === "INHERITED"
+        ? "PROJECT_DEFAULT"
+        : null;
+  if (modelOrigin === null) {
+    throw new TypeError("new v3 instruction binding requires a Project-qualified model origin");
+  }
+  return {
+    kind: method.kind,
+    stage: method.stage,
+    role: method.role,
+    qa: method.qa,
+    projectId: workItem.projectId,
+    repositoryRoot: workItem.repositoryRoot,
+    concerns,
+    model: method.model,
+    modelOrigin,
+    prompt: method.prompt,
+    skills: method.skills,
+  };
+};
 
 const bindInstructionMethodsForExecutionRun = (
   runtime: CoordinatorRuntime,
@@ -129,37 +171,35 @@ const bindInstructionMethodsForExecutionRun = (
     return;
   }
   const instructions = readAgentInstructionsState(runtime.stateRoot);
-  // D06.2: resolve the effective model exactly once for every applicable
-  // task assignment key at the D05.3 binding point and retain it with the
-  // method evidence. Fail-closed resolution precedes the evidence write.
-  const resolvedMethods = resolveTaskInstructionMethods({
-    config: instructions.configuration,
-    kind,
-    projectId: workItem.projectId,
-    concernIds: task.concernIds ?? [],
-    configuredDefault: runtime.config.model,
-    sha256Text,
-  });
-  const selections = modelSelectionForMethods({
-    config: instructions.configuration,
-    kind,
-    configuredDefault: runtime.config.model,
-  });
-  const methods = resolvedMethods.map((method, index) => ({
-    ...method,
-    model: selections[index]?.model,
-    modelOrigin: selections[index]?.origin,
-  }));
-  const predecessor = history.at(-1);
+  // S-01's one pure Project selector for every applicable role/QA key: exact
+  // READY ProjectId + canonical Git root, assignment model before the
+  // same-Project default, with no global model or default copied into a Run.
+  const concernIds = task.concernIds ?? [];
+  const methods: InstructionMethodV3[] = TASK_INSTRUCTION_VARIANTS.map((variant) =>
+    toProjectMethod(
+      selectProjectEffectiveMethod({
+        config: instructions.configuration,
+        kind,
+        ...variant,
+        projectId: workItem.projectId,
+        repositoryRoot: workItem.repositoryRoot,
+        concernIds,
+        configuredDefault: null,
+        sha256Text,
+      }).method,
+      workItem,
+      concernIds,
+    ),
+  );
   recordInstructionBinding(runtime, run, {
     workItemId: workItem.id,
     approvalId: approval.id,
     executionTaskId: task.id,
     baselineCommit: approval.baselineCommit,
     configurationSha256: instructions.sha256,
-    origin: predecessor === undefined ? "NEW_TASK" : "LEGACY_FIRST_ADMISSION",
-    legacyPredecessorRunId: predecessor?.id ?? null,
-    legacyTriggerEventId: predecessor?.triggerEventId ?? null,
+    projectId: workItem.projectId,
+    repositoryRoot: workItem.repositoryRoot,
+    origin: "NEW_TASK",
     methods,
   });
 };

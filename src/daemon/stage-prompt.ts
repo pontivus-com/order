@@ -3,7 +3,6 @@ import { canonicalJson } from "../core/canonical.ts";
 import {
   type AdmittedArtifactProposalTuple,
   type ArtifactRef,
-  type InstructionMethod,
   type RunEvent,
   SignedTaskBlockJsonSchemaText,
   type StageCompletion,
@@ -17,6 +16,7 @@ import {
 } from "../core/work-item-source.ts";
 import { loadValidatedProjectManifest } from "../shell/project.ts";
 import type { ResolvedContext } from "./authority.ts";
+import type { BoundInstructionMethod } from "./instruction-binding.ts";
 import { renderArtifacts } from "./run-evidence";
 import { renderStageFeedbackEvidence } from "./stage-feedback";
 
@@ -31,7 +31,7 @@ export const stagePrompt = async (
   decisionEvidence: readonly RunEvent[] = [],
   adoptedDecisionArtifacts: readonly ArtifactRef[] = [],
   stateRoot?: string,
-  method: InstructionMethod | null = null,
+  method: BoundInstructionMethod | null = null,
   admittedProposals: readonly AdmittedProposalTuple[] = [],
 ): Promise<string> => {
   const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
@@ -134,7 +134,19 @@ export const stagePrompt = async (
   ]
     .filter((value) => value.length > 0)
     .join("\n\n");
-  return method === null ? prompt : `${prompt}\n\n${renderInstructionMethod(method)}`;
+  if (method === null) return prompt;
+  // Render the exact bytes of the immutable bound Project method. The step
+  // prompt and skill markdown have one shape across retained v1/v2 and v3
+  // bindings; no global or markdown-default text is substituted for the
+  // selection recorded at Run binding.
+  return `${prompt}\n\n${renderInstructionMethod({
+    kind: method.kind,
+    stage: method.stage,
+    role: method.role,
+    qa: method.qa,
+    prompt: method.prompt,
+    skills: method.skills,
+  })}`;
 };
 export const stageDecisionText: Record<PreSignoffStage, string> = {
   R1: "Establish facts/root cause only. Do not invent product behavior, architecture, or implementation.",
