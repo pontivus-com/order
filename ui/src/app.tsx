@@ -5,8 +5,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
+  type AbsoluteDirectoryPath,
   type ArtifactRef,
   type CreateWorkItemSource,
+  OrderConfigV5StateSchema,
+  ProjectIdSchema,
   type ProjectManifest,
   type Sha256,
   type WorkItem,
@@ -24,7 +27,14 @@ import { WorkbenchEmptyState, WorkbenchErrorState } from "./primitives/Workbench
 import { WorkbenchTaskPanel } from "./primitives/WorkbenchTaskPanel.tsx";
 import { WorkbenchToolbar } from "./primitives/WorkbenchToolbar.tsx";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
-import type { SettingsSection } from "./settings-queries.ts";
+import {
+  installedProjects,
+  type ProjectConfigurationSection,
+  projectConfigurationPath,
+  type SettingsDestinationSelection,
+  type SettingsSection,
+  settingsDestinationFromLocation,
+} from "./settings-queries.ts";
 import {
   type ContextDocumentIdentity,
   installationReadinessBlockerText,
@@ -47,6 +57,9 @@ const WorkItemQueue = lazy(() => import("./WorkItemQueue.tsx").then((module) => 
 const SettingsWorkspace = lazy(() =>
   import("./SettingsWorkspace.tsx").then((module) => ({ default: module.SettingsWorkspace })),
 );
+const ProjectConfigurationWorkspace = lazy(() =>
+  import("./ProjectConfigurationWorkspace.tsx").then((module) => ({ default: module.ProjectConfigurationWorkspace })),
+);
 
 type ThemePreference = "system" | "light" | "dark";
 const themeStorageKey = "pontivus-order-theme";
@@ -64,18 +77,24 @@ const firstProjectId = (projects: readonly ProjectManifest[] | undefined): strin
 
 const errorText = (value: unknown): string => (value instanceof Error ? value.message : String(value));
 
+// One guarded destination owner: the S-05/a typed location parser distinguishes
+// Installation Settings (`/settings/*`) from the exact-Project configuration
+// routes (`/projects/configuration/*?project=<ProjectId>`). A path with an
+// absent or malformed ProjectId never becomes a Project destination.
 const settingsSectionFromUrl = (): SettingsSection | null => {
-  const path = new URL(window.location.href).pathname;
-  if (path === "/settings/repositories") return "repositories";
-  if (path === "/settings/opencode") return "opencode";
-  if (path === "/settings/model") return "model";
-  if (path === "/settings/skills") return "skills";
-  if (path === "/settings/workflows") return "workflows";
-  return null;
+  const url = new URL(window.location.href);
+  const selection: SettingsDestinationSelection | null = settingsDestinationFromLocation(url.pathname, url.search);
+  return selection !== null && selection.projectId === null ? (selection.section as SettingsSection) : null;
+};
+
+const projectConfigurationSectionFromUrl = (): ProjectConfigurationSection | null => {
+  const url = new URL(window.location.href);
+  const selection: SettingsDestinationSelection | null = settingsDestinationFromLocation(url.pathname, url.search);
+  return selection !== null && selection.projectId !== null ? (selection.section as ProjectConfigurationSection) : null;
 };
 
 const selectedIdFromUrl = (): WorkItemId | null => {
-  if (settingsSectionFromUrl() !== null) return null;
+  if (settingsSectionFromUrl() !== null || projectConfigurationSectionFromUrl() !== null) return null;
   const parsed = WorkItemIdSchema.safeParse(new URL(window.location.href).searchParams.get("workItem"));
   return parsed.success ? parsed.data : null;
 };
@@ -83,6 +102,7 @@ const selectedIdFromUrl = (): WorkItemId | null => {
 type ApplicationDestination = Readonly<{
   workItemId: WorkItemId | null;
   settingsSection: SettingsSection | null;
+  projectConfigurationSection: ProjectConfigurationSection | null;
   projectId: string;
 }>;
 
@@ -91,13 +111,22 @@ type PendingDestination = Readonly<{
   historyIndex?: number;
 }>;
 
-const destinationFromUrl = (): ApplicationDestination => ({
-  workItemId: selectedIdFromUrl(),
-  settingsSection: settingsSectionFromUrl(),
-  projectId: new URL(window.location.href).searchParams.get("project") ?? "",
-});
+const destinationFromUrl = (): ApplicationDestination => {
+  const url = new URL(window.location.href);
+  const selection: SettingsDestinationSelection | null = settingsDestinationFromLocation(url.pathname, url.search);
+  return {
+    workItemId: selectedIdFromUrl(),
+    settingsSection: selection !== null && selection.projectId === null ? (selection.section as SettingsSection) : null,
+    projectConfigurationSection:
+      selection !== null && selection.projectId !== null ? (selection.section as ProjectConfigurationSection) : null,
+    projectId: selection?.projectId ?? url.searchParams.get("project") ?? "",
+  };
+};
 
 const destinationHref = (destination: ApplicationDestination): string => {
+  if (destination.projectConfigurationSection !== null && destination.projectId.length > 0) {
+    return projectConfigurationPath(destination.projectConfigurationSection, destination.projectId);
+  }
   const params = new URLSearchParams();
   if (destination.settingsSection === null && destination.workItemId !== null) {
     params.set("workItem", destination.workItemId);
@@ -106,6 +135,9 @@ const destinationHref = (destination: ApplicationDestination): string => {
   const path = destination.settingsSection === null ? "/" : `/settings/${destination.settingsSection}`;
   return params.size === 0 ? path : `${path}?${params.toString()}`;
 };
+
+const projectConfigurationLabel = (section: ProjectConfigurationSection): string =>
+  section === "models" ? "Models" : section === "workflows" ? "Workflows" : "References";
 
 const readHistoryIndex = (): number | null => {
   const state: unknown = window.history.state;
@@ -128,7 +160,12 @@ export const App = () => {
   const queryClient = useQueryClient();
   const openCodeAccount = useOpenCodeAccountControl();
   const [applicationRoute, setApplicationRoute] = useState<ApplicationDestination>(destinationFromUrl);
-  const { workItemId: selectedWorkItemId, settingsSection, projectId: queueProjectId } = applicationRoute;
+  const {
+    workItemId: selectedWorkItemId,
+    settingsSection,
+    projectConfigurationSection,
+    projectId: queueProjectId,
+  } = applicationRoute;
   const [search, setSearch] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [themePreference, setThemePreference] = useState<ThemePreference>(savedThemePreference);
@@ -165,7 +202,7 @@ export const App = () => {
       }
       return api.getWorkItem(selectedWorkItemId);
     },
-    enabled: selectedWorkItemId !== null && settingsSection === null,
+    enabled: selectedWorkItemId !== null && settingsSection === null && projectConfigurationSection === null,
   });
   const projectsQuery = useQuery({ queryKey: workbenchQueryKeys.projects, queryFn: api.listProjects });
   const schemasQuery = useQuery({ queryKey: workbenchQueryKeys.workItemSchemas, queryFn: api.listWorkItemSchemas });
@@ -176,6 +213,20 @@ export const App = () => {
   const readinessQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsReadiness,
     queryFn: api.getInstallationReadiness,
+  });
+  // The exact-Project inventory is read at route entry to resolve the one
+  // canonical Git root for the requested ProjectId. Editors recheck the same
+  // inventory before every Save (S-05/b); no editor-local or first-option
+  // Project is ever introduced here.
+  const projectConfigQuery = useQuery({
+    queryKey: workbenchQueryKeys.settingsConfig,
+    queryFn: api.getOrderConfigState,
+    enabled: projectConfigurationSection !== null,
+  });
+  const projectRepositoriesQuery = useQuery({
+    queryKey: workbenchQueryKeys.settingsRepositories,
+    queryFn: api.getConnectedRepositories,
+    enabled: projectConfigurationSection !== null,
   });
   const refresh = useMutation({
     mutationFn: (projectId: string) => api.reconcileProjectSources(projectId),
@@ -221,7 +272,9 @@ export const App = () => {
   }, []);
 
   useEffect(() => {
-    if (projectsQuery.data === undefined) return;
+    // A Project configuration route is already fenced to its exact ProjectId;
+    // never substitute a queue first-option or a global fallback there.
+    if (projectsQuery.data === undefined || projectConfigurationSection !== null) return;
     const configured = projectsQuery.data.some((project) => project.projectId === queueProjectId);
     const nextProjectId =
       selectedWorkItemId !== null
@@ -235,7 +288,15 @@ export const App = () => {
       updateDestinationUrl(next, "replace", historyIndex.current);
     }
     if (projectId.length === 0 && nextProjectId.length > 0) setProjectId(nextProjectId);
-  }, [applicationRoute, queueProjectId, selectedWorkItemId, selectedWorkItem, projectId, projectsQuery.data]);
+  }, [
+    applicationRoute,
+    queueProjectId,
+    selectedWorkItemId,
+    selectedWorkItem,
+    projectId,
+    projectsQuery.data,
+    projectConfigurationSection,
+  ]);
 
   useEffect(() => {
     if (derivedFromWorkItemId === null && schemaId === "" && schemasQuery.data) {
@@ -251,7 +312,12 @@ export const App = () => {
       api.isOrderHttpRequestFailure(selectedWorkItemQuery.error) &&
       selectedWorkItemQuery.error.status === 404
     ) {
-      const next = { workItemId: null, settingsSection: null, projectId: queueProjectId };
+      const next = {
+        workItemId: null,
+        settingsSection: null,
+        projectConfigurationSection: null,
+        projectId: queueProjectId,
+      };
       setApplicationRoute(next);
       updateDestinationUrl(next, "replace", historyIndex.current);
     }
@@ -266,7 +332,10 @@ export const App = () => {
 
   const commitDestination = useCallback(
     (destination: ApplicationDestination, poppedIndex?: number): void => {
-      const returningToQueue = destination.workItemId === null && destination.settingsSection === null;
+      const returningToQueue =
+        destination.workItemId === null &&
+        destination.settingsSection === null &&
+        destination.projectConfigurationSection === null;
       const sameProject = destination.projectId === activeProjectId;
       const returningFrom = returningToQueue && sameProject ? selectedWorkItemId : null;
       if (!sameProject) originatingRowId.current = null;
@@ -341,6 +410,7 @@ export const App = () => {
   const queueDestination = (nextProjectId = activeProjectId): ApplicationDestination => ({
     workItemId: null,
     settingsSection: null,
+    projectConfigurationSection: null,
     projectId: nextProjectId,
   });
 
@@ -353,6 +423,7 @@ export const App = () => {
     requestDestination({
       workItemId: id,
       settingsSection: null,
+      projectConfigurationSection: null,
       projectId: item?.projectId ?? activeProjectId,
     });
   };
@@ -360,10 +431,24 @@ export const App = () => {
   const settingsDestination = (section: SettingsSection): ApplicationDestination => ({
     workItemId: null,
     settingsSection: section,
+    projectConfigurationSection: null,
     projectId: activeProjectId,
   });
 
   const navigateSettings = (section: SettingsSection): void => requestDestination(settingsDestination(section));
+
+  const projectConfigurationDestination = (
+    section: ProjectConfigurationSection,
+    nextProjectId = activeProjectId,
+  ): ApplicationDestination => ({
+    workItemId: null,
+    settingsSection: null,
+    projectConfigurationSection: section,
+    projectId: nextProjectId,
+  });
+
+  const navigateProjectConfiguration = (section: ProjectConfigurationSection): void =>
+    requestDestination(projectConfigurationDestination(section));
 
   const resetCreate = (): void => {
     setTitle("");
@@ -389,7 +474,12 @@ export const App = () => {
       await refreshCreationObservations(created.id);
       resetCreate();
       setCreateOpen(false);
-      commitDestination({ workItemId: created.id, settingsSection: null, projectId: created.projectId });
+      commitDestination({
+        workItemId: created.id,
+        settingsSection: null,
+        projectConfigurationSection: null,
+        projectId: created.projectId,
+      });
     },
     onError: async (error) => {
       await refreshCreationObservations(api.sourceSettlementDiagnostic(error)?.workItemId ?? undefined);
@@ -433,7 +523,12 @@ export const App = () => {
       setCreationRecoveryFeedback(null);
       resetCreate();
       setCreateOpen(false);
-      commitDestination({ workItemId: item.id, settingsSection: null, projectId: item.projectId });
+      commitDestination({
+        workItemId: item.id,
+        settingsSection: null,
+        projectConfigurationSection: null,
+        projectId: item.projectId,
+      });
     },
     onSettled: async (item) => {
       await refreshCreationObservations(item?.id ?? undefined);
@@ -492,35 +587,50 @@ export const App = () => {
   const pendingDestinationLabel =
     pendingRoute === undefined
       ? ""
-      : pendingRoute.settingsSection !== null
-        ? "Settings / " +
-          (
-            {
-              repositories: "Repositories",
-              opencode: "OpenCode",
-              model: "Model",
-              skills: "Skills",
-              workflows: "Workflows",
-            } as const
-          )[pendingRoute.settingsSection]
-        : pendingRoute.workItemId === null
-          ? pendingRoute.projectId.length > 0
-            ? `${pendingRoute.projectId} / Work queue`
-            : "Work queue"
-          : (workItems.find((item) => item.id === pendingRoute.workItemId)?.title ?? "Selected WorkItem");
+      : pendingRoute.projectConfigurationSection !== null
+        ? `Project configuration / ${projectConfigurationLabel(pendingRoute.projectConfigurationSection)} / ${pendingRoute.projectId}`
+        : pendingRoute.settingsSection !== null
+          ? "Settings / " +
+            (
+              {
+                repositories: "Repositories",
+                opencode: "OpenCode",
+                model: "Model",
+                skills: "Skills",
+                workflows: "Workflows",
+              } as const
+            )[pendingRoute.settingsSection]
+          : pendingRoute.workItemId === null
+            ? pendingRoute.projectId.length > 0
+              ? `${pendingRoute.projectId} / Work queue`
+              : "Work queue"
+            : (workItems.find((item) => item.id === pendingRoute.workItemId)?.title ?? "Selected WorkItem");
   const applicationDestination =
-    settingsSection !== null
-      ? "Settings"
-      : (selectedWorkItem?.title ?? (selectedWorkItemId === null ? "Work queue" : "Work item"));
+    projectConfigurationSection !== null
+      ? `Project configuration / ${projectConfigurationLabel(projectConfigurationSection)}`
+      : settingsSection !== null
+        ? "Settings"
+        : (selectedWorkItem?.title ?? (selectedWorkItemId === null ? "Work queue" : "Work item"));
 
   const projectOptions = (projectsQuery.data ?? []).map((project) => project.projectId);
   const toolbarProjectId = projectOptions.includes(activeProjectId) ? activeProjectId : null;
   const switchProject = (nextProjectId: string): void => {
-    if (projectOptions.includes(nextProjectId)) requestDestination(queueDestination(nextProjectId));
+    if (!projectOptions.includes(nextProjectId)) return;
+    // Switching Projects keeps the current configuration sub-area: the same
+    // Models/Workflows/References section is re-fenced to the new exact Project.
+    if (projectConfigurationSection !== null) {
+      requestDestination(projectConfigurationDestination(projectConfigurationSection, nextProjectId));
+      return;
+    }
+    requestDestination(queueDestination(nextProjectId));
   };
-  // Mirrors the only branch that mounts WorkItemWorkspace. Queue, Settings,
-  // loading and error destinations keep the ordinary destination label.
-  const workItemSlotActive = selectedWorkItem !== null && settingsSection === null && !workItemsQuery.isError;
+  // Mirrors the only branch that mounts WorkItemWorkspace. Project configuration,
+  // queue, Settings, loading and error destinations keep the ordinary label.
+  const workItemSlotActive =
+    selectedWorkItem !== null &&
+    settingsSection === null &&
+    projectConfigurationSection === null &&
+    !workItemsQuery.isError;
   const toolbar = (
     <WorkbenchToolbar
       orientation={{
@@ -585,11 +695,61 @@ export const App = () => {
     </Suspense>
   );
 
+  // Route-entry resolution: the requested ProjectId must resolve to exactly one
+  // registered installation row so its canonical Git root is unambiguous. A
+  // reused ID at a different root, an unknown ID or an unloaded inventory has no
+  // exact target; the workspace then renders read-only recovery, and its editors
+  // recheck exactInstalledProject again before each Save.
+  const projectConfigurationTarget = (() => {
+    if (projectConfigurationSection === null) return null;
+    const parsed = ProjectIdSchema.safeParse(applicationRoute.projectId);
+    if (!parsed.success) return null;
+    const configState = OrderConfigV5StateSchema.safeParse(projectConfigQuery.data);
+    const repositories = projectRepositoriesQuery.data;
+    if (!configState.success || repositories === undefined) return null;
+    const matching = installedProjects(configState.data.config, repositories).filter(
+      (row) => row.projectId === parsed.data,
+    );
+    return matching.length === 1 ? { projectId: parsed.data, repositoryRoot: matching[0]!.repositoryRoot } : null;
+  })();
+  const configurationProjectId =
+    projectConfigurationSection === null
+      ? ""
+      : ProjectIdSchema.safeParse(applicationRoute.projectId).success
+        ? applicationRoute.projectId
+        : "";
+  // A non-canonical sentinel root for unresolved targets is never a productive
+  // root: exactInstalledProject fails on it and the workspace stays read-only.
+  const configurationRoot: AbsoluteDirectoryPath =
+    projectConfigurationTarget?.repositoryRoot ??
+    `/__unresolved_project_root__/${encodeURIComponent(configurationProjectId)}`;
+
   const selectedWorkItemPending =
-    settingsSection === null && selectedWorkItemId !== null && selectedWorkItemQuery.isPending;
+    settingsSection === null &&
+    projectConfigurationSection === null &&
+    selectedWorkItemId !== null &&
+    selectedWorkItemQuery.isPending;
 
   const main =
-    settingsSection !== null ? (
+    projectConfigurationSection !== null ? (
+      projectConfigQuery.isPending || projectRepositoriesQuery.isPending ? (
+        <WorkbenchEmptyState title="Loading Project configuration…" />
+      ) : (
+        <Suspense fallback={<WorkbenchEmptyState title="Loading Project configuration…" />}>
+          <ProjectConfigurationWorkspace
+            section={projectConfigurationSection}
+            projectId={configurationProjectId}
+            repositoryRoot={configurationRoot}
+            onNavigate={navigateProjectConfiguration}
+            hrefForSection={(section) => projectConfigurationPath(section, configurationProjectId)}
+            onDirtyChange={setWorkspaceDirty}
+            onPendingChange={(pending) => {
+              workspacePending.current = pending;
+            }}
+          />
+        </Suspense>
+      )
+    ) : settingsSection !== null ? (
       <Suspense fallback={<WorkbenchEmptyState title="Loading Settings…" />}>
         <SettingsWorkspace
           section={settingsSection}
