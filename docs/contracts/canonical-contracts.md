@@ -1814,16 +1814,16 @@ A published schema id pins its template and structural validation semantics. A l
 
 The same core owner resolves the complete authoring/stage-template policy across historical and current schema pins; call sites do not maintain kind-specific switches. The minimum template set is:
 
-| Schema | Authoring default | Intake template | R1 template | Later stage templates | Allowed successful R1 completion |
-|---|---|---|---|---|---|
-| `change-v1` | no | `change-intake-v1` | `change-r1-v1` | `delivery-r2-v1`, `delivery-design-v1`, `delivery-plan-v1`, `delivery-r3-v1` | `CONFIRMED`, `DISPROVEN`, `DUPLICATE`, `ALREADY_SATISFIED` |
-| `defect-v1` | no | `defect-intake-v1` | `defect-r1-v1` | `delivery-r2-v1`, `delivery-design-v1`, `delivery-plan-v1`, `delivery-r3-v1` | `CONFIRMED`, `DISPROVEN`, `DUPLICATE`, `ALREADY_SATISFIED` |
-| `change-v2` | yes | `change-intake-v2` | `change-r1-v2` | `change-r2-v2`, `change-design-v2`, `change-plan-v2`, `delivery-r3-v2` | `CONFIRMED`, `DISPROVEN`, `DUPLICATE`, `ALREADY_SATISFIED` |
-| `defect-v2` | yes | `defect-intake-v2` | `defect-r1-v2` | `defect-r2-v2`, `defect-design-v2`, `defect-plan-v2`, `delivery-r3-v2` | `CONFIRMED`, `DISPROVEN`, `DUPLICATE`, `ALREADY_SATISFIED` |
-| `investigation-v1` | no | `investigation-intake-v1` | `investigation-r1-v1` | none | `INVESTIGATION_COMPLETE`, `DUPLICATE`, `ALREADY_SATISFIED` |
-| `audit-v1` | no | `audit-intake-v1` | `audit-r1-v1` | none | `AUDIT_COMPLETE`, `DUPLICATE`, `ALREADY_SATISFIED` |
-| `investigation-v2` | yes | `investigation-intake-v2` | `investigation-r1-v2` | none | `INVESTIGATION_COMPLETE`, `DUPLICATE`, `ALREADY_SATISFIED` |
-| `audit-v2` | yes | `audit-intake-v2` | `audit-r1-v2` | none | `AUDIT_COMPLETE`, `DUPLICATE`, `ALREADY_SATISFIED` |
+| Schema | Authoring default | Intake template | R1 template | Later stage templates | Retained R1 outcome encodings | New R1 successful admission |
+|---|---|---|---|---|---|---|
+| `change-v1` | no | `change-intake-v1` | `change-r1-v1` | `delivery-r2-v1`, `delivery-design-v1`, `delivery-plan-v1`, `delivery-r3-v1` | `CONFIRMED`, `DISPROVEN`, `DUPLICATE`, `ALREADY_SATISFIED` | `CONFIRMED` only |
+| `defect-v1` | no | `defect-intake-v1` | `defect-r1-v1` | `delivery-r2-v1`, `delivery-design-v1`, `delivery-plan-v1`, `delivery-r3-v1` | `CONFIRMED`, `DISPROVEN`, `DUPLICATE`, `ALREADY_SATISFIED` | `CONFIRMED` only |
+| `change-v2` | yes | `change-intake-v2` | `change-r1-v2` | `change-r2-v2`, `change-design-v2`, `change-plan-v2`, `delivery-r3-v2` | `CONFIRMED`, `DISPROVEN`, `DUPLICATE`, `ALREADY_SATISFIED` | `CONFIRMED` only |
+| `defect-v2` | yes | `defect-intake-v2` | `defect-r1-v2` | `defect-r2-v2`, `defect-design-v2`, `defect-plan-v2`, `delivery-r3-v2` | `CONFIRMED`, `DISPROVEN`, `DUPLICATE`, `ALREADY_SATISFIED` | `CONFIRMED` only |
+| `investigation-v1` | no | `investigation-intake-v1` | `investigation-r1-v1` | none | `INVESTIGATION_COMPLETE`, `DUPLICATE`, `ALREADY_SATISFIED` | Same kind-valid set, after human ACCEPT |
+| `audit-v1` | no | `audit-intake-v1` | `audit-r1-v1` | none | `AUDIT_COMPLETE`, `DUPLICATE`, `ALREADY_SATISFIED` | Same kind-valid set, after human ACCEPT |
+| `investigation-v2` | yes | `investigation-intake-v2` | `investigation-r1-v2` | none | `INVESTIGATION_COMPLETE`, `DUPLICATE`, `ALREADY_SATISFIED` | Same kind-valid set, after human ACCEPT |
+| `audit-v2` | yes | `audit-intake-v2` | `audit-r1-v2` | none | `AUDIT_COMPLETE`, `DUPLICATE`, `ALREADY_SATISFIED` | Same kind-valid set, after human ACCEPT |
 
 The v1 template structures are intentionally small and reference the existing lifecycle/specification owners rather than copying their rules:
 
@@ -1840,7 +1840,7 @@ The v1 template structures are intentionally small and reference the existing li
 - `delivery-plan-v1`: Exact task units/dependencies; requirement/design traceability; expected change surface; deletions/additions/modifications; validation sequence; canonical `order-tasks` block.
 - `delivery-r3-v1`: Readiness verdict; evidence; adversarial findings; exact defective layer/return stage when not ready.
 
-The v2 R1 authority-hygiene templates preserve their corresponding v1 R1 section structure and allowed outcome set but bind the current lifecycle-context V2 semantic snapshot. Historical v1 templates retain their original lifecycle-context V1 pins. `investigation-v2` and `audit-v2` remain R1-terminal and authorize no later lifecycle template.
+The v2 R1 authority-hygiene templates preserve the corresponding v1 R1 evidence structure and retained outcome encodings, but bind the current lifecycle-context V2 semantic snapshot. The prospective human-led admission constraint in the table applies independently of those retained encodings. Historical v1 templates retain their lifecycle-context V1 pins. `investigation-v2` and `audit-v2` remain human-accepted R1-terminal kinds and authorize no later lifecycle template.
 
 The v2 delivery templates add only the authority-hygiene semantics owned by the corrected schema pins:
 
@@ -2068,14 +2068,13 @@ R1 `StageCompletion` adds those outcomes.
 
 `core/lifecycle.ts` remains the owner of terminal transition policy. `stage.ts` derives the current kind through the source catalog and supplies it as an explicit input when composing `evaluateStageCompletion()`; `core/lifecycle.ts` does not import the source-policy module merely to share the mapping.
 
-`evaluateStageCompletion()` receives the schema-derived work kind (or the catalog-resolved allowed R1 completion set) as explicit typed input and enforces exactly the table in the WorkItem-schema-catalog subsection of this §31 contract:
+`evaluateStageCompletion()` receives the schema-pinned **historical** allowed R1 set for exact reconstruction of previously accepted events; it does not admit new provider actions or human decisions. The **new** kind-specific R1 admission is the separate pure `prospectiveR1CompletionsForSchema()` decision consumed by the provider JSON projection, stage prompt and `stageDecisionIsAdmitted()`:
 
-- CHANGE/DEFECT: `CONFIRMED` promotes to R2; `DISPROVEN`, `DUPLICATE`, `ALREADY_SATISFIED` terminate exactly as today;
-- INVESTIGATION: `INVESTIGATION_COMPLETE`, `DUPLICATE`, `ALREADY_SATISFIED` terminate; `CONFIRMED`/`DISPROVEN` are not valid completion values for that kind;
-- AUDIT: `AUDIT_COMPLETE`, `DUPLICATE`, `ALREADY_SATISFIED` terminate; `CONFIRMED`/`DISPROVEN` are not valid completion values for that kind;
-- `INVESTIGATION_COMPLETE` and `AUDIT_COMPLETE` transition directly to `COMPLETE / COMPLETE` with the corresponding `WorkOutcome`.
+- CHANGE/DEFECT: new `CONFIRMED` can promote to R2 only after the operator accepts the exact current R1 material and conformance passes. Negative factual findings do not permit a new terminal `DISPROVEN`, `DUPLICATE` or `ALREADY_SATISFIED` WorkOutcome, even if an old schema can parse those retained encodings;
+- INVESTIGATION: exact human-accepted `INVESTIGATION_COMPLETE`, `DUPLICATE` or `ALREADY_SATISFIED` is terminal; `CONFIRMED`/`DISPROVEN` are not valid new completions;
+- AUDIT: exact human-accepted `AUDIT_COMPLETE`, `DUPLICATE` or `ALREADY_SATISFIED` is terminal; `CONFIRMED`/`DISPROVEN` are not valid new completions.
 
-If a provider emits an R1 completion value that is structurally valid in the global `StageCompletionSchema` but is not allowed for the current schema/kind, `stage.ts` treats it as semantic conformance failure rather than an exception/crash: append `CONFORMANCE_FAILED` with the schema/outcome mismatch, keep the WorkItem at R1 `ACTIVE` with null outcome, terminalize that STAGE Run as `BLOCKED`, and require a new governed R1 Run. No format-repair turn is used for this semantic error.
+A new provider completion/outcome not in the admitted projection is rejected **before** new RunEvent persistence as invalid provider output; it cannot independently terminalize or promote the WorkItem. A new human ACCEPT is also refused by the pure current-stage admission predicate for an out-of-policy outcome. Previously recorded exact human decisions and entitled conformance remain valid under their original retained evidence law. The later conformance transaction uses the already-admitted decision and may not invent another consent or change its direction.
 
 The terminal R1 ArtifactRef/evidence remains the result document. No investigation/audit-only stage, task type or workflow is created.
 
