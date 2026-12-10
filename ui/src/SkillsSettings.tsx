@@ -3,14 +3,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import {
-  AgentInstructionsConfigSchema,
-  type AgentInstructionsState,
+  type AgentInstructionsConfigV3,
+  AgentInstructionsConfigV3Schema,
   type ExpectedHashWriteResult,
   type Sha256,
 } from "../../src/core/contracts.ts";
 import {
   type AgentInstructionsSettingsProps,
-  asV2Config,
   errorText,
   invalidateInstructions,
   localSkillOrigin,
@@ -28,6 +27,20 @@ import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
 import { workbenchQueryKeys } from "./query-keys.ts";
 
+/**
+ * P6 Save-as-new LOCAL rule: a definition already adopted into a Project row
+ * (or into the packaged assignment templates) is never overwritten in place.
+ * An edit creates a fresh LOCAL identity and leaves the original method bytes
+ * and every earlier Run untouched; Workflows alone explicitly adopts the new
+ * id for one Project.
+ */
+const skillIsReferenced = (config: AgentInstructionsConfigV3, id: string): boolean => {
+  const assignments = [...config.assignments, ...config.projectSettings.flatMap((row) => row.assignmentOverrides)];
+  return assignments.some(
+    (assignment) => assignment.required.includes(id) || assignment.conditional.some((entry) => entry.skillId === id),
+  );
+};
+
 export const SkillsSettings = ({
   onDirtyChange,
   onPendingChange,
@@ -36,7 +49,7 @@ export const SkillsSettings = ({
   const queryClient = useQueryClient();
   const stateQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsAgentInstructions,
-    queryFn: api.getAgentInstructionsState,
+    queryFn: () => api.getProjectAgentInstructionsState(),
   });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [reviewSelectedId, setReviewSelectedId] = useState<string | null>(null);
@@ -62,7 +75,8 @@ export const SkillsSettings = ({
   // The observer may notify after the accepted PUT is installed. Render from
   // that same query-cache identity, including during the settlement render.
   const state =
-    queryClient.getQueryData<AgentInstructionsState>(workbenchQueryKeys.settingsAgentInstructions) ?? stateQuery.data;
+    queryClient.getQueryData<api.ProjectInstructionState>(workbenchQueryKeys.settingsAgentInstructions) ??
+    stateQuery.data;
   const skills = (draftBase ?? state)?.configuration.skills ?? [];
   const activeId = newSkill !== null ? null : reviewLibrary ? reviewSelectedId : (selectedId ?? skills[0]?.id ?? null);
   const skill = skills.find((item) => item.id === activeId);
@@ -73,6 +87,11 @@ export const SkillsSettings = ({
   const previewName = source?.name ?? shipped?.name;
   const conflict = saveConflict || (!pending && draftBase !== undefined && state?.sha256 !== draftBase.sha256);
   const blocked = pending || conflict || uncertain;
+  const saveAsNew =
+    newSkill !== null ||
+    (skill !== undefined &&
+      (localSkillOrigin(skill).kind === "CURATED" ||
+        (state !== undefined && skillIsReferenced(state.configuration, skill.id))));
   const availableUpdates = shippedConfig.skills.filter((item) => {
     const existing = skills.find((candidate) => candidate.id === item.id);
     return (
@@ -182,7 +201,7 @@ export const SkillsSettings = ({
     resetBuffer();
   };
   const onSave = async (expectedSha256: Sha256, markdown: string): Promise<ExpectedHashWriteResult> => {
-    const current = queryClient.getQueryData<AgentInstructionsState>(workbenchQueryKeys.settingsAgentInstructions);
+    const current = queryClient.getQueryData<api.ProjectInstructionState>(workbenchQueryKeys.settingsAgentInstructions);
     const loaded = draftBase ?? state;
     if (loaded === undefined || (skill === undefined && newSkill === null) || preview)
       throw new Error("A loaded skill is required.");
@@ -192,22 +211,25 @@ export const SkillsSettings = ({
     }
     if (loaded.sha256 !== expectedSha256)
       throw new Error("The loaded configuration identity does not match the editor.");
-    const base = newSkill === null ? loaded.configuration : asV2Config(loaded.configuration);
-    if (newSkill !== null && (newSkill.name.trim() === "" || base.skills.some((item) => item.id === newSkill.id))) {
+    const base = loaded.configuration;
+    if (!saveAsNew && skill === undefined) throw new Error("A loaded skill is required.");
+    const targetId =
+      newSkill !== null ? newSkill.id : saveAsNew ? `local/${crypto.randomUUID()}` : (skill as { id: string }).id;
+    const name = (newSkill !== null ? newSkill.name : (skill as { name: string }).name).trim();
+    if (name === "" || base.skills.some((item) => item.id === targetId)) {
       throw new Error("A unique local skill identity and nonblank name are required.");
     }
-    const configuration = AgentInstructionsConfigSchema.parse({
+    const configuration = AgentInstructionsConfigV3Schema.parse({
       ...base,
-      skills:
-        newSkill === null
-          ? base.skills.map((item) => (item.id === skill?.id ? { ...item, markdown } : item))
-          : [...base.skills, { id: newSkill.id, name: newSkill.name.trim(), markdown, origin: { kind: "LOCAL" } }],
+      skills: saveAsNew
+        ? [...base.skills, { id: targetId, name, markdown, origin: { kind: "LOCAL" as const } }]
+        : base.skills.map((item) => (item.id === targetId ? { ...item, markdown } : item)),
     });
     const result = await saveConfiguration(queryClient, configuration, expectedSha256, () => setUncertain(true));
     if (result.tag === "STALE") setConflict(true);
     else {
       accepted.current = true;
-      createdSkillId.current = newSkill?.id ?? null;
+      createdSkillId.current = saveAsNew ? targetId : null;
       setSaved(true);
     }
     return result;
@@ -220,21 +242,41 @@ export const SkillsSettings = ({
     changePending(true);
     setAdoptError(null);
     try {
-      const base = existing === undefined ? asV2Config(loaded.configuration) : loaded.configuration;
-      const configuration = AgentInstructionsConfigSchema.parse({
+      const base = loaded.configuration;
+      const adoptionName = existing?.name ?? source?.name ?? activeId;
+      const adopted = existing !== undefined;
+      const saveAsNewAdoption =
+        adopted && (localSkillOrigin(existing).kind === "CURATED" || skillIsReferenced(base, activeId));
+      const freshId =
+        !adopted && source !== undefined
+          ? source.sourceId
+          : saveAsNewAdoption
+            ? `local/${crypto.randomUUID()}`
+            : activeId;
+      const configuration = AgentInstructionsConfigV3Schema.parse({
         ...base,
         skills:
-          existing === undefined && source !== undefined
+          !adopted && source !== undefined
             ? [
                 ...base.skills,
                 {
-                  id: source.sourceId,
+                  id: freshId,
                   name: source.name,
                   markdown: source.markdown,
-                  origin: { kind: "CURATED", sourceId: source.sourceId },
+                  origin: { kind: "CURATED" as const, sourceId: source.sourceId },
                 },
               ]
-            : base.skills.map((item) => (item.id === activeId ? { ...item, markdown: previewMarkdown } : item)),
+            : freshId === activeId
+              ? base.skills.map((item) => (item.id === activeId ? { ...item, markdown: previewMarkdown } : item))
+              : [
+                  ...base.skills,
+                  {
+                    id: freshId,
+                    name: adoptionName,
+                    markdown: previewMarkdown,
+                    origin: { kind: "LOCAL" as const },
+                  },
+                ],
       });
       const result = await saveConfiguration(queryClient, configuration, loaded.sha256, () => {
         setDraftBase(loaded);
@@ -243,9 +285,9 @@ export const SkillsSettings = ({
       if (result.tag === "STALE") setConflict(true);
       else {
         setReviewLibrary(false);
-        setSelectedId(activeId);
         resetBuffer();
         setSaved(true);
+        createdSkillId.current = freshId === activeId ? null : freshId;
         accepted.current = true;
       }
     } catch (error) {
@@ -425,7 +467,7 @@ export const SkillsSettings = ({
             <>
               <WorkbenchAction
                 type="submit"
-                label={newSkill === null ? "Save skill" : "Create skill"}
+                label={newSkill === null ? (saveAsNew ? "Save as new skill" : "Save skill") : "Create skill"}
                 tone="primary"
                 loading={pending}
                 disabled={
@@ -503,8 +545,14 @@ export const SkillsSettings = ({
           if (!open && !pendingRef.current) setAdoptionBase(undefined);
         }}
         title={skill === undefined ? "Adopt reviewed skill?" : "Replace the selected skill's content?"}
-        description="Apply the exact previewed Markdown to this skill only. No workflow assignments will be changed."
-        confirmLabel={skill === undefined ? "Adopt reviewed skill" : "Replace content"}
+        description={
+          saveAsNew
+            ? "Save the exact previewed Markdown as a new LOCAL skill and keep the original identity and every Project method untouched. No workflow assignment is changed here."
+            : "Apply the exact previewed Markdown to this unreferenced LOCAL skill only. No workflow assignments will be changed."
+        }
+        confirmLabel={
+          skill === undefined ? "Adopt reviewed skill" : saveAsNew ? "Save as new skill" : "Replace content"
+        }
         pending={pending}
         onConfirm={adopt}
       />

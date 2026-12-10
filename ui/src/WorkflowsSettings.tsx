@@ -1,15 +1,21 @@
 import { Selector } from "@astryxdesign/core/Selector";
+import { TextArea } from "@astryxdesign/core/TextArea";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { assignmentKey, exactProjectSettings } from "../../src/core/agent-instructions.ts";
 import {
-  type AgentInstructionsConfig,
-  AgentInstructionsConfigSchema,
-  type AgentInstructionsState,
+  type AbsoluteDirectoryPath,
+  type AgentInstructionsConfigV3,
+  AgentInstructionsConfigV3Schema,
   type ExpectedHashWriteResult,
-  type InstructionAssignment,
-  type OpenCodeModelRef,
+  type InstructionAssignmentV3,
+  type InstructionConditionalV3,
+  OrderConfigV5StateSchema,
+  type ProjectId,
+  type ProjectWorkflowSettings,
   type Sha256,
+  Sha256Schema,
 } from "../../src/core/contracts.ts";
 import {
   type AgentInstructionsSettingsProps,
@@ -19,14 +25,7 @@ import {
   shippedConfig,
 } from "./AgentInstructionsSettings.tsx";
 import * as api from "./http.ts";
-import {
-  assignmentModelKeyOf,
-  type ModelSelectionView,
-  modelOriginLabel,
-  modelRefKey,
-  modelRefLabel,
-  resolveAssignmentModel,
-} from "./instruction-presentation.ts";
+import { modelRefKey, modelRefLabel, projectEffectiveMethodPreview } from "./instruction-presentation.ts";
 import { MarkdownEditor } from "./MarkdownEditor.tsx";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchConfirmation } from "./primitives/WorkbenchConfirmation.tsx";
@@ -35,32 +34,47 @@ import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
 import { workbenchQueryKeys } from "./query-keys.ts";
+import { exactInstalledProject } from "./settings-queries.ts";
 
-type ConditionalReference = InstructionAssignment["conditional"][number];
+type ConditionalReference = InstructionConditionalV3;
 
-// One key function for the assignment tuple and the optional model-selection
-// entries; both use the exact D05.7 kind/stage/role/qa identity.
-const assignmentKey = (assignment: InstructionAssignment): string => assignmentModelKeyOf(assignment);
+/**
+ * The one pure S-01 selector requires an injected text hasher. A browser
+ * preview is synchronous and never displays or persists those hashes; a stable
+ * well-formed placeholder keeps the preview free of a second hashing owner.
+ */
+const previewSha256Text = (_text: string): Sha256 => Sha256Schema.parse(`sha256:${"0".repeat(64)}`);
 
-const modelSelectionOf = (config: AgentInstructionsConfig | null): ModelSelectionView | null =>
-  config?.modelSelection ?? null;
+const rowFor = (
+  config: AgentInstructionsConfigV3,
+  projectId: ProjectId,
+  repositoryRoot: AbsoluteDirectoryPath,
+): ProjectWorkflowSettings | null => {
+  try {
+    return exactProjectSettings(config, projectId, repositoryRoot);
+  } catch {
+    return null;
+  }
+};
 
-// Staged model selection is written inside the same whole configuration, with
-// the same loaded expected hash and one dirty owner. No second document.
-const withModelSelection = (
-  config: AgentInstructionsConfig,
-  view: ModelSelectionView | null,
-): AgentInstructionsConfig => ({ ...config, modelSelection: view ?? undefined });
+const emptyRow = (projectId: ProjectId, repositoryRoot: AbsoluteDirectoryPath): ProjectWorkflowSettings => ({
+  projectId,
+  repositoryRoot,
+  defaultModel: null,
+  assignmentOverrides: [],
+  assignmentModels: [],
+  promptOverrides: [],
+  skillOverrides: [],
+});
 
-const assignmentLabel = (assignment: InstructionAssignment): string =>
-  `${assignment.kind} · ${assignment.stage} · ${assignment.qa ? "QA " : ""}${assignment.role}`;
+const referenceKey = (reference: ConditionalReference): string =>
+  `${reference.skillId}/${reference.projectId}/${"concernId" in reference ? reference.concernId : ""}`;
 
-const categoryLabels = {
-  CHANGE: "Change",
-  DEFECT: "Defect",
-  INVESTIGATION: "Investigation",
-  AUDIT: "Audit",
-} as const;
+const makeReference = (skillId: string, projectId: ProjectId, concernId: string): ConditionalReference =>
+  concernId === "" ? { skillId, projectId } : { skillId, projectId, concernId };
+
+const sameReference = (left: ConditionalReference, right: ConditionalReference): boolean =>
+  referenceKey(left) === referenceKey(right);
 
 const stageLabels = {
   R1: "Research",
@@ -71,7 +85,7 @@ const stageLabels = {
   EXECUTION: "Execution",
 } as const;
 
-const roleLabel = (assignment: InstructionAssignment): string =>
+const roleLabel = (assignment: InstructionAssignmentV3): string =>
   (assignment.qa ? "QA " : "") +
   (assignment.role === "STAGE"
     ? "Stage"
@@ -81,33 +95,55 @@ const roleLabel = (assignment: InstructionAssignment): string =>
         ? "Reviewer"
         : "Remediator");
 
-// One narrow navigator label per assignment: category is the group heading,
-// so it is not repeated on every step and composite keys are never primary copy.
-const stepLabel = (assignment: InstructionAssignment): string =>
+const stepLabel = (assignment: InstructionAssignmentV3): string =>
   `${stageLabels[assignment.stage]} · ${roleLabel(assignment)}`;
 
+const categoryLabels = {
+  CHANGE: "Change",
+  DEFECT: "Defect",
+  INVESTIGATION: "Investigation",
+  AUDIT: "Audit",
+} as const;
+
+const originLabel = (origin: string | undefined): string =>
+  origin === "PROJECT_ASSIGNMENT"
+    ? "Explicit assignment · this Project"
+    : origin === "PROJECT_DEFAULT"
+      ? "Inherited · this Project default"
+      : origin === "ASSIGNMENT"
+        ? "Explicit assignment"
+        : origin === "INHERITED"
+          ? "Inherited"
+          : "No Project model selected yet";
+
+/**
+ * S-05/b: every field below is a row in the exact Project's v3 settings. The
+ * Project identity and canonical root come from the route; there is no editor
+ * Project picker, no second registry and no global/legacy fallback.
+ */
+export type ProjectWorkflowsSettingsProps = AgentInstructionsSettingsProps &
+  Readonly<{ projectId: ProjectId; repositoryRoot: AbsoluteDirectoryPath }>;
+
 export const WorkflowsSettings = ({
+  projectId,
+  repositoryRoot,
   onDirtyChange,
   onPendingChange,
   onSelectionChange,
-}: AgentInstructionsSettingsProps) => {
+}: ProjectWorkflowsSettingsProps) => {
   const queryClient = useQueryClient();
   const stateQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsAgentInstructions,
-    queryFn: api.getAgentInstructionsState,
-  });
-  // D06: reuse the existing centralized-config and models reads; no new
-  // Settings destination, query key or API endpoint is introduced.
-  const configStateQuery = useQuery({
-    queryKey: workbenchQueryKeys.settingsConfig,
-    queryFn: api.getOrderConfigState,
+    queryFn: () => api.getProjectAgentInstructionsState(projectId, repositoryRoot),
   });
   const modelsQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsModels,
     queryFn: api.getAvailableOpenCodeModels,
   });
-  // D05.2a: new conditional bindings select only currently ready projects and
-  // their exact manifest concerns. Both reads are existing shared HTTP owners.
+  const configQuery = useQuery({
+    queryKey: workbenchQueryKeys.settingsConfig,
+    queryFn: api.getOrderConfigState,
+  });
   const repositoriesQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsRepositories,
     queryFn: api.getConnectedRepositories,
@@ -116,12 +152,29 @@ export const WorkflowsSettings = ({
     queryKey: workbenchQueryKeys.projects,
     queryFn: api.listProjects,
   });
+
+  // Exact identity + READY registration + canonical Git root are rechecked
+  // before editing and before every Save; ATTENTION/disconnected/reused ids
+  // stay read-only recovery.
+  const configState = OrderConfigV5StateSchema.safeParse(configQuery.data);
+  const installed =
+    !configState.success || repositoriesQuery.data === undefined
+      ? null
+      : exactInstalledProject(configState.data.config, repositoriesQuery.data, projectId, repositoryRoot);
+  const exactProject = installed?.status === "READY" ? installed : null;
+
+  const concerns = useMemo(() => {
+    if (exactProject === null) return [] as string[];
+    const manifest = (projectsQuery.data ?? []).find((row) => row.projectId === projectId);
+    return Object.keys(manifest?.concerns ?? {}).sort();
+  }, [exactProject, projectsQuery.data, projectId]);
+
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const selectedByCategory = useRef<Partial<Record<InstructionAssignment["kind"], string>>>({});
+  const selectedByCategory = useRef<Partial<Record<InstructionAssignmentV3["kind"], string>>>({});
   const [requestedKey, setRequestedKey] = useState<string | null>(null);
-  const [draft, setDraft] = useState<AgentInstructionsConfig | null>(null);
+  const [draft, setDraft] = useState<AgentInstructionsConfigV3 | null>(null);
   const [draftBase, setDraftBase] = useState<Readonly<{
-    configuration: AgentInstructionsConfig;
+    configuration: AgentInstructionsConfigV3;
     sha256: Sha256;
   }> | null>(null);
   const [editorDirty, setEditorDirty] = useState(false);
@@ -135,8 +188,8 @@ export const WorkflowsSettings = ({
   const [editorVersion, setEditorVersion] = useState(0);
   const [skillChoice, setSkillChoice] = useState("");
   const [requiredSkillChoice, setRequiredSkillChoice] = useState("");
-  const [projectChoice, setProjectChoice] = useState("");
   const [concernChoice, setConcernChoice] = useState("");
+  const [skillContentChoice, setSkillContentChoice] = useState("");
   const [saveRequest, setSaveRequest] = useState(0);
   const [cancelRequest, setCancelRequest] = useState(0);
   const [conditionalEdit, setConditionalEdit] = useState<Readonly<{
@@ -144,49 +197,66 @@ export const WorkflowsSettings = ({
     reference: ConditionalReference;
   }> | null>(null);
 
-  const state =
-    queryClient.getQueryData<AgentInstructionsState>(workbenchQueryKeys.settingsAgentInstructions) ??
-    stateQuery.data ??
-    null;
+  const state = stateQuery.data ?? null;
   const config = draft ?? draftBase?.configuration ?? state?.configuration ?? null;
+  const projectRow = config === null ? null : rowFor(config, projectId, repositoryRoot);
   const conflict = saveConflict || (!saving && draftBase !== null && state?.sha256 !== draftBase.sha256);
   const assignments = config?.assignments ?? [];
   const firstAssignment = assignments[0];
   const activeKey = selectedKey ?? (firstAssignment === undefined ? null : assignmentKey(firstAssignment));
   const activeAssignment = assignments.find((item) => assignmentKey(item) === activeKey) ?? null;
-  const prompt =
-    activeAssignment === null ? null : (config?.prompts.find((item) => item.id === activeAssignment.promptId) ?? null);
-  const pendingAdd = requiredSkillChoice !== "" || skillChoice !== "" || projectChoice !== "" || concernChoice !== "";
+  const activeOverride = projectRow?.assignmentOverrides.find((item) => assignmentKey(item) === activeKey) ?? null;
+  const effectiveAssignment = activeAssignment === null ? null : (activeOverride ?? activeAssignment);
+  const required = effectiveAssignment?.required ?? [];
+  const conditional = effectiveAssignment?.conditional ?? [];
+  const promptId = activeAssignment?.promptId ?? null;
+  const promptDefinition = config?.prompts.find((item) => item.id === promptId) ?? null;
+  const promptMarkdown =
+    projectRow?.promptOverrides.find((item) => item.id === promptId)?.markdown ?? promptDefinition?.markdown ?? "";
+  const pendingAdd = requiredSkillChoice !== "" || skillChoice !== "" || concernChoice !== "";
   const committableDirty = editorDirty || draft !== null;
   const dirty = committableDirty || conditionalEdit !== null || pendingAdd;
-  const blocked = saving || conflict || uncertain;
+  const readOnly = exactProject === null;
+  const blocked = saving || conflict || uncertain || readOnly;
 
-  const centralizedDefault: OpenCodeModelRef | null = configStateQuery.data?.config.model ?? null;
   const availableModels = modelsQuery.data ?? [];
-  const modelSelection = modelSelectionOf(config);
-  const activeModelEntry =
-    activeAssignment === null
-      ? null
-      : ((modelSelection?.assignmentModels ?? []).find(
-          (entry) => assignmentModelKeyOf(entry) === assignmentKey(activeAssignment),
-        ) ?? null);
-  const effectiveModel =
-    activeAssignment === null ? null : resolveAssignmentModel(modelSelection, centralizedDefault, activeAssignment);
+  const activeModelEntry = projectRow?.assignmentModels.find((item) => assignmentKey(item) === activeKey) ?? null;
+  const effective = useMemo(() => {
+    if (config === null || activeAssignment === null || readOnly) return null;
+    try {
+      // The one S-01 pure Project-effective selector; no second matcher, no
+      // DTO, no Run effect and no persistence.
+      return projectEffectiveMethodPreview({
+        config,
+        projectId,
+        repositoryRoot,
+        kind: activeAssignment.kind,
+        stage: activeAssignment.stage,
+        role: activeAssignment.role,
+        qa: activeAssignment.qa,
+        concernIds: concerns,
+        configuredDefault: null,
+        sha256Text: previewSha256Text,
+      });
+    } catch {
+      // A Project row with no selected model is a valid incomplete Project.
+      return null;
+    }
+  }, [config, activeAssignment, readOnly, projectId, repositoryRoot, concerns]);
+
   const modelOptions = useMemo(() => {
     const options: { value: string; label: string; disabled?: boolean }[] = [
-      { value: "", label: "Inherit centralized default" },
+      { value: "", label: "Inherit this Project default" },
       ...availableModels.map((model) => ({
         value: modelRefKey(model),
         label: `${model.providerID} / ${model.id}`,
       })),
     ];
-    if (
-      activeModelEntry !== null &&
-      !availableModels.some((model) => modelRefKey(model) === modelRefKey(activeModelEntry.model))
-    ) {
+    const current = activeModelEntry?.model;
+    if (current !== undefined && !availableModels.some((model) => modelRefKey(model) === modelRefKey(current))) {
       options.push({
-        value: modelRefKey(activeModelEntry.model),
-        label: `${activeModelEntry.model.providerID} / ${activeModelEntry.model.id} (unavailable)`,
+        value: modelRefKey(current),
+        label: `${current.providerID} / ${current.id} (unavailable)`,
         disabled: true,
       });
     }
@@ -195,105 +265,77 @@ export const WorkflowsSettings = ({
 
   const skillOptions = useMemo(
     () =>
-      (state?.configuration.skills ?? [])
+      (config?.skills ?? [])
         .slice()
         .sort((left, right) => left.name.localeCompare(right.name))
         .map((item) => ({ value: item.id, label: item.name })),
-    [state?.configuration.skills],
+    [config?.skills],
   );
-  // Only READY connected repositories with an admitted manifest may be chosen
-  // for a new or changed conditional binding. Stored bindings remain visible
-  // with their exact identity when their project disconnects or a concern is
-  // removed; never silently re-resolve or drop them.
-  const readyProjects = useMemo(() => {
-    const ready = new Set(
-      (repositoriesQuery.data ?? [])
-        .filter((repository) => repository.status === "READY" && repository.attention.length === 0)
-        .map((repository) => repository.projectId)
-        .filter((id): id is string => id !== null),
-    );
-    return (projectsQuery.data ?? [])
-      .filter((manifest) => ready.has(manifest.projectId))
-      .map((manifest) => ({
-        id: manifest.projectId,
-        concerns: Object.keys(manifest.concerns).sort(),
-      }));
-  }, [repositoriesQuery.data, projectsQuery.data]);
-  const projectInventoryReady = repositoriesQuery.isSuccess && projectsQuery.isSuccess;
-  const readyProjectIds = projectInventoryReady ? readyProjects.map((project) => project.id) : [];
-  const concernsFor = (projectId: string): readonly string[] =>
-    projectInventoryReady ? (readyProjects.find((project) => project.id === projectId)?.concerns ?? []) : [];
-  const projectOptions = [
-    { value: "", label: "Select a project" },
-    ...readyProjectIds.map((value) => ({ value, label: value })),
-  ];
-  const concernOptions = (projectId: string): { value: string; label: string }[] => [
-    { value: "", label: "Select a concern" },
-    ...concernsFor(projectId).map((value) => ({ value, label: value })),
-  ];
-  const unknownSkillIds = useMemo(() => {
-    const adopted = new Set((config?.skills ?? []).map((item) => item.id));
-    const ids = new Set<string>();
-    for (const assignment of state?.configuration.assignments ?? []) {
-      for (const reference of assignment.conditional) {
-        if (!adopted.has(reference.skillId)) ids.add(reference.skillId);
-      }
-      for (const id of assignment.required) {
-        if (!adopted.has(id)) ids.add(id);
-      }
-    }
-    return ids;
-  }, [config?.skills, state?.configuration.assignments]);
-  const referenceStatus = (reference: ConditionalReference): string | undefined =>
-    unknownSkillIds.has(reference.skillId)
-      ? "Skill unavailable"
-      : !projectInventoryReady
-        ? undefined
-        : !readyProjectIds.includes(reference.projectId)
-          ? "Inactive — project not ready"
-          : !concernsFor(reference.projectId).includes(reference.concernId)
-            ? "Inactive — concern unavailable"
-            : undefined;
+
+  const validReference = (reference: ConditionalReference): boolean =>
+    skillOptions.some((item) => item.value === reference.skillId) &&
+    reference.projectId === projectId &&
+    !readOnly &&
+    ("concernId" in reference ? concerns.includes(reference.concernId) : true);
+
+  const skillContentOptions = useMemo(() => {
+    const ids = new Set<string>([
+      ...required,
+      ...conditional.map((item) => item.skillId),
+      ...(projectRow?.skillOverrides.map((item) => item.id) ?? []),
+      ...(skillContentChoice === "" ? [] : [skillContentChoice]),
+    ]);
+    return [...ids].map((id) => ({ value: id, label: skillOptions.find((item) => item.value === id)?.label ?? id }));
+  }, [required, conditional, projectRow?.skillOverrides, skillContentChoice, skillOptions]);
+
+  const skillContentMarkdown =
+    skillContentChoice === ""
+      ? ""
+      : (projectRow?.skillOverrides.find((item) => item.id === skillContentChoice)?.markdown ??
+        effective?.skills.find((item) => item.id === skillContentChoice)?.markdown ??
+        config?.skills.find((item) => item.id === skillContentChoice)?.markdown ??
+        "");
 
   useLayoutEffect(() => {
     onDirtyChange?.(dirty || saving || uncertain || conflict);
   }, [dirty, saving, uncertain, conflict, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+  useEffect(() => {
+    onPendingChange?.(saving);
+  }, [saving, onPendingChange]);
 
   useEffect(() => {
     if (activeAssignment !== null && activeKey !== null) selectedByCategory.current[activeAssignment.kind] = activeKey;
     onSelectionChange?.(activeKey);
   }, [activeKey, activeAssignment?.kind, onSelectionChange]);
+
   const changePending = (value: boolean): void => {
     pendingRef.current = value;
     setSaving(value);
     onPendingChange?.(value);
     if (!value && accepted.current) {
       accepted.current = false;
-      invalidateInstructions(queryClient);
-    }
-  };
-  const handleDirtyChange = (value: boolean, loadedSha256?: Sha256): void => {
-    setEditorDirty(value);
-    if (value) {
-      setSaved(false);
-      if (draftBase === null && state !== null) {
-        if (loadedSha256 !== state.sha256) {
-          setConflict(true);
-        } else {
-          setDraftBase({ configuration: state.configuration, sha256: state.sha256 });
-        }
-      }
-    } else if (draft === null && conditionalEdit === null && !pendingAdd) {
-      setDraftBase(null);
+      resetBuffer();
+      void invalidateInstructions(queryClient);
     }
   };
 
   const beginReferenceEdit = (): boolean => {
-    if (state === null || conflict || uncertain || pendingRef.current) return false;
+    if (state === null || conflict || uncertain || pendingRef.current || readOnly) return false;
     if (draftBase === null) setDraftBase({ configuration: state.configuration, sha256: state.sha256 });
     return true;
   };
+
+  const withRow = (
+    base: AgentInstructionsConfigV3,
+    patch: (row: ProjectWorkflowSettings) => ProjectWorkflowSettings,
+  ): AgentInstructionsConfigV3 => ({
+    ...base,
+    projectSettings: [
+      ...base.projectSettings.filter((row) => !(row.projectId === projectId && row.repositoryRoot === repositoryRoot)),
+      patch(rowFor(base, projectId, repositoryRoot) ?? emptyRow(projectId, repositoryRoot)),
+    ],
+  });
 
   const resetBuffer = (): void => {
     setDraft(null);
@@ -307,8 +349,21 @@ export const WorkflowsSettings = ({
     setEditorVersion((version) => version + 1);
     setSkillChoice("");
     setRequiredSkillChoice("");
-    setProjectChoice("");
     setConcernChoice("");
+    setSkillContentChoice("");
+  };
+
+  const handleDirtyChange = (value: boolean, loadedSha256?: Sha256): void => {
+    setEditorDirty(value);
+    if (value) {
+      setSaved(false);
+      if (draftBase === null && state !== null) {
+        if (loadedSha256 !== state.sha256) setConflict(true);
+        else setDraftBase({ configuration: state.configuration, sha256: state.sha256 });
+      }
+    } else if (draft === null && conditionalEdit === null && !pendingAdd) {
+      setDraftBase(null);
+    }
   };
 
   const requestAssignment = (key: string): void => {
@@ -321,26 +376,25 @@ export const WorkflowsSettings = ({
     resetBuffer();
   };
 
-  const updateAssignment = (next: InstructionAssignment): void => {
+  const updateAssignment = (next: InstructionAssignmentV3): void => {
     if (config === null || activeKey === null || !beginReferenceEdit()) return;
-    setDraft({
-      ...config,
-      assignments: config.assignments.map((item) => (assignmentKey(item) === activeKey ? next : item)),
-    });
+    setDraft(
+      withRow(config, (row) => ({
+        ...row,
+        assignmentOverrides: [...row.assignmentOverrides.filter((item) => assignmentKey(item) !== activeKey), next],
+      })),
+    );
     setSaved(false);
   };
 
-  // Empty selection means explicit inheritance: the entry is removed rather
-  // than replaced by a copied default reference. Other assignments' entries
-  // are preserved in the same staged whole configuration.
+  // Empty selection explicitly removes this Project's assignment model entry;
+  // inheritance then resolves to this same Project's default, never a global.
   const updateAssignmentModel = (value: string): void => {
     if (config === null || activeAssignment === null) return;
     const model = value === "" ? null : availableModels.find((item) => modelRefKey(item) === value);
     if (model === undefined || !beginReferenceEdit()) return;
-    const entries = (modelSelection?.assignmentModels ?? [])
-      .filter((entry) => assignmentModelKeyOf(entry) !== assignmentKey(activeAssignment))
-      .slice();
-    if (model !== null) {
+    const entries = (projectRow?.assignmentModels ?? []).filter((entry) => assignmentKey(entry) !== activeKey).slice();
+    if (model !== null)
       entries.push({
         kind: activeAssignment.kind,
         stage: activeAssignment.stage,
@@ -348,95 +402,97 @@ export const WorkflowsSettings = ({
         qa: activeAssignment.qa,
         model,
       });
-    }
-    setDraft(withModelSelection(config, { assignmentModels: entries }));
+    setDraft(withRow(config, (row) => ({ ...row, assignmentModels: entries })));
     setSaved(false);
   };
 
-  const sameReference = (left: ConditionalReference, right: ConditionalReference): boolean =>
-    left.skillId === right.skillId && left.projectId === right.projectId && left.concernId === right.concernId;
-  const validReference = (reference: ConditionalReference): boolean =>
-    skillOptions.some((item) => item.value === reference.skillId) &&
-    readyProjectIds.includes(reference.projectId) &&
-    concernsFor(reference.projectId).includes(reference.concernId);
-  const updateConditional = (index: number, patch: Partial<ConditionalReference>): void => {
+  const updateConditional = (index: number, patch: { skillId?: string; concernId?: string }): void => {
     if (conditionalEdit?.index !== index || !beginReferenceEdit()) return;
-    setConditionalEdit({ index, reference: { ...conditionalEdit.reference, ...patch } });
+    const current = conditionalEdit.reference;
+    const skillId = patch.skillId ?? current.skillId;
+    const concernId = patch.concernId ?? ("concernId" in current ? current.concernId : "");
+    setConditionalEdit({ index, reference: makeReference(skillId, projectId, concernId) });
   };
+
   const applyConditional = (): void => {
-    if (activeAssignment === null || conditionalEdit === null || !beginReferenceEdit()) return;
+    if (effectiveAssignment === null || conditionalEdit === null || !beginReferenceEdit()) return;
     const { index, reference } = conditionalEdit;
     if (
       !validReference(reference) ||
-      activeAssignment.conditional.some((item, position) => position !== index && sameReference(item, reference))
+      conditional.some((item, position) => position !== index && sameReference(item, reference))
     )
       return;
     updateAssignment({
-      ...activeAssignment,
-      conditional: activeAssignment.conditional.map((item, position) => (position === index ? reference : item)),
+      ...effectiveAssignment,
+      conditional: conditional.map((item, position) => (position === index ? reference : item)),
     });
     setConditionalEdit(null);
   };
+
   const removeConditional = (index: number): void => {
     if (
-      activeAssignment === null ||
+      effectiveAssignment === null ||
       (conditionalEdit !== null && conditionalEdit.index !== index) ||
       !beginReferenceEdit()
     )
       return;
     setConditionalEdit(null);
-    updateAssignment({
-      ...activeAssignment,
-      conditional: activeAssignment.conditional.filter((_, position) => position !== index),
-    });
+    updateAssignment({ ...effectiveAssignment, conditional: conditional.filter((_, position) => position !== index) });
   };
+
   const addRequired = (): void => {
     if (
-      activeAssignment === null ||
+      effectiveAssignment === null ||
       !skillOptions.some((item) => item.value === requiredSkillChoice) ||
       !beginReferenceEdit()
     )
       return;
-    if (activeAssignment.required.includes(requiredSkillChoice)) return;
-    updateAssignment({
-      ...activeAssignment,
-      required: [...activeAssignment.required, requiredSkillChoice],
-    });
+    if (required.includes(requiredSkillChoice)) return;
+    updateAssignment({ ...effectiveAssignment, required: [...required, requiredSkillChoice] });
     setRequiredSkillChoice("");
   };
 
   const removeRequired = (index: number): void => {
-    if (activeAssignment === null) return;
-    updateAssignment({
-      ...activeAssignment,
-      required: activeAssignment.required.filter((_, position) => position !== index),
-    });
+    if (effectiveAssignment === null) return;
+    updateAssignment({ ...effectiveAssignment, required: required.filter((_, position) => position !== index) });
   };
 
-  const addProject = projectChoice;
-  const addConcern = concernChoice;
   const addConditional = (): void => {
-    if (activeAssignment === null || conditionalEdit !== null || !beginReferenceEdit()) return;
-    const reference: ConditionalReference = {
-      skillId: skillChoice,
-      projectId: addProject,
-      concernId: addConcern,
-    };
-    if (!validReference(reference) || activeAssignment.conditional.some((item) => sameReference(item, reference)))
-      return;
-    updateAssignment({
-      ...activeAssignment,
-      conditional: [...activeAssignment.conditional, reference],
-    });
+    if (effectiveAssignment === null || conditionalEdit !== null || !beginReferenceEdit()) return;
+    const reference = makeReference(skillChoice, projectId, concernChoice);
+    if (!validReference(reference) || conditional.some((item) => sameReference(item, reference))) return;
+    updateAssignment({ ...effectiveAssignment, conditional: [...conditional, reference] });
     setSkillChoice("");
-    setProjectChoice("");
     setConcernChoice("");
   };
 
+  const updateSkillContent = (markdown: string): void => {
+    if (config === null || skillContentChoice === "" || markdown.trim() === "" || !beginReferenceEdit()) return;
+    setDraft(
+      withRow(config, (row) => ({
+        ...row,
+        skillOverrides: [
+          ...row.skillOverrides.filter((item) => item.id !== skillContentChoice),
+          { id: skillContentChoice, markdown },
+        ],
+      })),
+    );
+    setSaved(false);
+  };
+
   const onSave = async (expectedSha256: Sha256, markdown: string): Promise<ExpectedHashWriteResult> => {
-    const loaded = queryClient.getQueryData<AgentInstructionsState>(workbenchQueryKeys.settingsAgentInstructions);
-    const active = activeAssignment;
-    if (loaded === undefined || active === null || config === null || conditionalEdit !== null || pendingAdd)
+    const loaded =
+      queryClient.getQueryData<api.ProjectInstructionState>(workbenchQueryKeys.settingsAgentInstructions) ??
+      state ??
+      undefined;
+    if (
+      loaded === undefined ||
+      activeAssignment === null ||
+      promptId === null ||
+      config === null ||
+      conditionalEdit !== null ||
+      pendingAdd
+    )
       throw new Error("A loaded assignment and complete references are required.");
     const baseSha256 = draftBase?.sha256 ?? expectedSha256;
     if (loaded.sha256 !== baseSha256) {
@@ -445,10 +501,12 @@ export const WorkflowsSettings = ({
     }
     if (conflict || expectedSha256 !== baseSha256)
       throw new Error("The loaded configuration identity does not match the editor.");
-    const configuration = AgentInstructionsConfigSchema.parse({
-      ...config,
-      prompts: config.prompts.map((item) => (item.id === active.promptId ? { ...item, markdown } : item)),
-    });
+    const configuration = AgentInstructionsConfigV3Schema.parse(
+      withRow(config, (row) => ({
+        ...row,
+        promptOverrides: [...row.promptOverrides.filter((item) => item.id !== promptId), { id: promptId, markdown }],
+      })),
+    );
     setSaveError(null);
     try {
       const result = await saveConfiguration(queryClient, configuration, baseSha256, () => setUncertain(true));
@@ -465,6 +523,7 @@ export const WorkflowsSettings = ({
       throw error;
     }
   };
+
   const reload = async (): Promise<void> => {
     if (pendingRef.current) return;
     changePending(true);
@@ -475,6 +534,7 @@ export const WorkflowsSettings = ({
       changePending(false);
     }
   };
+
   const categories = Object.keys(categoryLabels).filter(
     (key): key is keyof typeof categoryLabels => key in categoryLabels,
   );
@@ -489,21 +549,25 @@ export const WorkflowsSettings = ({
       : [...options, { value, label: `${value} (unavailable)`, disabled: true }];
   const defaultAssignment = shippedConfig.assignments.find((item) => assignmentKey(item) === activeKey);
   const missingRequired = (defaultAssignment?.required ?? []).filter(
-    (id) => skillOptions.some((item) => item.value === id) && !activeAssignment?.required.includes(id),
+    (id) => skillOptions.some((item) => item.value === id) && !required.includes(id),
   );
   const missingConditional = (defaultAssignment?.conditional ?? []).filter(
     (reference) =>
-      validReference(reference) && !activeAssignment?.conditional.some((item) => sameReference(item, reference)),
+      reference.projectId === projectId &&
+      concerns.includes(reference.concernId) &&
+      skillOptions.some((item) => item.value === reference.skillId) &&
+      !conditional.some((item) => sameReference(item, reference)),
   );
+
   const groups: readonly WorkbenchFormGroup[] =
-    activeAssignment === null
+    activeAssignment === null || effectiveAssignment === null
       ? []
       : [
           {
             id: "model",
             title: "Assignment model",
             placement: "before",
-            description: `${modelRefLabel(effectiveModel?.model ?? null)} · ${modelOriginLabel(effectiveModel?.origin ?? null)}`,
+            description: `${modelRefLabel(effective?.model ?? null)} · ${originLabel(effective?.modelOrigin)}`,
             fields: [
               {
                 id: "model",
@@ -513,7 +577,7 @@ export const WorkflowsSettings = ({
                     options={modelOptions}
                     value={activeModelEntry === null ? "" : modelRefKey(activeModelEntry.model)}
                     onChange={updateAssignmentModel}
-                    isDisabled={blocked || modelsQuery.isPending || modelsQuery.isError || configStateQuery.isError}
+                    isDisabled={blocked || modelsQuery.isPending || modelsQuery.isError || configQuery.isError}
                   />
                 ),
               },
@@ -523,11 +587,10 @@ export const WorkflowsSettings = ({
             id: "required-skills",
             title: "Required skills",
             placement: "after",
-            description: "Always apply to this assignment.",
-            rows: activeAssignment.required.map((id, index) => ({
+            description: "Always apply to this assignment for this Project.",
+            rows: required.map((id, index) => ({
               id,
               label: skillOptions.find((item) => item.value === id)?.label ?? id,
-              detail: unknownSkillIds.has(id) ? "Unavailable reference" : undefined,
               fields: [],
               commands: [
                 {
@@ -562,12 +625,12 @@ export const WorkflowsSettings = ({
                 disabled:
                   blocked ||
                   !skillOptions.some((item) => item.value === requiredSkillChoice) ||
-                  activeAssignment.required.includes(requiredSkillChoice),
+                  required.includes(requiredSkillChoice),
               },
               ...missingRequired.map((id) => ({
                 id: `default:${id}`,
                 label: `Add shipped default: ${skillOptions.find((item) => item.value === id)?.label ?? id}`,
-                onInvoke: () => updateAssignment({ ...activeAssignment, required: [...activeAssignment.required, id] }),
+                onInvoke: () => updateAssignment({ ...effectiveAssignment, required: [...required, id] }),
                 disabled: blocked,
               })),
             ],
@@ -576,20 +639,20 @@ export const WorkflowsSettings = ({
             id: "conditional-skills",
             title: "Conditional skills",
             placement: "after",
-            description: !projectInventoryReady
-              ? "Project and concern availability is not verified. Stored bindings are retained."
-              : readyProjectIds.length === 0
-                ? "No ready projects. Saved conditional bindings remain inactive until their exact project and concern are available."
-                : "Apply only to the exact connected project and concern. Inactive bindings do not apply.",
-            rows: activeAssignment.conditional.map((stored, index) => {
+            description: readOnly
+              ? "Read-only: an exact registered READY Project is required."
+              : concerns.length === 0
+                ? "Apply to this exact Project only; it has no manifest concerns."
+                : "Apply to this exact Project and, when selected, one of its manifest concerns.",
+            rows: conditional.map((stored, index) => {
               const editing = conditionalEdit?.index === index;
               const reference = editing ? conditionalEdit.reference : stored;
               const disabled = blocked || (conditionalEdit !== null && !editing);
-              const status = referenceStatus(stored);
+              const concern = "concernId" in reference ? reference.concernId : "";
               return {
-                id: JSON.stringify([stored.skillId, stored.projectId, stored.concernId]),
+                id: referenceKey(stored),
                 label: skillOptions.find((item) => item.value === stored.skillId)?.label ?? stored.skillId,
-                detail: `${stored.projectId} / ${stored.concernId}${status === undefined ? "" : ` · ${status}`}`,
+                detail: `${projectId}${concern === "" ? " · project-wide" : ` / ${concern}`}`,
                 fields: !editing
                   ? []
                   : [
@@ -606,24 +669,15 @@ export const WorkflowsSettings = ({
                         ),
                       },
                       {
-                        id: "project",
-                        control: (
-                          <Selector
-                            label="Project"
-                            options={withUnavailable(projectOptions, reference.projectId)}
-                            value={reference.projectId}
-                            onChange={(value) => updateConditional(index, { projectId: value, concernId: "" })}
-                            isDisabled={disabled}
-                          />
-                        ),
-                      },
-                      {
                         id: "concern",
                         control: (
                           <Selector
                             label="Concern"
-                            options={withUnavailable(concernOptions(reference.projectId), reference.concernId)}
-                            value={reference.concernId}
+                            options={[
+                              { value: "", label: "This Project (no concern)" },
+                              ...concerns.map((value) => ({ value, label: value })),
+                            ]}
+                            value={concern}
                             onChange={(value) => updateConditional(index, { concernId: value })}
                             isDisabled={disabled}
                           />
@@ -638,9 +692,7 @@ export const WorkflowsSettings = ({
                         disabled:
                           blocked ||
                           !validReference(reference) ||
-                          activeAssignment.conditional.some(
-                            (item, position) => position !== index && sameReference(item, reference),
-                          ),
+                          conditional.some((item, position) => position !== index && sameReference(item, reference)),
                         onInvoke: applyConditional,
                       },
                       {
@@ -654,7 +706,7 @@ export const WorkflowsSettings = ({
                       {
                         id: "edit",
                         label: "Edit",
-                        disabled: disabled || !projectInventoryReady || readyProjectIds.length === 0,
+                        disabled: disabled || readOnly,
                         onInvoke: () => {
                           if (beginReferenceEdit()) setConditionalEdit({ index, reference: stored });
                         },
@@ -674,28 +726,7 @@ export const WorkflowsSettings = ({
                     onChange={(value) => {
                       if (beginReferenceEdit()) setSkillChoice(value);
                     }}
-                    isDisabled={
-                      blocked || !projectInventoryReady || readyProjectIds.length === 0 || conditionalEdit !== null
-                    }
-                  />
-                ),
-              },
-              {
-                id: "project",
-                control: (
-                  <Selector
-                    label="Project"
-                    options={projectOptions}
-                    value={addProject}
-                    onChange={(value) => {
-                      if (beginReferenceEdit()) {
-                        setProjectChoice(value);
-                        setConcernChoice("");
-                      }
-                    }}
-                    isDisabled={
-                      blocked || !projectInventoryReady || readyProjectIds.length === 0 || conditionalEdit !== null
-                    }
+                    isDisabled={blocked || conditionalEdit !== null}
                   />
                 ),
               },
@@ -704,12 +735,15 @@ export const WorkflowsSettings = ({
                 control: (
                   <Selector
                     label="Concern"
-                    options={concernOptions(addProject)}
-                    value={addConcern}
+                    options={[
+                      { value: "", label: "This Project (no concern)" },
+                      ...concerns.map((value) => ({ value, label: value })),
+                    ]}
+                    value={concernChoice}
                     onChange={(value) => {
                       if (beginReferenceEdit()) setConcernChoice(value);
                     }}
-                    isDisabled={blocked || !projectInventoryReady || conditionalEdit !== null || addProject === ""}
+                    isDisabled={blocked || conditionalEdit !== null}
                   />
                 ),
               },
@@ -722,39 +756,71 @@ export const WorkflowsSettings = ({
                 disabled:
                   blocked ||
                   conditionalEdit !== null ||
-                  !validReference({ skillId: skillChoice, projectId: addProject, concernId: addConcern }) ||
-                  activeAssignment.conditional.some((item) =>
-                    sameReference(item, { skillId: skillChoice, projectId: addProject, concernId: addConcern }),
-                  ),
+                  !validReference(makeReference(skillChoice, projectId, concernChoice)) ||
+                  conditional.some((item) => sameReference(item, makeReference(skillChoice, projectId, concernChoice))),
               },
               ...missingConditional.map((reference) => ({
-                id: `default:${JSON.stringify(reference)}`,
-                label:
-                  "Add shipped default: " +
-                  reference.skillId +
-                  " · " +
-                  reference.projectId +
-                  " · " +
-                  reference.concernId,
+                id: `default:${referenceKey(reference)}`,
+                label: `Add shipped default: ${reference.skillId} · ${reference.projectId} · ${reference.concernId}`,
                 onInvoke: () =>
-                  updateAssignment({ ...activeAssignment, conditional: [...activeAssignment.conditional, reference] }),
+                  updateAssignment({
+                    ...effectiveAssignment,
+                    conditional: [...conditional, reference],
+                  }),
                 disabled: blocked || conditionalEdit !== null,
               })),
             ],
           },
+          {
+            id: "project-skill-content",
+            title: "Project skill content",
+            placement: "after",
+            description: "An explicit Markdown override for this Project only; the shared definition is unchanged.",
+            rows: [],
+            fields: [
+              {
+                id: "skill",
+                control: (
+                  <Selector
+                    label="Skill with Project content"
+                    options={[{ value: "", label: "Select a skill" }, ...skillContentOptions]}
+                    value={skillContentChoice}
+                    onChange={(value) => {
+                      if (beginReferenceEdit()) setSkillContentChoice(value);
+                    }}
+                    isDisabled={blocked}
+                  />
+                ),
+              },
+              {
+                id: "markdown",
+                control: (
+                  <TextArea
+                    label="Project Markdown override"
+                    rows={5}
+                    width="100%"
+                    value={skillContentMarkdown}
+                    onChange={updateSkillContent}
+                    isDisabled={blocked || skillContentChoice === ""}
+                  />
+                ),
+              },
+            ],
+          },
         ];
+
   const content =
     state === null ? (
-      <WorkbenchState kind="loading" title="Loading agent instructions…" />
-    ) : activeAssignment === null || prompt === null ? (
+      <WorkbenchState kind="loading" title="Loading Project configuration…" />
+    ) : activeAssignment === null || promptId === null ? (
       <WorkbenchState kind="empty" title="Select a workflow assignment" />
     ) : (
       <MarkdownEditor
         key={`${activeKey}:${editorVersion}`}
-        sourceLabel={prompt.name}
+        sourceLabel={promptDefinition?.name ?? promptId}
         sha256={state.sha256}
-        markdown={prompt.markdown}
-        readOnly={false}
+        markdown={promptMarkdown}
+        readOnly={readOnly}
         externalSubmit
         submitRequest={saveRequest}
         cancelRequest={cancelRequest}
@@ -767,6 +833,7 @@ export const WorkflowsSettings = ({
         onDiscardExternal={resetBuffer}
       />
     );
+
   return (
     <section className="order-settings-pane" data-testid="settings-workflows">
       <WorkbenchForm
@@ -801,8 +868,8 @@ export const WorkflowsSettings = ({
                   title: `${categoryLabels[activeAssignment.kind]} · ${stepLabel(activeAssignment)}`,
                   description:
                     otherPromptAssignments.length === 0
-                      ? prompt?.name
-                      : `Shared prompt: edits also affect ${otherPromptAssignments.map(assignmentLabel).join(", ")}`,
+                      ? promptDefinition?.name
+                      : `Shared prompt: this Project's override applies to ${otherPromptAssignments.map((item) => stepLabel(item)).join(", ")}`,
                 },
         }}
         fieldGroups={groups}
@@ -816,7 +883,7 @@ export const WorkflowsSettings = ({
             pendingAdd ||
             conditionalEdit !== null ||
             activeAssignment === null ||
-            prompt === null
+            promptId === null
           )
             return;
           changePending(true);
@@ -836,7 +903,7 @@ export const WorkflowsSettings = ({
                 conditionalEdit !== null ||
                 state === null ||
                 activeAssignment === null ||
-                prompt === null
+                promptId === null
               }
             />
             <WorkbenchAction
@@ -848,24 +915,35 @@ export const WorkflowsSettings = ({
         }
         feedback={
           <>
+            {readOnly ? (
+              <WorkbenchNotice
+                tone="warning"
+                title="Workflows are read-only"
+                description={
+                  installed === null
+                    ? "This is not an exact registered Project at the canonical Git root. Recover repository registration in Installation Settings → Repositories."
+                    : `Read-only · ${installed.status}. Only an exact registered READY Project can adopt workflow content or IDs.`
+                }
+              />
+            ) : null}
             {stateQuery.isError ? (
               <WorkbenchNotice
                 tone="danger"
-                title="Agent instructions unavailable"
+                title="Project configuration unavailable"
                 description={errorText(stateQuery.error)}
               />
             ) : null}
-            {modelsQuery.isError || configStateQuery.isError ? (
+            {modelsQuery.isError || configQuery.isError ? (
               <WorkbenchNotice
                 tone="warning"
                 title="Model selection unavailable"
-                description="The current model reference is preserved until existing reads succeed."
+                description="The current Project model reference is preserved until existing reads succeed."
               />
             ) : null}
             {conflict || uncertain ? (
               <WorkbenchNotice
                 tone="danger"
-                title={uncertain ? "Configuration write not confirmed" : "Agent instructions changed elsewhere"}
+                title={uncertain ? "Configuration write not confirmed" : "Project configuration changed elsewhere"}
                 description="The attempted draft is retained. Reload and discard explicitly before editing again."
                 action={
                   <WorkbenchAction
@@ -899,7 +977,7 @@ export const WorkflowsSettings = ({
           if (!open) setRequestedKey(null);
         }}
         title="Discard unsaved workflow changes?"
-        description="Selecting another assignment discards the current prompt and reference buffer."
+        description="Selecting another assignment discards the current prompt and reference buffer for this Project."
         confirmLabel="Discard unsaved changes"
         pending={saving}
         onConfirm={() => {

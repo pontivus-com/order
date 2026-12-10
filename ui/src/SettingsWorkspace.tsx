@@ -2,8 +2,8 @@ import { Link } from "@astryxdesign/core/Link";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
+import type { InstallationReadinessBlocker } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
-import { ModelRuntimeSettings } from "./ModelRuntimeSettings.tsx";
 import { OpenCodeAccountSettings } from "./OpenCodeAccountSettings.tsx";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
@@ -15,11 +15,22 @@ import { workbenchQueryKeys } from "./query-keys.ts";
 import { RepositorySettings } from "./RepositorySettings.tsx";
 import { SettingsDiagnostics } from "./SettingsDiagnostics.tsx";
 import { SkillsSettings } from "./SkillsSettings.tsx";
-import type { SettingsSection } from "./settings-queries.ts";
-import { WorkflowsSettings } from "./WorkflowsSettings.tsx";
-import { installationReadinessBlockerText, settingsDestinationForReadinessBlocker } from "./workbench-presentation.ts";
+import {
+  type InstallationSettingsSection,
+  installationSettingsPath,
+  type SettingsSection,
+} from "./settings-queries.ts";
+import { installationReadinessBlockerText, readinessRecoveryDestination } from "./workbench-presentation.ts";
 
 const errorText = (value: unknown): string => (value instanceof Error ? value.message : String(value));
+
+// Installation Settings addresses only installation concerns. With no exact
+// Project target the one S-05/a readiness mapping never produces a Project
+// recovery link; the defensive fallback stays inside installation navigation.
+const installationRecoverySection = (blocker: InstallationReadinessBlocker): InstallationSettingsSection => {
+  const destination = readinessRecoveryDestination(blocker, null);
+  return destination.owner === "INSTALLATION" ? destination.section : "repositories";
+};
 
 const SettingsNavigation = ({
   section,
@@ -35,10 +46,8 @@ const SettingsNavigation = ({
       [
         ["repositories", "Repositories"],
         ["opencode", "OpenCode"],
-        ["model", "Model & runtime"],
         ["skills", "Skills"],
-        ["workflows", "Workflows"],
-      ] as const
+      ] as const satisfies readonly (readonly [InstallationSettingsSection, string])[]
     ).map(([id, label]) => (
       <div key={id} className="order-settings-nav-item" aria-current={section === id ? "page" : undefined}>
         <WorkbenchUtilityLink
@@ -110,11 +119,11 @@ export const SettingsWorkspace = ({
             <span key={blocker}>
               {index > 0 ? " · " : ""}
               <Link
-                href={hrefForSection(settingsDestinationForReadinessBlocker(blocker))}
+                href={installationSettingsPath(installationRecoverySection(blocker))}
                 isStandalone
                 onClick={(event) => {
                   event.preventDefault();
-                  navigate(settingsDestinationForReadinessBlocker(blocker));
+                  navigate(installationRecoverySection(blocker));
                 }}
               >
                 {installationReadinessBlockerText(blocker)}
@@ -126,7 +135,10 @@ export const SettingsWorkspace = ({
     />
   ) : null;
 
-  const editorDestination = section === "skills" || section === "workflows";
+  // S-05/b: Installation Settings owns only repository custody, the OpenCode
+  // account and the shared Skill library. Productive models, workflows and
+  // references belong to the separate selected-Project configuration destination.
+  const editorDestination = section === "skills";
   const content =
     section === "repositories" ? (
       <RepositorySettings onDirtyChange={onDirtyChange} />
@@ -138,14 +150,12 @@ export const SettingsWorkspace = ({
         onPendingChange={changePending}
         onSelectionChange={setSelectedSubject}
       />
-    ) : section === "workflows" ? (
-      <WorkflowsSettings
-        onDirtyChange={onDirtyChange}
-        onPendingChange={changePending}
-        onSelectionChange={setSelectedSubject}
-      />
     ) : (
-      <ModelRuntimeSettings onDirtyChange={onDirtyChange} />
+      <WorkbenchNotice
+        tone="warning"
+        title="Productive configuration moved"
+        description="Models, workflows and reference grants are configured for one exact registered Project from Configure Project. No installation-global productive editor remains."
+      />
     );
 
   return (

@@ -1,8 +1,20 @@
 import { Selector } from "@astryxdesign/core/Selector";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
-import type { OpenCodeModelRef, Sha256 } from "../../src/core/contracts.ts";
+import { exactProjectSettings } from "../../src/core/agent-instructions.ts";
+import {
+  type AbsoluteDirectoryPath,
+  type AgentInstructionsConfigV3,
+  AgentInstructionsConfigV3Schema,
+  type OpenCodeModelRef,
+  OrderConfigV5StateSchema,
+  type ProjectId,
+  type ProjectWorkflowSettings,
+  type Sha256,
+} from "../../src/core/contracts.ts";
+import { invalidateInstructions, saveConfiguration } from "./AgentInstructionsSettings.tsx";
+import type { ProjectInstructionState } from "./http.ts";
 import * as api from "./http.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchForm } from "./primitives/WorkbenchForm.tsx";
@@ -12,28 +24,81 @@ import { WorkbenchSectionHeader } from "./primitives/WorkbenchSectionHeader.tsx"
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
 import { workbenchQueryKeys } from "./query-keys.ts";
-import { invalidateSettings } from "./settings-queries.ts";
+import { exactInstalledProject } from "./settings-queries.ts";
 
-const errorText = (value: unknown): string => (value instanceof Error ? value.message : String(value));
+const errorTextOf = (value: unknown): string => (value instanceof Error ? value.message : String(value));
 
 const modelKey = (model: OpenCodeModelRef): string => `${model.providerID}/${model.id}`;
 
-export const ModelRuntimeSettings = ({ onDirtyChange }: Readonly<{ onDirtyChange?: (dirty: boolean) => void }>) => {
+/**
+ * S-05/b: the default model belongs to one exact registered READY Project and
+ * is edited through the Project's v3 instruction row with the instruction
+ * Settings SHA. The route supplies the identity; there is no Project picker,
+ * no global model writer and no OrderConfig mutation here.
+ */
+export type ModelRuntimeSettingsProps = Readonly<{
+  projectId: ProjectId;
+  repositoryRoot: AbsoluteDirectoryPath;
+  onDirtyChange?: (dirty: boolean) => void;
+  onPendingChange?: (pending: boolean) => void;
+}>;
+
+const rowFor = (
+  config: AgentInstructionsConfigV3,
+  projectId: ProjectId,
+  repositoryRoot: AbsoluteDirectoryPath,
+): ProjectWorkflowSettings | null => {
+  try {
+    return exactProjectSettings(config, projectId, repositoryRoot);
+  } catch {
+    // A reused ProjectId at a different root never resolves to a Project row.
+    return null;
+  }
+};
+
+const emptyRow = (projectId: ProjectId, repositoryRoot: AbsoluteDirectoryPath): ProjectWorkflowSettings => ({
+  projectId,
+  repositoryRoot,
+  defaultModel: null,
+  assignmentOverrides: [],
+  assignmentModels: [],
+  promptOverrides: [],
+  skillOverrides: [],
+});
+
+export const ModelRuntimeSettings = ({
+  projectId,
+  repositoryRoot,
+  onDirtyChange,
+  onPendingChange,
+}: ModelRuntimeSettingsProps) => {
   const queryClient = useQueryClient();
+  const stateQuery = useQuery({
+    queryKey: workbenchQueryKeys.settingsAgentInstructions,
+    queryFn: () => api.getProjectAgentInstructionsState(projectId, repositoryRoot),
+  });
   const configQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsConfig,
     queryFn: api.getOrderConfigState,
+  });
+  const repositoriesQuery = useQuery({
+    queryKey: workbenchQueryKeys.settingsRepositories,
+    queryFn: api.getConnectedRepositories,
   });
   const modelsQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsModels,
     queryFn: api.getAvailableOpenCodeModels,
   });
-  const configured = configQuery.data?.config.model ?? null;
+
+  const state: ProjectInstructionState | null = stateQuery.data ?? null;
+  const config = state?.configuration ?? null;
+  const projectRow = config === null ? null : rowFor(config, projectId, repositoryRoot);
+  const configured = projectRow?.defaultModel ?? null;
   const availableModels = modelsQuery.data ?? [];
   const configuredKey = configured === null ? "" : modelKey(configured);
   const configuredAvailable = configured === null || availableModels.some((model) => modelKey(model) === configuredKey);
   const modelOptions = [
-    { value: "", label: "No model configured" },
+    { value: "", label: "No Project default configured" },
     ...(configured !== null && !configuredAvailable
       ? [
           {
@@ -47,126 +112,161 @@ export const ModelRuntimeSettings = ({ onDirtyChange }: Readonly<{ onDirtyChange
       label: `${model.providerID}/${model.id}`,
     })),
   ];
+
+  // The exact ProjectId + canonical-root fence is checked before editing and
+  // again before Save. An ATTENTION, disconnected or reused-id registration is
+  // read-only recovery, never a first-option or global fallback.
+  // The daemon serves strict v5; validate before reading a registered root.
+  const configState = OrderConfigV5StateSchema.safeParse(configQuery.data);
+  const installed =
+    !configState.success || repositoriesQuery.data === undefined
+      ? null
+      : exactInstalledProject(configState.data.config, repositoriesQuery.data, projectId, repositoryRoot);
+  const exactProject = installed?.status === "READY" ? installed : null;
+  const editable = exactProject !== null && config !== null;
+
   const [selection, setSelection] = useState("");
-  const [loadedConfigSha, setLoadedConfigSha] = useState<Sha256 | null>(null);
-  const [configurationConflict, setConfigurationConflict] = useState(false);
+  const [loadedSha, setLoadedSha] = useState<Sha256 | null>(null);
+  const [loadedSelection, setLoadedSelection] = useState("");
+  const [conflict, setConflict] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
   const [saved, setSaved] = useState(false);
-  const loadedSelection = useRef("");
 
   useEffect(() => {
-    const config = configQuery.data;
-    if (config === undefined) return;
-    if (loadedConfigSha === null) {
-      loadedSelection.current = configuredKey;
+    if (state === null) return;
+    if (loadedSha === null) {
+      setLoadedSelection(configuredKey);
       setSelection(configuredKey);
-      setLoadedConfigSha(config.sha256);
+      setLoadedSha(state.sha256);
       return;
     }
-    if (config.sha256 === loadedConfigSha) return;
-    if (selection !== loadedSelection.current || configurationConflict) {
-      // A refresh must never silently rebase a dirty selection. Keep the
-      // operator's buffer and require an explicit reload/discard decision.
-      setConfigurationConflict(true);
+    if (state.sha256 === loadedSha) return;
+    if (selection !== loadedSelection || conflict) {
+      // An observation must never silently rebase a dirty selection.
+      setConflict(true);
       return;
     }
-    loadedSelection.current = configuredKey;
+    setLoadedSelection(configuredKey);
     setSelection(configuredKey);
-    setLoadedConfigSha(config.sha256);
-  }, [configQuery.data, configuredKey, configurationConflict, loadedConfigSha, selection]);
+    setLoadedSha(state.sha256);
+  }, [state, configuredKey, loadedSha, loadedSelection, selection, conflict]);
 
-  const dirty = selection !== configuredKey || configurationConflict;
+  const updateModel = useMutation({
+    mutationFn: async () => {
+      if (
+        config === null ||
+        exactProject === null ||
+        loadedSha === null ||
+        conflict ||
+        state === null ||
+        state.sha256 !== loadedSha
+      ) {
+        throw new TypeError("the exact Project configuration changed; reload before saving");
+      }
+      const model = availableModels.find((candidate) => modelKey(candidate) === selection);
+      if (model === undefined && selection !== "") throw new TypeError("select an available model");
+      const next = AgentInstructionsConfigV3Schema.parse({
+        ...config,
+        projectSettings: [
+          ...config.projectSettings.filter(
+            (row) => !(row.projectId === projectId && row.repositoryRoot === repositoryRoot),
+          ),
+          { ...(projectRow ?? emptyRow(projectId, repositoryRoot)), defaultModel: model },
+        ],
+      });
+      return await saveConfiguration(queryClient, next, loadedSha, () => setUncertain(true));
+    },
+    onSuccess: async (result) => {
+      if (result.tag === "STALE") {
+        setConflict(true);
+        return;
+      }
+      setLoadedSelection(selection);
+      setSelection(selection);
+      setLoadedSha(result.sha256);
+      setConflict(false);
+      setUncertain(false);
+      setSaved(true);
+      await invalidateInstructions(queryClient);
+    },
+    onError: (error) => {
+      if (api.isCurrentStateConflict(error)) {
+        setConflict(true);
+        void stateQuery.refetch();
+      }
+    },
+  });
+
+  const dirty = editable && (selection !== configuredKey || conflict);
   useEffect(() => {
-    onDirtyChange?.(dirty);
+    onDirtyChange?.(dirty || updateModel.isPending || uncertain || conflict);
     return () => onDirtyChange?.(false);
-  }, [dirty, onDirtyChange]);
+  }, [dirty, updateModel.isPending, uncertain, conflict, onDirtyChange]);
+  useEffect(() => {
+    onPendingChange?.(updateModel.isPending);
+  }, [updateModel.isPending, onPendingChange]);
 
   const reloadCurrentConfiguration = (): void => {
-    const config = configQuery.data;
-    if (config === undefined) return;
-    loadedSelection.current = configuredKey;
+    if (state === null) return;
+    setLoadedSelection(configuredKey);
     setSelection(configuredKey);
-    setLoadedConfigSha(config.sha256);
-    setConfigurationConflict(false);
+    setLoadedSha(state.sha256);
+    setConflict(false);
+    setUncertain(false);
     setSaved(false);
     updateModel.reset();
   };
 
-  const discardSelection = (): void => {
-    reloadCurrentConfiguration();
-  };
-
-  const updateModel = useMutation({
-    mutationFn: () => {
-      const config = configQuery.data;
-      const model = (modelsQuery.data ?? []).find((candidate) => modelKey(candidate) === selection);
-      if (
-        config === undefined ||
-        model === undefined ||
-        loadedConfigSha === null ||
-        configurationConflict ||
-        config.sha256 !== loadedConfigSha
-      ) {
-        throw new TypeError("select an available model");
-      }
-      return api.updateConfiguredModel({
-        expectedConfigSha256: loadedConfigSha,
-        model,
-      });
-    },
-    onSuccess: async (state) => {
-      const key = state.config.model === null ? "" : modelKey(state.config.model);
-      loadedSelection.current = key;
-      setSelection(key);
-      setLoadedConfigSha(state.sha256);
-      setConfigurationConflict(false);
-      setSaved(true);
-      queryClient.setQueryData(workbenchQueryKeys.settingsConfig, state);
-      await invalidateSettings(queryClient);
-    },
-    onError: (error) => {
-      if (api.isCurrentStateConflict(error)) {
-        setConfigurationConflict(true);
-        void configQuery.refetch();
-      }
-    },
-  });
+  const missingModels = state?.modelReadiness?.assignments.filter((row) => row.origin === "MISSING") ?? [];
 
   return (
     <section className="order-settings-pane" data-testid="settings-model">
       <WorkbenchSectionHeader
         title="Model & runtime"
-        description="Select the OpenCode model Order will use for productive agent work."
-        action={saved && !dirty ? <WorkbenchStatus tone="success" label="Model saved" /> : undefined}
+        description={`Default model for Project ${projectId} at its canonical Git root.`}
+        action={saved && !dirty ? <WorkbenchStatus tone="success" label="Project default saved" /> : undefined}
       />
-      {configQuery.isError ? (
+      {exactProject === null ? (
+        <WorkbenchNotice
+          tone="warning"
+          title="Project default is read-only"
+          description={
+            installed === null
+              ? "This is not an exact registered Project at the canonical Git root. Recover repository registration in Installation Settings → Repositories; no global or reused-id default is substituted."
+              : `Read-only · ${installed.status}. Only an exact registered READY Project can edit its default model.`
+          }
+        />
+      ) : null}
+      {stateQuery.isError ? (
         <WorkbenchNotice
           tone="danger"
-          title="Configuration unavailable"
-          description={errorText(configQuery.error)}
+          title="Project configuration unavailable"
+          description={errorTextOf(stateQuery.error)}
           action={
             <WorkbenchAction
-              label="Retry configuration"
+              label="Retry project configuration"
               onClick={() => {
-                void configQuery.refetch();
+                void stateQuery.refetch();
               }}
             />
           }
         />
       ) : null}
-      {configurationConflict ? (
+      {conflict || uncertain ? (
         <WorkbenchNotice
           tone="danger"
-          title="Configuration changed while editing"
-          description="The current default changed after this selection was loaded. Your selection was retained and was not rebased. Reload the current configuration before saving."
-          action={<WorkbenchAction label="Reload current configuration" onClick={reloadCurrentConfiguration} />}
+          title={uncertain ? "Configuration write not confirmed" : "Project configuration changed while editing"}
+          description="Your selection was retained and was not rebased. Reload the current configuration before saving."
+          action={<WorkbenchAction label="Reload project configuration" onClick={reloadCurrentConfiguration} />}
         />
       ) : null}
+      {state === null ? <WorkbenchState kind="loading" title="Loading Project configuration…" /> : null}
       {modelsQuery.isPending ? <WorkbenchState kind="loading" title="Loading available models…" /> : null}
       {modelsQuery.error ? (
         <WorkbenchNotice
           tone="danger"
           title="Available models could not be loaded"
-          description={errorText(modelsQuery.error)}
+          description={errorTextOf(modelsQuery.error)}
           action={
             <WorkbenchAction
               label="Retry available models"
@@ -177,23 +277,22 @@ export const ModelRuntimeSettings = ({ onDirtyChange }: Readonly<{ onDirtyChange
           }
         />
       ) : null}
-      {!modelsQuery.isPending && modelsQuery.error == null && configured !== null && !configuredAvailable ? (
+      {editable &&
+      configured !== null &&
+      !configuredAvailable &&
+      !modelsQuery.isPending &&
+      modelsQuery.error == null ? (
         <WorkbenchNotice
           tone="warning"
-          title="Configured default is unavailable"
-          description={
-            configured.providerID +
-            "/" +
-            configured.id +
-            " is not currently available. This is a bootstrap/default blocker for work that inherits the default; assignments with an explicit model keep their own selection and are not substituted. Select an available model here only to repair the centralized default."
-          }
+          title="Configured Project default is unavailable"
+          description={`${configured.providerID}/${configured.id} is not currently available. Assignments with an explicit Project model keep their own selection and are not substituted.`}
         />
       ) : null}
-      {configured === null ? (
+      {missingModels.length > 0 ? (
         <WorkbenchNotice
-          tone="info"
-          title="No centralized default configured"
-          description="Assignments with explicit model selections can still be used. Configure a default to enable inherited assignments and installation readiness."
+          tone="warning"
+          title="Project assignments need a model"
+          description={`${missingModels.length} assignment${missingModels.length === 1 ? "" : "s"} has no effective model for this Project. Configure the default here or an explicit model in Workflows.`}
         />
       ) : null}
       <WorkbenchSection
@@ -202,11 +301,12 @@ export const ModelRuntimeSettings = ({ onDirtyChange }: Readonly<{ onDirtyChange
             <WorkbenchForm
               content={
                 <Selector
-                  label="Configured model"
+                  label="Project default model"
                   options={modelOptions}
                   value={selection}
+                  isDisabled={!editable || updateModel.isPending}
                   onChange={(value) => {
-                    if (!updateModel.isPending) setSelection(value);
+                    if (editable && !updateModel.isPending) setSelection(value);
                   }}
                 />
               }
@@ -216,7 +316,9 @@ export const ModelRuntimeSettings = ({ onDirtyChange }: Readonly<{ onDirtyChange
                     label="Discard changes"
                     tone="secondary"
                     disabled={updateModel.isPending || !dirty}
-                    onClick={discardSelection}
+                    onClick={() => {
+                      reloadCurrentConfiguration();
+                    }}
                   />
                   <WorkbenchAction
                     label="Save model"
@@ -224,13 +326,14 @@ export const ModelRuntimeSettings = ({ onDirtyChange }: Readonly<{ onDirtyChange
                     loading={updateModel.isPending}
                     disabled={
                       updateModel.isPending ||
-                      configQuery.data === undefined ||
+                      !editable ||
                       modelsQuery.isError ||
-                      !availableModels.some((model) => modelKey(model) === selection) ||
+                      (selection !== "" && !availableModels.some((model) => modelKey(model) === selection)) ||
                       selection === configuredKey ||
-                      configurationConflict ||
-                      loadedConfigSha === null ||
-                      configQuery.data?.sha256 !== loadedConfigSha
+                      conflict ||
+                      state === null ||
+                      loadedSha === null ||
+                      state.sha256 !== loadedSha
                     }
                     onClick={() => updateModel.mutate()}
                   />
@@ -240,8 +343,8 @@ export const ModelRuntimeSettings = ({ onDirtyChange }: Readonly<{ onDirtyChange
                 updateModel.error ? (
                   <WorkbenchNotice
                     tone="danger"
-                    title="Model update failed"
-                    description={errorText(updateModel.error)}
+                    title="Project model update failed"
+                    description={errorTextOf(updateModel.error)}
                   />
                 ) : undefined
               }
