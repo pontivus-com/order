@@ -489,7 +489,12 @@ const configureOrder = async (
     identityWritten,
   );
   if (code !== 0) fail("Order guided configuration did not complete");
-  return { setupModule, legacyV2Config } as const;
+  // The installer owns no migration of its own: it accepts only the joined
+  // v5 setup/config contract's strict current-version readback. A historical
+  // v1–v4 config file is never coerced or adopted here.
+  const currentConfig = setupModule.readInstalledOrderConfigForInstall(locations.stateRoot);
+  if (currentConfig.version !== 5) fail("installer requires the current v5 OrderConfig");
+  return { setupModule, legacyV2Config, currentConfig } as const;
 };
 
 // Invocation-local proof shared by installer-owned regular file effects.
@@ -1423,7 +1428,7 @@ export const runInstaller = async (
       },
       configEffects,
     );
-    step("configuring provider, model and repository access");
+    step("configuring Project-scoped provider, model and reference access");
     configuredSetup = await configureOrder(
       locations,
       established,
@@ -1593,6 +1598,8 @@ export const runInstaller = async (
         launcherIdentity === null ||
         unitPublished === null ||
         setupModule === null ||
+        configuredSetup === null ||
+        configuredSetup.currentConfig.version !== 5 ||
         configSnapshot === null ||
         sqliteUpgradeModule === null ||
         databaseCustody === null ||

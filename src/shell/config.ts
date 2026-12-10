@@ -15,6 +15,8 @@ import {
 } from "node:fs";
 import { dirname, normalize } from "node:path";
 import {
+  type HistoricalOrderConfig,
+  HistoricalOrderConfigSchema,
   type LegacyOrderConfigV2,
   LegacyOrderConfigV2Schema,
   type LegacyOrderConfigV3,
@@ -25,8 +27,11 @@ import {
   OpenCodeModelRefSchema,
   type OrderConfig,
   OrderConfigSchema,
-  type OrderConfigState,
-  OrderConfigStateSchema,
+  type OrderConfigV5,
+  OrderConfigV5Schema,
+  type OrderConfigV5State,
+  OrderConfigV5StateSchema,
+  ProjectIdSchema,
   type Sha256,
 } from "../core/contracts.ts";
 import { canonicalAbsolutePathIsWithinRoot } from "../core/governance.ts";
@@ -104,23 +109,48 @@ const storedRoots = (values: readonly string[]): readonly string[] => {
   return roots;
 };
 
+/** Operator-supplied Project reference grant input; never inferred from legacy values. */
+export type OrderConfigProjectReferenceInput = Readonly<{
+  projectId: string;
+  repositoryRoot: string;
+  referenceRoots: readonly string[];
+}>;
+
+/**
+ * P6 §35.12 current v5 builder. Repository identities are the only registration
+ * source; Project grants are explicit inputs. No installation-global model or
+ * unscoped reference root exists, and an absent grant is never inferred.
+ */
 export const buildOrderConfig = (
-  model: OpenCodeModelRef | null,
   repositoryRoots: readonly string[],
-  referenceRoots: readonly string[],
-): OrderConfig => {
+  projectReferences: readonly OrderConfigProjectReferenceInput[],
+): OrderConfigV5 => {
   const targets = canonicalRoots(repositoryRoots, false);
-  const references = canonicalRoots(referenceRoots, false);
-  assertDisjointRoots(targets, references);
-  return OrderConfigSchema.parse({
-    version: 4,
-    model: model === null ? null : OpenCodeModelRefSchema.parse(model),
+  const grants = projectReferences.map((reference) => ({
+    projectId: ProjectIdSchema.parse(reference.projectId),
+    repositoryRoot: canonicalDirectory(reference.repositoryRoot),
+    referenceRoots: canonicalRoots(reference.referenceRoots, false),
+  }));
+  if (new Set(grants.map((grant) => grant.projectId)).size !== grants.length) {
+    throw new TypeError("projectReferences must be unique by projectId");
+  }
+  for (const grant of grants) {
+    if (!targets.includes(grant.repositoryRoot)) {
+      throw new TypeError(`project reference root is not a configured repository: ${grant.repositoryRoot}`);
+    }
+  }
+  assertDisjointRoots(
+    targets,
+    grants.flatMap((grant) => grant.referenceRoots),
+  );
+  return OrderConfigV5Schema.parse({
+    version: 5,
     repositoryRoots: targets,
-    referenceRoots: references,
+    projectReferences: grants,
   });
 };
 
-const assertStateRootDisjoint = (
+const assertLegacyStateRootDisjoint = (
   config: Readonly<{
     repositoryRoots: readonly string[];
     referenceRoots: readonly string[];
@@ -129,6 +159,15 @@ const assertStateRootDisjoint = (
 ): void => {
   const canonicalStateRoot = realpathSync(stateRoot);
   assertDisjointRoots(config.repositoryRoots, config.referenceRoots, canonicalStateRoot);
+};
+
+const assertCurrentStateRootDisjoint = (config: OrderConfigV5, stateRoot: string): void => {
+  const canonicalStateRoot = realpathSync(stateRoot);
+  assertDisjointRoots(
+    config.repositoryRoots,
+    config.projectReferences.flatMap((reference) => reference.referenceRoots),
+    canonicalStateRoot,
+  );
 };
 
 const validateConfigDescriptor = (descriptor: number): void => {
@@ -170,7 +209,7 @@ const canonicalLegacyOrderConfig = (value: unknown): LegacyPredecessorConfigV1 =
   return canonical;
 };
 
-const canonicalCurrentOrderConfig = (stateRoot: string, value: unknown): OrderConfig => {
+const canonicalLegacyOrderConfigV4 = (stateRoot: string, value: unknown): OrderConfig => {
   const parsed = OrderConfigSchema.parse(value);
   const canonical = OrderConfigSchema.parse({
     version: 4,
@@ -178,7 +217,34 @@ const canonicalCurrentOrderConfig = (stateRoot: string, value: unknown): OrderCo
     repositoryRoots: storedRoots(parsed.repositoryRoots),
     referenceRoots: storedRoots(parsed.referenceRoots),
   });
-  assertStateRootDisjoint(canonical, stateRoot);
+  assertLegacyStateRootDisjoint(canonical, stateRoot);
+  if (JSON.stringify(canonical) !== JSON.stringify(parsed)) {
+    throw new TypeError("config.json must preserve canonical stored path identities");
+  }
+  return canonical;
+};
+
+/** Strict readback of the current productive v5 document; old versions are never coerced here. */
+const canonicalCurrentOrderConfig = (stateRoot: string, value: unknown): OrderConfigV5 => {
+  const parsed = OrderConfigV5Schema.parse(value);
+  const canonical = OrderConfigV5Schema.parse({
+    version: 5,
+    repositoryRoots: storedRoots(parsed.repositoryRoots),
+    projectReferences: parsed.projectReferences.map((reference) => ({
+      projectId: ProjectIdSchema.parse(reference.projectId),
+      repositoryRoot: canonicalStoredPath(reference.repositoryRoot),
+      referenceRoots: storedRoots(reference.referenceRoots),
+    })),
+  });
+  if (new Set(canonical.projectReferences.map((reference) => reference.projectId)).size !== canonical.projectReferences.length) {
+    throw new TypeError("projectReferences must be unique by projectId");
+  }
+  for (const reference of canonical.projectReferences) {
+    if (!canonical.repositoryRoots.includes(reference.repositoryRoot)) {
+      throw new TypeError(`project reference root is not a configured repository: ${reference.repositoryRoot}`);
+    }
+  }
+  assertCurrentStateRootDisjoint(canonical, stateRoot);
   if (JSON.stringify(canonical) !== JSON.stringify(parsed)) {
     throw new TypeError("config.json must preserve canonical stored path identities");
   }
@@ -193,7 +259,7 @@ const canonicalLegacyOrderConfigV3 = (stateRoot: string, value: unknown): Legacy
     repositoryRoots: storedRoots(parsed.repositoryRoots),
     referenceRoots: storedRoots(parsed.referenceRoots),
   });
-  assertStateRootDisjoint(canonical, stateRoot);
+  assertLegacyStateRootDisjoint(canonical, stateRoot);
   if (JSON.stringify(canonical) !== JSON.stringify(parsed)) {
     throw new TypeError("legacy v3 config.json must preserve canonical stored path identities");
   }
@@ -226,22 +292,26 @@ const canonicalLegacyOrderConfigV2 = (stateRoot: string, value: unknown): Legacy
   return canonical;
 };
 
+/** Read-only historical reader (v1–v4). Never used for productive state. */
 export const readOrderConfigForUpgrade = (
   stateRoot: string,
   admittedBytes?: Uint8Array,
-): OrderConfig | LegacyOrderConfigV3 | LegacyOrderConfigV2 | LegacyPredecessorConfigV1 => {
+): HistoricalOrderConfig => {
   const value = admittedBytes === undefined ? readConfigValue(stateRoot) : parseConfigBytes(admittedBytes);
-  const current = OrderConfigSchema.safeParse(value);
-  if (current.success) return canonicalCurrentOrderConfig(stateRoot, current.data);
-  const v3 = LegacyOrderConfigV3Schema.safeParse(value);
-  if (v3.success) return canonicalLegacyOrderConfigV3(stateRoot, v3.data);
-  const v2 = LegacyOrderConfigV2Schema.safeParse(value);
-  return v2.success ? canonicalLegacyOrderConfigV2(stateRoot, v2.data) : canonicalLegacyOrderConfig(value);
+  const historical = HistoricalOrderConfigSchema.parse(value);
+  switch (historical.version) {
+    case 1:
+      return canonicalLegacyOrderConfig(historical);
+    case 2:
+      return canonicalLegacyOrderConfigV2(stateRoot, historical);
+    case 3:
+      return canonicalLegacyOrderConfigV3(stateRoot, historical);
+    case 4:
+      return canonicalLegacyOrderConfigV4(stateRoot, historical);
+  }
 };
 
-export const readOrderConfigForUpgradeIfPresent = (
-  stateRoot: string,
-): OrderConfig | LegacyOrderConfigV3 | LegacyOrderConfigV2 | LegacyPredecessorConfigV1 | null => {
+export const readOrderConfigForUpgradeIfPresent = (stateRoot: string): HistoricalOrderConfig | null => {
   try {
     return readOrderConfigForUpgrade(stateRoot);
   } catch (error) {
@@ -250,18 +320,19 @@ export const readOrderConfigForUpgradeIfPresent = (
   }
 };
 
-export const readOrderConfig = (stateRoot: string): OrderConfig =>
+/** Current productive readback; a present old-version file is refused, not coerced. */
+export const readOrderConfig = (stateRoot: string): OrderConfigV5 =>
   canonicalCurrentOrderConfig(stateRoot, readConfigValue(stateRoot));
 
-export const readOrderConfigState = (stateRoot: string): OrderConfigState => {
+export const readOrderConfigState = (stateRoot: string): OrderConfigV5State => {
   const bytes = readConfigBytes(stateRoot);
-  return OrderConfigStateSchema.parse({
+  return OrderConfigV5StateSchema.parse({
     config: canonicalCurrentOrderConfig(stateRoot, parseConfigBytes(bytes)),
     sha256: sha256(bytes),
   });
 };
 
-export const readOrderConfigIfPresent = (stateRoot: string): OrderConfig | null => {
+export const readOrderConfigIfPresent = (stateRoot: string): OrderConfigV5 | null => {
   try {
     return readOrderConfig(stateRoot);
   } catch (error) {
@@ -269,6 +340,23 @@ export const readOrderConfigIfPresent = (stateRoot: string): OrderConfig | null 
     throw error;
   }
 };
+
+/**
+ * Explicit migration input only. Legacy `model` and unscoped `referenceRoots`
+ * are returned as operator-reviewable adoption data; the converted v5 document
+ * deliberately has no projectReferences and no global model fallback.
+ */
+export type HistoricalConfigAdoption = Readonly<{
+  config: OrderConfigV5;
+  legacyModel: OpenCodeModelRef | null;
+  legacyReferenceRoots: readonly string[];
+}>;
+
+export const convertHistoricalConfigForAdoption = (historical: HistoricalOrderConfig): HistoricalConfigAdoption => ({
+  config: buildOrderConfig(historical.repositoryRoots, []),
+  legacyModel: historical.model,
+  legacyReferenceRoots: canonicalRoots(historical.referenceRoots, false),
+});
 
 // Installer-only rollback custody. These identities live only for this invocation.
 type InstallerConfigIdentity = Readonly<{
@@ -538,9 +626,9 @@ export const restoreInstallerConfig = (
 
 export const writeOrderConfig = (
   stateRoot: string,
-  config: OrderConfig,
+  config: OrderConfigV5,
   installer?: InstallerConfigPublication,
-): OrderConfig => {
+): OrderConfigV5 => {
   ensureSupportedStateRoot(stateRoot);
   const canonical = canonicalCurrentOrderConfig(stateRoot, config);
   const target = statePaths(stateRoot).config;
@@ -600,13 +688,13 @@ export const writeOrderConfig = (
 };
 
 export type OrderConfigExpectedWriteResult =
-  | Readonly<{ tag: "UPDATED"; state: OrderConfigState }>
-  | Readonly<{ tag: "STALE"; current: OrderConfigState }>;
+  | Readonly<{ tag: "UPDATED"; state: OrderConfigV5State }>
+  | Readonly<{ tag: "STALE"; current: OrderConfigV5State }>;
 
 export const writeOrderConfigExpected = (
   stateRoot: string,
   expectedSha256: Sha256,
-  config: OrderConfig,
+  config: OrderConfigV5,
 ): OrderConfigExpectedWriteResult => {
   const current = readOrderConfigState(stateRoot);
   if (current.sha256 !== expectedSha256) {

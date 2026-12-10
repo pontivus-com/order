@@ -108,6 +108,7 @@ export const AbsoluteDirectoryPathSchema = NonEmptyNoNulStringSchema.refine(
   (value) => value.startsWith("/"),
   "directory root must be absolute",
 );
+export type AbsoluteDirectoryPath = z.infer<typeof AbsoluteDirectoryPathSchema>;
 export const OpenCodeModelRefSchema = z.strictObject({
   providerID: NonEmptyNoNulStringSchema,
   id: NonEmptyNoNulStringSchema,
@@ -203,6 +204,9 @@ export const LegacyOrderConfigV3Schema = z.strictObject({
   referenceRoots: z.array(AbsoluteDirectoryPathSchema).refine(unique, "referenceRoots must be unique").readonly(),
 });
 
+// P6 §35.11/§35.12: v1-v4 grammar is retained ONLY as read-only migration
+// input. A historical model or unscoped reference root never supplies a
+// productive v5 value (no foreign/global legacy fallback).
 export const OrderConfigSchema = z.strictObject({
   version: z.literal(4),
   model: OpenCodeModelRefSchema.nullable(),
@@ -210,10 +214,52 @@ export const OrderConfigSchema = z.strictObject({
   referenceRoots: z.array(AbsoluteDirectoryPathSchema).refine(unique, "referenceRoots must be unique").readonly(),
 });
 
+/** One exact Project's external reference grant; the root is an identity fence, not a second registry. */
+export const ProjectReferenceSchema = z.strictObject({
+  projectId: ProjectIdSchema,
+  repositoryRoot: AbsoluteDirectoryPathSchema,
+  referenceRoots: z.array(AbsoluteDirectoryPathSchema).refine(unique, "referenceRoots must be unique").readonly(),
+});
+export type ProjectReference = Readonly<z.infer<typeof ProjectReferenceSchema>>;
+
+/**
+ * P6 §35.12 current productive OrderConfig. Strict v5 has repositoryRoots plus
+ * exact ProjectId/canonical-Git-root-fenced projectReferences and deliberately
+ * has NO installation-global model and NO global referenceRoots.
+ */
+export const OrderConfigV5Schema = z
+  .strictObject({
+    version: z.literal(5),
+    repositoryRoots: z.array(AbsoluteDirectoryPathSchema).refine(unique, "repositoryRoots must be unique").readonly(),
+    projectReferences: z.array(ProjectReferenceSchema).readonly(),
+  })
+  .superRefine((value, ctx) => {
+    const ids = value.projectReferences.map((reference) => reference.projectId);
+    if (new Set(ids).size !== ids.length) {
+      ctx.addIssue({ code: "custom", message: "projectReferences must be unique by projectId" });
+    }
+  });
+export type OrderConfigV5 = Readonly<z.infer<typeof OrderConfigV5Schema>>;
+
+/** Read-only parser for every historical config version; productive reads use v5 only. */
+export const HistoricalOrderConfigSchema = z.union([
+  LegacyPredecessorConfigV1Schema,
+  LegacyOrderConfigV2Schema,
+  LegacyOrderConfigV3Schema,
+  OrderConfigSchema,
+]);
+export type HistoricalOrderConfig = Readonly<z.infer<typeof HistoricalOrderConfigSchema>>;
+
 export const OrderConfigStateSchema = z.strictObject({
   config: OrderConfigSchema,
   sha256: Sha256Schema,
 });
+
+export const OrderConfigV5StateSchema = z.strictObject({
+  config: OrderConfigV5Schema,
+  sha256: Sha256Schema,
+});
+export type OrderConfigV5State = Readonly<z.infer<typeof OrderConfigV5StateSchema>>;
 
 export const RepositoryGitIdentitySchema = z.strictObject({
   authorNameValues: z.array(z.string()).readonly(),
@@ -2190,6 +2236,12 @@ export const InstructionRoleSchema = RunRoleSchema;
 /** Origin of an effective instruction model: centralized default or explicit per-assignment entry. */
 export const InstructionModelOriginSchema = z.enum(["INHERITED", "ASSIGNMENT"]);
 export type InstructionModelOrigin = z.infer<typeof InstructionModelOriginSchema>;
+/**
+ * P6 §35.12 Project-scoped productive origins. A new Run binds only the exact
+ * Project's assignment model or that same Project's default model.
+ */
+export const ProjectMethodOriginSchema = z.enum(["PROJECT_ASSIGNMENT", "PROJECT_DEFAULT"]);
+export type ProjectMethodOrigin = z.infer<typeof ProjectMethodOriginSchema>;
 const LegacyModelOriginSchema = z.enum(["LEGACY_PROVEN", "LEGACY_DEFAULT"]);
 export const ModelSelectionOriginSchema = z.union([InstructionModelOriginSchema, LegacyModelOriginSchema]);
 export type ModelSelectionOrigin = z.infer<typeof ModelSelectionOriginSchema>;
@@ -2211,7 +2263,7 @@ type InstructionKeyTuple = Readonly<{
   qa: boolean;
 }>;
 
-const instructionAssignmentKey = (a: InstructionKeyTuple): string =>
+export const instructionAssignmentKey = (a: InstructionKeyTuple): string =>
   `${a.kind}/${a.stage}/${a.role}/${a.qa ? "QA" : "ORDINARY"}`;
 
 /** One optional closed per-assignment model entry; key tuple matches an existing D05.7 assignment. */
@@ -2313,6 +2365,128 @@ export type InstructionSkill = Readonly<z.infer<typeof InstructionSkillSchema>>;
 export type InstructionSkillV2 = Readonly<z.infer<typeof InstructionSkillV2Schema>>;
 export type InstructionPrompt = Readonly<z.infer<typeof InstructionPromptSchema>>;
 export type InstructionAssignment = Readonly<z.infer<typeof InstructionAssignmentSchema>>;
+
+// P6 §35.12: an exact conditional is either a Project-only pair or a
+// manifest-concern triple. The shipped v1/v2 document keeps its triple-only
+// grammar; the productive v3 branch admits both without mutating old bytes.
+export const ProjectOnlyConditionalSchema = z.strictObject({
+  skillId: NonEmptyNoNulStringSchema,
+  projectId: ProjectIdSchema,
+});
+export type ProjectOnlyConditional = Readonly<z.infer<typeof ProjectOnlyConditionalSchema>>;
+export const InstructionConditionalV3Schema = z.union([InstructionConditionalSchema, ProjectOnlyConditionalSchema]);
+export type InstructionConditionalV3 = Readonly<z.infer<typeof InstructionConditionalV3Schema>>;
+export const InstructionAssignmentV3Schema = InstructionAssignmentSchema.extend({
+  conditional: z.array(InstructionConditionalV3Schema).readonly(),
+});
+export type InstructionAssignmentV3 = Readonly<z.infer<typeof InstructionAssignmentV3Schema>>;
+
+/** One exact Project's editable Markdown override; the shared definition is never mutated. */
+export const InstructionOverrideTextSchema = z.strictObject({
+  id: NonEmptyNoNulStringSchema,
+  markdown: InstructionMarkdownSchema,
+});
+export type InstructionOverrideText = Readonly<z.infer<typeof InstructionOverrideTextSchema>>;
+
+/** One exact Project's expected-SHA-protected productive workflow row (§35.12). */
+export const ProjectWorkflowSettingsSchema = z.strictObject({
+  projectId: ProjectIdSchema,
+  repositoryRoot: AbsoluteDirectoryPathSchema,
+  defaultModel: OpenCodeModelRefSchema.nullable(),
+  assignmentOverrides: z.array(InstructionAssignmentV3Schema).readonly(),
+  assignmentModels: z.array(InstructionAssignmentModelRefSchema).readonly(),
+  promptOverrides: z.array(InstructionOverrideTextSchema).readonly(),
+  skillOverrides: z.array(InstructionOverrideTextSchema).readonly(),
+});
+export type ProjectWorkflowSettings = Readonly<z.infer<typeof ProjectWorkflowSettingsSchema>>;
+
+const refineProjectInstructionConfig = (
+  value: Readonly<{
+    skills: readonly z.infer<typeof InstructionSkillV2Schema>[];
+    prompts: readonly z.infer<typeof InstructionPromptSchema>[];
+    assignments: readonly z.infer<typeof InstructionAssignmentV3Schema>[];
+    projectSettings: readonly z.infer<typeof ProjectWorkflowSettingsSchema>[];
+  }>,
+  ctx: z.RefinementCtx,
+): void => {
+  const skillIds = new Set(value.skills.map((skill) => skill.id));
+  const promptIds = new Set(value.prompts.map((prompt) => prompt.id));
+  if (skillIds.size !== value.skills.length) {
+    ctx.addIssue({ code: "custom", message: "duplicate instruction skill id" });
+  }
+  if (promptIds.size !== value.prompts.length) {
+    ctx.addIssue({ code: "custom", message: "duplicate instruction prompt id" });
+  }
+  const admittedKeys = new Set(value.assignments.map(instructionAssignmentKey));
+  if (admittedKeys.size !== value.assignments.length) {
+    ctx.addIssue({ code: "custom", message: "duplicate instruction assignment key" });
+  }
+  for (const assignment of value.assignments) {
+    if (!promptIds.has(assignment.promptId)) {
+      ctx.addIssue({ code: "custom", message: `unresolved step prompt ${assignment.promptId}` });
+    }
+    for (const id of assignment.required) {
+      if (!skillIds.has(id)) ctx.addIssue({ code: "custom", message: `unresolved required skill ${id}` });
+    }
+  }
+  const projectIds = new Set(value.projectSettings.map((settings) => settings.projectId));
+  if (projectIds.size !== value.projectSettings.length) {
+    ctx.addIssue({ code: "custom", message: "duplicate projectSettings projectId" });
+  }
+  for (const settings of value.projectSettings) {
+    const overrideKeys = settings.assignmentOverrides.map(instructionAssignmentKey);
+    if (new Set(overrideKeys).size !== overrideKeys.length) {
+      ctx.addIssue({ code: "custom", message: "duplicate project assignment override key" });
+    }
+    const modelKeys = settings.assignmentModels.map(instructionAssignmentKey);
+    if (new Set(modelKeys).size !== modelKeys.length) {
+      ctx.addIssue({ code: "custom", message: "duplicate project assignment model key" });
+    }
+    if (new Set(settings.promptOverrides.map((entry) => entry.id)).size !== settings.promptOverrides.length) {
+      ctx.addIssue({ code: "custom", message: "duplicate project prompt override id" });
+    }
+    if (new Set(settings.skillOverrides.map((entry) => entry.id)).size !== settings.skillOverrides.length) {
+      ctx.addIssue({ code: "custom", message: "duplicate project skill override id" });
+    }
+    for (const key of [...overrideKeys, ...modelKeys]) {
+      if (!admittedKeys.has(key)) {
+        ctx.addIssue({ code: "custom", message: `project key has no admitted template: ${key}` });
+      }
+    }
+    const overridePromptIds = new Set(settings.promptOverrides.map((entry) => entry.id));
+    const overrideSkillIds = new Set(settings.skillOverrides.map((entry) => entry.id));
+    for (const assignment of settings.assignmentOverrides) {
+      if (!promptIds.has(assignment.promptId) && !overridePromptIds.has(assignment.promptId)) {
+        ctx.addIssue({ code: "custom", message: `unresolved project step prompt ${assignment.promptId}` });
+      }
+      for (const id of assignment.required) {
+        if (!skillIds.has(id) && !overrideSkillIds.has(id)) {
+          ctx.addIssue({ code: "custom", message: `unresolved project required skill ${id}` });
+        }
+      }
+      for (const conditional of assignment.conditional) {
+        if (conditional.projectId !== settings.projectId) {
+          ctx.addIssue({ code: "custom", message: "conditional projectId must equal the enclosing Project" });
+        }
+        if (!skillIds.has(conditional.skillId) && !overrideSkillIds.has(conditional.skillId)) {
+          ctx.addIssue({ code: "custom", message: `unresolved project conditional skill ${conditional.skillId}` });
+        }
+      }
+    }
+  }
+};
+
+/** P6 §35.12 current productive saved instruction configuration. */
+export const AgentInstructionsConfigV3Schema = z
+  .strictObject({
+    version: z.literal(3),
+    skills: z.array(InstructionSkillV2Schema).readonly(),
+    prompts: z.array(InstructionPromptSchema).readonly(),
+    assignments: z.array(InstructionAssignmentV3Schema).readonly(),
+    projectSettings: z.array(ProjectWorkflowSettingsSchema).readonly(),
+  })
+  .superRefine(refineProjectInstructionConfig);
+export type AgentInstructionsConfigV3 = Readonly<z.infer<typeof AgentInstructionsConfigV3Schema>>;
 
 // D05.7: one immutable packaged source-record catalog. Records carry exact
 // provenance (repository/commit/original blob/license/notices) and the exact
@@ -2424,7 +2598,9 @@ export const InstructionMethodSchema = z
           // v1 methods omit origin; v2 methods bind the immutable curated identity.
           origin: InstructionSkillOriginSchema.optional(),
           selection: z.enum(["REQUIRED", "CONDITIONAL"]),
-          matches: z.array(z.strictObject({ projectId: ProjectIdSchema, concernId: ConcernIdSchema })).readonly(),
+          matches: z
+            .array(z.strictObject({ projectId: ProjectIdSchema, concernId: ConcernIdSchema.nullable() }))
+            .readonly(),
         }),
       )
       .readonly(),
@@ -2579,3 +2755,118 @@ export const InstructionBindingReferenceSchema = z.union([
   InstructionBindingReferenceV2Schema,
 ]);
 export type InstructionBindingReference = Readonly<z.infer<typeof InstructionBindingReferenceSchema>>;
+
+// --- P6 §35.12: current strict Project-effective v3 method/model binding ---
+// v1/v2 binding and reference schemas above remain strictly read-only: their
+// bytes and hashes are historical Run evidence and are never rewritten.
+
+/** One retained v3 method bound to the exact registered Project identity. */
+export const InstructionMethodV3Schema = z.strictObject({
+  kind: WorkItemKindSchema,
+  stage: InstructionStageSchema,
+  role: InstructionRoleSchema,
+  qa: z.boolean(),
+  projectId: ProjectIdSchema,
+  repositoryRoot: AbsoluteDirectoryPathSchema,
+  concerns: z.array(ConcernIdSchema).readonly().nullable(),
+  model: OpenCodeModelRefSchema,
+  modelOrigin: ProjectMethodOriginSchema,
+  prompt: z.strictObject({
+    id: NonEmptyNoNulStringSchema,
+    sha256: Sha256Schema,
+    markdown: InstructionMarkdownSchema,
+  }),
+  skills: z
+    .array(
+      z.strictObject({
+        id: NonEmptyNoNulStringSchema,
+        sha256: Sha256Schema,
+        markdown: InstructionMarkdownSchema,
+        // v3 retains the immutable curated identity of a shared skill definition.
+        origin: InstructionSkillOriginSchema.optional(),
+        selection: z.enum(["REQUIRED", "CONDITIONAL"]),
+        matches: z
+          .array(z.strictObject({ projectId: ProjectIdSchema, concernId: ConcernIdSchema.nullable() }))
+          .readonly(),
+      }),
+    )
+    .readonly(),
+});
+export type InstructionMethodV3 = Readonly<z.infer<typeof InstructionMethodV3Schema>>;
+
+export const InstructionBindingV3Schema = z
+  .strictObject({
+    version: z.literal(3),
+    workItemId: WorkItemIdSchema,
+    approvalId: ApprovalIdSchema.nullable(),
+    executionTaskId: ExecutionTaskIdSchema.nullable(),
+    runId: RunIdSchema,
+    baselineCommit: GitCommitSchema,
+    configurationSha256: Sha256Schema,
+    projectId: ProjectIdSchema,
+    repositoryRoot: AbsoluteDirectoryPathSchema,
+    origin: z.enum(["NEW_STAGE", "NEW_TASK"]),
+    methods: z.array(InstructionMethodV3Schema).min(1).readonly(),
+  })
+  .superRefine((binding, ctx) => {
+    const keys = binding.methods.map(instructionAssignmentKey);
+    if (new Set(keys).size !== keys.length) {
+      ctx.addIssue({ code: "custom", message: "duplicate retained instruction method key" });
+    }
+    for (const method of binding.methods) {
+      if (method.projectId !== binding.projectId || method.repositoryRoot !== binding.repositoryRoot) {
+        ctx.addIssue({ code: "custom", message: "retained method must use the exact binding Project identity" });
+      }
+    }
+  });
+export type InstructionBindingV3 = Readonly<z.infer<typeof InstructionBindingV3Schema>>;
+
+export const InstructionBindingReferenceV3Schema = z.strictObject({
+  version: z.literal(3),
+  runId: RunIdSchema,
+  workItemId: WorkItemIdSchema,
+  projectId: ProjectIdSchema,
+  repositoryRoot: AbsoluteDirectoryPathSchema,
+  binding: EvidenceRefSchema,
+  kind: WorkItemKindSchema,
+  stage: InstructionStageSchema,
+  role: InstructionRoleSchema,
+  qa: z.boolean(),
+  model: OpenCodeModelRefSchema,
+  modelOrigin: ProjectMethodOriginSchema,
+});
+export type InstructionBindingReferenceV3 = Readonly<z.infer<typeof InstructionBindingReferenceV3Schema>>;
+
+/** Per-Project model readiness; a missing selection never borrows another Project's model. */
+export const ProjectModelReadinessSchema = z.strictObject({
+  projectId: ProjectIdSchema,
+  repositoryRoot: AbsoluteDirectoryPathSchema,
+  configuredDefault: OpenCodeModelRefSchema.nullable(),
+  assignments: z.array(InstructionModelReadinessAssignmentSchema).readonly(),
+  missing: z
+    .array(
+      z.strictObject({
+        kind: WorkItemKindSchema,
+        stage: InstructionStageSchema,
+        role: InstructionRoleSchema,
+        qa: z.boolean(),
+      }),
+    )
+    .readonly(),
+});
+export type ProjectModelReadiness = Readonly<z.infer<typeof ProjectModelReadinessSchema>>;
+
+/** Read-only Run provenance projection for one retained Project-effective method. */
+export const RunInstructionProvenanceSchema = z.strictObject({
+  runId: RunIdSchema,
+  projectId: ProjectIdSchema,
+  repositoryRoot: AbsoluteDirectoryPathSchema,
+  configurationSha256: Sha256Schema,
+  model: OpenCodeModelRefSchema,
+  origin: ProjectMethodOriginSchema,
+  concerns: z.array(ConcernIdSchema).readonly().nullable(),
+  methodDigest: z.string().min(1),
+  promptId: NonEmptyNoNulStringSchema,
+  skillIds: z.array(NonEmptyNoNulStringSchema).readonly(),
+});
+export type RunInstructionProvenance = Readonly<z.infer<typeof RunInstructionProvenanceSchema>>;

@@ -48,6 +48,7 @@ import {
   type WorkItemSchemaId,
   WorkItemTitleSchema,
   ConcernIdSchema,
+  type OrderConfigV5State,
 } from "../src/core/contracts.ts";
 import { type PreSignoffStage } from "../src/core/governance.ts";
 import {
@@ -63,7 +64,13 @@ import { appendRunEvent, insertRun, nextAttempt, updateRun } from "../src/daemon
 import { writeRunEvidence } from "../src/daemon/run-evidence.ts";
 import { type CoordinatorRuntime, createCoordinatorRuntimeOwner } from "../src/daemon/runtime.ts";
 import { resolveDaemonBind, startDaemonServer } from "../src/daemon/server.ts";
+import {
+  readAgentInstructionsState,
+  writeAgentInstructionsExpected,
+  type ProjectAgentInstructionsState,
+} from "../src/shell/agent-instructions-config.ts";
 import { captureCandidate } from "../src/shell/candidate-workspace.ts";
+import { readOrderConfigState, writeOrderConfig } from "../src/shell/config.ts";
 import { createFreshCheckout, resolveHeadCommit } from "../src/shell/repository.ts";
 import {
   newCandidateReviewEventId,
@@ -81,7 +88,11 @@ import {
   withTransaction,
 } from "../src/shell/sqlite.ts";
 import { createWorkItemSourceFile, readWorkItemSource } from "../src/shell/work-item-source.ts";
-import { currentV2StageFixture, vacuousCurrentV2Plan } from "./daemon-support.ts";
+import {
+  currentV2StageFixture,
+  type ProjectScopedFixtures,
+  vacuousCurrentV2Plan,
+} from "./daemon-support.ts";
 
 // Exact WorkItem identity and timestamp used by the injected seedSignoffScript
 // and seedCandidateScript. No equivalent constant is exported by daemon-support.
@@ -694,4 +705,38 @@ export function installEvidenceConfirmationFault(
       }
     },
   };
+}
+
+/* ------------------------------------------------------------------------- *
+ * S-06/a Bun-only state writer for the shared Project-scoped fixtures. It
+ * calls the released S-02/a writers with their exact expected SHA and reads
+ * state back through the same owners; no fixture bypass, no second writer and
+ * no historical v4/v1/v2 preimage is converted into a productive default.
+ * ------------------------------------------------------------------------- */
+
+export type ProjectScopedState = Readonly<{
+  configState: OrderConfigV5State;
+  instructionState: ProjectAgentInstructionsState;
+}>;
+
+/** Write the shared A/B v5/v3 fixtures into a real Bun state root. */
+export function writeProjectScopedFixtureState(
+  stateRoot: string,
+  fixtures: ProjectScopedFixtures,
+): ProjectScopedState {
+  writeOrderConfig(stateRoot, fixtures.orderConfig);
+  const configState = readOrderConfigState(stateRoot);
+  const expected = readAgentInstructionsState(stateRoot).sha256;
+  const instructionState = writeAgentInstructionsExpected(stateRoot, expected, fixtures.instructions);
+  if (instructionState === null) throw new TypeError("fixture instruction write was stale");
+  return { configState, instructionState };
+}
+
+/** Rollback helper: restore the prior productive v5 config and read its state. */
+export function rollbackProjectScopedFixtureState(
+  stateRoot: string,
+  fixtures: ProjectScopedFixtures,
+): OrderConfigV5State {
+  writeOrderConfig(stateRoot, fixtures.priorOrderConfig);
+  return readOrderConfigState(stateRoot);
 }

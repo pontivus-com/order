@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -11,7 +12,20 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach } from "vitest";
 
+import { parseAgentInstructionsConfig } from "../src/core/agent-instructions.ts";
+import {
+  type AgentInstructionsConfigV3,
+  AgentInstructionsConfigV3Schema,
+  type OpenCodeModelRef,
+  type OrderConfigV5,
+  type ProjectId,
+  ProjectIdSchema,
+  type ProjectWorkflowSettings,
+  ProjectWorkflowSettingsSchema,
+} from "../src/core/contracts.ts";
 import { stageTemplateForSchema } from "../src/core/work-item-source.ts";
+import { convertAgentInstructionsForAdoption } from "../src/shell/agent-instructions-config.ts";
+import { buildOrderConfig } from "../src/shell/config.ts";
 
 const temporary: string[] = [];
 let distOwned = false;
@@ -580,4 +594,204 @@ export const providerEnvironment = (
   PONTIVUS_ORDER_OPENCODE_BIN: binary,
   PONTIVUS_ORDER_OPENCODE_MODEL: "opencode/glm-5.3-flash-free",
 });
+
+/* ------------------------------------------------------------------------- *
+ * S-06/a shared Project-scoped productive fixtures (P6 §35.12 v5/v3).        *
+ *                                                                           *
+ * Every productive OrderConfig below is built only through S-02/a's         *
+ * buildOrderConfig; every saved instruction document is parsed/converted     *
+ * through the S-01/S-02/a owners and validated by the canonical v3 schema.   *
+ * There is no second test config builder, no installation-global model or    *
+ * reference root and no implicit `order` Project. Protected historical       *
+ * v4/v1/v2 preimages stay in their owning suites as legacy evidence and are  *
+ * never reused as productive defaults here.                                  *
+ * ------------------------------------------------------------------------- */
+
+export const FIXTURE_PROJECT_A_ID: ProjectId = ProjectIdSchema.parse("project-a");
+export const FIXTURE_PROJECT_B_ID: ProjectId = ProjectIdSchema.parse("project-b");
+
+export const FIXTURE_MODEL_A: OpenCodeModelRef = {
+  providerID: "opencode",
+  id: "fixture-model-a",
+};
+export const FIXTURE_MODEL_B: OpenCodeModelRef = {
+  providerID: "opencode",
+  id: "fixture-model-b",
+};
+/** Not offered by the fake provider: A is unavailable while B stays productive. */
+export const FIXTURE_MODEL_UNAVAILABLE: OpenCodeModelRef = {
+  providerID: "opencode",
+  id: "fixture-model-unavailable",
+};
+
+export const FIXTURE_PROMPT_OVERRIDE_ID = "change-r1";
+export const FIXTURE_SKILL_OVERRIDE_ID = "research";
+export const FIXTURE_METHOD_MARKDOWN_A = "# Project A method\n\nA-only effective prompt and skill bytes.\n";
+export const FIXTURE_METHOD_MARKDOWN_B = "# Project B method\n\nB-only effective prompt and skill bytes.\n";
+
+const shippedInstructionBytes = (): Uint8Array =>
+  new Uint8Array(readFileSync(new URL("../resources/agent-instructions.json", import.meta.url)));
+
+const baseV3Instructions = (): AgentInstructionsConfigV3 =>
+  convertAgentInstructionsForAdoption(parseAgentInstructionsConfig(shippedInstructionBytes())).config;
+
+export type TwoProjectConfigInput = Readonly<{
+  repositoryRootA: string;
+  repositoryRootB: string;
+  referenceRootA?: readonly string[];
+  referenceRootB?: readonly string[];
+}>;
+
+/** Canonical v5: two exact ProjectIds, each fenced to its own canonical Git root. */
+export const buildTwoProjectOrderConfig = (input: TwoProjectConfigInput): OrderConfigV5 =>
+  buildOrderConfig(
+    [input.repositoryRootA, input.repositoryRootB],
+    [
+      {
+        projectId: FIXTURE_PROJECT_A_ID,
+        repositoryRoot: input.repositoryRootA,
+        referenceRoots: input.referenceRootA ?? [],
+      },
+      {
+        projectId: FIXTURE_PROJECT_B_ID,
+        repositoryRoot: input.repositoryRootB,
+        referenceRoots: input.referenceRootB ?? [],
+      },
+    ],
+  );
+
+/** Project A is not registered; Project B alone remains fully productive. */
+export const buildProductiveBOrderConfig = (input: Readonly<{
+  repositoryRootB: string;
+  referenceRootB?: readonly string[];
+}>): OrderConfigV5 =>
+  buildOrderConfig([input.repositoryRootB], [
+    {
+      projectId: FIXTURE_PROJECT_B_ID,
+      repositoryRoot: input.repositoryRootB,
+      referenceRoots: input.referenceRootB ?? [],
+    },
+  ]);
+
+/** Prior/rollback productive state: registered roots, no Project grants. */
+export const buildPriorOrderConfig = (repositoryRoots: readonly string[]): OrderConfigV5 =>
+  buildOrderConfig(repositoryRoots, []);
+
+export type ProjectWorkflowInput = Readonly<{
+  projectId: ProjectId;
+  repositoryRoot: string;
+  defaultModel: OpenCodeModelRef;
+  assignmentModel: OpenCodeModelRef;
+  methodMarkdown: string;
+  skillMarkdown: string;
+}>;
+
+/** One exact Project's explicit v3 method/model row; no global selection. */
+export const buildProjectWorkflowSettings = (input: ProjectWorkflowInput): ProjectWorkflowSettings =>
+  ProjectWorkflowSettingsSchema.parse({
+    projectId: input.projectId,
+    repositoryRoot: input.repositoryRoot,
+    defaultModel: input.defaultModel,
+    assignmentOverrides: [
+      {
+        kind: "CHANGE",
+        stage: "R1",
+        role: "STAGE",
+        qa: false,
+        promptId: FIXTURE_PROMPT_OVERRIDE_ID,
+        required: [FIXTURE_SKILL_OVERRIDE_ID],
+        conditional: [],
+      },
+    ],
+    assignmentModels: [
+      {
+        kind: "CHANGE",
+        stage: "R1",
+        role: "STAGE",
+        qa: false,
+        model: input.assignmentModel,
+      },
+    ],
+    promptOverrides: [{ id: FIXTURE_PROMPT_OVERRIDE_ID, markdown: input.methodMarkdown }],
+    skillOverrides: [{ id: FIXTURE_SKILL_OVERRIDE_ID, markdown: input.skillMarkdown }],
+  });
+
+export type TwoProjectInstructionsInput = Readonly<{
+  repositoryRootA: string;
+  repositoryRootB: string;
+  methodMarkdownA?: string;
+  methodMarkdownB?: string;
+  defaultModelA?: OpenCodeModelRef;
+  defaultModelB?: OpenCodeModelRef;
+  assignmentModelA?: OpenCodeModelRef;
+  assignmentModelB?: OpenCodeModelRef;
+}>;
+
+/** Saved v3 document with two independent Project rows (distinct model/method). */
+export const buildTwoProjectInstructions = (input: TwoProjectInstructionsInput): AgentInstructionsConfigV3 =>
+  AgentInstructionsConfigV3Schema.parse({
+    ...baseV3Instructions(),
+    projectSettings: [
+      buildProjectWorkflowSettings({
+        projectId: FIXTURE_PROJECT_A_ID,
+        repositoryRoot: input.repositoryRootA,
+        defaultModel: input.defaultModelA ?? FIXTURE_MODEL_A,
+        assignmentModel: input.assignmentModelA ?? input.defaultModelA ?? FIXTURE_MODEL_A,
+        methodMarkdown: input.methodMarkdownA ?? FIXTURE_METHOD_MARKDOWN_A,
+        skillMarkdown: "# Project A skill\n\nA-only skill bytes.\n",
+      }),
+      buildProjectWorkflowSettings({
+        projectId: FIXTURE_PROJECT_B_ID,
+        repositoryRoot: input.repositoryRootB,
+        defaultModel: input.defaultModelB ?? FIXTURE_MODEL_B,
+        assignmentModel: input.assignmentModelB ?? input.defaultModelB ?? FIXTURE_MODEL_B,
+        methodMarkdown: input.methodMarkdownB ?? FIXTURE_METHOD_MARKDOWN_B,
+        skillMarkdown: "# Project B skill\n\nB-only skill bytes.\n",
+      }),
+    ],
+  });
+
+export type ProjectScopedFixtures = Readonly<{
+  projectAId: ProjectId;
+  projectBId: ProjectId;
+  modelA: OpenCodeModelRef;
+  modelB: OpenCodeModelRef;
+  unavailableModel: OpenCodeModelRef;
+  orderConfig: OrderConfigV5;
+  priorOrderConfig: OrderConfigV5;
+  instructions: AgentInstructionsConfigV3;
+  methodMarkdownA: string;
+  methodMarkdownB: string;
+}>;
+
+/** One shared bundle for the A/B cases: isolation, unavailable A with
+ * productive B, rollback and stale/no-effect refusal. Consumed read-only by
+ * S-06/b/c/d, S-03 and S-04; none of those owners rebuilds a v4/global
+ * default. */
+export const buildProjectScopedFixtures = (
+  input: TwoProjectConfigInput & Partial<TwoProjectInstructionsInput>,
+): ProjectScopedFixtures => {
+  const instructionsInput: TwoProjectInstructionsInput = {
+    repositoryRootA: input.repositoryRootA,
+    repositoryRootB: input.repositoryRootB,
+    ...(input.methodMarkdownA === undefined ? {} : { methodMarkdownA: input.methodMarkdownA }),
+    ...(input.methodMarkdownB === undefined ? {} : { methodMarkdownB: input.methodMarkdownB }),
+    ...(input.defaultModelA === undefined ? {} : { defaultModelA: input.defaultModelA }),
+    ...(input.defaultModelB === undefined ? {} : { defaultModelB: input.defaultModelB }),
+    ...(input.assignmentModelA === undefined ? {} : { assignmentModelA: input.assignmentModelA }),
+    ...(input.assignmentModelB === undefined ? {} : { assignmentModelB: input.assignmentModelB }),
+  };
+  return {
+    projectAId: FIXTURE_PROJECT_A_ID,
+    projectBId: FIXTURE_PROJECT_B_ID,
+    modelA: FIXTURE_MODEL_A,
+    modelB: FIXTURE_MODEL_B,
+    unavailableModel: FIXTURE_MODEL_UNAVAILABLE,
+    orderConfig: buildTwoProjectOrderConfig(input),
+    priorOrderConfig: buildPriorOrderConfig([input.repositoryRootA, input.repositoryRootB]),
+    instructions: buildTwoProjectInstructions(instructionsInput),
+    methodMarkdownA: input.methodMarkdownA ?? FIXTURE_METHOD_MARKDOWN_A,
+    methodMarkdownB: input.methodMarkdownB ?? FIXTURE_METHOD_MARKDOWN_B,
+  };
+};
 

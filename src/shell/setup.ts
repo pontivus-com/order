@@ -2,27 +2,45 @@ import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 
 import {
+  type AgentInstructionsConfig,
+  type AgentInstructionsConfigV3,
+  AgentInstructionsConfigV3Schema,
   admittedGitIdentityValue,
   GitIdentityValueSchema,
   gitIdentityValueStatus,
+  type HistoricalOrderConfig,
   type InstallationReadiness,
   InstallationReadinessSchema,
   type LegacyOrderConfigV2,
-  type OrderConfig,
-  OrderConfigSchema,
+  type OpenCodeModelRef,
+  type OrderConfigV5,
+  OrderConfigV5Schema,
+  ProjectIdSchema,
   type RepositoryGitIdentity,
   type RepositoryPath,
+  type Sha256,
   type WorkItemSourcePath,
 } from "../core/contracts.ts";
 import { duplicateWorkItemSourceIds, workItemDocumentPath } from "../core/work-item-source.ts";
 
 import {
+  convertAgentInstructionsForAdoption,
+  type ProjectAgentInstructionsState,
+  readAgentInstructionsState,
+  readSavedAgentInstructionsForUpgrade,
+  writeAgentInstructionsExpected,
+} from "./agent-instructions-config.ts";
+import {
   buildOrderConfig,
+  convertHistoricalConfigForAdoption,
+  type HistoricalConfigAdoption,
   type InstallerConfigPublication,
   type InstallerConfigSnapshot,
+  type OrderConfigProjectReferenceInput,
   proveConfiguredDirectoryRoots,
   readInstallerConfigForUpgrade,
   readOrderConfig,
+  readOrderConfigForUpgrade,
   readOrderConfigIfPresent,
   writeOrderConfig,
 } from "./config.ts";
@@ -44,6 +62,7 @@ import {
 } from "./opencode-account";
 import { processSettlementUnproved } from "./process.ts";
 import {
+  type ConfiguredProject,
   type InstallerManifestCustody,
   type InstallerManifestEffects,
   loadConfiguredProjects,
@@ -75,6 +94,14 @@ const byteEqual = (left: Uint8Array, right: Uint8Array): boolean => {
   return true;
 };
 
+const asErrorCode = (error: unknown): string | null =>
+  typeof error === "object" &&
+  error !== null &&
+  "code" in error &&
+  typeof (error as { code?: unknown }).code === "string"
+    ? (error as { code: string }).code
+    : null;
+
 export const readLegacyOrderConfigV2ForInstall = (
   stateRoot: string,
   snapshot: InstallerConfigSnapshot,
@@ -87,7 +114,7 @@ export const migrateRepositoryNativeV2StateForInstall = async (
   stateRoot: string,
   legacyConfig: LegacyOrderConfigV2,
 ): Promise<void> => {
-  const currentConfig: OrderConfig = readOrderConfig(stateRoot);
+  const currentConfig: OrderConfigV5 = readOrderConfig(stateRoot);
   const projects = await loadConfiguredProjects(currentConfig.repositoryRoots);
   const projectById = new Map(projects.map((project) => [project.manifest.projectId, project] as const));
 
@@ -225,18 +252,20 @@ const requireSetupHome = (environment: NodeJS.ProcessEnv): string => {
   return home;
 };
 
-const collectAdditionalRoots = async (
-  first: string,
-  label: string,
-  question: SetupQuestion,
-): Promise<readonly string[]> => {
+const collectRoots = async (first: string, nextPrompt: string, question: SetupQuestion): Promise<readonly string[]> => {
   const roots = [first];
   while (true) {
-    const next = (await question(`Add another ${label} root (blank to continue): `)).trim();
+    const next = (await question(nextPrompt)).trim();
     if (next.length === 0) return roots;
     roots.push(next);
   }
 };
+
+const collectAdditionalRoots = async (
+  first: string,
+  label: string,
+  question: SetupQuestion,
+): Promise<readonly string[]> => collectRoots(first, `Add another ${label} root (blank to continue): `, question);
 
 const pathIsWithin = (parent: string, candidate: string): boolean => {
   const child = relative(parent, candidate);
@@ -295,6 +324,120 @@ const legacyTargetRootsForUpgrade = async (
   return roots;
 };
 
+/** Current strict v5 readback, historical v1–v4 evidence, or proven absence. */
+const readConfiguredForSetup = (
+  stateRoot: string,
+  publication?: InstallerConfigPublication,
+): Readonly<{ current: OrderConfigV5 | null; historical: HistoricalOrderConfig | null }> => {
+  if (publication === undefined) {
+    try {
+      return { current: readOrderConfigIfPresent(stateRoot), historical: null };
+    } catch {
+      return { current: null, historical: readOrderConfigForUpgrade(stateRoot) };
+    }
+  }
+  try {
+    return { current: readOrderConfig(stateRoot), historical: null };
+  } catch (error) {
+    if (asErrorCode(error) === "ENOENT") return { current: null, historical: null };
+    return { current: null, historical: readInstallerConfigForUpgrade(stateRoot, publication.snapshot) };
+  }
+};
+
+/**
+ * Version-only historical adoption: the v5 document carries repository roots
+ * and no Project grant. Legacy model and unscoped reference roots are returned
+ * as operator-reviewable adoption data and never become a productive default.
+ */
+const historicalAdoptionForSetup = (historical: HistoricalOrderConfig | null): HistoricalConfigAdoption | null => {
+  if (historical === null) return null;
+  try {
+    return convertHistoricalConfigForAdoption(historical);
+  } catch (error) {
+    if (asErrorCode(error) !== "ENOENT") throw error;
+    // Unavailable historical roots remain stored strings; no legacy value is adopted.
+    return {
+      config: OrderConfigV5Schema.parse({
+        version: 5,
+        repositoryRoots: historical.repositoryRoots,
+        projectReferences: [],
+      }),
+      legacyModel: historical.model,
+      legacyReferenceRoots: historical.referenceRoots,
+    };
+  }
+};
+
+const observeSavedInstructionsForSetup = (
+  stateRoot: string,
+): Readonly<{
+  // A present v1/v2 file is historical evidence only: never coerced by the
+  // strict current-version reader until an operator has adopted it.
+  preimage: ReturnType<typeof readSavedAgentInstructionsForUpgrade>;
+  state: ProjectAgentInstructionsState | null;
+}> => {
+  const preimage = readSavedAgentInstructionsForUpgrade(stateRoot);
+  return { preimage, state: preimage === null ? readAgentInstructionsState(stateRoot) : null };
+};
+
+/** One exact Project's model row; every other Project row is carried unchanged. */
+const withProjectModel = (
+  base: AgentInstructionsConfigV3,
+  project: ConfiguredProject,
+  model: OpenCodeModelRef,
+): AgentInstructionsConfigV3 => {
+  const projectId = ProjectIdSchema.parse(project.manifest.projectId);
+  const others = base.projectSettings.filter((settings) => settings.projectId !== projectId);
+  return AgentInstructionsConfigV3Schema.parse({
+    ...base,
+    projectSettings: [
+      ...others,
+      {
+        projectId,
+        repositoryRoot: project.repositoryRoot,
+        defaultModel: model,
+        assignmentOverrides: [],
+        assignmentModels: [],
+        promptOverrides: [],
+        skillOverrides: [],
+      },
+    ].sort((left, right) => left.projectId.localeCompare(right.projectId)),
+  });
+};
+
+const chooseProject = async (
+  projects: readonly ConfiguredProject[],
+  writeStdout: (value: string) => void,
+  question: SetupQuestion,
+): Promise<ConfiguredProject> => {
+  if (projects.length === 0) {
+    throw new TypeError("an exact connected READY Project is required before productive setup");
+  }
+  if (projects.length === 1) {
+    const only = projects[0]!;
+    const answer = (await question(`Use Project ${only.manifest.projectId} at ${only.repositoryRoot}? [yes/no]: `))
+      .trim()
+      .toLowerCase();
+    if (answer !== "yes") throw new TypeError("an exact connected READY Project is required before productive setup");
+    return only;
+  }
+  writeStdout("Connected READY Projects:\n");
+  projects.forEach((project, index) => {
+    writeStdout(`  ${index + 1}. ${project.manifest.projectId} (${project.repositoryRoot})\n`);
+  });
+  const answer = (await question("Configure Project number: ")).trim();
+  const index = Number(answer) - 1;
+  if (!Number.isInteger(index) || index < 0 || index >= projects.length) {
+    throw new TypeError("project selection must be one listed number");
+  }
+  return projects[index]!;
+};
+
+type SetupRootSelection = Readonly<{
+  repositoryRoots: readonly string[];
+  projectReferences: readonly OrderConfigProjectReferenceInput[];
+}>;
+
 const runGuidedSetupInternal = async (
   reconfigure: boolean,
   environment: NodeJS.ProcessEnv,
@@ -310,72 +453,40 @@ const runGuidedSetupInternal = async (
   const allowLegacyUpdate = publication !== undefined;
   const stateRoot = resolveStateRoot(environment);
   requireSetupHome(environment);
-  const configured =
-    publication !== undefined
-      ? readInstallerConfigForUpgrade(stateRoot, publication.snapshot)
-      : readOrderConfigIfPresent(stateRoot);
+  const { current: currentConfig, historical } = readConfiguredForSetup(stateRoot, publication);
+  const adoption = historicalAdoptionForSetup(historical);
+  const upgrading = adoption !== null && currentConfig === null;
 
-  let existing = configured?.version === 4 ? configured : null;
-  let upgrading = false;
-
-  if (allowLegacyUpdate && configured?.version === 1) {
-    let repositoryRoots = await legacyTargetRootsForUpgrade(
-      stateRoot,
-      configured.repositoryRoots,
-      writeStdout,
-      projectManifestCreated,
-      onIncompleteDatabaseInspection,
-      manifestEffects,
-    );
-
-    if (repositoryRoots.length === 0) {
-      writeStdout("Order v1 target roots cannot be represented directly by the exact-repository contract.\n");
-      writeStdout(`Previous v1 target roots: ${configured.repositoryRoots.join(", ")}\n`);
-      const first = (await question("Exact target repository root for this update: ")).trim();
-      if (first.length === 0) {
-        throw new TypeError("an exact target repository root is required to upgrade legacy target-root configuration");
-      }
-      repositoryRoots = await collectAdditionalRoots(first, "target repository", question);
-    }
-    await loadConfiguredProjects(repositoryRoots);
-    existing = buildOrderConfig(configured.model, repositoryRoots, configured.referenceRoots);
-    upgrading = true;
-  } else if (allowLegacyUpdate && configured?.version === 2) {
-    await loadConfiguredProjects(configured.repositoryRoots);
-    existing = buildOrderConfig(configured.model, configured.repositoryRoots, configured.referenceRoots);
-    upgrading = true;
-  }
-
-  if (allowLegacyUpdate && configured?.version === 3) {
-    existing = OrderConfigSchema.parse({ ...configured, version: 4 });
-    upgrading = true;
-  }
-
+  // Established recovery is nonmutating for historical evidence: no provider
+  // work, no Project assignment, no saved-instruction rewrite.
   if (publication !== undefined && established) {
     const retained =
-      existing ??
-      OrderConfigSchema.parse({
-        version: 4,
-        model: null,
-        repositoryRoots: [],
-        referenceRoots: [],
+      currentConfig ??
+      adoption?.config ??
+      OrderConfigV5Schema.parse({
+        version: 5,
+        repositoryRoots: historical?.repositoryRoots ?? [],
+        projectReferences: [],
       });
     writeOrderConfig(stateRoot, retained, publication);
     writeStdout(
-      upgrading
-        ? "Order configuration upgraded to version 4; existing provider/model/repository/reference choices retained.\n"
-        : configured === null
-          ? "Order configuration version 4 initialized for established recovery.\n"
-          : "Order configuration version 4 retained unchanged.\n",
+      currentConfig !== null
+        ? "Order configuration version 5 retained unchanged.\n"
+        : historical !== null
+          ? "Order historical configuration versioned to 5; no model or reference grant was assigned to any Project.\n"
+          : "Order configuration version 5 initialized for established recovery.\n",
     );
-    if (retained.repositoryRoots.length === 0 || retained.model === null) {
-      writeStdout("requires operator action: complete setup in browser Settings.\n");
+    if (retained.repositoryRoots.length === 0) {
+      writeStdout("requires operator action: connect a READY Project in browser Settings.\n");
+    }
+    if (adoption !== null && adoption.legacyModel !== null) {
+      writeStdout("Historical global model retained as adoption evidence only; no Project inherited it.\n");
     }
     return 0;
   }
 
   const completeIdentityAdmission = async (
-    config: OrderConfig,
+    config: OrderConfigV5,
     publish: () => void | Promise<void>,
     preparePublication: () => void | Promise<void> = () => {},
   ): Promise<number> => {
@@ -453,11 +564,8 @@ const runGuidedSetupInternal = async (
   };
 
   // Fresh or unproven installation must establish exact roots before provider work.
-  let installerRoots: Pick<OrderConfig, "repositoryRoots" | "referenceRoots"> | null = null;
-  const repairInstallerRoots = async (
-    initial: Pick<OrderConfig, "repositoryRoots" | "referenceRoots">,
-    askOptionalReference: boolean,
-  ): Promise<Pick<OrderConfig, "repositoryRoots" | "referenceRoots">> => {
+  let installerRoots: SetupRootSelection | null = null;
+  const repairInstallerRoots = async (initial: readonly string[]): Promise<readonly string[]> => {
     const accepted: string[] = [];
     const repairRoots = async (roots: readonly string[], target: boolean): Promise<string[]> => {
       const result: string[] = [];
@@ -489,40 +597,37 @@ const runGuidedSetupInternal = async (
       }
       return result;
     };
-    let repositoryRoots = await repairRoots(initial.repositoryRoots, true);
+    let repositoryRoots = await repairRoots(initial, true);
     while (repositoryRoots.length === 0) {
       const first = (await question("Target repository root: ")).trim();
       if (first === "") throw new TypeError("an exact target repository root is required");
       repositoryRoots = await repairRoots(await collectAdditionalRoots(first, "target repository", question), true);
     }
-    let referenceRoots = await repairRoots(initial.referenceRoots, false);
-    if (askOptionalReference && initial.referenceRoots.length === 0) {
-      const first = (await question("STAGE reference root (blank for none): ")).trim();
-      if (first !== "")
-        referenceRoots = await repairRoots(await collectAdditionalRoots(first, "reference", question), false);
-    }
-    // Keep the exact paths admitted by repairRoots. Another prompt or
-    // filesystem observation can invalidate an earlier choice; a live
-    // builder here would silently adopt its new realpath before reproof.
-    return {
-      repositoryRoots: [...repositoryRoots].sort(),
-      referenceRoots: [...referenceRoots].sort(),
-    };
+    return [...repositoryRoots].sort();
   };
 
-  if (publication !== undefined) {
-    installerRoots = await repairInstallerRoots(existing ?? { repositoryRoots: [], referenceRoots: [] }, true);
+  let initialRoots: readonly string[] = [];
+  if (historical?.version === 1 && allowLegacyUpdate) {
+    initialRoots = await legacyTargetRootsForUpgrade(
+      stateRoot,
+      historical.repositoryRoots,
+      writeStdout,
+      projectManifestCreated,
+      onIncompleteDatabaseInspection,
+      manifestEffects,
+    );
+  } else {
+    initialRoots = currentConfig?.repositoryRoots ?? adoption?.config.repositoryRoots ?? [];
   }
+  installerRoots = { repositoryRoots: await repairInstallerRoots(initialRoots), projectReferences: [] };
+
   const reproveInstallerRoots = async (): Promise<boolean> => {
     if (installerRoots === null) return true;
     try {
       const roots = installerRoots;
       const pathsStillExact = (): boolean => {
-        const exact = buildOrderConfig(null, roots.repositoryRoots, roots.referenceRoots);
-        return (
-          JSON.stringify(exact.repositoryRoots) === JSON.stringify(roots.repositoryRoots) &&
-          JSON.stringify(exact.referenceRoots) === JSON.stringify(roots.referenceRoots)
-        );
+        const exact = buildOrderConfig(roots.repositoryRoots, roots.projectReferences);
+        return JSON.stringify(exact.repositoryRoots) === JSON.stringify(roots.repositoryRoots);
       };
       if (!pathsStillExact()) return false;
       await loadConfiguredProjects(roots.repositoryRoots);
@@ -534,7 +639,10 @@ const runGuidedSetupInternal = async (
   const repairStartupDrift = async (): Promise<boolean> => {
     if (installerRoots === null || (await reproveInstallerRoots())) return false;
     writeStdout("Configured roots changed before provider startup; repair the exact roots.\n");
-    installerRoots = await repairInstallerRoots(installerRoots, false);
+    installerRoots = {
+      repositoryRoots: await repairInstallerRoots(installerRoots.repositoryRoots),
+      projectReferences: [],
+    };
     return true;
   };
   const providerOperation = async <T>(operation: () => Promise<T>): Promise<T> => {
@@ -569,16 +677,11 @@ const runGuidedSetupInternal = async (
       throw new Error("OPENCODE_MODEL_OBSERVATION_FAILED: retry model observation", { cause: error });
     }
   };
-  if (
-    existing !== null &&
-    existing.model !== null &&
-    existing.repositoryRoots.length > 0 &&
-    !reconfigure &&
-    publication === undefined
-  ) {
-    const retained = existing;
+
+  if (currentConfig !== null && !reconfigure && publication === undefined) {
+    const retained = currentConfig;
     const proveRetainedRoots = async (): Promise<void> => {
-      const exact = buildOrderConfig(retained.model, retained.repositoryRoots, retained.referenceRoots);
+      const exact = buildOrderConfig(retained.repositoryRoots, retained.projectReferences);
       if (JSON.stringify(exact) !== JSON.stringify(retained))
         throw new TypeError("Retained setup root identity changed; inspect browser Settings");
       await loadConfiguredProjects(retained.repositoryRoots);
@@ -588,11 +691,11 @@ const runGuidedSetupInternal = async (
       await proveRetainedRoots();
       if (JSON.stringify(readOrderConfig(stateRoot)) !== JSON.stringify(retained))
         throw new TypeError("Retained setup configuration changed; inspect browser Settings");
-      if (upgrading) writeOrderConfig(stateRoot, retained);
     });
     if (identityResult !== 0) return identityResult;
     // Local identity repair is complete independently of provider availability.
-    // A retained configuration is not a readiness assertion.
+    // A retained configuration is not a readiness assertion; a Project without
+    // an explicit model row remains independently incomplete.
     try {
       const account = await observeAccount();
       if (account === undefined) {
@@ -600,24 +703,40 @@ const runGuidedSetupInternal = async (
         return 1;
       }
       const available = await observeModels();
-      if (
-        !available.some((model) => model.providerID === retained.model?.providerID && model.id === retained.model?.id)
-      ) {
-        writeStdout("MODEL_INVALID: retained configuration; repair model selection in Settings.\n");
-        return 1;
+      const configured = await loadConfiguredProjects(retained.repositoryRoots);
+      const byId = new Map(configured.map((project) => [project.manifest.projectId, project] as const));
+      const instructions = observeSavedInstructionsForSetup(stateRoot);
+      if (instructions.preimage !== null) {
+        writeStdout("requires operator action: saved v1/v2 instructions need explicit Project adoption.\n");
+        return 0;
       }
+      let incomplete = false;
+      for (const settings of instructions.state?.configuration.projectSettings ?? []) {
+        const project = byId.get(settings.projectId);
+        if (
+          project === undefined ||
+          settings.defaultModel === null ||
+          project.repositoryRoot !== settings.repositoryRoot
+        ) {
+          incomplete = true;
+          continue;
+        }
+        if (
+          !available.some(
+            (model) => model.providerID === settings.defaultModel!.providerID && model.id === settings.defaultModel!.id,
+          )
+        ) {
+          writeStdout(`MODEL_INVALID: retained Project ${settings.projectId}; repair model selection in Settings.\n`);
+          return 1;
+        }
+      }
+      if (incomplete) writeStdout("requires operator action: complete Project model selection in browser Settings.\n");
     } catch (error) {
       if (processSettlementUnproved(error)) throw error;
       writeStdout(`${String(error)}\n`);
       return 1;
     }
-    if (upgrading) {
-      writeStdout(
-        "Order configuration upgraded to version 4; existing provider/model/repository/reference choices retained.\n",
-      );
-    } else {
-      writeStdout("Order configuration is already valid; existing choices retained.\n");
-    }
+    writeStdout("Order configuration is already valid; existing choices retained.\n");
     return 0;
   }
 
@@ -641,70 +760,107 @@ const runGuidedSetupInternal = async (
   const models = await observeModels();
   if (models.length === 0) throw new TypeError("MODEL_INVALID: no enabled OpenCode models are available");
 
+  const repositoryRoots = installerRoots?.repositoryRoots ?? [];
+  const configuredProjects = await loadConfiguredProjects(repositoryRoots);
+  const project = await chooseProject(configuredProjects, writeStdout, question);
+  const projectId = ProjectIdSchema.parse(project.manifest.projectId);
+
+  // Historical model and unscoped reference roots are shown as evidence only.
+  // The operator may explicitly adopt reference roots for this one Project;
+  // a model is always chosen from the observed usable models below.
+  if (adoption !== null) {
+    writeStdout(
+      "Historical global model (adoption evidence only, never assigned implicitly): " +
+        JSON.stringify(adoption.legacyModel) +
+        "\n",
+    );
+    writeStdout(
+      "Historical unscoped reference roots (adoption evidence only): " +
+        JSON.stringify(adoption.legacyReferenceRoots) +
+        "\n",
+    );
+  }
+  let referenceRoots: readonly string[] = [];
+  if (adoption !== null && adoption.legacyReferenceRoots.length > 0) {
+    const answer = (await question(`Adopt historical reference roots for Project ${projectId}? [yes/no]: `))
+      .trim()
+      .toLowerCase();
+    if (answer === "yes") referenceRoots = adoption.legacyReferenceRoots;
+  }
+  const firstReference = (
+    await question(`STAGE reference roots for Project ${projectId} (first path, blank for none): `)
+  ).trim();
+  if (firstReference !== "") {
+    referenceRoots = await collectRoots(
+      firstReference,
+      `Add another STAGE reference root for Project ${projectId} (blank to continue): `,
+      question,
+    );
+  } else if (!installerRoots || referenceRoots.length === 0) {
+    referenceRoots = [];
+  }
+
+  const projectReferences: readonly OrderConfigProjectReferenceInput[] =
+    referenceRoots.length === 0 ? [] : [{ projectId, repositoryRoot: project.repositoryRoot, referenceRoots }];
+  if (installerRoots !== null) installerRoots = { repositoryRoots, projectReferences };
+  const config = buildOrderConfig(repositoryRoots, projectReferences);
+
+  const saved = observeSavedInstructionsForSetup(stateRoot);
+  let instructionBase: AgentInstructionsConfigV3;
+  let expected: Sha256;
+  let adopted: AgentInstructionsConfig | undefined;
+  if (saved.preimage !== null) {
+    writeStdout(
+      "Saved v1/v2 instructions carry a global model and assignment selection; " +
+        "explicit Project adoption is required and no global choice is inherited.\n" +
+        `Original saved bytes SHA-256: ${saved.preimage.sha256}\n`,
+    );
+    const answer = (await question(`Adopt saved instructions for Project ${projectId}? [yes/no]: `))
+      .trim()
+      .toLowerCase();
+    if (answer !== "yes") {
+      // No model is selected and no saved byte is touched when adoption is
+      // refused; the historical document remains read-only evidence.
+      const identityResult = await completeIdentityAdmission(config, () => {
+        writeOrderConfig(stateRoot, config, publication);
+      });
+      if (identityResult !== 0) return identityResult;
+      writeStdout(
+        "requires operator action: saved v1/v2 instructions were retained unchanged; " +
+          "no Project inherited the global model.\n",
+      );
+      return 0;
+    }
+    adopted = saved.preimage.configuration;
+    instructionBase = convertAgentInstructionsForAdoption(saved.preimage.configuration).config;
+    expected = saved.preimage.sha256;
+  } else if (saved.state !== null) {
+    instructionBase = saved.state.configuration;
+    expected = saved.state.sha256;
+  } else {
+    throw new TypeError("saved agent instructions could not be observed for setup");
+  }
+
   writeStdout("Available OpenCode models:\n");
   models.forEach((model, index) => {
     writeStdout(`  ${index + 1}. ${model.providerID}/${model.id}\n`);
   });
-  const currentIndex =
-    existing?.model === null || existing?.model === undefined
-      ? -1
-      : models.findIndex((model) => model.providerID === existing.model?.providerID && model.id === existing.model?.id);
-  const selectionPrompt = currentIndex >= 0 ? `Select model [${currentIndex + 1}]: ` : "Select model: ";
-  const selectedText = (await question(selectionPrompt)).trim();
-  const selectedIndex = selectedText.length === 0 && currentIndex >= 0 ? currentIndex : Number(selectedText) - 1;
+  const selectedText = (await question(`Select model for Project ${projectId}: `)).trim();
+  const selectedIndex = Number(selectedText) - 1;
   if (!Number.isInteger(selectedIndex) || selectedIndex < 0 || selectedIndex >= models.length) {
     throw new TypeError("model selection must be one listed number");
   }
   const selectedModel = models[selectedIndex]!;
+  const instructionWrite: Readonly<{
+    configuration: AgentInstructionsConfigV3;
+    expected: Sha256;
+    adopted?: AgentInstructionsConfig;
+  }> = {
+    configuration: withProjectModel(instructionBase, project, selectedModel),
+    expected,
+    adopted,
+  };
 
-  let repositoryRoots: readonly string[];
-  let referenceRoots: readonly string[];
-  if (installerRoots !== null) {
-    if (!(await reproveInstallerRoots())) {
-      throw new TypeError("configured root identity changed after model selection; retry guided installation");
-    }
-    repositoryRoots = installerRoots.repositoryRoots;
-    referenceRoots = installerRoots.referenceRoots;
-  } else if (existing !== null && !reconfigure) {
-    repositoryRoots = existing.repositoryRoots;
-    referenceRoots = existing.referenceRoots;
-  } else if (existing !== null) {
-    writeStdout(`Current target repository roots: ${existing.repositoryRoots.join(", ")}\n`);
-    const target = (await question("New first target root (blank keeps current roots): ")).trim();
-    repositoryRoots =
-      target.length === 0
-        ? existing.repositoryRoots
-        : await collectAdditionalRoots(target, "target repository", question);
-
-    writeStdout(`Current STAGE reference roots: ${existing.referenceRoots.join(", ") || "(none)"}\n`);
-    const reference = (await question("New first STAGE reference root (blank keeps current, '-' clears): ")).trim();
-    referenceRoots =
-      reference.length === 0
-        ? existing.referenceRoots
-        : reference === "-"
-          ? []
-          : await collectAdditionalRoots(reference, "STAGE reference", question);
-  } else {
-    const target = (await question("Target repository root: ")).trim();
-    if (target.length === 0) throw new TypeError("an exact target repository root is required");
-    repositoryRoots = await collectAdditionalRoots(target, "target repository", question);
-    const reference = (await question("STAGE reference root (blank for none): ")).trim();
-    referenceRoots = reference.length === 0 ? [] : await collectAdditionalRoots(reference, "STAGE reference", question);
-  }
-
-  // Installer roots were just re-proven after model selection. Persist
-  // those exact admitted paths through the existing stored-config writer;
-  // do not run a second canonicalizing builder that could substitute them.
-  if (installerRoots === null) await loadConfiguredProjects(repositoryRoots);
-  const config =
-    installerRoots === null
-      ? buildOrderConfig(selectedModel, repositoryRoots, referenceRoots)
-      : OrderConfigSchema.parse({
-          version: 4,
-          model: selectedModel,
-          repositoryRoots,
-          referenceRoots,
-        });
   const identityResult = await completeIdentityAdmission(
     config,
     () => {
@@ -721,14 +877,23 @@ const runGuidedSetupInternal = async (
         throw new TypeError("MODEL_INVALID: selected model changed during setup");
       if (installerRoots !== null && !(await reproveInstallerRoots()))
         throw new TypeError("configured roots changed during setup");
-      const exact = buildOrderConfig(config.model, config.repositoryRoots, config.referenceRoots);
+      const exact = buildOrderConfig(config.repositoryRoots, config.projectReferences);
       if (JSON.stringify(exact) !== JSON.stringify(config))
         throw new TypeError("configured root identity changed during setup");
       await loadConfiguredProjects(config.repositoryRoots);
+      if (instructionWrite !== null) {
+        const written = writeAgentInstructionsExpected(
+          stateRoot,
+          instructionWrite.expected,
+          instructionWrite.configuration,
+          instructionWrite.adopted,
+        );
+        if (written === null) throw new TypeError("saved agent instructions changed during setup");
+      }
     },
   );
   if (identityResult !== 0) return identityResult;
-  writeStdout(upgrading ? "Order configuration upgraded to version 4.\n" : "Order configuration complete.\n");
+  writeStdout(upgrading ? "Order configuration upgraded to version 5.\n" : "Order configuration complete.\n");
   return 0;
 };
 
@@ -762,6 +927,13 @@ export const runInstallerGuidedSetup = async (
     manifestEffects,
     identityWritten,
   );
+
+/** Strict current-version readback used by the installer's joined custody check. */
+export const readInstalledOrderConfigForInstall = (stateRoot: string): OrderConfigV5 => readOrderConfig(stateRoot);
+
+/** Strict current-version saved-instruction readback used by installer custody. */
+export const readInstalledInstructionsForInstall = (stateRoot: string): ProjectAgentInstructionsState =>
+  readAgentInstructionsState(stateRoot);
 
 const observeInstalledReadiness = async (environment: NodeJS.ProcessEnv): Promise<InstallationReadiness> => {
   // Credential transport is restricted to the exact installed loopback bind.
