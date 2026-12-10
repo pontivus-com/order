@@ -2,7 +2,7 @@ name: Temporary Order human-led R1 implementation proof
 on:
   push:
     branches: [release/v0.6.0]
-    paths: [.github/workflows/order-uat-human-led-research-proof.yml, src/core/stage-admission.ts]
+    paths: [.github/workflows/order-uat-human-led-research-proof.yml, src/core/stage-admission.ts, tests/daemon-lifecycle-scenarios.ts, tests/daemon-lifecycle.test.ts]
 permissions:
   contents: read
 jobs:

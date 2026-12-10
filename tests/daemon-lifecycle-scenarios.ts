@@ -704,7 +704,7 @@ const writeBindingId = (artifactRefId: string): void => {
 const schemaOutcome = async (args: ScenarioArgs): Promise<void> => {
   const repository = requireArg(args, 0);
   const state = requireArg(args, 1);
-  const schemaId = args[2] === "change-v2" ? "change-v2" : "audit-v1";
+  const schemaId = args[2] === "change-v1" ? "change-v1" : "audit-v1";
   const { database, runtime } = openRuntime(repository, state);
   try {
     const created = await createWorkItem(runtime, {

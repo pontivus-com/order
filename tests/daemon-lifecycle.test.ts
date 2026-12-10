@@ -220,7 +220,7 @@ describe("daemon control plane", () => {
 
       const output = runScenario<SchemaOutcomeScenarioOutput>(
         "schema-outcome-conformance",
-        [repository, state, "change-v2"],
+        [repository, state, "change-v1"],
         providerEnvironment(binary, state),
       );
       expect(output).toMatchObject({
