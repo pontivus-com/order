@@ -517,7 +517,7 @@ primary task surface
 optional on-demand context
 ~~~
 
-No other persistent outer navigation layer is permitted.
+Queue, WorkItem, Installation Settings and Project configuration are exclusive destinations in this one shell. Project configuration is a Form/configuration screen, not a WorkItem lifecycle rail or Context. No second persistent outer navigation layer is permitted.
 
 Rendered comparison material is **derived evidence only**. It may demonstrate this owner's current requirements but may not constrain, supplement or override them. A comparison artifact is current only when it records the exact current authority versions it projects; superseded visual packs are historical evidence and must not remain an implementation or acceptance oracle.
 
@@ -526,12 +526,12 @@ Rendered comparison material is **derived evidence only**. It may demonstrate th
 The application toolbar is the one application-global orientation and utility row. It presents only:
 
 - Order product identity and the current destination meaning;
-- current Project context and a compact Project-switch affordance when more than one configured Project is available;
+- current Project context, its **Configure Project** action for a registered Project even if it is the only Project, and a compact Project-switch affordance when more than one Project is available;
 - the active OpenCode account entry;
 - Settings navigation; and
 - the application-global System / Light / Dark choice.
 
-These controls remain compact and non-wrapping and do not create another persistent navigation axis. Project switching changes only the selected application Project context; it does not fabricate lifecycle state, retarget a selected WorkItem across Projects, or expose repository roots/internal Project identifiers as ordinary header copy. Order has no separate Team/Workspace domain in current product authority; implementation must not invent one merely to populate the toolbar.
+These controls remain compact and non-wrapping and create no other persistent navigation axis. Switching Project in Project configuration retains its selected configuration sub-area after the ordinary dirty/pending guard; switching while a WorkItem is selected cannot retarget that WorkItem. Configuration links are navigation, not mutation controls, and do not expose raw repository roots in the toolbar. Order has no separate Team/Workspace domain in current product authority; the toolbar must not invent one.
 
 ### 11.1 Stable geometry invariant
 
@@ -731,7 +731,7 @@ Equivalent interactions look and behave the same everywhere.
 - operational collections use one dense row/table grammar rather than card stacks;
 - chronological events use one timeline grammar;
 - transient task forms use one operator-opened task-panel grammar;
-- Settings uses one configuration layout and field grammar;
+- Installation Settings and Project configuration use one configuration layout and field grammar; their navigation contexts are never displayed together;
 - fixed peer-view choices may use one compact segmented/tab treatment but never create a second navigation hierarchy.
 
 A service-specific form, table, status badge, notice, timeline or drawer treatment is non-compliant when the same interaction already exists in the canonical UI language.
@@ -843,7 +843,7 @@ Order uses a small closed set of interaction classes.
 | Class | Primary use | Functional geometry |
 |---|---|---|
 | Operational scan | queue, task master | dense table/list |
-| Form / configuration | Create WorkItem, Settings and bounded configuration tasks | explicit field hierarchy + action region; no card dashboard |
+| Form / configuration | Create WorkItem, Installation Settings, Project configuration and bounded configuration tasks | explicit field hierarchy + action region; no card dashboard |
 | Document | Work request, Research, Requirements, Solution design and Implementation plan | wide primary authoring/reading surface |
 | Dialogue | active pre-signoff Run | remaining-height conversation with anchored composer |
 | Review | proposal, readiness, approval, acceptance | wide comparison/judgment surface |

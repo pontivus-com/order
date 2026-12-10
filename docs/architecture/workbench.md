@@ -884,8 +884,8 @@ The table defines **canonical target responsibilities and semantic APIs**, indep
 | `WorkbenchMasterDetail` | the one legal operational master/detail topology: fixed docked master on wide; medium/narrow master uses Astryx `Drawer side="start" hasScrim={false}` with visible close/focus return while detail remains primary | no caller master width/presentation choice; no collection-count activation; no stacked alternative |
 | `WorkbenchContextPanel` | the one selected-WorkItem technical-inspection/secondary-context region: selected document/Run/proposal/approval/task/execution identity is projected here with explicit close; wide mode is a docked `LayoutPanel`-class region, constrained mode is an Astryx `Drawer` with caller-owned open state/focus return | no current-action/blocker ownership; no auto-open; no feature-local technical accordion substitute; no Drawer when content is meant to reflow wide layout; no independent responsive/sidebar behavior |
 | `WorkbenchTaskPanel` | one bounded operator Form/configuration task over Astryx `Dialog` with fixed `purpose="form"` and mandatory **header → scrollable body → footer** anatomy. Header owns title/purpose/dismissal, body owns fields/supporting task content/feedback, footer owns Cancel + the one primary task command. Foundation owns focus/dismissal/elevation mechanics | no Drawer fallback; no caller-selected Dialog purpose; no action buttons rendered as arbitrary body children; no generic Technical-details disclosure in the body; no persistent navigation/arbitrary width/breakpoint/Context substitution/nested modal stack; a future full-height side task requires DESIGN |
-| `WorkbenchSettingsLayout` | Settings-only navigation/content composition with primitive-owned wide/constrained geometry; boundedContent disables Astryx LayoutContent scrolling and duplicate padding when the child owns its bounded body | no generic application sidebar primitive; no domain/query ownership |
-| `WorkbenchForm` | consistent non-modal field stack, form spacing, feedback and action alignment; for the explicitly DESIGN-admitted Settings peer editor, owns one bounded local resource-selection region and primary editor/field stack, their responsive composition, repeated editable field-row geometry and one action/feedback region; when composed inside `WorkbenchTaskPanel`, fields/feedback are supplied to the body and TaskPanel remains the sole modal footer/action-region owner | no caller-defined grid/sidebar/breakpoint/scroll geometry, arbitrary structural peer JSX or category/skill/assignment semantics; no validation/admission policy; no second modal action row; no technical-inspection ownership |
+| `WorkbenchSettingsLayout` | one configuration navigation/content primitive used by either Installation Settings or Project configuration, never both at once; retains primitive-owned wide/constrained geometry, boundedContent scrolling/padding | no second sidebar, Project/domain/query ownership or caller-defined layout geometry |
+| `WorkbenchForm` | consistent non-modal field stack, form spacing, feedback and action alignment; for the explicitly DESIGN-admitted configuration peer editor, owns one bounded local resource-selection region and primary editor/field stack, their responsive composition, repeated editable field-row geometry and one action/feedback region; when composed inside `WorkbenchTaskPanel`, fields/feedback are supplied to the body and TaskPanel remains the sole modal footer/action-region owner | no caller-defined grid/sidebar/breakpoint/scroll geometry, arbitrary structural peer JSX or category/skill/assignment semantics; no validation/admission policy; no second modal action row; no technical-inspection ownership |
 | `WorkbenchField` | low-level field shell only for native/custom/third-party controls that do not already own Astryx field semantics; delegates label/description/status wiring to Astryx `Field` | no wrapping of Astryx `TextInput`/`TextArea`/`Selector`/`Typeahead` or another field-owning Astryx control; no domain validation; no arbitrary feature control styling |
 | `WorkbenchStatus` | semantic neutral/info/success/warning/danger state using readable text first, optional Astryx `StatusDot`, and `Badge` only for exceptional/actionable states where added emphasis is justified | no badge for ordinary healthy/common state or metadata; no clickable badge; no domain-state derivation; no raw color selection |
 | `WorkbenchNotice` | persistent inline/page/section feedback over Astryx `Banner`; status text remains explicit and async announcement is owned exactly once by the transition/notice boundary | no stacked duplicate banners; no auto-dismissing workflow-critical feedback; no color/icon-only meaning; no duplicate live announcement; no arbitrary color |
@@ -1026,7 +1026,7 @@ WorkbenchWorkItemShell({
 })
 ```
 
-`WorkbenchAppShell` is mounted exactly once by `app.tsx`; Queue, Settings and the selected WorkItem workspace are destinations inside that one application frame. `WorkbenchWorkItemShell` is mounted only for a selected WorkItem and owns the recurring WorkItem chrome beneath the application shell. Neither API exposes generic `children`, `start`, `left`, `sidebar`, caller-defined columns, width or breakpoint configuration.
+`WorkbenchAppShell` is mounted exactly once by `app.tsx`; Queue, Installation Settings, Project configuration and selected WorkItem workspace are exclusive destinations inside that one application frame. `WorkbenchWorkItemShell` is mounted only for a selected WorkItem and owns the recurring WorkItem chrome beneath the application shell. Neither API exposes generic `children`, `start`, `left`, `sidebar`, caller-defined columns, width or breakpoint configuration.
 
 ```ts
 WorkbenchToolbar({
@@ -1034,7 +1034,10 @@ WorkbenchToolbar({
   projectContext?: {
     value: string,
     options: readonly string[],
+    href: string,
+    onNavigate: () => void,
     onChange?: (projectId: string) => void,
+    configure?: { href: string, onNavigate: () => void },
   },
   account?: {
     label: string,
@@ -1050,7 +1053,7 @@ WorkbenchIdentity({ navigation, identity, utilities })
 WorkbenchRail({ items })
 ```
 
-Toolbar/identity/rail geometry is primitive-owned. `WorkbenchToolbar` receives only the P3-authorized orientation, optional Project context and exact global utilities; it exposes no generic content slots through which a caller can rebuild another header. `projectContext.value/options` are opaque presentation strings whose caller-supplied values must be exact canonical `ProjectId` values from the configured Project catalog; the primitive imports no Project/domain contract; when `options.length > 1` and `onChange` is present the primitive owns the compact Project selector, otherwise it renders orientation-only Project context without inventing another choice. The selected WorkItem may provide static Project context with no `onChange`, so inspecting a WorkItem can never retarget it across Projects. `account.readiness` is already-humanized status presentation only. `navigation` is the single application utility that is `Settings` outside Settings and `Work queue` inside Settings. `WorkbenchUtilityLink` is navigation-only and renders link semantics; it never converts Settings/account navigation into a command button. `WorkbenchToolbar` is application-global only. The Markdown source editor's compact editor-control region is specialist content owned by `GW-DOC-MARKDOWN-WORKBENCH`; it may compose approved atomic actions/formatting controls but must not consume `WorkbenchToolbar` or emulate application orientation/Project/account/theme utilities. `WorkbenchRail.items` carries only generic id/label/state/selected/onSelect presentation; callers cannot set cell width.
+Toolbar/identity/rail geometry is primitive-owned. `WorkbenchToolbar` receives only the P3-authorized orientation, optional Project context and exact global utilities; it exposes no generic content slots through which a caller can rebuild another header. `projectContext.value/options` are opaque presentation strings whose caller-supplied values must be exact canonical `ProjectId` values from the configured Project catalog; the primitive imports no Project/domain contract; when `options.length > 1` and `onChange` is present the primitive owns the compact Project selector, otherwise it renders orientation-only Project context without inventing another choice. The Project-context `configure` affordance is navigation-only and remains available with a single registered Project. The application route/dirty guard owns contextual Project switching, retaining the selected configuration sub-area. A selected WorkItem may have no `onChange`, so it cannot be retargeted across Projects. `account.readiness` is already-humanized status presentation only. `navigation` is the single global utility: `Settings` outside Installation Settings and `Work queue` inside Installation Settings. Project configuration retains access to global Settings and has one separate Project-context Configure action. `WorkbenchUtilityLink` is navigation-only and renders link semantics; it never converts Settings/account navigation into a command button. `WorkbenchToolbar` is application-global only. The Markdown source editor's compact editor-control region is specialist content owned by `GW-DOC-MARKDOWN-WORKBENCH`; it may compose approved atomic actions/formatting controls but must not consume `WorkbenchToolbar` or emulate application orientation/Project/account/theme utilities. `WorkbenchRail.items` carries only generic id/label/state/selected/onSelect presentation; callers cannot set cell width.
 
 ```ts
 WorkbenchSurface({ attention?, material })
@@ -1113,7 +1116,7 @@ WorkbenchTaskPanel({ open, title, description?, onOpenChange, body, feedback?, f
 WorkbenchSettingsLayout({ navigation, content, boundedContent? })
 ```
 
-Context and Task panel are different primitives: Context is secondary WorkItem information; Task panel is a transient operator task. Settings is the only persistent settings-navigation composition.
+Context and Task panel remain distinct: Context is secondary WorkItem information; Task panel is transient. Installation Settings and Project configuration are alternative uses of the same `WorkbenchSettingsLayout`, never simultaneous navigation compositions.
 
 ```ts
 WorkbenchForm({ content, actions, feedback?, onSubmit?, peerSelection?, fieldGroups? })
@@ -1123,7 +1126,7 @@ WorkbenchNotice({ tone, title, description?, action? })
 WorkbenchState({ kind, title, description?, action? })
 ```
 
-WorkbenchForm retains the existing ordinary field-stack API. The D05.5 Settings peer-editor extension uses the following closed presentation inputs (readonly properties/collections; names below denote component-local types, not domain contracts):
+WorkbenchForm retains the existing ordinary field-stack API. The D05.5 configuration peer-editor extension uses the following closed presentation inputs (readonly properties/collections; names below denote component-local types, not domain contracts):
 
 ```ts
 type WorkbenchChoice = Readonly<{ id: string; label: string; detail?: string; disabled?: boolean }>;
@@ -1297,7 +1300,8 @@ Canonical application services resolve as:
 |---|---|
 | Work queue | `WorkbenchAppShell -> WorkbenchSurface(attention absent, material SectionHeader + WorkbenchTable)`; readiness/source diagnostics use `WorkbenchNotice` |
 | Create WorkItem/remediation | `WorkbenchAppShell` hosts the current destination and `WorkbenchTaskPanel -> WorkbenchForm` contains the transient creation/configuration task; Astryx field-owning controls are leaves and `WorkbenchField` is only for a control without its own field shell |
-| Settings | `WorkbenchAppShell -> WorkbenchSettingsLayout -> WorkbenchForm` + Astryx field-owning controls / `WorkbenchField` fallback + Status/Notice/Confirmation |
+| Installation Settings | `WorkbenchAppShell -> WorkbenchSettingsLayout -> WorkbenchForm` + field-owning controls / Field fallback + Status/Notice/Confirmation; repositories, accounts, shared skills |
+| Project configuration | `WorkbenchAppShell -> WorkbenchSettingsLayout -> WorkbenchForm` with one routed Project identity; Models, Workflows and References are exclusive Form/configuration screens, never WorkItem lifecycle screens |
 | WorkItem shell | `WorkbenchAppShell -> WorkbenchWorkItemShell -> WorkbenchIdentity + WorkbenchRail + one primary composition + optional WorkbenchContextPanel` |
 | Work request/lifecycle document | direct `WorkbenchDocument` composition with DESIGN-authorized `WorkbenchFacts` and one specialized document/editor content leaf; where the selected/current Document interaction has genuine human attention, the Document owner may compose the one optional `WorkbenchAttention` region defined by its exact interaction contract; no generic `WorkbenchSelector` or outer workflow wrapper |
 | Active/historical STAGE Run | direct `WorkbenchDialogue`; current human-action feedback/composer/state remains Dialogue-owned, while historical current-owner return uses the one explicitly authorized attention/action treatment outside the transcript only when that return is genuinely current |
@@ -1347,13 +1351,15 @@ No feature/service adapter owns CSS establishing a primitive-owned layout/mechan
 
 ### 8.17 Complete production-renderer coverage audit
 
-The following matrix is exhaustive for the production TSX renderers present on the PR #59 design baseline after applying current DESIGN dispositions. `main.tsx` is bootstrap only and is not a renderer contract. `http.ts`, `query-keys.ts`, `workbench-presentation.ts`, `markdown-source-formatting.ts` and the bounded `OpenCodeAccountControl.tsx` account query/presentation adapter are non-rendering modules.
+The following matrix covers the PR #59 production TSX renderers plus the two explicitly planned S-05 Project-configuration adapters; those two entries are obligations, not claims that their files already exist. `main.tsx` is bootstrap only and is not a renderer contract. `http.ts`, `query-keys.ts`, `workbench-presentation.ts`, `markdown-source-formatting.ts` and the bounded `OpenCodeAccountControl.tsx` account query/presentation adapter are non-rendering modules.
 
 | Production renderer | Target UI-language coverage | Current mechanism specifically superseded where applicable |
 |---|---|---|
 | `app.tsx` | Layout, Toolbar, UtilityLink, TaskPanel, Confirmation, Notice/State + approved theme choice leaf | direct Drawer/AlertDialog and bespoke theme/account utility chrome |
-| `SettingsWorkspace.tsx` | SettingsLayout + Form + Astryx field-owning controls / Field fallback + SectionHeader + Status/Notice + Confirmation + Action | bespoke settings sidebar/buttons/cards/form controls |
-| `AgentInstructionsSettings.tsx` | SettingsLayout + one Form's admitted peerSelection/fieldGroups composition + primary embedded MarkdownEditor + Status/Notice/Action; independent skill-definition and category/step assignment editors under D05.3/5 of the admitted F05/F06 design; shared whole-document expected-hash editing; no cross-subject mutation or independent config owner | feature-owned selection/editor columns, repeat-row mechanics, operational MasterDetail in Settings, competing persistent navigation, nested sections, facts-first detail, fractional/clipped editor, duplicate form/Save and shadow instruction store |
+| `SettingsWorkspace.tsx` | Installation Settings only: SettingsLayout + Form + field-owning controls / Field fallback + SectionHeader + Status/Notice + Confirmation + Action | bespoke settings sidebar/buttons/cards/form controls |
+| `ProjectConfigurationWorkspace.tsx` (S-05 new) | selected READY Project/root from application route, single Models/Workflows/References navigation with existing SettingsLayout, no editor-local Project picker | duplicate installation Settings editor or new Project registry |
+| `ProjectReferenceSettings.tsx` (S-05 new) | Project-only STAGE external-reference grant Form using existing OrderConfig expected-SHA mutation | global reference-root editor in RepositorySettings or separate writer |
+| `AgentInstructionsSettings.tsx` | shared Form/embedded MarkdownEditor editing behavior consumed separately by installation Skill library and Project Workflows; category/role peers and fieldGroups under D05.3/5, same whole-document expected-SHA custody | feature-owned selection/editor columns, repeat-row mechanics, operational MasterDetail in Settings, competing persistent navigation, nested sections, facts-first detail, fractional/clipped editor, duplicate form/Save and shadow instruction store |
 | `OpenCodeAccountSettings.tsx` | Form + Astryx field-owning controls / Field fallback + SectionHeader + Status/Notice + Confirmation + Action/ResourceRow | bespoke account rows/input styling and direct AlertDialog |
 | `CreateWorkItem.tsx` | TaskPanel header/body/footer + Astryx field-owning controls / Field fallback + Status/Notice | raw feature-styled select/input/form spacing; Form actions inside Dialog body; local Technical-details disclosure |
 | `WorkItemQueue.tsx` | Surface + Table + Status + Action | direct table grammar plus feature-owned responsive row styling |
@@ -1644,7 +1650,7 @@ Implementation maps into `WorkbenchMasterDetail`; feature code does not create i
 
 Dirty/destructive navigation confirmation uses `WorkbenchConfirmation`; the navigation guard owns the policy/state while the primitive owns modal interaction mechanics.
 
-Queue uses `WorkbenchTable` and `WorkbenchNotice`; Create WorkItem uses `WorkbenchTaskPanel -> WorkbenchForm` plus field-owning Astryx controls (or `WorkbenchField` only where required); Settings uses the same field rule inside `WorkbenchSettingsLayout`; account utility entry uses navigation-only `WorkbenchUtilityLink`.
+Queue uses `WorkbenchTable` and `WorkbenchNotice`; Create WorkItem uses `WorkbenchTaskPanel -> WorkbenchForm` plus field-owning Astryx controls (or `WorkbenchField` only where required); Installation Settings and Project configuration use the same field grammar inside `WorkbenchSettingsLayout`; account utility entry uses navigation-only `WorkbenchUtilityLink`.
 
 ### UI attention/presentation cleanup
 
@@ -2076,6 +2082,6 @@ Conformance is permanent rather than migration-specific:
 4. browser/certification assertions encode authority-defined semantics and negative invariants, not historical implementation copy or source-string literals;
 5. rendered evidence is acceptance evidence only and never becomes screenshot-as-authority or a preservation baseline.
 
-The application-global shell owns the globally visible active saved OpenCode-account status/quick-access affordance required by `GW-FR-073-OPENCODE-ACCOUNT-VISIBILITY`. That affordance routes management to the one Settings owner; it is not itself account-management UI. Full repository/account/model configuration remains in Settings.
+The application-global shell owns the globally visible active saved OpenCode-account status/quick-access affordance required by `GW-FR-073-OPENCODE-ACCOUNT-VISIBILITY`. That affordance routes management to the one Settings owner; it is not itself account-management UI. Repository/account/Skill-library management stays in Installation Settings; productive model/workflow/reference configuration belongs to the selected Project destination.
 
 `RunEventTimeline.tsx` is the one shared chronology presentation adapter over `WorkbenchTimeline`; consuming workflow surfaces do not create or claim a second chronology implementation owner.

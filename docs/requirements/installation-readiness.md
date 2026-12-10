@@ -119,43 +119,22 @@ Migration must:
 
 If document migration cannot map an item unambiguously to a configured target repository/project, that item must be reported as unresolved rather than silently assigned.
 
-## 7. Settings as the single application-level configuration home
+## 7. Installation Settings and Project configuration
 
-Order exposes one globally reachable **Settings** area for application-level configuration.
+Order has two distinct configuration destinations in one application shell. **Installation Settings** owns connected repositories and document-root management, OpenCode accounts/provider capability, reusable Skill library definitions and application diagnostics. **Project configuration** owns each registered Project's productive default model, workflow assignment models/prompts/skill references/content and STAGE external-reference grants. Both use the existing Project registry and versioned configuration owners under GW-DOC-CANONICAL-CONTRACTS §35.12: there is no second database, registry, writer or global productive model.
 
-Application-level configuration must not be scattered across workflow pages, WorkItem inspectors, account popovers, installer-only prompts or unrelated drawers. Those surfaces may show concise current state or a shortcut into Settings, but they do not own the configuration itself.
+The toolbar's registered Project context offers **Configure Project**, including when only one Project exists. The application route supplies one ProjectId, revalidated against its current registered READY state and canonical Git root before editable values are presented and again on Save. The Project is not a selector inside an editor. Routes support direct links, refresh and browser Back/Forward. Switching Projects from Project configuration retains the current configuration sub-area after the ordinary dirty/pending navigation guard allows departure; switching from a selected WorkItem instead returns to the selected Project's queue without retargeting that WorkItem. No additional persistent application toolbar, sidebar or WorkItem lifecycle rail is authorized.
 
-Settings is the expected home for:
+ATTENTION/disconnected Project configuration is inspectable for recovery but not newly productive; an unregistered Project or reused ProjectId at a different root is never substituted, and zero READY Projects shows an explicit registration/readiness blocker. First-install/recovery links take repository/account concerns to Installation Settings and effective model/workflow/reference concerns to the affected Project destination without creating a separate wizard/editor. The same canonical state governs these links, Run readiness and admission.
 
-1. **Repositories** — connected exact Git repositories, project identity, repository-owned WorkItem/lifecycle document location and repository readiness.
-2. **OpenCode accounts** — saved OpenCode login accounts in Order's private namespace, active account and account-management actions.
-3. **Model/provider configuration** — the selected registered Project's productive default model and any assignment-specific model choices; provider capability/catalog observation is installation-wide, but no editable model selection or default silently applies across Projects.
-4. **Workflow configuration** — the selected registered Project's prompts, workflow assignments, required/optional skill references and Project-specific method content, with effective versus eligible preview. The shared Skills library supplies reusable definitions, not globally mutable Project bindings.
+### 7.1 Configuration information architecture
 
-Settings must require an explicitly selected currently registered Project before showing or saving a productive model, workflow assignment, prompt or skill binding; the same exact identity is passed to the daemon and Run admission. An ATTENTION/disconnected Project can be inspected for recovery but cannot receive new effective configuration. Changing one Project's settings has no effect on another, and an unconfigured Project has a clear Project-specific blocker rather than inheriting a model or saved workflow edit from an unrelated Project.
+- **Installation Settings:** Repositories, OpenCode accounts and provider/model catalog, Skill library, on-demand diagnostics. No productive Models, Workflows or Project References editor is exposed here.
+- **Project configuration:** Models (that Project's explicit default), Workflows (existing category/stage/role/QA methods and assignments), References (that Project's STAGE external directory grants). The selected Project's identity/readiness is visible at this destination, not chosen again inside each form.
+- **Save custody:** Project models/workflows use the existing instruction-Settings expected-SHA writer; Project STAGE references use the existing OrderConfig expected-SHA writer. They remain separate mutation concerns, not a cross-file atomic Save. Skill library creation/adoption never assigns a skill to a Project.
+- **UI grammar:** Each destination reuses the Workbench configuration layout and Form, owns one current Save/Cancel/dirty/pending/feedback region and responds to the existing navigation/focus guard. Shared technical diagnostics have one Installation Settings inspection owner, not duplicate Project panels.
 
-The same canonical state powers installer/update readiness, Settings, shell mirrors and recovery guidance. Settings is not a second configuration authority.
-
-First-run and recovery do not create a separate wizard-owned configuration model. They deep-link or route the operator directly to the relevant Settings concern, with the unresolved state already identified.
-
-### 7.1 Settings information architecture
-
-Settings is a distinct application area with stable navigation.
-
-Its primary sub-areas are:
-
-- **Repositories**
-- **OpenCode accounts**
-- **Model & runtime** (Project-scoped model selection; installation-global provider/catalog capability and account state are read-only supporting facts)
-- **Workflow skills** (Project-scoped workflow prompt, assignment, skill-selection and method configuration; shared definitions remain in Skill library)
-
-These concerns are related because they determine installation-level productive capability, but they are not mixed into one long undifferentiated form.
-
-Project selection is a persistent explicit Settings context for Model & runtime and Workflows; an unselected or unavailable Project may show shared catalog definitions but cannot Save productive settings. The selected Project's exact ID/readiness is visible beside the controls and retained through navigation without copying or inventing a Project. A Project default model is configured separately for each READY Project; absent model blocks only that Project's new productive work. Changing the active OpenCode account never changes any Project's saved model choice.
-
-The Settings navigation remains in the settings/navigation region of the shell. Selecting a Settings sub-area changes only the primary settings content; it does not create WorkItem lifecycle state or alter unrelated configuration.
-
-The shell/header may expose concise status such as the current repository and active OpenCode account. Activating a management/settings affordance from those mirrors routes to the owning Settings area rather than opening a competing full-management implementation in-place.
+Global account, Settings and theme utilities remain in the compact application toolbar. Queue and WorkItem surfaces may navigate to the current Project's configuration but do not edit it in place.
 
 ### 7.2 Connected repositories
 
@@ -168,7 +147,7 @@ Each connected repository entry shows, in ordinary operator language:
 - whether it is the current queue/creation context;
 - actions appropriate to that repository's state.
 
-A repository is connected only when Order has validated an exact Git top-level root and its manifest against OrderConfig.repositoryRoots. An unconnected checkout does not register a Project, and there is no internal Order Project. All productive model/workflow/skill settings and **STAGE external reference grants** bind to that registered Project's exact identity; Project-specific reference roots are managed through the existing repository/Settings expected-SHA owner. ATTENTION/disconnected settings remain visible/inactive, never silently rebound.
+A repository is connected only when Order has validated an exact Git top-level root and its manifest against OrderConfig.repositoryRoots. An unconnected checkout does not register a Project, and there is no internal Order Project. Productive models/workflows/skills and **STAGE external-reference grants** bind to its exact identity; grants are edited only in Project configuration through the existing OrderConfig expected-SHA owner. ATTENTION/disconnected rows remain inactive, never silently rebound.
 
 Connecting a repository is an explicit operator action. In a configured installation the repository inventory exposes **Add repository** as the action for adding another target; it does not leave an always-open field labeled "Connect target repository" that can be mistaken for editing/replacing the current repository. Activating Add repository opens the bounded add flow, and Order validates the candidate root before adding it to productive configuration. Filesystem search, parent-directory guessing and implicit adoption are not acceptable connection mechanisms.
 
@@ -291,19 +270,19 @@ A successful update reports any configuration that still requires operator actio
 
 ### GW-FR-091-FIRST-CLASS-INSTALLATION-CONFIGURATION
 
-**Required behavior:** Order provides one globally reachable Settings area for the installed connected repositories and OpenCode accounts, plus strictly per-registered-Project model and workflow/skill settings. These share the canonical existing configuration custody and Project registry; there is no second Settings database, implicit default Project or cross-Project editable selector.
+**Required behavior:** Installation Settings owns shared capabilities; a registered Project's productive model, workflow/method and STAGE reference edits belong only to that Project's configuration destination under §7. Both retain the canonical Project registry and persistence.
 
-**Acceptance criterion:** an operator can manage installation-global accounts/repository inventory and independently select each registered READY Project's model, workflow methods/skills/prompts and STAGE reference roots from one Settings area, without terminal editing, another Project registry or hidden global effective defaults.
+**Acceptance criterion:** operators manage shared capabilities in Settings and enter Models, Workflows or References from the registered Project context, without a separate Project picker in the editor or a second configuration owner.
 
-**Failure/negative behavior:** essential configuration must not be split across unrelated drawers, WorkItem screens, implicit defaults, installer-only prompts, shell popovers with competing management logic or browser-local duplicate state.
+**Failure/negative behavior:** no duplicate editor in WorkItems, popovers or installer prompts, browser-local stores, implicit Project or global productive default.
 
 ### GW-FR-095-CENTRALIZED-APPLICATION-SETTINGS
 
-**Required behavior:** installation-global capabilities (repository registry, OpenCode accounts/provider catalog, shared definition library) have one Settings owner, while every productive model, workflow/skill/prompt/content or STAGE reference choice is saved and rendered **only for an explicitly selected registered READY Project**. Other surfaces may inspect or navigate to those settings but cannot mutate a second owner or bypass Project selection.
+**Required behavior:** installation-global repository/account/provider catalog, Skill library and diagnostics are edited in Installation Settings; productive Project model, workflow/skill/prompt/content and STAGE reference grants are edited only in the routed Project configuration. Other surfaces may inspect or deep-link but cannot own a second editor.
 
-**Acceptance criterion:** repository, account and Project-specific model/runtime/workflow/skill management are discoverable through stable Settings navigation; productive editors require explicit selected READY Project context instead of one mutable installation-wide model.
+**Acceptance criterion:** the toolbar exposes Configure Project even with one registered Project; Project Models/Workflows/References retain exact identity through navigation, refresh and history with guarded dirty/pending switching and no editor-local Project picker.
 
-**Failure/negative behavior:** Project-relevant settings must not be independently managed from WorkItem inspectors, workflow pages, transient popovers, first-run-only screens or duplicated dialogs; no shared mutable model, prompt/assignment, skill selection, source grant or implicit internal Project may override the actual selected repository Project.
+**Failure/negative behavior:** global Settings cannot edit productive Project assignments; no WorkItem drawer, transient popover, fallback, duplicated form or reused ProjectId from a different root can substitute the active Project.
 
 ### GW-FR-092-CONNECTED-REPOSITORY-CONFIGURATION
 
