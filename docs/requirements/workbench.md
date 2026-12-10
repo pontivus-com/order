@@ -705,17 +705,13 @@ Feature/service code does not invent another semantic color or use raw palette v
 
 ### 11.9 Typography and density
 
-The Workbench uses one sans-serif application type system and one monospace technical/code type system.
+The Workbench has one application sans-serif and one technical monospace type system. **Typography expresses semantic hierarchy, not container count**: one screen or WorkItem identity/title at its owning destination; a compact section/material heading only when a distinct content/decision group needs one; body, field values, controls, conversation and required decisions at ordinary readable size; subordinate help and row metadata; technical/code identifiers only within their explicit inspection owner. A selected resource in a Form may have a local identity heading but not another page title. Stage labels, common status, generic current/ready messages, counts and duplicate document titles do not acquire heading prominence merely because they exist.
 
-Typography expresses role rather than decoration:
+Density is achieved first by removing repeated headings, redundant state copy, duplicated container insets and unused bands, **not by making substantive text smaller**. Ordinary body/control/editable text and action/error copy must remain foundation-readable. Meaningful labels and section headings must remain readily distinguishable from metadata by role, weight and spacing. The Order technical-extra-small font role is restricted to optional exact code/hash/diagnostic inspection: it may not style productive controls, stage labels, event summaries, form values, navigation, blockers, required input or decisions. Do not introduce feature font scales, override shared component descendants or enlarge ordinary supporting headings to screen-title size.
 
-- application/work-item title;
-- section/material heading;
-- normal body/control text;
-- secondary/caption text;
-- technical/code identity.
+At wide width the application toolbar is one row, the ten-step rail remains scanable, and the primary document/editor/conversation follows without a second identity/current-status row. Ordinary rows should not become multi-line through restated labels or redundant help; when genuinely necessary text wraps, it remains complete, scrollable and accessible. Only identity values with an accessible full-text retrieval may truncate. Never satisfy density budgets by forced nowrap, hiding meaningful overflow, suppressing error/decision copy or shrinking focus/interaction targets.
 
-The default productive UI is compact. Normal labels, controls, rows and supporting text do not grow independently by feature. Long identity values truncate or wrap within their designated technical region rather than forcing structural expansion.
+The theme owner maps roles to public Astryx typography/spacing tokens; the component architecture owns semantic component presentation. Acceptance checks computed font size, line-height and weight, actual text wrapping and vertical rectangles in Queue, Installation Settings, Project Models/Workflows/References, Document, Review, Dialogue/Activity, Implementation, Context and overlays at supported widths, zoom and Light/Dark/System. A shorter screen that loses content, focus, label meaning or text hierarchy is a failure.
 
 ### 11.10 Controls, forms and operational scanning
 

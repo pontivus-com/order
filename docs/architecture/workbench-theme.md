@@ -256,25 +256,26 @@ The root public foundation families are set to the system stacks required by Ord
 
 Order does not load the optional Neutral-theme Figtree font.
 
-### 7.2 Role mapping
+### 7.2 Role mapping and visual hierarchy
 
-| Order role | Foundation/public token |
+The pinned Astryx text roles and supported component size/typography props are primary. **One screen/WorkItem title** is subordinate only to a genuine terminal result; a section heading gains hierarchy through weight and grouping without becoming a second title. Form selected-resource identity, Activity heading, stage name and common status are not new screen titles.
+
+| Text responsibility | Typography owner |
 |---|---|
-| secondary/help/row metadata | `--text-supporting-*` / `--font-size-sm` |
-| body/control | `--text-body-*` / `--font-size-base` |
-| ordinary label | `--text-label-*` |
-| screen/work-item title | `--font-size-xl` + semibold |
-| terminal result | `--font-size-2xl` + bold |
-| code/technical identity | `--text-code-*` + `--font-family-code` |
-
-Two compact Order roles are not exact foundation text roles and may remain explicit Order-only tokens:
+| one screen/current WorkItem title | `--font-size-xl` semibold, compact single identity region; truncate only with complete name accessible |
+| section/material/local editor identity | `--order-font-size-section` (1rem) or corresponding public foundation role, semibold; no `xl` promotion by nesting |
+| ordinary body, required human decision, button/control, field value, Markdown, dialogue and event summary | `--text-body-*` / `--font-size-base`, its normal readable line-height; not shrunk for compactness |
+| field label | `--text-label-*` plus foundation label weight/field spacing |
+| help, timestamp, resource-row details and other supporting text | `--text-supporting-*` / `--font-size-sm`; keep required meaning readable |
+| technical code/hash/id within explicit Context, diagnostics or Evidence | `--text-code-*` / `--font-family-code`; exceptional `--order-font-size-technical-xs` only for optional technical exactness |
+| true terminal-result classification | `--font-size-2xl` bold only in terminal result, not routine success/ready feedback |
 
 ```css
 --order-font-size-technical-xs: 0.6875rem;
 --order-font-size-section: 1rem;
 ```
 
-Those are role tokens, not a second scale. Feature selectors may not invent intermediate `.72rem/.78rem/.85rem/.9rem/.95rem` values.
+These are two exceptional Order roles, not a second type scale. A technical-extra-small text role cannot be used for ordinary productive controls, status/blocker messages, event rows or metadata to meet height budgets. Normal text retains foundation line-height and weight for its role. Features may not introduce `.72rem/.78rem/.85rem/.9rem/.95rem` values, CSS-scaled text, arbitrary line-height overrides or component-local type variants. Remove redundant headings, double padding and unsupported bands before changing font size. Never clip or hide meaningful text, weaken semantic heading order, or replace an actual operator action with tiny metadata to meet density targets. The component architecture owns heading/form/list structure; this owner governs shared visual roles and cross-component typography parity.
 
 ## 8. Spacing, density and geometry tokens
 
@@ -303,8 +304,7 @@ Astryx element-size/density props own ordinary controls and collections. Pinned 
 Order owns only the structural/readability dimensions that the foundation cannot infer. These are **target semantic geometry values**, not evidence that the current selectors/component APIs implementing them are reusable:
 
 ```css
---order-toolbar-height: 3.25rem;
---order-identity-height: 3rem;
+--order-toolbar-height: 2.75rem;
 --order-context-width: 22rem;
 --order-context-max-width: 24rem;
 --order-master-width: 18rem;
@@ -312,7 +312,7 @@ Order owns only the structural/readability dimensions that the foundation cannot
 --order-review-max-width: 72rem;
 ```
 
-During the current 0.6.0 destructive foundation reconstruction, the old structural selectors that consume these tokens are removed before fresh composition primitives are authored. A token value may reappear only because this canonical theme owner requires it for the reconstructed P3/P4 geometry; no current CSS rule, class name, DOM hierarchy or primitive API is preserved merely because it currently consumes the same token.
+The merged toolbar has a 2.75rem minimum (44px with a default 16px root) and no reserved identity-height token or second identity band. The measured toolbar at the baseline desktop must satisfy the P3/W5 40–44px target; constrained widths and zoom may reflow utilities using the canonical overflow affordance, never clip actual controls. The separate ten-stage rail occupies 44–56px. During the current 0.6.0 destructive foundation reconstruction, the old structural selectors that consume these tokens are removed before fresh composition primitives are authored. A token value may reappear only because this canonical theme owner requires it for the reconstructed P3/P4 geometry; no current CSS rule, class name, DOM hierarchy or primitive API is preserved merely because it currently consumes the same token.
 
 Operational tables/lists choose foundation `compact | balanced | spacious` density from the interaction frequency; they do not invent per-feature row heights. The Workbench target normally uses compact for high-volume operational/event data and balanced for ordinary review/settings collections unless the owning P3 interaction requires otherwise.
 
@@ -360,7 +360,7 @@ Component structure is owned by `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2`; th
 | status | compact neutral/info/success/warning/danger treatment; text/icon accompanies color |
 | notice | inline semantic info/success/warning/danger surface; action remains subordinate unless it is the current workflow action |
 | table/resource row | dense row height, border separation, consistent current/selected treatment |
-| section/material heading | heading token + stable subordinate description/action alignment |
+| section/material heading | shared WorkbenchSectionHeader/owning semantic component and §7.2 section typography, without duplicate page identity or enlarged status |
 | workflow rail | component architecture owns geometry; theme owns accent/current/historical/unreached visual roles without changing cell size |
 | semantic disclosure | compact subordinate expansion for a specifically named same-task detail only; never generic Technical-details/Supporting-history chrome |
 | technical inspection | Context/Settings-diagnostics inspection uses secondary/technical typography and bounded code treatment inside the explicit inspection surface, not as a productive-surface strip |
@@ -502,9 +502,7 @@ The end-state target is that most current feature-era selectors disappear as ren
 
 ## 14. Current CSS audit and required migration
 
-The existing `ui/src/theme.css` is implementation evidence, not authority.
-
-At the design head audited for this document it contains approximately 1,480 lines and materially violates the target system:
+The existing `ui/src/theme.css` is implementation evidence, not authority. The following is historical evidence from the original design audit, not a current inventory: at that head it contained approximately 1,480 lines and materially violated the target system:
 
 - hex-derived `--order-color-*` palette variables are publicly consumable by later selectors;
 - light/dark exact values are duplicated across multiple root/media blocks;
@@ -517,7 +515,7 @@ At the design head audited for this document it contains approximately 1,480 lin
 - the obsolete `999px`/content-era layout system and feature-era visual selectors remain alongside newer Workbench styles;
 - `styles.css` still contains Order feature styling that belongs in `theme.css`.
 
-P7 therefore replaces these mechanisms rather than preserving them behind aliases. For 0.6.0 this includes the old design-bearing Workbench structural/composition selectors themselves: they are purged with the old primitive implementation and are not retained as hidden compatibility CSS for the reconstructed foundation.
+At the December 10 Project configuration planning head the stylesheet already uses public font-size tokens in many selectors, but still has a 3.25rem toolbar minimum and an additional 3rem identity-height token, conflicting with the one-toolbar 40–44px requirement. The current candidate must be inspected and measured for genuine font-role, duplicate heading, spacing and wrapper errors rather than assuming every historical defect persists. P7 replaces only demonstrated nonconformity, not current styling as a preservation target. For 0.6.0 this includes the old design-bearing Workbench structural/composition selectors themselves: they are purged with the old primitive implementation and are not retained as hidden compatibility CSS for the reconstructed foundation.
 
 The implementation migration must:
 
@@ -527,7 +525,7 @@ The implementation migration must:
 4. migrate specialist Markdown/CodeMirror/evidence rendering onto the same public semantic roles;
 5. migrate every renderer in the component-architecture coverage matrix;
 6. remove legacy raw palette variables, raw selector colors and one-to-one `--order-color-*` aliases;
-7. remove ad-hoc type/spacing/radius/control values that duplicate foundation props/public tokens;
+7. align toolbar/identity geometry with §8.2; correct actual computed font-size/line-height/weight misuse at the primitive/theme owner and remove ad-hoc type/spacing/radius/control values duplicating foundation props/public tokens, without shrinking substantive text;
 8. remove duplicate/dead/obsolete visual selectors, every superseded structural selector owned by the destructive primitive set, and any targeting of Astryx internals;
 9. reduce `styles.css` to its §13.1 ownership;
 10. prove light/dark/system and cross-component parity on the real SPA.
@@ -566,11 +564,11 @@ Browser tests render representative instances of each reusable primitive role ac
 - fields;
 - status/notice tones;
 - operational rows;
-- headings;
+- headings, body/control, supporting and technical-only typography, including computed font-size/weight/line-height and vertical hierarchy;
 - disclosure;
 - confirmation/task panel/overlay.
 
-The test compares semantic roles/computed CSS properties, not screenshot pixels alone.
+The test compares semantic roles and computed CSS properties, not screenshot pixels alone. Across two materially different services, the same role must resolve to the same public foundation text token and comparable computed size/weight/line-height; different roles must have readable hierarchy. The 0.6875rem technical role may never style ordinary productive copy. Record before/after typography, heading count, line wraps and vertical region measurements, rejecting duplicate identity, content clipping or false density from hidden text.
 
 ### 15.4 Theme parity browser matrix
 
@@ -580,7 +578,7 @@ Coverage includes:
 
 - queue;
 - creation task panel;
-- Settings;
+- Installation Settings and Project configuration Models/Workflows/References separately;
 - workflow rail/current attention;
 - document/Markdown;
 - Dialogue;
@@ -592,7 +590,7 @@ Coverage includes:
 - confirmation/overlay;
 - CodeMirror source editor.
 
-For every representative state, tests prove semantic meaning and visible focus/selection/error distinction remain intact.
+For every representative state, tests prove semantic meaning, legible hierarchy, usable hit targets and visible focus/selection/error distinction. At 1914×946, 1366×768, 1024×768, 768×900 and 390×844, measure toolbar, rail, first content, selected editor, Dialogue transcript/footer and Activity header/list; check 100/125/200% zoom on representative WorkItem and configuration surfaces. At the baseline desktop require 40–44px toolbar, 44–56px rail, no second identity band and first Work request content ≤160px; do not conceal text/controls to pass geometry.
 
 Theme change also proves:
 
