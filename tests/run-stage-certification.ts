@@ -3610,6 +3610,10 @@ try {
           if (bindingRef !== undefined) {
             const value = z
               .object({
+                version: z.literal(3),
+                configurationSha256: Sha256Schema,
+                projectId: ProjectIdSchema,
+                repositoryRoot: AbsoluteDirectoryPathSchema,
                 methods: z.array(
                   z.object({
                     kind: z.string(),
@@ -3623,7 +3627,7 @@ try {
                       "PROJECT_ASSIGNMENT",
                       "PROJECT_DEFAULT",
                     ]),
-                  }),
+                  }).passthrough(),
                 ),
               })
               .passthrough()
@@ -3654,7 +3658,10 @@ try {
                     ? "assignment"
                     : ("inherited" as const),
               },
-              method: hash(JSON.stringify(method)),
+              method: hash(canonicalJson(method)),
+              configurationSha256: value.configurationSha256,
+              projectId: value.projectId,
+              repositoryRoot: value.repositoryRoot,
               bindingEventId: bindingEvent?.id ?? bindingRef.relativePath,
               bindingRef,
             };
@@ -3686,6 +3693,9 @@ try {
             method: hash(
               new TextDecoder().decode(await evidenceBytes(run, referenceRef)),
             ),
+            configurationSha256: null,
+            projectId: null,
+            repositoryRoot: null,
             bindingEventId: reference.rootRunId,
             bindingRef: referenceRef,
           };
@@ -3828,6 +3838,12 @@ try {
             drive: rootDrive,
           };
           const rootBinding = await bindingFor(root.run);
+          assert(
+            rootBinding.configurationSha256 !== null &&
+              rootBinding.projectId === rootItem.projectId &&
+              rootBinding.repositoryRoot === rootItem.repositoryRoot,
+            "new STAGE root has no exact Project-qualified selection",
+          );
           const retained = [
             { kind: "ROLE", binding: rootBinding },
             { kind: "CHECKPOINT", binding: rootBinding },
@@ -3847,11 +3863,15 @@ try {
             );
             const bound = await bindingFor(successor.run);
             assert(
-              bound.bindingRef.sha256 === rootBinding.bindingRef.sha256 &&
-                bound.bindingEventId === rootBinding.bindingEventId &&
-                JSON.stringify(bound.effective) ===
-                  JSON.stringify(rootBinding.effective),
-              "retained model changed across " + kind,
+              bound.run.id !== rootBinding.run.id &&
+                bound.bindingRef.sha256 !== rootBinding.bindingRef.sha256 &&
+                bound.bindingEventId !== rootBinding.bindingEventId &&
+                bound.configurationSha256 === rootBinding.configurationSha256 &&
+                bound.projectId === rootBinding.projectId &&
+                bound.repositoryRoot === rootBinding.repositoryRoot &&
+                bound.method === rootBinding.method &&
+                canonicalJson(bound.effective) === canonicalJson(rootBinding.effective),
+              "linked STAGE selection or root custody changed across " + kind,
             );
             retained.push({ kind, binding: bound });
             await cancelWaiting(successor.run);
@@ -3895,6 +3915,11 @@ try {
                 key: rootBinding.key,
                 effective: rootBinding.effective,
                 bindingEventId: rootBinding.bindingEventId,
+                bindingSha256: rootBinding.bindingRef.sha256,
+                configurationSha256: rootBinding.configurationSha256,
+                projectId: rootBinding.projectId,
+                repositoryRoot: rootBinding.repositoryRoot,
+                methodSha256: rootBinding.method,
                 observed: observedRun(rootBinding),
               },
               retained: retained.map((row) => ({
@@ -3902,8 +3927,13 @@ try {
                 runId: row.binding.run.id,
                 key: row.binding.key,
                 effective: row.binding.effective,
-                bindingEventId: rootBinding.bindingEventId,
-                rootRunId: root.run.id,
+                bindingEventId: row.binding.bindingEventId,
+                rootRunId: row.binding.run.id,
+                bindingSha256: row.binding.bindingRef.sha256,
+                configurationSha256: row.binding.configurationSha256,
+                projectId: row.binding.projectId,
+                repositoryRoot: row.binding.repositoryRoot,
+                methodSha256: row.binding.method,
                 observed: observedRun(row.binding),
               })),
               afterEdit: {
@@ -7603,7 +7633,16 @@ CREATE TABLE candidateReviewEvents (
       }
       const failureCases: Record<
         string,
-        { run: Run; events: readonly RunEvent[]; responseStatus?: number }
+        {
+          run: Run;
+          events: readonly RunEvent[];
+          responseStatus?: number;
+          refusalCode?: string;
+          beforeRun?: Run;
+          beforeEvents?: readonly RunEvent[];
+          beforeRunIds?: readonly string[];
+          afterRunIds?: readonly string[];
+        }
       > = {};
       const failure = async (
         item: WorkItem,
@@ -7622,6 +7661,40 @@ CREATE TABLE candidateReviewEvents (
           "incorrect local failure origin " + id,
         );
         failureCases[id] = { run: failed, events: history, responseStatus };
+      };
+      const refusedWithoutEffect = async (
+        item: WorkItem,
+        run: Run,
+        id: string,
+        invoke: () => Promise<Response>,
+      ) => {
+        const beforeRun = await currentRun(item, run);
+        const beforeEvents = await events(run);
+        const beforeRunIds = (await runs(item)).map((member) => member.id);
+        const response = await invoke();
+        const refusal = z.object({ code: z.string() }).parse(await response.json());
+        const afterRun = await currentRun(item, run);
+        const afterEvents = await events(run);
+        const afterRunIds = (await runs(item)).map((member) => member.id);
+        assert(
+          response.status === 409 &&
+            refusal.code === "STAGE_CONTINUATION_REQUIRED" &&
+            afterRun.status === "WAITING_FOR_INPUT" &&
+            canonicalJson(afterRun) === canonicalJson(beforeRun) &&
+            canonicalJson(afterEvents) === canonicalJson(beforeEvents) &&
+            canonicalJson(afterRunIds) === canonicalJson(beforeRunIds),
+          "interactive material drift admitted an effect " + id,
+        );
+        failureCases[id] = {
+          run: afterRun,
+          events: afterEvents,
+          responseStatus: response.status,
+          refusalCode: refusal.code,
+          beforeRun,
+          beforeEvents,
+          beforeRunIds,
+          afterRunIds,
+        };
       };
       // Independent canonical source/workspace failures, after successful end-to-end acceptance.
       const unresolved = await create("Unresolved project instruction");
@@ -7698,12 +7771,13 @@ CREATE TABLE candidateReviewEvents (
         valueBefore = readFileSync(valuePath, "utf8");
       writeFileSync(valuePath, "export const value = 44;\n");
       try {
-        const response = await request(
-          "POST",
-          "/api/runs/" + drift.run.id + "/input",
-          { text: "Continue", requestEventId: drift.question.id },
+        await refusedWithoutEffect(drift.item, drift.run, "OC-48", () =>
+          request(
+            "POST",
+            "/api/runs/" + drift.run.id + "/input",
+            { text: "Continue", requestEventId: drift.question.id },
+          ),
         );
-        await failure(drift.item, drift.run, "OC-48", response.status);
       } finally {
         writeFileSync(valuePath, valueBefore);
       }
@@ -7717,16 +7791,12 @@ CREATE TABLE candidateReviewEvents (
         instructionBefore + "\nNew canonical project constraint.\n",
       );
       try {
-        const response = await request(
-          "POST",
-          "/api/runs/" + instructionDrift.run.id + "/input",
-          { text: "Continue", requestEventId: instructionDrift.question.id },
-        );
-        await failure(
-          instructionDrift.item,
-          instructionDrift.run,
-          "OC-49",
-          response.status,
+        await refusedWithoutEffect(instructionDrift.item, instructionDrift.run, "OC-49", () =>
+          request(
+            "POST",
+            "/api/runs/" + instructionDrift.run.id + "/input",
+            { text: "Continue", requestEventId: instructionDrift.question.id },
+          ),
         );
       } finally {
         writeFileSync(instructionPath, instructionBefore);

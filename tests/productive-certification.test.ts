@@ -17,6 +17,7 @@ import {
   InstructionStageSchema,
   RunRoleSchema,
   Sha256Schema,
+  ProjectIdSchema,
   EvidenceRefSchema,
 } from "../src/core/contracts.ts";
 import { spawnSync } from "node:child_process";
@@ -276,6 +277,11 @@ const modelRetentionProofSchema = z.strictObject({
     key: assignmentKeySchema,
     effective: effectiveModelSchema,
     bindingEventId: z.string().min(1),
+    bindingSha256: Sha256Schema,
+    configurationSha256: Sha256Schema,
+    projectId: ProjectIdSchema,
+    repositoryRoot: z.string().min(1),
+    methodSha256: Sha256Schema,
     observed: observedRunEvidenceSchema,
   }),
   retained: z.array(
@@ -286,6 +292,11 @@ const modelRetentionProofSchema = z.strictObject({
       effective: effectiveModelSchema,
       bindingEventId: z.string().min(1),
       rootRunId: z.string().min(1),
+      bindingSha256: Sha256Schema,
+      configurationSha256: Sha256Schema,
+      projectId: ProjectIdSchema,
+      repositoryRoot: z.string().min(1),
+      methodSha256: Sha256Schema,
       observed: observedRunEvidenceSchema,
     }),
   ),
@@ -849,6 +860,11 @@ const stageEvidenceSchema = z
         run: RunSchema,
         events: z.array(RunEventSchema),
         responseStatus: z.number().optional(),
+        refusalCode: z.string().optional(),
+        beforeRun: RunSchema.optional(),
+        beforeEvents: z.array(RunEventSchema).optional(),
+        beforeRunIds: z.array(z.string()).optional(),
+        afterRunIds: z.array(z.string()).optional(),
       }),
     ),
     providerFailures: z.record(
@@ -2340,7 +2356,7 @@ describe(mandatoryTitle, () => {
       }),
     );
   });
-  for (const id of ["OC-37", "OC-38", "OC-39", "OC-48", "OC-49"] as const)
+  for (const id of ["OC-37", "OC-38", "OC-39"] as const)
     it(id, () => {
       const proof = stageEvidence().failureCases[id]!;
       expect(proof.run).toMatchObject({
@@ -2355,8 +2371,20 @@ describe(mandatoryTitle, () => {
       expect(
         proof.events.some((event) => event.event.tag === "PROVIDER_FAILED"),
       ).toBe(false);
-      if (id === "OC-49")
-        expect(proof.responseStatus).toBeGreaterThanOrEqual(400);
+    });
+  for (const id of ["OC-48", "OC-49"] as const)
+    it(id, () => {
+      const proof = stageEvidence().failureCases[id]!;
+      expect(proof.responseStatus).toBe(409);
+      expect(proof.refusalCode).toBe("STAGE_CONTINUATION_REQUIRED");
+      expect(proof.run.status).toBe("WAITING_FOR_INPUT");
+      expect(proof.run).toEqual(proof.beforeRun);
+      expect(proof.events).toEqual(proof.beforeEvents);
+      expect(proof.afterRunIds).toEqual(proof.beforeRunIds);
+      expect(proof.events.some((event) =>
+        event.event.tag === "PRODUCTIVE_INVOCATION_FAILED" ||
+        event.event.tag === "PROVIDER_FAILED" ||
+        event.event.tag === "HUMAN_INPUT_RECEIVED")).toBe(false);
     });
   it("OC-41", () => {
     const proof = stageEvidence().providerFailures["OC-41"]!;
@@ -3658,6 +3686,8 @@ describe(mandatoryTitle, () => {
     const proof = f06Evidence("modelRetentionProof", modelRetentionProofSchema);
     const retainedModel = JSON.stringify(proof.root.effective);
     expect(proof.root.bindingEventId).toMatch(/\S/);
+    expect(proof.root.projectId).toMatch(/\S/);
+    expect(proof.root.repositoryRoot).toMatch(/\S/);
     expect(
       proof.root.observed.events.some(
         (event) => event.id === proof.root.bindingEventId,
@@ -3665,8 +3695,23 @@ describe(mandatoryTitle, () => {
     ).toBe(true);
     for (const row of proof.retained) {
       expect(JSON.stringify(row.effective), row.kind).toBe(retainedModel);
-      expect(row.bindingEventId, row.kind).toBe(proof.root.bindingEventId);
-      expect(row.rootRunId, row.kind).toBe(proof.root.runId);
+      expect(row.rootRunId, row.kind).toBe(row.runId);
+      expect(row.bindingEventId, row.kind).toMatch(/\S/);
+      expect(row.configurationSha256, row.kind).toBe(proof.root.configurationSha256);
+      expect(row.projectId, row.kind).toBe(proof.root.projectId);
+      expect(row.repositoryRoot, row.kind).toBe(proof.root.repositoryRoot);
+      expect(row.methodSha256, row.kind).toBe(proof.root.methodSha256);
+      if (row.runId === proof.root.runId) {
+        expect(row.bindingSha256, row.kind).toBe(proof.root.bindingSha256);
+        expect(row.bindingEventId, row.kind).toBe(proof.root.bindingEventId);
+      } else {
+        expect(row.bindingSha256, row.kind).not.toBe(proof.root.bindingSha256);
+        expect(row.bindingEventId, row.kind).not.toBe(proof.root.bindingEventId);
+      }
+      expect(
+        row.observed.events.some((event) => event.id === row.bindingEventId),
+        row.kind,
+      ).toBe(true);
       expect(row.key, row.kind).toEqual(proof.root.key);
       expect(row.observed.run.id, row.kind).toBe(row.runId);
       expect(row.observed.model, row.kind).toEqual(row.effective.model);
@@ -4111,10 +4156,13 @@ describe(mandatoryTitle, () => {
     expect(result.restart.retry.providerSessionId).not.toBe(
       result.restart.interrupted.providerSessionId,
     );
-    for (const id of ["OC-37", "OC-48", "OC-49"])
-      expect(result.failureCases[id]!.run.terminalClassification).toBe(
-        "PRECONDITION_FAILED",
-      );
+    expect(result.failureCases["OC-37"]!.run.terminalClassification).toBe(
+      "PRECONDITION_FAILED",
+    );
+    for (const id of ["OC-48", "OC-49"] as const) {
+      expect(result.failureCases[id]!.refusalCode).toBe("STAGE_CONTINUATION_REQUIRED");
+      expect(result.failureCases[id]!.events).toEqual(result.failureCases[id]!.beforeEvents);
+    }
   });
   it("PV-PROPOSAL", () => {
     const proof = stageEvidence().browserProposal!;

@@ -97,11 +97,14 @@ const sha256 = (bytes: Uint8Array): string =>
   "sha256:" + createHash("sha256").update(bytes).digest("hex");
 
 const qualificationAnchor = "export const maxConcurrentExecutionTasks = 4;";
-const v4ProjectionAnchor = `return deduplicateArtifactsPreservingOrder(ordered.filter(value => value.id !== closure.r3.id &&
-      (own.has(value.id) || !siblingOnly.has(value.id))));`;
-const v4ProjectionExpansion = `return deduplicateArtifactsPreservingOrder(ordered.filter(value => value.id !== closure.r3.id &&
-      (own.has(value.id) || !siblingOnly.has(value.id) ||
-        (value.role === "GOVERNANCE" && value.orderSource === undefined))));`;
+const v4ProjectionAnchor = `return deduplicateArtifactsPreservingOrder(
+      ordered.filter((value) => value.id !== closure.r3.id && (own.has(value.id) || !siblingOnly.has(value.id))),
+    );`;
+const v4ProjectionExpansion = `return deduplicateArtifactsPreservingOrder(
+      ordered.filter((value) => value.id !== closure.r3.id &&
+        (own.has(value.id) || !siblingOnly.has(value.id) ||
+          (value.role === "GOVERNANCE" && value.orderSource === undefined))),
+    );`;
 
 const assertQualificationVariant = (variant: string): QualificationVariant => {
   if (!qualificationVariants.includes(variant as QualificationVariant)) {
@@ -169,12 +172,14 @@ const applyQualificationVariant = (
   if (execution.split(qualificationAnchor).length - 1 !== 1) {
     throw new Error("qualification capacity anchor is absent or ambiguous");
   }
-  const authorityPath = "src/daemon/authority.ts";
-  const authority = readFileSync(join(checkout, authorityPath), "utf8");
-  if (authority.split(v4ProjectionAnchor).length - 1 !== 1) {
-    throw new Error(
-      "qualification V4 projection anchor is absent or ambiguous",
-    );
+  // Only A1 mutates the V4 projection. The S1/S4 control arms do not
+  // depend on the unrelated selector's textual representation.
+  const authorityPath = "src/core/authority-selection.ts";
+  if (variant === "A1") {
+    const authority = readFileSync(join(checkout, authorityPath), "utf8");
+    if (authority.split(v4ProjectionAnchor).length - 1 !== 1) {
+      throw new Error("qualification V4 projection anchor is absent or ambiguous");
+    }
   }
   if (variant !== "S4") {
     changes.push(
@@ -206,7 +211,7 @@ const expectedVariantPaths = (
     ? []
     : variant === "S1"
       ? ["src/core/execution.ts"]
-      : ["src/core/execution.ts", "src/daemon/authority.ts"];
+      : ["src/core/execution.ts", "src/core/authority-selection.ts"];
 
 export type CommandOptions = Readonly<{ timeoutMs?: number }>;
 
