@@ -16,7 +16,7 @@ Retain evidenced closed F6B semantic APIs and responsibilities; correct rejected
 
 | Source component | Git blob |
 |---|---|
-| `implementation-plan/00-governance.md` | `b9ef1d66ba821b9912c2991e0096e4d39f3708a8` |
+| `implementation-plan/00-governance.md` | `b57a43db86dd2314a56ed6840bd7b04395f6bcc7` |
 | `implementation-plan/01-a01-lifecycle-product.md` | `b8a8d72b4cf67b905527ef3f2a334e2d850ba56a` |
 | `implementation-plan/02-a02-governance-intake.md` | `555b3517cd5134dbbfb15097250c80fb73df4226` |
 | `implementation-plan/03-a03-queue-source.md` | `c6aa646d9c96c772258aab8b3e5f5deaff30cf75` |
@@ -483,7 +483,7 @@ Retain proven closed P4/F6B APIs and semantic owner responsibilities only; corre
 
 ##### Signed scope and forecast law
 
-One cumulative T1 candidate uses the exact same **61 repository paths** for scope and changeSurface, with obligation-specific reasons in DESIGN. Explicit exclusions protect retained/required-absent owners and authorizing manifest/instructions/architecture sensor. No directory-wide envelope. Unexpected out-of-scope change returns upstream; existing V4/V5/V6 variance rules remain unchanged. No gate state or signed authority is conferred.
+One cumulative T1 candidate uses the exact same **62 repository paths** for scope and changeSurface, with obligation-specific reasons in DESIGN. Explicit exclusions protect retained/required-absent owners and authorizing manifest/instructions/architecture sensor. No directory-wide envelope. Unexpected out-of-scope change returns upstream; existing V4/V5/V6 variance rules remain unchanged. No gate state or signed authority is conferred.
 
 ##### Architecture constraints
 
