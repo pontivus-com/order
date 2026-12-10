@@ -231,7 +231,7 @@ const configCustody = async (args: ScenarioArgs): Promise<void> => {
   const fs = await import("node:fs");
   const cfg = await import("../src/shell/config.ts");
   const target = stateRoot + "/config.json";
-  const config = { version: 4 as const, model: null, repositoryRoots: [] as string[], referenceRoots: [] as string[] };
+  const config = { version: 5 as const, repositoryRoots: [] as string[], projectReferences: [] as [] };
   const absent = cfg.captureInstallerConfigSnapshot(stateRoot);
   let published: Parameters<InstallerConfigPublication["onPublished"]>[0] | null = null;
   cfg.writeOrderConfig(stateRoot, config, { snapshot: absent, onPublished: (value) => { published = value; } });

@@ -346,7 +346,7 @@ const startupCustody = async (args: ScenarioArgs): Promise<void> => {
   const { database, runtime } = openRuntime(repository, state);
   try {
     const { work, approval } = await seedSignedFixture(runtime, repository);
-    writeOrderConfig(runtime.stateRoot, runtime.config);
+    writeOrderConfig(runtime.stateRoot, buildOrderConfig(runtime.config.repositoryRoots, []));
     requireDurableCoordinatorOwnership(runtime);
     // Shared durable validation must not consume unavailable local material.
     const movedRoot = repository + ".unavailable";
@@ -416,7 +416,7 @@ const foregroundLoss = async (args: ScenarioArgs): Promise<void> => {
   let child: ReturnType<typeof Bun.spawn> | undefined;
   try {
     const { work, approval } = await seedSignedFixture(runtime, repository);
-    writeOrderConfig(state, { ...runtime.config, model: null });
+    writeOrderConfig(state, buildOrderConfig(runtime.config.repositoryRoots, []));
     const task = (await listExecutionTasks(runtime, work.id))[0];
     if (task === undefined) throw new TypeError("signed fixture has no execution task");
     const context = await approvalContext(runtime, approval, task, "BUILDER");
@@ -560,7 +560,7 @@ const foregroundLoss = async (args: ScenarioArgs): Promise<void> => {
 const shutdownCustody = async (args: ScenarioArgs): Promise<void> => {
   const state = requireArg(args, 0);
   claimStateRootCustody(state);
-  writeOrderConfig(state, buildOrderConfig(null, [], []));
+  writeOrderConfig(state, buildOrderConfig([], []));
   await settleStateRootCustody(state);
   const probe = Bun.serve({
     hostname: "127.0.0.1",
@@ -1280,9 +1280,8 @@ const proposalReconcile = async (args: ScenarioArgs): Promise<void> => {
   writeOrderConfig(
     state,
     buildOrderConfig(
-      { providerID: "opencode", id: "glm-5.3-flash-free" },
       [repository],
-      [],
+      [{ projectId: "fixture", repositoryRoot: repository, referenceRoots: [] }],
     ),
   );
   const database = openOrderDatabase(state);

@@ -275,17 +275,20 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
         executionTaskId: null,
         baselineCommit: baseline,
         configurationSha256: sha256Text(instructionMarkdown),
+        projectId: work.projectId,
+        repositoryRoot: work.repositoryRoot,
         origin: "NEW_STAGE",
-        legacyPredecessorRunId: predecessorId,
-        legacyTriggerEventId: null,
         methods: [
           {
             kind: schemaId.startsWith("defect") ? "DEFECT" : "CHANGE",
             stage: "R1",
             role: "STAGE",
             qa: false,
+            projectId: work.projectId,
+            repositoryRoot: work.repositoryRoot,
+            concerns: work.concernIds,
             model,
-            modelOrigin: "ASSIGNMENT",
+            modelOrigin: "PROJECT_ASSIGNMENT",
             prompt: {
               id: "fixture",
               sha256: sha256Text(instructionMarkdown),

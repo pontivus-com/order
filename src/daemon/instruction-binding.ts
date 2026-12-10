@@ -143,7 +143,10 @@ export const validateRetainedModels = (binding: BoundInstructionBinding): void =
     }
     const record = method as { model?: unknown; modelOrigin?: unknown };
     if (record.model === undefined && record.modelOrigin === undefined) continue;
-    if (!isModelRef(record.model) || !isModelOrigin(record.modelOrigin)) {
+    // v3 binds Project-scoped origins; v1/v2 retain the historical provider/legacy vocabulary.
+    const originIsValid =
+      binding.version === 3 ? isProjectMethodOrigin(record.modelOrigin) : isModelOrigin(record.modelOrigin);
+    if (!isModelRef(record.model) || !originIsValid) {
       throw new TypeError("retained instruction binding has a corrupt model selection");
     }
   }

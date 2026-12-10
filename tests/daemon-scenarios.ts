@@ -14,7 +14,7 @@ import {
   RepositoryPathSchema,
   type GitCommit,
   type OpenCodeModelRef,
-  type OrderConfig,
+  type OrderConfigV5,
   type RepositoryGitIdentity,
 } from "../src/core/contracts.ts";
 import { workItemDocumentPath } from "../src/core/work-item-source.ts";
@@ -73,12 +73,21 @@ const requireArg = (args: readonly string[], index: number): string => {
 
 const shellModel: OpenCodeModelRef = { providerID: "opencode", id: "glm-5.3-flash-free" };
 
+/** The persisted config is strict v5; the in-memory runtime still carries the
+ * v4 projection production reads (no global fallback survives into v5 bytes). */
 const runtimeFor = (
   database: Parameters<typeof createCoordinatorRuntimeOwner>[0]["database"],
   stateRoot: string,
   environment: NodeJS.ProcessEnv,
-  config: OrderConfig,
-): CoordinatorRuntime => createCoordinatorRuntime(database, stateRoot, environment, config);
+  config: OrderConfigV5,
+  model: OpenCodeModelRef | null = shellModel,
+): CoordinatorRuntime =>
+  createCoordinatorRuntime(database, stateRoot, environment, {
+    version: 4,
+    model,
+    repositoryRoots: config.repositoryRoots,
+    referenceRoots: config.projectReferences.flatMap((reference) => reference.referenceRoots),
+  });
 
 const freeLoopbackPort = async (): Promise<number> => {
   const probe = Bun.serve({
@@ -130,7 +139,7 @@ const emptyV4 = async (args: readonly string[]): Promise<void> => {
   const emptyState = requireArg(args, 0);
   const binary = requireArg(args, 1);
   claimStateRootCustody(emptyState);
-  writeOrderConfig(emptyState, buildOrderConfig(null, [], []));
+  writeOrderConfig(emptyState, buildOrderConfig([], []));
   await settleStateRootCustody(emptyState);
   const port = await freeLoopbackPort();
   const daemon = await startOrderDaemon(daemonEnvironment(emptyState, binary, port));
@@ -158,9 +167,10 @@ const driftConfig = async (args: readonly string[]): Promise<void> => {
   const state = requireArg(args, 0);
   const repository = requireArg(args, 1);
   claimStateRootCustody(state);
+  const repositoryRoot = AbsoluteDirectoryPathSchema.parse(repository);
   writeOrderConfig(
     state,
-    buildOrderConfig(shellModel, [AbsoluteDirectoryPathSchema.parse(repository)], []),
+    buildOrderConfig([repositoryRoot], [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }]),
   );
   await settleStateRootCustody(state);
   console.log(JSON.stringify(readOrderConfig(state)));
@@ -207,10 +217,10 @@ const accountRemoval = async (args: readonly string[]): Promise<void> => {
   const binary = requireArg(args, 2);
   const database = openOrderDatabase(state);
   try {
+    const repositoryRoot = AbsoluteDirectoryPathSchema.parse(repository);
     const config = buildOrderConfig(
-      shellModel,
-      [AbsoluteDirectoryPathSchema.parse(repository)],
-      [],
+      [repositoryRoot],
+      [{ projectId: "account-removal", repositoryRoot, referenceRoots: [] }],
     );
     writeOrderConfig(state, config);
     const runtime = runtimeFor(
@@ -282,13 +292,18 @@ const settingsReconnect = async (args: readonly string[]): Promise<void> => {
   const binary = requireArg(args, 2);
   const database = openOrderDatabase(state);
   try {
-    const config = buildOrderConfig(null, [AbsoluteDirectoryPathSchema.parse(repository)], []);
+    const repositoryRoot = AbsoluteDirectoryPathSchema.parse(repository);
+    const config = buildOrderConfig(
+      [repositoryRoot],
+      [{ projectId: "settings-reconnect", repositoryRoot, referenceRoots: [] }],
+    );
     writeOrderConfig(state, config);
     const runtime = runtimeFor(
       database,
       state,
       { ...process.env, PONTIVUS_ORDER_OPENCODE_BIN: binary },
       readOrderConfig(state),
+      null,
     );
     runtime.schedulerStopped = true;
     const owner = createCoordinatorRuntimeOwner(runtime);
@@ -348,13 +363,14 @@ const settingsHttpSwap = async (args: readonly string[]): Promise<void> => {
   const repository = requireArg(args, 0);
   const state = requireArg(args, 1);
   const binary = requireArg(args, 2);
-  writeOrderConfig(state, buildOrderConfig(null, [], []));
+  writeOrderConfig(state, buildOrderConfig([], []));
   const database = openOrderDatabase(state);
   const initial = runtimeFor(
     database,
     state,
     { ...process.env, PONTIVUS_ORDER_OPENCODE_BIN: binary },
     readOrderConfig(state),
+    null,
   );
   initial.schedulerStopped = true;
   const owner = createCoordinatorRuntimeOwner(initial);
@@ -471,11 +487,16 @@ const documentRootMigration = async (args: readonly string[]): Promise<void> => 
   const targetRoot = requireArg(args, 2);
   const database = openOrderDatabase(state);
   try {
+    const repositoryRoot = AbsoluteDirectoryPathSchema.parse(repository);
     const runtime = runtimeFor(
       database,
       state,
       process.env,
-      buildOrderConfig(null, [AbsoluteDirectoryPathSchema.parse(repository)], []),
+      buildOrderConfig(
+        [repositoryRoot],
+        [{ projectId: "document-root", repositoryRoot, referenceRoots: [] }],
+      ),
+      null,
     );
     runtime.schedulerStopped = true;
     const owner = createCoordinatorRuntimeOwner(runtime);
@@ -591,11 +612,16 @@ const documentRootRollback = async (args: readonly string[]): Promise<void> => {
   const targetRoot = requireArg(args, 2);
   const database = openOrderDatabase(state);
   try {
+    const repositoryRoot = AbsoluteDirectoryPathSchema.parse(repository);
     const runtime = runtimeFor(
       database,
       state,
       process.env,
-      buildOrderConfig(null, [AbsoluteDirectoryPathSchema.parse(repository)], []),
+      buildOrderConfig(
+        [repositoryRoot],
+        [{ projectId: "document-root-rollback", repositoryRoot, referenceRoots: [] }],
+      ),
+      null,
     );
     runtime.schedulerStopped = true;
     const owner = createCoordinatorRuntimeOwner(runtime);
@@ -680,7 +706,10 @@ const daemonHttp = async (args: readonly string[]): Promise<void> => {
     database,
     state,
     process.env,
-    buildOrderConfig(shellModel, [AbsoluteDirectoryPathSchema.parse(state)], []),
+    buildOrderConfig(
+      [AbsoluteDirectoryPathSchema.parse(state)],
+      [{ projectId: "fixture", repositoryRoot: AbsoluteDirectoryPathSchema.parse(state), referenceRoots: [] }],
+    ),
   );
   const port = await freeLoopbackPort();
   const bind = resolveDaemonBind(`127.0.0.1:${port}`);
@@ -823,7 +852,10 @@ const sourceBodySave = async (args: readonly string[]): Promise<void> => {
       database,
       state,
       process.env,
-      buildOrderConfig(shellModel, [AbsoluteDirectoryPathSchema.parse(repository)], []),
+      buildOrderConfig(
+        [AbsoluteDirectoryPathSchema.parse(repository)],
+        [{ projectId: "fixture", repositoryRoot: AbsoluteDirectoryPathSchema.parse(repository), referenceRoots: [] }],
+      ),
     );
     const created = await createWorkItem(runtime, {
       projectId: "fixture",

@@ -143,6 +143,7 @@ import { runReadyCoordinatorTick } from "../src/daemon/settings.ts";
 import { stagePrompt } from "../src/daemon/stage-prompt.ts";
 import { readStageConformanceFeedback } from "../src/daemon/stage-feedback.ts";
 import {
+  convertAgentInstructionsForAdoption,
   readAgentInstructionsState,
   writeAgentInstructionsExpected,
 } from "../src/shell/agent-instructions-config.ts";
@@ -2550,17 +2551,20 @@ const retainedBindingScenario = async (args: ScenarioArgs): Promise<void> => {
       executionTaskId: null,
       baselineCommit: run.baselineCommit,
       configurationSha256: sha256Text(markdown),
+      projectId: work.projectId,
+      repositoryRoot: work.repositoryRoot,
       origin: "NEW_STAGE",
-      legacyPredecessorRunId: null,
-      legacyTriggerEventId: null,
       methods: [
         {
           kind: "CHANGE",
           stage: "R1",
           role: "STAGE",
           qa: false,
+          projectId: work.projectId,
+          repositoryRoot: work.repositoryRoot,
+          concerns: work.concernIds,
           model: MODEL,
-          modelOrigin: "ASSIGNMENT",
+          modelOrigin: "PROJECT_ASSIGNMENT",
           prompt: { id: "fixture", sha256: sha256Text(markdown), markdown },
           skills: [],
         },
@@ -2882,8 +2886,11 @@ const retainedLegacyRoleScenario = async (args: ScenarioArgs): Promise<void> => 
       model: differentModel,
     });
     const methodConfig = readAgentInstructionsState(runtime.stateRoot);
+    // Explicit historical v2 preimage: the retained v1 role binding is read
+    // against the original grammar, never the released per-Project v3 state.
+    const legacyConfig = parseAgentInstructionsConfig(readFileSync("resources/agent-instructions.json"));
     const methods = resolveTaskInstructionMethods({
-      config: methodConfig.configuration,
+      config: legacyConfig,
       kind: "CHANGE",
       projectId: owner.projectId,
       concernIds: task.concernIds ?? [],
@@ -2978,7 +2985,10 @@ const retainedLegacyRoleScenario = async (args: ScenarioArgs): Promise<void> => 
     retire(reviewer);
     const retry = admit(edited, "REVIEWER", candidate.id);
     const retrySelection = resolveRetainedModelForRun(edited, retry, approval.id, key("REVIEWER"));
-    const readiness = projectInstructionModelReadiness(edited, methodConfig.configuration);
+    const readiness = projectInstructionModelReadiness(edited, methodConfig.configuration, {
+      projectId: owner.projectId,
+      repositoryRoot: owner.repositoryRoot,
+    });
     const foreignApprovalRefused = await refusesAsync(async () => {
       resolveRetainedModelForRun(
         edited,
@@ -3069,17 +3079,20 @@ const retainedStageChainScenario = async (args: ScenarioArgs): Promise<void> => 
         executionTaskId: null,
         baselineCommit: baseline,
         configurationSha256: sha256Text(markdown),
+        projectId: work.projectId,
+        repositoryRoot: work.repositoryRoot,
         origin: "NEW_STAGE",
-        legacyPredecessorRunId: predecessor?.id ?? null,
-        legacyTriggerEventId: null,
         methods: [
           {
             kind: "CHANGE",
             stage: "R1",
             role: "STAGE",
             qa: false,
+            projectId: work.projectId,
+            repositoryRoot: work.repositoryRoot,
+            concerns: work.concernIds,
             model: selected,
-            modelOrigin: "ASSIGNMENT",
+            modelOrigin: "PROJECT_ASSIGNMENT",
             prompt: { id: "fixture", sha256: sha256Text(markdown), markdown },
             skills: [],
           },
@@ -3090,15 +3103,18 @@ const retainedStageChainScenario = async (args: ScenarioArgs): Promise<void> => 
     const first = add(1, "CANCELLED", null, MODEL);
     const continued = add(2, "CANCELLED", first, MODEL);
     const independent = add(3, "RUNNING", null, { ...MODEL, id: "different-model" });
-    const config = parseAgentInstructionsConfig(readFileSync("resources/agent-instructions.json"));
+    const config = convertAgentInstructionsForAdoption(
+      parseAgentInstructionsConfig(readFileSync("resources/agent-instructions.json")),
+    ).config;
+    const project = { projectId: work.projectId, repositoryRoot: work.repositoryRoot };
     const before = listRuns(runtime, work.id);
-    const readiness = projectInstructionModelReadiness(runtime, config);
+    const readiness = projectInstructionModelReadiness(runtime, config, project);
     const unchanged = JSON.stringify(before) === JSON.stringify(listRuns(runtime, work.id));
     const changed = add(4, "CANCELLED", continued, { ...MODEL, id: "changed-linked-model" });
     const corruptBefore = JSON.stringify(listRuns(runtime, work.id));
     let changedRefused = false;
     try {
-      projectInstructionModelReadiness(runtime, config);
+      projectInstructionModelReadiness(runtime, config, project);
     } catch (error) {
       changedRefused = message(error).includes("changed its method or selected model");
     }

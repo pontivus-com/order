@@ -26,6 +26,7 @@ import {
   ExecutionTaskSchema,
   type OpenCodeModelRef,
   OpenCodeModelRefSchema,
+  type OrderConfigV5,
   type ProviderDiagnosticRecord,
   type Run,
   type RunEventPayload,
@@ -140,12 +141,7 @@ const diagnosticProjection = (record: ProviderDiagnosticRecord): DiagnosticProje
 
 /** Canonical projections printed by the scenarios. They are derived results
  * read back from production; no runtime or transport object crosses out. */
-type ConfigProjection = {
-  version: number;
-  model: { providerID: string; id: string } | null;
-  repositoryRoots: readonly string[];
-  referenceRoots: readonly string[];
-};
+type ConfigProjection = OrderConfigV5;
 type ManifestProjection = {
   projectId: string;
   authority: {

@@ -206,17 +206,20 @@ const conformStageWithCapturedFeedback = async (
     executionTaskId: null,
     baselineCommit: run.baselineCommit,
     configurationSha256: instructions.sha256,
+    projectId: workItem.projectId,
+    repositoryRoot: workItem.repositoryRoot,
     origin: "NEW_STAGE",
-    legacyPredecessorRunId: null,
-    legacyTriggerEventId: null,
     methods: [
       {
         kind: "CHANGE",
         stage,
         role: "STAGE",
         qa: false,
+        projectId: workItem.projectId,
+        repositoryRoot: workItem.repositoryRoot,
+        concerns: workItem.concernIds,
         model: MODEL,
-        modelOrigin: "ASSIGNMENT",
+        modelOrigin: "PROJECT_ASSIGNMENT",
         prompt: {
           id: "fixture-prompt",
           sha256: sha256Text("fixture prompt"),
