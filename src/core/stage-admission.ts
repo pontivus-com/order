@@ -406,7 +406,7 @@ export const proposalSupersessionIsAdmitted = (input: DraftHeadInput, proposal: 
  * whether the typed decision binds the exact current owner, run, outcome and
  * reviewed target. Historical, superseded and foreign targets are refused. */
 export type StageDecisionInput = Readonly<{
-  workItem: Pick<WorkItem, "id" | "stage" | "status">;
+  workItem: Pick<WorkItem, "id" | "schemaId" | "stage" | "status">;
   run: Run;
   runs: readonly Run[];
   events: readonly RunEvent[];
