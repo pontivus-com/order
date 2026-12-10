@@ -207,6 +207,33 @@ describe("daemon control plane", () => {
     expect(output.allowedOutcomes).not.toContain("CONFIRMED");
   });
 
+  it.each(["DISPROVEN", "DUPLICATE", "ALREADY_SATISFIED"] as const)(
+    "rejects agent-originated %s R1 terminal completion for a new Change work item",
+    (outcome) => {
+      const repository = createRepository();
+      const state = tempDir("order-human-led-provider-");
+      const binary = addStageCompletionRationale(createFakeOpenCode("stage-invalid-r1"));
+      const fixture = readFileSync(binary, "utf8");
+      const anchor = 'completion: { stage: "R1", outcome: "CONFIRMED" },';
+      if (fixture.split(anchor).length !== 2) throw new TypeError("unique R1 provider fixture output not found");
+      writeFileSync(binary, fixture.replace(anchor, `completion: { stage: "R1", outcome: "${outcome}" },`));
+
+      const output = runScenario<SchemaOutcomeScenarioOutput>(
+        "schema-outcome-conformance",
+        [repository, state, "change-v2"],
+        providerEnvironment(binary, state),
+      );
+      expect(output).toMatchObject({
+        runStatus: "FAILED",
+        stage: "R1",
+        failures: [],
+        terminalClassification: "PROVIDER_FAILURE",
+        refusal: expect.stringContaining("completion is not the admitted owning stage/outcome"),
+        allowedOutcomes: ["CONFIRMED"],
+      });
+    },
+  );
+
   it.each([false,true])("EV-T03 promotes exact R1 completion only with admitted evidence (unoffered=%s)", (unoffered) => {
     const repository = createRepository();
     const state = tempDir("order-daemon-bound-r1-");

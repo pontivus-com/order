@@ -17,13 +17,14 @@ import {
 import type {
   ApiT03ScenarioOutput,
   DecisionScenarioOutput,
+  HumanLedR1Refusal,
   ReturnScenarioOutput,
 } from "./s9-daemon-decision-scenarios.ts";
 
 registerDaemonCleanup();
 
 const scenarioModule = "tests/core/s9-daemon-decision-scenarios.ts";
-type ScenarioName = "accept-linked" | "return" | "api-t03";
+type ScenarioName = "accept-linked" | "reject-negative-r1" | "return" | "api-t03";
 
 const runScenario = <T>(
   name: ScenarioName,
@@ -77,6 +78,37 @@ describe("§9 operator stage decision at the daemon owner", () => {
       expect(refusal).toMatchObject({ unchanged: true });
       expect(refusal?.message).toBeTruthy();
     }
+  });
+});
+
+describe("§9 restored human-led Research admission", () => {
+  it.each([
+    ["change-v1", "DISPROVEN"],
+    ["change-v2", "DUPLICATE"],
+    ["change-v2", "ALREADY_SATISFIED"],
+    ["defect-v1", "ALREADY_SATISFIED"],
+    ["defect-v2", "DISPROVEN"],
+    ["defect-v2", "DUPLICATE"],
+  ] as const)("refuses new %s %s dismissal despite the retained historical schema", (schemaId, outcome) => {
+    const repository = createRepository();
+    const state = tempDir("order-human-led-r1-");
+    const binary = createFakeOpenCode();
+    const output = runScenario<HumanLedR1Refusal>(
+      "reject-negative-r1",
+      [repository, state, binary, schemaId, outcome],
+      providerEnvironment(binary, state),
+    );
+    expect(output).toMatchObject({
+      schemaId,
+      attemptedOutcome: outcome,
+      historicAllowed: true,
+      currentAllowed: ["CONFIRMED"],
+      refusal: { unchanged: true, message: expect.stringContaining("not admitted") },
+      stage: "R1",
+      outcome: null,
+      decisionEvents: 0,
+      sourceUnchanged: true,
+    });
   });
 });
 

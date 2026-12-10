@@ -18,10 +18,11 @@ import type {
   WorkItem,
 } from "../../src/core/contracts.ts";
 import { stageEntryHead, stageEntryIsConsumed } from "../../src/core/stage-admission.ts";
-import { workItemDocumentPath } from "../../src/core/work-item-source.ts";
+import { allowedR1CompletionsForSchema, workItemDocumentPath } from "../../src/core/work-item-source.ts";
 import { currentFileArtifact } from "../../src/daemon/authority.ts";
 import { createWorkItem, getWorkItem, runCoordinatorTick } from "../../src/daemon/coordinator.ts";
 import { recordInstructionBinding } from "../../src/daemon/instruction-binding.ts";
+import { stageCompletionOutcomes } from "../../src/daemon/stage-prompt.ts";
 import { cancelRun } from "../../src/daemon/run-control.ts";
 import {
   acceptedStageConformanceDecision,
@@ -83,6 +84,19 @@ const DecisionScenarioSchema = z.strictObject({
   refusals: z.object({ stale: RefusalSchema, foreignRun: RefusalSchema, foreignTarget: RefusalSchema }),
 });
 export type DecisionScenarioOutput = z.infer<typeof DecisionScenarioSchema>;
+
+const HumanLedR1RefusalSchema = z.strictObject({
+  schemaId: z.enum(["change-v1", "change-v2", "defect-v1", "defect-v2"]),
+  attemptedOutcome: z.enum(["DISPROVEN", "DUPLICATE", "ALREADY_SATISFIED"]),
+  historicAllowed: z.boolean(),
+  currentAllowed: z.array(z.string()),
+  refusal: z.object({ message: z.string(), unchanged: z.boolean() }),
+  stage: z.string(),
+  outcome: z.string().nullable(),
+  decisionEvents: z.number().int(),
+  sourceUnchanged: z.boolean(),
+});
+export type HumanLedR1Refusal = z.infer<typeof HumanLedR1RefusalSchema>;
 
 const ReturnScenarioSchema = z.strictObject({
   recorded: z.object({
@@ -217,11 +231,13 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
   const repository = requireArg(args, 0);
   const state = requireArg(args, 1);
   const binary = requireArg(args, 2);
+  const schemaId = z.enum(["change-v1", "change-v2", "defect-v1", "defect-v2"]).parse(args[3] ?? "change-v1");
+  const outcome = z.enum(["CONFIRMED", "DISPROVEN", "DUPLICATE", "ALREADY_SATISFIED"]).parse(args[4] ?? "CONFIRMED");
   const { database, runtime } = openRuntime(repository, state, binary);
   try {
     const created = await createWorkItem(runtime, {
       projectId: "fixture",
-      schemaId: "change-v1",
+      schemaId,
       title: "S9 decision",
       concernIds: [],
     });
@@ -264,7 +280,7 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
         legacyTriggerEventId: null,
         methods: [
           {
-            kind: "CHANGE",
+            kind: schemaId.startsWith("defect") ? "DEFECT" : "CHANGE",
             stage: "R1",
             role: "STAGE",
             qa: false,
@@ -330,7 +346,7 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
     });
     const proposed = append({
       tag: "STAGE_OUTCOME_PROPOSED",
-      completion: { stage: "R1", outcome: "CONFIRMED" },
+      completion: { stage: "R1", outcome },
     });
     const latest = listRunEvents(runtime, run.id).at(-1)?.sequence;
     if (latest === undefined) throw new TypeError("accepted Run has no events");
@@ -362,6 +378,29 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
         };
       }
     };
+    if (outcome !== "CONFIRMED") {
+      const refused = await reject(command);
+      if (refused === null) throw new TypeError("AI dismissal unexpectedly admitted");
+      const after = getWorkItem(runtime, work.id);
+      console.log(
+        JSON.stringify(
+          HumanLedR1RefusalSchema.parse({
+            schemaId,
+            attemptedOutcome: outcome,
+            historicAllowed: allowedR1CompletionsForSchema(schemaId).includes(outcome),
+            currentAllowed: [...stageCompletionOutcomes("R1", schemaId)],
+            refusal: refused,
+            stage: after.stage,
+            outcome: after.outcome,
+            decisionEvents: listRunEvents(runtime, run.id).filter(
+              (event) => event.event.tag === "STAGE_DECISION_RECORDED",
+            ).length,
+            sourceUnchanged: readFileSync(join(repository, target), "utf8") === oldText,
+          }),
+        ),
+      );
+      return;
+    }
     const stale = await reject({ ...command, expectedRunEventSequence: latest - 1 });
     const foreignRun = await reject({ ...command, expectedRunId: "run_00000000-0000-4000-8000-000000000000" });
     const foreignTarget = await reject({
@@ -743,13 +782,14 @@ const apiT03Scenario = async (args: ScenarioArgs): Promise<void> => {
   }
 };
 
-type ScenarioName = "accept-linked" | "return" | "api-t03";
+type ScenarioName = "accept-linked" | "reject-negative-r1" | "return" | "api-t03";
 
 const main = async (): Promise<void> => {
   const name = process.argv[2];
   const args = process.argv.slice(3);
   switch (name) {
     case "accept-linked":
+    case "reject-negative-r1":
       await acceptLinkedScenario(args);
       return;
     case "return":

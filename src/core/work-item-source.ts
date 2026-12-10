@@ -550,6 +550,15 @@ export const defaultSchemaForKind = (kind: WorkItemKind): WorkItemSchemaId => {
 export const allowedR1CompletionsForSchema = (schemaId: WorkItemSchemaId): readonly StageCompletion["outcome"][] =>
   allowedR1[WorkItemSchemaIdSchema.parse(schemaId)];
 
+/** New R1 workflow admissions obey human-led delivery; the pinned allowedR1
+ * collection remains unchanged for exact historical replay and readback. */
+export const prospectiveR1CompletionsForSchema = (
+  schemaId: WorkItemSchemaId,
+): readonly StageCompletion["outcome"][] => {
+  const kind = workItemKindForSchema(schemaId);
+  return kind === "CHANGE" || kind === "DEFECT" ? ["CONFIRMED"] : allowedR1CompletionsForSchema(schemaId);
+};
+
 export const r1CompletionIsAllowedForSchema = (
   schemaId: WorkItemSchemaId,
   outcome: StageCompletion["outcome"],

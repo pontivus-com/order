@@ -11,7 +11,7 @@ import {
 } from "../core/contracts.ts";
 import type { PreSignoffStage } from "../core/governance.ts";
 import {
-  allowedR1CompletionsForSchema,
+  prospectiveR1CompletionsForSchema,
   stageTemplateForSchema,
   workItemDocumentPath,
 } from "../core/work-item-source.ts";
@@ -70,7 +70,10 @@ export const stagePrompt = async (
     stage === "R1" || stage === "R2" ? `Canonical WorkItem source Markdown:\n${context.source.markdown}` : "",
     `Canonical stage template:\n${stageTemplateForSchema(workItem.schemaId, stage) ?? "(no later stage is authorized for this WorkItem schema)"}`,
     stage === "R1"
-      ? `Allowed successful R1 completion outcomes for schema ${workItem.schemaId}: ${allowedR1CompletionsForSchema(workItem.schemaId).join(", ")}`
+      ? `Allowed successful R1 completion outcomes for new decisions under schema ${workItem.schemaId}: ${prospectiveR1CompletionsForSchema(workItem.schemaId).join(", ")}`
+      : "",
+    stage === "R1" && prospectiveR1CompletionsForSchema(workItem.schemaId).includes("CONFIRMED")
+      ? "For Change/Defect, report contrary, duplicate, or already-satisfied evidence accurately in the research findings. Do not propose those assessments as terminal WorkItem outcomes or decide whether the work should cease; the operator alone directs continuation, revision, return, or explicit archive. The only newly admissible successful R1 completion is CONFIRMED after operator review."
       : "",
     signedTaskBlockPromptContract(stage, workItem.schemaId),
     [
@@ -193,7 +196,7 @@ export const stageCompletionOutcomes = (
 ): readonly StageCompletion["outcome"][] => {
   switch (stage) {
     case "R1":
-      return allowedR1CompletionsForSchema(schemaId);
+      return prospectiveR1CompletionsForSchema(schemaId);
     case "R2":
     case "DESIGN":
     case "PLAN":

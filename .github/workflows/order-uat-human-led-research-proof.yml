@@ -1,0 +1,46 @@
+name: Temporary Order human-led R1 implementation proof
+on:
+  push:
+    branches: [release/v0.6.0]
+    paths: [.github/workflows/order-uat-human-led-research-proof.yml]
+permissions:
+  contents: read
+jobs:
+  human-led:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install exact Node and Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/node"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${RUNNER_TEMP}/node" --strip-components=1
+          echo "${RUNNER_TEMP}/node/bin" >> "${GITHUB_PATH}"
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+      - run: bun ci
+      - name: Check formatting, lint and strict TypeScript
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v26.13.0"
+          test "$(bun --version)" = "1.4.4"
+          bun run format:check
+          bun run lint
+          node node_modules/typescript/bin/tsc --noEmit
+          echo ORDER_HUMAN_AUTHORITY_STATIC_PASS
+      - name: Real daemon decision and provider projection regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=10s 2700s node node_modules/vitest/vitest.mjs run tests/core/s9-daemon-decision.test.ts tests/daemon-lifecycle.test.ts --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+          echo ORDER_HUMAN_AUTHORITY_PROVIDER_PASS

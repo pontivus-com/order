@@ -23,7 +23,7 @@ import {
   type WorkStage,
 } from "./contracts.ts";
 import { evaluateStageCompletion, preSignoffResumeOwnerIsAdmitted, stageRank } from "./lifecycle.ts";
-import { allowedR1CompletionsForSchema } from "./work-item-source.ts";
+import { allowedR1CompletionsForSchema, prospectiveR1CompletionsForSchema } from "./work-item-source.ts";
 
 export type { UpstreamReturnStage } from "./contracts.ts";
 
@@ -561,6 +561,15 @@ export const stageDecisionIsAdmitted = (input: StageDecisionInput, decision: Sta
     case "ACCEPT": {
       if (input.run.stage === "AWAITING_SIGNOFF") return false;
       if (decision.outcomeEventId === null || input.completion === null) return false;
+      // An agent's negative Research assessment is evidence for a human,
+      // never a new terminal CHANGE/DEFECT stage decision. Retained accepted
+      // history is consumed through its existing decision lineage, not here.
+      if (
+        input.workItem.stage === "R1" &&
+        input.completion.stage === "R1" &&
+        !prospectiveR1CompletionsForSchema(input.workItem.schemaId).includes(input.completion.outcome)
+      )
+        return false;
       const outcome = input.events.find((event) => event.id === decision.outcomeEventId);
       if (
         outcome === undefined ||
