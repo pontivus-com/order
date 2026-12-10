@@ -1,8 +1,9 @@
-import { findBoundInstructionMethod, resolveEffectiveInstructionModel } from "../core/agent-instructions.ts";
+import { projectModelReadiness, selectProjectEffectiveMethod } from "../core/agent-instructions.ts";
 import { linkedSubmission } from "../core/candidate-verification";
 import { canonicalJson } from "../core/canonical.ts";
 import {
-  type AgentInstructionsConfig,
+  type AbsoluteDirectoryPath,
+  type AgentInstructionsConfigV3,
   type ApprovalId,
   type EvidenceRef,
   type ExecutionTaskId,
@@ -10,14 +11,21 @@ import {
   type InstructionBinding,
   type InstructionBindingReference,
   InstructionBindingReferenceSchema,
+  type InstructionBindingReferenceV3,
+  InstructionBindingReferenceV3Schema,
   InstructionBindingSchema,
+  type InstructionBindingV3,
+  InstructionBindingV3Schema,
   type InstructionMethod,
+  type InstructionMethodV3,
   type InstructionModelOrigin,
   type InstructionStage,
   type ModelSelectionOrigin,
   ModelSelectionOriginSchema,
   type OpenCodeModelRef,
   OpenCodeModelRefSchema,
+  type ProjectId,
+  type ProjectMethodOrigin,
   ProviderDiagnosticRecordSchema,
   ProviderPreparedRequestSchema,
   ProviderSubmissionSchema,
@@ -55,11 +63,56 @@ const INSTRUCTION_BINDING_REFERENCE_PATH = "instructions/binding-reference.json"
 
 export const sameNullable = <T>(left: T | null, right: T | null): boolean => left === right;
 
+/** The exact registered Project identity bound once into a v3 Run binding. */
+export type BoundProjectIdentity = Readonly<{
+  projectId: ProjectId;
+  repositoryRoot: AbsoluteDirectoryPath;
+}>;
+
+/** A retained method: historical v1/v2 bytes or the strict Project-qualified v3 bytes. */
+export type BoundInstructionMethod = InstructionMethod | InstructionMethodV3;
+
+/** A retained root binding: historical v1/v2 or the strict v3 Project binding. */
+export type BoundInstructionBinding = InstructionBinding | InstructionBindingV3;
+
+/** A retained non-root reference: historical v1/v2 or the strict v3 reference. */
+export type BoundInstructionBindingReference = InstructionBindingReference | InstructionBindingReferenceV3;
+
+/**
+ * The one key-based lookup over a retained method set. It never re-resolves a
+ * selection: it only locates the immutable method already bound in the root.
+ */
+const findBoundMethod = (
+  methods: readonly BoundInstructionMethod[],
+  key: Readonly<{ kind: WorkItemKind; stage: InstructionStage; role: RunRole; qa: boolean }>,
+): BoundInstructionMethod => {
+  const found = methods.find(
+    (method) =>
+      method.kind === key.kind && method.stage === key.stage && method.role === key.role && method.qa === key.qa,
+  );
+  if (found === undefined) {
+    throw new TypeError(
+      `retained instruction binding has no method for ${key.kind}/${key.stage}/${key.role}/${key.qa ? "QA" : "ORDINARY"}`,
+    );
+  }
+  return found;
+};
+
+/** Project origins are retained in v3 bytes; the provider vocabulary projects them losslessly. */
+const projectOriginToInstructionOrigin = (origin: ProjectMethodOrigin): InstructionModelOrigin =>
+  origin === "PROJECT_ASSIGNMENT" ? "ASSIGNMENT" : "INHERITED";
+
 /** The exact model reference and origin retained with a governed method binding. */
 export type RetainedModelSelection = Readonly<{
   model: OpenCodeModelRef;
   origin: ModelSelectionOrigin;
 }>;
+
+/** Extract the immutable Project identity from a v3 binding, or null for historical v1/v2 bytes. */
+export const bindingProjectIdentity = (binding: BoundInstructionBinding): BoundProjectIdentity | null =>
+  binding.version === 3
+    ? { projectId: binding.projectId, repositoryRoot: binding.repositoryRoot }
+    : null;
 
 export const isModelRef = (value: unknown): value is OpenCodeModelRef =>
   typeof value === "object" &&
@@ -72,13 +125,16 @@ export const isModelRef = (value: unknown): value is OpenCodeModelRef =>
 export const isModelOrigin = (value: unknown): value is ModelSelectionOrigin =>
   ModelSelectionOriginSchema.safeParse(value).success;
 
+export const isProjectMethodOrigin = (value: unknown): value is ProjectMethodOrigin =>
+  value === "PROJECT_ASSIGNMENT" || value === "PROJECT_DEFAULT";
+
 /**
  * D06.2 fail-closed guard. Chains bound before model selection (and legacy
  * first admissions) keep their D05.3 binding law and carry no fabricated
  * historical model claim, so a wholly absent selection is admitted. A
  * partially present, malformed or corrupt selection fails closed.
  */
-export const validateRetainedModels = (binding: InstructionBinding): void => {
+export const validateRetainedModels = (binding: BoundInstructionBinding): void => {
   for (const method of binding.methods) {
     if (
       [method.prompt, ...method.skills].some((part) => sha256(new TextEncoder().encode(part.markdown)) !== part.sha256)
@@ -93,14 +149,14 @@ export const validateRetainedModels = (binding: InstructionBinding): void => {
   }
 };
 
-/** Write an immutable root binding and link it in the same Run decision transaction. */
+/** Write an immutable Project-qualified v3 root binding in the Run decision transaction. */
 export const recordInstructionBinding = (
   runtime: CoordinatorRuntime,
   run: Run,
-  value: Omit<InstructionBinding, "version" | "runId">,
+  value: Omit<InstructionBindingV3, "version" | "runId">,
 ): EvidenceRef => {
-  const binding = InstructionBindingSchema.parse({
-    version: 2,
+  const binding = InstructionBindingV3Schema.parse({
+    version: 3,
     runId: run.id,
     ...value,
   });
@@ -124,26 +180,16 @@ export const recordInstructionBinding = (
 export const recordInstructionBindingReference = (
   runtime: CoordinatorRuntime,
   run: Run,
-  value: Omit<Extract<InstructionBindingReference, { version: 1 }>, "version" | "runId">,
+  value: Omit<InstructionBindingReference, "version" | "runId">,
   legacy?: Readonly<{
     model: OpenCodeModelRef;
-    modelOrigin: "LEGACY_PROVEN" | "LEGACY_DEFAULT";
+    modelOrigin: "LEGACY_PROVEN";
   }>,
 ): EvidenceRef => {
-  const reference = InstructionBindingReferenceSchema.parse({
-    version: legacy === undefined ? 1 : 2,
-    runId: run.id,
-    ...value,
-    ...legacy,
-  });
-  if (
-    reference.runId !== run.id ||
-    reference.workItemId !== run.workItemId ||
-    reference.executionTaskId !== run.executionTaskId
-  ) {
-    throw new TypeError("retained instruction binding reference owner does not match its Run");
-  }
-  const root = getRun(runtime, reference.rootRunId);
+  const { workItemId, approvalId, executionTaskId, rootRunId, binding, kind, stage, role, qa } = value;
+  const base = { runId: run.id, workItemId, approvalId, executionTaskId, rootRunId, binding, kind, stage, role, qa };
+  if (rootRunId === run.id) throw new TypeError("retained instruction binding reference cannot root at itself");
+  const root = getRun(runtime, rootRunId);
   if (
     root.workItemId !== run.workItemId ||
     root.executionTaskId !== run.executionTaskId ||
@@ -153,25 +199,83 @@ export const recordInstructionBindingReference = (
     throw new TypeError("retained instruction binding reference root belongs to another causal chain");
   }
   const rootRef = evidenceRefAtPath(runtime, root.id, INSTRUCTION_BINDING_PATH);
-  if (rootRef === null || canonicalJson(rootRef) !== canonicalJson(reference.binding)) {
+  if (rootRef === null || canonicalJson(rootRef) !== canonicalJson(binding)) {
     throw new TypeError("retained instruction binding reference does not resolve to its root evidence");
   }
-  const rootBinding = readInstructionBindingRoot(runtime, root, reference.approvalId);
-  const method = findBoundInstructionMethod(rootBinding.methods, reference);
+  const rootBinding = readInstructionBindingRoot(runtime, root, approvalId);
+  const method = findBoundMethod(rootBinding.methods, value);
+  const project = bindingProjectIdentity(rootBinding);
+  let reference: BoundInstructionBindingReference;
+  if (legacy !== undefined) {
+    if (project !== null || method.model !== undefined) {
+      throw new TypeError("legacy model evidence is only admitted for unbound historical roots");
+    }
+    validateLegacyReferenceSelection(runtime, run, {
+      ...base,
+      model: legacy.model,
+      modelOrigin: legacy.modelOrigin,
+    });
+    reference = InstructionBindingReferenceSchema.parse({
+      ...base,
+      version: 2,
+      model: legacy.model,
+      modelOrigin: legacy.modelOrigin,
+    });
+  } else if (project !== null) {
+    if (method.model === undefined || method.modelOrigin === undefined || !isProjectMethodOrigin(method.modelOrigin)) {
+      throw new TypeError("v3 root has no Project-qualified retained model for its linked Run");
+    }
+    // The v3 grammar carries the root through its binding EvidenceRef, not
+    // through the v1/v2 root/approval/task fields.
+    const v3Base = {
+      runId: base.runId,
+      workItemId: base.workItemId,
+      binding: base.binding,
+      kind: base.kind,
+      stage: base.stage,
+      role: base.role,
+      qa: base.qa,
+    };
+    reference = InstructionBindingReferenceV3Schema.parse({
+      ...v3Base,
+      version: 3,
+      projectId: project.projectId,
+      repositoryRoot: project.repositoryRoot,
+      model: method.model,
+      modelOrigin: method.modelOrigin,
+    });
+  } else {
+    if (method.model === undefined) {
+      throw new TypeError("legacy root has no retained model for a new reference");
+    }
+    reference = InstructionBindingReferenceSchema.parse({ ...base, version: 1 });
+  }
   if (
+    reference.runId !== run.id ||
+    reference.workItemId !== run.workItemId ||
+    (reference.version !== 3 && reference.rootRunId !== root.id) ||
+    reference.kind !== kind ||
     reference.role !== run.role ||
     reference.stage !== run.stage ||
-    (reference.version === 2) !== (method.model === undefined)
+    reference.qa !== qa
   ) {
-    throw new TypeError("retained instruction reference version or method does not match root");
+    throw new TypeError("retained instruction binding reference does not match its Run");
   }
-  if (reference.version === 2) {
-    validateLegacyReferenceSelection(runtime, run, reference);
+  if (reference.version !== 3 && reference.executionTaskId !== run.executionTaskId) {
+    throw new TypeError("retained instruction binding reference owner does not match its Run");
+  }
+  if (reference.version === 3) {
     if (
-      reference.modelOrigin === "LEGACY_DEFAULT" &&
-      canonicalJson(reference.model) !== canonicalJson(runtime.config.model)
+      reference.projectId !== project!.projectId ||
+      reference.repositoryRoot !== project!.repositoryRoot ||
+      canonicalJson(reference.model) !== canonicalJson(method.model) ||
+      reference.modelOrigin !== method.modelOrigin
     ) {
-      throw new TypeError("new legacy role must retain the admitted centralized default");
+      throw new TypeError("v3 reference does not consume the root Project-qualified selection");
+    }
+  } else if (reference.version === 2) {
+    if (method.model !== undefined) {
+      throw new TypeError("legacy reference requires an unbound historical root method");
     }
   }
   const ref = writeRunEvidence(
@@ -205,7 +309,7 @@ export const originalInstructionApprovalId = (runtime: CoordinatorRuntime, run: 
 
 const assertRootBindingIdentity = (
   runtime: CoordinatorRuntime,
-  binding: InstructionBinding,
+  binding: BoundInstructionBinding,
   run: Run,
   approvalId: ApprovalId | null,
 ): void => {
@@ -219,6 +323,58 @@ const assertRootBindingIdentity = (
   ) {
     throw new TypeError("retained instruction binding identity does not match its Run");
   }
+  if (binding.version === 3) {
+    const workItem = loadWorkItems(runtime.database).find((candidate) => candidate.id === run.workItemId);
+    if (
+      workItem === undefined ||
+      binding.projectId !== workItem.projectId ||
+      binding.repositoryRoot !== workItem.repositoryRoot
+    ) {
+      throw new TypeError("v3 instruction binding Project identity does not match its WorkItem");
+    }
+  }
+};
+
+/** Resolve the one root Run a retained reference points at, for v1/v2 or v3 grammar. */
+const referenceRootRun = (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  reference: BoundInstructionBindingReference,
+): Run => {
+  if (reference.version !== 3) {
+    const root = getRun(runtime, reference.rootRunId);
+    if (root.id === run.id) throw new TypeError("retained instruction binding reference cannot root at itself");
+    return root;
+  }
+  const history =
+    run.executionTaskId === null
+      ? loadRunsForWorkItem(runtime.database, run.workItemId)
+      : loadRunsForExecutionTask(runtime.database, run.executionTaskId);
+  const roots = history.filter((candidate) => {
+    if (candidate.attempt >= run.attempt) return false;
+    const ref = evidenceRefAtPath(runtime, candidate.id, INSTRUCTION_BINDING_PATH);
+    return ref !== null && canonicalJson(ref) === canonicalJson(reference.binding);
+  });
+  if (roots.length !== 1) {
+    throw new TypeError("v3 reference does not resolve to one retained root Run");
+  }
+  return roots[0]!;
+};
+
+const parseBoundBinding = (bytes: Uint8Array): BoundInstructionBinding => {
+  const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  if (typeof value === "object" && value !== null && (value as { version?: unknown }).version === 3) {
+    return InstructionBindingV3Schema.parse(value);
+  }
+  return InstructionBindingSchema.parse(value);
+};
+
+const parseBoundReference = (bytes: Uint8Array): BoundInstructionBindingReference => {
+  const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  if (typeof value === "object" && value !== null && (value as { version?: unknown }).version === 3) {
+    return InstructionBindingReferenceV3Schema.parse(value);
+  }
+  return InstructionBindingReferenceSchema.parse(value);
 };
 
 /**
@@ -230,13 +386,13 @@ export const readInstructionBindingRoot = (
   runtime: CoordinatorRuntime,
   run: Run,
   approvalId: ApprovalId | null,
-): InstructionBinding => {
+): BoundInstructionBinding => {
   const direct = evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_PATH);
   if (direct !== null) {
     if (evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_REFERENCE_PATH) !== null) {
       throw new TypeError("Run has both a root binding and a binding reference");
     }
-    const binding = parseStrictJson(readEvidenceRef(runtime, run.id, direct), InstructionBindingSchema);
+    const binding = parseBoundBinding(readEvidenceRef(runtime, run.id, direct));
     assertRootBindingIdentity(runtime, binding, run, approvalId);
     validateRetainedModels(binding);
     return binding;
@@ -245,17 +401,17 @@ export const readInstructionBindingRoot = (
   if (referenceRef === null) {
     throw new TypeError(`governed instruction binding is missing for Run ${run.id}`);
   }
-  const reference = parseStrictJson(readEvidenceRef(runtime, run.id, referenceRef), InstructionBindingReferenceSchema);
+  const reference = parseBoundReference(readEvidenceRef(runtime, run.id, referenceRef));
   if (
     reference.runId !== run.id ||
-    reference.rootRunId === run.id ||
+    (reference.version !== 3 && reference.rootRunId === run.id) ||
     reference.workItemId !== run.workItemId ||
-    !sameNullable(reference.approvalId, approvalId) ||
-    reference.executionTaskId !== run.executionTaskId
+    (reference.version !== 3 &&
+      (!sameNullable(reference.approvalId, approvalId) || reference.executionTaskId !== run.executionTaskId))
   ) {
     throw new TypeError("retained instruction binding reference identity does not match its Run");
   }
-  const root = getRun(runtime, reference.rootRunId);
+  const root = referenceRootRun(runtime, run, reference);
   if (
     root.workItemId !== run.workItemId ||
     !sameNullable(root.executionTaskId, run.executionTaskId) ||
@@ -269,16 +425,27 @@ export const readInstructionBindingRoot = (
   if (rootRef === null || canonicalJson(rootRef) !== canonicalJson(reference.binding)) {
     throw new TypeError("retained instruction binding reference does not resolve to its root evidence");
   }
-  const binding = parseStrictJson(readEvidenceRef(runtime, root.id, rootRef), InstructionBindingSchema);
+  const binding = parseBoundBinding(readEvidenceRef(runtime, root.id, rootRef));
   assertRootBindingIdentity(runtime, binding, root, approvalId);
   validateRetainedModels(binding);
-  const method = findBoundInstructionMethod(binding.methods, reference);
-  if (
-    reference.role !== run.role ||
-    reference.stage !== run.stage ||
-    (reference.version === 2 && method.model !== undefined)
-  ) {
+  const method = findBoundMethod(binding.methods, reference);
+  if (reference.role !== run.role || reference.stage !== run.stage) {
     throw new TypeError("retained reference does not identify the admitted Run method");
+  }
+  if (reference.version === 3) {
+    const project = bindingProjectIdentity(binding);
+    if (
+      project === null ||
+      reference.projectId !== project.projectId ||
+      reference.repositoryRoot !== project.repositoryRoot ||
+      canonicalJson(reference.model) !== canonicalJson(method.model) ||
+      !isProjectMethodOrigin(reference.modelOrigin) ||
+      reference.modelOrigin !== method.modelOrigin
+    ) {
+      throw new TypeError("v3 reference does not consume the root Project-qualified selection");
+    }
+  } else if (reference.version === 2 && method.model !== undefined) {
+    throw new TypeError("retained v2 reference requires an unbound historical root method");
   }
   return binding;
 };
@@ -316,14 +483,11 @@ export const resolveBoundInstructionMethod = (
     role: RunRole;
     qa: boolean;
   }>,
-): InstructionMethod => {
+): BoundInstructionMethod => {
   const binding = readInstructionBindingRoot(runtime, run, approvalId);
   const referenceRef = evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_REFERENCE_PATH);
   if (referenceRef !== null) {
-    const reference = parseStrictJson(
-      readEvidenceRef(runtime, run.id, referenceRef),
-      InstructionBindingReferenceSchema,
-    );
+    const reference = parseBoundReference(readEvidenceRef(runtime, run.id, referenceRef));
     if (
       reference.kind !== key.kind ||
       reference.stage !== key.stage ||
@@ -333,7 +497,7 @@ export const resolveBoundInstructionMethod = (
       throw new TypeError("retained instruction binding reference has the wrong method key");
     }
   }
-  return findBoundInstructionMethod(binding.methods, key);
+  return findBoundMethod(binding.methods, key);
 };
 
 /** The exact root binding EvidenceRef and root Run identity for a bound Run. */
@@ -345,8 +509,8 @@ export const instructionBindingEvidenceForRun = (
   if (direct !== null) return { ref: direct, rootRunId: run.id };
   const referenceRef = evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_REFERENCE_PATH);
   if (referenceRef === null) return null;
-  const reference = parseStrictJson(readEvidenceRef(runtime, run.id, referenceRef), InstructionBindingReferenceSchema);
-  return { ref: reference.binding, rootRunId: reference.rootRunId };
+  const reference = parseBoundReference(readEvidenceRef(runtime, run.id, referenceRef));
+  return { ref: reference.binding, rootRunId: referenceRootRun(runtime, run, reference).id };
 };
 
 /** Collect exact admitted-model observations, independently of a selected model claim. */
@@ -472,13 +636,21 @@ const proveLegacyRunModel = (
 const assertLegacyReferenceModelEvidence = (
   runtime: CoordinatorRuntime,
   run: Run,
-  reference: Extract<InstructionBindingReference, { version: 2 }>,
+  reference: Readonly<{
+    binding: EvidenceRef;
+    rootRunId: RunId;
+    model: OpenCodeModelRef;
+    modelOrigin: "LEGACY_PROVEN" | "LEGACY_DEFAULT";
+  }>,
 ): void => {
   const claims = legacyRunModelClaims(runtime, run, {
     ref: reference.binding,
     rootRunId: reference.rootRunId,
   });
-  if (claims.some((claim) => canonicalJson(claim) !== canonicalJson(reference.model))) {
+  if (
+    (reference.modelOrigin === "LEGACY_PROVEN" && claims.length === 0) ||
+    claims.some((claim) => canonicalJson(claim) !== canonicalJson(reference.model))
+  ) {
     throw new TypeError("legacy reference model disagrees with actual admission evidence");
   }
 };
@@ -500,10 +672,18 @@ export const resolveRetainedModelForRun = (
   const method = resolveBoundInstructionMethod(runtime, run, approvalId, key);
   const referenceRef = evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_REFERENCE_PATH);
   if (referenceRef !== null) {
-    const reference = parseStrictJson(
-      readEvidenceRef(runtime, run.id, referenceRef),
-      InstructionBindingReferenceSchema,
-    );
+    const reference = parseBoundReference(readEvidenceRef(runtime, run.id, referenceRef));
+    if (reference.version === 3) {
+      if (
+        method.model === undefined ||
+        !isProjectMethodOrigin(method.modelOrigin) ||
+        canonicalJson(reference.model) !== canonicalJson(method.model) ||
+        reference.modelOrigin !== method.modelOrigin
+      ) {
+        throw new TypeError("v3 Run reference does not consume its immutable Project model");
+      }
+      return { model: method.model, origin: projectOriginToInstructionOrigin(method.modelOrigin) };
+    }
     if (reference.version === 2) {
       validateLegacyReferenceSelection(runtime, run, reference);
       assertLegacyReferenceModelEvidence(runtime, run, reference);
@@ -511,7 +691,12 @@ export const resolveRetainedModelForRun = (
     }
   }
   if (method.model !== undefined && method.modelOrigin !== undefined) {
-    return { model: method.model, origin: method.modelOrigin };
+    return {
+      model: method.model,
+      origin: isProjectMethodOrigin(method.modelOrigin)
+        ? projectOriginToInstructionOrigin(method.modelOrigin)
+        : method.modelOrigin,
+    };
   }
   return {
     model: proveLegacyRunModel(runtime, run, instructionBindingEvidenceForRun(runtime, run)!, observedLegacyModel),
@@ -555,9 +740,7 @@ const priorLegacyRoleModel = (
     resolveBoundInstructionMethod(runtime, candidate, approvalId, key);
     const referenceRef = evidenceRefAtPath(runtime, candidate.id, INSTRUCTION_BINDING_REFERENCE_PATH);
     const reference =
-      referenceRef === null
-        ? null
-        : parseStrictJson(readEvidenceRef(runtime, candidate.id, referenceRef), InstructionBindingReferenceSchema);
+      referenceRef === null ? null : parseBoundReference(readEvidenceRef(runtime, candidate.id, referenceRef));
     if (reference?.version === 2) assertLegacyReferenceModelEvidence(runtime, candidate, reference);
     const next =
       reference?.version === 2
@@ -577,7 +760,15 @@ const priorLegacyRoleModel = (
 const validateLegacyReferenceSelection = (
   runtime: CoordinatorRuntime,
   run: Run,
-  reference: Extract<InstructionBindingReference, { version: 2 }>,
+  reference: Readonly<{
+    approvalId: ApprovalId;
+    kind: WorkItemKind;
+    stage: InstructionStage;
+    role: RunRole;
+    qa: boolean;
+    model: OpenCodeModelRef;
+    modelOrigin: "LEGACY_PROVEN" | "LEGACY_DEFAULT";
+  }>,
 ): void => {
   const prior = priorLegacyRoleModel(runtime, run, reference.approvalId, reference);
   if (
@@ -588,7 +779,11 @@ const validateLegacyReferenceSelection = (
   }
 };
 
-/** New reference to an unbound historical root: reuse exact prior admission, or the default for a new role only. */
+/**
+ * New reference to an unbound historical root: reuse the exact prior admission.
+ * A new role with no independent retained model evidence fails closed; the
+ * global `runtime.config.model` is never a fallback source.
+ */
 export const legacyReferenceSelection = (
   runtime: CoordinatorRuntime,
   run: Run,
@@ -601,12 +796,11 @@ export const legacyReferenceSelection = (
   }>,
 ): Readonly<{
   model: OpenCodeModelRef;
-  modelOrigin: "LEGACY_PROVEN" | "LEGACY_DEFAULT";
+  modelOrigin: "LEGACY_PROVEN";
 }> => {
   const prior = priorLegacyRoleModel(runtime, run, approvalId, key);
-  if (prior !== null) return { model: prior, modelOrigin: "LEGACY_PROVEN" };
-  if (runtime.config.model === null) throw new TypeError("new legacy role requires centralized default");
-  return { model: runtime.config.model, modelOrigin: "LEGACY_DEFAULT" };
+  if (prior === null) throw new TypeError("new legacy role requires independent retained model evidence");
+  return { model: prior, modelOrigin: "LEGACY_PROVEN" };
 };
 
 export const assertProviderBindingRoot = (
@@ -614,12 +808,47 @@ export const assertProviderBindingRoot = (
   run: Run,
   approvalId: ApprovalId | null,
   binding: Readonly<{ ref: EvidenceRef; rootRunId: RunId }>,
-): void => {
+): BoundProjectIdentity | null => {
   const retained = instructionBindingEvidenceForRun(runtime, run);
   if (retained === null || canonicalJson(retained) !== canonicalJson(binding)) {
     throw new TypeError("provider evidence does not identify the Run's retained binding");
   }
-  readInstructionBindingRoot(runtime, run, approvalId);
+  return bindingProjectIdentity(readInstructionBindingRoot(runtime, run, approvalId));
+};
+
+/**
+ * Provider boundary guard: a v3 Run's selected model must be the exact model
+ * retained in its root binding for that Run's method, and that binding's
+ * Project identity must match its WorkItem. No global or foreign-Project
+ * model can pass. Historical v1/v2 Runs keep their retained-evidence path.
+ */
+export const assertProviderProjectModel = (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  approvalId: ApprovalId | null,
+  binding: Readonly<{ ref: EvidenceRef; rootRunId: RunId }>,
+  selectedModel: RetainedModelSelection | null,
+): BoundProjectIdentity | null => {
+  const project = assertProviderBindingRoot(runtime, run, approvalId, binding);
+  if (project === null) return null;
+  if (selectedModel === null) throw new TypeError("v3 Run requires its retained Project model at the provider boundary");
+  const root = getRun(runtime, binding.rootRunId);
+  const rootBinding = readInstructionBindingRoot(runtime, root, approvalId);
+  if (bindingProjectIdentity(rootBinding) === null) {
+    throw new TypeError("v3 Run reference does not resolve to a Project-qualified root");
+  }
+  const admitted = rootBinding.methods.filter(
+    (method) => method.stage === run.stage && method.role === run.role,
+  );
+  if (
+    admitted.length === 0 ||
+    !admitted.some(
+      (method) => method.model !== undefined && canonicalJson(method.model) === canonicalJson(selectedModel.model),
+    )
+  ) {
+    throw new TypeError("provider model is not the Run's retained Project-qualified model");
+  }
+  return project;
 };
 
 export type CapturedModelSelection = Readonly<{
@@ -668,10 +897,7 @@ export const readRunModelSelection = (
   if (!hasInstructionBinding(runtime, run)) return [];
   const binding = readInstructionBindingRoot(runtime, run, approvalId);
   const referenceRef = evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_REFERENCE_PATH);
-  const reference =
-    referenceRef === null
-      ? null
-      : parseStrictJson(readEvidenceRef(runtime, run.id, referenceRef), InstructionBindingReferenceSchema);
+  const reference = referenceRef === null ? null : parseBoundReference(readEvidenceRef(runtime, run.id, referenceRef));
   const qa =
     approvalId === null
       ? false
@@ -685,7 +911,7 @@ export const readRunModelSelection = (
   const methods =
     reference === null
       ? binding.methods.filter((method) => method.stage === run.stage && method.role === run.role && method.qa === qa)
-      : [findBoundInstructionMethod(binding.methods, reference)];
+      : [findBoundMethod(binding.methods, reference)];
   if (methods.length !== 1 || methods[0]?.qa !== qa) {
     throw new TypeError("retained method does not identify the exact ordinary or QA Run");
   }
@@ -738,16 +964,30 @@ export type InstructionModelReadiness = Readonly<{
 }>;
 
 /**
- * Project the currently effective model selection for every existing
- * assignment and the retained selection of every admitted chain. This is a
- * pure read: it never re-resolves a retained selection, mutates admitted work,
- * replays a turn or changes the current configuration.
+ * The one Project-qualified readiness projection, released to Settings. The
+ * current effective value comes only from the S-01 pure selector for the exact
+ * registered ProjectId + canonical root; a missing selection stays local.
+ * Retained chains are filtered to that same Project and never re-resolved.
  */
 export const projectInstructionModelReadiness = (
   runtime: CoordinatorRuntime,
-  config: AgentInstructionsConfig,
+  config: AgentInstructionsConfigV3,
+  project: BoundProjectIdentity,
 ): InstructionModelReadiness => {
-  const configuredDefault = runtime.config.model;
+  const readiness = projectModelReadiness({
+    config,
+    projectId: project.projectId,
+    repositoryRoot: project.repositoryRoot,
+  });
+  const configuredDefault = readiness.configuredDefault;
+  const assignments: InstructionModelReadinessAssignment[] = readiness.assignments.map((assignment) => ({
+    kind: assignment.kind,
+    stage: assignment.stage,
+    role: assignment.role,
+    qa: assignment.qa,
+    selectedModel: assignment.selectedModel,
+    origin: assignment.origin,
+  }));
   const effectiveFor = (
     key: Readonly<{
       kind: WorkItemKind;
@@ -755,30 +995,32 @@ export const projectInstructionModelReadiness = (
       role: RunRole;
       qa: boolean;
     }>,
-  ): Readonly<{
-    model: OpenCodeModelRef;
-    origin: InstructionModelOrigin;
-  }> | null => {
+  ): Readonly<{ model: OpenCodeModelRef; origin: InstructionModelOrigin }> | null => {
     try {
-      return resolveEffectiveInstructionModel(config, key, configuredDefault);
+      const selected = selectProjectEffectiveMethod({
+        config,
+        projectId: project.projectId,
+        repositoryRoot: project.repositoryRoot,
+        ...key,
+        concernIds: null,
+        configuredDefault: null,
+        sha256Text: (text) => sha256(new TextEncoder().encode(text)),
+      });
+      if (selected.method.model === undefined) return null;
+      return {
+        model: selected.method.model,
+        origin: isProjectMethodOrigin(selected.modelOrigin)
+          ? projectOriginToInstructionOrigin(selected.modelOrigin)
+          : selected.modelOrigin,
+      };
     } catch {
       return null;
     }
   };
-  const assignments: InstructionModelReadinessAssignment[] = config.assignments.map((assignment) => {
-    const selected = effectiveFor(assignment);
-    return {
-      kind: assignment.kind,
-      stage: assignment.stage,
-      role: assignment.role,
-      qa: assignment.qa,
-      selectedModel: selected?.model ?? null,
-      origin: selected?.origin ?? "MISSING",
-    };
-  });
 
   const retainedChains: InstructionModelReadinessChain[] = [];
   for (const workItem of loadWorkItems(runtime.database)) {
+    if (workItem.projectId !== project.projectId || workItem.repositoryRoot !== project.repositoryRoot) continue;
     const runs = [...loadRunsForWorkItem(runtime.database, workItem.id)].sort((a, b) => a.attempt - b.attempt);
     const byId = new Map(runs.map((run) => [run.id, run]));
     const chainKeys = new Map<RunId, RunId | ExecutionTaskId>();
@@ -840,10 +1082,14 @@ export const projectInstructionModelReadiness = (
         const memberBinding = readInstructionBindingRoot(runtime, member, approvalId);
         if (stageChain) {
           const start = listRunEvents(runtime, member.id).find((event) => event.event.tag === "STAGE_STARTED");
-          if (
-            start?.event.tag !== "STAGE_STARTED" ||
-            memberBinding.legacyPredecessorRunId !== (start.event.continuedFromRunId ?? null)
-          ) {
+          if (start?.event.tag !== "STAGE_STARTED") {
+            throw new TypeError("retained STAGE binding disagrees with its continuation lineage");
+          }
+          const lineageOk =
+            memberBinding.version === 3
+              ? memberBinding.origin === "NEW_STAGE"
+              : memberBinding.legacyPredecessorRunId === (start.event.continuedFromRunId ?? null);
+          if (!lineageOk) {
             throw new TypeError("retained STAGE binding disagrees with its continuation lineage");
           }
           if (start.event.continuedFromRunId !== undefined) {
@@ -890,7 +1136,12 @@ export const projectInstructionModelReadiness = (
         );
         const retained =
           method.model !== undefined && method.modelOrigin !== undefined
-            ? { model: method.model, origin: method.modelOrigin }
+            ? {
+                model: method.model,
+                origin: isProjectMethodOrigin(method.modelOrigin)
+                  ? projectOriginToInstructionOrigin(method.modelOrigin)
+                  : method.modelOrigin,
+              }
             : selected.length === 0
               ? null
               : {

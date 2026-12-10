@@ -20,7 +20,7 @@ import {
   type ProviderOutputProjection,
   productiveRequestText,
 } from "../shell/opencode-turn.ts";
-import { assertCapturedModel, assertProviderBindingRoot, type RetainedModelSelection } from "./instruction-binding.ts";
+import { assertCapturedModel, assertProviderProjectModel, type RetainedModelSelection } from "./instruction-binding.ts";
 import { appendRunEvent, getRun, getRunEvent, listRunEvents } from "./run.ts";
 import {
   evidenceRefAtPath,
@@ -47,7 +47,9 @@ export const createInvocationEvidenceSink = (
 ): ProviderInvocationCapture => {
   const preparedRefs = new Map<string, EvidenceRef>();
   const submittedPrompts = new Map<string, "CONFIRMED" | "UNCONFIRMED">();
-  assertProviderBindingRoot(runtime, run, approvalId, binding);
+  // The retained Project-qualified selection is the only admissible source;
+  // there is no global or foreign-Project fallback at the transport boundary.
+  assertProviderProjectModel(runtime, run, approvalId, binding, selectedModel);
   const current = getRun(runtime, run.id);
   const trigger = getRunEvent(runtime, triggeringRunEventId);
   admittedProviderTurnTrigger(runtime, current, trigger);
@@ -254,7 +256,7 @@ export const readConfirmedProviderTurnEvidence = (
     throw new TypeError("current provider turn confirmation requires its exact contextual projection");
   }
   const currentProjection = projection ?? null;
-  assertProviderBindingRoot(runtime, run, approvalId, binding);
+  assertProviderProjectModel(runtime, run, approvalId, binding, selectedModel);
   const current = getRun(runtime, run.id);
   const trigger = getRunEvent(runtime, triggeringRunEventId);
   admittedProviderTurnTrigger(runtime, current, trigger);
