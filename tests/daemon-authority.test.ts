@@ -1,10 +1,28 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { durableDecisionCompletionIsAdmitted } from "../src/core/stage-admission.ts";
-import { type RunEvent, WorkItemSchema } from "../src/core/contracts.ts";
+import {
+  exactProjectSettings,
+  selectProjectEffectiveMethod,
+} from "../src/core/agent-instructions.ts";
+import {
+  AgentInstructionsConfigV3Schema,
+  OrderConfigV5Schema,
+  Sha256Schema,
+  type RunEvent,
+  WorkItemSchema,
+} from "../src/core/contracts.ts";
+import {
+  type BoundProjectIdentity,
+  projectInstructionModelReadiness,
+} from "../src/daemon/instruction-binding.ts";
+import { createCoordinatorRuntime } from "../src/daemon/runtime.ts";
+import { loadValidatedProjectManifest } from "../src/shell/project.ts";
+import { openOrderDatabase } from "../src/shell/sqlite.ts";
 
 import {
   createFakeOpenCode,
@@ -193,6 +211,167 @@ describe("daemon control plane", () => {
     expect(output.persistedLegacy).toEqual(prior);
     expect(output.conflictRejected).toBe(true);
     expect(output.foreignLegacyOwner).toBe(true);
+  });
+
+  it("S-UAT-04 exact root fence refuses foreign admission", async () => {
+    // Two distinct, real canonical Git roots with matching validated manifests.
+    const alphaRoot = createRepository("alpha");
+    const betaRoot = createRepository("beta");
+    const [alphaManifest, betaManifest] = await Promise.all([
+      loadValidatedProjectManifest(alphaRoot),
+      loadValidatedProjectManifest(betaRoot),
+    ]);
+    expect(alphaManifest.projectId).toBe("alpha");
+    expect(betaManifest.projectId).toBe("beta");
+
+    // Real daemon registration: exactly these two READY Projects and their
+    // separate external reference grants; no installation-global model/root.
+    const alphaRefs = tempDir("order-s-uat-04-alpha-refs-");
+    const betaRefs = tempDir("order-s-uat-04-beta-refs-");
+    const v5 = OrderConfigV5Schema.parse({
+      version: 5,
+      repositoryRoots: [alphaRoot, betaRoot],
+      projectReferences: [
+        { projectId: "alpha", repositoryRoot: alphaRoot, referenceRoots: [alphaRefs] },
+        { projectId: "beta", repositoryRoot: betaRoot, referenceRoots: [betaRefs] },
+      ],
+    });
+    const alpha = v5.projectReferences[0]!;
+    const beta = v5.projectReferences[1]!;
+    const state = tempDir("order-s-uat-04-fence-");
+    const database = openOrderDatabase(state);
+    const runtime = createCoordinatorRuntime(database, state, { ...process.env }, v5);
+    try {
+      // Strict v3 rows: distinct default/assignment models and distinct
+      // prompt/skill bytes for A and B, with no cross-Project fallback.
+      const shipped = JSON.parse(
+        readFileSync(new URL("../resources/agent-instructions.json", import.meta.url), "utf8"),
+      ) as {
+        skills: unknown[];
+        prompts: unknown[];
+        assignments: {
+          kind: string; stage: string; role: string; qa: boolean; promptId: string;
+        }[];
+      };
+      const builderKey = {
+        kind: "CHANGE", stage: "EXECUTION", role: "BUILDER", qa: false,
+      } as const;
+      const builderAssignment = shipped.assignments.find(
+        (assignment) =>
+          assignment.kind === builderKey.kind &&
+          assignment.stage === builderKey.stage &&
+          assignment.role === builderKey.role &&
+          assignment.qa === builderKey.qa,
+      );
+      if (builderAssignment === undefined)
+        throw new Error("S-UAT-04 fixture lost its builder assignment");
+      const alphaModel = { providerID: "opencode", id: "alpha-only-model" } as const;
+      const betaModel = { providerID: "opencode", id: "beta-only-model" } as const;
+      const alphaPrompt = "# Alpha step prompt\n\nOnly Project alpha uses this step text.\n";
+      const alphaSkill = "# Alpha engineering\n\nOnly Project alpha uses this method.\n";
+      const v3 = AgentInstructionsConfigV3Schema.parse({
+        version: 3,
+        skills: shipped.skills,
+        prompts: shipped.prompts,
+        assignments: shipped.assignments,
+        projectSettings: [
+          {
+            projectId: alpha.projectId,
+            repositoryRoot: alpha.repositoryRoot,
+            defaultModel: alphaModel,
+            assignmentOverrides: [],
+            assignmentModels: [{ ...builderKey, model: alphaModel }],
+            promptOverrides: [{ id: builderAssignment.promptId, markdown: alphaPrompt }],
+            skillOverrides: [{ id: "engineering", markdown: alphaSkill }],
+          },
+          {
+            projectId: beta.projectId,
+            repositoryRoot: beta.repositoryRoot,
+            defaultModel: betaModel,
+            assignmentOverrides: [],
+            assignmentModels: [{ ...builderKey, model: betaModel }],
+            promptOverrides: [],
+            skillOverrides: [],
+          },
+        ],
+      });
+      const sha256Text = (text: string) =>
+        Sha256Schema.parse(`sha256:${createHash("sha256").update(text, "utf8").digest("hex")}`);
+      const methodFor = (project: BoundProjectIdentity) =>
+        selectProjectEffectiveMethod({
+          config: v3,
+          projectId: project.projectId,
+          repositoryRoot: project.repositoryRoot,
+          ...builderKey,
+          concernIds: [],
+          configuredDefault: null,
+          sha256Text,
+        });
+
+      // Real daemon admission projections, not a browser mock: each Project
+      // reads only its own model/method and its own external reference grant.
+      const alphaReadiness = projectInstructionModelReadiness(runtime, v3, alpha);
+      const betaReadiness = projectInstructionModelReadiness(runtime, v3, beta);
+      expect(alphaReadiness.configuredDefault).toEqual(alphaModel);
+      expect(betaReadiness.configuredDefault).toEqual(betaModel);
+      const alphaModels = [
+        alphaReadiness.configuredDefault,
+        ...alphaReadiness.assignments.map((entry) => entry.selectedModel),
+      ];
+      const betaModels = [
+        betaReadiness.configuredDefault,
+        ...betaReadiness.assignments.map((entry) => entry.selectedModel),
+      ];
+      expect(alphaModels).toContainEqual(alphaModel);
+      expect(alphaModels).not.toContainEqual(betaModel);
+      expect(betaModels).toContainEqual(betaModel);
+      expect(betaModels).not.toContainEqual(alphaModel);
+
+      const alphaMethod = methodFor(alpha);
+      const betaMethod = methodFor(beta);
+      expect(alphaMethod.method.model).toEqual(alphaModel);
+      expect(betaMethod.method.model).toEqual(betaModel);
+      expect(alphaMethod.method.prompt.markdown).toBe(alphaPrompt);
+      expect(betaMethod.method.prompt.markdown).not.toBe(alphaPrompt);
+      const alphaSkillBytes = alphaMethod.method.skills.find(
+        (skill) => skill.id === "engineering",
+      )!;
+      const betaSkillBytes = betaMethod.method.skills.find(
+        (skill) => skill.id === "engineering",
+      )!;
+      expect(alphaSkillBytes.markdown).toBe(alphaSkill);
+      expect(betaSkillBytes.markdown).not.toBe(alphaSkill);
+      expect(alphaSkillBytes.sha256).not.toBe(betaSkillBytes.sha256);
+      expect(alpha.referenceRoots).toEqual([alphaRefs]);
+      expect(beta.referenceRoots).toEqual([betaRefs]);
+      expect(alpha.referenceRoots).not.toContain(betaRefs);
+      expect(beta.referenceRoots).not.toContain(alphaRefs);
+
+      // Exact root fence: a saved ProjectId reused at a different canonical
+      // root is refused by the real daemon projection and the core selector it
+      // consumes, in both directions.
+      const foreignAlpha: BoundProjectIdentity = {
+        projectId: alpha.projectId,
+        repositoryRoot: beta.repositoryRoot,
+      };
+      const foreignBeta: BoundProjectIdentity = {
+        projectId: beta.projectId,
+        repositoryRoot: alpha.repositoryRoot,
+      };
+      expect(() => projectInstructionModelReadiness(runtime, v3, foreignAlpha)).toThrow(
+        /identity fence/,
+      );
+      expect(() => projectInstructionModelReadiness(runtime, v3, foreignBeta)).toThrow(
+        /identity fence/,
+      );
+      expect(() => exactProjectSettings(v3, alpha.projectId, beta.repositoryRoot)).toThrow(
+        /identity fence/,
+      );
+      expect(() => methodFor(foreignAlpha)).toThrow(/identity fence/);
+      expect(() => methodFor(foreignBeta)).toThrow(/identity fence/);
+    } finally {
+      database.close();
+    }
   });
 
   it("U2-P08-RETAINED-BINDING-LEGACY-ROLE", () => {
