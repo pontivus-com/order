@@ -1050,7 +1050,7 @@ Presentation-local selection/editor/dirty state remains React component state. T
 
 #### Portable source location and discovery
 
-Productive `OrderConfig` v3 contains exact target `repositoryRoots` and STAGE `referenceRoots` only. WorkItem source location is project-owned inside the selected target repository under the resolved `pontivus-order.toml [workItems].root`, defaulting to `docs/order/work-items`. The exact contract is owned by [GW-DOC-CANONICAL-CONTRACTS §32](../contracts/canonical-contracts.md).
+The historical OrderConfig v3 contained exact target repositoryRoots and unscoped STAGE referenceRoots only; current productive v5 has the same exact registered repository identity and **Project-specific** reference grants under P6 §35.12. WorkItem source location remains project-owned under the selected manifest's workItems.root, defaulting to docs/order/work-items.
 
 The daemon reconciles only deterministic `<workItems.root>/<WorkItemId>/work-request.md` candidates for each exact configured repository. It does not recursively inspect unrelated Markdown and does not adopt a moved source path. Symlinks are not followed as source files or traversal boundaries.
 
@@ -1300,7 +1300,7 @@ Order runtime state remains outside the project repository under the existing Or
 
 ### 30.2 Productive configuration
 
-> Historical v3 cutover contract. The current configuration contract is v4 under §34.13; v3 remains migration input only.
+> Historical v3 cutover contract. Current productive configuration is v5 under P6 §35.12; v4 under §35.11 and v3 here are migration inputs only.
 
 The v3 cutover advanced `OrderConfig` to contain only:
 
@@ -1593,7 +1593,7 @@ OpenCode private credential database
 
 Order SQLite/configuration stores neither credential secrets nor a duplicate active-account selection.
 
-The active account is read from OpenCode each time account state is queried. The configured Order model remains owned by `OrderConfig.model` and is not rewritten by account activation.
+The active account is read from OpenCode each time account state is queried. Account activation does not edit any Project's persisted model selection; `OrderConfig.model` is not a productive target under the v5 contract.
 
 ### 31.2 Account-control process
 
@@ -1706,7 +1706,7 @@ Before passing the id to OpenCode, the daemon refreshes the projection and prove
 
 The shell calls only the pinned credential-activation operation. It then refreshes the integration projection and proves that the target id is now the first/active stored credential.
 
-The operation does not change `OrderConfig.model`.
+The operation does not change any Project-scoped model selection.
 
 A future productive Run starts a fresh provider process/session and performs the ordinary configured-model authentication/availability proof. Account switching does not bypass that preflight.
 
@@ -2103,9 +2103,9 @@ OrderConfig.repositoryRoots
   -> effective workItems.root
 ```
 
-No repository registry/database table is added. The **only** installation Project set is the currently configured `OrderConfig.repositoryRoots` resolved by `loadConfiguredProjects()` and the existing `ConnectedRepositoryState` READY/ATTENTION projection. `GET /api/projects` returns validated manifests for that configured set; Settings uses it together with connected-repository readiness to resolve exact eligible Project IDs. The source repository's own `pontivus-order.toml` declares only that checkout's identity, not an automatically connected internal Order Project or fallback ID. Effective workflow instruction selection is keyed to the current WorkItem's configured READY `projectId`; shipped default methods must be project-neutral, with optional selectors admitted only against real registered identities. Neither daemon nor UI may infer skill scope through product name, source checkout, hard-coded `order`, filesystem search or a separate configuration registry.
+No repository registry/database table is added. The **only** installation Project set is the currently configured `OrderConfig.repositoryRoots` resolved by `loadConfiguredProjects()` and the existing `ConnectedRepositoryState` READY/ATTENTION projection. `GET /api/projects` returns validated manifests for that configured set. Effective workflow prompt/skill/method choices and productive default/assignment models must resolve against the exact admitted WorkItem `projectId` and the Project-scoped Settings configuration; the shared skill/prompt catalog and provider model catalog do not create cross-Project choices. No source checkout becomes an internal Order Project. A Project with no concerns still admits Project-wide settings; unknown/unregistered/ATTENTION Projects cannot become new effective settings targets. The daemon and UI use the one installed registry and one pure effective-setting selector, not a product-name fallback, source manifest guess, browser registry or duplicate matching rule.
 
-Reference-root changes remain ordinary `OrderConfig.referenceRoots` mutations through the same expected-hash activation boundary. They are validated as canonical directories and retain STAGE-only read semantics; they never become target repositories or WorkItem source roots.
+Reference-root grants are v5 OrderConfig.projectReferences entries for an **exact registered READY Project**, changed only through the existing expected-SHA activation owner. Grant paths are validated, disjoint from all target Git roots and supplied to STAGE only for the admitted Run Project; old installation-global referenceRoots have no productive meaning.
 
 Connect repository:
 
@@ -2155,7 +2155,7 @@ Inputs are:
 
 - current `OrderConfig`;
 - validated connected repository states;
-- configured model preflight facts;
+- exact selected Project/assignment model readiness and provider preflight facts;
 - current safe `OpenCodeAccountState`;
 - exact installed-provider effective-instruction isolation capability required by `GW-DOC-OPENCODE-INTEGRATION-V1`.
 
@@ -2189,11 +2189,11 @@ The shell utility becomes a concise active-account/status shortcut that navigate
 
 ### 34.8 Model configuration architecture
 
-The configured model remains `OrderConfig.model`.
+The productive default model is **Project-scoped**, obtained by the existing instruction-configuration custody for the exact registered READY Project; no `OrderConfig.model` or shared assignment model may supply a productive default for a different Project. `OrderConfig` v4's model is historical upgrade input only under P6's v5 transition. WorkItem/Run project identity comes from the registered repository; individual assignment model choices may override that Project's explicit default, and immutable Run evidence retains the selected effective identity.
 
-Settings model changes use the same canonical OpenCode model listing/preflight capability already used by guided setup; they do not introduce a browser-maintained provider catalog.
+Settings model changes use the same canonical OpenCode model listing/preflight capability already used by guided setup, but select and save against the operator's exact READY Project through the existing serialized instruction-Settings expected-SHA mutation. The shared provider model catalog and OpenCode account remain installation-owned capabilities; they are not productive model selections.
 
-A proposed model is preflighted before runtime activation. Account selection remains semantically separate from model selection.
+A proposed Project model is preflighted before its Project-scoped save and again at each productive provider admission. A missing or unavailable model blocks only affected Project/role work; another Project is not substituted and no global default is consulted. Account selection remains semantically separate from every Project's model selection.
 
 ### 34.9 WorkItem source authoring architecture
 
@@ -2314,37 +2314,37 @@ Permanent tests must cover:
 
 The daemon must be able to serve authenticated Settings while configuration is valid but not productively ready.
 
-Config loading therefore does not fail merely because a previously proven external repository/reference path is currently missing or no longer proves the same Git/project identity. Stored v4 path identities remain readable; the settings/readiness owner performs live proof and classifies unavailable/invalid repositories/reference roots as attention/blocker state. Only malformed config bytes, invalid stored path syntax/duplication or state-root security violations are config-load failures.
+Current v5 config loading does not fail because a previously proven configured repository or Project-scoped reference path becomes unavailable; the Settings/readiness owner classifies exact Project attention and blocks affected new work. Historical v4 model/reference and repository paths remain readable only as protected migration evidence. Malformed config/path identity/security remains a structural failure.
 
-For `OrderConfig v4`:
+For productive OrderConfig **v5** (historical v4 remains migration input):
 
 - zero configured repositories is valid configuration state;
-- `model = null` is valid configuration state;
+- absent Project-specific default models are structurally valid but block affected new work lacking a Project assignment-specific model; there is no global productive model field;
 - repository/source reconciliation uses coherent-root admission under GW-DOC-CANONICAL-CONTRACTS §35.7; productive readiness remains a separate admission prerequisite;
-- provider/model preflight runs only when a model exists and a repository context required by that preflight can be resolved;
+- model preflight applies only to the exact Project/assignment model selected for the affected new productive Run; never substitute another Project or v4 model;
 - productive Run start/tick commands enforce readiness and return a canonical configuration blocker instead of crashing startup.
 
 The installer/update path reuses the same config owner.
 
 Update from 0.2.0/v3:
 
-1. preserve existing repository/model/reference choices exactly;
-2. convert config version 3 -> 4 deterministically;
+1. preserve the original exact repository/model/reference bytes and SHA as protected historical evidence; carry only existing registered repository roots into current v5 productive configuration, never globally apply the old model/references;
+2. perform any needed historical v3→v4 conversion, then current v4→v5 conversion plus separately approved per-registered-Project v3 instruction adoption without guessed Project choices;
 3. preserve the installation-owned OpenCode private state directory as part of state-root continuity;
 4. never import ambient/global OpenCode secrets;
-5. retain the existing v2 repository-document migration before final v4 activation where applicable;
+5. retain the existing v2 repository-document migration before final v5 activation where applicable;
 6. start the daemon even when post-update account readiness requires operator action;
-7. expose unresolved readiness through Settings instead of treating it as installation corruption.
+7. expose missing exact Project settings/readiness through authenticated Settings without treating an otherwise valid installation as corrupt or blocking an unrelated READY Project.
 
 Fresh installer admission consumes `GW-FR-007-GUIDED-PRODUCTIVE-BOOTSTRAP` and `GW-FR-079-PRODUCTIVE-INSTALLATION-READINESS` (including §2 historical ambiguity). Resolve one invocation-local established-installation decision before migration or staging. Inspect only the exact current or supported predecessor install root and its corresponding launcher/unit: regular readable `SOURCE_COMMIT` containing one lowercase 40-hex commit plus newline, `app/src/cli.ts`, `app/dist/index.html`, executable `runtime/bun/bin/bun`, executable launcher and regular user-service unit. Do not follow symlinks as proof or combine parts across roots; existing conflict checks remain authoritative. A complete footprint identifies a candidate deployment, not completed installation history: v0.2.0–v0.5.0 publish the identical marker before completion and its bytes cannot distinguish historical or newer publication semantics. Use the existing terminal-question boundary for every otherwise complete footprint, identifying its exact install root and asking whether installation admission previously completed (ordinary successful installation/update or explicitly reported committed with finalization incomplete) [y/N]. Only explicit y/yes, case-insensitive after trimming, confirms the established exemption; n/no, blank or unknown means fresh/unproven, other input is rejected and re-prompted, and cancellation/EOF/unavailable input stops before mutation. This consumes the history disposition owned by P3 §2, not a new current readiness test. Do not infer prior completion from liveness, marker, version, timestamps, config, account or database residue. Missing/malformed/partial footprint takes fresh/unproven admission or explicit recovery if existing conflict prevents safe continuation. Preserve valid retained configuration and private provider state; keep legacy migration permission independent of this decision. Use the resolved decision consistently for guided setup, readiness gating and operator-facing start/completion classification; broad footprint detection is restricted to migration/conflict/rollback. Fresh/unproven attempts consume the existing daemon-owned readiness query (P6 §35.3) after service activation and liveness; blocked or unproven observation fails the reversible transaction. Established update/recovery does not require productive readiness. Remove source-marker publication from staging for all attempts; the unchanged marker bytes are published only at the §2 installation commit boundary, not as retrospective proof of previous completion. No new installation-history marker, schema, alternate setup flow, CLI command or readiness owner; invocation custody is owned by §21.
 
-Permanent migration tests must prove v3 choices survive byte-for-semantic-value conversion, retained private OpenCode state remains in place, and missing account/repository/model conditions reach Settings rather than daemon startup failure.
+Permanent migration tests must prove unchanged exact historical v4 configuration and v1/v2 instruction preimage bytes/SHA, current v5/v3 Project settings with **no automatic global model, workflow or reference grant copy**, retained OpenCode state, explicit per-Project Settings adoption and readiness without daemon startup refusal.
 
 #### GW-TR-070-CONFIGURATION-CAPABLE-DAEMON-BOOT
 
-**Required behavior:** the daemon starts from structurally valid OrderConfig v4 even when repository/model productive prerequisites are absent, and exposes canonical readiness/Settings while blocking only affected productive commands.
+**Required behavior:** the daemon starts from structurally valid productive OrderConfig v5 when a registered Project's model/method configuration remains incomplete, serves Settings and blocks only the affected new productive work. Historical v4 is installer migration input and cannot act as a global model fallback.
 
-**Acceptance criterion:** already-installed or upgraded systems can reach authenticated Settings with zero repositories and/or no configured model; fresh installer success is forbidden in that state. Existing valid v3 choices migrate unchanged.
+**Acceptance criterion:** already-installed or upgraded systems can reach authenticated Settings with zero repositories and/or no READY Project model; fresh installer success is forbidden without an explicitly configured initial Project default. Valid historical v4 repository/reference choices migrate unchanged while its global model is retained only as protected pre-migration evidence until the operator chooses each Project model.
 
 **Failure/negative behavior:** daemon startup must not require fake/default repository/model values, silently reset existing config, or force already-installed recovery exclusively through installer prompts.
 

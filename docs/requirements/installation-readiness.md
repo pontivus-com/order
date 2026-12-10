@@ -34,7 +34,7 @@ For an **already-installed system**, productive readiness may later become incom
 Productive readiness requires, at minimum:
 
 1. at least one valid configured target repository;
-2. a valid configured model/provider selection;
+2. a valid model/provider selection explicitly configured for the initial registered READY Project, not an installation-global default;
 3. when the selected productive model requires an authenticated OpenCode account, at least one usable saved OpenCode account in Order's private OpenCode namespace;
 4. the selected OpenCode account/integration and exact provider pin must satisfy the trusted-integration/admission contract in `GW-DOC-OPENCODE-INTEGRATION-V1`;
 5. repository-local project/WorkItem configuration required by the selected target repository to be valid or to have an explicit recovery path.
@@ -129,8 +129,10 @@ Settings is the expected home for:
 
 1. **Repositories** — connected exact Git repositories, project identity, repository-owned WorkItem/lifecycle document location and repository readiness.
 2. **OpenCode accounts** — saved OpenCode login accounts in Order's private namespace, active account and account-management actions.
-3. **Model/provider configuration** — the productive model/provider selection and any future installation-global runtime choices owned by canonical configuration.
-4. **Workflow skills** — saved workflow-method bindings for actual connected Projects, with effective versus eligible skill preview; unavailable/disconnected targets remain inactive rather than silently re-bound.
+3. **Model/provider configuration** — the selected registered Project's productive default model and any assignment-specific model choices; provider capability/catalog observation is installation-wide, but no editable model selection or default silently applies across Projects.
+4. **Workflow configuration** — the selected registered Project's prompts, workflow assignments, required/optional skill references and Project-specific method content, with effective versus eligible preview. The shared Skills library supplies reusable definitions, not globally mutable Project bindings.
+
+Settings must require an explicitly selected currently registered Project before showing or saving a productive model, workflow assignment, prompt or skill binding; the same exact identity is passed to the daemon and Run admission. An ATTENTION/disconnected Project can be inspected for recovery but cannot receive new effective configuration. Changing one Project's settings has no effect on another, and an unconfigured Project has a clear Project-specific blocker rather than inheriting a model or saved workflow edit from an unrelated Project.
 
 The same canonical state powers installer/update readiness, Settings, shell mirrors and recovery guidance. Settings is not a second configuration authority.
 
@@ -144,10 +146,12 @@ Its primary sub-areas are:
 
 - **Repositories**
 - **OpenCode accounts**
-- **Model & runtime** (or the equivalent current provider/model concern)
-- **Workflow skills** (the existing Workflows Settings owner)
+- **Model & runtime** (Project-scoped model selection; installation-global provider/catalog capability and account state are read-only supporting facts)
+- **Workflow skills** (Project-scoped workflow prompt, assignment, skill-selection and method configuration; shared definitions remain in Skill library)
 
 These concerns are related because they determine installation-level productive capability, but they are not mixed into one long undifferentiated form.
+
+Project selection is a persistent explicit Settings context for Model & runtime and Workflows; an unselected or unavailable Project may show shared catalog definitions but cannot Save productive settings. The selected Project's exact ID/readiness is visible beside the controls and retained through navigation without copying or inventing a Project. A Project default model is configured separately for each READY Project; absent model blocks only that Project's new productive work. Changing the active OpenCode account never changes any Project's saved model choice.
 
 The Settings navigation remains in the settings/navigation region of the shell. Selecting a Settings sub-area changes only the primary settings content; it does not create WorkItem lifecycle state or alter unrelated configuration.
 
@@ -164,7 +168,7 @@ Each connected repository entry shows, in ordinary operator language:
 - whether it is the current queue/creation context;
 - actions appropriate to that repository's state.
 
-A repository is connected only when Order has validated an exact Git top-level root and its current manifest/configuration against `OrderConfig.repositoryRoots`. A checkout merely containing `pontivus-order.toml` is not an installed connection, and Order has **no implicit internal `order` Project**. Workflow Skills settings must use this same registered Project inventory and READY/ATTENTION status; an unready/disconnected Project remains visible as an inactive saved-binding target rather than being substituted by another Project.
+A repository is connected only when Order has validated an exact Git top-level root and its manifest against OrderConfig.repositoryRoots. An unconnected checkout does not register a Project, and there is no internal Order Project. All productive model/workflow/skill settings and **STAGE external reference grants** bind to that registered Project's exact identity; Project-specific reference roots are managed through the existing repository/Settings expected-SHA owner. ATTENTION/disconnected settings remain visible/inactive, never silently rebound.
 
 Connecting a repository is an explicit operator action. In a configured installation the repository inventory exposes **Add repository** as the action for adding another target; it does not leave an always-open field labeled "Connect target repository" that can be mistaken for editing/replacing the current repository. Activating Add repository opens the bounded add flow, and Order validates the candidate root before adding it to productive configuration. Filesystem search, parent-directory guessing and implicit adoption are not acceptable connection mechanisms.
 
@@ -207,7 +211,7 @@ It shows:
 
 The compact account control in the application shell is a current-state/quick-access affordance, not a second account-management implementation. Full account configuration belongs to Settings.
 
-Account configuration does not change repository selection or configured model/provider identity.
+Account configuration does not change repository selection or any Project's selected provider/model identity.
 
 ### 7.5 Configuration information hierarchy
 
@@ -256,7 +260,7 @@ A successful update reports any configuration that still requires operator actio
 
 **Required behavior:** Order makes successful fresh-install completion contingent on the productive-bootstrap requirements owned by `GW-FR-007-GUIDED-PRODUCTIVE-BOOTSTRAP`, while separately supporting explicit post-install/update recovery when readiness later becomes incomplete. The selected OpenCode account is an explicit trusted integration under `GW-FR-105-PRODUCTIVE-MODEL-CONTEXT-AUTHORITY-CLOSURE`; provider-native Library/MCP semantics do not create a separate readiness blocker.
 
-**Acceptance criterion:** a fresh installation does not report success until the required OpenCode account, valid target repository, valid model selection and productive daemon/readiness conditions are satisfied. After installation, if one of those conditions is lost or an update leaves an unresolved recoverable condition, the workbench remains usable for setup/recovery and affected productive Runs remain blocked. A usable selected account may contribute its trusted Console integration context without additional operator setup.
+**Acceptance criterion:** a fresh installation does not report success until the required OpenCode account, valid initial target repository, that Project's explicit usable model selection and productive daemon/readiness conditions are satisfied. Other connected Projects may require their own model configuration; they must show individual readiness blockers without excluding a separately READY Project. An established installation with incomplete Project settings remains configuration-capable.
 
 **Failure/negative behavior:** mandatory fresh-install setup must not be deferred past reported installer success, including on retry or unresolved installation history under §2. Post-install unresolved readiness must not appear only as an internal daemon error, empty unexplained workbench, downstream provider/workflow failure, or a falsely READY state.
 
@@ -287,19 +291,19 @@ A successful update reports any configuration that still requires operator actio
 
 ### GW-FR-091-FIRST-CLASS-INSTALLATION-CONFIGURATION
 
-**Required behavior:** Order provides one globally reachable Settings area as the sole ordinary application-level home for connected repositories/document locations, saved OpenCode accounts and model/provider configuration, backed by the same canonical state used by install/update/runtime readiness.
+**Required behavior:** Order provides one globally reachable Settings area for the installed connected repositories and OpenCode accounts, plus strictly per-registered-Project model and workflow/skill settings. These share the canonical existing configuration custody and Project registry; there is no second Settings database, implicit default Project or cross-Project editable selector.
 
-**Acceptance criterion:** an operator can predictably inspect and configure installation-level productive settings from one application area without returning to installer-only terminal flows, hunting across workflow screens or editing hidden state files.
+**Acceptance criterion:** an operator can manage installation-global accounts/repository inventory and independently select each registered READY Project's model, workflow methods/skills/prompts and STAGE reference roots from one Settings area, without terminal editing, another Project registry or hidden global effective defaults.
 
 **Failure/negative behavior:** essential configuration must not be split across unrelated drawers, WorkItem screens, implicit defaults, installer-only prompts, shell popovers with competing management logic or browser-local duplicate state.
 
 ### GW-FR-095-CENTRALIZED-APPLICATION-SETTINGS
 
-**Required behavior:** every installation-global configurable concern has one primary owner under Settings; other surfaces may display current state or navigate to Settings but do not provide duplicate full-management flows.
+**Required behavior:** installation-global capabilities (repository registry, OpenCode accounts/provider catalog, shared definition library) have one Settings owner, while every productive model, workflow/skill/prompt/content or STAGE reference choice is saved and rendered **only for an explicitly selected registered READY Project**. Other surfaces may inspect or navigate to those settings but cannot mutate a second owner or bypass Project selection.
 
-**Acceptance criterion:** repository, account and model/runtime management are discoverable from a stable Settings navigation structure, and a user can predict where future application-level configuration belongs.
+**Acceptance criterion:** repository, account and Project-specific model/runtime/workflow/skill management are discoverable through stable Settings navigation; productive editors require explicit selected READY Project context instead of one mutable installation-wide model.
 
-**Failure/negative behavior:** application-level settings must not be independently managed from WorkItem inspectors, workflow pages, transient popovers, first-run-only screens or duplicated settings dialogs.
+**Failure/negative behavior:** Project-relevant settings must not be independently managed from WorkItem inspectors, workflow pages, transient popovers, first-run-only screens or duplicated dialogs; no shared mutable model, prompt/assignment, skill selection, source grant or implicit internal Project may override the actual selected repository Project.
 
 ### GW-FR-092-CONNECTED-REPOSITORY-CONFIGURATION
 
@@ -357,7 +361,7 @@ P4/P6 and implementation work must resolve, without changing the functional beha
 
 **Required behavior:** all saved OpenCode accounts remain available and the operator can switch the active account without deleting/re-authenticating the others.
 
-**Acceptance criterion:** switching from account A to B and later back to A changes only the active saved OpenCode account; the configured model/provider remains unchanged.
+**Acceptance criterion:** switching from account A to B and later back to A changes only the active saved OpenCode account; each registered Project's model configuration remains unchanged.
 
 **Failure/negative behavior:** account switching must not be implemented as provider switching, destructive logout/re-login, per-WorkItem credential state or an Order-owned duplicate credential store.
 

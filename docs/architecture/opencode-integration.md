@@ -87,11 +87,11 @@ Sessions never cross Order Runs, lifecycle stages, work items, or builder/review
 
 ## 5. Exact model binding
 
-Order never relies on OpenCode's default-model fallback.
+Order never relies on OpenCode's default-model fallback. Every productive invocation first proves the exact registered WorkItem Project and the effective per-Project/assignment model; missing Project selection or unavailable model is an actionable admission blocker, not a reason to choose an installation-wide model.
 
 For every new or replacement session Order creates the session for the exact workspace, calls V2 `switchModel` with the configured provider/model, reads session state back, proves the selected model exactly matches, installs permissions, and only then admits a prompt.
 
-There is one configured Order provider/model in v1. Its exact `providerID` and model `id` come from the canonical persisted Order configuration established by guided setup. `PONTIVUS_ORDER_OPENCODE_MODEL` is not a productive configuration source. Dynamic/per-stage routing is outside v1.
+The productive provider/model is resolved **for the Run's exact registered READY Project** from that Project's explicit default or exact assignment-specific selection, then frozen in the existing binding. The provider catalog and active saved account are installation-wide capabilities, **not** globally effective model choices. There is no internal Order Project, implicit default model, cross-Project fallback or dynamic model guess; a Project without a selected usable model blocks its new productive admission while other READY Projects continue. Legacy retained bindings use their recorded model and never current Settings. `PONTIVUS_ORDER_OPENCODE_MODEL` is not a productive configuration source.
 
 ## 6. Permission profiles
 
@@ -221,7 +221,7 @@ The bound OpenCode `v2.4.4` account model supports multiple saved credentials fo
 For Order's configured OpenCode Go work, account switching therefore means:
 
 ```text
-configured model/provider remains unchanged
+every registered Project's saved model/provider selection remains unchanged
                 +
 active saved OpenCode Console account changes
                 ↓
@@ -270,7 +270,7 @@ At most one OpenCode account mutation/login attempt may be active at a time.
 
 A successful account switch affects only subsequent provider/session creation. Existing completed Run evidence is never relabeled as having used the new account.
 
-A productive Run continues to perform the existing exact configured model/authentication preflight. If the newly selected account cannot use the configured OpenCode Go model, the Run fails preflight with the normal provider-auth/model-availability failure rather than silently changing provider/model.
+A productive Run continues to perform the existing exact **Project-bound** model/authentication preflight. If a newly selected account cannot use the Run's retained model, the Run fails the existing provider preflight without changing the Project's model or substituting another Project's choice.
 
 ### 12.4 CLI compatibility
 

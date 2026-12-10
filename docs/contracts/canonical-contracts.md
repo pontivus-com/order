@@ -1405,7 +1405,7 @@ type OrderConfig = Readonly<{
 
 The canonical Zod schemas for these concepts live in `src/core/contracts.ts`; no CLI/installer/daemon copy or DTO shape exists.
 
-The productive config is UTF-8 JSON at `<order-state>/config.json`. It is written only through the canonical configuration effect owner using owner-only atomic replacement. The installer/CLI guided setup and the authenticated Settings mutation boundary both call that same owner; neither owns a second config shape or writer. Missing or invalid config is a startup/setup failure, never an environment/default fallback.
+The productive config is versioned UTF-8 JSON at the installed stateRoot/config.json; **current v5** shape and authoritative Project reference grants are specified by §35.12. Historical v4 grammar retained above is migration input only. Physical writes remain under the existing owner-only atomic replacement and Settings expected-hash activation; no secondary config file, browser producer or environment/default fallback.
 
 Config v4 invariants:
 
@@ -1419,11 +1419,11 @@ Config v4 invariants:
 - every configured target repository and reference root is pairwise path-disjoint after canonical resolution, so STAGE external-reference permission cannot re-enter a target repository outside its admitted provider workspace;
 - WorkItem source/document location is resolved inside each selected repository through §32, never through OrderConfig.
 
-Config v4 is the current daemon/ordinary CLI contract. Config v3 is accepted only by the bounded v3→v4 configuration migration in §35.11; config v2 remains accepted only by the installer-owned v2→v3 document migration followed immediately by v3→v4 conversion. A valid but non-productive v4 configuration with `model = null` and/or no target repositories may exist for configuration-capable daemon startup, authenticated Settings repair/recovery, explicit post-install reconfiguration, or as a transient rollback-safe installer state. **The productive fresh installer may not report success or hand ordinary use to Settings while required first-run repository/OpenCode-account/model choices remain incomplete; it must continue the installer-owned guided setup required by `GW-FR-007-GUIDED-PRODUCTIVE-BOOTSTRAP` and `GW-TR-007-GUIDED-PRODUCTIVE-BOOTSTRAP` before successful completion.** Broad parent roots are never recursively crawled or guessed into a project catalog.
+Config v4 is retained only as historical/migration input under §35.11; the current daemon/ordinary CLI contract is v5 in §35.12. Legacy v4 model and unscoped reference roots never supply productive values under v5. The installer retains exact old-state evidence for explicit per-Project adoption or separately approved recovery without copying settings to every configured Project.
 
 For each STAGE OpenCode session, reference-root permissions retain the existing deny-first exact `external_directory` semantics. Target repositories and the WorkItem root do not become generic external-reference permissions.
 
-There is at most one configured model. `model = null` means configuration is incomplete; productive OpenCode-backed work is blocked until Settings or guided setup selects and preflights one model. Dynamic/per-stage model routing remains outside this release.
+Under current §35.12 there is no installation-global productive model. Every new Run resolves its model through its exact registered READY Project's explicit default or assignment-specific selection, without fallback to v4 model or another Project. Historical v4's singular model remains migration evidence only.
 
 Host-edge environment remains deliberately narrow:
 
@@ -1526,7 +1526,7 @@ The exact v1 OpenCode server/client pins are owned by `GW-DOC-EXTERNAL-FACTS`. O
 
 Before productive use, Order also proves the repository `AGENTS.md` set is already resolved material P1 authority as required by [GW-DOC-OPENCODE-INTEGRATION-V1 §3](../architecture/opencode-integration.md).
 
-For every new/replacement session Order creates the session at the exact Run workspace, switches to `OrderConfig.model`, reads model state back, installs the exact §22/§7 permission profile and only then updates `providerSessionId`.
+For every new/replacement session Order creates the session at the exact Run workspace, switches to the model retained in that Run's immutable Project-specific instruction binding, reads actual model state back, installs the exact §22/§7 permission profile and only then updates providerSessionId. A replacement never consults current Settings or a historical installation-global default.
 
 Only one productive prompt is admitted at a time per session. The triggering Order RunEvent is persisted before prompt admission. The OpenCode prompt id remains the deterministic shell projection:
 
@@ -2385,7 +2385,7 @@ Browser/source creation writes exactly the computed `SOURCE` path, never a calle
 
 ### 32.4 OrderConfig v3
 
-> Historical v3 cutover contract. The current runtime configuration contract is v4 under §35.11; this section remains authoritative only for v3 migration input.
+> Historical v3 cutover contract. The current runtime configuration contract is v5 under §35.12; v4 under §35.11 and v3 here remain migration inputs only.
 
 ```ts
 const OrderConfigSchema = z.strictObject({
@@ -2398,7 +2398,7 @@ const OrderConfigSchema = z.strictObject({
 
 All existing repository/reference-root invariants remain. `workItemRoot` is removed.
 
-At the v3 cutover, ordinary productive runtime accepted only config v3 and v2 was installer-owned migration input. Current runtime behavior is superseded by §35.11.
+At the historic v3 cutover, ordinary productive runtime accepted only config v3 and v2 was installer-owned migration input. Current runtime behavior is superseded by §35.12.
 
 ### 32.5 SQLite schema v3
 
@@ -2799,7 +2799,7 @@ The daemon passes only that proven credential id to the pinned OpenCode credenti
 
 Removing the active account is permitted only when no productive Run is active. OpenCode determines the remaining active connection, if any; Order does not silently activate a replacement credential. The returned `OpenCodeAccountState` is authoritative.
 
-Removing the final account is valid and intentionally yields an account-required readiness blocker for productive OpenCode work. Removal never changes `OrderConfig.model`.
+Removing the final account is valid and intentionally yields an account-required readiness blocker for productive OpenCode work. Removal does not alter any Project's saved model choices.
 
 ### 33.6 Add-account login
 
@@ -2908,7 +2908,7 @@ Permanent integration/browser tests must prove:
 
 - three saved OAuth accounts can coexist in the private OpenCode namespace;
 - account query returns all three labels/opaque ids and exactly one active account when an OAuth account is active;
-- switching A -> B -> A preserves all accounts and never changes `OrderConfig.model`;
+- switching A -> B -> A preserves all accounts and never changes any Project's default or assignment model;
 - no secret credential value/metadata reaches Order HTTP/browser state;
 - implementation never calls `credential.list` for the account manager;
 - Add account drives the pinned `opencode`/`device` OAuth attempt and stores the requested label;
@@ -3243,7 +3243,7 @@ const ConnectedRepositoryStateSchema = z.strictObject({
 
 `repositoryRoot` is exact canonical Git top-level identity and remains available even when the manifest has drifted invalid. When `status === "READY"`, `projectId`, `workItemsRoot` and `manifestSha256` are non-null and describe the current validated manifest/effective document root. In `ATTENTION`, fields that cannot be proven are null and `attention` identifies the configuration defect. The projection does not copy the full project manifest into a new settings-owned shape. A document-root migration whose selected tree/manifest/current persisted source-path agreement or required post-commit source convergence cannot be proved reports ATTENTION with WORKITEM_ROOT_INVALID and the applicable source or operational diagnostic; retain proved fields, null only unproved fields. A proved root with only scheduler rearm failure is not an invalid root. Admission and isolation are governed by §35.7; this is derived observation, not a persisted quarantine state.
 
-The existing project catalog remains authoritative for real manifest concerns, authority and verification. Effective instruction bindings use the **same** currently configured READY Project identity and, for concern-scoped references, validated manifest concern IDs plus the WorkItem/task's resolved concern set. The existing saved instruction document and expected-SHA Settings transaction remain the only binding configuration owner; inactive saved references retain their original identities without being applied to another registered Project. The browser may not invent a built-in Project, reconstruct registration from source examples or persist a parallel Project/skills registry.
+The existing project catalog remains authoritative for manifest concerns, authority and verification. Every editable productive workflow prompt, required/conditional method selection, Project-specific content and model choice must carry the exact currently registered READY ProjectId; STAGE external-reference grants are Project-specific. The shared catalog and shipped assignment templates remain reusable definitions but no editable shared assignment/model may change another Project's effective configuration. An old saved unregistered Project reference is retained inactive, never rebound. One canonical Project inventory and existing Settings expected-SHA custody are reused; no shadow registry or DTO.
 
 ### 35.3 Installation readiness projection
 
@@ -3254,17 +3254,26 @@ const InstallationReadinessBlockerSchema = z.enum([
   "REPOSITORY_REQUIRED",
   "REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION",
   "MODEL_INVALID",
-  "REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION",
   "OPENCODE_ACCOUNT_REQUIRED",
 ]);
-
+const ProjectProductiveReadinessSchema = z.strictObject({
+  projectId: ProjectIdSchema,
+  ready: z.boolean(),
+  blockers: z.array(z.enum([
+    "PROJECT_CONFIGURATION_REQUIRED",
+    "PROJECT_MODEL_REQUIRED",
+    "PROJECT_MODEL_UNAVAILABLE",
+    "PROJECT_REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION",
+  ])).readonly(),
+});
 const InstallationReadinessSchema = z.strictObject({
   ready: z.boolean(),
   blockers: z.array(InstallationReadinessBlockerSchema).readonly(),
+  projects: z.array(ProjectProductiveReadinessSchema).readonly(),
 });
 ```
 
-`ready === true` iff `blockers.length === 0`.
+The installation-global ready flag reports common infrastructure/installer readiness; MODEL_INVALID is a bootstrap blocker only when no configured READY Project has an explicitly usable productive model. Each project row is keyed to one currently registered manifest identity and reports its own exact model/configuration/reference blockers; a Project's readiness is true iff its own blockers are empty and the common capability prerequisites are satisfied. A failed Project must not exclude another independently READY Project from productive admission. Fresh installer success also requires its explicitly selected initial Project row to be READY, not merely an authenticated daemon. Project rows are not persisted or inferred by the browser.
 
 
 The daemon is the single readiness-policy owner. The browser and installer do not reconstruct readiness from separate repository/account/model queries. The existing `GET /api/settings/readiness` returns the same canonical `InstallationReadiness` to an authenticated browser session or a valid daemon Bearer header for the installed local process/installer read. Missing or invalid authentication is rejected; no other Settings endpoint gains Bearer admission. Public `/api/health` remains liveness/version only. The installer uses the already-proven loopback bind, existing owner-only daemon token and no redirects; it parses the canonical schema and requires `ready === true` and zero blockers. Inconsistent/malformed bytes, unavailable response or any blocker fail fresh installation. This read performs no lifecycle, configuration, account or repository mutation and exposes no credential values.
@@ -3284,13 +3293,9 @@ const DisconnectRepositorySchema = z.strictObject({
   repositoryRoot: AbsoluteDirectoryPathSchema,
 });
 
-const UpdateConfiguredModelSchema = z.strictObject({
-  expectedConfigSha256: Sha256Schema,
-  model: OpenCodeModelRefSchema,
-});
-
 const UpdateReferenceRootsSchema = z.strictObject({
   expectedConfigSha256: Sha256Schema,
+  projectId: ProjectIdSchema,
   referenceRoots: z.array(AbsoluteDirectoryPathSchema).refine(unique).readonly(),
 });
 
@@ -3303,7 +3308,7 @@ const MigrateWorkItemDocumentRootSchema = z.strictObject({
 
 There is no generic browser command that posts an arbitrary replacement `OrderConfig`, raw project-manifest object or TOML text.
 
-Repository connect/disconnect, model and STAGE reference-root mutations produce a new validated `OrderConfig` snapshot through the one configuration owner. Document-root migration mutates the repository-owned project manifest through the project-manifest owner and does not add a document-root field to `OrderConfig`.
+Repository connect/disconnect and **Project-scoped** STAGE reference-root mutations produce validated v5 OrderConfig snapshots through the one configuration owner. Project default/assignment model edits go exclusively through the saved instruction document's exact Project row and expected-SHA writer; there is no global model command or fallback. Document-root migration stays owned by the selected repository manifest, not OrderConfig.
 
 ### 35.5 Configuration activation contract
 
@@ -3314,7 +3319,7 @@ The daemon owns one serialized configuration-activation boundary:
 1. prove no active Run or account-login/account-mutation operation conflicts with reconfiguration;
 2. verify the expected config hash;
 3. build and fully validate the proposed immutable `OrderConfig`;
-4. preflight configured repositories and the selected OpenCode model against the proposed configuration;
+4. preflight the configured repository identities and the specific Project's proposed STAGE external-reference grants against the proposed v5 configuration; Project models are validated separately at their Project-keyed instruction Settings transaction and again at retained Run/provider admission, not via a global OrderConfig model;
 5. quiesce the current coordinator scheduler;
 6. construct a candidate `CoordinatorRuntime` over the same canonical database/state root using the proposed immutable config;
 7. reconcile canonical repository sources under that candidate;
@@ -3434,8 +3439,8 @@ Authenticated same-origin Settings endpoints are limited to canonical queries/co
 - installation readiness;
 - connected repositories;
 - connect/disconnect repository;
-- update configured model;
-- update STAGE reference roots;
+- update a selected registered READY Project's default/assignment model through the existing versioned instruction-Settings expected-SHA command (remove the installation-global model mutation);
+- update STAGE reference roots for an exact selected READY Project through the existing versioned OrderConfig expected-SHA command;
 - migrate repository document root.
 
 The server remains transport-only and calls daemon command/query owners. UI `http.ts` parses canonical P6 schemas and owns no configuration policy.
@@ -3455,11 +3460,11 @@ At minimum:
 No failure path silently falls back to another repository, model, account or document root.
 
 
-### 35.11 OrderConfig v4 and bounded v3 migration
+### 35.11 Historical OrderConfig v4 and bounded v3 migration
 
 The first-class Settings/readiness design requires the daemon to start while installation configuration is incomplete. Config v3 cannot represent that state because it requires a model and at least one repository.
 
-The current contract is therefore:
+The historical v4 contract, retained solely as explicit migration input for the v5 contract in §35.12, was:
 
 ```ts
 const OrderConfigSchema = z.strictObject({
@@ -3475,7 +3480,7 @@ Config v4 distinguishes:
 - **valid configuration state** — the file is structurally/canonically valid and the daemon may start;
 - **productive readiness** — derived separately by `InstallationReadiness`.
 
-A v4 config with zero repositories and/or `model = null` is valid but not productively ready.
+A historical v4 config with zero repositories and/or model = null was structurally valid but not productively ready. Under v5, a missing model is reported against the specific registered Project rather than as a global productive default.
 
 Reading an existing v4 config validates its schema, stored path syntax/uniqueness and state-root separation without requiring every configured external path to be currently reachable. Exact realpath/Git-root/directory proof is mandatory when a root is added or changed and is repeated by readiness before productive use. This preserves the last configured identity so Settings can repair/remove a path that later disappears or drifts.
 
@@ -3488,7 +3493,7 @@ v3.referenceRoots -> v4.referenceRoots unchanged
 version 3 -> 4
 ```
 
-No semantic choices are introduced and no existing repository/model selection is reset.
+No semantic choices were introduced at the historical v3→v4 migration. The subsequent v4→v5 transition in §35.12 does not copy an old model or reference root to any Project without authorization.
 
 A configuration-capable daemon/recovery flow may persist:
 
@@ -3503,7 +3508,7 @@ A configuration-capable daemon/recovery flow may persist:
 
 as a valid non-productive configuration so authenticated Settings can expose and repair readiness blockers. Fresh installation may use this shape only as an intermediate rollback-safe state, subject to `GW-FR-007-GUIDED-PRODUCTIVE-BOOTSTRAP` and `GW-FR-079-PRODUCTIVE-INSTALLATION-READINESS`. Its required readiness observation is §35.3; installation classification, commit, rollback and finalization are owned by `GW-DOC-TECHNICAL-ARCHITECTURE` §§2/34.13. An established update/recovery may remain configuration-capable; neither config validity nor retained bytes constitute proof of prior successful installation.
 
-Daemon startup under incomplete v4 configuration:
+Historical v4 daemon startup under incomplete configuration performed the following; v5 startup and per-Project readiness supersede this policy:
 
 - validates the config file;
 - opens canonical state/database/session infrastructure;
@@ -3515,6 +3520,61 @@ Daemon startup under incomplete v4 configuration:
 
 It must not fabricate defaults merely to reach ready state.
 
+
+### 35.12 Current Project-scoped productive configuration and admission
+
+**Project and custody.** Current productive OrderConfig is v5. The only Project registration source remains the exact configured repository roots plus validated manifest identities; there is no internal Order Project or second Project registry. The global OpenCode credential/account and provider-model catalog are installation capabilities, not effective Project choices. Editable productive configuration always resolves against one exactly registered READY Project.
+
+~~~ts
+const OrderConfigV5Schema = z.strictObject({
+  version: z.literal(5),
+  repositoryRoots: z.array(AbsoluteDirectoryPathSchema).refine(unique).readonly(),
+  projectReferences: z.array(z.strictObject({
+    projectId: ProjectIdSchema,
+    repositoryRoot: AbsoluteDirectoryPathSchema,
+    referenceRoots: z.array(AbsoluteDirectoryPathSchema).refine(unique).readonly(),
+  })).readonly(),
+});
+~~~
+
+Project reference-grant rows have unique Project IDs and record the current exact canonical repositoryRoot as an identity fence, not a second registration authority. A new/changed grant requires that exact READY connected repository/manifest pair; a different root later using the same ProjectId cannot reactivate an old grant without explicit operator re-adoption. Previously saved disconnected rows remain literal and inactive. Reference paths must be current, canonical, and disjoint from **all** configured target repositories. STAGE is granted external_directory access only to the admitted Run Project's explicit roots; an absent grant means no external roots. No installation-global reference root can leak to another Project.
+
+**One saved instruction-Settings owner.** The existing stateRoot/agent-instructions.json expected-SHA whole-document owner remains the only productive workflow configuration writer. Its current v3 branch reuses existing closed skill/prompt/assignment/model-reference/Markdown schemas, with strict Project-scoped overrides:
+
+~~~ts
+const ProjectWorkflowSettingsSchema = z.strictObject({
+  projectId: ProjectIdSchema,
+  repositoryRoot: AbsoluteDirectoryPathSchema,
+  defaultModel: OpenCodeModelRefSchema.nullable(),
+  assignmentOverrides: z.array(InstructionAssignmentSchema).readonly(),
+  assignmentModels: z.array(InstructionAssignmentModelRefSchema).readonly(),
+  promptOverrides: z.array(z.strictObject({
+    id: NonEmptyNoNulStringSchema,
+    markdown: InstructionMarkdownSchema,
+  })).readonly(),
+  skillOverrides: z.array(z.strictObject({
+    id: NonEmptyNoNulStringSchema,
+    markdown: InstructionMarkdownSchema,
+  })).readonly(),
+});
+const AgentInstructionsConfigV3Schema = z.strictObject({
+  version: z.literal(3),
+  skills: z.array(InstructionSkillV2Schema).readonly(),
+  prompts: z.array(InstructionPromptSchema).readonly(),
+  assignments: z.array(InstructionAssignmentSchema).readonly(),
+  projectSettings: z.array(ProjectWorkflowSettingsSchema).readonly(),
+});
+~~~
+
+The library of skill/prompt definitions and the 22 packaged template assignments are reusable source material, **not installation-wide editable effective workflows**. The shipped source has 22 skill definitions, 13 prompts, 22 assignment keys, 41 required skill placements and zero default Project bindings. New productive settings may only modify an exact Project's projectSettings entry; the shipped catalog/assignment templates cannot be mutated to alter another Project. A global skill-library content change cannot silently alter an already-bound Project method: use a newly identified source version or explicit Project-specific content adoption. Skill-library creation/adoption makes a reusable definition available but assigns it to no Project.
+
+A projectSettings entry is unique by ProjectId and records the exact connected canonical repositoryRoot solely as an identity fence. A new/changed entry requires both values to match one current READY connected repository/manifest; disconnected identities and an unrelated root later claiming the same ProjectId remain inactive until explicitly adopted for that root. This is not a second Project registry. assignmentOverrides are sparse, full InstructionAssignment replacements selected by an existing kind/stage/role/QA template key, unique within their enclosing Project. Within that same Project assignmentModels are unique by that key. promptOverrides and skillOverrides must have unique admitted definition IDs. An exact conditional reference is either (skillId, projectId) or (skillId, projectId, concernId), with a Project ID **equal to the enclosing Project** and a concern admitted only when actually declared by that manifest. Project-wide skill refs remain usable without concerns.
+
+**One effective-resolution law.** New Run admission proves the WorkItem's registered READY ProjectId **and exact canonical repositoryRoot pair** from the existing connected Project projection, selects that Project's assignment override or immutable shipped template, resolves its prompt/skill text through exact same-Project overrides or reviewed catalog definitions, and applies required plus exact project/concern skill references through one pure selector. The productive model is the selected Project's assignment-specific model, else its own explicit defaultModel; if absent, only that affected stage/role fails admission with an exact Project-specific recovery blocker. There is **no** installation-global provider/model default, internal Order Project, foreign Project fallback, copied saved legacy default, or silent provider-side model selection. Project A edits do not change Project B's effective prompt/skill/model bytes. The new strict v3 root binding includes admitted projectId and proved canonical repositoryRoot, exact method/source/model bytes, configuration SHA and Project-scoped origin PROJECT_ASSIGNMENT or PROJECT_DEFAULT; old v1/v2 binding/reference schemas stay strictly read-only and their bytes/hashes do not change. Continuations reuse retained selection, not current Project Settings.
+
+**Version transition and loss prevention.** Config v4 model/referenceRoots and v1/v2 global saved workflow/model edits are *historical inputs*, never implicitly productive under v5/v3. The supported installer/update retains exact original file bytes and SHA in protected rollback evidence, converts repository identities to v5 without assigning an old model/reference grant to any Project, and permits a configuration-capable daemon to expose the missing exact Project settings. An operator must select each registered READY Project, review the historic values and explicitly adopt only chosen Project models, references, workflows, prompts and skill content through the existing serialized expected-SHA Save. No automatic cloning, inferred owner, silent per-Project migration, data loss or old Run mutation. Prior binaries cannot activate against incompatible new config bytes; rollback requires separately authorized restoration of original files **before** activation.
+
+**Transport/readiness/negative proof.** Existing authenticated agent-instructions GET/PUT, model catalog observation and OrderConfig GET/expected-SHA mutation remain canonical. Retire the productive installation-global PUT /api/settings/model route; do not add a per-Project storage service or a model-only writer. Project references are an OrderConfig concern; Project workflow/model settings remain one instruction-Settings concern. Extend canonical readiness to distinguish common provider/account/authority readiness from effective Project model, method and reference readiness without blocking an unrelated READY Project. UI, daemon Settings, WorkItem STAGE/task admission, automatic drive, CLI, runtime replacement, legacy proof, provider preflight and evidence must use the same typed Project scope. Acceptance must show two distinct concurrently registered Projects with different models, prompts, skills and external reference grants; changing either must not alter the other's effective behavior, and a missing/disconnected/ATTENTION/legacy Project must never be substituted.
 
 ## 36. Productive OpenCode workspace and instruction-boundary contracts
 
@@ -3626,7 +3686,7 @@ The productive admission boundary proves and binds the selected integration/acco
 
 These identities are transient admission/freshness state, not a separate durable evidence contract. Existing Run/provider diagnostics remain the durable execution evidence already owned elsewhere; this section does not require adding account/config identity fields to ProviderDiagnosticRecord or another persisted model.
 
-No new persisted instruction-domain model is introduced. The shell derives this admission from existing repository/context/account/config/permission owners.
+No separate provider-instruction or Project registry model is introduced by the productive instruction-context projection. The existing versioned Project workflow settings and retained method binding are owned by §35.12; this section does not authorize an alternative persisted instruction store.
 
 
 ## 37. Authority-driven 0.6.0 contract closure
