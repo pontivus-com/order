@@ -68,24 +68,27 @@ The current implementation's non-mutating rail-selection rule, three-row stable 
 
 **Exit:** Full kind/stage/role/QA, no-concern, two-project isolation, duplicate identity, old-schema/readback and immutable retained-Run tests pass.
 
-### S3. Reconstruct shipped default assignments from actual intended applicability
+### S3. Fixed shipped-default decision: no classification task
 
-**Owner:** `resources/agent-instructions.json` and its existing catalog/packaging tests.
+The inspected `resources/agent-instructions.json` has exactly **22 skills, 13 prompts, 22 assignments, 41 required placements and 231 conditional placements**. Every conditional names `projectId: "order"`; this **is** the real Project in the repository's own `pontivus-order.toml` and has the declared concerns `foundation`, `core`, `shell`, `daemon`, `ui`, `verification`. That Project may nevertheless be absent from a particular Order installation's configured READY Projects.
 
-- Review the 22 assignments and 231 existing Order-specific conditionals **individually by skill identity and workflow role**. Classify each as (a) universally applicable required methodology; (b) project-only specialization, explicit to an actual Project; (c) concern specialization valid only for the intended Project and manifest; or (d) deliberately inactive retained/reference-only. Record the classification and reason in this WorkItem's implementation evidence, not in a second normative defaults specification.
-- Refine only the existing assignment fields so every admitted stage/role has a meaningful universal baseline. Preserve the **existing skill identities**, prompt IDs, 22 assignment keys and reviewed catalog provenance: `assertFixedInstructionInventory`/`assertInstructionCatalogIntegrity` validate old saved configurations against shipped inventory. Never introduce a new mandatory shipped skill ID that makes a previous installation fail on read. Retain genuinely Order-specific concern bindings where valid; do not copy them wholesale to `pontivus-awb` or promote specialized UX/backend/destructive-testing skills indiscriminately.
-- Prove all 22 assignments against (a) the `order` project and its real concerns, (b) a READY non-Order project with zero declared concerns, and (c) a READY non-Order project with an explicit concern. Assert the exact effective skill IDs, not merely the count.
+**Fixed classification of all 22 existing skill IDs:**
 
-**Exit:** Fresh install methods are substantive and correct for non-Order projects; the original specialized Order behavior is preserved where genuinely applicable.
+| Current applicability | Exact skill IDs | Mandatory disposition |
+| --- | --- | --- |
+| Existing globally required skill identities (11) | `architecture`, `engineering`, `moka/adversarial-tester`, `moka/bug-triage`, `moka/grill-me`, `moka/pr-tour`, `planning`, `qa`, `qc`, `requirements`, `research` | Preserve **each current assignment's exact required array**. Those placements already apply to any Project with zero concerns. `qc` also has three separate legitimate Order-only conditional placements. |
+| Existing specialized/conditional skill identities (11) | `backend`, `devops`, `documentation`, `moka/agent-safety-audit`, `moka/legacy-testing`, `moka/model-check-design`, `moka/mutation-testing`, `moka/property-testing`, `moka/write-great-skill`, `ui-engineering`, `ux-design` | Preserve the existing exact Order concern bindings; make these same skills selectable as explicit project-only or exact manifest-concern bindings for a different READY Project. **No default bulk copy, wildcard or inferred relevance.** |
+
+**Do not edit `resources/agent-instructions.json`.** The bug is selector expressivity, effective Settings presentation and safe installed adoption; it is not permission to re-author 231 reviewed placements or to call the Order Project nonexistent globally. Tests owned by S-01 assert the fixed 22/13/22/41/231 counts, both 11-ID sets, all Order conditional scopes, and the exact effective method sets for an Order concern, a different READY zero-concern Project, and that Project after an explicitly saved project-only binding.
 
 ### S4. Existing saved installations: exact, operator-approved retroactive adoption
 
 **Existing owners:** the actual installed saved file is `join(runtime.stateRoot, "agent-instructions.json")`, read/written solely by `src/shell/agent-instructions-config.ts` (`readAgentInstructionsState`/`writeAgentInstructionsExpected`). The daemon already exposes `saveAgentInstructionsExpected` in `src/daemon/settings.ts`; the Settings browser already has `AgentInstructionsSettings.saveConfiguration`, GET/PUT and whole-document `expectedSha256`. **Reuse them**; no migration database, second settings writer or new endpoint if the existing PUT suffices.
 
-- **Preflight the actual installation:** after the 0.6.0 upgrade, observe its configured/READY project IDs and manifest concerns, saved instruction SHA/configuration, currently effective methods and new packaged recommendations. Absence of a saved file means the shipped configuration is effective; presence means persisted bytes override new defaults. Do not infer the installed file from GitHub or rewrite it at startup.
-- The existing persisted schema does **not** record per-assignment origin/provenance. Only entries matching a **verifiable exact historical shipped baseline** may be called unmodified defaults. All other differences are ambiguous/user-owned and preserved unless explicitly reviewed. Do not silently decide that a saved difference is a local edit or that an `order` binding should become a binding for another Project.
-- Refine the existing Workflows Settings to propose a deterministic before/after diff per assignment and actual connected Project. Show inherited required skills, project-only/concern-specific effective skills, inactive old `order` references, and changes recommended by the **new** packaged baseline. Preserve skill text/IDs/origin, user prompts, model overrides and unrelated/manual bindings by default. Ambiguous references require explicit per-entry disposition; default is retain.
-- Let the operator inspect, cancel or explicitly confirm `Apply recommended workflow-skill defaults`. Save through the **existing** typed, serialized, expected-SHA whole-document PUT; no auto overwrite, hidden retry, project-manifest rewrite, alteration of existing Run evidence or provider replay. Stale/busy/readback errors preserve original bytes and draft. Read back exact effective state and make reapplication idempotent.
+- **I-01 installed acceptance (coordinator only):** after the updated 0.6.0 candidate is available, observe the actual installation's configured/READY Project IDs, manifest concerns, saved instruction SHA/configuration and the **unchanged packaged required baseline**. Absence of a saved file means shipped configuration is effective; persisted bytes override packaged defaults. Do not infer local state from GitHub, scan the installation with a sub-agent or auto-rewrite at startup.
+- The installed schema has **no per-assignment default-versus-manual provenance**. S3 preserves the shipped baseline byte-for-byte; do not reconstruct old shipped baselines or infer authorship. Preserve saved selections by default and never silently retarget an `order` selector to another Project.
+- In the existing Workflows Settings, show the exact **effective** required/project-only/concern matches and inactive saved `order` references for a selected configured READY Project. The operator selects explicit **assignment keys and skill IDs** for new project-only or valid concern bindings. Preview only these typed additions/changes against the complete saved configuration; empty selection changes nothing. Preserve saved references, skill bytes/IDs/origin, prompts and model overrides. No repository scanning or inferred specialist applicability.
+- Use the exact actions **Review effective workflow skills** and **Apply selected project-skill bindings**, with before/after preview, Cancel and explicit confirmation. Save using the **existing** typed, serialized, expected-SHA whole-document PUT; no auto overwrite, hidden retry, manifest rewrite, provider replay or old Run mutation. Stale/busy/readback errors retain original bytes/draft; identical reapplication is a no-op.
 - **Installed remediation is not complete after CI:** install/update the candidate in the **current user installation**, observe and record the real old saved SHA, perform the approved migration, restart/read back the actual installed state, and verify a **newly admitted real Project Run** has the correct retained skill binding and provider-visible instructions. If this installation cannot be accessed or the operator has not accepted the preview, report it as open UAT work rather than claiming retroactive completion.
 
 **Exit:** Old installed instructions remain loadable with unchanged local customizations; new real-Project methods work after explicit adoption, and cancellation, concurrency conflict, restart, no-op reapply and unchanged historical bindings are proven.
@@ -97,8 +100,8 @@ The current implementation's non-mutating rail-selection rule, three-row stable 
 - The Project selector continues to show **real configured READY** Projects only; a missing Project must be shown as an installation readiness issue, never replaced with a fabricated value.
 - In the same form, add a clear `Project` / `Project + concern` applicability choice: the former saves `{ skillId, projectId }` and **does not require/display** a Concern field; the latter saves `{ skillId, projectId, concernId }` using only that Project's validated manifest concerns. Reset an obsolete concern only on a relevant Project/mode change. Keep exact stable row identity and unchanged inactive references.
 - For a READY Project without concerns, present: **"This project's manifest defines no concerns; project-scoped skills remain available."** Show project-only editing as valid, and concern-specific editing as unavailable without suggesting a phantom concern taxonomy.
-- Reuse the same Settings configuration query and pure `resolveInstructionMethod` semantics for a selected connected Project/WorkItem where classification is known. Display **effective** required/project-only/concern-specific skills separately from **saved but inactive** Order-specific references and packaged recommendations; never present inactive bindings as provider-applied.
-- Integrate the S4 explicit adoption preview into this existing page and its whole-document guarded Save/Cancel flow; do not introduce a second Settings destination, HTTP shape, repository registry or specialist settings editor.
+- Reuse the same Settings configuration query and pure `resolveInstructionMethod` semantics for a selected connected Project/WorkItem where classification is known. Display **effective** required/project-only/concern-specific skills separately from **saved but inactive** Order-specific references and the existing fixed packaged required placements; never present inactive bindings as provider-applied.
+- Integrate S4's exact selected-Project effective view and explicitly selected bindings preview into this existing guarded Save/Cancel flow. Do not create a fictitious shipped-default upgrade while S3 preserves the shipped bytes; no new Settings destination, HTTP shape, registry or second editor.
 
 **Exit:** Browser + actual daemon tests demonstrate one no-concern Project adds and persists a project-only skill, a valid concern is required only for concern-scoped skills, and the upgrade review preserves all unrelated settings.
 
@@ -169,7 +172,7 @@ The objective is less chrome, not hiding obligations. A currently required human
 - Remove **generic ready-banner rendering and reserved height**, and remove each duplicate `currentOwnerAction` where the rail now owns that direct command. Preserve genuinely local unresolved blockers, required-input questions, proposal/approval decisions, independent-attempt options, historical return and error/recovery content in their current step material. Do **not** delete or wholesale reimplement `WorkbenchAttention` or `WorkbenchSurface`; they remain useful when a true attention owner needs them.
 - For the Work request source **instance**, omit the redundant `WorkbenchDocument` "Work request" title/description/status presentation. Do **not** globally remove headings for other documents that need document identity or currentness. Preserve exact persisted Markdown bytes and its real headings: suppress only provable duplicate **presentation**, never strip a canonical title from source to improve geometry.
 - Reuse `MarkdownEditor.toolbarAccessory` for `DocumentationGitAction` and its existing in-place Edit/Save/Cancel controls. Keep `DocumentationGitReview`, exact Git precondition/path/hash confirmation, `DocumentationGitFeedback` blockers and editor dirty/conflict feedback. Do not combine editor Save with Git commit. Remove the permanent "Saved to project, not Git" chrome row; Git state remains accessible contextually when relevant.
-- No separate Toast component currently exists in `ui/src/primitives`; if transient save notifications are needed, use a verified pinned Astryx foundation leaf through the existing app composition, without a second global framework. Never use toast-only feedback for unresolved stale writes, blockers, failed commands or review consent.
+- Render a **document-local, 4-second non-layout-shifting success toast** (`role="status"`, `aria-live="polite"`) on an accepted source Save, cleared on a new save/navigation. Use existing React state and `theme.css`, not a new notification framework. Keep stale/conflict, blockers, command failures and review consent visibly attached to the owning material, never toast-only.
 - Apply duplicate-identity removal selectively across the ten step renderers without changing their content, metadata, Run history, typed command inputs or workflow semantics.
 
 **Exit:** The source body is dominant directly beneath the two chrome rows; no repeated Work request heading, standalone Git-state strip or generic Start banner, with all actual editing and Git effects preserved.
@@ -192,25 +195,81 @@ On 1280+ wide, 800–1279 medium and <800 narrow, keep one rail (horizontal over
 
 **Exit:** Measured geometry and functional interaction pass together, not screenshot similarity alone.
 
-## 5. Exact execution waves, source custody and proofs
+## 5. Coordinator-optimized execution: no exploratory sub-agent tasks
 
-| Wave / task | Owner and required output | Completion witness |
+### 5.1 Coordinator protocol (binding)
+
+The **coordinator** owns branch custody, decisions, sequencing, dispatch, diff auditing, integration, full CI and installed acceptance. Before dispatch: pin `release/v0.6.0` HEAD, read `AGENTS.md`, and resolve §1's P1–P6 authority **once**. The December 9 scope-specific implementation exception **does not** waive authority alignment for these new settings/UX requirements. D-01 edits canonical owners first. No sub-agent is delegated investigative classification, architecture research, file discovery, general code review, debugging or installation access; reading its *named file* to apply an exact unique-anchor edit is expected.
+
+**Prompt format sent separately for every task (do not give agents the whole plan):**
+
+> Implement **[TASK ID]** on pinned Order `release/v0.6.0` commit **[SHA]**. Read only **[listed source files]** and this exact task/authority excerpt. Write only **[write allowlist]**. Make **[listed edits]**, retain **[listed invariants]**, and run **[listed tests]**. Return changed paths/diff, command results and the exact remaining failing criterion (or NONE). Do **not** investigate, redesign, infer applicability, add DTOs/state owners/dependencies, change unrelated files, delegate, commit, push or inspect the live installation.
+
+**Single-writer rule:** sub-agents work in detached patches. No two agents write the same file in parallel. Only coordinator stages coordinated Git blobs/trees, audits exact changed files + blob contents, commits, and advances the existing branch with non-force expected-head update; no new branch, PR, master edit or temporary verifier in the final tree. Batch integrated waves rather than per-file CI pushes. On failure, route **the exact failed assertion/log** to its file owner with an explicit required correction, never "investigate the failure". Require one whole-candidate typecheck and normal CI at the final SHA.
+
+### 5.2 Closed task packets
+
+**D-01 — Canonical documentation owner corrections.**
+**Write only:** `docs/requirements/project-governance-integration.md`, `docs/architecture/technical-architecture.md`, `docs/contracts/canonical-contracts.md`, `docs/architecture/opencode-integration.md`, `docs/requirements/workbench.md`, `docs/architecture/workbench.md`, `docs/architecture/workbench-theme.md`.
+**Edits:** Existing project governance §11, technical architecture §§10/34: global required vs project pair vs manifest concern triple and valid empty concern map. P6 instruction/method contracts: strict pair/triple conditional plus pair/triple retained `matches`, old binding immutability. Provider integration §14: exact retained method at new admission, no provider changes. Workbench UX §§3.8/11/17/18 and architecture §§4.11/8.1–8.3: **one combined application/WorkItem toolbar plus one 10-step actionable rail**, no independent identity/action/status band, content-owned blockers, nonmutating historical inspection; fix obsolete nine-column illustration. Theme §§8.2/10: desktop 40–44px toolbar, 44–56px rail, substantive content ≤160px from top at 1914×946; retain responsive, theme and source/Git law. Rewrite owning passages **in place**, no new shadow doc or unrelated changes.
+**Gate:** coordinator reads amended passages together, verifies no live three-row/inspection-only/mandatory-concern contradiction, audits seven-file diff, commits before code dispatch.
+
+**S-01 — Pure strict selector and retained method.**
+**Write only:** `src/core/contracts.ts`, `src/core/agent-instructions.ts`, `tests/agent-instructions.test.ts`.
+**Edits:** `InstructionConditionalSchema` strict existing triple/new pair; `refineInstructionConfig` mode-aware duplicate keys. `InstructionMethodSchema.skills[].matches` accept new pair and unchanged old triple. `resolveInstructionMethod`: required first; conditional pair by exact Project, triple by exact Project+concern; deterministic order, dedup by skill ID, correct match provenance. Preserve old Run/binding bytes and hashes; do not edit packaged JSON. Add S3 fixed 22/13/22/41/231 and 11/11 skill-ID assertions plus actual/missing Project, no concerns, correct/wrong concern, duplicate and legacy binding tests.
+**Gate:** `node node_modules/vitest/vitest.mjs run tests/agent-instructions.test.ts --no-file-parallelism --maxWorkers=1`; `bun run tsc --noEmit`. **Dependency:** D-01.
+
+**S-02 — Daemon selector admission, existing persistence.**
+**Write only:** `src/daemon/settings.ts`, `tests/daemon-settings.test.ts`, `tests/daemon-settings-scenarios.ts`.
+**Edits:** `validateInstructionSelectors` retains exact unchanged saved pair/triple IDs, admits **new pair** only for exact configured READY Project, admits **new triple** only with that Project's manifest concern, rejects absent/unready/foreign references. Preserve existing `saveAgentInstructionsExpected`, serialized settings mutation, current-state expected SHA, model and shell writer. Tests: no-concern READY pair success, invalid Project/concern refusal, retained inactive Old Order triple, two projects, restart and stale PUT.
+**Gate:** `node node_modules/vitest/vitest.mjs run tests/daemon-settings.test.ts --no-file-parallelism --maxWorkers=1`; `bun run tsc --noEmit`. **Dependency:** S-01.
+
+**S-03 — Existing Workflows Settings and retroactive-selection UI.**
+**Write only:** `ui/src/WorkflowsSettings.tsx`.
+**Edits:** Use existing `readyProjects`, `concernsFor`, `WorkbenchForm`, `Selector`, queries and `AgentInstructionsSettings.saveConfiguration`. Add Project-only vs Project+concern mode to existing add/edit controls, using strict pair/triple; update `sameReference`, `validReference`, `referenceStatus`, `addConditional`, `applyConditional`, `missingConditional` and row keys. No Concern field for a Project-only selector; with empty manifest concerns show S5's explanatory sentence, not a false select. Show selected READY Project's **effective** required/project/concern bindings and its inactive saved Order references. Add **Review effective workflow skills** and **Apply selected project-skill bindings**: exact operator-selected assignment/skill/mode, no-op default, typed before/after preview, Cancel, confirmed existing expected-SHA save/readback, unrelated bytes/settings retained. No new HTTP route, registry or bulk guessed migration.
+**Gate:** `bun run tsc --noEmit`, with rendered tests owned by V-01. **Dependency:** S-02.
+
+**W-01 — Existing toolbar/identity shell.**
+**Write only:** `ui/src/app.tsx`, `ui/src/primitives/WorkbenchToolbar.tsx`, `ui/src/WorkItemIdentityRow.tsx`, `ui/src/primitives/WorkbenchWorkItemShell.tsx`.
+**Edits:** Keep `WorkbenchAppShell.topNav`, existing `WorkbenchToolbar` global controls and WorkItem identity editor/action subtree, `WorkbenchWorkItemShell.Layout`/Context Drawer. Add a stable route-scoped **portal target inside the existing destination breadcrumb position**, replacing rather than duplicating plain WorkItem title when populated. Retain title/Context/Archive exact controls owned by mounted `WorkItemWorkspace`; remove the now-redundant `identity` slot only from `WorkbenchWorkItemShell`. Queue/Settings unchanged. Return the exact portal target identity for W-02. **Do not edit `WorkItemWorkspace.tsx`.**
+**Gate:** integrated typecheck **after W-02** (temporary shell caller mismatch is expected before handoff). **Dependency:** D-01.
+
+**W-02 — Actionable existing rail and WorkItem command owner.**
+**Write only:** `ui/src/WorkItemWorkspace.tsx`, `ui/src/WorkflowRail.tsx`, `ui/src/primitives/WorkbenchRail.tsx`.
+**Edits:** Portal existing `identity` title/Context/Archive controls into W-01 target, omit shell identity prop. Keep `deriveWorkflowRail`, `railItems`, `canStart`, `canRetry`, `canResume`, `canReconcile`, their dirty/currentness/pending guards and **existing mutation handlers**. Attach eligible direct command to exact step cell. In IDEA, **Research cell itself** executes Start Research while Work request remains CURRENT until daemon acceptance. Current step cell owns eligible Retry/Resume/Reconcile and status; complex consent/human input/approval stays in content. Actionable cell has primary command hit target and, if needed, subordinate **sibling** inspect target within the same cell, no nested buttons or historical mutation. Suppress duplicate generic `currentOwnerAction`/ready banners in every existing consumer; preserve real blocker, required input, independent-attempt, historical return and error material.
+**Gate:** `bun run tsc --noEmit`; V-01 browser tests. **Dependency:** W-01.
+
+**W-03 — Existing source editor and Git control consolidation.**
+**Write only:** `ui/src/DocumentWorkspace.tsx`, `ui/src/primitives/WorkbenchDocument.tsx`.
+**Edits:** Permit source-document instance to omit redundant Work request header/description/Git-status slab, not all lifecycle headers; preserve canonical Markdown bytes/headings. Reuse `MarkdownEditor.toolbarAccessory` for existing `DocumentationGitAction`; preserve its existing explicit `DocumentationGitReview` and persistent error `DocumentationGitFeedback`. Accepted Save emits document-local four-second accessible overlay success toast; preserve dirty/conflict/Save/Cancel and source-vs-Git difference. **No edits to** `MarkdownEditor.tsx`, `documentation-git.tsx`, Git/HTTP/source parsers.
+**Gate:** `bun run tsc --noEmit`; V-01 browser tests. **Dependency:** D-01.
+
+**W-04 — Targeted existing stylesheet geometry.**
+**Write only:** `ui/src/theme.css`.
+**Edits:** Refine current `.order-workbench-toolbar*`, `.order-workbench-rail*`, relevant `.order-workbench-document*` and media rules; remove only unused duplicate-identity/ready-banner selectors. Targets: 40–44px combined toolbar, 44–56px ten-cell rail, no extra top row, first substantive Work request content ≤160px at 1914×946. Label/marker/action/status within cell; no clip on mobile, keyboard or theme; style W-03 overlay toast with no layout height. Keep pinned Astryx tokens and all three responsive classes; no second CSS system.
+**Gate:** `bun run format:check`; `bun run lint`; `bun run tsc --noEmit`. **Dependency:** W-02 + W-03.
+
+**V-01 — Permanent integration/browser and Run-binding tests.**
+**Write only:** `tests/workbench-browser.test.ts`, `tests/daemon-authority.test.ts`.
+**Edits:** Extend existing Chromium tests rather than recreating harness. Prove one toolbar/one ten-cell rail, exact Research-cell Start and IDEA-before-transition, historical nonmutation, stale/pending/Retry/Resume/Reconcile, title edit/Context/Archive, absence of duplicate ready/doc/Git rows, exact source Save vs explicit Git review, persistent blocker and transient toast. Measure DOM boxes 1914×946, 1366×768, 1024×768, 768×900, 390×844 under Light/Dark/System with W5 thresholds. Prove exact newly admitted no-concern Project Run method after project-only binding and old Run unchanged. Preserve all existing browser tests.
+**Gate:** `node node_modules/vitest/vitest.mjs run tests/agent-instructions.test.ts tests/daemon-settings.test.ts tests/daemon-authority.test.ts tests/workbench-browser.test.ts --no-file-parallelism --maxWorkers=1`; coordinator then runs standard `.github/workflows/ci.yml`: `bun ci`, format, lint, TypeScript, Chromium, `bun tests/run-required-gate.ts`, Vite build, `bun scripts/package-release.ts`, SHA-256 and the required pinned OpenCode/Drive productive proof. Browser mocks never substitute for a real Run.
+**Dependency:** all S/W source work integrated.
+
+**I-01 — Current installed-environment acceptance, coordinator ONLY.**
+**Git write allowlist:** none. On the **actual running Order installation**, read exact READY Projects/manifest concerns and pre-change `agent-instructions.json` SHA, preview a selected real Project/assignment/skill addition, obtain explicit operator confirmation, save through existing Settings expected-SHA API, restart/read back new SHA, and admit one **new actual Run** proving effective retained methods/provider-facing content. Confirm old Run bindings unchanged. No direct live file mutation, automatic Project manifest rewrite or Git source-only substitution. If runtime access or operator consent is unavailable, record **BLOCKED: installed remediation unverified**, not UAT ready.
+
+### 5.3 Coordinator dispatch graph and checkpoints
+
+| Wave | Parallel slots, disjoint write owners | Required coordinator gate |
 | --- | --- | --- |
-| **A-01** | Coherent P3/P4/P6 owner rewrites described in S1 and W1, in-place by unique anchors, preserving unrelated authority. | Full documentation diff audit; no contradictory live contracts; current instructions and manifest references resolve. |
-| **S-02** | Strict selector union and pure matching in S2. | Exact pure unit test for required/project/project+concern with empty concerns and historical schema. |
-| **S-03** | Reclassified packaged assignment corpus and exact expected method matrix in S3. | 22 assignments with asserted effective IDs across three project fixtures. |
-| **S-04** | Saved-configuration review/adoption, idempotent expected-hash command and display in S4. | Upgrade, cancellation, stale-write, restart and retained-Run invariants. |
-| **S-05** | Workflows Settings project-only/concern modes, effective preview and inactive diagnostics in S5. | Rendered Settings + actual daemon persistence, empty-manifest scenario. |
-| **W-02** | Consolidated toolbar and same-row edit/Context/Archive in W2. | Rendered browser geometry + all current mutation/focus guards. |
-| **W-03** | Pure rail action binding and rail-cell interaction in W3. | IDEA exact Start in Research cell; historical click never mutates; stale/pending refusal. |
-| **W-04** | Source/document and attention-chrome consolidation in W4. | Source body first, no duplicate rows, exact editor/Git operations. |
-| **W-05** | Theme/spacing/responsive/a11y geometry in W5. | Layout bounding-box and screenshots across sizes/themes, keyboard and focus proof. |
-| **V-06** | Cross-feature and real productive validation (see §6). | Complete required focused matrix, exact candidate mechanical/packager gates, no unowned failures. |
-| **P-07** | Audit and publish under existing 0.6.0 PR only. | Clean tree; temporary workflows removed; PR checks and required review evidence. |
+| A | D-01 alone | Seven canonical owner corrections audited and committed before implementation. |
+| B | S-01 + W-01 + W-03 simultaneously | Detached nonoverlapping patches; no whole-repo reading assignments. |
+| C | S-02 (after S-01) + W-02 (after W-01) simultaneously | Existing daemon matching and existing command UI integrated, typechecked. |
+| D | S-03 (after S-02) + W-04 (after W-02/W-03) simultaneously | Settings UI and CSS integrated; no file overlap. |
+| E | V-01 alone | New assertions and **full** CI/packager/provider evidence at the same exact commit; no temporary workflow. |
+| F | I-01 coordinator only | Installed approval/readback/new Run proven, or explicit installed blocker. |
 
-**Sequencing:** A-01 must complete before product edits. S-02 precedes S-03/S-04/S-05. W-02 and W-03 may proceed independently after A-01; W-04 consumes W-02/W-03; W-05 after composition. V-06 then P-07. Scope-expanding behavior or new P1–P6 decisions must return to its canonical owner before implementation; do not infer an answer from implementation WIP.
-
-**Collision and editing discipline:** Do not delegate overlapping file mutations. Pin branch HEAD; each coherent documentation change uses Read → Apply → exact unique-anchor Edit → full staged tree/blobs Audit diff → one Commit. Subsequent production changes follow the same narrow owner discipline and are batched at stable verification checkpoints; no force updates, no second branch, no direct master delivery. Previous 0.6.0 tests and temporary verification workflows are evidence in flight, not automatic PASS.
+**Agent output must be exactly:** task ID, changed-file list/diff, test commands and actual results, unsatisfied exact acceptance item or NONE. The coordinator alone audits cross-agent interfaces, merges patches, routes targeted failed tests and owns UAT declaration. Nothing in these packets delegates discovery, subjective skill classification, design selection or a repository-wide review.
 
 ## 6. Mandatory UAT evidence and negative matrix
 
@@ -218,7 +277,7 @@ On 1280+ wide, 800–1279 medium and <800 narrow, keep one rail (horizontal over
 
 **S-UAT-02:** Bind one skill to `pontivus-awb` Project scope with no Concern, save exact expected hash, restart daemon, and prove a subsequent Run receives it while another Project does not. Bind a separate skill to a real manifest concern and prove WorkItem/task classification controls its admission.
 
-**S-UAT-03:** Verify an actual supported old saved `agent-instructions.json` loads unchanged under the new release; treat unproven customization as ambiguous; preview the exact new recommendation, cancel with unchanged bytes, explicitly adopt through current expected-SHA PUT, and prove restart persistence, local skill/prompt/model preservation, old Run binding immutability, repeat no-op and conflict refusal. **Then reconcile and verify the current user installation itself**, recording its pre/post configuration hashes and new provider-visible Run; otherwise mark installed remediation open.
+**S-UAT-03:** An existing saved `agent-instructions.json` loads unchanged under the same shipped baseline. On a READY Project, the operator selects a specific specialist skill and assignment for a project-only binding, previews the exact change, cancels with unchanged bytes or explicitly approves expected-SHA save. Prove restart, local data retention, old Run immutability, repeat no-op and stale refusal. Perform I-01 on the actual current installation (record pre/post SHA and new provider-visible Run), otherwise mark installed UAT BLOCKED.
 
 **W-UAT-01:** At IDEA, assert exactly two persistent rows, 10 rail cells, and the next **Research cell** is the only Start Research action; Work request remains CURRENT and Research UNREACHED until accepted command. Hit the Research cell with mouse/keyboard and verify precisely one daemon Start, then correct current/reached projection. Inspect Work request/history without Start.
 
@@ -238,11 +297,11 @@ On 1280+ wide, 800–1279 medium and <800 narrow, keep one rail (horizontal over
 
 - If the Project picker is empty because **no READY configured project exists**, show that exact readiness blocker; do not manufacture a project or bind to a different repository.
 - If a Project is READY but has no concerns, Project-only method selection must still work. Do not require an optional concern to operate the entire Skills feature.
-- If an existing saved setup still uses old `order` defaults, do not silently "fix" it by overwriting local bytes. Make the effective-versus-saved difference obvious and provide explicit review/consent.
+- If existing saved settings contain `order` conditionals inactive in the user's configured Projects, do not silently overwrite or retarget them. Show the exact saved-versus-effective difference and require explicit selected-binding preview/consent.
 - If the workflow rail shows Start on an unreached stage, that is a **command affordance**, not forged reach history. Its owning daemon transition remains the only authority.
 - If a critical failure needs sustained human attention, show it in the actual owning material; "toast-only" does not satisfy error/consent/custody visibility.
 - If moving toolbar ownership would create a second title mutation owner or copied workflow state, recompose the existing shared shell/components instead. Do not add an independent header state mirror.
 - If a provider/CI/installed proof fails, fix the identified source owner and rerun invalidated evidence, not the test oracle without proving its obsolescence.
 - The existing December 9 plan's incomplete certification and any current temporary GitHub Actions scaffolding are separate closure obligations; clean them before candidate UAT disposition, do not claim inherited success.
 
-**Definition of done:** A connected project without any manifest concerns can intentionally configure and execute the correct workflow skills, and the same WorkItem's UI is operated through one compact toolbar plus one **actionable ten-step rail**, leaving the document immediately usable, with permanent UAT regression evidence and no unrelated semantic change.
+**Definition of done:** A READY Project without manifest concerns already receives all applicable globally required placements and can explicitly bind specialist skills by exact Project, without retargeting Order's 231 conditionals. The UI has one shared toolbar, one actionable ten-cell rail and immediately useful document content. Permanent CI and installed acceptance must both pass; the source branch alone cannot close I-01.
