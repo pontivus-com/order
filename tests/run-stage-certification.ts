@@ -31,14 +31,22 @@ import {
   ProviderPreparedRequestSchema,
   ProviderSubmissionSchema,
   AgentInstructionsConfigSchema,
+  AgentInstructionsConfigV3Schema,
+  AbsoluteDirectoryPathSchema,
+  ProjectIdSchema,
   InstructionBindingSchema,
   Sha256Schema,
-  type AgentInstructionsConfig,
+  OrderConfigV5StateSchema,
+  type AgentInstructionsConfigV3,
+  type ProjectWorkflowSettings,
+  type ProjectId,
+  type WorkItemKind,
+  type InstructionStage,
+  type RunRole,
   type ExecutionTask,
   type Approval,
   type ArtifactRef,
   ConnectedRepositoryStateSchema,
-  OrderConfigStateSchema,
   OpenCodeModelRefSchema,
   WorkItemSourceSnapshotSchema,
   ExpectedHashWriteResultSchema,
@@ -82,7 +90,12 @@ import { OpenCodeAccountLoginAttemptSchema } from "../src/core/contracts.ts";
 import { z } from "zod";
 import { captureCandidate } from "../src/shell/candidate-workspace.ts";
 import { resolveHeadCommit } from "../src/shell/repository.ts";
-import { renderInstructionMethod, resolveInstructionMethod } from "../src/core/agent-instructions.ts";
+import { renderInstructionMethod, selectProjectEffectiveMethod } from "../src/core/agent-instructions.ts";
+import {
+  convertAgentInstructionsForAdoption,
+  readAgentInstructionsState,
+  writeAgentInstructionsExpected,
+} from "../src/shell/agent-instructions-config.ts";
 import { canonicalJson, currentArtifactIdentity } from "../src/core/canonical.ts";
 import { chromium } from "@playwright/test";
 import {
@@ -597,6 +610,65 @@ const taskPath = (key: MatchedTaskKey) => "src/" + key + ".ts";
 const taskDoc = (key: MatchedTaskKey) => "docs/" + key + ".md";
 // Matched cases use exact claim registration; legacy single-scenario callers retain their existing launch boundary.
 const project = mode === "--matched-arm-child" ? "order" : "productive-adopter";
+// One explicit Registered READY Project identity, always paired with its exact
+// canonical Git root. S-02/a's strict v5 builder is the only config writer and
+// S-01's strict v3 Project row is the only productive model source; no global
+// model, unscoped reference root or implicit `order` Project is synthesized.
+const certifiedProjectId: ProjectId = ProjectIdSchema.parse(project);
+const projectModelRow = (
+  stateRoot: string,
+): AgentInstructionsConfigV3["projectSettings"][number] => {
+  const row = readAgentInstructionsState(stateRoot).configuration.projectSettings.find(
+    (settings) => settings.projectId === certifiedProjectId && settings.repositoryRoot === target,
+  );
+  assert(row !== undefined, "productive Project model row is absent for the certified identity/root");
+  return row;
+};
+const withProjectRow = (
+  configuration: AgentInstructionsConfigV3,
+  row: ProjectWorkflowSettings,
+): AgentInstructionsConfigV3 =>
+  AgentInstructionsConfigV3Schema.parse({
+    ...configuration,
+    projectSettings: [
+      ...configuration.projectSettings.filter((settings) => settings.projectId !== row.projectId),
+      row,
+    ].sort((left, right) => left.projectId.localeCompare(right.projectId)),
+  });
+const setProjectDefaultModel = (
+  stateRoot: string,
+  model: OpenCodeModelRef,
+  projectId: ProjectId = certifiedProjectId,
+  repositoryRoot: string = target,
+): void => {
+  const current = readAgentInstructionsState(stateRoot);
+  const base = current.configuration.projectSettings.find(
+    (settings) => settings.projectId === projectId && settings.repositoryRoot === repositoryRoot,
+  );
+  const written = writeAgentInstructionsExpected(
+    stateRoot,
+    current.sha256,
+    withProjectRow(current.configuration, {
+      projectId,
+      repositoryRoot: AbsoluteDirectoryPathSchema.parse(repositoryRoot),
+      defaultModel: model,
+      ...(base === undefined
+        ? {
+            assignmentOverrides: [],
+            assignmentModels: [],
+            promptOverrides: [],
+            skillOverrides: [],
+          }
+        : {
+            assignmentOverrides: base.assignmentOverrides,
+            assignmentModels: base.assignmentModels,
+            promptOverrides: base.promptOverrides,
+            skillOverrides: base.skillOverrides,
+          }),
+    }),
+  );
+  assert(written !== null, "explicit Project model row was not admitted");
+};
 const acrossRoots = mode === "--matched-arm-child" && process.env.ORDER_MATCHED_TOPOLOGY === "across";
 if (acrossRoots && caseId !== "PV-CAPACITY") throw new Error("foreign matched topology");
 const secondTarget = join(root, "adopter-second");
@@ -899,14 +971,29 @@ if (mode === "--console-child") {
         );
         if (terminal.exit !== 0) {
           // Preserve the first divergence, do not represent the diagnostic
-          // recovery as successful historical setup.
-          config.writeOrderConfig(state, {
-            version: 4,
-            model: consoleModel,
-            repositoryRoots: [target],
-            referenceRoots: [],
-          });
+          // recovery as successful historical setup. This v4 document remains
+          // immutable legacy evidence; it is written as raw historical bytes
+          // because the productive v5 writer cannot emit a global model.
+          rmSync(runtime.statePaths(state).config, { force: true });
+          writeFileSync(
+            runtime.statePaths(state).config,
+            JSON.stringify({
+              version: 4,
+              model: consoleModel,
+              repositoryRoots: [target],
+              referenceRoots: [],
+            }),
+            { mode: 0o600 },
+          );
         }
+        const legacy = config.readOrderConfigForUpgrade(state);
+        assert(
+          legacy.version === 4 &&
+            canonicalJson(legacy.model) === canonicalJson(consoleModel) &&
+            legacy.repositoryRoots.length === 1 &&
+            legacy.repositoryRoots[0] === target,
+          "historical v4 diagnostic recovery did not retain its exact legacy model and root",
+        );
       } else {
         assert(
           terminal.exit === 0 &&
@@ -916,14 +1003,21 @@ if (mode === "--console-child") {
           "fresh actual guided setup failed",
         );
       }
-      const saved = config.readOrderConfig(state);
-      assert(
-        saved.model?.id === consoleModel.id &&
-          saved.model.providerID === consoleModel.providerID &&
-          saved.repositoryRoots.length === 1 &&
-          saved.repositoryRoots[0] === target,
-        "setup did not persist exact selected model and root",
-      );
+      const saved =
+        scenario === "fresh-setup" ? config.readOrderConfig(state) : null;
+      if (saved !== null) {
+        const selectedRow = projectModelRow(state);
+        assert(
+          canonicalJson(selectedRow.defaultModel) === canonicalJson(consoleModel) &&
+            selectedRow.repositoryRoot === target &&
+            saved.repositoryRoots.length === 1 &&
+            saved.repositoryRoots[0] === target &&
+            saved.projectReferences.every(
+              (reference) => reference.repositoryRoot === target,
+            ),
+          "fresh setup did not persist the exact Project model and root",
+        );
+      }
       let retainedSetupExit: number | null = null,
         versionOutput = "",
         explicitLogin: null | Awaited<ReturnType<typeof runConsoleTerminal>> =
@@ -1163,12 +1257,19 @@ if (mode === "--console-child") {
     } else {
       // This is an existing installation with no saved provider credential;
       // the only credential creation below is the actual daemon login protocol.
-      config.writeOrderConfig(state, {
-        version: 4,
-        model: consoleModel,
-        repositoryRoots: [target],
-        referenceRoots: [],
-      });
+      // The productive model is an explicit v3 Project row, never a global
+      // config default, and the v5 config binds the exact Project/root pair.
+      config.writeOrderConfig(
+        state,
+        config.buildOrderConfig([target], [
+          {
+            projectId: certifiedProjectId,
+            repositoryRoot: target,
+            referenceRoots: [],
+          },
+        ]),
+      );
+      setProjectDefaultModel(state, consoleModel);
       const daemon = await server.startOrderDaemon(env);
       try {
         const base = "http://" + bind;
@@ -1662,12 +1763,16 @@ try {
   await opAccount.stopOpenCodeAccountControl(control);
 }
 await runtime.settleStateRootCustody(state);
-config.writeOrderConfig(state, {
-  version: 4,
-  model,
-  repositoryRoots,
-  referenceRoots: [],
-});
+config.writeOrderConfig(
+  state,
+  config.buildOrderConfig(repositoryRoots, [
+    {
+      projectId: certifiedProjectId,
+      repositoryRoot: target,
+      referenceRoots: [],
+    },
+  ]),
+);
 let setupOutput = "";
 setupExit = await cli.runCli(
   ["setup", "--reconfigure"],
@@ -1699,10 +1804,12 @@ assert(
   assert(restoredSeed !== null, "matched seed absent");
   setupExit = restoredSeed.setupExit;
 }
-assert(canonicalJson(config.readOrderConfig(state).repositoryRoots) === canonicalJson(repositoryRoots),
+const configured = config.readOrderConfig(state);
+assert(canonicalJson(configured.repositoryRoots) === canonicalJson(repositoryRoots),
   "fixture setup retained foreign repository roots");
-assert(canonicalJson(config.readOrderConfig(state).model) === canonicalJson(model),
-  "fixture setup retained a foreign model: " + JSON.stringify(config.readOrderConfig(state).model));
+const retainedModelRow = projectModelRow(state);
+assert(canonicalJson(retainedModelRow.defaultModel) === canonicalJson(model),
+  "fixture setup retained a foreign Project model: " + JSON.stringify(retainedModelRow.defaultModel));
 let daemon = await server.startOrderDaemon(env);
 const base = "http://" + bind;
 let cookie = "";
@@ -2902,15 +3009,17 @@ try {
       });
     }
     // Matched comparisons change Settings before the first productive chain.
-    let matchedSelectedConfig: AgentInstructionsConfig | undefined;
-    let matchedEffectiveConfig: AgentInstructionsConfig | undefined;
+    let matchedSelectedConfig: AgentInstructionsConfigV3 | undefined;
+    let matchedEffectiveConfig: AgentInstructionsConfigV3 | undefined;
     let matchedConfigurationSha256: string | undefined;
     if (matchedExecuting) {
       const current = z.object({
-        configuration: AgentInstructionsConfigSchema,
+        configuration: AgentInstructionsConfigV3Schema,
         sha256: Sha256Schema,
       }).passthrough().parse(await json("GET", "/api/settings/agent-instructions"));
       const resource = "resources/agent-instructions.json";
+      // Historical git resources stay immutable v1/v2 preimages; only the
+      // explicit v3 Project row carries this arm's model selection.
       const readResource = (revision: string, expectedBlob: string) => {
         assert(command(resolve("."), ["git", "rev-parse", revision + ":" + resource]) === expectedBlob,
           "matched method resource identity changed");
@@ -2918,34 +3027,33 @@ try {
           command(resolve("."), ["git", "show", revision + ":" + resource])));
       };
       const selected = readResource("HEAD", "d20310b2ef077f9a6efcde64b515252051200bad");
-      matchedSelectedConfig = AgentInstructionsConfigSchema.parse({
-        ...selected,
-        ...(current.configuration.modelSelection === undefined ? {} :
-          { modelSelection: current.configuration.modelSelection }),
-      });
+      const selectedRow = current.configuration.projectSettings.find(
+        (settings) => settings.projectId === certifiedProjectId && settings.repositoryRoot === target,
+      );
+      assert(selectedRow !== undefined, "matched Project model row absent from productive Settings");
+      matchedSelectedConfig = withProjectRow(
+        convertAgentInstructionsForAdoption(selected).config,
+        selectedRow,
+      );
       let desired = matchedSelectedConfig;
       if (matchedArmId === "S1-broad") {
         const assignments = desired.assignments.map(assignment => {
           if (assignment.kind !== "CHANGE") return assignment;
           const applicable = new Set([...assignment.required, ...assignment.conditional
-            .filter(selector => selector.projectId === project && selector.concernId === "shell")
+            .filter(selector => selector.projectId === project && "concernId" in selector && selector.concernId === "shell")
             .map(selector => selector.skillId)]);
           const extras = assignment.conditional
             .filter(selector => selector.projectId === project && !applicable.has(selector.skillId))
             .map(selector => selector.skillId);
           return { ...assignment, required: [...new Set([...assignment.required, ...extras])] };
         });
-        desired = AgentInstructionsConfigSchema.parse({ ...desired, assignments });
+        desired = AgentInstructionsConfigV3Schema.parse({ ...desired, assignments });
         assert(canonicalJson(desired.assignments) !== canonicalJson(matchedSelectedConfig.assignments),
           "broad method control did not add any nonapplicable declared skill");
       } else if (matchedArmId === "S4-prior") {
         const prior = readResource("d9e192d559ccf2859e873d040fb1bd91444976c0",
           "4bbbf703e96c540b687341248204d7bef8a19a5e");
-        desired = AgentInstructionsConfigSchema.parse({
-          ...prior,
-          ...(current.configuration.modelSelection === undefined ? {} :
-            { modelSelection: current.configuration.modelSelection }),
-        });
+        desired = withProjectRow(convertAgentInstructionsForAdoption(prior).config, selectedRow);
       }
       if (canonicalJson(current.configuration) !== canonicalJson(desired)) {
         const saved = await request("PUT", "/api/settings/agent-instructions", {
@@ -2953,7 +3061,7 @@ try {
         });
         assert(saved.status === 200, "matched Settings Save failed: " + await saved.text());
       }
-      const readback = z.object({ configuration: AgentInstructionsConfigSchema, sha256: Sha256Schema })
+      const readback = z.object({ configuration: AgentInstructionsConfigV3Schema, sha256: Sha256Schema })
         .passthrough().parse(await json("GET", "/api/settings/agent-instructions"));
       assert(canonicalJson(readback.configuration) === canonicalJson(desired),
         "matched method configuration was not retained exactly");
@@ -3211,11 +3319,13 @@ try {
             const requestText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readEvidence(run, prepared.request));
             const method = binding.methods.find(value => value.stage === "EXECUTION" && value.role === run.role && !value.qa);
             assert(method !== undefined && requestText.includes(renderInstructionMethod(method).trimEnd()), "retained method bytes not consumed");
-            const resolveMethod = (configuration: AgentInstructionsConfig) => resolveInstructionMethod({
+            const resolveMethod = (configuration: AgentInstructionsConfigV3) => selectProjectEffectiveMethod({
               config: configuration, kind: method.kind, stage: method.stage, role: method.role, qa: method.qa,
-              projectId: owner.work.projectId, concernIds: task.concernIds, configuredDefault: prepared.admittedModel,
-              sha256Text: value => Sha256Schema.parse(hash(value)),
-            });
+              projectId: ProjectIdSchema.parse(owner.work.projectId),
+              repositoryRoot: AbsoluteDirectoryPathSchema.parse(owner.work.repositoryRoot),
+              concernIds: task.concernIds, configuredDefault: prepared.admittedModel,
+              sha256Text: (value: string) => Sha256Schema.parse(hash(value)),
+            }).method;
             assert(canonicalJson(method) === canonicalJson(resolveMethod(effectiveConfig)), "retained method differs from Settings");
             const selected = resolveMethod(selectedConfig);
             const identity = (skill: { id: string; sha256: string }) => skill.id + ":" + skill.sha256;
@@ -3267,16 +3377,52 @@ try {
     // journey. The producer reads the exact packaged daemon's persisted evidence;
     // it never manufactures a binding, session, request hash or model tuple.
     if (caseScope === "model") {
+      const projectInstructionRead = async () =>
+        z
+          .object({
+            configuration: AgentInstructionsConfigV3Schema,
+            sha256: Sha256Schema,
+            modelReadiness: z.unknown().optional(),
+          })
+          .passthrough()
+          .parse(
+            await json(
+              "GET",
+              "/api/settings/agent-instructions?projectId=" +
+                encodeURIComponent(project) +
+                "&repositoryRoot=" +
+                encodeURIComponent(target),
+            ),
+          );
+      type ProjectAssignmentModel = AgentInstructionsConfigV3["projectSettings"][number]["assignmentModels"][number];
+      const sameAssignmentKey = (
+        left: { kind: string; stage: string; role: string; qa: boolean },
+        right: { kind: string; stage: string; role: string; qa: boolean },
+      ): boolean =>
+        left.kind === right.kind &&
+        left.stage === right.stage &&
+        left.role === right.role &&
+        left.qa === right.qa;
+      const projectAssignmentModels = (
+        configuration: AgentInstructionsConfigV3,
+        entries: readonly ProjectAssignmentModel[],
+      ): AgentInstructionsConfigV3 => {
+        const row = configuration.projectSettings.find(
+          (settings) => settings.projectId === certifiedProjectId && settings.repositoryRoot === target,
+        );
+        assert(row !== undefined, "F06 Project model row is absent from productive Settings");
+        return withProjectRow(configuration, {
+          ...row,
+          assignmentModels: [
+            ...row.assignmentModels.filter(
+              (existing) => !entries.some((entry) => sameAssignmentKey(existing, entry)),
+            ),
+            ...entries,
+          ],
+        });
+      };
       if (caseId !== "F06-SELECT") {
-        const modelInstructionRead = async () =>
-          z
-            .object({
-              configuration: z.unknown(),
-              sha256: z.string(),
-              modelReadiness: z.unknown().optional(),
-            })
-            .passthrough()
-            .parse(await json("GET", "/api/settings/agent-instructions"));
+        const modelInstructionRead = projectInstructionRead;
         const assignmentKey = {
           kind: "CHANGE",
           stage: "R1",
@@ -3284,12 +3430,20 @@ try {
           qa: false,
         } as const;
         const defaultModel = OpenCodeModelRefSchema.parse(
-          config.readOrderConfig(state).model,
+          projectModelRow(state).defaultModel,
         );
         const availableModels = OpenCodeModelRefSchema.array().parse(
           await json("GET", "/api/settings/models"),
         );
+        // Drive admits only the controlled simulation provider. Prefer that
+        // provider's bundled alternate over a real-provider catalog entry,
+        // whose network destination the controlled request cannot reach.
         const alternateModel =
+          availableModels.find(
+            (value) =>
+              value.providerID === defaultModel.providerID &&
+              value.id !== defaultModel.id,
+          ) ??
           availableModels.find(
             (value) =>
               value.providerID !== defaultModel.providerID ||
@@ -3310,22 +3464,16 @@ try {
           value.qa === assignmentKey.qa;
         const saveAssignment = async (model: OpenCodeModelRef) => {
           const current = await modelInstructionRead();
-          const document = current.configuration as Record<string, unknown>;
-          const assignments = z
-            .array(z.record(z.string(), z.unknown()))
-            .parse(document.assignments);
+          const document = current.configuration;
           assert(
-            assignments.some(keyMatches),
+            document.assignments.some(keyMatches),
             "F06 selected assignment is absent from packaged configuration",
           );
-          const modelSelection = {
-            assignmentModels: [{ ...assignmentKey, model }],
-          };
           const response = await request(
             "PUT",
             "/api/settings/agent-instructions",
             {
-              configuration: { ...document, modelSelection },
+              configuration: projectAssignmentModels(document, [{ ...assignmentKey, model }]),
               expectedSha256: current.sha256,
             },
           );
@@ -3819,7 +3967,7 @@ try {
                   .slice(mismatchFailureIndex + 1)
                   .map((event) => event.event.tag),
                 observed: {
-                  run: mismatchRun,
+                  run: failed,
                   events: mismatchEvents,
                   method: hash(JSON.stringify(mismatchAssignment)),
                   model: mismatchAdmitted,
@@ -3827,7 +3975,7 @@ try {
                     mismatchAssignment.origin === "ASSIGNMENT"
                       ? "assignment"
                       : "inherited",
-                  providerSessionId: mismatchRun.providerSessionId,
+                  providerSessionId: failed.providerSessionId,
                 },
               },
             },
@@ -3958,6 +4106,7 @@ try {
             );
             return {
               relativePath: ref.relativePath,
+              version: value.version,
               model: preparedRecord.model,
               origin: preparedRecord.origin,
               preparedSha256: value.preparedSha256,
@@ -4146,10 +4295,8 @@ try {
         }
         if (caseId === "F06-CONCURRENT") {
           const current = await modelInstructionRead();
-          const document = current.configuration as Record<string, unknown>;
-          const assignments = z
-            .array(z.record(z.string(), z.unknown()))
-            .parse(document.assignments);
+          const document = current.configuration;
+          const assignments = document.assignments;
           const defectKey = {
             kind: "DEFECT",
             stage: "R1",
@@ -4168,14 +4315,13 @@ try {
             selectedAssignments.length === 2,
             "F06 concurrent matched assignments are absent",
           );
-          const modelSelection = {
-            assignmentModels: [{ ...assignmentKey, model: alternateModel }],
-          };
           const saved = await request(
             "PUT",
             "/api/settings/agent-instructions",
             {
-              configuration: { ...document, modelSelection },
+              configuration: projectAssignmentModels(document, [
+                { ...assignmentKey, model: alternateModel },
+              ]),
               expectedSha256: current.sha256,
             },
           );
@@ -4298,7 +4444,7 @@ try {
         "shipped instruction inventory carries a model selection",
       );
       const centralizedModel = OpenCodeModelRefSchema.parse(
-        config.readOrderConfig(state).model,
+        projectModelRow(state).defaultModel,
       );
       const availableModels = OpenCodeModelRefSchema.array().parse(
         await json("GET", "/api/settings/models"),
@@ -4324,6 +4470,12 @@ try {
         role: string;
         qa: boolean;
       }) => ({ kind: row.kind, stage: row.stage, role: row.role, qa: row.qa });
+      const typedKeyOf = (row: {
+        kind: WorkItemKind;
+        stage: InstructionStage;
+        role: RunRole;
+        qa: boolean;
+      }) => ({ kind: row.kind, stage: row.stage, role: row.role, qa: row.qa });
       const originOf = (
         value: "ASSIGNMENT" | "INHERITED",
       ): "inherited" | "assignment" =>
@@ -4342,15 +4494,7 @@ try {
         ),
         retainedChains: z.array(z.unknown()),
       });
-      const instructionRead = async () =>
-        z
-          .object({
-            configuration: z.unknown(),
-            sha256: z.string(),
-            modelReadiness: z.unknown().optional(),
-          })
-          .passthrough()
-          .parse(await json("GET", "/api/settings/agent-instructions"));
+      const instructionRead = projectInstructionRead;
       const beforeEdit = await instructionRead();
       assert(
         beforeEdit.modelReadiness !== undefined,
@@ -4358,13 +4502,15 @@ try {
       );
       const firstAssignment = shippedRaw.assignments[0]!;
       const assignmentEntry = {
-        ...keyOf(firstAssignment),
+        ...typedKeyOf(firstAssignment),
         model: alternateModel,
       };
-      const editedConfiguration = {
-        ...(beforeEdit.configuration as Record<string, unknown>),
-        modelSelection: { assignmentModels: [assignmentEntry] },
-      };
+      // The A/B model edit is one exact v3 Project row, never a global
+      // modelSelection section; the shipped v1/v2 preimage stays immutable.
+      const editedConfiguration = projectAssignmentModels(
+        beforeEdit.configuration,
+        [assignmentEntry],
+      );
       const saved = await request("PUT", "/api/settings/agent-instructions", {
         configuration: editedConfiguration,
         expectedSha256: beforeEdit.sha256,
@@ -4435,29 +4581,26 @@ try {
           message: body.message,
         };
       };
+      const withEditedModels = (models: unknown) => ({
+        ...editedConfiguration,
+        projectSettings: editedConfiguration.projectSettings.map((row) =>
+          row.projectId === certifiedProjectId && row.repositoryRoot === target
+            ? { ...row, assignmentModels: models }
+            : row,
+        ),
+      });
       const refusals = {
         unknownField: await refusal({
           ...editedConfiguration,
           unexpectedModelField: true,
         }),
-        duplicateKey: await refusal({
-          ...editedConfiguration,
-          modelSelection: {
-            assignmentModels: [assignmentEntry, assignmentEntry],
-          },
-        }),
-        unmatchedKey: await refusal({
-          ...editedConfiguration,
-          modelSelection: {
-            assignmentModels: [{ ...assignmentEntry, role: "NO_SUCH_ROLE" }],
-          },
-        }),
-        missingDefault: await refusal({
-          ...editedConfiguration,
-          modelSelection: {
-            assignmentModels: [{ ...assignmentEntry, model: null }],
-          },
-        }),
+        duplicateKey: await refusal(withEditedModels([assignmentEntry, assignmentEntry])),
+        unmatchedKey: await refusal(
+          withEditedModels([{ ...assignmentEntry, role: "NO_SUCH_ROLE" }]),
+        ),
+        missingDefault: await refusal(
+          withEditedModels([{ ...assignmentEntry, model: null }]),
+        ),
       };
       for (const [name, guard] of Object.entries(refusals))
         assert(
@@ -5266,19 +5409,35 @@ CREATE TABLE candidateReviewEvents (
       })();
       // Post-upgrade law, proven through the installed product owners on the
       // migrated store; migration itself never synthesizes lifecycle state.
-      config.writeOrderConfig(migrationState, {
-        version: 4,
-        model,
-        repositoryRoots: [migrationProject],
-        referenceRoots: [],
-      });
+      // The post-upgrade productive document is strict v5 with no global model
+      // and no unscoped reference root; the selected model is an explicit v3
+      // row for the exact migrated Project/root. The predecessor v4 SQLite
+      // footprint above stays byte-immutable.
+      config.writeOrderConfig(
+        migrationState,
+        config.buildOrderConfig([migrationProject], [
+          {
+            projectId: certifiedProjectId,
+            repositoryRoot: migrationProject,
+            referenceRoots: [],
+          },
+        ]),
+      );
+      setProjectDefaultModel(migrationState, model, certifiedProjectId, migrationProject);
+      const migratedConfig = config.readOrderConfig(migrationState);
       const migrationDatabase =
         migrationSqlite.openOrderDatabase(migrationState);
+      // The statically resolved src/daemon/runtime.ts signature still carries
+      // the predecessor v4 OrderConfig parameter (S-04 owner); the installed
+      // joined candidate consumes v5. This type-only bridge changes no value
+      // and adds no compatibility object at runtime.
       const migrationRuntime = migrationRuntimeModule.createCoordinatorRuntime(
         migrationDatabase,
         migrationState,
         env,
-        config.readOrderConfig(migrationState),
+        migratedConfig as unknown as Parameters<
+          typeof migrationRuntimeModule.createCoordinatorRuntime
+        >[3],
       );
       const migratedWorkItems =
         migrationSqlite.loadWorkItems(migrationDatabase);
@@ -5553,8 +5712,11 @@ CREATE TABLE candidateReviewEvents (
         migrationProof,
       });
     }
+    // The Settings config readback is strict v5: no global model and no
+    // unscoped referenceRoots; exact Project reference rows live in
+    // projectReferences and are mutated only by the authenticated Project CAS.
     const configState = async () =>
-      OrderConfigStateSchema.parse(await json("GET", "/api/settings/config"));
+      OrderConfigV5StateSchema.parse(await json("GET", "/api/settings/config"));
     const repositoryStates = async () =>
       ConnectedRepositoryStateSchema.array().parse(
         await json("GET", "/api/settings/repositories"),
@@ -5774,29 +5936,92 @@ CREATE TABLE candidateReviewEvents (
       }
       throw new Error(method + " " + path + " returned " + response.status + ": " + errorBody);
     }, 10_000);
+    const instructionState = async () =>
+      z
+        .object({ configuration: AgentInstructionsConfigV3Schema, sha256: Sha256Schema })
+        .passthrough()
+        .parse(await json("GET", "/api/settings/agent-instructions"));
+    const activateInstructionsWhenIdle = async (
+      configuration: AgentInstructionsConfigV3,
+    ): Promise<unknown> => {
+      const expectedSha256 = (await instructionState()).sha256;
+      return wait("Settings admission /api/settings/agent-instructions", async () => {
+        const response = await request("PUT", "/api/settings/agent-instructions", {
+          configuration,
+          expectedSha256,
+        });
+        if (response.status === 200) return { result: await response.json() };
+        const errorBody = await response.text();
+        if (response.status === 409) {
+          const error = z.object({ code: z.string(), message: z.string() }).safeParse(JSON.parse(errorBody));
+          if (
+            error.success &&
+            error.data.code === "CURRENT_STATE_CONFLICT" &&
+            error.data.message ===
+              "Settings configuration mutation is blocked while coordinator work is being admitted"
+          ) {
+            assert(
+              (await instructionState()).sha256 === expectedSha256,
+              "busy instruction refusal changed the expected Settings identity",
+            );
+            return null;
+          }
+        }
+        throw new Error("PUT /api/settings/agent-instructions returned " + response.status + ": " + errorBody);
+      }, 10_000);
+    };
     const refs = join(root, "explicit-reference");
     mkdirSync(refs);
     writeFileSync(join(refs, "reference.md"), "Independent reference\n");
+    const beforeReference = await configState();
     await activateSettingsWhenIdle("PUT", "/api/settings/reference-roots", {
-      expectedConfigSha256: (await configState()).sha256,
+      expectedConfigSha256: beforeReference.sha256,
+      projectId: certifiedProjectId,
+      repositoryRoot: target,
       referenceRoots: [refs],
     });
     assert(
-      (await configState()).config.referenceRoots.includes(refs),
-      "reference roots did not activate",
+      (await configState()).config.projectReferences.some(
+        (reference) =>
+          reference.projectId === certifiedProjectId &&
+          reference.repositoryRoot === target &&
+          reference.referenceRoots.includes(refs),
+      ),
+      "exact Project reference root did not activate",
     );
     await activateSettingsWhenIdle("PUT", "/api/settings/reference-roots", {
       expectedConfigSha256: (await configState()).sha256,
+      projectId: certifiedProjectId,
+      repositoryRoot: target,
       referenceRoots: [],
     });
-    await activateSettingsWhenIdle("PUT", "/api/settings/model", {
-      expectedConfigSha256: (await configState()).sha256,
+    const beforeModel = await instructionState();
+    const modelRow = beforeModel.configuration.projectSettings.find(
+      (settings) => settings.projectId === certifiedProjectId && settings.repositoryRoot === target,
+    );
+    assert(modelRow !== undefined, "selected Project model row is absent");
+    await activateInstructionsWhenIdle(
+      withProjectRow(beforeModel.configuration, { ...modelRow, defaultModel: model }),
+    );
+    const afterModel = await instructionState();
+    assert(
+      JSON.stringify(
+        afterModel.configuration.projectSettings.find(
+          (settings) => settings.projectId === certifiedProjectId && settings.repositoryRoot === target,
+        )?.defaultModel,
+      ) === JSON.stringify(model),
+      "selected Project model did not activate",
+    );
+    // The retired global model endpoint must never mutate productive state.
+    const beforeRetired = await configState();
+    const retiredModel = await request("PUT", "/api/settings/model", {
+      expectedConfigSha256: beforeRetired.sha256,
       model,
     });
     assert(
-      JSON.stringify((await configState()).config.model) ===
-        JSON.stringify(model),
-      "model did not activate",
+      retiredModel.status >= 400 &&
+        JSON.stringify(await configState()) === JSON.stringify(beforeRetired),
+      "retired /api/settings/model mutated state",
     );
     await activateSettingsWhenIdle("POST", "/api/settings/repositories/disconnect", {
       repositoryRoot: addition,
@@ -7482,13 +7707,25 @@ CREATE TABLE candidateReviewEvents (
           archived: true,
         }),
       ]).then((rows) => rows.map((response) => response.status));
+      const instructionBeforeActive = await instructionState();
+      const activeModelRow = instructionBeforeActive.configuration.projectSettings.find(
+        (settings) => settings.projectId === certifiedProjectId && settings.repositoryRoot === target,
+      );
+      assert(activeModelRow !== undefined, "active-work Project model row is absent");
+      const deniedProjectModel = withProjectRow(instructionBeforeActive.configuration, {
+        ...activeModelRow,
+        defaultModel: { providerID: "simulation", id: "different-model" },
+      });
+      // Live productive mutations are exact Project rows, not global values.
       const activeSettingsDenials = await Promise.all([
-        request("PUT", "/api/settings/model", {
-          expectedConfigSha256: configBeforeActive.sha256,
-          model: { providerID: "simulation", id: "different-model" },
+        request("PUT", "/api/settings/agent-instructions", {
+          configuration: deniedProjectModel,
+          expectedSha256: instructionBeforeActive.sha256,
         }),
         request("PUT", "/api/settings/reference-roots", {
           expectedConfigSha256: configBeforeActive.sha256,
+          projectId: certifiedProjectId,
+          repositoryRoot: target,
           referenceRoots: [refs],
         }),
         request("POST", "/api/settings/repositories/disconnect", {
@@ -7496,6 +7733,20 @@ CREATE TABLE candidateReviewEvents (
           expectedConfigSha256: configBeforeActive.sha256,
         }),
       ]).then((rows) => rows.map((response) => response.status));
+      // The retired global endpoint is proved separately: it is not a live
+      // productive mutation path and must not appear in the live denial set.
+      const retiredModelDenial = await request("PUT", "/api/settings/model", {
+        expectedConfigSha256: configBeforeActive.sha256,
+        model: { providerID: "simulation", id: "different-model" },
+      });
+      assert(
+        retiredModelDenial.status >= 400,
+        "retired /api/settings/model remained mutable during active work",
+      );
+      assert(
+        (await instructionState()).sha256 === instructionBeforeActive.sha256,
+        "active Run admitted a Project-scoped model mutation",
+      );
       const sourceAfterActive = WorkItemSourceSnapshotSchema.parse(
         await json("GET", workPath(restart.item.id) + "/source"),
       );

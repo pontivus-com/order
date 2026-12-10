@@ -338,6 +338,7 @@ const preparedEvidenceSchema = z.strictObject({
 });
 const submittedEvidenceSchema = z.strictObject({
   relativePath: z.string().regex(/^provider\/[^/]+\/submitted\.json$/),
+  version: z.literal(2),
   model: OpenCodeModelRefSchema,
   origin: modelOriginSchema,
   preparedSha256: Sha256Schema,
@@ -3780,6 +3781,7 @@ describe(mandatoryTitle, () => {
     }
     expect(proof.retry.prepared.triggeringRunEventId).toBe(proof.prepared.triggeringRunEventId);
     for (const row of [proof.submitted, proof.retry.submitted]) {
+      expect(row.version).toBe(2);
       expect(row.model).toEqual(proof.retained.model);
       expect(row.origin).toBe(proof.retained.origin);
     }
