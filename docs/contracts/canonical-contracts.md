@@ -949,11 +949,11 @@ No ORM is used.
 
 Order uses SQLite `PRAGMA user_version` as the productive schema marker:
 
-- `0`: create current v5 schema and set `user_version = 5`;
-- `5`: use the database;
-- any other value: ordinary runtime startup fails before mutation.
+- `0`: create the complete current v6 schema and set `user_version = 6`;
+- `6`: verify the complete v6 schema and use the database;
+- any other value, **including otherwise valid v5**: ordinary runtime startup fails before mutation.
 
-The productive installer is the sole bounded version-transition owner. It migrates stopped v4 to v5 under §39; supported earlier versions follow existing bounded predecessor migration through v3 and v4 under §38.4, then v5. Ordinary runtime opens only v5.
+The stopped installer is the sole version-transition owner. It converts supported predecessors through v3/v4/v5 and upgrades the existing v5 Run table to v6 under §35.12 without modifying any existing Run/RunEvent/Approval identity or evidence bytes. An already-current v5 configuration with no historical evidence still receives the installer-owned structural v5→v6 database upgrade; it never invokes a runtime historical decoder. The v6 Run anchor is inspection-only and cannot govern productive admission.
 
 ## 16. SQLite schema
 
@@ -1041,7 +1041,8 @@ CREATE TABLE runs (
   providerSessionId TEXT,
   terminalClassification TEXT,
   startedAt TEXT NOT NULL,
-  endedAt TEXT
+  endedAt TEXT,
+  historicalProvenanceSha256 TEXT CHECK (historicalProvenanceSha256 IS NULL OR length(historicalProvenanceSha256) = 64)
 ) STRICT;
 
 CREATE INDEX runs_workItemId ON runs(workItemId);
@@ -3571,7 +3572,55 @@ The library of skill/prompt definitions and the 22 packaged template assignments
 
 A projectSettings entry is unique by ProjectId and records the exact connected canonical repositoryRoot solely as an identity fence. A new/changed entry requires both values to match one current READY connected repository/manifest; disconnected identities and an unrelated root later claiming the same ProjectId remain inactive until explicitly adopted for that root. This is not a second Project registry. assignmentOverrides are sparse, full InstructionAssignment replacements selected by an existing kind/stage/role/QA template key, unique within their enclosing Project. Within that same Project assignmentModels are unique by that key. promptOverrides and skillOverrides must have unique admitted definition IDs. An exact conditional reference is either (skillId, projectId) or (skillId, projectId, concernId), with a Project ID **equal to the enclosing Project** and a concern admitted only when actually declared by that manifest. Project-wide skill refs remain usable without concerns.
 
-**One effective-resolution law.** New Run admission proves the WorkItem's registered READY ProjectId **and exact canonical repositoryRoot pair** from the existing connected Project projection, selects that Project's assignment override or immutable shipped template, resolves its prompt/skill text through exact same-Project overrides or reviewed catalog definitions, and applies required plus exact project/concern skill references through one pure selector. The productive model is the selected Project's assignment-specific model, else its own explicit defaultModel; if absent, only that affected stage/role fails admission with an exact Project-specific recovery blocker. There is **no** installation-global provider/model default, internal Order Project, foreign Project fallback, copied saved legacy default, or silent provider-side model selection. Project A edits do not change Project B's effective prompt/skill/model bytes. The new strict v3 root binding includes admitted projectId and proved canonical repositoryRoot, exact method/source/model bytes, configuration SHA and Project-scoped origin PROJECT_ASSIGNMENT or PROJECT_DEFAULT; old v1/v2 binding/reference JSON is installer-only conversion input, not an ordinary Run reader. Original evidence bytes and hashes remain immutable; converted historical inspection consumes only a strict current-format, read-only Run/evidence provenance carrier, whose exact schema, stored identity and readback must be resolved in this canonical contract before migration implementation. Unconverted or unprovable history cannot authorize inspection/continuation through an old parser or acquire fabricated Project model origin. Productive continuations require proved current binding/selection and never substitute current Project Settings.
+**One effective-resolution law.** New Run admission proves the WorkItem's registered READY ProjectId **and exact canonical repositoryRoot pair** from the existing connected Project projection, selects that Project's assignment override or immutable shipped template, resolves its prompt/skill text through exact same-Project overrides or reviewed catalog definitions, and applies required plus exact project/concern skill references through one pure selector. The productive model is the selected Project's assignment-specific model, else its own explicit defaultModel; if absent, only that affected stage/role fails admission with an exact Project-specific recovery blocker. There is **no** installation-global provider/model default, internal Order Project, foreign Project fallback, copied saved legacy default, or silent provider-side model selection. Project A edits do not change Project B's effective prompt/skill/model bytes. The new strict v3 root binding includes admitted projectId and proved canonical repositoryRoot, exact method/source/model bytes, configuration SHA and Project-scoped origin PROJECT_ASSIGNMENT or PROJECT_DEFAULT. Old v1/v2 root/reference and provider-v1 bytes are **installer-only inputs**. A historical Run is never converted into a productive v3 root: existing current Runs continue through verified strict v3 binding, while converted old Runs admit **read-only inspection only**, never continuation, retry, repair, provider transport or a new dependent Run. No current Settings/model selection supplies historical provenance.
+
+**Canonical historical Run evidence (LEG-I01, decided).** The single current-format history grammar lives here, uses existing `RunId`, `WorkItemId`, `EvidenceRef`, `RunRole` and Project schemas, and is distinct from productive `RunInstructionProvenanceSchema`:
+
+~~~ts
+const HistoricalOriginalEvidenceSchema = z.strictObject({
+  runId: RunIdSchema,
+  kind: z.enum(["ROOT", "REFERENCE", "PREPARED", "SUBMITTED", "SESSION", "REPAIR"]),
+  ref: EvidenceRefSchema,
+});
+const HistoricalModelProofSchema = z.discriminatedUnion("status", [
+  z.strictObject({
+    status: z.literal("PROVED"),
+    model: OpenCodeModelRefSchema,
+    source: z.enum(["PREPARED", "CONFIRMED_SESSION"]),
+    evidence: z.array(HistoricalOriginalEvidenceSchema).min(1).readonly(),
+  }),
+  z.strictObject({
+    status: z.literal("UNKNOWN"),
+    reason: z.enum(["NEVER_RECORDED", "NO_CONFIRMED_SELECTION"]),
+  }),
+]);
+const HistoricalRunProvenanceV1Schema = z.strictObject({
+  kind: z.literal("HISTORICAL_NONPRODUCTIVE"),
+  version: z.literal(1), // the current history-carrier version, not an old parser
+  runId: RunIdSchema,
+  workItemId: WorkItemIdSchema,
+  projectId: ProjectIdSchema,
+  repositoryRoot: AbsoluteDirectoryPathSchema,
+  approvalId: ApprovalIdSchema.nullable(),
+  executionTaskId: ExecutionTaskIdSchema.nullable(),
+  stage: WorkStageSchema,
+  role: RunRoleSchema,
+  attempt: z.number().int().positive(),
+  baselineCommit: GitCommitSchema,
+  triggerEventId: RunEventIdSchema.nullable(),
+  rootRunId: RunIdSchema,
+  originalRoot: HistoricalOriginalEvidenceSchema,
+  originalReference: HistoricalOriginalEvidenceSchema.nullable(),
+  providerEvidence: z.array(HistoricalOriginalEvidenceSchema).readonly(),
+  modelProof: HistoricalModelProofSchema,
+});
+~~~
+
+The tool must prove exact Run/WorkItem/task/Approval/stage/role/attempt/baseline membership, prior causal root and (for a linked Run) exactly one same-chain original reference and root evidence. Each original evidence locator is an existing persisted `EvidenceRef` from the identified producing Run and retains its actual SHA. Provider prepared/submitted/session/repair evidence is recorded by exact producing Run and kind, not reconstructed from current Settings. A `PROVED` model requires a SHA-checked, **independent** original PREPARED record that actually names the selected model or confirmed session-model observation; a historical bound-root/reference claim alone never proves provider admission. PREPARED proves the selected request model, **not** successful submission or execution. Any independently recorded conflicting model blocks conversion. `UNKNOWN/NEVER_RECORDED` is limited to complete, valid lineage with no retained model claim; `UNKNOWN/NO_CONFIRMED_SELECTION` means an old method/request claims a model but no independently confirmed selection survives. Missing, malformed, cross-chain, ambiguous or contradictory **required** original evidence blocks conversion, never becomes UNKNOWN. The ProjectId/root pair describes the **verified current WorkItem membership**, not a claim that a historical global model had a Project origin. No Project default, historical provider call or old approval is fabricated.
+
+**One durable SHA anchor, existing Run/evidence owners.** The immutable `<stateRoot>/evidence/<runId>/instructions/historical-provenance.v1.json` holds exactly `canonicalJson(HistoricalRunProvenanceV1Schema.parse(value)) + "\n"` encoded as UTF-8, published and reread through the existing no-follow, regular-file, same-Run immutable evidence writer. The **existing** `runs` table gains only nullable `historicalProvenanceSha256` in productive SQLite **v6**; its non-null SHA-256 is the independently persisted anchor for the exact bytes. This is not a second table, Run/event identity, general evidence registry, mutable workflow state or DTO; public `RunSchema` and ordinary Run SELECT fields remain unchanged. Fresh v6 Runs have NULL. The stopped installer inserts an anchor **only** for a validated converted historical Run with NULL, checks exact stored SHA on idempotent re-entry and rejects a different existing anchor; it does not update Run/RunEvent/Approval historical fields. It stages/publishes the immutable evidence bytes and anchor through existing installation snapshot/SQLite transaction and rollback custody, preserving prior originals; a staged orphan without an anchor is never admitted and is handled only by installer custody.
+
+**One strict current inspection reader.** At existing authenticated `GET /api/runs/:id/evidence?view=model-selection`, strict v3 Runs retain their existing productive `RunInstructionProvenance` response unchanged; an anchored historical Run returns the distinct validated `HistoricalRunProvenanceV1` branch of the same strict response union. The daemon reads its own Run-row SHA, validates `Sha256Schema`, reads exactly the fixed evidence path without following symlinks, checks byte-for-byte SHA equality, validates the **current** history schema and crosschecks Run/WorkItem/root/Approval and the immutable original evidence locators/SHA **as opaque bytes** against persisted references, without parsing an old format. An absent/ambiguous original reference is a failure even if the carrier has a syntactically valid source claim. A missing/null anchor on a Run without strict v3 proof, missing/corrupt carrier, disputed source or mismatched original fails closed with a typed historical-inspection-unavailable result; it never falls back to old JSON, current Settings or a live provider. The UI consumes the existing current-provenance branch or explicitly displays PROVED/UNKNOWN historical status; it cannot treat an historical branch as a productive model or silently omit it. Read-only raw evidence GET keeps its existing persisted-RunEvent-reference requirement; the fixed historical carrier is exposed only by the model-selection projection, not an unreferenced raw-evidence download.
 
 **Version transition and loss prevention.** Config v4 model/referenceRoots and v1/v2 global saved workflow/model edits are *historical inputs*, never implicitly productive under v5/v3. The supported installer/update retains exact original file bytes and SHA in protected rollback evidence, converts repository identities to v5 without assigning an old model/reference grant to any Project, and permits a configuration-capable daemon to expose the missing exact Project settings. An operator must select each registered READY Project, review the historic values and explicitly adopt only chosen Project models, references, workflows, prompts and skill content through the existing serialized expected-SHA Save. No automatic cloning, inferred owner, silent per-Project migration, data loss or old Run mutation. Prior binaries cannot activate against incompatible new config bytes; rollback requires separately authorized restoration of original files **before** activation.
 
@@ -3890,11 +3939,11 @@ CREATE TABLE candidateReviewEvents (
 ) STRICT;
 ```
 
-Historical v4 schema is v3 tables plus this table and user_version=4. Installer alone migrates stopped v3 transactionally, verifies exact v3 rows unchanged, sets version 4 only after checks. Legacy COMPLETE without events retains original provenance. Supported predecessor migration reaches v3 then v4 then v5 (§39) before activation; fresh installation creates v5 directly. Failed migration/activation restores exact prior DB/config/daemon using existing rollback custody. No dual productive schema, no fabricated historical events; config schema unchanged.
+Historical v4 schema is v3 tables plus this table and user_version=4. Installer alone migrates stopped v3 transactionally, verifies exact v3 rows unchanged, sets version 4 only after checks. Legacy COMPLETE without events retains original provenance. Supported predecessor migration reaches v3/v4/v5 (§39), then current v6 (§35.12) before activation; fresh installation creates v6 directly. Failed migration/activation restores exact prior DB/config/daemon using existing rollback custody. No dual productive schema, no fabricated historical events; config schema unchanged.
 
 
 ## 39. Order-source material custody and additive SQLite v5
 
 The full bytes are retained once per hash before dependent material persistence; observation never creates custody.
 
-The source-aware ArtifactRef law in §5–6 uses additive `artifactRefs.orderSourceJson TEXT` with NULL for every legacy project row and canonical JSON for an Order source. A non-null value requires valid JSON, GOVERNANCE role, non-null layer and commit. Exact snapshot identity includes NULL-safe equality of the source column. Legacy row parsing omits the optional member. Ordinary runtime requires v5; migration of v4 uses the existing installer-only archived-original/candidate custody and atomic schema transaction. Preserve every old table row, ID, Approval hash, dependency, event and task; verify old projections, all new values NULL, foreign keys, integrity and schema before setting user_version=5. No historical rebind or auto-promotion. Existing v1/v2/v3 installation routes converge through v4 where applicable. Historical and current reads use the single source-aware shell read boundary; source blobs at `authority/sha256/<hex>` are immutable and retained as part of backup/restore. Project path permissions, changeSurface, proposal targets and V2/V5 protected paths exclude Order-source material. The exact distribution catalog is derived data, not an independent semantic registry.
+The source-aware ArtifactRef law in §5–6 uses additive `artifactRefs.orderSourceJson TEXT` with NULL for every legacy project row and canonical JSON for an Order source. A non-null value requires valid JSON, GOVERNANCE role, non-null layer and commit. Exact snapshot identity includes NULL-safe equality of the source column. Legacy row parsing omits the optional member. Ordinary runtime requires v6; the existing installer-only archived-original/candidate custody first completes v4→v5, then adds the nullable Run history SHA column to reach v6 under §35.12, with atomic schema/readback verification. Preserve every old table row, ID, Approval hash, dependency, event and task; verify old projections, all new values NULL, foreign keys, integrity and schema before setting user_version=5, followed by the exact current v6 history-anchor upgrade without rewriting the original canonical rows. No historical rebind or auto-promotion. Existing v1/v2/v3 installation routes converge through v4 where applicable. Historical and current reads use the single source-aware shell read boundary; source blobs at `authority/sha256/<hex>` are immutable and retained as part of backup/restore. Project path permissions, changeSurface, proposal targets and V2/V5 protected paths exclude Order-source material. The exact distribution catalog is derived data, not an independent semantic registry.
