@@ -338,7 +338,7 @@ export const StageDecisionRegion = ({
   // with no admitted outcome there is no strip of disabled decision buttons.
   const status =
     proposedLabel === null ? (
-      <span data-testid="stage-decision-pending">No outcome proposed yet · continue the conversation.</span>
+      <span data-testid="stage-decision-pending">No outcome proposed yet.</span>
     ) : (
       <span data-testid="stage-decision-outcome">
         Proposed outcome: <strong>{proposedLabel}</strong>
