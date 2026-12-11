@@ -1602,7 +1602,7 @@ An external upgrade invalidating any certification item is P4/P6 material.
 
 ## 30. Implementation contract
 
-A P7 implementation plan may decompose these contracts into repository changes, but it may not alter the semantic field names/types/invariants, HTTP mutation/query semantics, current SQLite schema-v5 contract, source/approval binding, code-layout dependency direction, local-only host boundary, no-OOP/no-DTO rule or technology families and external integration contracts locked in [GW-DOC-TECHNICAL-ARCHITECTURE](../architecture/technical-architecture.md).
+A P7 implementation plan may decompose these contracts into repository changes, but it may not alter the semantic field names/types/invariants, HTTP mutation/query semantics, current SQLite schema-v6 contract, source/approval binding, code-layout dependency direction, local-only host boundary, no-OOP/no-DTO rule or technology families and external integration contracts locked in [GW-DOC-TECHNICAL-ARCHITECTURE](../architecture/technical-architecture.md).
 
 Any required change to those items returns to DESIGN/P6.
 
@@ -3098,6 +3098,8 @@ A known approval/material-currentness conflict uses `code = "STALE_AUTHORITY"`, 
 
 For the exact current Acceptance observation and its rechecked recovery/mutation boundaries (§38.3), `SOURCE_AUTHORITY_STALE` is a known HTTP 409 for a valid recorded source whose bytes differ from the signed source. An actual source-boundary diagnostic retains `WORK_ITEM_SOURCE_CONFLICT` and its exact `sourceDiagnostic`; both source-stale branches identify R1 through the existing source owner, not by parsing the message. `CANDIDATE_PROOF_UNAVAILABLE` is a known HTTP 409 only after current signed source/material authority is proven and exact required candidate/member/criterion evidence is absent or corrupt. Both new stable codes retain the existing error shape with null semantic detail fields. The pure Acceptance recovery decision uses the source-specific classification, not the upstream owner alone: source drift and material drift may both return R1 but invoke different commands. Transport failures, operational filesystem inability, inconsistent review-stream identity, and query/sequence conflicts do not assert candidate-proof loss or a stale source. All other errors set both optional semantic detail fields to null.
 
+Readiness refusals at existing Start/Resume/tick/Drive and affected productive command boundaries are known HTTP **409** conflicts. Reuse `OrderHttpErrorSchema` with a stable exact `InstallationReadinessBlockerSchema` or `ProjectProductiveReadinessBlockerSchema` code, nonempty safe message and null sourceDiagnostic/staleAuthorityOwner; do not introduce a parallel error representation or infer codes from message text. Preserve already-governing source-conflict, stale-authority and lifecycle classifications. Within the affected readiness check, return the actually failed exact Project/root/shared prerequisite, including observation failure separately from a proved unavailable model, before Run/Event/provider effects. The client routes Project-specific recovery to that exact registered Project and shared account/repository recovery to Installation Settings; it preserves the attempted action and does not infer eligibility from readiness summaries or HTTP prose. Historical model-selection inspection with missing, unanchored, malformed or disputed required provenance uses `HISTORICAL_INSPECTION_UNAVAILABLE` / 409 with the same error envelope, never fabricates successful history.
+
 The outer server API catch must classify rather than converting every exception to 400. Unexpected 500 responses use a stable generic public message and do not expose stack traces/secrets; full safe diagnostic detail may be retained in daemon/provider evidence where governed.
 
 ### 34.6 Provider diagnostic evidence payload
@@ -3248,25 +3250,31 @@ The existing project catalog remains authoritative for manifest concerns, author
 
 ### 35.3 Installation readiness projection
 
-Readiness is derived on demand and is never persisted independently:
+Readiness is a daemon-owned, on-demand observation of current canonical configuration and integration facts. It is not a persisted lifecycle state, a second Project registry or an independent mutation policy. The current strict query is:
 
 ```ts
 const InstallationReadinessBlockerSchema = z.enum([
   "REPOSITORY_REQUIRED",
   "REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION",
+  "ORDER_AUTHORITY_REQUIRED",
   "MODEL_INVALID",
   "OPENCODE_ACCOUNT_REQUIRED",
+  "OPENCODE_ACCOUNT_OBSERVATION_FAILED",
+  "OPENCODE_MODEL_OBSERVATION_FAILED",
+]);
+const ProjectProductiveReadinessBlockerSchema = z.enum([
+  "PROJECT_CONFIGURATION_REQUIRED",
+  "PROJECT_MODEL_REQUIRED",
+  "PROJECT_MODEL_UNAVAILABLE",
+  "PROJECT_REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION",
+  "REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION",
+  "REPOSITORY_GIT_IDENTITY_REQUIRED",
 ]);
 const ProjectProductiveReadinessSchema = z.strictObject({
   projectId: ProjectIdSchema,
   repositoryRoot: AbsoluteDirectoryPathSchema,
   ready: z.boolean(),
-  blockers: z.array(z.enum([
-    "PROJECT_CONFIGURATION_REQUIRED",
-    "PROJECT_MODEL_REQUIRED",
-    "PROJECT_MODEL_UNAVAILABLE",
-    "PROJECT_REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION",
-  ])).readonly(),
+  blockers: z.array(ProjectProductiveReadinessBlockerSchema).readonly(),
 });
 const InstallationReadinessSchema = z.strictObject({
   ready: z.boolean(),
@@ -3275,10 +3283,13 @@ const InstallationReadinessSchema = z.strictObject({
 });
 ```
 
-The installation-global ready flag reports common infrastructure/installer readiness; MODEL_INVALID is a bootstrap blocker only when no configured READY Project has an explicitly usable productive model. Each project row is keyed to the exact currently registered ProjectId and canonical repositoryRoot pair and reports its own model/configuration/reference blockers; a Project's readiness is true iff its own blockers are empty and the common capability prerequisites are satisfied. A failed Project must not exclude another independently READY Project from productive admission. Fresh installer success also requires its explicitly selected initial Project row to be READY, not merely an authenticated daemon. Project rows are not persisted or inferred by the browser.
+**Scope and classification.** Installation-level blockers describe common Order authority, account/provider observation and fresh bootstrap capability; they must not aggregate the failure of an unrelated configured Project. `REPOSITORY_REQUIRED` means zero configured target repositories; `REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION` at installation level means no admitted READY registered target despite configured roots, not that any one of several repositories is in ATTENTION. `ORDER_AUTHORITY_REQUIRED` means common governing authority cannot be established. A missing usable active account is `OPENCODE_ACCOUNT_REQUIRED`; failed account observation is `OPENCODE_ACCOUNT_OBSERVATION_FAILED`; failed model catalog observation is `OPENCODE_MODEL_OBSERVATION_FAILED`, **not** proof that any selected model is unavailable. `MODEL_INVALID` is a bootstrap capability blocker only when account/catalog observations succeeded and no registered READY Project has an explicitly selected usable productive model. Do not emit `MODEL_INVALID` merely because no registered Project can yet be identified or observation failed. A saved but unavailable Project model is reported against that Project, not as a global prohibition while another Project can work.
 
+Each Project row is keyed to one **currently registered and independently verified READY** ProjectId + canonical repositoryRoot pair. Its blockers describe that Project's missing instruction-settings row, missing explicit default, unavailable selected default, invalid Project STAGE reference grant, repository-specific configuration, or missing required local Git identity respectively. A missing default remains a Project-level setup blocker even if one assignment-specific model can run; the exact assignment's independently valid selection is not prohibited merely by that summary. The former installation-global `REPOSITORY_GIT_IDENTITY_REQUIRED` and `REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION` conditions are deliberately allocated to the affected Project/repository, with the latter represented as `PROJECT_REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION`: do not preserve their global aggregation or interpret unscoped historical reference roots as current grants. A repository without a verifiable ProjectId remains an ATTENTION entry in the existing connected-repository projection, never a fabricated Project row. `projects[].ready` means zero row blockers and satisfied common provider/authority prerequisites; it is an overview, **not** the admission predicate for every role, stage or retained chain. Project A's degraded row never poisons Project B.
 
-The daemon is the single readiness-policy owner. The browser and installer do not reconstruct readiness from separate repository/account/model queries. The existing `GET /api/settings/readiness` returns the same canonical `InstallationReadiness` to an authenticated browser session or a valid daemon Bearer header for the installed local process/installer read. Missing or invalid authentication is rejected; no other Settings endpoint gains Bearer admission. Public `/api/health` remains liveness/version only. The installer uses the already-proven loopback bind, existing owner-only daemon token and no redirects; it parses the canonical schema and requires `ready === true`, zero common blockers and **the exact explicitly selected initial ProjectId + repositoryRoot row to exist and be READY with zero Project blockers**. Other incomplete Project rows do not satisfy or invalidate that selected initial-Project proof. Inconsistent/malformed bytes, unavailable response or any blocker fail fresh installation. This read performs no lifecycle, configuration, account or repository mutation and exposes no credential values.
+**Exact productive admission.** Before any new Run, RunEvent, provider or other productive effect, the existing daemon owner validates the WorkItem's exact READY Project/root identity and shared prerequisites, then uses the **one** P6 §35.12 pure Project-effective selector for the requested kind, stage, role, QA and manifest concerns. Check the selected effective method and its selected model against a successfully observed catalog; do not require every other assignment/default/retained-chain model to be usable. Check repository Git identity and Project reference grants only for the operation/effect that requires them; do not borrow another Project's configuration. Continuation, retry, format repair and linked QA consume the exact immutable admitted current-v3 retained binding, never re-resolve it from changed current Settings; unprovable historical/nonproductive bindings do not admit new work. A missing Project settings row, required selection, model catalog observation or actual selected-model availability yields the corresponding **typed** affected prerequisite refusal rather than a generic internal defect. Installation and Project summary flags do not override this operation-specific predicate. Existing account mutation exclusion, source/approval/currentness, repository custody, and lifecycle checks remain in force; no readiness query alone grants mutation authority. The browser and installer use the same daemon-owned projection and refusal facts, not an independently reconstructed blocker policy.
+
+The existing `GET /api/settings/readiness` returns this one strict `InstallationReadiness` to an authenticated browser session or the admitted daemon Bearer header for the installed local installer process. No other Settings endpoint gains Bearer admission. Public `/api/health` remains liveness/version only. The installer consumes the already-proven loopback bind and owner-only daemon token without redirects; after daemon activation it requires `ready === true`, zero installation-level blockers **and** its exact explicitly selected initial ProjectId + canonical repositoryRoot row with `ready === true` and zero row blockers. That initial Project must have its explicit usable default model under GW-FR-007/GW-FR-079; another READY Project does not substitute. An established update/recovery does not acquire a fresh-install readiness obligation. Unavailable, malformed, inconsistent or unauthorized observations fail applicable fresh installation before the §2 commit boundary. The readiness read is nonmutating and exposes no credential values.
 
 ### 35.4 Focused Settings commands
 
@@ -3544,11 +3555,21 @@ Project reference-grant rows have unique Project IDs and record the current exac
 **One saved instruction-Settings owner.** The existing stateRoot/agent-instructions.json expected-SHA whole-document owner remains the only productive workflow configuration writer. Its current v3 branch reuses existing closed skill/prompt/assignment/model-reference/Markdown schemas, with strict Project-scoped overrides:
 
 ~~~ts
+// Current v3 conditionals admit an exact Project-only pair or manifest-concern triple;
+// the predecessor triple-only grammar remains installer input.
+const ProjectOnlyConditionalSchema = z.strictObject({
+  skillId: NonEmptyNoNulStringSchema,
+  projectId: ProjectIdSchema,
+});
+const InstructionConditionalV3Schema = z.union([InstructionConditionalSchema, ProjectOnlyConditionalSchema]);
+const InstructionAssignmentV3Schema = InstructionAssignmentSchema.extend({
+  conditional: z.array(InstructionConditionalV3Schema).readonly(),
+});
 const ProjectWorkflowSettingsSchema = z.strictObject({
   projectId: ProjectIdSchema,
   repositoryRoot: AbsoluteDirectoryPathSchema,
   defaultModel: OpenCodeModelRefSchema.nullable(),
-  assignmentOverrides: z.array(InstructionAssignmentSchema).readonly(),
+  assignmentOverrides: z.array(InstructionAssignmentV3Schema).readonly(),
   assignmentModels: z.array(InstructionAssignmentModelRefSchema).readonly(),
   promptOverrides: z.array(z.strictObject({
     id: NonEmptyNoNulStringSchema,
@@ -3563,7 +3584,7 @@ const AgentInstructionsConfigV3Schema = z.strictObject({
   version: z.literal(3),
   skills: z.array(InstructionSkillV2Schema).readonly(),
   prompts: z.array(InstructionPromptSchema).readonly(),
-  assignments: z.array(InstructionAssignmentSchema).readonly(),
+  assignments: z.array(InstructionAssignmentV3Schema).readonly(),
   projectSettings: z.array(ProjectWorkflowSettingsSchema).readonly(),
 });
 ~~~
@@ -3579,14 +3600,14 @@ A projectSettings entry is unique by ProjectId and records the exact connected c
 ~~~ts
 const HistoricalOriginalEvidenceSchema = z.strictObject({
   runId: RunIdSchema,
-  kind: z.enum(["ROOT", "REFERENCE", "PREPARED", "SUBMITTED", "SESSION", "REPAIR"]),
+  kind: z.enum(["ROOT", "REFERENCE", "PREPARED", "SUBMITTED", "SESSION", "REPAIR", "DIAGNOSTIC"]),
   ref: EvidenceRefSchema,
 });
 const HistoricalModelProofSchema = z.discriminatedUnion("status", [
   z.strictObject({
     status: z.literal("PROVED"),
     model: OpenCodeModelRefSchema,
-    source: z.enum(["PREPARED", "CONFIRMED_SESSION"]),
+    source: z.enum(["PREPARED", "CONFIRMED_SESSION", "CONFIRMED_DIAGNOSTIC"]),
     evidence: z.array(HistoricalOriginalEvidenceSchema).min(1).readonly(),
   }),
   z.strictObject({
@@ -3614,17 +3635,26 @@ const HistoricalRunProvenanceV1Schema = z.strictObject({
   providerEvidence: z.array(HistoricalOriginalEvidenceSchema).readonly(),
   modelProof: HistoricalModelProofSchema,
 });
+// One current inspection contract; no historical parser, endpoint or DTO branch.
+const RunModelSelectionInspectionSchema = z.union([
+  RunInstructionProvenanceSchema,
+  HistoricalRunProvenanceV1Schema,
+]);
 ~~~
 
-The tool must prove exact Run/WorkItem/task/Approval/stage/role/attempt/baseline membership, prior causal root and (for a linked Run) exactly one same-chain original reference and root evidence. Each original evidence locator is an existing persisted `EvidenceRef` from the identified producing Run and retains its actual SHA. Provider prepared/submitted/session/repair evidence is recorded by exact producing Run and kind, not reconstructed from current Settings. A `PROVED` model requires a SHA-checked, **independent** original PREPARED record that actually names the selected model or confirmed session-model observation; a historical bound-root/reference claim alone never proves provider admission. PREPARED proves the selected request model, **not** successful submission or execution. Any independently recorded conflicting model blocks conversion. `UNKNOWN/NEVER_RECORDED` is limited to complete, valid lineage with no retained model claim; `UNKNOWN/NO_CONFIRMED_SELECTION` means an old method/request claims a model but no independently confirmed selection survives. Missing, malformed, cross-chain, ambiguous or contradictory **required** original evidence blocks conversion, never becomes UNKNOWN. The ProjectId/root pair describes the **verified current WorkItem membership**, not a claim that a historical global model had a Project origin. No Project default, historical provider call or old approval is fabricated.
+The stopped converter must prove exact Run/WorkItem/task/Approval/stage/role/attempt/baseline membership, the unique causal root and (for a linked Run) the exact same-chain original root/reference. Every `HistoricalOriginalEvidenceSchema` locator is an original persisted `EvidenceRef` of its actual producing Run, with matching SHA-checked bytes, capture event, prompt/trigger and sequence where applicable; `DIAGNOSTIC` locates the existing `provider/<promptId>/diagnostic.json`, never a reconstructed current observation. Retain real prepared/submitted/session/repair/diagnostic originals by their exact kinds. No source path is guessed from a label.
+
+A `PROVED` model requires independently retained evidence that actually names the model: `PREPARED` means an SHA-checked v2 prepared capture with exact Run/root/binding, request, trigger, prompt and session membership, proving **selected request model only**, not successful submission/execution; `CONFIRMED_SESSION` requires a separately persisted, verifiable exact session-model observation, never a live readback or inferred current model; `CONFIRMED_DIAGNOSTIC` requires a persisted exact-turn diagnostic with `outcome=SUCCEEDED`, null failurePhase and exceptionMessage, coherent format-repair status, verified trigger/prompt/session, capture ordering and original EvidenceRef/SHA, under the producer's admitted model/session binding contract. A failed diagnostic is retained as actual original evidence but cannot independently prove successful binding. Every independently qualifying model claim must agree exactly; no precedence silently overrides disagreement. Select the `source` naming an actual qualifying evidence witness, retain the evidence supporting that witness and reject conflicts regardless of its source. A historical bound root/reference claim alone is never proof of successful provider admission. `UNKNOWN/NEVER_RECORDED` is restricted to complete valid lineage with no independently recorded model claim; `UNKNOWN/NO_CONFIRMED_SELECTION` indicates an old method/request model claim without independently qualifying proof. Missing, malformed, foreign, ambiguous or conflicting **required** original evidence is `BLOCK_UNPROVABLE`, not UNKNOWN.
+
+The carrier requires its original root and unique historical membership; the absence of a required root is not permission to make `originalRoot` nullable, omit the anchor, silently admit an unbound Run or invent a substitute. Preserve the original Run, its evidence and reversible prior installation under the existing failed-conversion policy. Any legacy unbound/old-version task admission that is independently authorized by D05/D06 still obeys its own exact future Run-admission law; historical conversion never creates a productive predecessor binding. The ProjectId/root pair records **verified current WorkItem membership**, not a retrospective Project origin for historical global model selections. Do not fabricate historical prompt, Project defaults, Approvals or provider calls.
 
 **One durable SHA anchor, existing Run/evidence owners.** The immutable `<stateRoot>/evidence/<runId>/instructions/historical-provenance.v1.json` holds exactly `canonicalJson(HistoricalRunProvenanceV1Schema.parse(value)) + "\n"` encoded as UTF-8, published and reread through the existing no-follow, regular-file, same-Run immutable evidence writer. The **existing** `runs` table gains only nullable `historicalProvenanceSha256` in productive SQLite **v6**; its non-null SHA-256 is the independently persisted anchor for the exact bytes. This is not a second table, Run/event identity, general evidence registry, mutable workflow state or DTO; public `RunSchema` and ordinary Run SELECT fields remain unchanged. Fresh v6 Runs have NULL. The stopped installer inserts an anchor **only** for a validated converted historical Run with NULL, checks exact stored SHA on idempotent re-entry and rejects a different existing anchor; it does not update Run/RunEvent/Approval historical fields. It stages/publishes the immutable evidence bytes and anchor through existing installation snapshot/SQLite transaction and rollback custody, preserving prior originals; a staged orphan without an anchor is never admitted and is handled only by installer custody.
 
-**One strict current inspection reader.** At existing authenticated `GET /api/runs/:id/evidence?view=model-selection`, strict v3 Runs retain their existing productive `RunInstructionProvenance` response unchanged; an anchored historical Run returns the distinct validated `HistoricalRunProvenanceV1` branch of the same strict response union. The daemon reads its own Run-row SHA, validates `Sha256Schema`, reads exactly the fixed evidence path without following symlinks, checks byte-for-byte SHA equality, validates the **current** history schema and crosschecks Run/WorkItem/root/Approval and the immutable original evidence locators/SHA **as opaque bytes** against persisted references, without parsing an old format. An absent/ambiguous original reference is a failure even if the carrier has a syntactically valid source claim. A missing/null anchor on a Run without strict v3 proof, missing/corrupt carrier, disputed source or mismatched original fails closed with a typed historical-inspection-unavailable result; it never falls back to old JSON, current Settings or a live provider. The UI consumes the existing current-provenance branch or explicitly displays PROVED/UNKNOWN historical status; it cannot treat an historical branch as a productive model or silently omit it. Read-only raw evidence GET keeps its existing persisted-RunEvent-reference requirement; the fixed historical carrier is exposed only by the model-selection projection, not an unreferenced raw-evidence download.
+**One strict current inspection contract.** At existing authenticated `GET /api/runs/:id/evidence?view=model-selection`, return exactly one branch of `RunModelSelectionInspectionSchema`: a strict current-v3 `RunInstructionProvenanceSchema` object for the exact selected Run/method, or the anchored `HistoricalRunProvenanceV1Schema` object for a verified converted old Run. The pre-cutover implementation's array of method selections is **not** the current endpoint contract; migrate that producer and all browser/HTTP consumers in LEG-I04/S-05 without a compatibility response. The current object must be derived from the exact retained current Run binding and its own Project/model/method identity, never current Settings selection. Historical inspection reads its own v6 Run-row SHA, validates `Sha256Schema`, reads the fixed evidence path without following symlinks, checks exact SHA bytes, parses the **current** carrier and crosschecks Run/WorkItem/root/Approval plus original evidence locators/SHA as opaque referenced bytes without old parsing. Absent or ambiguous root/reference, missing/null anchor on a Run without strict current-v3 proof, corrupt carrier, disputed model source or mismatched original yields typed `HISTORICAL_INSPECTION_UNAVAILABLE` with the existing HTTP envelope and no fallback. A nonexistent Run retains normal 404. UI distinguishes the strict v3 productive object from the read-only PROVED/UNKNOWN history; a historical branch is never a productive model or continuation grant. Existing raw evidence GET retains its persisted-RunEvent-reference requirement; the fixed carrier is exposed only through model-selection inspection.
 
 **Version transition and loss prevention.** Config v4 model/referenceRoots and v1/v2 global saved workflow/model edits are *historical inputs*, never implicitly productive under v5/v3. The supported installer/update retains exact original file bytes and SHA in protected rollback evidence, converts repository identities to v5 without assigning an old model/reference grant to any Project, and permits a configuration-capable daemon to expose the missing exact Project settings. An operator must select each registered READY Project, review the historic values and explicitly adopt only chosen Project models, references, workflows, prompts and skill content through the existing serialized expected-SHA Save. No automatic cloning, inferred owner, silent per-Project migration, data loss or old Run mutation. Prior binaries cannot activate against incompatible new config bytes; rollback requires separately authorized restoration of original files **before** activation.
 
-**Transport/readiness/negative proof.** Existing authenticated agent-instructions GET/PUT, model catalog observation and OrderConfig GET/expected-SHA mutation remain canonical. Retire the productive installation-global PUT /api/settings/model route; do not add a per-Project storage service or a model-only writer. Project references are an OrderConfig concern; Project workflow/model settings remain one instruction-Settings concern. Extend canonical readiness to distinguish common provider/account/authority readiness from effective Project model, method and reference readiness without blocking an unrelated READY Project. UI, daemon Settings, WorkItem STAGE/task admission, automatic drive, CLI, runtime replacement, legacy proof, provider preflight and evidence must use the same typed Project scope. Acceptance must show two distinct concurrently registered Projects with different models, prompts, skills and external reference grants; changing either must not alter the other's effective behavior, and a missing/disconnected/ATTENTION/legacy Project must never be substituted.
+**Transport/readiness/negative proof.** Existing authenticated agent-instructions GET/PUT, model catalog observation and OrderConfig GET/expected-SHA mutation remain canonical. Retire the productive installation-global PUT /api/settings/model route; do not add a per-Project storage service or a model-only writer. Project references are an OrderConfig concern; Project workflow/model settings remain one instruction-Settings concern. Consume §35.3's canonical shared/Project summaries and exact affected-operation admission, including observation failures, while preserving independent READY Project work. UI, daemon Settings, WorkItem STAGE/task admission, automatic drive, CLI, runtime replacement, legacy proof, provider preflight and evidence must use the same typed Project scope. Acceptance must show two distinct concurrently registered Projects with different models, prompts, skills and external reference grants; changing either must not alter the other's effective behavior, and a missing/disconnected/ATTENTION/legacy Project must never be substituted.
 
 ## 36. Productive OpenCode workspace and instruction-boundary contracts
 
