@@ -613,7 +613,10 @@ export const adoptArtifactProposalUnlocked = async (
         dispositionEventId: disposition.id,
         evidence: [evidence],
       });
-      if (currentOperator.status === "RUNNING" || currentOperator.status === "WAITING_FOR_INPUT") {
+      // Cold recovery settles the interrupted operator as COORDINATOR_INTERRUPTED
+      // below; the live authority-change CANCELLED retirement must not pre-empt
+      // that classification or settleInterruptedStageRun sees a non-RUNNING Run.
+      if (!recovering && (currentOperator.status === "RUNNING" || currentOperator.status === "WAITING_FOR_INPUT")) {
         updateRun(runtime, currentOperator.id, {
           status: "CANCELLED",
           terminalClassification: null,
