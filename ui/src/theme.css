@@ -776,6 +776,17 @@
   justify-content: space-between;
   gap: var(--spacing-3);
   padding-block: var(--spacing-2);
+  font-size: var(--order-font-size-section);
+  font-weight: 650;
+}
+/* The shared heading renders the screen identity as h1 (level 1) and
+   subordinate section levels as h3. Keep the page title at the xl screen
+   scale and the section level at 1rem, both semibold. */
+.order-workbench-section-header h1 {
+  margin: 0;
+  font-size: var(--font-size-xl);
+  line-height: 1.25;
+  font-weight: 650;
 }
 .order-workbench-section-header h3 {
   margin: 0;
@@ -1715,11 +1726,14 @@
   display: grid;
   gap: var(--spacing-1);
 }
-.order-settings-heading h1,
-.order-settings-heading p {
+.order-settings-heading h1 {
   margin: 0;
+  font-size: var(--font-size-xl);
+  line-height: 1.25;
+  font-weight: 650;
 }
 .order-settings-heading p {
+  margin: 0;
   color: var(--color-text-secondary);
 }
 .order-workitem-workspace {
