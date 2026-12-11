@@ -336,7 +336,7 @@ describe("daemon control plane", () => {
     expect(output.skillCount).toBe(22);
     expect(output.localCreated).toBe(true);
     expect(output.unrelatedUnchanged).toBe(true);
-    expect(output.invalidOrigin).toContain("preserves skill origin");
+    expect(output.invalidOrigin).toContain("does not match its immutable source record");
     expect(output.removed).toContain("preserves the existing skill");
   });
 });
