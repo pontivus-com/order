@@ -123,6 +123,15 @@ The semantic definitions of FCIS, SoC, canonical ownership, strict typing, no-OO
 - Excluded tests, generated `dist` and `node_modules` are outside the formatting/lint scope. Do not edit a test or fixture to satisfy these checks.
 - Rules enforced as errors include unused imports and non-type-only imports. Rules disabled in `biome.json` are reviewed codebase conventions, not temporary suppressions: React hook dependency exhaustive checks (effect deps are semantically reviewed), non-null assertions, JSX array-index keys, ARIA/structural component rules, JSON Schema `if`/`then` keys, and control characters in canonical regexes. Do not add a suppression or weaken a rule without an owning-authority disposition.
 
+### Verification economy — final gate, not per-change (80/20)
+
+This file canonically owns this agent execution cadence; it does not redefine what any validation standard requires. What must be proven is owned by `GW-DOC-VALIDATION-STANDARD` and the applicable requirement/campaign authority; **when** the complete matrix runs is an operating decision governed here.
+
+- During implementation prove each change with the narrowest affected producer/consumer evidence: one owner file and anchored full-name focused cases, plus a full single-owner file only at its stated release point. Do not run the complete test suite, a multi-suite joined gate, the full required-case inventory, or omnibus CI after every edit, subgrant or handoff.
+- Expensive matrices are final-gate only. Responsive/zoom/theme matrices (for example 5 viewports × 3 themes × 3 zoom levels), full joined multi-suite regressions, complete required-case certification, and frozen H/M CI are run **exactly once** on the final frozen candidate, and rerun only when a change actually invalidates them. A narrow single-case probe at one representative viewport/zoom/theme is sufficient to confirm an individual fix; do not re-run the whole matrix to confirm it.
+- Reuse prior focused results when producer, consumer, fixture, assertion, environment and governing proposition are demonstrably unchanged. After a change, rerun only the failed case and cases whose dependency closure was genuinely invalidated. Broad diagnostic sweeps are for attributing an actual unexplained failure, never routine verification.
+- A missing prerequisite (pinned provider/Drive/Chromium, clean-checkout requirement, unavailable installation) is BLOCKED/UNAVAILABLE, never a reason to substitute an expanded harness. Evidentiary completeness belongs to the one final gate, not to repeated intermediate runs.
+
 ## Temporary GitHub Actions operational scaffolding
 
 This file canonically owns this agent-only operational exception.
