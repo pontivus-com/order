@@ -2329,7 +2329,7 @@ The installer/update path reuses the same config owner.
 Update from 0.2.0/v3:
 
 1. preserve the original exact repository/model/reference bytes and SHA as protected historical evidence; carry only existing registered repository roots into current v5 productive configuration, never globally apply the old model/references;
-2. perform any needed historical v3→v4 conversion, then current v4→v5 conversion plus separately approved per-registered-Project v3 instruction adoption without guessed Project choices;
+2. perform supported predecessor v3→v4→v5 configuration and v1/v2→v3 instruction conversion **only inside the stopped installer-owned one-way tool**; ordinary CLI/setup, daemon and browser import no predecessor parser, and ambiguous Project attribution requires separate explicit operator adoption rather than guessed choices;
 3. preserve the installation-owned OpenCode private state directory as part of state-root continuity;
 4. never import ambient/global OpenCode secrets;
 5. retain the existing v2 repository-document migration before final v5 activation where applicable;
