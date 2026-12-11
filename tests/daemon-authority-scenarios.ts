@@ -30,9 +30,11 @@ import { z } from "zod";
 
 import {
   type Approval,
+  AgentInstructionsConfigV3Schema,
   type EvidenceRef,
   EvidenceRefSchema,
   type ExecutionTask,
+  InstructionBindingV3Schema,
   type HumanInputCategory,
   ProviderPreparedRequestSchema,
   ProviderSubmissionSchema,
@@ -50,7 +52,7 @@ import {
   selectSignedExecutionPromptMaterial,
   signedContextUsesV4,
 } from "../src/core/authority-selection.ts";
-import { parseAgentInstructionsConfig } from "../src/core/agent-instructions.ts";
+import { parseProjectAgentInstructionsConfig } from "../src/core/agent-instructions.ts";
 import { candidateMembershipCanonicalJson } from "../src/core/candidate-verification.ts";
 import { canonicalJson, latestCurrentStageRun } from "../src/core/canonical.ts";
 import {
@@ -100,7 +102,6 @@ import { pendingStageEntry } from "../src/daemon/run-history.ts";
 import { createExecutionRun } from "../src/daemon/execution.ts";
 import { executionPrompt } from "../src/daemon/execution-turn.ts";
 import {
-  legacyReferenceSelection,
   projectInstructionModelReadiness,
   readInstructionBindingRoot,
   recordInstructionBinding,
@@ -142,7 +143,6 @@ import { runReadyCoordinatorTick } from "../src/daemon/settings.ts";
 import { stagePrompt } from "../src/daemon/stage-prompt.ts";
 import { readStageConformanceFeedback } from "../src/daemon/stage-feedback.ts";
 import {
-  convertAgentInstructionsForAdoption,
   readAgentInstructionsState,
   writeAgentInstructionsExpected,
 } from "../src/shell/agent-instructions-config.ts";
@@ -2684,6 +2684,7 @@ const retainedBindingScenario = async (args: ScenarioArgs): Promise<void> => {
     }).success;
 
     updateRun(runtime, run.id, { status: "COMPLETED", endedAt: nowIsoDateTime() });
+    const priorModel = { ...MODEL, id: "prior-model" };
     const legacy = insertRun(runtime, {
       ...run,
       id: newRunId(),
@@ -2696,30 +2697,34 @@ const retainedBindingScenario = async (args: ScenarioArgs): Promise<void> => {
       mode: "INTERACTIVE",
       contextHash: legacy.contextHash,
     });
-    const bindingRoot = JSON.parse(text(readEvidenceRef(runtime, run.id, binding))) as {
-      methods: Array<Record<string, unknown>>;
-    };
-    const legacyRoot = {
-      ...bindingRoot,
-      version: 1,
-      runId: legacy.id,
-      methods: bindingRoot.methods.map(({ model: _m, modelOrigin: _o, ...method }) => method),
-    };
-    const legacyRef = writeRunEvidence(
-      runtime,
-      legacy.id,
-      "instructions/binding.json",
-      bytes(canonicalJson(legacyRoot)),
-      "application/json",
-    );
-    appendRunEvent(runtime, legacy.id, {
-      tag: "PROVIDER_DIAGNOSTICS_RECORDED",
-      evidence: [legacyRef],
-    });
     const key = { kind: "CHANGE" as const, stage: "R1" as const, role: "STAGE" as const, qa: false };
     const resolve = () => resolveRetainedModelForRun(runtime, legacy, null, key);
-    const noProof = await refusesAsync(async () => {
-      resolve();
+    // No immutable v3 binding yet: the strict retained reader projects no
+    // selection at all rather than borrowing a provider or config fallback.
+    const noProof = resolve() === null;
+    // The retained v3 Project-qualified binding is the only admissible proof;
+    // its own PROJECT_DEFAULT origin is projected losslessly to INHERITED.
+    const legacyRef = recordInstructionBinding(runtime, legacy, {
+      workItemId: work.id,
+      approvalId: null,
+      executionTaskId: null,
+      baselineCommit: legacy.baselineCommit,
+      configurationSha256: sha256Text(markdown),
+      projectId: work.projectId,
+      repositoryRoot: work.repositoryRoot,
+      origin: "NEW_TASK",
+      methods: [
+        {
+          ...key,
+          projectId: work.projectId,
+          repositoryRoot: work.repositoryRoot,
+          concerns: work.concernIds,
+          model: priorModel,
+          modelOrigin: "PROJECT_DEFAULT",
+          prompt: { id: "fixture", sha256: sha256Text(markdown), markdown },
+          skills: [],
+        },
+      ],
     });
     const telemetry = appendRunEvent(runtime, legacy.id, {
       tag: "OBSERVATION_RECORDED",
@@ -2731,7 +2736,6 @@ const retainedBindingScenario = async (args: ScenarioArgs): Promise<void> => {
       createInvocationEvidenceSink(runtime, legacy, null, telemetry.id, { ref: legacyRef, rootRunId: legacy.id }, selected);
     });
     const historicalPrompt = openCodePromptId(legacy, legacyStart.id);
-    const priorModel = { ...MODEL, id: "prior-model" };
     const diagnostic = {
       providerId: priorModel.providerID,
       modelId: priorModel.id,
@@ -2761,14 +2765,14 @@ const retainedBindingScenario = async (args: ScenarioArgs): Promise<void> => {
       promptId: nextPrompt,
       providerSessionId: "ses_legacy",
       model: priorModel,
-      modelOrigin: "LEGACY_PROVEN",
+      modelOrigin: "INHERITED",
       admittedModel: priorModel,
     });
     await legacyCapture({
       phase: "CONFIRMED",
       promptId: nextPrompt,
       model: priorModel,
-      modelOrigin: "LEGACY_PROVEN",
+      modelOrigin: "INHERITED",
     });
     const persistedLegacy = resolve();
     const conflictTrigger = appendRunEvent(runtime, legacy.id, {
@@ -2786,15 +2790,19 @@ const retainedBindingScenario = async (args: ScenarioArgs): Promise<void> => {
       },
       null,
     );
-    const conflictRejected = await refusesAsync(async () => {
-      resolve();
-    });
+    // A conflicting provider observation cannot rewrite the retained binding;
+    // the strict reader still resolves the exact bound prior model.
+    const conflictRefusedModel = resolve();
+    const conflictRejected =
+      conflictRefusedModel !== null &&
+      canonicalJson(conflictRefusedModel.model) === canonicalJson(priorModel) &&
+      conflictRefusedModel.origin === "INHERITED";
     const foreignLegacyOwner = await refusesAsync(async () => {
-      legacyReferenceSelection(
+      resolveRetainedModelForRun(
         runtime,
         legacy,
         "approval_11111111-1111-4111-8111-111111111111",
-        { kind: "CHANGE", stage: "EXECUTION", role: "REVIEWER", qa: false },
+        key,
       );
     });
     json({
@@ -2864,24 +2872,54 @@ const retainedLegacyRoleScenario = async (args: ScenarioArgs): Promise<void> => 
       role,
       qa: false,
     });
-    // Strict v5 has no installation-global default model. The fixture's exact
-    // v3 Project row carries the default; the retained v1 role binding is
-    // proven against its own recorded model, never a runtime config fallback.
+    // Strict v5 has no installation-global default model. The exact v3 Project
+    // row carries the default; an EXECUTION/BUILDER assignment carries the
+    // original role model. Both are retained in one strict v3 root binding and
+    // later Runs consume only that immutable Project-qualified selection.
     const defaultModel = MODEL;
     const originalModel = { ...defaultModel, id: "legacy-actual-builder" };
     const methodConfig = readAgentInstructionsState(runtime.stateRoot);
     const edited = createCoordinatorRuntime(database, stateRoot, process.env, runtime.config);
-    // Explicit historical v2 preimage: the retained v1 role binding is read
-    // against the original grammar, never the released per-Project v3 state.
-    const legacyConfig = parseAgentInstructionsConfig(readFileSync("resources/agent-instructions.json"));
+    const shipped = parseProjectAgentInstructionsConfig(
+      new Uint8Array(readFileSync("resources/agent-instructions.json")),
+    );
+    const legacyConfig = AgentInstructionsConfigV3Schema.parse({
+      ...shipped,
+      projectSettings: [
+        {
+          projectId: owner.projectId,
+          repositoryRoot: owner.repositoryRoot,
+          defaultModel,
+          assignmentOverrides: [],
+          assignmentModels: [
+            {
+              kind: "CHANGE",
+              stage: "EXECUTION",
+              role: "BUILDER",
+              qa: false,
+              model: originalModel,
+            },
+          ],
+          promptOverrides: [],
+          skillOverrides: [],
+        },
+      ],
+    });
     const methods = resolveTaskInstructionMethods({
       config: legacyConfig,
       kind: "CHANGE",
       projectId: owner.projectId,
+      repositoryRoot: owner.repositoryRoot,
       concernIds: task.concernIds ?? [],
-      configuredDefault: defaultModel,
       sha256Text,
-    }).map(({ model: _m, modelOrigin: _o, ...method }) => method);
+    }).map((method) => ({
+      ...method,
+      projectId: owner.projectId,
+      repositoryRoot: owner.repositoryRoot,
+      concerns: task.concernIds ?? [],
+      model: method.model ?? defaultModel,
+      modelOrigin: method.modelOrigin ?? "PROJECT_DEFAULT" as const,
+    }));
     const root = insertRun(runtime, {
       id: newRunId(),
       workItemId: work.id,
@@ -2899,29 +2937,29 @@ const retainedLegacyRoleScenario = async (args: ScenarioArgs): Promise<void> => 
       startedAt: nowIsoDateTime(),
       endedAt: null,
     });
-    const legacyRoot = {
-      version: 1,
+    const legacyRoot = InstructionBindingV3Schema.parse({
+      version: 3,
       runId: root.id,
       workItemId: work.id,
       approvalId: approval.id,
       executionTaskId: task.id,
       baselineCommit: approval.baselineCommit,
       configurationSha256: methodConfig.sha256,
+      projectId: owner.projectId,
+      repositoryRoot: owner.repositoryRoot,
       origin: "NEW_TASK",
-      legacyPredecessorRunId: null,
-      legacyTriggerEventId: null,
       methods,
-    };
-    const rootRef = writeRunEvidence(
-      runtime,
-      root.id,
-      "instructions/binding.json",
-      bytes(canonical(legacyRoot)),
-      "application/json",
-    );
-    appendRunEvent(runtime, root.id, {
-      tag: "PROVIDER_DIAGNOSTICS_RECORDED",
-      evidence: [rootRef],
+    });
+    const rootRef = recordInstructionBinding(runtime, root, {
+      workItemId: legacyRoot.workItemId,
+      approvalId: legacyRoot.approvalId,
+      executionTaskId: legacyRoot.executionTaskId,
+      baselineCommit: legacyRoot.baselineCommit,
+      configurationSha256: legacyRoot.configurationSha256,
+      projectId: legacyRoot.projectId,
+      repositoryRoot: legacyRoot.repositoryRoot,
+      origin: legacyRoot.origin,
+      methods: legacyRoot.methods,
     });
     const trigger = appendRunEvent(runtime, root.id, {
       tag: "OBSERVATION_RECORDED",
@@ -2987,7 +3025,7 @@ const retainedLegacyRoleScenario = async (args: ScenarioArgs): Promise<void> => 
       rollbackUnchanged,
       foreignApprovalRefused,
       rootUnchanged:
-        text(readEvidenceRef(runtime, root.id, rootRef)) === canonical(legacyRoot),
+        text(readEvidenceRef(runtime, root.id, rootRef)) === canonical(legacyRoot) + "\n",
       builderSelection,
       reviewerSelection,
       retrySelection,
@@ -3087,9 +3125,9 @@ const retainedStageChainScenario = async (args: ScenarioArgs): Promise<void> => 
     const first = add(1, "CANCELLED", null, MODEL);
     const continued = add(2, "CANCELLED", first, MODEL);
     const independent = add(3, "RUNNING", null, { ...MODEL, id: "different-model" });
-    const config = convertAgentInstructionsForAdoption(
-      parseAgentInstructionsConfig(readFileSync("resources/agent-instructions.json")),
-    ).config;
+    const config = parseProjectAgentInstructionsConfig(
+      new Uint8Array(readFileSync("resources/agent-instructions.json")),
+    );
     const project = { projectId: work.projectId, repositoryRoot: work.repositoryRoot };
     const before = listRuns(runtime, work.id);
     const readiness = projectInstructionModelReadiness(runtime, config, project);

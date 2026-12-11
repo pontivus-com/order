@@ -6,17 +6,17 @@ import { chromium, type Browser, type Page } from "@playwright/test";
 import { build, preview } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  AgentInstructionsConfigSchema, AgentInstructionsConfigV3Schema, AgentInstructionsPutSchema, ArtifactRefSchema,
-  ApprovalSchema, ExecutionTaskSchema, SignoffPackageSchema,
+  AgentInstructionsConfigV3Schema, ArtifactRefSchema,
+  AgentInstructionsV3PutSchema, ApprovalSchema, ExecutionTaskSchema, SignoffPackageSchema,
   ConnectedRepositoryStateSchema, OrderConfigV5Schema, ProjectManifestSchema, RunEventSchema,
   RunSchema, WorkItemSchema, WorkItemSourceSnapshotSchema,
-  type AgentInstructionsConfig, type RunEvent,
+  type AgentInstructionsConfigV3, type RunEvent,
 } from "../src/core/contracts.ts";
 
 // Defect-local rendered tests. No provider, installed daemon, operator state,
 // or retired standalone browser fixture/certification inventory is involved.
 const sha = "sha256:" + "1".repeat(64);
-const configHash = (configuration: AgentInstructionsConfig): string =>
+const configHash = (configuration: AgentInstructionsConfigV3): string =>
   "sha256:" + createHash("sha256").update(JSON.stringify(configuration)).digest("hex");
 const manifest = (id: string) => ProjectManifestSchema.parse({
   version: 1, projectId: id, authority: { p1: [], p2: [], p3: [], p4: [], p5: [], p6: [] },
@@ -54,7 +54,7 @@ const reverseObjectKeys = (value: unknown): unknown => {
 // One exact registered READY Project at one canonical Git root: the two
 // configuration destinations share this inventory and never guess a Project.
 const configurationFixture = () => {
-  const shipped = AgentInstructionsConfigSchema.parse(JSON.parse(
+  const shipped = AgentInstructionsConfigV3Schema.parse(JSON.parse(
     readFileSync("resources/agent-instructions.json", "utf8")));
   const config = OrderConfigV5Schema.parse({
     version: 5,
@@ -188,7 +188,7 @@ describe("U2 reported Workbench browser regressions", () => {
 
   it("P08/P09 creates a local skill, bounds the editor and preserves exact inactive conditional bindings", async () => {
     const { page, errors } = await openPage();
-    const original = AgentInstructionsConfigSchema.parse(JSON.parse(
+    const original = AgentInstructionsConfigV3Schema.parse(JSON.parse(
       readFileSync("resources/agent-instructions.json", "utf8")));
     let config = original;
     let writes = 0;
@@ -200,7 +200,7 @@ describe("U2 reported Workbench browser regressions", () => {
         let body: unknown = commonResponse(path, connectOrder ? "order" : "other");
         if (path === "/api/settings/agent-instructions") {
           if (request.method() === "PUT") {
-            const input = AgentInstructionsPutSchema.parse(request.postDataJSON());
+            const input = AgentInstructionsV3PutSchema.parse(request.postDataJSON());
             expect(input.expectedSha256).toBe(configHash(config));
             expect(input.configuration.assignments).toEqual(original.assignments);
             expect(input.configuration.prompts).toEqual(original.prompts);
@@ -251,7 +251,7 @@ describe("U2 reported Workbench browser regressions", () => {
       const created = config.skills.find(skill => skill.name === "Operator local method");
       expect(created?.id).toMatch(/^local\//);
       expect(created?.markdown).toBe("# Local method\n\nDo the work.");
-      expect(config.version === 2 && config.skills.find(skill => skill.id === created?.id)?.origin.kind).toBe("LOCAL");
+      expect(config.version === 3 && config.skills.find(skill => skill.id === created?.id)?.origin.kind).toBe("LOCAL");
 
       await page.goto(baseUrl + "/settings/workflows");
       const group = page.locator(".order-workbench-form-group").filter({
@@ -1123,6 +1123,126 @@ describe("U2 reported Workbench browser regressions", () => {
     }
   });
 
+  it("S-UAT-02 Save as new skill and explicit A-only adoption", async () => {
+    const { page, errors } = await openPage();
+    const shipped = AgentInstructionsConfigV3Schema.parse(JSON.parse(
+      readFileSync("resources/agent-instructions.json", "utf8")));
+    const projectA = "project-a";
+    const projectB = "project-b";
+    const rootA = "/tmp/project-a";
+    const rootB = "/tmp/project-b";
+    const modelA = { providerID: "opencode", id: "model-a" };
+    const modelB = { providerID: "opencode", id: "model-b" };
+    // "research" is a shared library skill already referenced by the shipped
+    // assignments, so editing it must create a fresh LOCAL identity rather than
+    // overwrite the adopted bytes or silently adopt it into either Project.
+    const referenced = "research";
+    const originalSkill = shipped.skills.find((skill) => skill.id === referenced)!;
+    const row = (projectId: string, repositoryRoot: string, defaultModel: typeof modelA) => ({
+      projectId, repositoryRoot, defaultModel,
+      assignmentOverrides: [], assignmentModels: [], promptOverrides: [], skillOverrides: [],
+    });
+    const rowA = row(projectA, rootA, modelA);
+    const rowB = row(projectB, rootB, modelB);
+    const instructions = AgentInstructionsConfigV3Schema.parse({
+      ...shipped,
+      projectSettings: [rowA, rowB],
+    });
+    const config = OrderConfigV5Schema.parse({
+      version: 5,
+      repositoryRoots: [rootA, rootB],
+      projectReferences: [
+        { projectId: projectA, repositoryRoot: rootA, referenceRoots: [] },
+        { projectId: projectB, repositoryRoot: rootB, referenceRoots: [] },
+      ],
+    });
+    let current = instructions;
+    let currentSha = configHash(current);
+    const writes: Array<AgentInstructionsConfigV3> = [];
+    const projectRepository = (projectId: string, repositoryRoot: string) =>
+      ConnectedRepositoryStateSchema.parse({
+        repositoryRoot, status: "READY", projectId,
+        workItemsRoot: "docs/order/work-items", manifestSha256: sha,
+        gitIdentity: { authorNameValues: ["Test"], authorEmailValues: ["test@example.com"] },
+        bootstrapManifestSha256: null, attention: [],
+      });
+    try {
+      await page.route("**/api/**", async route => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        let body: unknown = commonResponse(path, projectA);
+        if (path === "/api/settings/config") body = { config, sha256: sha };
+        else if (path === "/api/settings/repositories") {
+          body = [projectRepository(projectA, rootA), projectRepository(projectB, rootB)];
+        } else if (path === "/api/projects") {
+          body = [manifest(projectA), manifest(projectB)];
+        } else if (path === "/api/settings/models") body = [modelA, modelB];
+        else if (path === "/api/settings/agent-instructions") {
+          if (request.method() === "PUT") {
+            const input = AgentInstructionsV3PutSchema.parse(request.postDataJSON());
+            expect(input.expectedSha256).toBe(currentSha);
+            writes.push(input.configuration);
+            current = input.configuration;
+            currentSha = configHash(current);
+          }
+          body = { configuration: reverseObjectKeys(current), sha256: currentSha };
+        }
+        await route.fulfill({ json: body });
+      });
+
+      await page.goto(baseUrl + "/settings/skills?project=" + projectA);
+      await page.getByTestId("settings-workspace").waitFor({ state: "visible" });
+      // Select the referenced shared skill from the peer list; the editor then
+      // offers "Save as new skill" because the original id is referenced.
+      await page.getByRole("button", { name: /Research/ }).first().click();
+      await page.getByTestId("markdown-editor-body").waitFor({ state: "visible" });
+      const saveAsNew = page.getByRole("button", { name: "Save as new skill", exact: true });
+      await saveAsNew.waitFor({ state: "visible" });
+      await page.getByTestId("markdown-source-content").click();
+      await page.keyboard.insertText("\n\nA-only authored suffix.\n");
+      await saveAsNew.click();
+      // The save-as-new submit is the governed write itself: it creates a fresh
+      // LOCAL identity without an adoption confirmation or an implicit adopt.
+      await expect.poll(() => writes.length).toBe(1);
+
+      const saved = writes[0]!;
+      const fresh = saved.skills.filter((skill) => skill.origin.kind === "LOCAL" &&
+        skill.name === originalSkill.name && skill.markdown !== originalSkill.markdown);
+      expect(fresh).toHaveLength(1);
+      expect(fresh[0]!.id).toMatch(/^local\//);
+      expect(fresh[0]!.id).not.toBe(originalSkill.id);
+      expect(saved.skills.find((skill) => skill.id === originalSkill.id)!.markdown)
+        .toBe(originalSkill.markdown);
+      // The Save-as-new write changes only the skill library: both exact
+      // Project workflow rows remain byte-identical. No implicit A→B adoption.
+      expect(saved.projectSettings).toEqual([rowA, rowB]);
+      expect(saved.projectSettings).toHaveLength(2);
+
+      // Explicit A-only adoption happens later and only in Project A's exact
+      // workflow row: the shared new skill is bound there, never in Project B.
+      await page.goto(baseUrl + "/projects/configuration/workflows?project=" + projectA);
+      await page.getByTestId("project-configuration-workspace").waitFor({ state: "visible" });
+      // Select the admitted assignment, then bind the new skill as a
+      // project-wide conditional on Project A only.
+      await page.getByRole("combobox").first().click();
+      await page.getByRole("option").first().click();
+      // The conditional "Skill to bind" selector lists both the original and
+      // the freshly saved skill under the same name; the new LOCAL identity is
+      // the last matching option.
+      await page.getByRole("combobox").nth(3).click();
+      await page.getByRole("option", { name: fresh[0]!.name, exact: true }).last().click();
+      await page.getByRole("button", { name: "Add conditional skill", exact: true }).click();
+      await page.getByRole("button", { name: "Save workflow", exact: true }).click();
+      await expect.poll(() => writes.length).toBe(2);
+      const adopted = writes[1]!;
+      const adoptedA = adopted.projectSettings.find((row) => row.projectId === projectA)!;
+      const adoptedB = adopted.projectSettings.find((row) => row.projectId === projectB)!;
+      expect(JSON.stringify(adoptedA)).toContain(fresh[0]!.id);
+      expect(adoptedB).toEqual(rowB);
+      expect(errors).toEqual([]);
+    } finally { await page.close(); }
+  });
+
   it("W-UAT-03 configuration destinations stay distinct under direct link, refresh, history and dirty guard", async () => {
     const { page, errors } = await openPage();
     const { config, instructions, instructionSha } = configurationFixture();
@@ -1164,28 +1284,31 @@ describe("U2 reported Workbench browser regressions", () => {
       });
 
       await page.goto(baseUrl + "/settings/skills");
+      await page.getByTestId("settings-workspace").waitFor({ state: "visible" });
       expect(await page.getByRole("heading", { name: "Settings", exact: true }).count()).toBe(1);
       expect(await page.getByRole("navigation", { name: "Settings sections" }).count()).toBe(1);
       expect(await page.getByRole("navigation", { name: "Project configuration sections" }).count()).toBe(0);
       await page.getByTestId("settings-workspace").waitFor({ state: "visible" });
 
       await page.goto(baseUrl + "/projects/configuration/models?project=order");
+      await page.getByTestId("project-configuration-workspace").waitFor({ state: "visible" });
       expect(await page.getByRole("heading", { name: "Project configuration", exact: true }).count()).toBe(1);
       expect(await page.getByRole("navigation", { name: "Project configuration sections" }).count()).toBe(1);
       expect(await page.getByRole("navigation", { name: "Settings sections" }).count()).toBe(0);
-      await page.getByTestId("project-configuration-workspace").waitFor({ state: "visible" });
       await page.getByTestId("settings-model").waitFor({ state: "visible" });
       await page.getByRole("button", { name: "Save model", exact: true }).waitFor({ state: "visible" });
       await page.getByRole("button", { name: "Discard changes", exact: true }).waitFor({ state: "visible" });
 
       await page.reload();
+      await page.getByTestId("project-configuration-workspace").waitFor({ state: "visible" });
       expect(await page.getByRole("heading", { name: "Project configuration", exact: true }).count()).toBe(1);
       await page.getByTestId("settings-model").waitFor({ state: "visible" });
 
       await page.goto(baseUrl + "/?project=order");
-      expect(await page.getByRole("heading", { name: "Work items", exact: true }).count()).toBe(1);
       await page.getByTestId("work-item-queue").waitFor({ state: "visible" });
+      expect(await page.getByRole("heading", { name: "Work items", exact: true }).count()).toBe(1);
       await page.getByTestId("configure-project-link").click();
+      await page.getByTestId("project-configuration-workspace").waitFor({ state: "visible" });
       expect(await page.getByRole("heading", { name: "Project configuration", exact: true }).count()).toBe(1);
       await expect.poll(() => new URL(page.url()).pathname).toBe("/projects/configuration/models");
       await page.goBack();

@@ -183,7 +183,7 @@ describe("daemon control plane", () => {
     expect(output.request).toBe(output.productiveText);
     expect(output.request).toContain("Exact productive request");
     expect(output.request).toContain(
-      "STAGE_COMPLETED each require exactly one non-blank AGENT_MESSAGE_FINAL",
+      "STAGE_COMPLETED also requires exactly one non-blank AGENT_MESSAGE_FINAL",
     );
     expect(output.confirmedPaths).toEqual([
       ...["request.txt", "prepared.json", "submitted.json"].map(
@@ -198,14 +198,16 @@ describe("daemon control plane", () => {
     expect(output.wrongRequestRejected).toBe(true);
     expect(output.wrongTriggerRejected).toBe(true);
     expect(output.telemetryRejected).toBe(true);
-    expect(output.historical).toBe(true);
+    // The current provider codec is strict v2: a historical v1 prepared
+    // request is refused, not coerced into a productive turn record.
+    expect(output.historical).toBe(false);
     expect(output.badV2).toBe(false);
     expect(output.duplicateSelection).toBe(false);
     expect(output.repairLinked).toBe(true);
     expect(output.noProof).toBe(true);
     const prior = {
       model: { ...model, id: "prior-model" },
-      origin: "LEGACY_PROVEN",
+      origin: "INHERITED",
     };
     expect(output.legacySelection).toEqual(prior);
     expect(output.persistedLegacy).toEqual(prior);
@@ -304,7 +306,6 @@ describe("daemon control plane", () => {
           repositoryRoot: project.repositoryRoot,
           ...builderKey,
           concernIds: [],
-          configuredDefault: null,
           sha256Text,
         });
 
@@ -389,15 +390,15 @@ describe("daemon control plane", () => {
     expect(output.rootUnchanged).toBe(true);
     expect(output.builderSelection).toEqual({
       model: output.originalModel,
-      origin: "LEGACY_PROVEN",
+      origin: "ASSIGNMENT",
     });
     expect(output.reviewerSelection).toEqual({
       model: output.defaultModel,
-      origin: "LEGACY_DEFAULT",
+      origin: "INHERITED",
     });
     expect(output.retrySelection).toEqual({
       model: output.defaultModel,
-      origin: "LEGACY_PROVEN",
+      origin: "INHERITED",
     });
     expect(output.models).toEqual(
       expect.arrayContaining([
@@ -405,13 +406,13 @@ describe("daemon control plane", () => {
           role: "BUILDER",
           qa: false,
           model: output.originalModel,
-          origin: "LEGACY_PROVEN",
+          origin: "ASSIGNMENT",
         },
         {
           role: "REVIEWER",
           qa: false,
           model: output.defaultModel,
-          origin: "LEGACY_PROVEN",
+          origin: "INHERITED",
         },
       ]),
     );

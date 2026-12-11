@@ -15,8 +15,10 @@ import {
   ApprovalSchema,
   CandidateReviewEventSchema,
   ExecutionTaskSchema,
+  HistoricalRunProvenanceV1Schema,
   InstructionModelReadinessChainSchema,
   RunEventSchema,
+  RunInstructionProvenanceSchema,
   RunSchema,
   RunStatusSchema,
   WorkItemSchema,
@@ -63,19 +65,17 @@ import {
 import {
   runInstructionEvidence,
   instructionPromptIds,
-  parseInstructionBindingEvidence,
-  parseInstructionBindingReferenceEvidence,
   parsePreparedRequestEvidence,
   parseProviderSubmissionEvidence,
-  readBindingModelSelections,
   readTurnModelSelection,
   affectedRetainedModelChains,
-  validInstructionBindingReference,
-  validInstructionBindingRoot,
-  boundInstructionMethods,
-  boundMethodKeyLabel,
-  boundSkillSelectionLabel,
   providerSubmissionLabel,
+  assignmentModelKeyOf,
+  assignmentModelChanges,
+  modelRefLabel,
+  modelOriginLabel,
+  isHistoricalRunProvenance,
+  retainedRunPresentation,
 } from "../ui/src/instruction-presentation.ts";
 import {
   classifyProposalChangeSegments,
@@ -2296,80 +2296,11 @@ describe("Run instruction inspection", () => {
   const encoded = (value: unknown): Uint8Array =>
     new TextEncoder().encode(JSON.stringify(value) + "\n");
 
-  const binding = {
-    version: 1,
-    workItemId,
-    approvalId: null,
-    executionTaskId: null,
-    runId: rootRunId,
-    baselineCommit: commit,
-    configurationSha256: hash,
-    origin: "NEW_STAGE",
-    legacyPredecessorRunId: null,
-    legacyTriggerEventId: null,
-    methods: [
-      {
-        kind: "CHANGE",
-        stage: "R1",
-        role: "STAGE",
-        qa: false,
-        model: { providerID: "simulation", id: "order-sim-model" },
-        modelOrigin: "INHERITED",
-        prompt: {
-          id: "change-r1",
-          sha256: hash,
-          markdown: "# Change research\n",
-        },
-        skills: [
-          {
-            id: "research",
-            sha256: hash,
-            markdown: "# Research\n",
-            selection: "REQUIRED",
-            matches: [],
-          },
-          {
-            id: "backend",
-            sha256: hash,
-            markdown: "# Backend\n",
-            selection: "CONDITIONAL",
-            matches: [{ projectId: "order", concernId: "daemon" }],
-          },
-        ],
-      },
-      {
-        kind: "CHANGE",
-        stage: "R1",
-        role: "STAGE",
-        qa: true,
-        model: { providerID: "simulation", id: "order-sim-model" },
-        modelOrigin: "ASSIGNMENT",
-        prompt: {
-          id: "audit-r1",
-          sha256: hash,
-          markdown: "# Audit research\n",
-        },
-        skills: [],
-      },
-    ],
-  } as const;
-
-  const reference = {
-    version: 1,
-    runId,
-    workItemId,
-    approvalId,
-    executionTaskId,
-    rootRunId,
-    binding: ref("instructions/binding.json"),
-    kind: "CHANGE",
-    stage: "R1",
-    role: "STAGE",
-    qa: false,
-  } as const;
-
+  // Current produced provider-turn evidence is strict v2 only. Historical
+  // binding/reference/provider bytes are never decoded here; their one admitted
+  // read-only projection is the anchored HistoricalRunProvenanceV1 carrier.
   const prepared = {
-    version: 1,
+    version: 2,
     runId,
     triggeringRunEventId: `event_${uuidF}`,
     providerSessionId: "session-1",
@@ -2379,17 +2310,16 @@ describe("Run instruction inspection", () => {
     bindingSha256: hash,
     model: { providerID: "simulation", id: "order-sim-model" },
     modelOrigin: "INHERITED",
+    admittedModel: { providerID: "simulation", id: "order-sim-model" },
     request: ref("provider/prompt-1/request.txt"),
   } as const;
 
   const submission = {
-    version: 1,
+    version: 2,
     runId,
     promptId: "prompt-1",
     status: "CONFIRMED",
     preparedSha256: hash,
-    model: { providerID: "simulation", id: "order-sim-model" },
-    modelOrigin: "INHERITED",
   } as const;
 
   it("classifies only linked provider-diagnostic references and deduplicates by exact path", () => {
@@ -2440,131 +2370,115 @@ describe("Run instruction inspection", () => {
   });
 
   it("parses exact binding and turn bytes and rejects corrupt or wrong-version evidence", () => {
-    expect(parseInstructionBindingEvidence(encoded(binding))).toEqual(binding);
-    expect(
-      parseInstructionBindingReferenceEvidence(encoded(reference)),
-    ).toEqual(reference);
     expect(parsePreparedRequestEvidence(encoded(prepared))).toEqual(prepared);
     expect(parseProviderSubmissionEvidence(encoded(submission))).toEqual(
       submission,
     );
-    expect(
-      parseInstructionBindingEvidence(new TextEncoder().encode("not json")),
-    ).toBeNull();
-    expect(
-      parseInstructionBindingEvidence(encoded({ ...binding, version: 2 })),
-    ).toEqual({ ...binding, version: 2 });
-    expect(
-      parseInstructionBindingEvidence(encoded({ ...binding, version: 3 })),
-    ).toBeNull();
-    expect(
-      readBindingModelSelections(encoded({ ...binding, version: 2 })),
-    ).toEqual([
-      { model: binding.methods[0].model, origin: "INHERITED" },
-      { model: binding.methods[1].model, origin: "ASSIGNMENT" },
-    ]);
-    expect(
-      readBindingModelSelections(
-        encoded({
-          ...binding,
-          methods: [{ ...binding.methods[0], effectiveModel: prepared.model }],
-        }),
-      ),
-    ).toEqual([]);
+    expect(parsePreparedRequestEvidence(new TextEncoder().encode("not json"))).toBeNull();
+    expect(parsePreparedRequestEvidence(encoded({ ...prepared, version: 1 }))).toBeNull();
+    expect(parseProviderSubmissionEvidence(encoded({ ...submission, version: 1 }))).toBeNull();
+    expect(readTurnModelSelection(encoded(prepared))).toEqual({
+      model: prepared.admittedModel,
+      origin: "INHERITED",
+    });
+    expect(readTurnModelSelection(encoded({ ...prepared, version: 1 }))).toBeNull();
+    // The v2 codec binds the observed admission to the retained selection; a
+    // conflicting admittedModel is not an admissible turn record.
     expect(
       readTurnModelSelection(
-        encoded({ ...prepared, version: 2, admittedModel: prepared.model }),
-      ),
-    ).toEqual({ model: prepared.model, origin: "INHERITED" });
-    expect(
-      readTurnModelSelection(
-        encoded({ ...prepared, effectiveModel: prepared.model }),
+        encoded({ ...prepared, admittedModel: { ...prepared.admittedModel, id: "different" } }),
       ),
     ).toBeNull();
     expect(
-      readTurnModelSelection(
-        encoded({
-          ...prepared,
-          version: 2,
-          admittedModel: { ...prepared.model, id: "different" },
-        }),
-      ),
+      parseProviderSubmissionEvidence(encoded({ ...submission, status: "MAYBE" })),
     ).toBeNull();
-    expect(
-      parseProviderSubmissionEvidence(
-        encoded({ ...submission, status: "MAYBE" }),
-      ),
-    ).toBeNull();
-    expect(
-      validInstructionBindingRoot(
-        parseInstructionBindingEvidence(encoded(binding))!,
-        {
-          id: rootRunId,
-          workItemId,
-          executionTaskId: null,
-          baselineCommit: commit,
-        },
-      ),
-    ).toBe(true);
-    expect(
-      validInstructionBindingRoot(
-        parseInstructionBindingEvidence(encoded(binding))!,
-        {
-          id: runId,
-          workItemId,
-          executionTaskId: null,
-          baselineCommit: commit,
-        },
-      ),
-    ).toBe(false);
-    expect(
-      validInstructionBindingReference(
-        parseInstructionBindingReferenceEvidence(encoded(reference))!,
-        { id: runId, workItemId, executionTaskId },
-      ),
-    ).toBe(true);
-    expect(
-      validInstructionBindingReference(
-        parseInstructionBindingReferenceEvidence(encoded(reference))!,
-        { id: rootRunId, workItemId, executionTaskId },
-      ),
-    ).toBe(false);
+
+    // The only historical carrier is the anchored read-only provenance object;
+    // it never re-decodes old binding/reference/provider bytes.
+    const current = RunInstructionProvenanceSchema.parse({
+      runId,
+      projectId: "order",
+      repositoryRoot: "/repo",
+      configurationSha256: hash,
+      model: prepared.admittedModel,
+      origin: "PROJECT_ASSIGNMENT",
+      concerns: ["ui"],
+      methodDigest: "method-digest",
+      promptId: "change-r1",
+      skillIds: ["research"],
+    });
+    const historical = HistoricalRunProvenanceV1Schema.parse({
+      kind: "HISTORICAL_NONPRODUCTIVE",
+      version: 1,
+      runId,
+      workItemId,
+      projectId: "order",
+      repositoryRoot: "/repo",
+      approvalId: null,
+      executionTaskId,
+      stage: "R1",
+      role: "STAGE",
+      attempt: 1,
+      baselineCommit: commit,
+      triggerEventId: null,
+      rootRunId,
+      originalRoot: { runId: rootRunId, kind: "ROOT", ref: ref("instructions/binding.json") },
+      originalReference: null,
+      providerEvidence: [],
+      modelProof: {
+        status: "PROVED",
+        model: prepared.admittedModel,
+        source: "PREPARED",
+        evidence: [{ runId, kind: "PREPARED", ref: ref("provider/prompt-1/prepared.json") }],
+      },
+    });
+    expect(isHistoricalRunProvenance(current)).toBe(false);
+    expect(isHistoricalRunProvenance(historical)).toBe(true);
+    const currentView = retainedRunPresentation(current);
+    expect(currentView.current).toBe(true);
+    expect(currentView.model).toEqual(current.model);
+    expect(currentView.originLabel).toBe("Project assignment");
+    expect(currentView.statusLabel).toBe("Current v3 Project-effective provenance");
+    expect(currentView.projectId).toBe("order");
+    expect(currentView.repositoryRoot).toBe("/repo");
+    expect(currentView.rootRunId).toBe(runId);
+    expect(currentView.promptId).toBe("change-r1");
+    expect(currentView.skillIds).toEqual(["research"]);
+    const historicalView = retainedRunPresentation(historical);
+    expect(historicalView.current).toBe(false);
+    expect(historicalView.model).toEqual(prepared.admittedModel);
+    expect(historicalView.originLabel).toBe("Historical · prepared");
+    expect(historicalView.statusLabel).toBe("Historical r1 · stage · attempt 1 · proved");
+    expect(historicalView.projectId).toBe("order");
+    expect(historicalView.rootRunId).toBe(rootRunId);
+    expect(historicalView.configurationSha256).toBeNull();
+    expect(historicalView.skillIds).toEqual([]);
   });
 
   it("matches only known method components and labels skills by selection reason", () => {
-    const parsed = parseInstructionBindingEvidence(encoded(binding))!;
-    expect(
-      boundInstructionMethods(parsed.methods, {
-        kind: "CHANGE",
-        stage: "R1",
-        role: "STAGE",
-        qa: false,
-      }),
-    ).toHaveLength(1);
-    expect(
-      boundInstructionMethods(parsed.methods, {
-        kind: "CHANGE",
-        stage: "R1",
-        role: "STAGE",
-        qa: null,
-      }),
-    ).toHaveLength(2);
-    expect(
-      boundInstructionMethods(parsed.methods, {
-        kind: null,
-        stage: "DESIGN",
-        role: null,
-        qa: null,
-      }),
-    ).toEqual([]);
-    expect(boundMethodKeyLabel(parsed.methods[0]!)).toBe(
-      "CHANGE · R1 · STAGE · Ordinary",
-    );
-    const [required, conditional] = parsed.methods[0]!.skills;
-    expect(boundSkillSelectionLabel(required!)).toBe("Required");
-    expect(boundSkillSelectionLabel(conditional!)).toBe(
-      "Conditional · order/daemon",
-    );
+    const key = { kind: "CHANGE", stage: "R1", role: "STAGE", qa: false } as const;
+    const qaKey = { ...key, qa: true } as const;
+    const otherKey = { ...key, stage: "R2" } as const;
+    const model = { providerID: "simulation", id: "order-sim-model" };
+    const otherModel = { providerID: "simulation", id: "other-model" };
+    const beforeView = { assignmentModels: [{ ...key, model }, { ...qaKey, model: otherModel }] };
+    const afterView = {
+      assignmentModels: [{ ...key, model: otherModel }, { ...qaKey, model: otherModel }],
+    };
+    // Only exact assignment keys resolve to an explicit model; an unknown key
+    // inherits the same default in both views and never becomes a change.
+    expect(assignmentModelKeyOf(key)).toBe("CHANGE/R1/STAGE/ORDINARY");
+    expect(assignmentModelKeyOf(qaKey)).toBe("CHANGE/R1/STAGE/QA");
+    expect(modelRefLabel(null)).toBe("Not configured");
+    expect(modelRefLabel(model)).toBe("simulation / order-sim-model");
+    expect(modelOriginLabel("PROJECT_ASSIGNMENT")).toBe("Project assignment");
+    expect(modelOriginLabel("PROJECT_DEFAULT")).toBe("Project default");
+    expect(modelOriginLabel(null)).toBe("Unresolved");
+    const changes = assignmentModelChanges(beforeView, afterView, null, [key, qaKey, otherKey]);
+    expect(changes.map((change) => change.key)).toEqual([assignmentModelKeyOf(key)]);
+    expect(changes[0]!.label).toBe("CHANGE · R1 · STAGE · ORDINARY");
+    expect(changes[0]!.before).toEqual({ model, origin: "ASSIGNMENT" });
+    expect(changes[0]!.after).toEqual({ model: otherModel, origin: "ASSIGNMENT" });
     expect(providerSubmissionLabel(null)).toBe("Unrecorded");
     expect(providerSubmissionLabel("UNCONFIRMED")).toBe("Unconfirmed");
     expect(providerSubmissionLabel("CONFIRMED")).toBe("Confirmed");
