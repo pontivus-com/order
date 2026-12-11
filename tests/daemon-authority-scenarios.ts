@@ -15,6 +15,7 @@ import {
   existsSync,
   fchmodSync,
   fsyncSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -299,6 +300,48 @@ const stageLayersV1 = {
   PLAN: "P7",
   R3: "P7",
 } as const;
+
+/** Register the exact project refs by which a prior-stage output admits its
+ * downstream GOVERNANCE authority paths. Every ref target is already selected
+ * by that authority layer in the fixture manifest. */
+const declareAuthorityRefs = (
+  manifest: string,
+  refs: Readonly<Record<string, string>>,
+): string =>
+  manifest.replace(
+    "[refs]\n",
+    `[refs]\n${Object.entries(refs)
+      .map(([ref, path]) => `${ref} = "${path}"`)
+      .join("\n")}\n`,
+  );
+
+/** Bind a forced-stage fixture to its exact current upstream authority. Each
+ * prior stage's canonical document is admitted as that stage's producing output
+ * and settled through the same conformance owner the downstream context reads;
+ * jumping straight to R2/DESIGN otherwise leaves R1/R2 stale after strict
+ * cutover. Declared refs make the targeted authority paths current material.
+ * Identity, refusal and assertion propositions stay unchanged. */
+const seedCurrentUpstreamAuthority = async (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItem["id"],
+  through: "R1" | "R2",
+  declaredRefs: readonly string[] = [],
+): Promise<void> => {
+  const stages = through === "R1" ? (["R1"] as const) : (["R1", "R2"] as const);
+  for (const stage of stages) {
+    const work = getWorkItem(runtime, workItemId);
+    const path = stagePathsV1[stage];
+    if (declaredRefs.length > 0) {
+      const absolute = join(work.repositoryRoot, path);
+      writeFileSync(
+        absolute,
+        `${readFileSync(absolute, "utf8")}\n${declaredRefs.join(" ")} declared\n`,
+      );
+    }
+    const artifact = await currentFileArtifact(runtime, work, path, stage, stageLayersV1[stage]);
+    await conformStage(runtime, workItemId, stage, artifact);
+  }
+};
 
 const prepareConformedFixture = async (
   runtime: CoordinatorRuntime,
@@ -860,14 +903,26 @@ const exactApprovalTasksScenario = async (args: ScenarioArgs): Promise<void> => 
   try {
     const { work, approval } = await signoffFixture(runtime, repositoryRoot);
     const original = await listExecutionTasksFor(runtime, work.id);
-    const historic = { ...approval, id: newApprovalId(), approvedAt: "2020-01-01T00:00:00.000Z" } as Approval;
+    // Distinct packages keep the UNIQUE packageHash identity lawful; only the
+    // historical read position changes, never the current membership proof.
+    const historic = {
+      ...approval,
+      id: newApprovalId(),
+      approvedAt: "2020-01-01T00:00:00.000Z",
+      packageHash: sha256Text("historic approval package"),
+    } as Approval;
     storeApproval(database, historic);
     const empty = await listExecutionTasksFor(runtime, work.id, historic.id);
     const firstOriginal = original[0];
     if (firstOriginal === undefined) throw new TypeError("fixture approval has no task");
     storeExecutionTask(database, { ...firstOriginal, id: newExecutionTaskId(), approvalId: historic.id, state: "BLOCKED" });
     const historical = await listExecutionTasksFor(runtime, work.id, historic.id);
-    const unavailable = { ...historic, id: newApprovalId(), baselineCommit: "0".repeat(40) } as Approval;
+    const unavailable = {
+      ...historic,
+      id: newApprovalId(),
+      baselineCommit: "0".repeat(40),
+      packageHash: sha256Text("unavailable approval package"),
+    } as Approval;
     storeApproval(database, unavailable);
     storeExecutionTask(database, { ...firstOriginal, id: newExecutionTaskId(), approvalId: unavailable.id });
     const unavailableRejected = await refusesAsync(async () => {
@@ -1213,7 +1268,9 @@ const intentRecoveryScenario = async (args: ScenarioArgs): Promise<void> => {
       try {
         writeFileSync(fd, verified.postimage);
         fsyncSync(fd);
-        fchmodSync(fd, 0o644);
+        // Production stages with the target's current mode; a mismatched
+        // staging inode is correctly refused as unproved custody on recovery.
+        fchmodSync(fd, statSync(target).mode & 0o777);
         fsyncSync(fd);
       } finally {
         closeSync(fd);
@@ -1325,11 +1382,17 @@ const competingProposalsScenario = async (args: ScenarioArgs): Promise<void> => 
   writeFileSync(join(repositoryRoot, "docs", "independent.md"), "# independent\n");
   writeFileSync(
     join(repositoryRoot, "pontivus-order.toml"),
-    fixtureManifest.replace(
-      "p2 = []",
-      'p2 = ["docs/product.md", "docs/independent.md"]',
+    declareAuthorityRefs(
+      fixtureManifest.replace(
+        "p2 = []",
+        'p2 = ["docs/product.md", "docs/independent.md"]',
+      ),
+      { PRODUCT: "docs/product.md", INDEPENDENT: "docs/independent.md" },
     ),
   );
+  // One shared prior-stage output declares both governing P2 paths; every
+  // competing work item binds the same exact upstream conformance identity.
+  writeFileSync(join(repositoryRoot, stagePathsV1.R1), "PRODUCT INDEPENDENT declared\n");
   if (spawnSync("git", ["add", "."], { cwd: repositoryRoot }).status !== 0)
     throw new TypeError("fixture add failed");
   if (spawnSync("git", ["commit", "--amend", "--no-edit"], { cwd: repositoryRoot }).status !== 0)
@@ -1344,6 +1407,7 @@ const competingProposalsScenario = async (args: ScenarioArgs): Promise<void> => 
       title: name,
       concernIds: ["shell"],
     });
+    await seedCurrentUpstreamAuthority(runtime, created.id, "R1");
     updateWorkItemLifecycle(database, created.id, { stage: "R2", status: "ACTIVE", outcome: null });
     const run = insertRun(runtime, {
       id: newRunId(),
@@ -1504,7 +1568,7 @@ const intentPartialStageScenario = async (args: ScenarioArgs): Promise<void> => 
   const repeated = await adoptProposalPatch(repositoryRoot, target, base, patch, intent);
   const legacyRaw = RunEventSchema.parse({
     id: newRunEventId(),
-    runId: newRunEventId(),
+    runId: newRunId(),
     sequence: 1,
     occurredAt: nowIsoDateTime(),
     event: {
@@ -1628,6 +1692,7 @@ const planProposalRejectScenario = async (args: ScenarioArgs): Promise<void> => 
       authorityLayer: "P7",
       unifiedDiff: `--- a/${target}\n+++ b/${target}\n@@ -1 +1 @@\n-# plan\n+# plan revised\n\n`,
       rationale: "retained malformed proposal",
+      supersedesProposalEventId: null,
     });
     const before = {
       events: listRunEvents(runtime, run.id).length,
@@ -1875,7 +1940,7 @@ const planProposalRecoveryScenario = async (args: ScenarioArgs): Promise<void> =
     });
     const competingRefused =
       /adoption is already in progress/.test(rejected) &&
-      /proposal requires disposition/.test(input) &&
+      /publication intent owns the draft/.test(input) &&
       /proposal|adoption/.test(cancel) &&
       JSON.stringify(listRunEvents(runtime, run.id)) === beforeCommands;
     writeFileSync(join(repositoryRoot, target), "late unrelated drift\n");
@@ -2133,23 +2198,33 @@ const producingAuthorityScenario = async (args: ScenarioArgs): Promise<void> => 
       (stageTemplateForSchema("change-v2", "R1") ?? "").replace(" -->", ", EXTRA -->") +
         "\nHISTORICAL is mentioned only as evidence.\n",
     );
-    const artifact = await currentFileArtifact(runtime, work, outputPath, "R1", "P1");
+    // A current-v2 producing lifecycle output has no authority layer; a wrong
+    // P1 layer is refused as not the exact current-stage producing identity.
+    const artifact = await currentFileArtifact(runtime, work, outputPath, "R1", null);
     writeFileSync(join(dirname(binary), "binding-id"), artifact.id);
     const initial = await resolveStageContextState(runtime, work, "R1");
     const candidate = await resolveStageContextState(runtime, work, "R1", false, artifact);
-    const settle = async () => {
-      const run = await startStageRun(runtime, work.id, "INTERACTIVE");
+    const settle = async (expectedTerminalRunId?: Run["id"]) => {
+      // After a terminal predecessor, Start is only admitted through the exact
+      // linked recovery path; a second ordinary Start is no longer a fixture.
+      const run = expectedTerminalRunId === undefined
+        ? await startStageRun(runtime, work.id, "INTERACTIVE")
+        : await startStageRun(runtime, work.id, { mode: "INTERACTIVE", expectedTerminalRunId });
       await Promise.all([...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)));
       await waitForExecutionDrains(runtime);
       return { run: getRun(runtime, run.id), events: listRunEvents(runtime, run.id) };
     };
     const first = await settle();
-    const second = await settle();
+    const second = await settle(first.run.id);
     const current = getWorkItem(runtime, work.id);
     const downstream = await resolveStageContextState(runtime, current, "R2", false);
     const paths = (context: Awaited<ReturnType<typeof resolveStageContextState>>["context"]) =>
       context.artifacts.map((item) => item.repositoryPath);
     json({
+      diagFirstEvents: first.events.map((e) => e.event.tag),
+      diagSecondEvents: second.events.map((e) => e.event.tag),
+      diagFirstText: first.events.filter((e) => e.event.tag === "AGENT_MESSAGE_FINAL").map((e) => e.event.tag === "AGENT_MESSAGE_FINAL" ? e.event.text : null),
+      diagProvider: first.events.filter((e) => e.event.tag === "PROVIDER_FAILED").map((e) => JSON.stringify(e.event)).slice(0, 2),
       initial: paths(initial.context),
       producing: paths(candidate.context),
       firstStatus: first.run.status,
@@ -2180,9 +2255,12 @@ const governanceProposalScenario = async (args: ScenarioArgs): Promise<void> => 
   writeFileSync(join(repositoryRoot, "docs", "product.md"), "# product\n");
   writeFileSync(
     join(repositoryRoot, "pontivus-order.toml"),
-    fixtureManifest.replace(
-      `${layer.toLowerCase()} = []`,
-      `${layer.toLowerCase()} = ["docs/product.md"]`,
+    declareAuthorityRefs(
+      fixtureManifest.replace(
+        `${layer.toLowerCase()} = []`,
+        `${layer.toLowerCase()} = ["docs/product.md"]`,
+      ),
+      { PRODUCT: "docs/product.md" },
     ),
   );
   if (spawnSync("git", ["add", "."], { cwd: repositoryRoot }).status !== 0)
@@ -2199,6 +2277,7 @@ const governanceProposalScenario = async (args: ScenarioArgs): Promise<void> => 
       title: "governance proposal",
       concernIds: ["shell"],
     });
+    await seedCurrentUpstreamAuthority(runtime, created.id, ownerStage === "R2" ? "R1" : "R2", ["PRODUCT"]);
     updateWorkItemLifecycle(database, created.id, { stage: ownerStage, status: "ACTIVE", outcome: null });
     const workItem = getWorkItem(runtime, created.id);
     const run = insertRun(runtime, {
@@ -2418,7 +2497,7 @@ const governanceProposalScenario = async (args: ScenarioArgs): Promise<void> => 
       danglingRejected = message(error).includes("symlink");
     }
     const danglingPreserved =
-      statSync(join(repositoryRoot, danglingPath)).isSymbolicLink() &&
+      lstatSync(join(repositoryRoot, danglingPath)).isSymbolicLink() &&
       readlinkSync(join(repositoryRoot, danglingPath)) === danglingTarget &&
       !existsSync(danglingTarget);
     appendRunEvent(runtime, run.id, {
@@ -3178,7 +3257,9 @@ const feedbackSettlementScenario = async (args: ScenarioArgs): Promise<void> => 
     const markdown = (await import("../src/core/work-item-source.ts")).stageTemplateForSchema("change-v2", "R1") ?? "";
     mkdirSync(dirname(join(repositoryRoot, outputPath)), { recursive: true });
     writeFileSync(join(repositoryRoot, outputPath), markdown);
-    const artifact = await currentFileArtifact(runtime, work, outputPath, "R1", "P1");
+    // A current-v2 producing lifecycle output has no authority layer; a wrong
+    // P1 layer is refused as not the exact current-stage producing identity.
+    const artifact = await currentFileArtifact(runtime, work, outputPath, "R1", null);
     const stamp = nowIsoDateTime();
     const predecessor = insertRun(runtime, {
       id: newRunId(),

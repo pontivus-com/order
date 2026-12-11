@@ -135,6 +135,7 @@ const runScenario = <T>(
     encoding: "utf8",
     env: { ...process.env, ...environment },
   });
+  writeFileSync("/tmp/opencode/last-scenario-stdout.json", result.stdout);
   if (result.status !== 0) throw new Error(result.stderr || result.stdout);
   const value: unknown = JSON.parse(result.stdout.trim());
   if (typeof value !== "object" || value === null) {
