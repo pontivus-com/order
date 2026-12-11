@@ -30,10 +30,9 @@ describe("productive invocation failure origin", () => {
         ${JSON.stringify(state)},
         process.env,
         {
-          version: 4,
-          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          version: 5,
           repositoryRoots: [repositoryRoot],
-          referenceRoots: [],
+          projectReferences: [],
         },
       );
       const workItem = await coord.createWorkItem(runtime, {
@@ -121,10 +120,9 @@ var runFailure = runFailure ?? await import("./src/daemon/run-failure.ts");
         ${JSON.stringify(state)},
         process.env,
         {
-          version: 4,
-          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          version: 5,
           repositoryRoots: [repositoryRoot],
-          referenceRoots: [],
+          projectReferences: [],
         },
       );
       const workItem = await coord.createWorkItem(runtime, {
@@ -294,10 +292,9 @@ describe("bounded agent activity persistence", () => {
         ${JSON.stringify(state)},
         process.env,
         {
-          version: 4,
-          model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+          version: 5,
           repositoryRoots: [repositoryRoot],
-          referenceRoots: [],
+          projectReferences: [],
         },
       );
       const workItem = await coord.createWorkItem(runtime, {

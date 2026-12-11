@@ -41,7 +41,7 @@ describe("SQLite shell", () => {
     const root = tempDir();
     const result = runScenario("schema-v5", root);
     const parsed = JSON.parse(result.stdout.trim());
-    expect(parsed.first.version).toBe(5);
+    expect(parsed.first.version).toBe(6);
     expect(String(parsed.first.journal).toLowerCase()).toBe("wal");
     expect(parsed.first.synchronous).toBe(2);
     expect(parsed.first.foreignKeys).toBe(1);
@@ -57,7 +57,7 @@ describe("SQLite shell", () => {
       "workItemSources",
       "workItems",
     ]);
-    expect(parsed.reopenedVersion).toBe(5);
+    expect(parsed.reopenedVersion).toBe(6);
     expect(parsed.first.workItemColumns).toContain("archived");
   });
 
@@ -96,7 +96,7 @@ describe("SQLite shell", () => {
     const result = runScenario("v1-archive-rollback", root);
     const parsed = JSON.parse(result.stdout.trim());
     expect(parsed.archiveDatabase).toContain(".legacy-v1.");
-    expect(parsed.currentVersion).toBe(5);
+    expect(parsed.currentVersion).toBe(6);
     expect(parsed.restoredVersion).toBe(1);
     expect(parsed.sentinel).toBe("legacy");
   });
@@ -105,7 +105,7 @@ describe("SQLite shell", () => {
     const root = tempDir();
     const result = runScenario("v2-migrate", root);
     const parsed = JSON.parse(result.stdout.trim());
-    expect(parsed.version).toBe(5);
+    expect(parsed.version).toBe(6);
     expect(parsed.sourcePath).toBe(
       "docs/order/work-items/work_11111111-1111-4111-8111-111111111111/work-request.md",
     );
@@ -125,14 +125,14 @@ describe("SQLite shell", () => {
     const root = tempDir();
     const result = runScenario("v3-candidate", root);
     expect(JSON.parse(result.stdout.trim())).toEqual({
-      ordinaryRejected: true, preserved: true, events: 0, version: 5, restored: true,
+      ordinaryRejected: true, preserved: true, events: 0, version: 6, restored: true,
     });
   });
 
   it("T05 migrates actual predecessor v4 schema with mixed lifecycle, signed closure and interrupted adoption; rollback restores exact bytes", () => {
     const root = tempDir();
     const result = runScenario("v4-mixed", root, false, predecessorV4Schema);
-    expect(JSON.parse(result.stdout.trim())).toEqual({runtimeRejected:true,rowsPreserved:true,version:5,nullSources:3,
+    expect(JSON.parse(result.stdout.trim())).toEqual({runtimeRejected:true,rowsPreserved:true,version:6,nullSources:3,
       legacyOmitted:true,integrity:"ok",foreignKeys:[],reviewCount:1,samePackage:true,restored:true,restoredVersion:4,restoredRows:true});
   });
 

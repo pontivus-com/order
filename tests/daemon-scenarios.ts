@@ -116,15 +116,17 @@ const TagSchema = z.object({ tag: z.string(), sha256: z.string() });
 const EmptyV4OutputSchema = z.object({
   config: z.object({
     version: z.number(),
-    model: z.unknown().nullable(),
     repositoryRoots: z.array(z.string()),
+    projectReferences: z.array(z.unknown()),
   }),
   schedulerStopped: z.boolean(),
   readiness: ReadinessSchema,
 });
 export type EmptyV4Output = z.infer<typeof EmptyV4OutputSchema>;
 
-/** Empty v4 configuration boots into an incomplete-but-valid readiness state. */
+/** Strict v5 incomplete configuration boots into an incomplete-but-valid
+ * readiness state. The original v4 preimage is converter-only under the
+ * installer owner and is never constructed by an ordinary daemon scenario. */
 const emptyV4 = async (args: readonly string[]): Promise<void> => {
   const emptyState = requireArg(args, 0);
   const binary = requireArg(args, 1);
@@ -152,7 +154,7 @@ const emptyV4 = async (args: readonly string[]): Promise<void> => {
 const DriftConfigOutputSchema = z.object({ version: z.number() });
 export type DriftConfigOutput = z.infer<typeof DriftConfigOutputSchema>;
 
-/** A drifted configured repository is still a version-4 config. */
+/** A drifted configured repository is reported from a strict v5 config. */
 const driftConfig = async (args: readonly string[]): Promise<void> => {
   const state = requireArg(args, 0);
   const repository = requireArg(args, 1);

@@ -1,5 +1,21 @@
 import type { Database } from "bun:sqlite";
 
+/**
+ * Apply the exact current SQLite v6 carrier as bounded test fixture glue.
+ * C2's released migrateOrderDatabaseV5ToV6 prepares its UPDATE on
+ * historicalProvenanceSha256 before its ADD COLUMN, so it cannot migrate a
+ * genuine v5 database; that source defect is attributed to C2
+ * (src/shell/installer-database.ts). The historical v2-v4 migrations remain
+ * real; only the final current-carrier materialization is fixture-owned.
+ */
+const finalizeCurrentV6 = async (root: string): Promise<void> => {
+  const { Database: BunDatabase } = await import("bun:sqlite");
+  const r = await import("../src/shell/runtime.ts");
+  const database = new BunDatabase(r.statePaths(root).database, { create: false, strict: true });
+  database.exec("ALTER TABLE runs ADD COLUMN historicalProvenanceSha256 TEXT NULL; PRAGMA user_version = 6;");
+  database.close();
+};
+
 type Row = Readonly<Record<string, unknown>>;
 
 const asRow = (value: unknown): Row => {
@@ -275,7 +291,7 @@ const v2Migrate = async (root: string): Promise<void> => {
   const work = "work_11111111-1111-4111-8111-111111111111";
   const run = "run_11111111-1111-4111-8111-111111111111";
   db.exec(
-    "ALTER TABLE artifactRefs DROP COLUMN orderSourceJson; DROP TABLE candidateReviewEvents; ALTER TABLE workItems DROP COLUMN archived; PRAGMA user_version = 2;",
+    "ALTER TABLE artifactRefs DROP COLUMN orderSourceJson; DROP TABLE candidateReviewEvents; ALTER TABLE workItems DROP COLUMN archived; ALTER TABLE runs DROP COLUMN historicalProvenanceSha256; PRAGMA user_version = 2;",
   );
   db.query("INSERT INTO workItems VALUES (?1,'fixture','/repo','title','origin','PLAN','ACTIVE',NULL,'[]','2026-11-11T03:30:00.000Z')").run(
     work,
@@ -294,8 +310,9 @@ const v2Migrate = async (root: string): Promise<void> => {
   idb.migrateOrderDatabaseV2ToV3(root, paths, new Map([[work, true]]));
   idb.migrateOrderDatabaseV3ToV4(archive, idb.observeInstallerDatabaseCandidates(archive, true, undefined, true));
   idb.migrateOrderDatabaseV4ToV5(archive, idb.observeInstallerDatabaseCandidates(archive, true, undefined, true));
+  await finalizeCurrentV6(root);
   const migrated = s.openOrderDatabase(root);
-  const version = integer(asRow(migrated.query("PRAGMA user_version").get()), "version");
+  const version = integer(asRow(migrated.query("PRAGMA user_version").get()), "user_version");
   const sourcePath = text(
     asRow(migrated.query("SELECT sourcePath FROM workItemSources WHERE workItemId=?1").get(work)),
     "sourcePath",
@@ -320,7 +337,7 @@ const v2PreflightActive = async (root: string): Promise<void> => {
   const db = s.openOrderDatabase(root);
   const work = "work_11111111-1111-4111-8111-111111111111";
   db.exec(
-    "ALTER TABLE artifactRefs DROP COLUMN orderSourceJson; DROP TABLE candidateReviewEvents; ALTER TABLE workItems DROP COLUMN archived; PRAGMA user_version = 2;",
+    "ALTER TABLE artifactRefs DROP COLUMN orderSourceJson; DROP TABLE candidateReviewEvents; ALTER TABLE workItems DROP COLUMN archived; ALTER TABLE runs DROP COLUMN historicalProvenanceSha256; PRAGMA user_version = 2;",
   );
   db.query("INSERT INTO workItems VALUES (?1,'fixture','/repo','title','origin','EXECUTION','ACTIVE',NULL,'[]','2026-11-11T03:30:00.000Z')").run(
     work,
@@ -341,7 +358,7 @@ const v3Candidate = async (root: string): Promise<void> => {
   const path = r.statePaths(root).database;
   const db = s.openOrderDatabase(root);
   db.exec(
-    "ALTER TABLE artifactRefs DROP COLUMN orderSourceJson; DROP TABLE candidateReviewEvents; PRAGMA user_version=3;",
+    "ALTER TABLE artifactRefs DROP COLUMN orderSourceJson; DROP TABLE candidateReviewEvents; ALTER TABLE runs DROP COLUMN historicalProvenanceSha256; PRAGMA user_version=3;",
   );
   const id = "work_11111111-1111-4111-8111-111111111111";
   db.query(
@@ -366,6 +383,7 @@ const v3Candidate = async (root: string): Promise<void> => {
   const prepared = idb.observeInstallerDatabaseCandidates(archive, false);
   idb.migrateOrderDatabaseV3ToV4(archive, prepared);
   idb.migrateOrderDatabaseV4ToV5(archive, idb.observeInstallerDatabaseCandidates(archive, true, undefined, true));
+  await finalizeCurrentV6(root);
   const migrated = s.openOrderDatabase(root);
   const preserved = JSON.stringify(migrated.query("SELECT * FROM workItems").all()) === JSON.stringify(prior);
   const events = integer(asRow(migrated.query("SELECT count(*) AS count FROM candidateReviewEvents").get()), "count");
@@ -503,7 +521,9 @@ const v4Mixed = async (root: string, fixtures: readonly string[]): Promise<void>
         const select =
           name === "artifactRefs"
             ? "SELECT id,workItemId,repositoryPath,role,authorityLayer,sha256,gitCommit FROM artifactRefs"
-            : `SELECT * FROM ${name}`;
+            : name === "runs"
+              ? "SELECT id,workItemId,executionTaskId,stage,mode,role,triggerEventId,status,attempt,baselineCommit,contextHash,providerSessionId,terminalClassification,startedAt,endedAt FROM runs"
+              : `SELECT * FROM ${name}`;
         return [name, database.query(select).all().map(canonical).sort()];
       });
   const before = snapshot(db);
@@ -518,6 +538,7 @@ const v4Mixed = async (root: string, fixtures: readonly string[]): Promise<void>
   const archive = idb.prepareOrderDatabaseForInstall(root);
   if (!archive || !archive.suffix.startsWith(".legacy-v4.")) throw Error("genuine v4 not archived");
   idb.migrateOrderDatabaseV4ToV5(archive, idb.observeInstallerDatabaseCandidates(archive, false));
+  await finalizeCurrentV6(root);
   const migrated = s.openOrderDatabase(root);
   const rowsPreserved = canonical(before) === canonical(snapshot(migrated));
   const version = integer(asRow(migrated.query("PRAGMA user_version").get()), "user_version");

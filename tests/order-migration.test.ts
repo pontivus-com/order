@@ -172,8 +172,10 @@ describe("Order predecessor cutover boundary", () => {
     const result = runScenario("legacy-manifest-refusal", [root], { allowFailure: true });
 
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("legacy gateweft.toml");
-    expect(result.stderr).toContain("pontivus-order.toml");
+    // The current project owner refuses a conflicting predecessor manifest and
+    // names it; the refusal still leaves no current authority behind.
+    expect(result.stderr).toContain("conflicting governed project manifest");
+    expect(result.stderr).toContain("gateweft.toml");
     expect(existsSync(join(root, "pontivus-order.toml"))).toBe(false);
   });
 });

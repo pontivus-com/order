@@ -69,7 +69,11 @@ describe("daemon control plane", () => {
       [emptyState, binary],
       providerEnvironment(binary, emptyState),
     );
-    expect(empty.config).toMatchObject({ version: 4, model: null, repositoryRoots: [] });
+    // Strict v5 incomplete config: two empty canonical lists and no
+    // installation-global model. The original v4 preimage this case once used
+    // is now exercised only under the installer converter owner.
+    expect(empty.config).toMatchObject({ version: 5, repositoryRoots: [], projectReferences: [] });
+    expect(empty.config).not.toHaveProperty("model");
     expect(empty.schedulerStopped).toBe(false);
     expect(empty.readiness.ready).toBe(false);
     expect(empty.readiness.blockers).toContain("REPOSITORY_REQUIRED");
@@ -78,7 +82,7 @@ describe("daemon control plane", () => {
     const repository = createRepository("drifted");
     const driftState = tempDir("order-daemon-drift-v4-");
     const driftConfig = runScenario<DriftConfigOutput>("drift-config", [driftState, repository]);
-    expect(driftConfig.version).toBe(4);
+    expect(driftConfig.version).toBe(5);
     rmSync(repository, { recursive: true, force: true });
 
     const drift = runScenario<DriftReconnectOutput>(

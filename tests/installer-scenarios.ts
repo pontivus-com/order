@@ -1,9 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 
+import { readOrderConfigForUpgrade } from "../src/installer/legacy-conversion.ts";
+import { readAgentInstructionsState } from "../src/shell/agent-instructions-config.ts";
+import { readOrderConfig } from "../src/shell/config.ts";
 import type { InstallerConfigPublication } from "../src/shell/config.ts";
 import type { ServiceContainmentEffects } from "../src/shell/process.ts";
+import { statePaths } from "../src/shell/runtime.ts";
 
 type ScenarioArgs = readonly string[];
 
@@ -156,6 +160,40 @@ const guidedSetup = async (args: ScenarioArgs): Promise<void> => {
   const cfg = await import("../src/shell/config.ts");
   const stdout: string[] = [];
   const prompts: string[] = [];
+  // The installer is the only caller of the stopped-only converter. Historical
+  // bytes are admitted exclusively there; the current guided setup receives
+  // the converted roots/evidence, never an old-format config to parse itself.
+  const publication = {
+    snapshot: cfg.captureInstallerConfigSnapshot(input.stateRoot),
+    onPublished: () => {},
+  };
+  // Decode any historical bytes only through the stopped installer converter.
+  // Unavailable roots stay evidence: they are never resolved on disk by the
+  // ordinary current setup path, preserving "retains unavailable choices".
+  const configPath = statePaths(input.stateRoot).config;
+  let legacyAdmission: Parameters<typeof setup.runInstallerGuidedSetup>[9] = null;
+  if (existsSync(configPath)) {
+    const admittedBytes = new Uint8Array(readFileSync(configPath));
+    const rawValue: unknown = JSON.parse(new TextDecoder().decode(admittedBytes));
+    const isHistorical =
+      typeof rawValue === "object" && rawValue !== null &&
+      "version" in rawValue && rawValue.version !== 5;
+    if (isHistorical) {
+      const historical = readOrderConfigForUpgrade(input.stateRoot, admittedBytes);
+      // Current saved-or-shipped v3 instructions are the admissible base; no
+      // historical instruction grammar is fabricated here.
+      const currentInstructions = readAgentInstructionsState(input.stateRoot);
+      legacyAdmission = {
+        roots: historical.repositoryRoots,
+        instructions: {
+          configuration: currentInstructions.configuration,
+          expectedSha256: currentInstructions.sha256,
+        },
+        legacyModel: historical.model,
+        legacyReferenceRoots: historical.referenceRoots,
+      };
+    }
+  }
   const result = await setup.runInstallerGuidedSetup(
     environmentFor(input.home, input.stateRoot, input.binary),
     (value: string) => stdout.push(value),
@@ -166,8 +204,12 @@ const guidedSetup = async (args: ScenarioArgs): Promise<void> => {
       return answer;
     },
     input.established,
-    { snapshot: cfg.captureInstallerConfigSnapshot(input.stateRoot), onPublished: () => {} },
+    publication,
     () => {},
+    () => {},
+    undefined,
+    () => {},
+    legacyAdmission,
   );
   console.log(JSON.stringify({
     code: result,
@@ -259,6 +301,32 @@ const configCustody = async (args: ScenarioArgs): Promise<void> => {
   let symlinkBlocked = false;
   try { cfg.captureInstallerConfigSnapshot(stateRoot); } catch { symlinkBlocked = true; }
   console.log(JSON.stringify({ absentRestored, exact, released, blocked, retained, symlinkBlocked }));
+};
+
+// Converter-only boundary: a raw strict-v3 config is admitted solely by the
+// stopped installer converter. The current strict shell reader must refuse the
+// very same bytes. Owns shell.test.ts's former "reads v3 only through the
+// upgrade boundary" case after LEG-I02, preserving its negative proposition.
+const legacyConfigUpgradeBoundary = async (args: ScenarioArgs): Promise<void> => {
+  const stateRoot = requireArg(args, 0);
+  const repository = requireArg(args, 1);
+  const path = statePaths(stateRoot).config;
+  const historical = {
+    version: 3 as const,
+    model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+    repositoryRoots: [repository],
+    referenceRoots: [] as string[],
+  };
+  writeFileSync(path, JSON.stringify(historical) + "\n", { mode: 0o600 });
+  chmodSync(path, 0o600);
+  const upgraded = readOrderConfigForUpgrade(stateRoot);
+  let productiveRefused = false;
+  try {
+    readOrderConfig(stateRoot);
+  } catch {
+    productiveRefused = true;
+  }
+  console.log(JSON.stringify({ upgraded, productiveRefused }));
 };
 
 // A real Bun child: commit data while SQLite is open, prove live WAL/SHM
@@ -1005,6 +1073,8 @@ const main = async (): Promise<void> => {
       return archiveMissing(args);
     case "config-custody":
       return configCustody(args);
+    case "legacy-config-upgrade-boundary":
+      return legacyConfigUpgradeBoundary(args);
     case "wal-fixture":
       return walFixture(args);
     case "transaction": {

@@ -15,7 +15,6 @@ import {
   evidenceRefsInPayload,
   ExecutionTaskSchema,
   OrderHttpErrorSchema,
-  OrderConfigSchema,
   OrderConfigV5Schema,
   AgentInstructionsConfigV3Schema,
   IsoDateTimeSchema,
@@ -49,6 +48,10 @@ import {
   type StageDecision,
   type WorkItem,
 } from "../src/core/contracts.ts";
+// Historical v1-v4 config grammar lives only in the stopped installer codec.
+// This suite uses it solely as an opaque converter input, never as a
+// productive/default schema.
+import { OrderConfigSchema } from "../src/installer/legacy-codecs.ts";
 import {
   buildApprovalPackageProjection,
   canonicalApprovalPackageJson,

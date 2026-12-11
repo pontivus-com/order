@@ -17,7 +17,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   buildOrderConfig,
   readOrderConfig,
-  readOrderConfigForUpgrade,
   readOrderConfigState,
   writeOrderConfig,
   writeOrderConfigExpected,
@@ -315,26 +314,12 @@ describe("runtime shell", () => {
     expect(updated.state.sha256).not.toBe(current.sha256);
   });
 
-  it("reads v3 only through the upgrade boundary", () => {
-    const state = tempDir("order-config-v3-upgrade-");
-    const repository = tempDir("order-config-v3-repository-");
-    const path = statePaths(state).config;
-    writeFileSync(path, JSON.stringify({
-      version: 3,
-      model: { providerID: "opencode", id: "glm-5.3-flash-free" },
-      repositoryRoots: [repository],
-      referenceRoots: [],
-    }) + "\n", { mode: 0o600 });
-    chmodSync(path, 0o600);
-
-    expect(readOrderConfigForUpgrade(state)).toEqual({
-      version: 3,
-      model: { providerID: "opencode", id: "glm-5.3-flash-free" },
-      repositoryRoots: [repository],
-      referenceRoots: [],
-    });
-    expect(() => readOrderConfig(state)).toThrow();
-  });
+  // "reads v3 only through the upgrade boundary" is a converter-only scenario:
+  // a raw v1-v4 config is admitted by the stopped installer converter, never by
+  // the ordinary shell reader. It is owned and executed under the installer
+  // fixture owner (installer-scenarios.ts / installer.test.ts), which preserves
+  // its exact title and the negative proposition that the current strict reader
+  // refuses the old bytes. Ordinary shell cases above stay strictly v5/v3.
 
   it("rejects overlapping target, reference and state roots", () => {
     const target = tempDir("order-target-disjoint-");

@@ -285,6 +285,25 @@ describe("guided productive installer setup", () => {
     });
   });
 
+  // Converter-only case relocated from tests/shell.test.ts after LEG-I02: a
+  // raw v3 preimage is admitted only through the stopped installer converter;
+  // the current strict shell reader refuses the same bytes (negative oracle).
+  it("reads v3 only through the upgrade boundary", () => {
+    const state = tempDir("order-installer-v3-upgrade-");
+    const repository = tempDir("order-installer-v3-repository-");
+    const result = runScenarioProcess("legacy-config-upgrade-boundary", [state, repository]);
+    if (result.status !== 0) throw new Error(result.stderr || result.stdout);
+    expect(JSON.parse(result.stdout.trim())).toEqual({
+      upgraded: {
+        version: 3,
+        model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+        repositoryRoots: [repository],
+        referenceRoots: [],
+      },
+      productiveRefused: true,
+    });
+  });
+
   it("established admission retains unavailable v3 choices and handles proven absent config without provider work", () => {
     const home = tempDir("order-established-home-");
     const stateRoot = tempDir("order-established-state-");

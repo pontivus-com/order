@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach } from "vitest";
 
-import { parseAgentInstructionsConfig } from "../src/core/agent-instructions.ts";
+import { parseProjectAgentInstructionsConfig } from "../src/core/agent-instructions.ts";
 import {
   type AgentInstructionsConfigV3,
   AgentInstructionsConfigV3Schema,
@@ -24,7 +24,6 @@ import {
   ProjectWorkflowSettingsSchema,
 } from "../src/core/contracts.ts";
 import { stageTemplateForSchema } from "../src/core/work-item-source.ts";
-import { convertAgentInstructionsForAdoption } from "../src/shell/agent-instructions-config.ts";
 import { buildOrderConfig } from "../src/shell/config.ts";
 
 const temporary: string[] = [];
@@ -632,8 +631,10 @@ export const FIXTURE_METHOD_MARKDOWN_B = "# Project B method\n\nB-only effective
 const shippedInstructionBytes = (): Uint8Array =>
   new Uint8Array(readFileSync(new URL("../resources/agent-instructions.json", import.meta.url)));
 
+// The shipped document is already strict v3; parse it through the canonical
+// current owner rather than a stopped legacy-adoption converter.
 const baseV3Instructions = (): AgentInstructionsConfigV3 =>
-  convertAgentInstructionsForAdoption(parseAgentInstructionsConfig(shippedInstructionBytes())).config;
+  parseProjectAgentInstructionsConfig(shippedInstructionBytes());
 
 export type TwoProjectConfigInput = Readonly<{
   repositoryRootA: string;
