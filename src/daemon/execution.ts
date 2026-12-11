@@ -85,6 +85,7 @@ import {
   stopActiveProvider,
 } from "./run.ts";
 import { readEvidenceRef } from "./run-evidence.ts";
+import { requireProvedRetainedModelForRun } from "./run-failure.ts";
 import {
   type CoordinatorRuntime,
   rethrowUnprovedInfrastructureFailure,
@@ -146,6 +147,18 @@ const bindInstructionMethodsForExecutionRun = (
     ) {
       throw new TypeError("retained root has no admitted Project-qualified role method");
     }
+    const rootBoundModels = retained.methods
+      .filter(
+        (candidate) =>
+          candidate.kind === kind && candidate.stage === "EXECUTION" && candidate.role === root.root.role,
+      )
+      .map((candidate) => candidate.model);
+    requireProvedRetainedModelForRun(runtime, root.root, approval.id, rootBoundModels, {
+      kind,
+      stage: "EXECUTION",
+      role,
+      qa,
+    });
     recordInstructionBindingReference(runtime, run, {
       workItemId: workItem.id,
       approvalId: approval.id,
