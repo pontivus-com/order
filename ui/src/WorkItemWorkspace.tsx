@@ -1778,14 +1778,19 @@ export const WorkItemWorkspace = ({
         pending: start.isPending,
       };
     }
-    if (canStart) {
+    // The core-admitted plain Start is mounted from the first render so the
+    // rail keeps one stable, measurable and focusable command target across
+    // zoom/density changes. Transient observation convergence is expressed as
+    // `disabled`, never as absence: every local safety gate still lives in
+    // canStart and continues to block dispatch.
+    if (startCommand !== null && !("expectedTerminalRunId" in startCommand) && !("continueFromRunId" in startCommand)) {
       return {
         stage: "R1",
         label: startLabelForStage(workItem.stage),
         onInvoke: () => {
           void start.mutate(null);
         },
-        disabled: mutationsDisabled || dirty || start.isPending,
+        disabled: !canStart || dirty || start.isPending,
         pending: start.isPending,
       };
     }
