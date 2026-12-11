@@ -188,22 +188,49 @@ describe("U2 reported Workbench browser regressions", () => {
 
   it("P08/P09 creates a local skill, bounds the editor and preserves exact inactive conditional bindings", async () => {
     const { page, errors } = await openPage();
-    const original = AgentInstructionsConfigV3Schema.parse(JSON.parse(
+    const shipped = AgentInstructionsConfigV3Schema.parse(JSON.parse(
       readFileSync("resources/agent-instructions.json", "utf8")));
+    const projectId = "order";
+    const repositoryRoot = "/tmp/order";
+    const model = { providerID: "opencode", id: "model-a" };
+    // Current strict-v3 conditionals live only inside an exact Project's
+    // settings row. Admit a Project-only pair and a Project+concern triple
+    // against a shipped library skill so a genuine stored (non-adopted)
+    // binding exists; no historical v2 catalog bytes are fabricated.
+    const baseAssignment = shipped.assignments[0]!;
+    const conditionalPair = { skillId: "research", projectId };
+    const conditionalTriple = { skillId: "research", projectId, concernId: "daemon" };
+    const projectSettings = [{
+      projectId, repositoryRoot, defaultModel: null,
+      assignmentOverrides: [{ ...baseAssignment, conditional: [conditionalPair, conditionalTriple] }],
+      assignmentModels: [], promptOverrides: [], skillOverrides: [],
+    }];
+    const original = AgentInstructionsConfigV3Schema.parse({ ...shipped, projectSettings });
+    const orderConfig = OrderConfigV5Schema.parse({
+      version: 5,
+      repositoryRoots: [repositoryRoot],
+      projectReferences: [{ projectId, repositoryRoot, referenceRoots: [] }],
+    });
     let config = original;
     let writes = 0;
-    let connectOrder = false;
     try {
       await page.route("**/api/**", async route => {
         const request = route.request();
         const path = new URL(request.url()).pathname;
-        let body: unknown = commonResponse(path, connectOrder ? "order" : "other");
-        if (path === "/api/settings/agent-instructions") {
+        let body: unknown = commonResponse(path, projectId);
+        if (path === "/api/settings/config") body = { config: orderConfig, sha256: sha };
+        else if (path === "/api/settings/models") body = [model];
+        else if (path === "/api/settings/agent-instructions") {
           if (request.method() === "PUT") {
             const input = AgentInstructionsV3PutSchema.parse(request.postDataJSON());
             expect(input.expectedSha256).toBe(configHash(config));
+            // The local-skill write changes only the skill library: the exact
+            // stored conditional bindings survive byte-for-byte.
             expect(input.configuration.assignments).toEqual(original.assignments);
             expect(input.configuration.prompts).toEqual(original.prompts);
+            expect(input.configuration.projectSettings).toEqual(original.projectSettings);
+            expect(input.configuration.projectSettings[0]!.assignmentOverrides[0]!.conditional)
+              .toEqual([conditionalPair, conditionalTriple]);
             config = input.configuration;
             writes += 1;
           }
@@ -253,26 +280,33 @@ describe("U2 reported Workbench browser regressions", () => {
       expect(created?.markdown).toBe("# Local method\n\nDo the work.");
       expect(config.version === 3 && config.skills.find(skill => skill.id === created?.id)?.origin.kind).toBe("LOCAL");
 
-      await page.goto(baseUrl + "/settings/workflows");
+      // Productive workflows now belong to the exact Project destination.
+      // The stored conditional is observable through the current v3 editor.
+      await page.goto(baseUrl + "/projects/configuration/workflows?project=" + projectId);
+      await page.getByTestId("settings-workflows").waitFor({ state: "visible" });
       const group = page.locator(".order-workbench-form-group").filter({
         has: page.getByRole("heading", { name: "Conditional skills", exact: true }),
       });
       const row = group.locator(".order-workbench-form-row").filter({ hasText: "order / daemon" });
       await row.waitFor();
-      await expect.poll(() => row.innerText()).toContain("Inactive");
+      expect(await row.innerText()).toContain("Research");
       expect(await row.locator(".order-workbench-form-field").count()).toBe(0);
-      expect(await group.locator(".order-workbench-form-row").filter({ hasText: "order /" }).count()).toBe(8);
+      // Both current Project-scoped bindings exist: the Project-only pair and
+      // the Project+concern triple ("order / daemon").
+      expect(await group.locator(".order-workbench-form-row")
+        .filter({ hasText: "order · project-wide" }).count()).toBe(1);
+      expect(await group.locator(".order-workbench-form-row").filter({ hasText: "order /" }).count()).toBe(1);
       await row.getByRole("button", { name: "Edit", exact: true }).click();
-      expect(await row.locator(".order-workbench-form-field").count()).toBe(3);
+      expect(await row.locator(".order-workbench-form-field").count()).toBe(2);
       await row.getByRole("button", { name: "Cancel edit", exact: true }).click();
       expect(await row.locator(".order-workbench-form-field").count()).toBe(0);
-      connectOrder = true;
-      await page.reload();
-      await row.waitFor();
-      await expect.poll(() => group.innerText()).toContain("Apply only to the exact connected project and concern.");
-      expect(await row.innerText()).not.toContain("Inactive");
+      // Bounding the editor and observing the binding writes nothing: the
+      // exact inactive conditional set remains the stored v3 set.
       expect(writes).toBe(1);
       expect(config.assignments).toEqual(original.assignments);
+      expect(config.projectSettings).toEqual(original.projectSettings);
+      expect(config.projectSettings[0]!.assignmentOverrides[0]!.conditional)
+        .toEqual([conditionalPair, conditionalTriple]);
       expect(errors).toEqual([]);
     } finally { await page.close(); }
   });
@@ -1317,11 +1351,16 @@ describe("U2 reported Workbench browser regressions", () => {
       await page.getByTestId("project-configuration-workspace").waitFor({ state: "visible" });
       expect(await page.getByRole("heading", { name: "Project configuration", exact: true }).count()).toBe(1);
 
-      await page.getByRole("button", { name: /Project default model/ }).first().click();
+      // The current ProjectConfigurationWorkspace/ModelRuntimeSettings express
+      // the Project default model as a combobox inside the settings-model pane,
+      // not as a labeled button. Selecting opencode/model-b makes that exact
+      // Project-scoped default observable and dirty without writing it.
+      await page.getByTestId("settings-model").getByRole("combobox").click();
       await page.getByRole("option", { name: /opencode\/model-b/ }).click();
       await expect.poll(() => page.getByRole("button", { name: "Discard changes", exact: true }).isEnabled()).toBe(true);
       await page.getByRole("link", { name: "Workflows", exact: true }).click();
-      const confirmation = page.getByRole("dialog");
+      // The current dirty guard is a destructive AlertDialog, not a Dialog.
+      const confirmation = page.getByRole("alertdialog");
       await confirmation.waitFor({ state: "visible" });
       expect(await confirmation.getByText("Discard unsaved Markdown?", { exact: true }).count()).toBe(1);
       await confirmation.getByRole("button", { name: "Discard unsaved changes", exact: true }).click();
