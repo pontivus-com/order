@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { parseAgentInstructionsConfig } from "../src/core/agent-instructions.ts";
+import { parseProjectAgentInstructionsConfig } from "../src/core/agent-instructions.ts";
 import {
   createFakeOpenCode,
   createRepository,
@@ -360,7 +360,7 @@ describe("settings model-selection persistence (D06.1)", () => {
     });
     // The whole-config inventory is derived from the real shipped catalog, not a
     // hardcoded count: the agent-instruction catalog inventory changes over time.
-    const shipped = parseAgentInstructionsConfig(
+    const shipped = parseProjectAgentInstructionsConfig(
       new Uint8Array(readFileSync("resources/agent-instructions.json")),
     );
     expect(output.afterSaveHasInventory).toBe(

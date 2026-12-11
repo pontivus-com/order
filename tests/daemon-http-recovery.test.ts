@@ -22,8 +22,10 @@ import type {
   EvidenceOriginOutput,
   InvalidStageBatchOutput,
   OrphanCandidateOutput,
+  ReadinessObservationOutput,
   SettlementHttpCommitOutput,
   SettlementHttpOutput,
+  SettingsReadinessHttpOutput,
   SourceConflictOutput,
   StageEvidenceOutput,
   StageStartVisibilityOutput,
@@ -398,5 +400,63 @@ describe("daemon control plane", () => {
     expect(output.failure?.evidence.some((ref) =>
       ref.relativePath.endsWith("/order-stage-batch-admission.json")
     )).toBe(true);
+  });
+
+  it("serves strict current Settings HTTP, retires global model mutation and admits only exact Project readiness", () => {
+    const repositoryA = createRepository("project-a");
+    const repositoryB = createRepository("project-b");
+    const state = tempDir("order-http-settings-readiness-");
+    const binary = createFakeOpenCode();
+    const output = runScenario<SettingsReadinessHttpOutput>(
+      "settings-readiness-http",
+      [repositoryA, repositoryB, state],
+      providerEnvironment(binary, state),
+    );
+
+    expect(output.configStatus).toBe(200);
+    expect(output.configVersion).toBe(5);
+    expect(output.configRoots).toBe(2);
+    expect(output.repositoriesStatus).toBe(200);
+    expect(output.repositoryRows).toBe(2);
+    expect(output.readinessStatus).toBe(200);
+    // Installation readiness aggregates the available Project B; A's exact
+    // unavailable model is proven by its own Start refusal below, not by a
+    // global flag that would disqualify B.
+    expect(output.readinessReady).toBe(true);
+    expect(output.readinessBlockers).not.toContain("MODEL_INVALID");
+    expect(output.instructionsStatus).toBe(200);
+    expect(output.inspectedModel).toBe("glm-5.3-flash-free");
+
+    // The retired installation-global PUT is a typed refusal with no effect.
+    expect(output.retiredStatus).toBe(409);
+    expect(output.retiredCode).toBe("CURRENT_STATE_CONFLICT");
+    expect(output.retiredConfigUnchanged).toBe(true);
+    expect(output.retiredInstructionsUnchanged).toBe(true);
+
+    // A's unavailable Project model yields a typed 409 before any effect; B
+    // stays independently admissible and deliberate A configuration admits A.
+    expect(output.startAStatus).toBe(409);
+    expect(output.startACode).toBe("CURRENT_STATE_CONFLICT");
+    expect(output.startAMessage).toContain("MODEL_INVALID");
+    expect(output.startAUnchanged).toBe(true);
+    expect(output.startAAfterStatus).toBe(201);
+    expect(output.startBStatus).toBe(201);
+    expect(output.modelSelectionStatus).toBe(200);
+    expect(output.modelSelectionCount).toBeGreaterThan(0);
+  });
+
+  it("distinguishes failed readiness observations from absent accounts and unavailable models", () => {
+    const repositoryA = createRepository("project-a");
+    const repositoryB = createRepository("project-b");
+    const state = tempDir("order-http-readiness-observation-");
+    const output = runScenario<ReadinessObservationOutput>(
+      "readiness-observation",
+      [repositoryA, repositoryB, state],
+    );
+    expect(output.available).toBe(true);
+    expect(output.unavailable).toBe(true);
+    expect(output.absentAccount).toBe(true);
+    expect(output.failedAccountObservation).toBe(true);
+    expect(output.failedCatalogObservation).toBe(true);
   });
 });

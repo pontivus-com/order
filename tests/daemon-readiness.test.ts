@@ -17,6 +17,7 @@ import type {
   ProspectiveClosureOutput,
   ProjectReadinessIsolationOutput,
   ReadinessHttpOutput,
+  RoleAdmissionOutput,
   ReferenceRootsOutput,
   SignedCriterionOutput,
   SignedMembershipOutput,
@@ -209,5 +210,20 @@ describe("daemon control plane", () => {
     expect(output.bAdmittedWithoutA).toBe(true);
     expect(output.aAbsentFromRegistry).toBe(true);
     expect(output.bRoots).toEqual([repositoryB]);
+  });
+
+  it("S-UAT-04 selected Research model works despite an unrelated Reviewer failure", () => {
+    const repository = createRepository("project-a");
+    const state = tempDir("order-daemon-role-admission-");
+    const binary = createFakeOpenCode();
+    const output = runScenario<RoleAdmissionOutput>(
+      "project-role-admission",
+      [repository, state],
+      providerEnvironment(binary, state),
+    );
+    expect(output.researchModel).toBe("glm-5.3-flash-free");
+    expect(output.reviewerModel).toBe("fixture-model-unavailable");
+    expect(output.reviewerModelInvalid).toBe(true);
+    expect(output.researchAdmitted).toBe(true);
   });
 });

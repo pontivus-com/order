@@ -165,6 +165,7 @@ import {
   installationReadiness,
   readyRepositoryRoots,
   requireExecutionReadiness,
+  stageOperationForWorkItem,
 } from "./settings-readiness";
 import { connectedRepositoryStates } from "./settings-readiness.ts";
 import { sourceDiagnosticForFailure } from "./source-observation.ts";
@@ -835,6 +836,16 @@ const routeApi = async (
     const body = await parseRequest(async () => MigrateWorkItemDocumentRootSchema.parse(await readJsonBody(request)));
     return jsonResponse(await migrateWorkItemDocumentRoot(owner, body));
   }
+  // S-03/LEG-I05: the installation-global model writer is retired. It never
+  // mutates state; the only productive model writer is the exact Project row
+  // inside the authenticated whole-document agent-instructions PUT.
+  if (request.method === "PUT" && url.pathname === "/api/settings/model") {
+    return errorResponse(
+      409,
+      "CURRENT_STATE_CONFLICT",
+      "installation-global model mutation is retired; save the exact Project model row",
+    );
+  }
   // S-03: there is no global model mutation. The only productive model writes
   // are exact Project rows inside the authenticated agent-instructions PUT.
   if (request.method === "PUT" && url.pathname === "/api/settings/reference-roots") {
@@ -1201,9 +1212,12 @@ const routeApi = async (
       const command = await parseRequest(async () => StartWorkItemRunSchema.parse(await readJsonBody(request)));
       requireOpenCodeAccountStableForRunStart(owner);
       const selected = getWorkItem(runtime, workItemId);
+      // Exact affected-stage admission before any Run/Event/provider effect.
+      // An unrelated assignment or retained model never blocks this Start.
       const roots = await requireExecutionReadiness(owner, {
         projectId: selected.projectId,
         repositoryRoot: selected.repositoryRoot,
+        operation: stageOperationForWorkItem(selected) ?? undefined,
       });
       requireOpenCodeAccountStableForRunStart(owner);
       if (owner.current !== runtime || !roots.includes(selected.repositoryRoot))

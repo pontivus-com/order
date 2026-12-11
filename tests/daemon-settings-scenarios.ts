@@ -20,7 +20,6 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import {
-  type AgentInstructionsConfig,
   type AgentInstructionsConfigV3,
   AgentInstructionsConfigV3Schema,
   type ConnectedRepositoryState,
@@ -35,7 +34,7 @@ import {
   type WorkItem,
   WorkItemSchema,
 } from "../src/core/contracts.ts";
-import { parseAgentInstructionsConfig, validateSkillSourceRecords } from "../src/core/agent-instructions.ts";
+import { parseProjectAgentInstructionsConfig, validateSkillSourceRecords } from "../src/core/agent-instructions.ts";
 import {
   createWorkItem,
   getWorkItem,
@@ -72,7 +71,6 @@ import {
 } from "../src/daemon/runtime.ts";
 import {
   assertInstructionCatalogIntegrity,
-  convertAgentInstructionsForAdoption,
   readAgentInstructionsState,
   readAgentSkillLibrary,
   writeAgentInstructionsExpected,
@@ -129,16 +127,14 @@ const LEGACY_V4_GLOBAL_MODEL = { providerID: "opencode", id: "glm-5.3-flash-free
 const AVAILABLE_MODEL: OpenCodeModelRef = { providerID: "opencode", id: "glm-5.3-flash-free" };
 const shaOf = (digit: string): string => "sha256:" + digit.repeat(64);
 
-/** Shipped catalog converted once through the S-01/S-02 adoption owner; its
- *  productive v3 shape has no global modelSelection and no implicit Project. */
+/** The shipped document is already strict v3; the canonical current parser is
+ *  the only productive reader. Its shape has no global modelSelection and no
+ *  implicit Project. Historical global-model evidence is retained separately
+ *  as a read-only preimage in the model-selection scenario. */
 const shippedBytes = (): Uint8Array =>
   new Uint8Array(readFileSync("resources/agent-instructions.json"));
 
-/** Historical v2 preimage, retained as read-only migration evidence. */
-const shippedV2 = () => parseAgentInstructionsConfig(shippedBytes());
-
-const shippedV3 = (): AgentInstructionsConfigV3 =>
-  convertAgentInstructionsForAdoption(shippedV2()).config;
+const shippedV3 = (): AgentInstructionsConfigV3 => parseProjectAgentInstructionsConfig(shippedBytes());
 
 /** One explicit v3 Project workflow row, fenced to an exact ProjectId/root. */
 const projectRow = (
@@ -1101,16 +1097,16 @@ const librarySaveConflictScenario = async (args: ScenarioArgs): Promise<void> =>
     );
   });
   const tampered = syncOutcome(() => {
-    const historical = shippedV2();
+    const historical = shippedV3();
     validateSkillSourceRecords(
       {
         ...historical,
         skills: historical.skills.map((skill) =>
-          "origin" in skill && skill.origin.kind === "CURATED"
+          skill.origin.kind === "CURATED"
             ? { ...skill, markdown: "# tampered" }
             : skill,
         ),
-      } as AgentInstructionsConfig,
+      },
       readAgentSkillLibrary(),
       (value: string) => sha256Text(value),
     );

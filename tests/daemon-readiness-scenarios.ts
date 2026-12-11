@@ -47,7 +47,11 @@ import {
 } from "../src/daemon/coordinator.ts";
 import { agentInstructionsModelReadiness } from "../src/daemon/settings.ts";
 import { classifyHttpFailure, resolveDaemonBind } from "../src/daemon/server.ts";
-import { connectedRepositoryStates, requireStageRunReadiness } from "../src/daemon/settings-readiness.ts";
+import {
+  connectedRepositoryStates,
+  projectProductiveBlockers,
+  requireStageRunReadiness,
+} from "../src/daemon/settings-readiness.ts";
 import { stagePrompt } from "../src/daemon/stage-prompt.ts";
 import { appendRunEvent, insertRun, nextAttempt } from "../src/daemon/run.ts";
 import { createCoordinatorRuntimeOwner, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
@@ -882,6 +886,77 @@ const projectReadinessIsolation = async (args: readonly string[]): Promise<void>
   }
 };
 
+const RoleAdmissionOutputSchema = z.object({
+  researchAdmitted: z.boolean(),
+  reviewerModelInvalid: z.boolean(),
+  researchModel: z.string().nullable(),
+  reviewerModel: z.string().nullable(),
+});
+export type RoleAdmissionOutput = z.infer<typeof RoleAdmissionOutputSchema>;
+
+/**
+ * S-UAT-04: an unavailable REVIEWER assignment in the same exact READY Project
+ * is a degraded summary, not a claim for an independently admitted Research
+ * (R1/STAGE) operation. Both models come from C1's one selector projection;
+ * admission reads only the model for the affected operation.
+ */
+const projectRoleAdmission = async (args: readonly string[]): Promise<void> => {
+  const repositoryRoot = requireArg(args, 0);
+  const stateRoot = requireArg(args, 1);
+  const database = openOrderDatabase(stateRoot);
+  try {
+    const config = buildOrderConfig([repositoryRoot], [
+      { projectId: FIXTURE_PROJECT_A_ID, repositoryRoot, referenceRoots: [] },
+    ]);
+    writeOrderConfig(stateRoot, config);
+    const before = readAgentInstructionsState(stateRoot);
+    const project = projectRow(FIXTURE_PROJECT_A_ID, repositoryRoot, shellModel);
+    const configuration = AgentInstructionsConfigV3Schema.parse({
+      ...before.configuration,
+      projectSettings: [
+        {
+          ...project,
+          assignmentModels: [
+            { kind: "CHANGE", stage: "R1", role: "STAGE", qa: false, model: shellModel },
+            { kind: "CHANGE", stage: "EXECUTION", role: "REVIEWER", qa: false, model: FIXTURE_MODEL_UNAVAILABLE },
+          ],
+        },
+      ],
+    });
+    if (writeAgentInstructionsExpected(stateRoot, before.sha256, configuration) === null) {
+      throw new TypeError("Project role-admission fixture did not persist");
+    }
+    const runtime = createCoordinatorRuntime(database, stateRoot, process.env, config);
+    runtime.schedulerStopped = true;
+    const owner = createCoordinatorRuntimeOwner(runtime);
+    const work = await createWorkItem(
+      runtime,
+      { projectId: FIXTURE_PROJECT_A_ID, schemaId: "change-v1", title: "Research admitted", concernIds: [] },
+      [repositoryRoot],
+    );
+    const researchAdmitted = (await failureOf(() => requireStageRunReadiness(owner, work.id))) === null;
+    const reviewerBlockers = await projectProductiveBlockers(owner, FIXTURE_PROJECT_A_ID, repositoryRoot, {
+      kind: "CHANGE",
+      stage: "EXECUTION",
+      role: "REVIEWER",
+      qa: false,
+    });
+    const readiness = agentInstructionsModelReadiness(owner, FIXTURE_PROJECT_A_ID, repositoryRoot);
+    console.log(
+      JSON.stringify(
+        RoleAdmissionOutputSchema.parse({
+          researchAdmitted,
+          reviewerModelInvalid: reviewerBlockers.includes("MODEL_INVALID"),
+          researchModel: readiness.configuredDefault?.id ?? null,
+          reviewerModel: FIXTURE_MODEL_UNAVAILABLE.id,
+        }),
+      ),
+    );
+  } finally {
+    database.close();
+  }
+};
+
 const CliGrammarOutputSchema = z.object({
   invalid: z.number(),
   incomplete: z.number(),
@@ -932,6 +1007,7 @@ type ScenarioName =
   | "signed-membership"
   | "stage-reference-roots"
   | "project-readiness-isolation"
+  | "project-role-admission"
   | "cli-grammar";
 
 const main = async (): Promise<void> => {
@@ -954,6 +1030,8 @@ const main = async (): Promise<void> => {
       return referenceRoots(args);
     case "project-readiness-isolation":
       return projectReadinessIsolation(args);
+    case "project-role-admission":
+      return projectRoleAdmission(args);
     case "cli-grammar":
       return cliGrammar();
     default:

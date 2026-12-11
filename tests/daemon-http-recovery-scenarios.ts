@@ -7,7 +7,7 @@
  * typed daemon-fixtures.ts owner, never by a copied seed program. The
  * Node-hosted vitest parent owns every case identity and assertion.
  */
-import { existsSync, readFileSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync, mkdirSync, chmodSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Database } from "bun:sqlite";
 
@@ -26,6 +26,8 @@ import { writeRunEvidence } from "../src/daemon/run-evidence.ts";
 import { appendRunEvent, insertRun, stopActiveProvider, updateRun } from "../src/daemon/run.ts";
 import { createCoordinatorRuntime, createCoordinatorRuntimeOwner, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
 import { classifyHttpFailure, resolveDaemonBind, startDaemonServer } from "../src/daemon/server.ts";
+import { setProjectModel } from "../src/daemon/settings.ts";
+import { projectProductiveBlockers } from "../src/daemon/settings-readiness.ts";
 import {
   createWorkItem,
   getRun,
@@ -67,7 +69,20 @@ import {
   prepareSignoffFixture,
   seedCandidateFixture,
   signOffFixture,
+  writeProjectScopedFixtureState,
 } from "./daemon-fixtures.ts";
+import {
+  buildProjectScopedFixtures,
+  createFakeOpenCode,
+  createRepository,
+  fakeOpenCode,
+  FIXTURE_MODEL_UNAVAILABLE,
+  FIXTURE_PROJECT_A_ID,
+  FIXTURE_PROJECT_B_ID,
+  providerEnvironment,
+} from "./daemon-support.ts";
+import { readAgentInstructionsState } from "../src/shell/agent-instructions-config.ts";
+import { readOrderConfigState } from "../src/shell/config.ts";
 
 // ---------------------------------------------------------------------------
 // Canonical fact projections. They are copied from the parent's typed case
@@ -1588,6 +1603,263 @@ const invalidStageBatch = async (repository: string, state: string, binary: stri
   }
 };
 
+export type SettingsReadinessHttpOutput = {
+  configStatus: number;
+  configVersion: number;
+  configRoots: number;
+  repositoriesStatus: number;
+  repositoryRows: number;
+  readinessStatus: number;
+  readinessReady: boolean;
+  readinessBlockers: readonly string[];
+  instructionsStatus: number;
+  inspectedModel: string | null;
+  retiredStatus: number;
+  retiredCode: string;
+  retiredConfigUnchanged: boolean;
+  retiredInstructionsUnchanged: boolean;
+  startAStatus: number;
+  startACode: string;
+  startAMessage: string;
+  startAUnchanged: boolean;
+  startAAfterStatus: number;
+  startAAfterMessage: string;
+  startBStatus: number;
+  modelSelectionStatus: number;
+  modelSelectionCount: number;
+};
+
+/**
+ * LEG-I05/S-03 over the real authenticated loopback daemon: strict v5/v3 GETs,
+ * the retired installation-global model writer, exact affected-Project typed
+ * 409 before effects, deliberate Project configuration, and read-only current
+ * model-selection inspection. Unrelated A failure never admits or blocks B.
+ */
+const settingsReadinessHttp = async (repositoryA: string, repositoryB: string, stateRoot: string): Promise<void> => {
+  const database = openOrderDatabase(stateRoot);
+  try {
+    const fixtures = buildProjectScopedFixtures({
+      repositoryRootA: repositoryA,
+      repositoryRootB: repositoryB,
+      defaultModelA: FIXTURE_MODEL_UNAVAILABLE,
+      defaultModelB: providerRef,
+      assignmentModelA: FIXTURE_MODEL_UNAVAILABLE,
+      assignmentModelB: providerRef,
+    });
+    const initial = writeProjectScopedFixtureState(stateRoot, fixtures);
+    const runtime = createCoordinatorRuntime(database, stateRoot, process.env, fixtures.orderConfig);
+    const daemon = await openOwnedDaemon(runtime);
+    try {
+      const configResponse = await daemon.send("GET", "/api/settings/config");
+      const configBody = objectMap(await configResponse.json());
+      const config = objectMap(field(configBody, "config"));
+      const repositoriesResponse = await daemon.send("GET", "/api/settings/repositories");
+      const repositoryRows = objectArray(await repositoriesResponse.json()).length;
+      const readinessResponse = await daemon.send("GET", "/api/settings/readiness");
+      const readinessBody = objectMap(await readinessResponse.json());
+      const instructionsResponse = await daemon.send(
+        "GET",
+        `/api/settings/agent-instructions?projectId=${FIXTURE_PROJECT_B_ID}&repositoryRoot=${encodeURIComponent(repositoryB)}`,
+      );
+      const instructionsBody = objectMap(await instructionsResponse.json());
+      const inspected = objectMap(field(instructionsBody, "modelReadiness"));
+      const inspectedModel = (field(inspected, "configuredDefault") as OpenCodeModelRef | null)?.id ?? null;
+
+      const retiredResponse = await daemon.send("PUT", "/api/settings/model", {
+        model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+      });
+      const retiredBody = objectMap(await retiredResponse.json());
+      const afterRetiredConfig = readOrderConfigState(stateRoot);
+      const afterRetiredInstructions = readAgentInstructionsState(stateRoot);
+
+      const workA = await createWorkItem(
+        runtime,
+        { projectId: FIXTURE_PROJECT_A_ID, schemaId: "change-v1", title: "A unavailable model", concernIds: [] },
+        [repositoryA],
+      );
+      const workB = await createWorkItem(
+        runtime,
+        { projectId: FIXTURE_PROJECT_B_ID, schemaId: "change-v1", title: "B productive", concernIds: [] },
+        [repositoryB],
+      );
+      const snapshot = (workItemId: WorkItemId): string =>
+        JSON.stringify({
+          workItem: getWorkItem(runtime, workItemId),
+          runs: listRuns(runtime, workItemId),
+          events: listRuns(runtime, workItemId).flatMap((run) => listRunEvents(runtime, run.id)),
+        });
+      const beforeA = snapshot(workA.id);
+      const startAResponse = await daemon.send("POST", `/api/work-items/${workA.id}/runs`, {
+        mode: "INTERACTIVE",
+      });
+      const startABody = objectMap(await startAResponse.json());
+      const startAUnchanged = beforeA === snapshot(workA.id);
+
+      // Deliberate exact-Project model configuration makes the same Research
+      // operation admissible; B was never touched by A's failure or repair.
+      const beforeSave = readAgentInstructionsState(stateRoot);
+      const saved = await setProjectModel(daemon.owner, {
+        projectId: FIXTURE_PROJECT_A_ID,
+        repositoryRoot: repositoryA,
+        expectedInstructionSha256: beforeSave.sha256,
+        defaultModel: providerRef,
+        assignmentModels: [
+          { kind: "CHANGE", stage: "R1", role: "STAGE", qa: false, model: providerRef },
+        ],
+      });
+      if (saved.sha256 === beforeSave.sha256) throw new TypeError("Project model configuration did not persist");
+      const startAAfterResponse = await daemon.send("POST", `/api/work-items/${workA.id}/runs`, {
+        mode: "INTERACTIVE",
+      });
+      const startBResponse = await daemon.send("POST", `/api/work-items/${workB.id}/runs`, {
+        mode: "INTERACTIVE",
+      });
+      const startAAfterBody = objectMap(await startAAfterResponse.json());
+      const startedA = startAAfterResponse.ok ? runIdFrom(startAAfterBody) : null;
+      const evidenceResponse = startedA === null
+        ? null
+        : await daemon.send("GET", `/api/runs/${startedA}/evidence?view=model-selection`);
+      const modelSelection = evidenceResponse === null ? [] : objectArray(await evidenceResponse.json());
+
+      // Settle the real provider work started by the admitted Runs before the
+      // scenario child exits; no provider process may outlive its proof.
+      for (const workId of [workA.id, workB.id]) {
+        for (const run of listRuns(runtime, workId)) {
+          if (run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT") await cancelRun(runtime, run.id);
+        }
+      }
+      await Promise.all([...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)));
+      for (const workId of [workA.id, workB.id]) {
+        for (const run of listRuns(runtime, workId)) {
+          if (runtime.activeProviders.has(run.id) || runtime.activeProviderDrains.has(run.id)) {
+            await stopActiveProvider(runtime, run.id);
+          }
+        }
+      }
+
+      console.log(
+        JSON.stringify({
+          configStatus: configResponse.status,
+          configVersion: integer(config, "version"),
+          configRoots: objectArray(field(config, "repositoryRoots")).length,
+          repositoriesStatus: repositoriesResponse.status,
+          repositoryRows,
+          readinessStatus: readinessResponse.status,
+          readinessReady: boolean(readinessBody, "ready"),
+          readinessBlockers: objectArray(field(readinessBody, "blockers")).map(String),
+          instructionsStatus: instructionsResponse.status,
+          inspectedModel,
+          retiredStatus: retiredResponse.status,
+          retiredCode: text(retiredBody, "code"),
+          retiredConfigUnchanged:
+            afterRetiredConfig.sha256 === initial.configState.sha256 &&
+            afterRetiredInstructions.sha256 === initial.instructionState.sha256,
+          retiredInstructionsUnchanged: afterRetiredInstructions.sha256 === initial.instructionState.sha256,
+          startAStatus: startAResponse.status,
+          startACode: text(startABody, "code"),
+          startAMessage: text(startABody, "message"),
+          startAUnchanged,
+          startAAfterStatus: startAAfterResponse.status,
+          startAAfterMessage: JSON.stringify(startAAfterBody),
+          startBStatus: startBResponse.status,
+          modelSelectionStatus: evidenceResponse === null ? 0 : evidenceResponse.status,
+          modelSelectionCount: modelSelection.length,
+        } satisfies SettingsReadinessHttpOutput),
+      );
+    } finally {
+      await daemon.stop();
+    }
+  } finally {
+    database.close();
+  }
+};
+
+export type ReadinessObservationOutput = {
+  availableBlockers: readonly string[];
+  unavailableBlockers: readonly string[];
+  absentAccountBlockers: readonly string[];
+  failedAccountBlockers: readonly string[];
+  failedCatalogBlockers: readonly string[];
+  available: boolean;
+  unavailable: boolean;
+  absentAccount: boolean;
+  failedAccountObservation: boolean;
+  failedCatalogObservation: boolean;
+};
+
+/**
+ * A failed observation is a different fact from an absent account or a proved
+ * unavailable model. Each arm uses the same exact-Project blocker projection;
+ * only the real provider observation changes.
+ */
+const readinessObservation = async (repositoryA: string, repositoryB: string, stateRoot: string): Promise<void> => {
+  const database = openOrderDatabase(stateRoot);
+  try {
+    const blockersFor = async (binary: string, modelA: import("../src/core/contracts.ts").OpenCodeModelRef) => {
+      const fixtures = buildProjectScopedFixtures({
+        repositoryRootA: repositoryA,
+        repositoryRootB: repositoryB,
+        defaultModelA: modelA,
+        defaultModelB: providerRef,
+        assignmentModelA: modelA,
+        assignmentModelB: providerRef,
+      });
+      writeProjectScopedFixtureState(stateRoot, fixtures);
+      const environment = { ...process.env, ...providerEnvironment(binary, stateRoot) };
+      const runtime = createCoordinatorRuntime(database, stateRoot, environment, fixtures.orderConfig);
+      runtime.schedulerStopped = true;
+      const owner = createCoordinatorRuntimeOwner(runtime);
+      return projectProductiveBlockers(owner, FIXTURE_PROJECT_A_ID, repositoryA);
+    };
+
+    const working = createFakeOpenCode();
+    const available = await blockersFor(working, providerRef);
+    const unavailable = await blockersFor(working, FIXTURE_MODEL_UNAVAILABLE);
+
+    // An existing provider with no saved active credential is an absent
+    // account, not an observation failure.
+    const noAccount = createFakeOpenCode();
+    writeFileSync(join(dirname(noAccount), "account-removed"), "removed");
+    const absentAccount = await blockersFor(noAccount, providerRef);
+
+    // A provider that cannot be started at all fails the account observation.
+    const failedAccountObservation = await blockersFor(join(stateRoot, "missing-opencode"), providerRef);
+
+    // A provider that serves accounts but rejects the model catalog fails the
+    // catalog observation; it must not be reported as MODEL_INVALID.
+    const catalogAnchor = 'if (request.method === "GET" && url.pathname === "/api/model") {';
+    if (!fakeOpenCode.includes(catalogAnchor)) throw new TypeError("fake provider model anchor changed");
+    const failingCatalog = join(stateRoot, "opencode-catalog-failure");
+    writeFileSync(
+      failingCatalog,
+      fakeOpenCode.replace(
+        catalogAnchor,
+        `${catalogAnchor} return json({ message: "catalog observation failed" }, 500);`,
+      ),
+      { mode: 0o755 },
+    );
+    chmodSync(failingCatalog, 0o755);
+    const failedCatalogObservation = await blockersFor(failingCatalog, providerRef);
+
+    console.log(
+      JSON.stringify({
+        availableBlockers: available.map(String),
+        unavailableBlockers: unavailable.map(String),
+        absentAccountBlockers: absentAccount.map(String),
+        failedAccountBlockers: failedAccountObservation.map(String),
+        failedCatalogBlockers: failedCatalogObservation.map(String),
+        available: available.length === 0,
+        unavailable: unavailable.includes("MODEL_INVALID"),
+        absentAccount: absentAccount.includes("OPENCODE_ACCOUNT_REQUIRED") && !absentAccount.includes("OPENCODE_ACCOUNT_OBSERVATION_FAILED"),
+        failedAccountObservation: failedAccountObservation.includes("OPENCODE_ACCOUNT_OBSERVATION_FAILED") && !failedAccountObservation.includes("OPENCODE_ACCOUNT_REQUIRED"),
+        failedCatalogObservation: failedCatalogObservation.includes("OPENCODE_MODEL_OBSERVATION_FAILED") && !failedCatalogObservation.includes("MODEL_INVALID"),
+      } satisfies ReadinessObservationOutput),
+    );
+  } finally {
+    database.close();
+  }
+};
+
 type ScenarioName =
   | "settlement-http"
   | "settlement-http-commit"
@@ -1602,7 +1874,9 @@ type ScenarioName =
   | "api-t04"
   | "stage-evidence"
   | "evidence-origin"
-  | "invalid-stage-batch";
+  | "invalid-stage-batch"
+  | "settings-readiness-http"
+  | "readiness-observation";
 
 const main = async (): Promise<void> => {
   const name = process.argv[2] as ScenarioName | undefined;
@@ -1641,6 +1915,10 @@ const main = async (): Promise<void> => {
     }
     case "invalid-stage-batch":
       return invalidStageBatch(requireArg(args, 0), requireArg(args, 1), requireArg(args, 2));
+    case "settings-readiness-http":
+      return settingsReadinessHttp(requireArg(args, 0), requireArg(args, 1), requireArg(args, 2));
+    case "readiness-observation":
+      return readinessObservation(requireArg(args, 0), requireArg(args, 1), requireArg(args, 2));
     default:
       throw new TypeError(`unknown daemon HTTP recovery scenario: ${String(name)}`);
   }
