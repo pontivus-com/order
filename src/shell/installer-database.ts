@@ -17,10 +17,14 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { canonicalJson } from "../core/canonical.ts";
+import { legacyArtifactSelect } from "../installer/legacy-codecs.ts";
 import {
   type ArtifactRef,
   ArtifactRefSchema,
+  type RunId,
   RunIdSchema,
+  type Sha256,
+  Sha256Schema,
   type WorkItem,
   type WorkItemId,
   WorkItemIdSchema,
@@ -32,7 +36,6 @@ import { statePaths } from "./runtime.ts";
 import {
   candidateReviewSchemaSql,
   configureDatabase,
-  legacyArtifactSelect,
   orderSourceColumnSql,
   parseRunEventRow,
   persistedJson,
@@ -41,6 +44,7 @@ import {
   recordRow,
   requireV4ReviewSchema,
   requireV5ArtifactSchema,
+  requireV6ProvenanceSchema,
   userVersion,
   verifyCapabilities,
 } from "./sqlite.ts";
@@ -176,7 +180,7 @@ export const readLegacyWorkItemRepositoryRootsForInstall = (
     originals,
     (database) => {
       const version = userVersion(database);
-      if (version === 5 || version === 4 || version === 3 || version === 2) return [];
+      if (version === 6 || version === 5 || version === 4 || version === 3 || version === 2) return [];
       if (version !== 1) {
         throw new TypeError(`unsupported Order SQLite schema version during update: ${version}`);
       }
@@ -399,7 +403,7 @@ export const prepareOrderDatabaseForInstall = (
     onIncompleteRestore();
     throw error;
   }
-  if (version === null || version === 5) {
+  if (version === null || version === 6) {
     const preparedCandidates = new Map<string, InstallerDatabaseFileIdentity>();
     for (const original of originals) {
       if (original.identity !== null) preparedCandidates.set(original.path, original.identity);
@@ -420,7 +424,7 @@ export const prepareOrderDatabaseForInstall = (
     }
     return null;
   }
-  if (version !== 1 && version !== 2 && version !== 3 && version !== 4) {
+  if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5) {
     throw new TypeError(`unsupported Order SQLite schema version during update: ${version}`);
   }
 
@@ -444,7 +448,7 @@ export const prepareOrderDatabaseForInstall = (
       effects.rename(original.path, original.path + suffix);
       moved.push(original);
     }
-    if (version === 2 || version === 3 || version === 4) {
+    if (version === 2 || version === 3 || version === 4 || version === 5) {
       for (const original of moved) {
         requireInstallerDatabaseRoot(archive);
         copyInstallerDatabaseOriginal(original, original.path + suffix, original.path, effects, (identity) => {
@@ -1004,6 +1008,101 @@ export const migrateOrderDatabaseV4ToV5 = (
         throw new TypeError("v4→v5 integrity verification failed");
       database.exec("PRAGMA user_version = 5;");
       if (userVersion(database) !== 5) throw new TypeError("v4→v5 failed to establish schema version");
+    })();
+  } finally {
+    database.close();
+  }
+};
+
+// Stopped-only v5→v6 migration. The historical SHA anchor is written against
+// the exact Run row; Run, RunEvent and Approval identity is never rewritten.
+// The archive/copy custody remains the sole owner of original bytes.
+const legacyRunSelect =
+  "SELECT id, workItemId, executionTaskId, stage, mode, role, triggerEventId, status, attempt, baselineCommit, contextHash, providerSessionId, terminalClassification, startedAt, endedAt FROM runs";
+
+export const migrateOrderDatabaseV5ToV6 = (
+  archive: LegacyDatabaseArchive,
+  candidates: ReadonlyMap<string, InstallerDatabaseCandidate | null>,
+  provenance: ReadonlyMap<RunId, Sha256> = new Map(),
+): void => {
+  const path = statePaths(archive.stateRoot).database;
+  if (
+    !archive.preparedCandidates.has(path) ||
+    ![".legacy-v2.", ".legacy-v3.", ".legacy-v4.", ".legacy-v5."].some((prefix) =>
+      archive.suffix.startsWith(prefix),
+    )
+  )
+    throw new TypeError("v5→v6 requires archived original and verified migration candidate");
+  requireInstallerDatabaseCandidates(archive, candidates, false);
+  const database = new Database(path, { create: false, strict: true });
+  try {
+    configureDatabase(database);
+    verifyCapabilities(database);
+    if (userVersion(database) !== 5) throw new TypeError("v5→v6 requires exact schema version 5");
+    requireV5ArtifactSchema(database);
+    const tables = database
+      .query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name;")
+      .all()
+      .map((row) => recordRow(row).name);
+    if (
+      tables.some((name) => typeof name !== "string") ||
+      ![
+        "workItems",
+        "workItemSources",
+        "artifactRefs",
+        "artifactDependencies",
+        "approvals",
+        "executionTasks",
+        "runs",
+        "runEvents",
+        "candidateReviewEvents",
+      ].every((name) => tables.includes(name))
+    )
+      throw new TypeError("v5 schema table membership is inconsistent");
+    const snapshot = (): string =>
+      canonicalJson(
+        tables.map((name) => {
+          if (typeof name !== "string") throw new TypeError("invalid table name");
+          const statement =
+            name === "artifactRefs"
+              ? legacyArtifactSelect
+              : name === "runs"
+                ? legacyRunSelect
+                : `SELECT * FROM "${name.replaceAll('"', '""')}"`;
+          return [
+            name,
+            database
+              .query(statement)
+              .all()
+              .map((row) => canonicalJson(recordRow(row)))
+              .sort(),
+          ];
+        }),
+      );
+    const update = database.query("UPDATE runs SET historicalProvenanceSha256=?2 WHERE id=?1;");
+    database.transaction(() => {
+      const before = snapshot();
+      database.exec("ALTER TABLE runs ADD COLUMN historicalProvenanceSha256 TEXT NULL;");
+      requireV6ProvenanceSchema(database);
+      for (const [runId, provenanceSha] of provenance) {
+        const id = RunIdSchema.parse(runId);
+        const sha = Sha256Schema.parse(provenanceSha);
+        update.run(id, sha);
+        const observed = database
+          .query("SELECT historicalProvenanceSha256 FROM runs WHERE id=?1;")
+          .get(id);
+        if (recordRow(observed ?? {}).historicalProvenanceSha256 !== sha) {
+          throw new TypeError(`v5→v6 historical SHA anchor was not materialized for Run ${id}`);
+        }
+      }
+      if (snapshot() !== before) throw new TypeError("v5→v6 changed historical row projections");
+      if (
+        database.query("PRAGMA foreign_key_check;").all().length !== 0 ||
+        queryTextScalar(database, "PRAGMA integrity_check;", "integrity_check") !== "ok"
+      )
+        throw new TypeError("v5→v6 integrity verification failed");
+      database.exec("PRAGMA user_version = 6;");
+      if (userVersion(database) !== 6) throw new TypeError("v5→v6 failed to establish schema version");
     })();
   } finally {
     database.close();

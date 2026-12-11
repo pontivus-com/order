@@ -138,6 +138,7 @@ CREATE TABLE runs (
   status TEXT NOT NULL,
   attempt INTEGER NOT NULL CHECK (attempt >= 1),
   baselineCommit TEXT NOT NULL,
+  historicalProvenanceSha256 TEXT NULL,
   contextHash TEXT NOT NULL,
   providerSessionId TEXT,
   terminalClassification TEXT,
@@ -291,11 +292,24 @@ export const requireV5ArtifactSchema = (database: Database): void => {
     throw new TypeError("Order SQLite v5 authority-source constraint is inconsistent");
 };
 
+export const requireV6ProvenanceSchema = (database: Database): void => {
+  const columns = database.query("PRAGMA table_info(runs);").all().map(recordRow);
+  const names = columns.map((row) => row.name);
+  if (!names.includes("historicalProvenanceSha256")) {
+    throw new TypeError("Order SQLite v6 historical provenance column is missing");
+  }
+  const column = columns.find((row) => row.name === "historicalProvenanceSha256");
+  if (column?.type !== "TEXT" || column?.notnull !== 0) {
+    throw new TypeError("Order SQLite v6 historical provenance column contract is inconsistent");
+  }
+};
+
 export const initializeSchema = (database: Database): void => {
   const version = userVersion(database);
-  if (version === 5) {
+  if (version === 6) {
     requireV4ReviewSchema(database);
     requireV5ArtifactSchema(database);
+    requireV6ProvenanceSchema(database);
     return;
   }
   if (version !== 0) {
@@ -305,9 +319,10 @@ export const initializeSchema = (database: Database): void => {
     database.exec(schemaSql);
     requireV4ReviewSchema(database);
     requireV5ArtifactSchema(database);
-    database.exec("PRAGMA user_version = 5;");
+    requireV6ProvenanceSchema(database);
+    database.exec("PRAGMA user_version = 6;");
   })();
-  if (userVersion(database) !== 5) throw new TypeError("Order SQLite schema initialization did not set user_version=5");
+  if (userVersion(database) !== 6) throw new TypeError("Order SQLite schema initialization did not set user_version=6");
 };
 
 const removeSqliteFiles = (path: string): void => {
@@ -367,7 +382,7 @@ export const openOrderDatabase = (stateRoot: string): Database => {
 
   try {
     const version = userVersion(database);
-    if (version !== 0 && version !== 5)
+    if (version !== 0 && version !== 6)
       throw new TypeError(`unsupported Order SQLite schema version: ${version}; installer migration required`);
     configureDatabase(database);
     verifyCapabilities(database);
@@ -464,8 +479,6 @@ const workItemSelect = `SELECT w.id, w.projectId, w.repositoryRoot, w.title, w.o
           w.stage, w.status, w.outcome, w.concernIdsJson, w.archived, w.createdAt
    FROM workItems w
    JOIN workItemSources s ON s.workItemId = w.id`;
-export const legacyArtifactSelect =
-  "SELECT id, workItemId, repositoryPath, role, authorityLayer, sha256, gitCommit FROM artifactRefs";
 const artifactSelect =
   "SELECT id, workItemId, repositoryPath, role, authorityLayer, sha256, gitCommit, orderSourceJson FROM artifactRefs";
 const parseArtifactRow = (value: unknown): ArtifactRef => {

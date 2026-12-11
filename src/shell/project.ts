@@ -6,6 +6,8 @@ import {
   fsyncSync,
   lstatSync,
   openSync,
+  readFileSync,
+  readdirSync,
   readSync,
   realpathSync,
   unlinkSync,
@@ -45,20 +47,44 @@ const parseToml = (text: string): unknown => {
 
 export const parseProjectManifestText = (text: string): ProjectManifest => ProjectManifestSchema.parse(parseToml(text));
 
-// The predecessor manifest filename and its presence law are owned here. Other
-// shells (Settings Add eligibility) consume this predicate instead of repeating
-// the predecessor filename as independent knowledge.
-const legacyProjectManifestFilename = "gateweft.toml";
+// The one canonical governed manifest name. Conflict refusal is name-neutral:
+// it never names a predecessor, it refuses any unsanctioned governed manifest
+// at the repository root so no overwrite, replace or implicit coexist is
+// possible without explicit repository recovery.
+const canonicalProjectManifestFilename = "pontivus-order.toml";
 
-export const legacyProjectManifestPresent = (repositoryRoot: string): boolean =>
-  lstatSync(join(repositoryRoot, legacyProjectManifestFilename), { throwIfNoEntry: false }) !== undefined;
+const conflictingGovernedManifests = (repositoryRoot: string): readonly string[] => {
+  let entries: readonly import("node:fs").Dirent[];
+  try {
+    entries = readdirSync(repositoryRoot, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".toml") && entry.name !== canonicalProjectManifestFilename)
+    .map((entry) => join(repositoryRoot, entry.name))
+    .filter((path) => {
+      try {
+        const parsed: unknown = Bun.TOML.parse(readFileSync(path, "utf8"));
+        return typeof parsed === "object" && parsed !== null && "projectId" in parsed;
+      } catch {
+        return false;
+      }
+    });
+};
+
+const assertNoConflictingGovernedManifest = (repositoryRoot: string): void => {
+  const conflicts = conflictingGovernedManifests(repositoryRoot);
+  if (conflicts.length > 0) {
+    throw new TypeError(`conflicting governed project manifest requires explicit repository recovery: ${conflicts.join(", ")}`);
+  }
+};
 
 export const readProjectManifestSnapshot = (
   repositoryRoot: string,
 ): Readonly<{ manifest: ProjectManifest; sha256: Sha256 }> => {
-  if (legacyProjectManifestPresent(repositoryRoot))
-    throw new TypeError("legacy or conflicting project manifest requires explicit repository recovery");
-  const bytes = readWorkingTreeFile(repositoryRoot, "pontivus-order.toml");
+  assertNoConflictingGovernedManifest(repositoryRoot);
+  const bytes = readWorkingTreeFile(repositoryRoot, canonicalProjectManifestFilename);
   const manifest = parseProjectManifestText(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
   assertWorkItemsDirectory(repositoryRoot, manifest.workItems.root);
   return { manifest, sha256: sha256(bytes) };
@@ -225,9 +251,11 @@ export const inspectProjectManifestBootstrap = async (
 > => {
   if ((await proveRepositoryRoot(repositoryRoot)) !== repositoryRoot)
     throw new TypeError("bootstrap requires exact Git root");
-  for (const filename of ["pontivus-order.toml", "gateweft.toml"]) {
-    if (lstatSync(join(repositoryRoot, filename), { throwIfNoEntry: false }) !== undefined)
-      throw new TypeError("bootstrap requires absence of both canonical and legacy manifest");
+  if (
+    existsSync(join(repositoryRoot, canonicalProjectManifestFilename)) ||
+    conflictingGovernedManifests(repositoryRoot).length > 0
+  ) {
+    throw new TypeError("bootstrap requires absence of the canonical and any conflicting governed manifest");
   }
   const text = bootstrapProjectManifestText(repositoryRoot);
   const manifest = parseProjectManifestText(text);
@@ -376,7 +404,7 @@ export const prepareProjectRootForInstall = async (
   }
   if (repositoryRoot !== candidate) return null;
 
-  const manifestPath = join(repositoryRoot, "pontivus-order.toml");
+  const manifestPath = join(repositoryRoot, canonicalProjectManifestFilename);
   const existing = lstatSync(manifestPath, { throwIfNoEntry: false });
   if (existing !== undefined) {
     if (expectedBootstrapSha256 !== undefined) throw new TypeError("consented absent project manifest now exists");
@@ -385,11 +413,7 @@ export const prepareProjectRootForInstall = async (
     return [repositoryRoot, null];
   }
 
-  if (legacyProjectManifestPresent(repositoryRoot)) {
-    throw new TypeError(
-      "target repository uses legacy gateweft.toml; adopt pontivus-order.toml under the target repository's own authority before continuing",
-    );
-  }
+  assertNoConflictingGovernedManifest(repositoryRoot);
 
   const text = bootstrapProjectManifestText(repositoryRoot);
   parseProjectManifestText(text);

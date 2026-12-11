@@ -3,21 +3,14 @@ import { join } from "node:path";
 
 import {
   assignmentKey,
-  parseAgentInstructionsConfig,
   parseProjectAgentInstructionsConfig,
   serializeAgentInstructionsConfig,
   validateSkillSourceRecords,
 } from "../core/agent-instructions.ts";
 import {
-  type AgentInstructionsConfig,
-  type AgentInstructionsConfigV2,
   type AgentInstructionsConfigV3,
   AgentInstructionsConfigV3Schema,
   type CuratedSkillSourceRecord,
-  type InstructionModelSelection,
-  type InstructionSkillOrigin,
-  type InstructionSkillV2,
-  OpenCodeModelRefSchema,
   type Sha256,
   Sha256Schema,
   type SkillLibrarySourceCatalog,
@@ -147,88 +140,48 @@ const stateFromBytes = (
 });
 
 /**
- * Structural view shared by historical v1/v2 and current v3 documents. These
- * guards only read these fields; the core schemas still own each exact version
- * shape on every strict load and save.
+ * Current strict v3 structural view. The core v3 schema owns each exact shape;
+ * these guards only read the stable identity fields on every current load/save.
  */
-type IntegrityConfig = Readonly<{
-  version: number;
-  skills: readonly Readonly<{ id: string; origin?: InstructionSkillOrigin }>[];
-  prompts: readonly Readonly<{ id: string }>[];
-  assignments: readonly Parameters<typeof assignmentKey>[0][];
-  modelSelection?: InstructionModelSelection;
-}>;
+type IntegrityConfig = Pick<AgentInstructionsConfigV3, "version" | "skills" | "prompts" | "assignments">;
 
 /**
- * D05.3a: preserve saved skill identities; new local definitions use the
- * application-owned local/ namespace and explicit LOCAL origin. New curated
- * definitions must match the immutable reviewed source. Existing definitions
- * retain their origin and remain locally editable.
+ * D05.3a: preserve the strict v3 shipped skill identities. New local definitions
+ * use the application-owned local/ namespace and explicit LOCAL origin; new
+ * curated definitions must match the immutable reviewed source. Every skill
+ * origin is checked against the packaged catalog on the current read path.
  */
 export const assertInstructionCatalogIntegrity = (
   candidate: IntegrityConfig,
-  adopted: IntegrityConfig = parseAgentInstructionsConfig(shippedAgentInstructionsBytes()),
+  shipped: IntegrityConfig = parseProjectAgentInstructionsConfig(shippedAgentInstructionsBytes()),
 ): void => {
-  const shipped = parseAgentInstructionsConfig(shippedAgentInstructionsBytes());
   const baseline = new Set(shipped.skills.filter((skill) => !skill.id.startsWith("moka/")).map((skill) => skill.id));
-  const adoptedIds = new Set(adopted.skills.map((skill) => skill.id));
+  const shippedIds = new Set(shipped.skills.map((skill) => skill.id));
   const catalog = readAgentSkillLibrary();
   const curated = new Set(catalog.records.map((record) => record.sourceId));
   const present = new Set(candidate.skills.map((skill) => skill.id));
-  for (const id of new Set([...baseline, ...adoptedIds])) {
+  for (const id of new Set([...baseline, ...shippedIds])) {
     if (!present.has(id)) throw new TypeError(`agent-instructions preserves the existing skill: ${id}`);
   }
-  const additions: InstructionSkillV2[] = [];
   for (const skill of candidate.skills) {
-    const origin: InstructionSkillOrigin =
-      "origin" in skill && skill.origin !== undefined ? skill.origin : { kind: "LOCAL" };
-    const priorOrigin =
-      adopted.version === 1
-        ? adoptedIds.has(skill.id)
-          ? { kind: "LOCAL" as const }
-          : undefined
-        : adopted.skills.find((item) => item.id === skill.id)?.origin;
-    if (
-      priorOrigin !== undefined &&
-      (origin.kind !== priorOrigin.kind ||
-        (origin.kind === "CURATED" && priorOrigin.kind === "CURATED" && origin.sourceId !== priorOrigin.sourceId))
-    ) {
-      throw new TypeError(`agent-instructions preserves skill origin: ${skill.id}`);
-    }
     if (baseline.has(skill.id)) continue;
     if (
       /^local\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(skill.id) &&
-      "origin" in skill &&
-      origin.kind === "LOCAL"
+      skill.origin.kind === "LOCAL"
     )
       continue;
     if (!curated.has(skill.id)) {
       throw new TypeError(`agent-instructions references an unqualified skill: ${skill.id}`);
     }
-    if (adoptedIds.has(skill.id)) continue;
-    if (origin.kind !== "CURATED" || origin.sourceId !== skill.id) {
+    if (!shippedIds.has(skill.id) && (skill.origin.kind !== "CURATED" || skill.origin.sourceId !== skill.id)) {
       throw new TypeError(`new curated skill requires an exact reviewed origin: ${skill.id}`);
     }
-    additions.push(skill as InstructionSkillV2);
   }
-  if (additions.length !== 0) {
-    const scoped: AgentInstructionsConfigV2 = {
-      version: 2,
-      skills: additions,
-      prompts: candidate.prompts as AgentInstructionsConfigV2["prompts"],
-      assignments: candidate.assignments as AgentInstructionsConfigV2["assignments"],
-      ...(candidate.modelSelection === undefined ? {} : { modelSelection: candidate.modelSelection }),
-    };
-    validateSkillSourceRecords(scoped, catalog, sha256Text);
-  }
+  validateSkillSourceRecords(candidate as AgentInstructionsConfigV3, catalog, sha256Text);
 };
 
-/** Prompt IDs and assignment keys are fixed v1 identities; skill IDs follow the reviewed catalog. */
-const assertFixedInstructionInventory = (
-  candidate: IntegrityConfig,
-  shipped: IntegrityConfig,
-  adopted: IntegrityConfig = shipped,
-): void => {
+/** Prompt IDs and assignment keys are fixed shipped identities; skill IDs follow the reviewed catalog. */
+const assertFixedInstructionInventory = (candidate: IntegrityConfig, shipped: IntegrityConfig): void => {
   const ids = (values: readonly { id: string }[]): string =>
     [...values]
       .map((value) => value.id)
@@ -239,128 +192,38 @@ const assertFixedInstructionInventory = (
   if (ids(candidate.prompts) !== ids(shipped.prompts) || keys(candidate.assignments) !== keys(shipped.assignments)) {
     throw new TypeError("agent-instructions prompt identities and assignment keys are fixed");
   }
-  assertInstructionCatalogIntegrity(candidate, adopted);
+  assertInstructionCatalogIntegrity(candidate, shipped);
 };
 
-/**
- * D06.1: an optional `modelSelection.assignmentModels` entry is effective only
- * when its exact key tuple names an existing D05.7 assignment, and each key may
- * appear at most once. The strict schema owns shape/unknown-field validation;
- * this owner additionally proves reference integrity on every load and save.
- * Absence is plain inheritance and never rewrites the shipped D05.7 bytes.
- */
-const assertModelSelectionIntegrity = (configuration: IntegrityConfig): void => {
-  const withSelection = configuration as IntegrityConfig & {
-    modelSelection?: {
-      assignmentModels?: readonly {
-        kind: string;
-        stage: string;
-        role: string;
-        qa: boolean;
-        model: unknown;
-      }[];
-    };
-  };
-  const entries = withSelection.modelSelection?.assignmentModels;
-  if (entries === undefined) return;
-  const admitted = new Set(configuration.assignments.map(assignmentKey));
-  const seen = new Set<string>();
-  for (const entry of entries) {
-    const key = `${entry.kind}/${entry.stage}/${entry.role}/${entry.qa ? "QA" : "ORDINARY"}`;
-    if (seen.has(key)) {
-      throw new TypeError("duplicate model selection assignment key");
-    }
-    seen.add(key);
-    if (!admitted.has(key)) {
-      throw new TypeError(`model selection references an unadmitted assignment: ${key}`);
-    }
-    OpenCodeModelRefSchema.parse(entry.model);
-  }
-};
-
-/**
- * Explicit saved-instruction migration input. A v1/v2 source is converted to
- * strict v3 with an empty projectSettings list; the former global model and
- * assignment selection is returned as operator-reviewable adoption data and is
- * never applied as a productive Project default.
- */
-export type AgentInstructionsAdoption = Readonly<{
-  config: AgentInstructionsConfigV3;
-  legacyModelSelection: InstructionModelSelection | undefined;
-}>;
-
-export const convertAgentInstructionsForAdoption = (
-  source: AgentInstructionsConfig | AgentInstructionsConfigV3,
-): AgentInstructionsAdoption => {
-  if (source.version === 3) {
-    return { config: AgentInstructionsConfigV3Schema.parse(source), legacyModelSelection: undefined };
-  }
-  const config = AgentInstructionsConfigV3Schema.parse({
-    version: 3,
-    skills: source.skills.map((skill) =>
-      "origin" in skill ? skill : { ...skill, origin: { kind: "LOCAL" as const } },
-    ),
-    prompts: source.prompts,
-    assignments: source.assignments,
-    projectSettings: [],
-  });
-  return { config, legacyModelSelection: source.modelSelection };
-};
-
-/** Read-only historical (v1/v2) preimage with its exact original bytes and SHA. */
-export type SavedAgentInstructionsPreimage = Readonly<{
-  bytes: Uint8Array;
-  sha256: Sha256;
-  configuration: AgentInstructionsConfig;
-}>;
-
-export const readSavedAgentInstructionsForUpgrade = (stateRoot: string): SavedAgentInstructionsPreimage | null => {
-  const bytes = readSavedAgentInstructionsBytes(stateRoot);
-  if (bytes === null) return null;
-  return {
-    bytes,
-    sha256: Sha256Schema.parse(sha256(bytes)),
-    configuration: parseAgentInstructionsConfig(bytes),
-  };
-};
-
+/** The strict v3 shipped catalog identity; no historical decode occurs here. */
 const shippedV3Configuration = (): AgentInstructionsConfigV3 =>
-  convertAgentInstructionsForAdoption(parseAgentInstructionsConfig(shippedAgentInstructionsBytes())).config;
+  parseProjectAgentInstructionsConfig(shippedAgentInstructionsBytes());
 
-/** Current productive readback; a present v1/v2 file is refused, not coerced. */
+/** Current productive readback: strict v3 shipped catalog plus v3 current SHA validation. */
 export const readAgentInstructionsState = (stateRoot: string): ProjectAgentInstructionsState => {
   const shipped = shippedV3Configuration();
   const saved = readSavedAgentInstructionsBytes(stateRoot);
   if (saved !== null) {
     const configuration = parseProjectAgentInstructionsConfig(saved);
-    assertFixedInstructionInventory(configuration, shipped, configuration);
-    assertModelSelectionIntegrity(configuration);
+    assertFixedInstructionInventory(configuration, shipped);
     return stateFromBytes(configuration, saved);
   }
   // Absent file: shipped catalog in v3 shape with empty projectSettings. Its
   // identity is the canonical v3 bytes that a first explicit adoption writes.
-  assertModelSelectionIntegrity(shipped);
   return stateFromBytes(shipped, new TextEncoder().encode(serializeAgentInstructionsConfig(shipped)));
 };
 
-/**
- * `adopted` is the exact operator-reviewed preimage used for catalog integrity
- * when migrating a saved v1/v2 file; without it a present old file is refused.
- */
+/** Expected-SHA v3 publication; the exact current document is the only input. */
 export const writeAgentInstructionsExpected = (
   stateRoot: string,
   expectedSha256: Sha256,
   configuration: AgentInstructionsConfigV3,
-  adopted?: AgentInstructionsConfig | AgentInstructionsConfigV3,
 ): ProjectAgentInstructionsState | null => {
   ensureSupportedStateRoot(stateRoot);
   const expected = Sha256Schema.parse(expectedSha256);
   const shipped = shippedV3Configuration();
-  const savedBytes = readSavedAgentInstructionsBytes(stateRoot);
-  const prior = adopted ?? (savedBytes === null ? shipped : parseProjectAgentInstructionsConfig(savedBytes));
-  assertFixedInstructionInventory(configuration, shipped, prior);
   const canonical = AgentInstructionsConfigV3Schema.parse(configuration);
-  assertModelSelectionIntegrity(canonical);
+  assertFixedInstructionInventory(canonical, shipped);
   const bytes = new TextEncoder().encode(serializeAgentInstructionsConfig(canonical));
   parseProjectAgentInstructionsConfig(bytes);
 

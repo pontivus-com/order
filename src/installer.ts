@@ -478,7 +478,20 @@ const configureOrder = async (
 ) => {
   const setupUrl = pathToFileURL(join(locations.installRoot, "app", "src", "shell", "setup.ts")).href;
   const setupModule = (await import(setupUrl)) as typeof import("./shell/setup.ts");
-  const legacyV2Config = setupModule.readLegacyOrderConfigV2ForInstall(locations.stateRoot, publication.snapshot);
+  // The installer is the one invoker of the stopped-only historical converter.
+  // Ordinary CLI -> setup never reaches this module.
+  const converterUrl = pathToFileURL(
+    join(locations.installRoot, "app", "src", "installer", "legacy-conversion.ts"),
+  ).href;
+  const converter = (await import(converterUrl)) as typeof import("./installer/legacy-conversion.ts");
+  const conversion = await converter.convertLegacyStateForInstall({
+    stateRoot: locations.stateRoot,
+    publication,
+    writeStdout: (value) => process.stdout.write(value),
+    onIncompleteDatabaseInspection,
+    manifestEffects,
+    projectManifestCreated,
+  });
   const code = await setupModule.runInstallerGuidedSetup(
     runtimeEnvironment(locations),
     (value) => process.stdout.write(value),
@@ -489,14 +502,19 @@ const configureOrder = async (
     onIncompleteDatabaseInspection,
     manifestEffects,
     identityWritten,
+    conversion.converted
+      ? {
+          roots: conversion.roots,
+          instructions: conversion.instructions,
+          legacyModel: conversion.legacyModel,
+          legacyReferenceRoots: conversion.legacyReferenceRoots,
+        }
+      : null,
   );
   if (code !== 0) fail("Order guided configuration did not complete");
-  // The installer owns no migration of its own: it accepts only the joined
-  // v5 setup/config contract's strict current-version readback. A historical
-  // v1–v4 config file is never coerced or adopted here.
   const currentConfig = setupModule.readInstalledOrderConfigForInstall(locations.stateRoot);
   if (currentConfig.version !== 5) fail("installer requires the current v5 OrderConfig");
-  return { setupModule, legacyV2Config, currentConfig } as const;
+  return { setupModule, converter, conversion, currentConfig } as const;
 };
 
 // Invocation-local proof shared by installer-owned regular file effects.
@@ -1480,16 +1498,16 @@ export const runInstaller = async (
         `Order installer — retained rollback database archive at ${databaseArchive.archiveDatabase}\n`,
       );
     }
-    if (configuredSetup.legacyV2Config !== null) {
+    if (configuredSetup.conversion.legacyV2Config !== null) {
       if (databaseCandidates === undefined)
         throw new TypeError("database candidate custody unavailable before migration");
       sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, true);
       databaseWriterBaseline = databaseCandidates;
       databaseCandidates = undefined;
       databaseCandidateEffectsStarted = true;
-      await configuredSetup.setupModule.migrateRepositoryNativeV2StateForInstall(
+      await configuredSetup.converter.migrateRepositoryNativeV2StateForInstall(
         locations.stateRoot,
-        configuredSetup.legacyV2Config,
+        configuredSetup.conversion.legacyV2Config,
       );
       databaseCandidates = sqliteUpgradeModule.observeInstallerDatabaseCandidates(
         databaseCustody,
@@ -1500,7 +1518,7 @@ export const runInstaller = async (
       sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, false);
       process.stdout.write(
         "Order installer — migrated WorkItem documentation into target repositories; retained legacy source root as backup: " +
-          configuredSetup.legacyV2Config.workItemRoot +
+          configuredSetup.conversion.legacyV2Config.workItemRoot +
           "\n",
       );
     }
@@ -1509,7 +1527,8 @@ export const runInstaller = async (
     if (
       databaseArchive !== null &&
       databaseArchive.preparedCandidates.size > 0 &&
-      !databaseArchive.suffix.startsWith(".legacy-v4.")
+      !databaseArchive.suffix.startsWith(".legacy-v4.") &&
+      !databaseArchive.suffix.startsWith(".legacy-v5.")
     ) {
       if (databaseCandidates === undefined)
         throw new TypeError("database candidate custody unavailable before v4 migration");
@@ -1531,7 +1550,11 @@ export const runInstaller = async (
       sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, false);
       process.stdout.write("Order installer — verified additive SQLite v4 migration\n");
     }
-    if (databaseArchive !== null && databaseArchive.preparedCandidates.size > 0) {
+    if (
+      databaseArchive !== null &&
+      databaseArchive.preparedCandidates.size > 0 &&
+      !databaseArchive.suffix.startsWith(".legacy-v5.")
+    ) {
       if (databaseCandidates === undefined)
         throw new TypeError("database candidate custody unavailable before v5 migration");
       sqliteUpgradeModule.requireInstallerDatabaseCandidates(
@@ -1551,6 +1574,29 @@ export const runInstaller = async (
       );
       sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, false);
       process.stdout.write("Order installer — verified additive SQLite v5 migration\n");
+    }
+    if (databaseArchive !== null && databaseArchive.preparedCandidates.size > 0) {
+      if (databaseCandidates === undefined)
+        throw new TypeError("database candidate custody unavailable before v6 migration");
+      sqliteUpgradeModule.requireInstallerDatabaseCandidates(
+        databaseCustody,
+        databaseCandidates,
+        !databaseCandidateEffectsStarted,
+      );
+      databaseWriterBaseline = databaseCandidates;
+      databaseCandidates = undefined;
+      databaseCandidateEffectsStarted = true;
+      // The converter owns the one-way historical SHA anchor materialization.
+      const provenance = configuredSetup.converter.readHistoricalProvenanceForInstall(databaseArchive);
+      configuredSetup.converter.migrateDatabaseV5ToV6(databaseArchive, databaseWriterBaseline, provenance);
+      databaseCandidates = sqliteUpgradeModule.observeInstallerDatabaseCandidates(
+        databaseCustody,
+        true,
+        databaseWriterBaseline,
+        true,
+      );
+      sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, false);
+      process.stdout.write("Order installer — verified additive SQLite v6 migration\n");
     }
     step("installing and starting user service");
     activateService(

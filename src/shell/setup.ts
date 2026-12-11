@@ -1,46 +1,33 @@
-import { existsSync, lstatSync, readFileSync } from "node:fs";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
 
 import {
-  type AgentInstructionsConfig,
   type AgentInstructionsConfigV3,
   AgentInstructionsConfigV3Schema,
   admittedGitIdentityValue,
   GitIdentityValueSchema,
   gitIdentityValueStatus,
-  type HistoricalOrderConfig,
   type InstallationReadiness,
   InstallationReadinessSchema,
-  type LegacyOrderConfigV2,
   type OpenCodeModelRef,
   type OrderConfigV5,
   OrderConfigV5Schema,
   ProjectIdSchema,
   type RepositoryGitIdentity,
-  type RepositoryPath,
   type Sha256,
-  type WorkItemSourcePath,
 } from "../core/contracts.ts";
-import { duplicateWorkItemSourceIds, workItemDocumentPath } from "../core/work-item-source.ts";
 
 import {
-  convertAgentInstructionsForAdoption,
   type ProjectAgentInstructionsState,
   readAgentInstructionsState,
-  readSavedAgentInstructionsForUpgrade,
   writeAgentInstructionsExpected,
 } from "./agent-instructions-config.ts";
 import {
   buildOrderConfig,
-  convertHistoricalConfigForAdoption,
-  type HistoricalConfigAdoption,
   type InstallerConfigPublication,
   type InstallerConfigSnapshot,
   type OrderConfigProjectReferenceInput,
   proveConfiguredDirectoryRoots,
-  readInstallerConfigForUpgrade,
   readOrderConfig,
-  readOrderConfigForUpgrade,
   readOrderConfigIfPresent,
   writeOrderConfig,
 } from "./config.ts";
@@ -49,11 +36,6 @@ import {
   repositoryLocalIdentity,
   restoreRepositoryLocalIdentity,
 } from "./documentation-git";
-import {
-  migrateOrderDatabaseV2ToV3,
-  readLegacyWorkItemRepositoryRootsForInstall,
-  readOrderV2MigrationStateForInstall,
-} from "./installer-database.ts";
 import { usableActiveOpenCodeAccount } from "./opencode.ts";
 import {
   listAvailableOpenCodeModels,
@@ -66,11 +48,8 @@ import {
   type InstallerManifestCustody,
   type InstallerManifestEffects,
   loadConfiguredProjects,
-  prepareProjectRootForInstall,
 } from "./project.ts";
-import { createWorkingTreeFileExclusive, readWorkingTreeFile } from "./repository.ts";
-import { loadDaemonToken, resolveStateRoot, sha256 } from "./runtime.ts";
-import { readWorkItemArchived, scanLegacyV2WorkItemSourcesForInstall } from "./work-item-source.ts";
+import { loadDaemonToken, resolveStateRoot } from "./runtime.ts";
 
 export type { InstallerConfigPublication, InstallerConfigSnapshot } from "./config.ts";
 // The installed setup boundary exposes the existing config owner’s rollback effects.
@@ -86,13 +65,13 @@ export { requireInstallerManifest, restoreInstallerManifest } from "./project.ts
 
 export type SetupQuestion = (prompt: string) => Promise<string>;
 
-const byteEqual = (left: Uint8Array, right: Uint8Array): boolean => {
-  if (left.byteLength !== right.byteLength) return false;
-  for (let index = 0; index < left.byteLength; index += 1) {
-    if (left[index] !== right[index]) return false;
-  }
-  return true;
-};
+/** Converter-produced current admission for the installer-only guided path. */
+export type InstallerLegacyAdmission = Readonly<{
+  roots: readonly string[];
+  instructions: Readonly<{ configuration: AgentInstructionsConfigV3; expectedSha256: Sha256 }> | null;
+  legacyModel: OpenCodeModelRef | null;
+  legacyReferenceRoots: readonly string[];
+}> | null;
 
 const asErrorCode = (error: unknown): string | null =>
   typeof error === "object" &&
@@ -101,148 +80,6 @@ const asErrorCode = (error: unknown): string | null =>
   typeof (error as { code?: unknown }).code === "string"
     ? (error as { code: string }).code
     : null;
-
-export const readLegacyOrderConfigV2ForInstall = (
-  stateRoot: string,
-  snapshot: InstallerConfigSnapshot,
-): LegacyOrderConfigV2 | null => {
-  const config = readInstallerConfigForUpgrade(stateRoot, snapshot);
-  return config?.version === 2 ? config : null;
-};
-
-export const migrateRepositoryNativeV2StateForInstall = async (
-  stateRoot: string,
-  legacyConfig: LegacyOrderConfigV2,
-): Promise<void> => {
-  const currentConfig: OrderConfigV5 = readOrderConfig(stateRoot);
-  const projects = await loadConfiguredProjects(currentConfig.repositoryRoots);
-  const projectById = new Map(projects.map((project) => [project.manifest.projectId, project] as const));
-
-  const legacySources = scanLegacyV2WorkItemSourcesForInstall(legacyConfig.workItemRoot);
-  const duplicateIds = duplicateWorkItemSourceIds(legacySources);
-  if (duplicateIds.length !== 0) {
-    throw new TypeError(`v2→v3 migration found duplicate WorkItem ids: ${duplicateIds.join(", ")}`);
-  }
-  const sourceById = new Map(legacySources.map((source) => [source.metadata.id, source] as const));
-  const migrationState = readOrderV2MigrationStateForInstall(stateRoot);
-  const sourcePaths = new Map<string, WorkItemSourcePath>();
-  const planned = new Map<
-    string,
-    Readonly<{
-      repositoryRoot: string;
-      repositoryPath: RepositoryPath;
-      bytes: Uint8Array;
-    }>
-  >();
-
-  const planCopy = (repositoryRoot: string, repositoryPath: RepositoryPath, bytes: Uint8Array): void => {
-    const key = `${repositoryRoot}\0${repositoryPath}`;
-    const prior = planned.get(key);
-    if (prior !== undefined) {
-      if (!byteEqual(prior.bytes, bytes)) {
-        throw new TypeError(`v2→v3 migration maps different bytes to the same repository path: ${repositoryPath}`);
-      }
-      return;
-    }
-    const target = join(repositoryRoot, repositoryPath);
-    if (existsSync(target)) {
-      const stat = lstatSync(target);
-      if (stat.isSymbolicLink() || !stat.isFile()) {
-        throw new TypeError(`v2→v3 migration destination is not a regular file: ${repositoryPath}`);
-      }
-      if (!byteEqual(new Uint8Array(readFileSync(target)), bytes)) {
-        throw new TypeError(`v2→v3 migration destination already exists with different bytes: ${repositoryPath}`);
-      }
-    }
-    planned.set(key, { repositoryRoot, repositoryPath, bytes });
-  };
-
-  for (const source of legacySources) {
-    const project = projectById.get(source.metadata.projectId);
-    if (project === undefined) {
-      throw new TypeError(`v2→v3 migration cannot resolve projectId: ${source.metadata.projectId}`);
-    }
-    planCopy(
-      project.repositoryRoot,
-      workItemDocumentPath(project.manifest.workItems.root, source.metadata.id, "SOURCE"),
-      new TextEncoder().encode(source.markdown),
-    );
-  }
-
-  for (const [workItem, lifecycleArtifacts] of migrationState) {
-    const source = sourceById.get(workItem.id);
-    if (source === undefined) {
-      throw new TypeError(`v2→v3 migration is missing persisted WorkItem source: ${workItem.id}`);
-    }
-    if (
-      source.path !== workItem.sourcePath ||
-      source.sha256 !== workItem.sourceSha256 ||
-      source.metadata.projectId !== workItem.projectId
-    ) {
-      throw new TypeError(`v2→v3 persisted WorkItem source projection is stale: ${workItem.id}`);
-    }
-
-    const project = projectById.get(workItem.projectId);
-    if (project === undefined) {
-      throw new TypeError(`v2→v3 migration cannot resolve project for WorkItem: ${workItem.id}`);
-    }
-    if (project.repositoryRoot !== workItem.repositoryRoot) {
-      throw new TypeError(`v2→v3 migration repository does not match persisted WorkItem: ${workItem.id}`);
-    }
-
-    const sourcePath = workItemDocumentPath(project.manifest.workItems.root, workItem.id, "SOURCE");
-    sourcePaths.set(workItem.id, sourcePath as WorkItemSourcePath);
-
-    for (const artifact of lifecycleArtifacts) {
-      if (
-        artifact.role !== "R1" &&
-        artifact.role !== "R2" &&
-        artifact.role !== "DESIGN" &&
-        artifact.role !== "PLAN" &&
-        artifact.role !== "R3"
-      ) {
-        continue;
-      }
-      const bytes = readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath);
-      if (sha256(bytes) !== artifact.sha256) {
-        throw new TypeError(`v2→v3 lifecycle source bytes differ from current ArtifactRef: ${artifact.repositoryPath}`);
-      }
-      planCopy(
-        project.repositoryRoot,
-        workItemDocumentPath(project.manifest.workItems.root, workItem.id, artifact.role),
-        bytes,
-      );
-    }
-  }
-
-  for (const copy of planned.values()) {
-    const target = join(copy.repositoryRoot, copy.repositoryPath);
-    if (!existsSync(target)) {
-      createWorkingTreeFileExclusive(copy.repositoryRoot, copy.repositoryPath, copy.bytes);
-    }
-    if (!byteEqual(readWorkingTreeFile(copy.repositoryRoot, copy.repositoryPath), copy.bytes)) {
-      throw new TypeError(`v2→v3 repository copy failed read-back verification: ${copy.repositoryPath}`);
-    }
-  }
-
-  const archivedById = new Map<import("../core/contracts.ts").WorkItemId, boolean>();
-  for (const [workItem] of migrationState) {
-    const project = projectById.get(workItem.projectId);
-    if (project === undefined) {
-      throw new TypeError(`v2→v3 migration cannot resolve archive project for WorkItem: ${workItem.id}`);
-    }
-    archivedById.set(
-      workItem.id,
-      readWorkItemArchived(project.repositoryRoot, project.manifest.workItems.root, workItem.id),
-    );
-  }
-
-  migrateOrderDatabaseV2ToV3(
-    stateRoot,
-    sourcePaths as ReadonlyMap<import("../core/contracts.ts").WorkItemId, WorkItemSourcePath>,
-    archivedById,
-  );
-};
 
 const requireSetupHome = (environment: NodeJS.ProcessEnv): string => {
   const home = environment.HOME;
@@ -272,113 +109,23 @@ const pathIsWithin = (parent: string, candidate: string): boolean => {
   return child === "" || (!isAbsolute(child) && child !== ".." && !child.startsWith(`..${sep}`));
 };
 
-const exactProjectRootForUpgrade = async (
-  candidate: string,
-  writeStdout: (value: string) => void,
-  projectManifestCreated: (custody: InstallerManifestCustody) => void,
-  manifestEffects?: InstallerManifestEffects,
-): Promise<string | null> => {
-  const prepared = await prepareProjectRootForInstall(candidate, projectManifestCreated, manifestEffects);
-  if (prepared === null) return null;
-  const [repositoryRoot, createdManifestPath] = prepared;
-  if (createdManifestPath !== null) {
-    writeStdout(
-      "Order installer — created missing project manifest at " +
-        createdManifestPath +
-        " from existing repository identity" +
-        ((await Bun.file(`${repositoryRoot}/AGENTS.md`).exists()) ? " and root AGENTS.md authority" : "") +
-        ".\n",
-    );
-  }
-  return repositoryRoot;
-};
-
-const legacyTargetRootsForUpgrade = async (
-  stateRoot: string,
-  configuredRoots: readonly string[],
-  writeStdout: (value: string) => void,
-  projectManifestCreated: (custody: InstallerManifestCustody) => void,
-  onIncompleteDatabaseInspection: () => void,
-  manifestEffects?: InstallerManifestEffects,
-): Promise<readonly string[]> => {
-  const observedRoots = readLegacyWorkItemRepositoryRootsForInstall(stateRoot, onIncompleteDatabaseInspection);
-  for (const observed of observedRoots) {
-    if (!configuredRoots.some((configured) => pathIsWithin(configured, observed))) {
-      throw new TypeError(`legacy WorkItem repository lies outside the persisted v1 target roots: ${observed}`);
-    }
-  }
-
-  const migrated = new Set<string>();
-  for (const configured of configuredRoots) {
-    const exact = await exactProjectRootForUpgrade(configured, writeStdout, projectManifestCreated, manifestEffects);
-    if (exact !== null) migrated.add(exact);
-  }
-  for (const observed of observedRoots) {
-    const exact = await exactProjectRootForUpgrade(observed, writeStdout, projectManifestCreated, manifestEffects);
-    if (exact === null) return [];
-    migrated.add(exact);
-  }
-
-  const roots = [...migrated].sort();
-  if (roots.length > 0) await loadConfiguredProjects(roots);
-  return roots;
-};
-
-/** Current strict v5 readback, historical v1–v4 evidence, or proven absence. */
+/** Current strict v5 readback, or proven absence. Historical versions are not admitted here. */
 const readConfiguredForSetup = (
   stateRoot: string,
   publication?: InstallerConfigPublication,
-): Readonly<{ current: OrderConfigV5 | null; historical: HistoricalOrderConfig | null }> => {
-  if (publication === undefined) {
-    try {
-      return { current: readOrderConfigIfPresent(stateRoot), historical: null };
-    } catch {
-      return { current: null, historical: readOrderConfigForUpgrade(stateRoot) };
-    }
-  }
+): OrderConfigV5 | null => {
+  if (publication === undefined) return readOrderConfigIfPresent(stateRoot);
   try {
-    return { current: readOrderConfig(stateRoot), historical: null };
+    return readOrderConfig(stateRoot);
   } catch (error) {
-    if (asErrorCode(error) === "ENOENT") return { current: null, historical: null };
-    return { current: null, historical: readInstallerConfigForUpgrade(stateRoot, publication.snapshot) };
+    if (asErrorCode(error) === "ENOENT") return null;
+    throw error;
   }
 };
 
-/**
- * Version-only historical adoption: the v5 document carries repository roots
- * and no Project grant. Legacy model and unscoped reference roots are returned
- * as operator-reviewable adoption data and never become a productive default.
- */
-const historicalAdoptionForSetup = (historical: HistoricalOrderConfig | null): HistoricalConfigAdoption | null => {
-  if (historical === null) return null;
-  try {
-    return convertHistoricalConfigForAdoption(historical);
-  } catch (error) {
-    if (asErrorCode(error) !== "ENOENT") throw error;
-    // Unavailable historical roots remain stored strings; no legacy value is adopted.
-    return {
-      config: OrderConfigV5Schema.parse({
-        version: 5,
-        repositoryRoots: historical.repositoryRoots,
-        projectReferences: [],
-      }),
-      legacyModel: historical.model,
-      legacyReferenceRoots: historical.referenceRoots,
-    };
-  }
-};
-
-const observeSavedInstructionsForSetup = (
-  stateRoot: string,
-): Readonly<{
-  // A present v1/v2 file is historical evidence only: never coerced by the
-  // strict current-version reader until an operator has adopted it.
-  preimage: ReturnType<typeof readSavedAgentInstructionsForUpgrade>;
-  state: ProjectAgentInstructionsState | null;
-}> => {
-  const preimage = readSavedAgentInstructionsForUpgrade(stateRoot);
-  return { preimage, state: preimage === null ? readAgentInstructionsState(stateRoot) : null };
-};
+/** Current strict v3 saved-instruction state; the shipped catalog is the only baseline. */
+const observeSavedInstructionsForSetup = (stateRoot: string): ProjectAgentInstructionsState =>
+  readAgentInstructionsState(stateRoot);
 
 /** One exact Project's model row; every other Project row is carried unchanged. */
 const withProjectModel = (
@@ -449,38 +196,30 @@ const runGuidedSetupInternal = async (
   onIncompleteDatabaseInspection: () => void = () => {},
   manifestEffects?: InstallerManifestEffects,
   identityWritten: (root: string, before: RepositoryGitIdentity, written: RepositoryGitIdentity) => void = () => {},
+  legacyAdmission: InstallerLegacyAdmission = null,
 ): Promise<number> => {
-  const allowLegacyUpdate = publication !== undefined;
   const stateRoot = resolveStateRoot(environment);
   requireSetupHome(environment);
-  const { current: currentConfig, historical } = readConfiguredForSetup(stateRoot, publication);
-  const adoption = historicalAdoptionForSetup(historical);
-  const upgrading = adoption !== null && currentConfig === null;
+  const currentConfig = legacyAdmission !== null ? null : readConfiguredForSetup(stateRoot, publication);
 
-  // Established recovery is nonmutating for historical evidence: no provider
-  // work, no Project assignment, no saved-instruction rewrite.
+  // Established recovery is nonmutating: no provider work, no Project
+  // assignment and no saved-instruction rewrite.
   if (publication !== undefined && established) {
     const retained =
       currentConfig ??
-      adoption?.config ??
       OrderConfigV5Schema.parse({
         version: 5,
-        repositoryRoots: historical?.repositoryRoots ?? [],
+        repositoryRoots: legacyAdmission?.roots ?? [],
         projectReferences: [],
       });
     writeOrderConfig(stateRoot, retained, publication);
     writeStdout(
       currentConfig !== null
         ? "Order configuration version 5 retained unchanged.\n"
-        : historical !== null
-          ? "Order historical configuration versioned to 5; no model or reference grant was assigned to any Project.\n"
-          : "Order configuration version 5 initialized for established recovery.\n",
+        : "Order configuration version 5 initialized for established recovery.\n",
     );
     if (retained.repositoryRoots.length === 0) {
       writeStdout("requires operator action: connect a READY Project in browser Settings.\n");
-    }
-    if (adoption !== null && adoption.legacyModel !== null) {
-      writeStdout("Historical global model retained as adoption evidence only; no Project inherited it.\n");
     }
     return 0;
   }
@@ -606,19 +345,7 @@ const runGuidedSetupInternal = async (
     return [...repositoryRoots].sort();
   };
 
-  let initialRoots: readonly string[] = [];
-  if (historical?.version === 1 && allowLegacyUpdate) {
-    initialRoots = await legacyTargetRootsForUpgrade(
-      stateRoot,
-      historical.repositoryRoots,
-      writeStdout,
-      projectManifestCreated,
-      onIncompleteDatabaseInspection,
-      manifestEffects,
-    );
-  } else {
-    initialRoots = currentConfig?.repositoryRoots ?? adoption?.config.repositoryRoots ?? [];
-  }
+  const initialRoots: readonly string[] = legacyAdmission?.roots ?? currentConfig?.repositoryRoots ?? [];
   installerRoots = { repositoryRoots: await repairInstallerRoots(initialRoots), projectReferences: [] };
 
   const reproveInstallerRoots = async (): Promise<boolean> => {
@@ -706,12 +433,8 @@ const runGuidedSetupInternal = async (
       const configured = await loadConfiguredProjects(retained.repositoryRoots);
       const byId = new Map(configured.map((project) => [project.manifest.projectId, project] as const));
       const instructions = observeSavedInstructionsForSetup(stateRoot);
-      if (instructions.preimage !== null) {
-        writeStdout("requires operator action: saved v1/v2 instructions need explicit Project adoption.\n");
-        return 0;
-      }
       let incomplete = false;
-      for (const settings of instructions.state?.configuration.projectSettings ?? []) {
+      for (const settings of instructions.configuration.projectSettings) {
         const project = byId.get(settings.projectId);
         if (
           project === undefined ||
@@ -765,27 +488,27 @@ const runGuidedSetupInternal = async (
   const project = await chooseProject(configuredProjects, writeStdout, question);
   const projectId = ProjectIdSchema.parse(project.manifest.projectId);
 
-  // Historical model and unscoped reference roots are shown as evidence only.
-  // The operator may explicitly adopt reference roots for this one Project;
-  // a model is always chosen from the observed usable models below.
-  if (adoption !== null) {
+  // Historical model and unscoped reference roots are evidence only. The
+  // operator may explicitly adopt reference roots for this one Project; a model
+  // is always chosen from the observed usable models below.
+  if (legacyAdmission?.legacyModel != null) {
     writeStdout(
       "Historical global model (adoption evidence only, never assigned implicitly): " +
-        JSON.stringify(adoption.legacyModel) +
-        "\n",
-    );
-    writeStdout(
-      "Historical unscoped reference roots (adoption evidence only): " +
-        JSON.stringify(adoption.legacyReferenceRoots) +
+        JSON.stringify(legacyAdmission.legacyModel) +
         "\n",
     );
   }
   let referenceRoots: readonly string[] = [];
-  if (adoption !== null && adoption.legacyReferenceRoots.length > 0) {
+  if (legacyAdmission !== null && legacyAdmission.legacyReferenceRoots.length > 0) {
+    writeStdout(
+      "Historical unscoped reference roots (adoption evidence only): " +
+        JSON.stringify(legacyAdmission.legacyReferenceRoots) +
+        "\n",
+    );
     const answer = (await question(`Adopt historical reference roots for Project ${projectId}? [yes/no]: `))
       .trim()
       .toLowerCase();
-    if (answer === "yes") referenceRoots = adoption.legacyReferenceRoots;
+    if (answer === "yes") referenceRoots = legacyAdmission.legacyReferenceRoots;
   }
   const firstReference = (
     await question(`STAGE reference roots for Project ${projectId} (first path, blank for none): `)
@@ -805,40 +528,13 @@ const runGuidedSetupInternal = async (
   if (installerRoots !== null) installerRoots = { repositoryRoots, projectReferences };
   const config = buildOrderConfig(repositoryRoots, projectReferences);
 
-  const saved = observeSavedInstructionsForSetup(stateRoot);
-  let instructionBase: AgentInstructionsConfigV3;
-  let expected: Sha256;
-  let adopted: AgentInstructionsConfig | undefined;
-  if (saved.preimage !== null) {
-    writeStdout(
-      "Saved v1/v2 instructions carry a global model and assignment selection; " +
-        "explicit Project adoption is required and no global choice is inherited.\n" +
-        `Original saved bytes SHA-256: ${saved.preimage.sha256}\n`,
-    );
-    const answer = (await question(`Adopt saved instructions for Project ${projectId}? [yes/no]: `))
-      .trim()
-      .toLowerCase();
-    if (answer !== "yes") {
-      // No model is selected and no saved byte is touched when adoption is
-      // refused; the historical document remains read-only evidence.
-      const identityResult = await completeIdentityAdmission(config, () => {
-        writeOrderConfig(stateRoot, config, publication);
-      });
-      if (identityResult !== 0) return identityResult;
-      writeStdout(
-        "requires operator action: saved v1/v2 instructions were retained unchanged; " +
-          "no Project inherited the global model.\n",
-      );
-      return 0;
-    }
-    adopted = saved.preimage.configuration;
-    instructionBase = convertAgentInstructionsForAdoption(saved.preimage.configuration).config;
-    expected = saved.preimage.sha256;
-  } else if (saved.state !== null) {
-    instructionBase = saved.state.configuration;
-    expected = saved.state.sha256;
-  } else {
-    throw new TypeError("saved agent instructions could not be observed for setup");
+  const admittedInstructions = legacyAdmission?.instructions;
+  const saved = admittedInstructions === undefined ? observeSavedInstructionsForSetup(stateRoot) : null;
+  const instructionBase: AgentInstructionsConfigV3 | undefined =
+    admittedInstructions?.configuration ?? saved?.configuration;
+  const expected: Sha256 | undefined = admittedInstructions?.expectedSha256 ?? saved?.sha256;
+  if (instructionBase === undefined || expected === undefined) {
+    throw new TypeError("current agent instructions could not be observed for setup");
   }
 
   writeStdout("Available OpenCode models:\n");
@@ -854,11 +550,9 @@ const runGuidedSetupInternal = async (
   const instructionWrite: Readonly<{
     configuration: AgentInstructionsConfigV3;
     expected: Sha256;
-    adopted?: AgentInstructionsConfig;
   }> = {
     configuration: withProjectModel(instructionBase, project, selectedModel),
     expected,
-    adopted,
   };
 
   const identityResult = await completeIdentityAdmission(
@@ -886,14 +580,13 @@ const runGuidedSetupInternal = async (
           stateRoot,
           instructionWrite.expected,
           instructionWrite.configuration,
-          instructionWrite.adopted,
         );
         if (written === null) throw new TypeError("saved agent instructions changed during setup");
       }
     },
   );
   if (identityResult !== 0) return identityResult;
-  writeStdout(upgrading ? "Order configuration upgraded to version 5.\n" : "Order configuration complete.\n");
+  writeStdout("Order configuration complete.\n");
   return 0;
 };
 
@@ -914,6 +607,7 @@ export const runInstallerGuidedSetup = async (
   onIncompleteDatabaseInspection: () => void = () => {},
   manifestEffects?: InstallerManifestEffects,
   identityWritten: (root: string, before: RepositoryGitIdentity, written: RepositoryGitIdentity) => void = () => {},
+  legacyAdmission: InstallerLegacyAdmission = null,
 ): Promise<number> =>
   runGuidedSetupInternal(
     false,
@@ -926,6 +620,7 @@ export const runInstallerGuidedSetup = async (
     onIncompleteDatabaseInspection,
     manifestEffects,
     identityWritten,
+    legacyAdmission,
   );
 
 /** Strict current-version readback used by the installer's joined custody check. */
