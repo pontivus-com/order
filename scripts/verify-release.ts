@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { AgentInstructionsConfigV3Schema } from "../src/core/contracts.ts";
 
 type Version = readonly [number, number, number];
 
@@ -58,6 +59,39 @@ const escapeRegExp = (value: string): string => value.replace(/[.*+?^$()|[\]\\{}
 
 const packageVersion = packageVersionFromText(readFileSync("package.json", "utf8"));
 const changelog = readFileSync("CHANGELOG.md", "utf8");
+
+// Packaged-runtime law: strict shipped v3 and no predecessor decoder in the
+// ordinary runtime graph. The converter is a distinct installer-invoked
+// entrypoint, never a lazy ordinary application import.
+const shippedInstructions: unknown = JSON.parse(readFileSync("resources/agent-instructions.json", "utf8"));
+if (
+  !AgentInstructionsConfigV3Schema.safeParse(shippedInstructions).success ||
+  "modelSelection" in (shippedInstructions as object)
+) {
+  fail("shipped instruction asset is not strict shipped v3");
+}
+const legacySpecifier = /(?:from|import\s*\()\s*["'][^"']*(?:legacy-codecs|legacy-conversion|installer-database)["']/;
+const installerSubtree = new Set([
+  "src/installer.ts",
+  "src/installer/legacy-conversion.ts",
+  "src/shell/installer-database.ts",
+]);
+const runtimeSources = git("ls-files", "src")
+  .split("\n")
+  .filter((path) => path.startsWith("src/") && path.endsWith(".ts"));
+for (const path of runtimeSources) {
+  if (legacySpecifier.test(readFileSync(path, "utf8")) && !installerSubtree.has(path)) {
+    fail("old-format decoder reached by runtime source: " + path);
+  }
+}
+const installerSource = readFileSync("src/installer.ts", "utf8");
+if (
+  !installerSource.includes("legacy-conversion.ts") ||
+  !/import\s*\(\s*converterUrl\s*\)/.test(installerSource) ||
+  legacySpecifier.test(readFileSync("src/cli.ts", "utf8"))
+) {
+  fail("converter is not a distinct installer-invoked entrypoint");
+}
 
 if (!/^## \[Unreleased\]$/m.test(changelog)) {
   fail("CHANGELOG.md must contain an [Unreleased] section");

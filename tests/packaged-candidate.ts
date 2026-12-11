@@ -455,6 +455,22 @@ const buildDistribution = (
     extracted,
   ]);
   const app = join(extracted, "order");
+  // Converter-only boundary is preserved in the packaged app: the converter is
+  // a distinct installer-invoked entrypoint, the shipped instruction asset is
+  // strict v3, and no ordinary CLI runtime source reaches a predecessor decoder.
+  if (!existsSync(join(app, "src/installer/legacy-conversion.ts")))
+    throw new Error("packaged app lacks the distinct converter entrypoint");
+  const packagedCli = readFileSync(join(app, "src/cli.ts"), "utf8");
+  if (/(?:from|import\s*\()\s*["'][^"']*(?:legacy-codecs|legacy-conversion|installer-database)/.test(packagedCli))
+    throw new Error("packaged CLI reaches a predecessor decoder");
+  const packagedInstructions: unknown = JSON.parse(
+    readFileSync(join(app, "resources/agent-instructions.json"), "utf8"),
+  );
+  if (
+    (packagedInstructions as { version?: unknown }).version !== 3 ||
+    "modelSelection" in (packagedInstructions as object)
+  )
+    throw new Error("packaged instruction asset is not strict shipped v3");
   command(app, ["bun", "ci"]);
   const release = JSON.parse(readFileSync(join(app, "RELEASE.json"), "utf8"));
   if (release.gitCommit !== sourceCommit)

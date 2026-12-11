@@ -5,7 +5,7 @@ import {
   InstallationReadinessSchema,
   ProviderDiagnosticRecordSchema,
   ConnectedRepositoryStateSchema,
-  OrderConfigStateSchema,
+  OrderConfigV5StateSchema,
   OpenCodeModelRefSchema,
   WorkItemSourceSnapshotSchema,
   OpenCodeAccountSchema,
@@ -920,9 +920,9 @@ const stageEvidenceSchema = z
       repaired: ConnectedRepositoryStateSchema,
       moved: WorkItemSourceSnapshotSchema,
       secondarySource: WorkItemSourceSnapshotSchema,
-      beforeAdd: OrderConfigStateSchema,
-      afterAdd: OrderConfigStateSchema,
-      afterDisconnect: OrderConfigStateSchema,
+      beforeAdd: OrderConfigV5StateSchema,
+      afterAdd: OrderConfigV5StateSchema,
+      afterDisconnect: OrderConfigV5StateSchema,
       models: z.array(OpenCodeModelRefSchema),
       model: OpenCodeModelRefSchema,
       staleConsent: z.number(),
@@ -962,8 +962,8 @@ const stageEvidenceSchema = z
     activeMutationProof: z.object({
       sourceBeforeActive: WorkItemSourceSnapshotSchema,
       sourceAfterActive: WorkItemSourceSnapshotSchema,
-      configBeforeActive: OrderConfigStateSchema,
-      configAfterActive: OrderConfigStateSchema,
+      configBeforeActive: OrderConfigV5StateSchema,
+      configAfterActive: OrderConfigV5StateSchema,
       activeSourceDenials: z.array(z.number()).length(4),
       activeSettingsDenials: z.array(z.number()).length(3),
     }),
@@ -2678,8 +2678,13 @@ describe(mandatoryTitle, () => {
     expect(proof.afterDisconnect.config.repositoryRoots).toEqual(
       proof.beforeAdd.config.repositoryRoots,
     );
-    expect(proof.afterDisconnect.config.referenceRoots).toEqual([]);
-    expect(proof.afterDisconnect.config.model).toEqual(proof.model);
+    // v5 law: the config state carries no global model and no unscoped
+    // referenceRoots. The selected Project model and external-reference grants
+    // live in the strict v3 settings and per-Project rows, never as a config
+    // default. These preserve the original negative claim that no global
+    // model/reference default survives a repository disconnect.
+    expect(proof.afterDisconnect.config).not.toHaveProperty("model");
+    expect(proof.afterDisconnect.config).not.toHaveProperty("referenceRoots");
     expect(proof.repaired.gitIdentity).toEqual({
       authorNameValues: ["Repaired Author"],
       authorEmailValues: ["repaired@example.invalid"],

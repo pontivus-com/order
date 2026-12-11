@@ -30,11 +30,10 @@ import {
   ProviderDiagnosticRecordSchema,
   ProviderPreparedRequestSchema,
   ProviderSubmissionSchema,
-  AgentInstructionsConfigSchema,
   AgentInstructionsConfigV3Schema,
   AbsoluteDirectoryPathSchema,
   ProjectIdSchema,
-  InstructionBindingSchema,
+  InstructionBindingV3Schema,
   Sha256Schema,
   OrderConfigV5StateSchema,
   type AgentInstructionsConfigV3,
@@ -92,10 +91,16 @@ import { captureCandidate } from "../src/shell/candidate-workspace.ts";
 import { resolveHeadCommit } from "../src/shell/repository.ts";
 import { renderInstructionMethod, selectProjectEffectiveMethod } from "../src/core/agent-instructions.ts";
 import {
-  convertAgentInstructionsForAdoption,
   readAgentInstructionsState,
   writeAgentInstructionsExpected,
 } from "../src/shell/agent-instructions-config.ts";
+// Historical preimages are read and converted only through the installer-owned
+// one-way converter, never through an ordinary runtime compatibility reader.
+import { AgentInstructionsConfigSchema } from "../src/installer/legacy-codecs.ts";
+import {
+  convertAgentInstructionsForAdoption,
+  readOrderConfigForUpgrade,
+} from "../src/installer/legacy-conversion.ts";
 import { canonicalJson, currentArtifactIdentity } from "../src/core/canonical.ts";
 import { chromium } from "@playwright/test";
 import {
@@ -986,7 +991,7 @@ if (mode === "--console-child") {
             { mode: 0o600 },
           );
         }
-        const legacy = config.readOrderConfigForUpgrade(state);
+        const legacy = readOrderConfigForUpgrade(state);
         assert(
           legacy.version === 4 &&
             canonicalJson(legacy.model) === canonicalJson(consoleModel) &&
@@ -2181,7 +2186,17 @@ const launchRegistered = (value: unknown) => {
     assert(active !== undefined && active.server.workspace === claim.cwd,
       "active provider workspace differs from observed claim");
     const observed = await active.server.client.session.get({ sessionID: active.sessionId });
-    const admitted = await op.readAdmittedSessionModel(active.server, observed.id);
+    // The admitted model is proven against the exact retained session binding
+    // and its permission profile, not a legacy session-model reader.
+    const admittedBinding = active.server.binding;
+    assert(
+      admittedBinding !== null && admittedBinding.sessionId === observed.id &&
+        observed.id === active.sessionId,
+      "no exact admitted session binding for model readback",
+    );
+    const admitted = op.requireSessionBinding(
+      observed, active.server.model, admittedBinding.permissions,
+    );
     const persisted = RunSchema.array().parse(await json("GET", workPath(run.workItemId) + "/runs"))
       .find(value => value.id === run.id);
     assert(persisted?.providerSessionId === observed.id && observed.id === active.sessionId &&
@@ -3346,7 +3361,7 @@ try {
             event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED" ? event.event.evidence : []);
           const rootBinding = evidenceOf(builderEvents).find(ref => ref.relativePath === "instructions/binding.json");
           assert(rootBinding !== undefined, "matched Builder has no retained instruction binding");
-          const binding = InstructionBindingSchema.parse(await readJson(builder, rootBinding));
+          const binding = InstructionBindingV3Schema.parse(await readJson(builder, rootBinding));
           assert(binding.runId === builder.id && binding.workItemId === owner.work.id &&
             binding.executionTaskId === task.id && binding.approvalId === owner.approval.id &&
             binding.configurationSha256 === configurationSha256, "matched instruction binding custody differs");
@@ -3387,7 +3402,7 @@ try {
               config: configuration, kind: method.kind, stage: method.stage, role: method.role, qa: method.qa,
               projectId: ProjectIdSchema.parse(owner.work.projectId),
               repositoryRoot: AbsoluteDirectoryPathSchema.parse(owner.work.repositoryRoot),
-              concernIds: task.concernIds, configuredDefault: prepared.admittedModel,
+              concernIds: task.concernIds,
               sha256Text: (value: string) => Sha256Schema.parse(hash(value)),
             }).method;
             assert(canonicalJson(method) === canonicalJson(resolveMethod(effectiveConfig)), "retained method differs from Settings");
@@ -4532,14 +4547,12 @@ try {
       const shippedBytes = readFileSync(
         resolve("resources/agent-instructions.json"),
       );
-      // The shipped D05.7 default is a canonical V1/V2 instruction document;
-      // parse it with the same strict union the product admits, not a local
-      // shadow of one historical version.
-      const shippedRaw = AgentInstructionsConfigSchema.parse(
-        JSON.parse(shippedBytes.toString("utf8")),
-      );
+      // The shipped D05.7 default is strict v3; parse it with the exact current
+      // schema the product admits, not an old-format union reader.
+      const shippedDocument: unknown = JSON.parse(shippedBytes.toString("utf8"));
+      const shippedRaw = AgentInstructionsConfigV3Schema.parse(shippedDocument);
       assert(
-        shippedRaw.modelSelection === undefined,
+        (shippedDocument as { modelSelection?: unknown }).modelSelection === undefined,
         "shipped instruction inventory carries a model selection",
       );
       const centralizedModel = OpenCodeModelRefSchema.parse(

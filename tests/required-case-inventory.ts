@@ -33,7 +33,7 @@ export const installerSuite = "tests/installer.test.ts";
 export const requiredInstallerCaseNames = [
   "commits only after fresh canonical readiness; established incomplete update retains choices",
   "fresh blocker rolls back actual activated paths without publishing a marker",
-  "interrupted first installation has no admission marker and must pass fresh readiness on retry",
+  "interrupted first installation has no admission marker and requires explicit residue resolution before retry",
 ].map((title) => "actual IA25 installer transaction " + title);
 
 // Migration is an explicit required identity, not only an ordinary-suite case.
