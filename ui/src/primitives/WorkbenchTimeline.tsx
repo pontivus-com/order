@@ -138,11 +138,22 @@ export const WorkbenchTimeline = ({
       <header className="order-workbench-timeline-header" ref={headerRef}>
         <div
           className="order-workbench-timeline-header-row"
-          style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "var(--spacing-2)", minWidth: 0 }}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "nowrap",
+            gap: "var(--spacing-2)",
+            minWidth: 0,
+            overflowX: "auto",
+            scrollbarWidth: "none",
+          }}
         >
-          <h2>{label}</h2>
+          <h2 style={{ flexShrink: 0, whiteSpace: "nowrap" }}>{label}</h2>
           {identity === undefined ? null : (
-            <div className="order-workbench-timeline-attempt">
+            <div
+              className="order-workbench-timeline-attempt"
+              style={{ flexShrink: 0, flexWrap: "nowrap", whiteSpace: "nowrap" }}
+            >
               <strong>{identity.title}</strong>
               {identity.detail === undefined ? null : <span>{identity.detail}</span>}
             </div>
@@ -150,7 +161,14 @@ export const WorkbenchTimeline = ({
           {selectionControls === undefined ? null : (
             <div
               className="order-workbench-timeline-selectors"
-              style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "var(--spacing-2)", minWidth: 0 }}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                flexWrap: "nowrap",
+                gap: "var(--spacing-2)",
+                minWidth: 0,
+                flexShrink: 0,
+              }}
             >
               {selectionControls.map((control) => (
                 <Selector
