@@ -139,7 +139,10 @@ const collectGeometry = async (page: Page) => page.evaluate(() => {
     configWorkspace: one('[data-testid="project-configuration-workspace"]'),
     settingsWorkspace: one('[data-testid="settings-workspace"]'),
     queue: one('[data-testid="work-item-queue"]'),
-    sectionHeaders: many(".order-workbench-section-header"),
+    // WorkbenchSectionHeader renders a <header class="order-workbench-section-header">
+    // wrapper containing the actual semantic <h2>/<h3> heading. Measure those
+    // headings, not the wrapper, so the subordinate-level checks read real tags.
+    sectionHeaders: many(".order-workbench-section-header h2, .order-workbench-section-header h3"),
     horizontalOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
   };
 });
