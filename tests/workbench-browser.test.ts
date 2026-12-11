@@ -972,7 +972,7 @@ describe("U2 reported Workbench browser regressions", () => {
     const source = WorkItemSourceSnapshotSchema.parse({
       path: work.sourcePath, sha256: sha,
       metadata: { formatVersion: 1, id: workId, projectId: "order", concernIds: ["ui"], schemaId: "change-v1" },
-      markdown: "# Shared typography measurement\n", bodyMarkdown: "# Shared typography measurement\n",
+      markdown: "## Shared typography measurement\n", bodyMarkdown: "## Shared typography measurement\n",
     });
     const run = RunSchema.parse({
       id: "run_22222222-2222-4222-8222-222222222222", workItemId: workId, executionTaskId: null,
