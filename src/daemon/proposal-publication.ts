@@ -623,7 +623,7 @@ export const adoptArtifactProposalUnlocked = async (
       }
     }
     updateWorkItemLifecycle(runtime.database, workItem.id, transition);
-    // Recovery of publication does not consume the still-entitled ACCEPT.
+    if (recovering) settleInterruptedStageRun(runtime, run.id);
   });
   if (proposal.event.role === "GOVERNANCE" && proposal.event.baseSha256 !== resultingHash)
     await stopActiveProvider(runtime, operatorRun.id);
