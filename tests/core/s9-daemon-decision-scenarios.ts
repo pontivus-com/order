@@ -9,13 +9,16 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 
-import type {
-  Run,
-  RunEvent,
-  RunEventId,
-  RunEventPayload,
-  StageDecisionCommand,
-  WorkItem,
+import {
+  AgentInstructionsConfigV3Schema,
+  ProjectIdSchema,
+  ProjectWorkflowSettingsSchema,
+  type Run,
+  type RunEvent,
+  type RunEventId,
+  type RunEventPayload,
+  type StageDecisionCommand,
+  type WorkItem,
 } from "../../src/core/contracts.ts";
 import { stageEntryHead, stageEntryIsConsumed } from "../../src/core/stage-admission.ts";
 import { allowedR1CompletionsForSchema, workItemDocumentPath } from "../../src/core/work-item-source.ts";
@@ -45,6 +48,11 @@ import {
   submitStageDecision,
   wakePendingStageEntry,
 } from "../../src/daemon/stage.ts";
+import {
+  readAgentInstructionsState,
+  writeAgentInstructionsExpected,
+} from "../../src/shell/agent-instructions-config.ts";
+import { buildOrderConfig, writeOrderConfig } from "../../src/shell/config.ts";
 import { resolveHeadCommit } from "../../src/shell/repository.ts";
 import { newRunId, nowIsoDateTime, sha256Text } from "../../src/shell/runtime.ts";
 import {
@@ -181,11 +189,33 @@ const openRuntime = (repositoryRoot: string, stateRoot: string, binary: string) 
   process.env.PONTIVUS_ORDER_OPENCODE_BIN = binary;
   process.env.PONTIVUS_ORDER_OPENCODE_MODEL = "opencode/glm-5.3-flash-free";
   const database = openOrderDatabase(stateRoot);
-  const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 5,
-    repositoryRoots: [repositoryRoot],
-    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
+  // Strict v5 OrderConfig + strict v3 AgentInstructionsConfigV3: the one
+  // registered Project "fixture" is fenced to its exact canonical Git root.
+  // The strict selector admits no global/default fallback, so every successor
+  // binding must resolve against this exact row rather than a stale fixture.
+  const projectId = ProjectIdSchema.parse("fixture");
+  const config = buildOrderConfig([repositoryRoot], [
+    { projectId, repositoryRoot, referenceRoots: [] },
+  ]);
+  writeOrderConfig(stateRoot, config);
+  const current = readAgentInstructionsState(stateRoot);
+  const configuration = AgentInstructionsConfigV3Schema.parse({
+    ...current.configuration,
+    projectSettings: [
+      ProjectWorkflowSettingsSchema.parse({
+        projectId,
+        repositoryRoot,
+        defaultModel: { providerID: "opencode", id: "glm-5.3-flash-free" },
+        assignmentOverrides: [],
+        assignmentModels: [],
+        promptOverrides: [],
+        skillOverrides: [],
+      }),
+    ],
   });
+  if (writeAgentInstructionsExpected(stateRoot, current.sha256, configuration) === null)
+    throw new TypeError("fixture Project settings row could not be adopted");
+  const runtime = createCoordinatorRuntime(database, stateRoot, process.env, config);
   return { database, runtime };
 };
 
