@@ -51,11 +51,7 @@ import {
   type OrderConfig,
   OrderConfigSchema,
 } from "./legacy-codecs.ts";
-import {
-  type InstallerConfigPublication,
-  type InstallerConfigSnapshot,
-  readOrderConfig,
-} from "../shell/config.ts";
+import { type InstallerConfigPublication, type InstallerConfigSnapshot, readOrderConfig } from "../shell/config.ts";
 import {
   type InstallerManifestCustody,
   type InstallerManifestEffects,
@@ -71,11 +67,7 @@ import {
   readOrderV2MigrationStateForInstall,
 } from "../shell/installer-database.ts";
 import { recordRow } from "../shell/sqlite.ts";
-import {
-  readWorkItemArchived,
-  type ParsedWorkItemSource,
-  readWorkItemSource,
-} from "../shell/work-item-source.ts";
+import { readWorkItemArchived, type ParsedWorkItemSource, readWorkItemSource } from "../shell/work-item-source.ts";
 
 // --- Pure historical config canonicalization (installer-tool-only) ---
 
@@ -213,10 +205,7 @@ export const canonicalLegacyOrderConfigV2 = (stateRoot: string, value: unknown):
 
 const statePathsConfig = (stateRoot: string): string => join(stateRoot, "config.json");
 
-const readSnapshotOriginalConfigBytes = (
-  stateRoot: string,
-  snapshot: InstallerConfigSnapshot,
-): Uint8Array | null => {
+const readSnapshotOriginalConfigBytes = (stateRoot: string, snapshot: InstallerConfigSnapshot): Uint8Array | null => {
   const target = statePathsConfig(stateRoot);
   if (snapshot.target !== target) throw new TypeError("installer config snapshot belongs to another state root");
   const entry = lstatSync(target, { bigint: true, throwIfNoEntry: false });
@@ -514,7 +503,11 @@ export const migrateRepositoryNativeV2StateForInstall = async (
       if (sha256(bytes) !== artifact.sha256) {
         throw new TypeError(`v2→v3 lifecycle source bytes differ from current ArtifactRef: ${artifact.repositoryPath}`);
       }
-      planCopy(project.repositoryRoot, workItemDocumentPath(project.manifest.workItems.root, workItem.id, artifact.role), bytes);
+      planCopy(
+        project.repositoryRoot,
+        workItemDocumentPath(project.manifest.workItems.root, workItem.id, artifact.role),
+        bytes,
+      );
     }
   }
 
@@ -532,16 +525,15 @@ export const migrateRepositoryNativeV2StateForInstall = async (
     if (project === undefined) {
       throw new TypeError(`v2→v3 migration cannot resolve archive project for WorkItem: ${workItem.id}`);
     }
-    archivedById.set(workItem.id, readWorkItemArchived(project.repositoryRoot, project.manifest.workItems.root, workItem.id));
+    archivedById.set(
+      workItem.id,
+      readWorkItemArchived(project.repositoryRoot, project.manifest.workItems.root, workItem.id),
+    );
   }
   void archivedById;
   // The SQLite v2→v3 projection is owned by the shell installer-database tool.
   const { migrateOrderDatabaseV2ToV3 } = await import("../shell/installer-database.ts");
-  migrateOrderDatabaseV2ToV3(
-    stateRoot,
-    sourcePaths as ReadonlyMap<WorkItemId, WorkItemSourcePath>,
-    archivedById,
-  );
+  migrateOrderDatabaseV2ToV3(stateRoot, sourcePaths as ReadonlyMap<WorkItemId, WorkItemSourcePath>, archivedById);
 };
 
 // --- Legacy target-root admission (installer-tool-only) ---
@@ -629,9 +621,7 @@ export type LegacyConversionResult = Readonly<{
  * setup. SQLite and WorkItem conversions are exposed as the dedicated owners
  * above and joined to the same installer custody by the sole invoker.
  */
-export const convertLegacyStateForInstall = async (
-  input: LegacyConversionInput,
-): Promise<LegacyConversionResult> => {
+export const convertLegacyStateForInstall = async (input: LegacyConversionInput): Promise<LegacyConversionResult> => {
   ensureSupportedStateRoot(input.stateRoot);
   const historical = readHistoricalFromSnapshot(input.stateRoot, input.publication.snapshot);
   if (historical === null) {
@@ -644,8 +634,7 @@ export const convertLegacyStateForInstall = async (
       instructions: null,
     };
   }
-  const legacyV2Config =
-    historical.version === 2 ? canonicalLegacyOrderConfigV2(input.stateRoot, historical) : null;
+  const legacyV2Config = historical.version === 2 ? canonicalLegacyOrderConfigV2(input.stateRoot, historical) : null;
   const adoption = convertHistoricalConfigForAdoption(historical);
   let roots = adoption.config.repositoryRoots;
   if (historical.version === 1) {
@@ -682,9 +671,7 @@ export const convertLegacyStateForInstall = async (
  * predecessor binding reference. The archive is opened readonly; no original
  * bytes, Run, RunEvent or Approval identity is rewritten.
  */
-export const readHistoricalProvenanceForInstall = (
-  archive: LegacyDatabaseArchive,
-): ReadonlyMap<RunId, Sha256> => {
+export const readHistoricalProvenanceForInstall = (archive: LegacyDatabaseArchive): ReadonlyMap<RunId, Sha256> => {
   const anchors = new Map<RunId, Sha256>();
   if (!existsSync(archive.archiveDatabase)) return anchors;
   const database = new Database(archive.archiveDatabase, { readonly: true, create: false, strict: true });

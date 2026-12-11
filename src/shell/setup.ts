@@ -24,7 +24,6 @@ import {
 import {
   buildOrderConfig,
   type InstallerConfigPublication,
-  type InstallerConfigSnapshot,
   type OrderConfigProjectReferenceInput,
   proveConfiguredDirectoryRoots,
   readOrderConfig,
@@ -110,10 +109,7 @@ const pathIsWithin = (parent: string, candidate: string): boolean => {
 };
 
 /** Current strict v5 readback, or proven absence. Historical versions are not admitted here. */
-const readConfiguredForSetup = (
-  stateRoot: string,
-  publication?: InstallerConfigPublication,
-): OrderConfigV5 | null => {
+const readConfiguredForSetup = (stateRoot: string, publication?: InstallerConfigPublication): OrderConfigV5 | null => {
   if (publication === undefined) return readOrderConfigIfPresent(stateRoot);
   try {
     return readOrderConfig(stateRoot);
@@ -190,11 +186,11 @@ const runGuidedSetupInternal = async (
   environment: NodeJS.ProcessEnv,
   writeStdout: (value: string) => void,
   question: SetupQuestion,
-  projectManifestCreated: (custody: InstallerManifestCustody) => void,
+  _projectManifestCreated: (custody: InstallerManifestCustody) => void,
   publication?: InstallerConfigPublication,
   established = false,
-  onIncompleteDatabaseInspection: () => void = () => {},
-  manifestEffects?: InstallerManifestEffects,
+  _onIncompleteDatabaseInspection: () => void = () => {},
+  _manifestEffects?: InstallerManifestEffects,
   identityWritten: (root: string, before: RepositoryGitIdentity, written: RepositoryGitIdentity) => void = () => {},
   legacyAdmission: InstallerLegacyAdmission = null,
 ): Promise<number> => {

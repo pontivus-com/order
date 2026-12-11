@@ -61,7 +61,9 @@ const conflictingGovernedManifests = (repositoryRoot: string): readonly string[]
     return [];
   }
   return entries
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".toml") && entry.name !== canonicalProjectManifestFilename)
+    .filter(
+      (entry) => entry.isFile() && entry.name.endsWith(".toml") && entry.name !== canonicalProjectManifestFilename,
+    )
     .map((entry) => join(repositoryRoot, entry.name))
     .filter((path) => {
       try {
@@ -76,7 +78,9 @@ const conflictingGovernedManifests = (repositoryRoot: string): readonly string[]
 const assertNoConflictingGovernedManifest = (repositoryRoot: string): void => {
   const conflicts = conflictingGovernedManifests(repositoryRoot);
   if (conflicts.length > 0) {
-    throw new TypeError(`conflicting governed project manifest requires explicit repository recovery: ${conflicts.join(", ")}`);
+    throw new TypeError(
+      `conflicting governed project manifest requires explicit repository recovery: ${conflicts.join(", ")}`,
+    );
   }
 };
 

@@ -348,10 +348,7 @@ export const InstructionBindingSchema = z
       ),
     "legacy proof origin is restricted to linked STAGE bindings",
   )
-  .refine(
-    (binding) => unique(binding.methods.map(assignmentKey)),
-    "duplicate retained instruction method key",
-  );
+  .refine((binding) => unique(binding.methods.map(assignmentKey)), "duplicate retained instruction method key");
 export type InstructionBinding = Readonly<z.infer<typeof InstructionBindingSchema>>;
 
 export const ProviderPreparedRequestV1Schema = z
@@ -425,9 +422,8 @@ export const parseAgentInstructionsConfig = (bytes: Uint8Array): AgentInstructio
   return AgentInstructionsConfigSchema.parse(parsed);
 };
 
-export const serializeAgentInstructionsConfig = (
-  config: AgentInstructionsConfig | AgentInstructionsConfigV3,
-): string => `${canonicalJson(config)}\n`;
+export const serializeAgentInstructionsConfig = (config: AgentInstructionsConfig | AgentInstructionsConfigV3): string =>
+  `${canonicalJson(config)}\n`;
 
 export const validateSkillSourceRecords = (
   config: AgentInstructionsConfig,
