@@ -199,6 +199,7 @@ export const recordInstructionBindingReference = (
   // The v3 grammar carries the root through its binding EvidenceRef, not
   // through the v1/v2 root/approval/task fields.
   const reference = InstructionBindingReferenceV3Schema.parse({
+    version: 3,
     runId: run.id,
     workItemId,
     binding,
