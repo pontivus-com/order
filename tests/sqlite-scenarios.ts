@@ -1,21 +1,5 @@
 import type { Database } from "bun:sqlite";
 
-/**
- * Apply the exact current SQLite v6 carrier as bounded test fixture glue.
- * C2's released migrateOrderDatabaseV5ToV6 prepares its UPDATE on
- * historicalProvenanceSha256 before its ADD COLUMN, so it cannot migrate a
- * genuine v5 database; that source defect is attributed to C2
- * (src/shell/installer-database.ts). The historical v2-v4 migrations remain
- * real; only the final current-carrier materialization is fixture-owned.
- */
-const finalizeCurrentV6 = async (root: string): Promise<void> => {
-  const { Database: BunDatabase } = await import("bun:sqlite");
-  const r = await import("../src/shell/runtime.ts");
-  const database = new BunDatabase(r.statePaths(root).database, { create: false, strict: true });
-  database.exec("ALTER TABLE runs ADD COLUMN historicalProvenanceSha256 TEXT NULL; PRAGMA user_version = 6;");
-  database.close();
-};
-
 type Row = Readonly<Record<string, unknown>>;
 
 const asRow = (value: unknown): Row => {
@@ -310,7 +294,7 @@ const v2Migrate = async (root: string): Promise<void> => {
   idb.migrateOrderDatabaseV2ToV3(root, paths, new Map([[work, true]]));
   idb.migrateOrderDatabaseV3ToV4(archive, idb.observeInstallerDatabaseCandidates(archive, true, undefined, true));
   idb.migrateOrderDatabaseV4ToV5(archive, idb.observeInstallerDatabaseCandidates(archive, true, undefined, true));
-  await finalizeCurrentV6(root);
+  idb.migrateOrderDatabaseV5ToV6(archive, idb.observeInstallerDatabaseCandidates(archive, true, undefined, true), new Map());
   const migrated = s.openOrderDatabase(root);
   const version = integer(asRow(migrated.query("PRAGMA user_version").get()), "user_version");
   const sourcePath = text(
@@ -383,7 +367,7 @@ const v3Candidate = async (root: string): Promise<void> => {
   const prepared = idb.observeInstallerDatabaseCandidates(archive, false);
   idb.migrateOrderDatabaseV3ToV4(archive, prepared);
   idb.migrateOrderDatabaseV4ToV5(archive, idb.observeInstallerDatabaseCandidates(archive, true, undefined, true));
-  await finalizeCurrentV6(root);
+  idb.migrateOrderDatabaseV5ToV6(archive, idb.observeInstallerDatabaseCandidates(archive, true, undefined, true), new Map());
   const migrated = s.openOrderDatabase(root);
   const preserved = JSON.stringify(migrated.query("SELECT * FROM workItems").all()) === JSON.stringify(prior);
   const events = integer(asRow(migrated.query("SELECT count(*) AS count FROM candidateReviewEvents").get()), "count");
@@ -538,7 +522,7 @@ const v4Mixed = async (root: string, fixtures: readonly string[]): Promise<void>
   const archive = idb.prepareOrderDatabaseForInstall(root);
   if (!archive || !archive.suffix.startsWith(".legacy-v4.")) throw Error("genuine v4 not archived");
   idb.migrateOrderDatabaseV4ToV5(archive, idb.observeInstallerDatabaseCandidates(archive, false));
-  await finalizeCurrentV6(root);
+  idb.migrateOrderDatabaseV5ToV6(archive, idb.observeInstallerDatabaseCandidates(archive, true, undefined, true), new Map());
   const migrated = s.openOrderDatabase(root);
   const rowsPreserved = canonical(before) === canonical(snapshot(migrated));
   const version = integer(asRow(migrated.query("PRAGMA user_version").get()), "user_version");
