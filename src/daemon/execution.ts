@@ -149,8 +149,7 @@ const bindInstructionMethodsForExecutionRun = (
     }
     const rootBoundModels = retained.methods
       .filter(
-        (candidate) =>
-          candidate.kind === kind && candidate.stage === "EXECUTION" && candidate.role === root.root.role,
+        (candidate) => candidate.kind === kind && candidate.stage === "EXECUTION" && candidate.role === root.root.role,
       )
       .map((candidate) => candidate.model);
     requireProvedRetainedModelForRun(runtime, root.root, approval.id, rootBoundModels, {
