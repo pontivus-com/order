@@ -13,6 +13,8 @@ import {
   type AgentInstructionsConfigV3, type RunEvent,
 } from "../src/core/contracts.ts";
 
+type CdpSession = Awaited<ReturnType<ReturnType<Page["context"]>["newCDPSession"]>>;
+
 // Defect-local rendered tests. No provider, installed daemon, operator state,
 // or retired standalone browser fixture/certification inventory is involved.
 const sha = "sha256:" + "1".repeat(64);
@@ -148,10 +150,17 @@ const collectGeometry = async (page: Page) => page.evaluate(() => {
 });
 
 describe("U2 reported Workbench browser regressions", () => {
+  // One Vite build, one Chromium and one page/CDP session serve the entire
+  // file. Cases are isolated sequentially by releasing the previous case's
+  // route handlers and restoring the canonical starting device metrics; no
+  // browser, context, page, screenshot or DOM dump is retained per case.
   let browser: Browser | undefined;
   let server: Awaited<ReturnType<typeof preview>> | undefined;
   let directory: string | undefined;
   let baseUrl: string;
+  let page: Page;
+  let cdp: CdpSession;
+  let errors: string[] = [];
 
   beforeAll(async () => {
     directory = mkdtempSync(join(tmpdir(), "order-workbench-regression-"));
@@ -162,30 +171,52 @@ describe("U2 reported Workbench browser regressions", () => {
     if (address === null || typeof address === "string") throw new Error("Preview address unavailable");
     baseUrl = "http://127.0.0.1:" + address.port;
     browser = await chromium.launch({ headless: true });
+    page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(10000);
+    cdp = await page.context().newCDPSession(page);
+    page.on("pageerror", error => { errors.push(error.message); });
   });
 
   afterAll(async () => {
-    try { await browser?.close(); }
+    try { await cdp?.detach(); }
     finally {
-      try {
-        if (server !== undefined) {
-          const http = server.httpServer;
-          await new Promise<void>((resolve, reject) => {
-            http.close(error => error ? reject(error) : resolve());
-          });
+      try { await page?.close(); }
+      finally {
+        try { await browser?.close(); }
+        finally {
+          try {
+            if (server !== undefined) {
+              const http = server.httpServer;
+              await new Promise<void>((resolve, reject) => {
+                http.close(error => error ? reject(error) : resolve());
+              });
+            }
+          } finally {
+            if (directory !== undefined) rmSync(directory, { recursive: true, force: true });
+          }
         }
-      } finally {
-        if (directory !== undefined) rmSync(directory, { recursive: true, force: true });
       }
     }
   });
 
   const openPage = async (): Promise<{ page: Page; errors: string[] }> => {
-    if (browser === undefined) throw new Error("Browser was not initialized");
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    const errors: string[] = [];
-    page.on("pageerror", error => errors.push(error.message));
-    page.setDefaultTimeout(10000);
+    if (page === undefined || browser === undefined || cdp === undefined) {
+      throw new Error("Browser was not initialized");
+    }
+    // Release the prior case's API fixture closures before the next case
+    // installs its own; start each case with a fresh error ledger. Navigating
+    // to about:blank ends any in-flight request so its handler can settle.
+    await page.goto("about:blank");
+    await page.unrouteAll({ behavior: "wait" });
+    errors = [];
+    // A reused page also reuses the HTTP cache: clear it so a prior case's
+    // fulfilled API GET at the same path cannot answer this case's fixture.
+    await cdp.send("Network.clearBrowserCache");
+    // Restore canonical starting device metrics so DPR/viewport from the
+    // previous case cannot leak into this case's first navigation.
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1440, height: 900, deviceScaleFactor: 1, mobile: false,
+    });
     return { page, errors };
   };
 
@@ -311,7 +342,7 @@ describe("U2 reported Workbench browser regressions", () => {
       expect(config.projectSettings[0]!.assignmentOverrides[0]!.conditional)
         .toEqual([conditionalPair, conditionalTriple]);
       expect(errors).toEqual([]);
-    } finally { await page.close(); }
+    } finally { /* shared page released in afterAll */ }
   });
 
   it("P01 Research Start renders the new Run before its linked start event and restores cancellation after convergence", async () => {
@@ -535,7 +566,7 @@ describe("U2 reported Workbench browser regressions", () => {
       expect(await next.count()).toBe(0);
       expect(startCount).toBe(1);
       expect(errors).toEqual([]);
-    } finally { releaseHistorical(); await page.close(); }
+    } finally { releaseHistorical(); }
   });
 
   it("WF-T03 current proposal consent and continuation refuse stale draft identity", async () => {
@@ -682,7 +713,7 @@ describe("U2 reported Workbench browser regressions", () => {
       await expect.poll(() => inputs, { timeout: 10000 }).toBe(1);
       expect(startCount).toBe(1);
       expect(errors).toEqual([]);
-    } finally { await page.close(); }
+    } finally { /* shared page released in afterAll */ }
   });
 
   it("CL-T04 source clarification confirms exact body and retains draft on refusal", async () => {
@@ -807,7 +838,7 @@ describe("U2 reported Workbench browser regressions", () => {
       expect(await page.getByTestId("proposed-source-wording").count()).toBe(0);
       expect(writes).toBe(1);
       expect(errors).toEqual([]);
-    } finally { await page.close(); }
+    } finally { /* shared page released in afterAll */ }
   });
 
   it("UI-C dispatches the exact pending Save reconciliation, never a project-wide command", async () => {
@@ -881,7 +912,7 @@ describe("U2 reported Workbench browser regressions", () => {
       await expect.poll(() => reconciliations, { timeout: 10000 }).toBe(1);
       expect(broad).toBe(0);
       expect(errors).toEqual([]);
-    } finally { await page.close(); }
+    } finally { /* shared page released in afterAll */ }
   });
 
   it("WF adjacent sign-off and execution dispatch require current exact observation", async () => {
@@ -954,7 +985,7 @@ describe("U2 reported Workbench browser regressions", () => {
       expect(await start.count()).toBe(0);
       expect(unexpectedMutations).toEqual([]);
       expect(errors).toEqual([]);
-    } finally {await page.close();}
+    } finally {/* shared page released in afterAll */}
   });
 
   it("W-UAT-05 measures shared typography and density across configuration and Workbench services", async () => {
@@ -1001,11 +1032,17 @@ describe("U2 reported Workbench browser regressions", () => {
     }> = [];
     let currentWorkItem = work;
     let admitted = false;
-    const cdp = await page.context().newCDPSession(page);
+    // The CDP device-metrics override sets width, height and DPR in one call;
+    // Playwright's setViewportSize issues that same CDP method with DPR reset,
+    // so issuing both per combination was redundant. The DPR barrier is only
+    // needed when the zoom level actually changes, not on every viewport.
+    let appliedZoom: number | null = null;
     const applyViewport = async (width: number, height: number, zoom: number): Promise<void> => {
-      await page.setViewportSize({ width, height });
       await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: zoom, mobile: false });
-      await page.waitForFunction((expected) => window.devicePixelRatio === expected, zoom);
+      if (appliedZoom !== zoom) {
+        await page.waitForFunction((expected) => window.devicePixelRatio === expected, zoom);
+        appliedZoom = zoom;
+      }
     };
     const assertTypography = (
       geometry: Awaited<ReturnType<typeof collectGeometry>>, label: string,
@@ -1155,8 +1192,7 @@ describe("U2 reported Workbench browser regressions", () => {
       expect(records.length).toBeGreaterThan(0);
       expect(errors).toEqual([]);
     } finally {
-      await cdp.detach();
-      await page.close();
+      // Shared page/CDP session are released once in afterAll.
     }
   });
 
@@ -1277,7 +1313,7 @@ describe("U2 reported Workbench browser regressions", () => {
       expect(JSON.stringify(adoptedA)).toContain(fresh[0]!.id);
       expect(adoptedB).toEqual(rowB);
       expect(errors).toEqual([]);
-    } finally { await page.close(); }
+    } finally { /* shared page released in afterAll */ }
   });
 
   it("W-UAT-03 configuration destinations stay distinct under direct link, refresh, history and dirty guard", async () => {
@@ -1372,7 +1408,7 @@ describe("U2 reported Workbench browser regressions", () => {
       expect(writes).toBe(0);
       expect(errors).toEqual([]);
     } finally {
-      await page.close();
+      // Shared page released in afterAll.
     }
   });
 });
