@@ -28,14 +28,14 @@ import { transitionWorkItem } from "../core/lifecycle.ts";
 import type { RunEventPayloadJsonSchemaOptions } from "../core/provider-contract";
 import {
   deriveProposalDecision,
-  stageContinuationControlEvent,
-  type StageContinuationOperation,
   ordinaryStageStartIsAdmitted,
+  type StageContinuationOperation,
+  stageContinuationControlEvent,
+  stageEntryIsConsumed,
   stagePredecessorInteractionIsAdmitted,
   stageProviderBatchRejectionCode,
   stageRunInputRefusal,
   stageRunInteraction,
-  stageEntryIsConsumed,
   stageStartOwnerIsAdmitted,
   validateStageProviderTurn,
 } from "../core/stage-admission";
@@ -47,7 +47,6 @@ import {
   admitProductiveOpenCode,
   productiveInvocationFailure,
   productiveInvocationFailureClassification,
-  readAdmittedSessionModel,
   stopOpenCodeServer,
 } from "../shell/opencode.ts";
 import {
@@ -72,7 +71,6 @@ import {
 } from "./authority.ts";
 import {
   type BoundInstructionMethod,
-  hasInstructionBinding,
   instructionBindingEvidenceForRun,
   readInstructionBindingRoot,
   recordInstructionBinding,
@@ -81,10 +79,10 @@ import {
 } from "./instruction-binding";
 import {
   admittedProposalTuples,
+  adoptArtifactProposalUnlocked,
   hasUnresolvedArtifactProposal,
   proposalAdoptionRequest,
   proposalDisposition,
-  adoptArtifactProposalUnlocked,
   proveHeldAcceptedProposal,
   verifyStageProposalApplicability,
 } from "./proposal-publication.ts";
@@ -125,9 +123,9 @@ import {
 import {
   type CoordinatorRuntime,
   latchRuntimeInfrastructureFault,
+  pendingStageSave,
   requireRepositoryMutationAvailable,
   rethrowUnprovedInfrastructureFailure,
-  pendingStageSave,
   withRepositoryMutation,
   withWorkItemOperatorMutation,
 } from "./runtime.ts";
@@ -158,30 +156,18 @@ const toProjectMethod = (
   concerns: InstructionMethodV3["concerns"],
 ): InstructionMethodV3 => {
   if ("projectId" in method) return method;
-  if (method.model === undefined) {
-    throw new TypeError("new v3 instruction binding requires a Project-qualified model");
+  if (method.model === undefined || method.modelOrigin === undefined) {
+    throw new TypeError("new v3 instruction binding requires a Project-qualified model and origin");
   }
-  const modelOrigin =
-    method.modelOrigin === "ASSIGNMENT"
-      ? "PROJECT_ASSIGNMENT"
-      : method.modelOrigin === "INHERITED"
-        ? "PROJECT_DEFAULT"
-        : null;
-  if (modelOrigin === null) {
-    throw new TypeError("new v3 instruction binding requires a Project-qualified model origin");
-  }
+  // The strict selector already returns a ProjectMethodOrigin; no predecessor
+  // origin vocabulary is admitted or rewritten here.
   return {
-    kind: method.kind,
-    stage: method.stage,
-    role: method.role,
-    qa: method.qa,
+    ...method,
     projectId: workItem.projectId,
     repositoryRoot: workItem.repositoryRoot,
     concerns,
     model: method.model,
-    modelOrigin,
-    prompt: method.prompt,
-    skills: method.skills,
+    modelOrigin: method.modelOrigin,
   };
 };
 
@@ -298,32 +284,6 @@ const persistAndReactStageBatch = async (
   });
 };
 
-const retainedStageModel = async (
-  runtime: CoordinatorRuntime,
-  run: Run,
-  key: Readonly<{ kind: ReturnType<typeof workItemKindForSchema>; stage: PreSignoffStage; role: "STAGE"; qa: false }>,
-) => {
-  if (!hasInstructionBinding(runtime, run)) return null;
-  const method = resolveBoundInstructionMethod(runtime, run, null, key);
-  const active = runtime.activeProviders.get(run.id);
-  if (method.model !== undefined || active === undefined) {
-    return resolveRetainedModelForRun(runtime, run, null, key);
-  }
-  const current = getRun(runtime, run.id);
-  if (current.providerSessionId !== active.sessionId || runtime.activeProviderDrains.has(run.id)) {
-    throw new TypeError("legacy stage session no longer belongs to the Run");
-  }
-  const observed = await readAdmittedSessionModel(active.server, active.sessionId, active.cancellation.signal);
-  if (
-    runtime.activeProviders.get(run.id) !== active ||
-    runtime.activeProviderDrains.has(run.id) ||
-    getRun(runtime, run.id).providerSessionId !== active.sessionId
-  ) {
-    throw new TypeError("legacy stage session retired during readback");
-  }
-  return resolveRetainedModelForRun(runtime, run, null, key, observed);
-};
-
 /** The exact v5 reference grant of the Run's registered Project, never a global root set. */
 const projectReferenceRootsForRun = (runtime: CoordinatorRuntime, workItem: WorkItem): readonly string[] => {
   const config = readOrderConfig(runtime.stateRoot);
@@ -362,9 +322,12 @@ export const runStageTurn = async (
       role: "STAGE" as const,
       qa: false as const,
     };
-    let retainedModel: Awaited<ReturnType<typeof retainedStageModel>>;
+    let retainedModel: ReturnType<typeof resolveRetainedModelForRun>;
     try {
-      retainedModel = await retainedStageModel(runtime, run, key);
+      // A retained current Project-qualified selection is the only admission
+      // source; an unbound or unproved method is a typed refusal, never a live
+      // provider readback used to fill a historical model claim.
+      retainedModel = resolveRetainedModelForRun(runtime, run, null, key);
     } catch (error) {
       throw productiveInvocationFailure("PRECONDITION_FAILED", error);
     }
@@ -1092,7 +1055,6 @@ export const resolveAnchorlessStageBinding = (
       projectId: workItem.projectId,
       repositoryRoot: workItem.repositoryRoot,
       concernIds: workItem.concernIds,
-      configuredDefault: null,
       sha256Text,
     }).method,
   };
@@ -1288,7 +1250,6 @@ const prepareStageRunUnlocked = async (
               projectId: workItem.projectId,
               repositoryRoot: workItem.repositoryRoot,
               concernIds: workItem.concernIds,
-              configuredDefault: null,
               sha256Text,
             }).method,
           };

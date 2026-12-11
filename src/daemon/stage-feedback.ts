@@ -157,8 +157,9 @@ const stageFeedbackSectionHeaders = [
  * Read the original selected inputs from the captured productive request, not
  * from a current-selection reconstruction. The section grammar is the one
  * owned by renderStageFeedbackEvidence; a unique complete pair is required.
- * Older captures that legitimately rendered neither section return null and
- * are proved by the original historical no-selection rule instead.
+ * A capture that legitimately rendered neither section returns null and is
+ * classified by the current signed no-selection evidence rule instead; no
+ * predecessor payload interpretation is performed in ordinary runtime.
  */
 const readCapturedStageFeedback = (
   runtime: CoordinatorRuntime,
@@ -267,9 +268,10 @@ export const readStageConformanceFeedback = (
   const [causal, durable] =
     captured ??
     (() => {
-      // Older v2 captures omitted both sections. The original no-selection
-      // rule applies: the owning-stage attempts at that exact trigger carried
-      // no selected input and no answered durable-decision request.
+      // A captured turn legitimately carrying neither section is classified by
+      // the current signed no-selection rule: the owning-stage attempts at
+      // that exact trigger carry no selected input and no answered durable-
+      // decision request. No old-format payload conversion happens here.
       const [originalCausal, originalDurable] = stageDecisionEvidence(runtime, run, trigger.id);
       if (originalCausal.length !== 0 || originalDurable.length !== 0) {
         throw new TypeError("historical conformance lacks captured selection for non-empty feedback");

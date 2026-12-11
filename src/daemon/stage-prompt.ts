@@ -3,6 +3,7 @@ import { canonicalJson } from "../core/canonical.ts";
 import {
   type AdmittedArtifactProposalTuple,
   type ArtifactRef,
+  type InstructionMethodV3,
   type RunEvent,
   SignedTaskBlockJsonSchemaText,
   type StageCompletion,
@@ -16,7 +17,6 @@ import {
 } from "../core/work-item-source.ts";
 import { loadValidatedProjectManifest } from "../shell/project.ts";
 import type { ResolvedContext } from "./authority.ts";
-import type { BoundInstructionMethod } from "./instruction-binding.ts";
 import { renderArtifacts } from "./run-evidence";
 import { renderStageFeedbackEvidence } from "./stage-feedback";
 
@@ -31,7 +31,7 @@ export const stagePrompt = async (
   decisionEvidence: readonly RunEvent[] = [],
   adoptedDecisionArtifacts: readonly ArtifactRef[] = [],
   stateRoot?: string,
-  method: BoundInstructionMethod | null = null,
+  method: InstructionMethodV3 | null = null,
   admittedProposals: readonly AdmittedProposalTuple[] = [],
 ): Promise<string> => {
   const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
@@ -135,10 +135,9 @@ export const stagePrompt = async (
     .filter((value) => value.length > 0)
     .join("\n\n");
   if (method === null) return prompt;
-  // Render the exact bytes of the immutable bound Project method. The step
-  // prompt and skill markdown have one shape across retained v1/v2 and v3
-  // bindings; no global or markdown-default text is substituted for the
-  // selection recorded at Run binding.
+  // Render the exact bytes of the immutable bound Project-qualified method.
+  // No global or markdown-default text is substituted for the selection
+  // recorded at Run binding, and no predecessor grammar is reachable here.
   return `${prompt}\n\n${renderInstructionMethod({
     kind: method.kind,
     stage: method.stage,

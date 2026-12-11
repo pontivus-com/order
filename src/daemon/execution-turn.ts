@@ -123,7 +123,8 @@ const renderableInstructionMethod = (method: BoundInstructionMethod): Instructio
  * The exact admitted Run Project's v5 external-reference grant. Both fence
  * parts come from the Run's WorkItem (ProjectId and canonical Git root); an
  * installation-global or other Project's roots are never consulted. An absent
- * grant is fail-closed empty access, never a legacy/global fallback.
+ * grant is fail-closed empty access, never an installation-global or
+ * foreign-Project fallback.
  */
 const projectReferenceRootsForRun = (runtime: CoordinatorRuntime, workItem: WorkItem): readonly string[] => {
   const config = readOrderConfig(runtime.stateRoot);
@@ -319,7 +320,8 @@ export const startProviderForExecutionRun = async (
   workspace: string,
   protectedPaths: readonly RepositoryPath[] = [],
 ): Promise<ActiveProvider> => {
-  // D06.2/D06.3: admit the retained model or exact legacy proof, never the live default.
+  // D06.2/D06.3: admit the strict retained Project-qualified model only; an
+  // unbound or unproved method is a typed refusal, never the live default.
   const workItem = getWorkItem(runtime, run.workItemId);
   const approvalId = task.approvalId;
   if (

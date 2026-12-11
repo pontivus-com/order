@@ -336,6 +336,14 @@ describe("daemon control plane", () => {
       record.failurePhase === null &&
       record.exceptionMessage === null
     )).toBe(true);
+    // Retained task/QA/Retry binding: the single Project-qualified model and
+    // its immutable method stay bound across BUILDER, ordinary REVIEWER, the
+    // REMEDIATOR retry and the final QA-linked REVIEWER. No role, retry or QA
+    // turn re-resolves a current default or a foreign Project's selection.
+    const [builderDiagnostic, , remediatorDiagnostic, qaReviewerDiagnostic] = output.providerDiagnostics;
+    expect(builderDiagnostic?.modelId).toBe("glm-5.3-flash-free");
+    expect(remediatorDiagnostic?.modelId).toBe(builderDiagnostic?.modelId);
+    expect(qaReviewerDiagnostic?.modelId).toBe(builderDiagnostic?.modelId);
     expect(output.diagnosticsBeforeProviderEvents).toBe(true);
   });
 

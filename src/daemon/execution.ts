@@ -69,7 +69,8 @@ import { executeMutatingRun, executeReviewerRun, reviewFailureReaction } from ".
 import {
   type BoundInstructionMethod,
   findTaskInstructionBindingRoot,
-  legacyReferenceSelection,
+  isModelRef,
+  isProjectMethodOrigin,
   readInstructionBindingRoot,
   recordInstructionBinding,
   recordInstructionBindingReference,
@@ -104,30 +105,18 @@ const toProjectMethod = (
   concerns: InstructionMethodV3["concerns"],
 ): InstructionMethodV3 => {
   if ("projectId" in method) return method;
-  if (method.model === undefined) {
-    throw new TypeError("new v3 instruction binding requires a Project-qualified model");
+  if (method.model === undefined || method.modelOrigin === undefined) {
+    throw new TypeError("new v3 instruction binding requires a Project-qualified model and origin");
   }
-  const modelOrigin =
-    method.modelOrigin === "ASSIGNMENT"
-      ? "PROJECT_ASSIGNMENT"
-      : method.modelOrigin === "INHERITED"
-        ? "PROJECT_DEFAULT"
-        : null;
-  if (modelOrigin === null) {
-    throw new TypeError("new v3 instruction binding requires a Project-qualified model origin");
-  }
+  // The strict selector already returns a ProjectMethodOrigin; no predecessor
+  // origin vocabulary is admitted or rewritten here.
   return {
-    kind: method.kind,
-    stage: method.stage,
-    role: method.role,
-    qa: method.qa,
+    ...method,
     projectId: workItem.projectId,
     repositoryRoot: workItem.repositoryRoot,
     concerns,
     model: method.model,
-    modelOrigin,
-    prompt: method.prompt,
-    skills: method.skills,
+    modelOrigin: method.modelOrigin,
   };
 };
 
@@ -145,29 +134,29 @@ const bindInstructionMethodsForExecutionRun = (
   const role = run.role as Exclude<RunRole, "STAGE">;
   if (root !== null) {
     const retained = readInstructionBindingRoot(runtime, root.root, approval.id);
-    const key = { kind, stage: "EXECUTION" as const, role, qa };
     const method = retained.methods.find(
       (candidate) =>
-        candidate.kind === kind && candidate.stage === key.stage && candidate.role === role && candidate.qa === qa,
+        candidate.kind === kind && candidate.stage === "EXECUTION" && candidate.role === role && candidate.qa === qa,
     );
-    if (method === undefined) throw new TypeError("retained root has no admitted role method");
-    const legacy = method.model === undefined ? legacyReferenceSelection(runtime, run, approval.id, key) : undefined;
-    recordInstructionBindingReference(
-      runtime,
-      run,
-      {
-        workItemId: workItem.id,
-        approvalId: approval.id,
-        executionTaskId: task.id,
-        rootRunId: root.root.id,
-        binding: root.ref,
-        kind,
-        stage: "EXECUTION",
-        role,
-        qa,
-      },
-      legacy,
-    );
+    if (
+      method === undefined ||
+      !("projectId" in method) ||
+      !isModelRef(method.model) ||
+      !isProjectMethodOrigin(method.modelOrigin)
+    ) {
+      throw new TypeError("retained root has no admitted Project-qualified role method");
+    }
+    recordInstructionBindingReference(runtime, run, {
+      workItemId: workItem.id,
+      approvalId: approval.id,
+      executionTaskId: task.id,
+      rootRunId: root.root.id,
+      binding: root.ref,
+      kind,
+      stage: "EXECUTION",
+      role,
+      qa,
+    });
     return;
   }
   const instructions = readAgentInstructionsState(runtime.stateRoot);
@@ -184,7 +173,6 @@ const bindInstructionMethodsForExecutionRun = (
         projectId: workItem.projectId,
         repositoryRoot: workItem.repositoryRoot,
         concernIds,
-        configuredDefault: null,
         sha256Text,
       }).method,
       workItem,

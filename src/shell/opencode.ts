@@ -5,9 +5,9 @@ import { OpenCode, type OpenCodeClient, type PermissionRule, type SessionInfo } 
 import { canonicalJson } from "../core/canonical.ts";
 import {
   type ArtifactRef,
+  type InstructionModelOrigin as CoreInstructionModelOrigin,
   type ExecutionTask,
-  type ModelSelectionOrigin,
-  ModelSelectionOriginSchema,
+  InstructionModelOriginSchema,
   type OpenCodeAccount,
   type OpenCodeAccountId,
   OpenCodeAccountIdSchema,
@@ -112,7 +112,7 @@ export type OpenCodeServer = Readonly<{
 }>;
 
 /** Origin of an effective instruction model selection retained for a Run (D06.2). */
-export type InstructionModelOrigin = ModelSelectionOrigin;
+export type InstructionModelOrigin = CoreInstructionModelOrigin;
 
 /**
  * The exact effective model selection retained at a Run's D05.3 binding point.
@@ -137,7 +137,7 @@ export const requireSelectedInstructionModel = (
 ): VerifiedInstructionModel | null => {
   if (value === undefined || value === null) return null;
   const model = OpenCodeModelRefSchema.parse(value.model);
-  const origin = ModelSelectionOriginSchema.parse(value.modelOrigin ?? value.origin);
+  const origin = InstructionModelOriginSchema.parse(value.modelOrigin ?? value.origin);
   if (value.modelOrigin !== undefined && value.origin !== undefined && value.modelOrigin !== value.origin) {
     throw new TypeError("retained instruction model origins disagree");
   }
@@ -864,23 +864,6 @@ export const requireSessionBinding = (
     throw new TypeError("OpenCode session did not retain the exact permission profile");
   }
   return { providerID: session.model.providerID, id: session.model.id };
-};
-
-/** Read the exact still-live session without switching its model or permissions. */
-export const readAdmittedSessionModel = async (
-  server: OpenCodeServer,
-  sessionID: string,
-  cancellationSignal?: AbortSignal,
-): Promise<OpenCodeModelRef> => {
-  const binding = server.binding;
-  if (binding === null || binding.sessionId !== sessionID) {
-    throw new TypeError("legacy model readback has no exact admitted session");
-  }
-  const timeout = AbortSignal.timeout(startupTimeoutMillis);
-  const signal = cancellationSignal === undefined ? timeout : AbortSignal.any([timeout, cancellationSignal]);
-  const observed = await server.client.session.get({ sessionID }, { signal });
-  if (observed.id !== sessionID) throw new TypeError("legacy model readback belongs to another session");
-  return requireSessionBinding(observed, server.model, binding.permissions);
 };
 
 export type ProductiveInvocationClassification = Extract<

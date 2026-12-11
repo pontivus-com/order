@@ -5,6 +5,8 @@ import {
   EvidencePathSchema,
   type EvidenceRef,
   evidenceRefsInPayload,
+  type HistoricalRunProvenanceV1,
+  HistoricalRunProvenanceV1Schema,
   type ProviderDiagnosticRecord,
   ProviderDiagnosticRecordSchema,
   type Run,
@@ -13,6 +15,8 @@ import {
   type RunEventPayload,
   RunEventPayloadSchema,
   type RunId,
+  RunIdSchema,
+  Sha256Schema,
   StageProviderBatchAdmissionDiagnosticSchema,
   type StageProviderBatchRejectionCode,
   type WorkItem,
@@ -20,6 +24,12 @@ import {
 import { readArtifactBytes, verifyOrderAuthorityBytes } from "../shell/authority-bytes.ts";
 import { productiveInvocationFailure } from "../shell/opencode.ts";
 import { observeRunEvidenceBytes, sha256, writeRunEvidenceBytes } from "../shell/runtime.ts";
+import {
+  loadApprovalsForWorkItem,
+  loadRunsForWorkItem,
+  loadTaskStatesForApproval,
+  loadWorkItems,
+} from "../shell/sqlite.ts";
 import { appendRunEvent, getRunEvent, listRunEvents } from "./run.ts";
 import { type CoordinatorRuntime, requireRuntimeInfrastructureSound } from "./runtime.ts";
 
@@ -380,4 +390,104 @@ export const recordProviderDiagnostics = (
     evidence,
   });
   return evidence;
+};
+
+const HISTORICAL_PROVENANCE_PATH = "instructions/historical-provenance.v1.json";
+
+function unprovable(detail: string): never {
+  throw new TypeError(`HISTORICAL_INSPECTION_UNAVAILABLE: ${detail}`);
+}
+
+/**
+ * Verify an original source EvidenceRef as opaque, SHA-checked bytes of its
+ * producing Run. No old decoding, reinterpretation or evidence GET bypass is
+ * performed here; the existing no-follow, same-Run evidence reader owns bytes.
+ */
+const verifyOriginalEvidence = (
+  runtime: CoordinatorRuntime,
+  original: Readonly<HistoricalRunProvenanceV1["originalRoot"]>,
+): void => {
+  const linked = evidenceRefAtPath(runtime, original.runId, original.ref.relativePath);
+  if (linked === null || canonicalJson(linked) !== canonicalJson(original.ref)) {
+    unprovable(`original ${original.kind} EvidenceRef is not persisted by its producing Run`);
+  }
+  // Hash-verified read without decoding or interpreting the historical bytes.
+  readEvidenceRef(runtime, original.runId, original.ref);
+};
+
+/**
+ * Read the fixed current-format historical provenance carrier for one Run.
+ * The independent SHA anchor comes only from that Run's SQLite v6 column;
+ * absent, disputed or corrupt data fails closed. Historical inspection never
+ * authorizes continuation and never rebinds a pre-v3 Run.
+ */
+export const readHistoricalRunProvenance = (runtime: CoordinatorRuntime, run: Run): HistoricalRunProvenanceV1 => {
+  const anchorRow = runtime.database
+    .query("SELECT historicalProvenanceSha256 FROM runs WHERE id = ?1;")
+    .get(RunIdSchema.parse(run.id));
+  if (anchorRow === null || anchorRow === undefined) unprovable("Run does not exist");
+  const anchorValue = (anchorRow as Readonly<Record<string, unknown>>).historicalProvenanceSha256;
+  if (anchorValue === null || anchorValue === undefined) {
+    unprovable("Run has no historical provenance anchor");
+  }
+  const anchor = Sha256Schema.parse(anchorValue);
+  const path = EvidencePathSchema.parse(HISTORICAL_PROVENANCE_PATH);
+  const bytes = observeRunEvidenceBytes(runtime.stateRoot, run.id, path);
+  if (bytes === null) unprovable("historical provenance carrier is absent");
+  if (sha256(bytes) !== anchor) unprovable("historical provenance carrier SHA disagrees with its Run anchor");
+  const parsed: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  const value = HistoricalRunProvenanceV1Schema.parse(parsed);
+  if (canonicalJson(value) + "\n" !== new TextDecoder("utf-8", { fatal: true }).decode(bytes)) {
+    unprovable("historical provenance carrier is not the canonical serialized document");
+  }
+
+  // Run, WorkItem, root, Approval and role/method identity must be exact.
+  const workItem = loadWorkItems(runtime.database).find((candidate) => candidate.id === run.workItemId);
+  if (workItem === undefined) unprovable("historical provenance Run has no WorkItem");
+  if (
+    value.runId !== run.id ||
+    value.workItemId !== run.workItemId ||
+    value.projectId !== workItem.projectId ||
+    value.repositoryRoot !== workItem.repositoryRoot ||
+    value.stage !== run.stage ||
+    value.role !== run.role ||
+    value.attempt !== run.attempt ||
+    value.baselineCommit !== run.baselineCommit ||
+    value.executionTaskId !== run.executionTaskId
+  ) {
+    unprovable("historical provenance carrier identity disagrees with its Run");
+  }
+  const expectedApprovalId = (() => {
+    if (run.role === "STAGE" && run.executionTaskId === null) return null;
+    if (run.executionTaskId === null || run.role === "STAGE") {
+      unprovable("historical provenance Run has no valid task owner");
+    }
+    const approvals = loadApprovalsForWorkItem(runtime.database, run.workItemId).filter((approval) =>
+      loadTaskStatesForApproval(runtime.database, approval.id).some(([taskId]) => taskId === run.executionTaskId),
+    );
+    if (approvals.length !== 1 || approvals[0]?.baselineCommit !== run.baselineCommit) {
+      unprovable("historical provenance Run has no unique original Approval");
+    }
+    return approvals[0]!.id;
+  })();
+  if (value.approvalId !== expectedApprovalId) unprovable("historical provenance Approval identity disagrees");
+
+  const roots = loadRunsForWorkItem(runtime.database, run.workItemId).filter(
+    (candidate) => candidate.id === value.rootRunId && candidate.attempt < run.attempt,
+  );
+  if (roots.length !== 1 || value.originalRoot.runId !== value.rootRunId) {
+    unprovable("historical provenance lacks a unique causal root");
+  }
+  if (value.triggerEventId !== null) {
+    const trigger = getRunEvent(runtime, value.triggerEventId);
+    if (trigger.runId !== run.id) unprovable("historical provenance trigger belongs to another Run");
+  }
+
+  verifyOriginalEvidence(runtime, value.originalRoot);
+  if (value.originalReference !== null) verifyOriginalEvidence(runtime, value.originalReference);
+  for (const original of value.providerEvidence) verifyOriginalEvidence(runtime, original);
+  if (value.modelProof.status === "PROVED") {
+    for (const original of value.modelProof.evidence) verifyOriginalEvidence(runtime, original);
+  }
+  return value;
 };

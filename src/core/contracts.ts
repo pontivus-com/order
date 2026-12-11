@@ -2614,3 +2614,52 @@ export const RunInstructionProvenanceSchema = z.strictObject({
   skillIds: z.array(NonEmptyNoNulStringSchema).readonly(),
 });
 export type RunInstructionProvenance = Readonly<z.infer<typeof RunInstructionProvenanceSchema>>;
+
+// --- P6 §35.12: current read-only historical Run inspection carrier ---
+
+/** Opaque locator of an original persisted EvidenceRef; never an old payload decode. */
+export const HistoricalOriginalEvidenceSchema = z.strictObject({
+  runId: RunIdSchema,
+  kind: z.enum(["ROOT", "REFERENCE", "PREPARED", "SUBMITTED", "SESSION", "REPAIR", "DIAGNOSTIC"]),
+  ref: EvidenceRefSchema,
+});
+
+export const HistoricalModelProofSchema = z.discriminatedUnion("status", [
+  z.strictObject({
+    status: z.literal("PROVED"),
+    model: OpenCodeModelRefSchema,
+    source: z.enum(["PREPARED", "CONFIRMED_SESSION", "CONFIRMED_DIAGNOSTIC"]),
+    evidence: z.array(HistoricalOriginalEvidenceSchema).min(1).readonly(),
+  }),
+  z.strictObject({
+    status: z.literal("UNKNOWN"),
+    reason: z.enum(["NEVER_RECORDED", "NO_CONFIRMED_SELECTION"]),
+  }),
+]);
+
+/**
+ * The strict current carrier for a verified converted historical Run. This is
+ * current vocabulary at the read-only inspection owner, not a runtime grammar
+ * for any old binding, provider or instruction payload.
+ */
+export const HistoricalRunProvenanceV1Schema = z.strictObject({
+  kind: z.literal("HISTORICAL_NONPRODUCTIVE"),
+  version: z.literal(1),
+  runId: RunIdSchema,
+  workItemId: WorkItemIdSchema,
+  projectId: ProjectIdSchema,
+  repositoryRoot: AbsoluteDirectoryPathSchema,
+  approvalId: ApprovalIdSchema.nullable(),
+  executionTaskId: ExecutionTaskIdSchema.nullable(),
+  stage: WorkStageSchema,
+  role: RunRoleSchema,
+  attempt: z.number().int().positive(),
+  baselineCommit: GitCommitSchema,
+  triggerEventId: RunEventIdSchema.nullable(),
+  rootRunId: RunIdSchema,
+  originalRoot: HistoricalOriginalEvidenceSchema,
+  originalReference: HistoricalOriginalEvidenceSchema.nullable(),
+  providerEvidence: z.array(HistoricalOriginalEvidenceSchema).readonly(),
+  modelProof: HistoricalModelProofSchema,
+});
+export type HistoricalRunProvenanceV1 = Readonly<z.infer<typeof HistoricalRunProvenanceV1Schema>>;

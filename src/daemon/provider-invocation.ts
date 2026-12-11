@@ -1,4 +1,7 @@
 import { canonicalJson } from "../core/canonical.ts";
+// The two codecs below are the single produced v2 grammars. PREPARED and
+// SUBMITTED producers and exact trigger/track evidence stay intact; there is
+// no alternative v1 acceptance path in ordinary runtime.
 import {
   type ApprovalId,
   type EvidenceRef,
@@ -11,7 +14,6 @@ import {
   type RunEventId,
   type RunId,
 } from "../core/contracts.ts";
-import { withTransaction } from "../shell/sqlite.ts";
 import {
   formatRepairPrompt,
   formatRepairPromptId,
@@ -20,6 +22,7 @@ import {
   type ProviderOutputProjection,
   productiveRequestText,
 } from "../shell/opencode-turn.ts";
+import { withTransaction } from "../shell/sqlite.ts";
 import { assertCapturedModel, assertProviderProjectModel, type RetainedModelSelection } from "./instruction-binding.ts";
 import { appendRunEvent, getRun, getRunEvent, listRunEvents } from "./run.ts";
 import {
