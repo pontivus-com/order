@@ -6,10 +6,7 @@ import {
   ActivateOpenCodeAccountSchema,
   type AgentInstructionsConfigV3,
   AgentInstructionsConfigV3Schema,
-  type AgentInstructionsPut,
-  AgentInstructionsPutSchema,
-  type AgentInstructionsState,
-  AgentInstructionsStateSchema,
+  AgentInstructionsV3PutSchema,
   type Approval,
   ApprovalSchema,
   type ArtifactRef,
@@ -39,6 +36,7 @@ import {
   ExpectedHashWorkItemBodyWriteSchema,
   type ExpectedHashWriteResult,
   ExpectedHashWriteResultSchema,
+  HistoricalRunProvenanceV1Schema,
   type InstallationReadiness,
   InstallationReadinessSchema,
   InstructionModelReadinessSchema,
@@ -52,8 +50,6 @@ import {
   OpenCodeAccountStateSchema,
   type OpenCodeModelRef,
   OpenCodeModelRefSchema,
-  type OrderConfigState,
-  OrderConfigStateSchema,
   type OrderConfigV5State,
   OrderConfigV5StateSchema,
   type OrderHttpError,
@@ -80,6 +76,8 @@ import {
   type RunEventId,
   RunEventSchema,
   type RunId,
+  RunIdSchema,
+  RunInstructionProvenanceSchema,
   RunSchema,
   type SetWorkItemArchived,
   SetWorkItemArchivedSchema,
@@ -669,15 +667,21 @@ export const readEvidence = async (runId: RunId, relativePath: string): Promise<
     ).arrayBuffer(),
   );
 
-export const getOrderConfigState = async (): Promise<OrderConfigState> =>
-  OrderConfigStateSchema.parse(await json("/api/settings/config"));
+export const getOrderConfigV5State = async (): Promise<OrderConfigV5State> =>
+  OrderConfigV5StateSchema.parse(await json("/api/settings/config"));
 
-export const getAgentInstructionsState = async (): Promise<AgentInstructionsState> =>
-  AgentInstructionsStateSchema.parse(await json("/api/settings/agent-instructions"));
+/**
+ * S-05/LEG-I04: the one authenticated retained-model inspection. The daemon
+ * serves exactly one strict object — the current Project-effective
+ * RunInstructionProvenance or the anchored HistoricalRunProvenanceV1 carrier —
+ * never an array and never predecessor binding/provider bytes.
+ */
+export const RunModelSelectionSchema = z.union([RunInstructionProvenanceSchema, HistoricalRunProvenanceV1Schema]);
+export type RunModelSelection = Readonly<z.infer<typeof RunModelSelectionSchema>>;
 
-export const putAgentInstructions = async (input: AgentInstructionsPut): Promise<AgentInstructionsState> =>
-  AgentInstructionsStateSchema.parse(
-    await json("/api/settings/agent-instructions", mutation("PUT", AgentInstructionsPutSchema.parse(input))),
+export const getRunModelSelection = async (runId: RunId): Promise<RunModelSelection> =>
+  RunModelSelectionSchema.parse(
+    await json(`/api/runs/${encodeURIComponent(RunIdSchema.parse(runId))}/evidence?view=model-selection`),
   );
 
 /**
@@ -723,10 +727,13 @@ export const putProjectAgentInstructions = async (
   ProjectInstructionStateSchema.parse(
     await json(
       "/api/settings/agent-instructions",
-      mutation("PUT", {
-        configuration: AgentInstructionsConfigV3Schema.parse(configuration),
-        expectedSha256: Sha256Schema.parse(expectedSha256),
-      }),
+      mutation(
+        "PUT",
+        AgentInstructionsV3PutSchema.parse({
+          configuration: AgentInstructionsConfigV3Schema.parse(configuration),
+          expectedSha256: Sha256Schema.parse(expectedSha256),
+        }),
+      ),
     ),
   );
 

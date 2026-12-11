@@ -5,7 +5,6 @@ import type { ReactNode } from "react";
 import {
   type ArtifactRef,
   MarkdownTextSchema,
-  OrderConfigV5StateSchema,
   type Run,
   type RunEvent,
   type Sha256,
@@ -192,7 +191,7 @@ export const ReadinessWorkspace = ({
   // repository yields no Project recovery link and no global fallback.
   const configQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsConfig,
-    queryFn: api.getOrderConfigState,
+    queryFn: api.getOrderConfigV5State,
   });
   const repositoriesQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsRepositories,
@@ -203,10 +202,10 @@ export const ReadinessWorkspace = ({
     queryFn: api.getInstallationReadiness,
   });
   const projectRecoveryTarget: ProjectRecoveryTarget | null = (() => {
-    const parsed = OrderConfigV5StateSchema.safeParse(configQuery.data);
+    const state = configQuery.data;
     const repositories = repositoriesQuery.data;
-    if (!parsed.success || repositories === undefined) return null;
-    const exact = installedProjects(parsed.data.config, repositories).filter(
+    if (state === undefined || repositories === undefined) return null;
+    const exact = installedProjects(state.config, repositories).filter(
       (row) => row.projectId === workItem.projectId && row.status === "READY",
     );
     return exact.length === 1 ? { projectId: exact[0]!.projectId, repositoryRoot: exact[0]!.repositoryRoot } : null;

@@ -11,7 +11,6 @@ import {
   type ExpectedHashWriteResult,
   type InstructionAssignmentV3,
   type InstructionConditionalV3,
-  OrderConfigV5StateSchema,
   type ProjectId,
   type ProjectWorkflowSettings,
   type Sha256,
@@ -142,7 +141,7 @@ export const WorkflowsSettings = ({
   });
   const configQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsConfig,
-    queryFn: api.getOrderConfigState,
+    queryFn: api.getOrderConfigV5State,
   });
   const repositoriesQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsRepositories,
@@ -155,12 +154,12 @@ export const WorkflowsSettings = ({
 
   // Exact identity + READY registration + canonical Git root are rechecked
   // before editing and before every Save; ATTENTION/disconnected/reused ids
-  // stay read-only recovery.
-  const configState = OrderConfigV5StateSchema.safeParse(configQuery.data);
+  // stay read-only recovery. The strict v5 client already parsed the daemon
+  // state; a failed parse is a query error, not unloaded configuration.
   const installed =
-    !configState.success || repositoriesQuery.data === undefined
+    configQuery.data === undefined || repositoriesQuery.data === undefined
       ? null
-      : exactInstalledProject(configState.data.config, repositoriesQuery.data, projectId, repositoryRoot);
+      : exactInstalledProject(configQuery.data.config, repositoriesQuery.data, projectId, repositoryRoot);
   const exactProject = installed?.status === "READY" ? installed : null;
 
   const concerns = useMemo(() => {
@@ -235,7 +234,6 @@ export const WorkflowsSettings = ({
         role: activeAssignment.role,
         qa: activeAssignment.qa,
         concernIds: concerns,
-        configuredDefault: null,
         sha256Text: previewSha256Text,
       });
     } catch {
@@ -551,13 +549,15 @@ export const WorkflowsSettings = ({
   const missingRequired = (defaultAssignment?.required ?? []).filter(
     (id) => skillOptions.some((item) => item.value === id) && !required.includes(id),
   );
-  const missingConditional = (defaultAssignment?.conditional ?? []).filter(
-    (reference) =>
+  const missingConditional = (defaultAssignment?.conditional ?? []).filter((reference) => {
+    const referenceConcern = "concernId" in reference ? reference.concernId : "";
+    return (
       reference.projectId === projectId &&
-      concerns.includes(reference.concernId) &&
+      (referenceConcern === "" || concerns.includes(referenceConcern)) &&
       skillOptions.some((item) => item.value === reference.skillId) &&
-      !conditional.some((item) => sameReference(item, reference)),
-  );
+      !conditional.some((item) => sameReference(item, reference))
+    );
+  });
 
   const groups: readonly WorkbenchFormGroup[] =
     activeAssignment === null || effectiveAssignment === null
@@ -761,7 +761,7 @@ export const WorkflowsSettings = ({
               },
               ...missingConditional.map((reference) => ({
                 id: `default:${referenceKey(reference)}`,
-                label: `Add shipped default: ${reference.skillId} · ${reference.projectId} · ${reference.concernId}`,
+                label: `Add shipped default: ${reference.skillId} · ${reference.projectId} · ${"concernId" in reference ? reference.concernId : "project-wide"}`,
                 onInvoke: () =>
                   updateAssignment({
                     ...effectiveAssignment,
@@ -926,11 +926,34 @@ export const WorkflowsSettings = ({
                 }
               />
             ) : null}
-            {stateQuery.isError ? (
+            {configQuery.isError ? (
               <WorkbenchNotice
                 tone="danger"
                 title="Project configuration unavailable"
+                description={errorText(configQuery.error)}
+                action={
+                  <WorkbenchAction
+                    label="Retry project configuration"
+                    onClick={() => {
+                      void configQuery.refetch();
+                    }}
+                  />
+                }
+              />
+            ) : null}
+            {stateQuery.isError ? (
+              <WorkbenchNotice
+                tone="danger"
+                title="Project instructions unavailable"
                 description={errorText(stateQuery.error)}
+                action={
+                  <WorkbenchAction
+                    label="Retry project instructions"
+                    onClick={() => {
+                      void stateQuery.refetch();
+                    }}
+                  />
+                }
               />
             ) : null}
             {modelsQuery.isError || configQuery.isError ? (

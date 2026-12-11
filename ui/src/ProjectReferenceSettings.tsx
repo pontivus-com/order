@@ -2,7 +2,7 @@ import { TextArea } from "@astryxdesign/core/TextArea";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import { type AbsoluteDirectoryPath, OrderConfigV5StateSchema, type ProjectId } from "../../src/core/contracts.ts";
+import type { AbsoluteDirectoryPath, ProjectId } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchFacts } from "./primitives/WorkbenchFacts.tsx";
@@ -41,7 +41,7 @@ export const ProjectReferenceSettings = ({
 
   const configQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsConfig,
-    queryFn: api.getOrderConfigState,
+    queryFn: api.getOrderConfigV5State,
   });
   const repositoriesQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsRepositories,
@@ -51,10 +51,9 @@ export const ProjectReferenceSettings = ({
   // The exact ProjectId + canonical-root fence is the sole S-05/a installed
   // Project view. A reused id at another root, an ATTENTION registration or a
   // disconnected repository resolves to null/unready and stays read-only.
-  // The daemon serves the strict v5 state; validate it through the canonical
-  // v5 schema before reading a Project grant. No legacy global field is used.
-  const configState = OrderConfigV5StateSchema.safeParse(configQuery.data);
-  const config = configState.success ? configState.data : null;
+  // The strict v5 client already parsed the daemon state; a failed parse is a
+  // query error (shown below), never silently treated as unloaded configuration.
+  const config = configQuery.data ?? null;
   const installed =
     config === null || repositoriesQuery.data === undefined
       ? null
@@ -65,19 +64,19 @@ export const ProjectReferenceSettings = ({
   const referenceStale = referenceBase !== null && config !== null && config.sha256 !== referenceBase.sha256;
 
   useEffect(() => {
-    const parsed = OrderConfigV5StateSchema.safeParse(configQuery.data);
-    if (!parsed.success || repositoriesQuery.data === undefined) return;
-    const exact = exactInstalledProject(parsed.data.config, repositoriesQuery.data, projectId, repositoryRoot);
-    if (exact === null || exact.status !== "READY" || parsed.data.sha256 === referenceBase?.sha256) return;
+    const currentState = configQuery.data;
+    if (currentState === undefined || repositoriesQuery.data === undefined) return;
+    const exact = exactInstalledProject(currentState.config, repositoriesQuery.data, projectId, repositoryRoot);
+    if (exact === null || exact.status !== "READY" || currentState.sha256 === referenceBase?.sha256) return;
     if (referenceDirty || referenceConflict) {
       setReferenceConflict(true);
       return;
     }
-    const current = parsed.data.config.projectReferences.find(
+    const current = currentState.config.projectReferences.find(
       (row) => row.projectId === projectId && row.repositoryRoot === repositoryRoot,
     );
     const text = (current?.referenceRoots ?? []).join("\n");
-    setReferenceBase({ sha256: parsed.data.sha256, text });
+    setReferenceBase({ sha256: currentState.sha256, text });
     setReferenceRootsText(text);
   }, [
     configQuery.data,
@@ -140,6 +139,15 @@ export const ProjectReferenceSettings = ({
             tone="danger"
             title="Project configuration unavailable"
             description={errorText(configQuery.error ?? repositoriesQuery.error)}
+            action={
+              <WorkbenchAction
+                label="Retry project configuration"
+                onClick={() => {
+                  void configQuery.refetch();
+                  void repositoriesQuery.refetch();
+                }}
+              />
+            }
           />
         }
       />
@@ -225,13 +233,13 @@ export const ProjectReferenceSettings = ({
                   <WorkbenchAction
                     label="Reload reference roots"
                     onClick={() => {
-                      const parsed = OrderConfigV5StateSchema.safeParse(configQuery.data);
-                      if (!parsed.success) return;
-                      const currentGrant = parsed.data.config.projectReferences.find(
+                      const currentState = configQuery.data;
+                      if (currentState === undefined) return;
+                      const currentGrant = currentState.config.projectReferences.find(
                         (row) => row.projectId === projectId && row.repositoryRoot === repositoryRoot,
                       );
                       const text = (currentGrant?.referenceRoots ?? []).join("\n");
-                      setReferenceBase({ sha256: parsed.data.sha256, text });
+                      setReferenceBase({ sha256: currentState.sha256, text });
                       setReferenceRootsText(text);
                       setReferenceConflict(false);
                       saveReferences.reset();

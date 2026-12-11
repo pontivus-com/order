@@ -1,25 +1,23 @@
 import { type ProjectEffectiveMethodInput, previewProjectEffectiveMethod } from "../../src/core/agent-instructions.ts";
 import {
+  type AbsoluteDirectoryPath,
   type EvidencePath,
   type EvidenceRef,
+  type HistoricalRunProvenanceV1,
   type InstructionAssignment,
-  type InstructionBinding,
-  type InstructionBindingReference,
-  InstructionBindingReferenceSchema,
-  InstructionBindingSchema,
-  type InstructionMethod,
   type InstructionModelReadiness,
   type OpenCodeModelRef,
+  type ProjectId,
   type ProviderPreparedRequest,
   ProviderPreparedRequestSchema,
   type ProviderSubmission,
   ProviderSubmissionSchema,
-  type Run,
   type RunEvent,
-  type RunRole,
+  type RunId,
+  type RunInstructionProvenance,
 } from "../../src/core/contracts.ts";
 
-// D05.3a/D05.4a binding and turn evidence is linked only by Order-owned
+// D05.3a/D05.4a turn evidence is linked only by Order-owned
 // PROVIDER_DIAGNOSTICS_RECORDED events. The browser inspects exactly those
 // references; it never guesses an evidence path or reads an unlinked file.
 export const instructionBindingPath = "instructions/binding.json";
@@ -80,72 +78,21 @@ const parseEvidenceJson = <T>(bytes: Uint8Array, schema: { parse(value: unknown)
   }
 };
 
-export const parseInstructionBindingEvidence = (bytes: Uint8Array): InstructionBinding | null =>
-  parseEvidenceJson(bytes, InstructionBindingSchema);
-
-export const parseInstructionBindingReferenceEvidence = (bytes: Uint8Array): InstructionBindingReference | null =>
-  parseEvidenceJson(bytes, InstructionBindingReferenceSchema);
-
+// Current produced provider turn evidence (v2 only). Historical binding,
+// reference and provider bytes are never decoded here; they are inspected
+// through the one anchored current HistoricalRunProvenanceV1 projection.
 export const parsePreparedRequestEvidence = (bytes: Uint8Array): ProviderPreparedRequest | null =>
   parseEvidenceJson(bytes, ProviderPreparedRequestSchema);
 
 export const parseProviderSubmissionEvidence = (bytes: Uint8Array): ProviderSubmission | null =>
   parseEvidenceJson(bytes, ProviderSubmissionSchema);
 
-export const validInstructionBindingReference = (
-  reference: InstructionBindingReference,
-  run: Pick<Run, "id" | "workItemId" | "executionTaskId">,
-): boolean =>
-  reference.runId === run.id &&
-  reference.rootRunId !== run.id &&
-  reference.workItemId === run.workItemId &&
-  reference.executionTaskId === run.executionTaskId;
-
-export const validInstructionBindingRoot = (
-  binding: InstructionBinding,
-  run: Pick<Run, "id" | "workItemId" | "executionTaskId" | "baselineCommit">,
-): boolean =>
-  binding.runId === run.id &&
-  binding.workItemId === run.workItemId &&
-  binding.executionTaskId === run.executionTaskId &&
-  binding.baselineCommit === run.baselineCommit;
-
-export type BoundInstructionMethodKey = Readonly<{
-  kind: string | null;
-  stage: string | null;
-  role: RunRole | null;
-  qa: boolean | null;
-}>;
-
-// A null component is genuinely unknown in an observed binding, so it is not
-// asserted rather than being guessed from a newer default configuration.
-export const boundInstructionMethods = (
-  methods: readonly InstructionMethod[],
-  key: BoundInstructionMethodKey,
-): readonly InstructionMethod[] =>
-  methods.filter(
-    (method) =>
-      (key.kind === null || method.kind === key.kind) &&
-      (key.stage === null || method.stage === key.stage) &&
-      (key.role === null || method.role === key.role) &&
-      (key.qa === null || method.qa === key.qa),
-  );
-
-export const boundMethodKeyLabel = (method: InstructionMethod): string =>
-  `${method.kind} · ${method.stage} · ${method.role} · ${method.qa ? "QA" : "Ordinary"}`;
-
-export const boundSkillSelectionLabel = (skill: InstructionMethod["skills"][number]): string =>
-  skill.selection === "REQUIRED"
-    ? "Required"
-    : `Conditional · ${skill.matches.map((match) => `${match.projectId}/${match.concernId}`).join(", ") || "no recorded matches"}`;
-
 export const providerSubmissionLabel = (status: ProviderSubmission["status"] | null): string =>
   status === "CONFIRMED" ? "Confirmed" : status === "UNCONFIRMED" ? "Unconfirmed" : "Unrecorded";
 
 // D06.1/D06.4 — bounded per-assignment model reference. These are structural
-// views of the frozen configuration/evidence interface; no new query, endpoint
-// or schema is introduced here. An absent entry means inherit the centralized
-// `OrderConfig.model`; no default document is invented for shipped bytes.
+// views of the frozen current v3 configuration/readiness interface; no new
+// query, endpoint or schema is introduced here.
 export type AssignmentModelKey = Readonly<Pick<InstructionAssignment, "kind" | "stage" | "role" | "qa">>;
 export type AssignmentModelEntry = Readonly<AssignmentModelKey & { readonly model: OpenCodeModelRef }>;
 export type ModelSelectionView = Readonly<{
@@ -153,7 +100,7 @@ export type ModelSelectionView = Readonly<{
 }>;
 export type EffectiveModelSelection = Readonly<{
   readonly model: OpenCodeModelRef | null;
-  readonly origin: "INHERITED" | "ASSIGNMENT" | "LEGACY_PROVEN" | "LEGACY_DEFAULT" | null;
+  readonly origin: "INHERITED" | "ASSIGNMENT" | "PROJECT_ASSIGNMENT" | "PROJECT_DEFAULT" | "NONE" | null;
 }>;
 
 export const assignmentModelKeyOf = (key: AssignmentModelKey): string =>
@@ -170,16 +117,22 @@ export const modelRefKey = (model: OpenCodeModelRef): string => JSON.stringify([
 export const modelRefLabel = (model: OpenCodeModelRef | null): string =>
   model === null ? "Not configured" : `${model.providerID} / ${model.id}`;
 
-export const modelOriginLabel = (origin: EffectiveModelSelection["origin"]): string =>
-  origin === "ASSIGNMENT"
-    ? "Explicit assignment"
-    : origin === "INHERITED"
-      ? "Inherited · centralized default"
-      : origin === "LEGACY_PROVEN"
-        ? "Legacy · proven prior model"
-        : origin === "LEGACY_DEFAULT"
-          ? "Legacy · new role default"
-          : "Unresolved";
+export const modelOriginLabel = (origin: EffectiveModelSelection["origin"]): string => {
+  switch (origin) {
+    case "ASSIGNMENT":
+      return "Explicit assignment";
+    case "INHERITED":
+      return "Inherited · centralized default";
+    case "PROJECT_ASSIGNMENT":
+      return "Project assignment";
+    case "PROJECT_DEFAULT":
+      return "Project default";
+    case "NONE":
+      return "No selection recorded";
+    default:
+      return "Unresolved";
+  }
+};
 
 const assignmentModelEntryFor = (
   view: ModelSelectionView | null | undefined,
@@ -248,26 +201,74 @@ export const affectedRetainedModelChains = (
           (!sameModelRef(chain.selectedModel, pending.model) || chain.origin !== pending.origin)),
   );
 
-// Read only the canonical versioned evidence. Historical unbound records
-// carry no selection claim; alternative keys do not establish evidence.
-export const readBindingModelSelections = (bytes: Uint8Array): readonly EffectiveModelSelection[] =>
-  parseInstructionBindingEvidence(bytes)?.methods.map((method) => ({
-    model: method.model ?? null,
-    origin: method.modelOrigin ?? null,
-  })) ?? [];
-
+// The one retained turn-model reader: current produced v2 prepared evidence
+// only. There is no predecessor provider version case and no UI origin
+// compatibility value.
 export const readTurnModelSelection = (bytes: Uint8Array): EffectiveModelSelection | null => {
   const prepared = parsePreparedRequestEvidence(bytes);
   if (prepared === null) return null;
-  if (prepared.version === 2) {
+  return { model: prepared.admittedModel, origin: prepared.modelOrigin ?? null };
+};
+
+/**
+ * S-05/LEG-I04: the single authenticated model-selection carrier is either the
+ * strict current-v3 RunInstructionProvenance or the anchored current
+ * HistoricalRunProvenanceV1 projection. Neither is a runtime grammar for old
+ * binding/reference/provider bytes.
+ */
+export type RunModelSelection = RunInstructionProvenance | HistoricalRunProvenanceV1;
+
+export const isHistoricalRunProvenance = (selection: RunModelSelection): selection is HistoricalRunProvenanceV1 =>
+  "kind" in selection && selection.kind === "HISTORICAL_NONPRODUCTIVE";
+
+export type RetainedRunPresentation = Readonly<{
+  current: boolean;
+  model: OpenCodeModelRef | null;
+  originLabel: string;
+  statusLabel: string;
+  projectId: ProjectId;
+  repositoryRoot: AbsoluteDirectoryPath;
+  runId: RunId;
+  configurationSha256: string | null;
+  promptId: string | null;
+  skillIds: readonly string[];
+  rootRunId: RunId | null;
+}>;
+
+/** Present the one admitted provenance object; never infer a current default. */
+export const retainedRunPresentation = (selection: RunModelSelection): RetainedRunPresentation => {
+  if (!isHistoricalRunProvenance(selection)) {
     return {
-      model: prepared.admittedModel,
-      origin: prepared.modelOrigin ?? null,
+      current: true,
+      model: selection.model,
+      originLabel: modelOriginLabel(selection.origin),
+      statusLabel: "Current v3 Project-effective provenance",
+      projectId: selection.projectId,
+      repositoryRoot: selection.repositoryRoot,
+      runId: selection.runId,
+      configurationSha256: selection.configurationSha256,
+      promptId: selection.promptId,
+      skillIds: selection.skillIds,
+      rootRunId: selection.runId,
     };
   }
-  return prepared.model === undefined || prepared.modelOrigin === undefined
-    ? null
-    : { model: prepared.model, origin: prepared.modelOrigin };
+  const proof = selection.modelProof;
+  return {
+    current: false,
+    model: proof.status === "PROVED" ? proof.model : null,
+    originLabel:
+      proof.status === "PROVED"
+        ? `Historical · ${proof.source.toLowerCase().replaceAll("_", " ")}`
+        : `Historical · ${proof.reason.toLowerCase().replaceAll("_", " ")}`,
+    statusLabel: `Historical ${selection.stage.toLowerCase()} · ${selection.role.toLowerCase()} · attempt ${selection.attempt} · ${proof.status.toLowerCase()}`,
+    projectId: selection.projectId,
+    repositoryRoot: selection.repositoryRoot,
+    runId: selection.runId,
+    configurationSha256: null,
+    promptId: null,
+    skillIds: [],
+    rootRunId: selection.rootRunId,
+  };
 };
 
 /**
@@ -278,19 +279,3 @@ export const readTurnModelSelection = (bytes: Uint8Array): EffectiveModelSelecti
  */
 export const projectEffectiveMethodPreview = (input: ProjectEffectiveMethodInput) =>
   previewProjectEffectiveMethod(input);
-
-/**
- * Retained Run inspection reports only what the canonical bound evidence
- * actually recorded. An absent binding/turn record yields null — it is never
- * back-filled from the pending draft or from a newer global default.
- */
-export const retainedRunInspection = (
-  bindingBytes: Uint8Array | null,
-  turnBytes: Uint8Array | null,
-): Readonly<{
-  binding: ReturnType<typeof parseInstructionBindingEvidence>;
-  turn: EffectiveModelSelection | null;
-}> => ({
-  binding: bindingBytes === null ? null : parseInstructionBindingEvidence(bindingBytes),
-  turn: turnBytes === null ? null : readTurnModelSelection(turnBytes),
-});

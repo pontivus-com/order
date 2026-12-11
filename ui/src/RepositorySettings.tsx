@@ -66,7 +66,7 @@ export const RepositorySettings = (_props: Readonly<{ onDirtyChange?: (dirty: bo
 
   const configQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsConfig,
-    queryFn: api.getOrderConfigState,
+    queryFn: api.getOrderConfigV5State,
   });
   const repositoriesQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsRepositories,

@@ -124,6 +124,7 @@ export const workbenchQueryKeys = {
     reviewSequence: number,
   ) => ["qaHold", workItemId, approvalId, roundEventId, holdEventId, reviewSequence] as const,
   artifactContent: (artifactId: ArtifactRefId | null) => ["artifactContent", artifactId] as const,
+  runModelSelection: (runId: RunId | null) => ["runModelSelection", runId] as const,
   evidence: (runId: RunId | null, relativePath: EvidencePath | null) => ["evidence", runId, relativePath] as const,
 } as const;
 

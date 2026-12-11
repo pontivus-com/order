@@ -8,7 +8,6 @@ import {
   type AgentInstructionsConfigV3,
   AgentInstructionsConfigV3Schema,
   type OpenCodeModelRef,
-  OrderConfigV5StateSchema,
   type ProjectId,
   type ProjectWorkflowSettings,
   type Sha256,
@@ -79,7 +78,7 @@ export const ModelRuntimeSettings = ({
   });
   const configQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsConfig,
-    queryFn: api.getOrderConfigState,
+    queryFn: api.getOrderConfigV5State,
   });
   const repositoriesQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsRepositories,
@@ -115,13 +114,13 @@ export const ModelRuntimeSettings = ({
 
   // The exact ProjectId + canonical-root fence is checked before editing and
   // again before Save. An ATTENTION, disconnected or reused-id registration is
-  // read-only recovery, never a first-option or global fallback.
-  // The daemon serves strict v5; validate before reading a registered root.
-  const configState = OrderConfigV5StateSchema.safeParse(configQuery.data);
+  // read-only recovery, never a first-option or global fallback. The strict v5
+  // client already parsed the daemon state; a failed parse is a query error,
+  // not unloaded configuration.
   const installed =
-    !configState.success || repositoriesQuery.data === undefined
+    configQuery.data === undefined || repositoriesQuery.data === undefined
       ? null
-      : exactInstalledProject(configState.data.config, repositoriesQuery.data, projectId, repositoryRoot);
+      : exactInstalledProject(configQuery.data.config, repositoriesQuery.data, projectId, repositoryRoot);
   const exactProject = installed?.status === "READY" ? installed : null;
   const editable = exactProject !== null && config !== null;
 
@@ -237,14 +236,29 @@ export const ModelRuntimeSettings = ({
           }
         />
       ) : null}
-      {stateQuery.isError ? (
+      {configQuery.isError ? (
         <WorkbenchNotice
           tone="danger"
           title="Project configuration unavailable"
-          description={errorTextOf(stateQuery.error)}
+          description={errorTextOf(configQuery.error)}
           action={
             <WorkbenchAction
               label="Retry project configuration"
+              onClick={() => {
+                void configQuery.refetch();
+              }}
+            />
+          }
+        />
+      ) : null}
+      {stateQuery.isError ? (
+        <WorkbenchNotice
+          tone="danger"
+          title="Project instructions unavailable"
+          description={errorTextOf(stateQuery.error)}
+          action={
+            <WorkbenchAction
+              label="Retry project instructions"
               onClick={() => {
                 void stateQuery.refetch();
               }}

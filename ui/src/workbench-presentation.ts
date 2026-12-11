@@ -111,10 +111,6 @@ export const stageCompletionProductLabel = (completion: StageCompletionEvent["co
   }
 };
 
-// Legacy installation-only vocabulary retained for the existing readiness
-// notice callers; Project recovery destinations use the typed owner below.
-export type SettingsDestination = "repositories" | "opencode" | "model";
-
 /** Exact selected-Project identity required before any Project recovery link is produced. */
 export type ProjectRecoveryTarget = Readonly<{
   projectId: ProjectId;
@@ -163,12 +159,6 @@ export const readinessRecoveryDestination = (
         ? { owner: "INSTALLATION", section: "repositories" }
         : { owner: "PROJECT", section: "references", project };
   }
-};
-
-/** Legacy installation-only view, now derived from the one mapping above. */
-export const settingsDestinationForReadinessBlocker = (blocker: InstallationReadinessBlocker): SettingsDestination => {
-  const section = readinessRecoveryDestination(blocker, null).section;
-  return section === "opencode" || section === "repositories" ? section : "model";
 };
 
 /** Per-Project model readiness: a missing local selection recovers to that Project's Models. */

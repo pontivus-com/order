@@ -2,13 +2,10 @@ import type { useQueryClient } from "@tanstack/react-query";
 import shippedInstructions from "../../resources/agent-instructions.json";
 import skillSourceCatalog from "../../resources/agent-skill-library.json";
 import {
-  type AgentInstructionsConfig,
-  AgentInstructionsConfigSchema,
-  type AgentInstructionsConfigV2,
   type AgentInstructionsConfigV3,
   AgentInstructionsConfigV3Schema,
-  AgentInstructionsPutSchema,
   type ExpectedHashWriteResult,
+  type InstructionSkillOrigin,
   type Sha256,
   SkillLibrarySourceCatalogSchema,
 } from "../../src/core/contracts.ts";
@@ -28,70 +25,42 @@ export const errorText = (value: unknown): string => (value instanceof Error ? v
 // notices and omissions remain catalog-owned and are shown verbatim rather
 // than converted into a count-based completeness claim.
 export const reviewedSkillRecords = SkillLibrarySourceCatalogSchema.parse(skillSourceCatalog).records;
-export const shippedConfig = AgentInstructionsConfigSchema.parse(shippedInstructions);
+export const shippedConfig: AgentInstructionsConfigV3 = AgentInstructionsConfigV3Schema.parse(shippedInstructions);
 
-export const asV2Config = (config: AgentInstructionsConfig): AgentInstructionsConfigV2 => {
-  if (config.version === 2) return config;
-  return {
-    version: 2,
-    skills: config.skills.map((skill) => ({
-      ...skill,
-      origin: { kind: "LOCAL" as const },
-    })),
-    prompts: config.prompts,
-    assignments: config.assignments,
-    ...(config.modelSelection === undefined ? {} : { modelSelection: config.modelSelection }),
-  };
-};
-
-export const localSkillOrigin = (
-  skill: AgentInstructionsConfig["skills"][number],
-): { kind: "LOCAL" } | { kind: "CURATED"; sourceId: string } => {
-  if ("origin" in skill && skill.origin !== undefined) return skill.origin;
-  return { kind: "LOCAL" as const };
-};
+// A shipped v3 skill always carries its closed origin; there is no version
+// branch and no synthesized LOCAL predecessor representation.
+export const localSkillOrigin = (skill: AgentInstructionsConfigV3["skills"][number]): InstructionSkillOrigin =>
+  skill.origin;
 
 export const invalidateInstructions = (queryClient: ReturnType<typeof useQueryClient>): void => {
   void queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.settingsAgentInstructions }).catch(() => {});
 };
 
-// Both configuration editors use the same parsed PUT/readback boundary and the
-// same expected-SHA custody. A rejected busy admission is not staleness, and
-// unavailable evidence is not permission to replay a write. Strict v3 Project
-// configuration is written through the v3 transport with the same owner —
-// there is no second persistence owner and no cross-file atomic Save.
-const canonicalConfigJson = (configuration: AgentInstructionsConfig | AgentInstructionsConfigV3): string =>
-  JSON.stringify(
-    configuration.version === 3
-      ? AgentInstructionsConfigV3Schema.parse(configuration)
-      : AgentInstructionsConfigSchema.parse(configuration),
-  );
+// The one whole-document CAS: a strict v3 document plus the instruction
+// Settings expected SHA, written through the one authenticated v3 PUT. A
+// rejected busy admission is not staleness, and unavailable evidence is not
+// permission to replay a write. There is no second persistence owner and no
+// cross-file atomic Save.
+const canonicalConfigJson = (configuration: AgentInstructionsConfigV3): string =>
+  JSON.stringify(AgentInstructionsConfigV3Schema.parse(configuration));
 
 export const saveConfiguration = async (
   queryClient: ReturnType<typeof useQueryClient>,
-  configuration: AgentInstructionsConfig | AgentInstructionsConfigV3,
+  configuration: AgentInstructionsConfigV3,
   expectedSha256: Sha256,
   onUncertain: () => void,
 ): Promise<ExpectedHashWriteResult> => {
   const queryKey = workbenchQueryKeys.settingsAgentInstructions;
   await queryClient.cancelQueries({ queryKey });
   const submitted = canonicalConfigJson(configuration);
-  let updated: Awaited<ReturnType<typeof api.putAgentInstructions | typeof api.putProjectAgentInstructions>>;
+  let updated: Awaited<ReturnType<typeof api.putProjectAgentInstructions>>;
   try {
-    updated =
-      configuration.version === 3
-        ? await api.putProjectAgentInstructions(configuration, expectedSha256)
-        : await api.putAgentInstructions(AgentInstructionsPutSchema.parse({ configuration, expectedSha256 }));
+    updated = await api.putProjectAgentInstructions(configuration, expectedSha256);
   } catch (error) {
     if (api.isCurrentStateConflict(error)) {
-      let observed: Awaited<
-        ReturnType<typeof api.getAgentInstructionsState | typeof api.getProjectAgentInstructionsState>
-      >;
+      let observed: Awaited<ReturnType<typeof api.getProjectAgentInstructionsState>>;
       try {
-        observed =
-          configuration.version === 3
-            ? await api.getProjectAgentInstructionsState()
-            : await api.getAgentInstructionsState();
+        observed = await api.getProjectAgentInstructionsState();
       } catch {
         onUncertain();
         throw new Error("Configuration readback unavailable. The attempted draft has been retained.", { cause: error });

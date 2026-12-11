@@ -4,24 +4,18 @@ import type { WorkItem } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
 import { readExactEvidence, validateTurnEvidence } from "./instruction-evidence.ts";
 import {
-  type BoundInstructionMethodKey,
-  boundInstructionMethods,
-  boundMethodKeyLabel,
-  boundSkillSelectionLabel,
-  instructionBindingReferencePath,
+  instructionBindingPath,
   instructionPromptId,
   instructionPromptIds,
+  isHistoricalRunProvenance,
   modelOriginLabel,
   modelRefLabel,
-  parseInstructionBindingReferenceEvidence,
   parsePreparedRequestEvidence,
   parseProviderSubmissionEvidence,
   providerSubmissionLabel,
-  readBindingModelSelections,
-  retainedRunInspection,
+  readTurnModelSelection,
+  retainedRunPresentation,
   runInstructionEvidence,
-  validInstructionBindingReference,
-  validInstructionBindingRoot,
 } from "./instruction-presentation.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchContextPanel } from "./primitives/WorkbenchContextPanel.tsx";
@@ -296,61 +290,25 @@ export const WorkItemContext = ({
       ? undefined
       : instructionEvents.find((event) => event.id === selectedEventId && event.runId === selectedRunId);
   const instructionEvidence = runInstructionEvidence(instructionEvents);
-  const referencePath = instructionEvidence.bindingReference?.relativePath ?? instructionBindingReferencePath;
-  const referenceQuery = useQuery({
-    queryKey: workbenchQueryKeys.evidence(instructionRunId, referencePath),
+  // LEG-I04/S-05: the one authenticated retained-model observation. It is a
+  // single strict object (current v3 provenance or the anchored historical
+  // carrier), never an array and never predecessor binding bytes. Historical
+  // original EvidenceRefs are consumed as exact locators, not decoded JSON.
+  const modelSelectionQuery = useQuery({
+    queryKey: workbenchQueryKeys.runModelSelection(instructionRunId),
     queryFn: () => {
       if (instructionRunId === null) throw new TypeError("selected Run required");
-      const reference = instructionEvidence.bindingReference;
-      if (reference === null) throw new TypeError("linked binding reference required");
-      return readExactEvidence(instructionRunId, referencePath, reference.sha256);
+      return api.getRunModelSelection(instructionRunId);
     },
-    enabled: instructionEvidence.bindingReference !== null,
+    enabled: instructionRunId !== null,
   });
-  const parsedReference =
-    referenceQuery.data === undefined ? null : parseInstructionBindingReferenceEvidence(referenceQuery.data);
-  const reference =
-    parsedReference !== null && selectedRun !== null && validInstructionBindingReference(parsedReference, selectedRun)
-      ? parsedReference
-      : null;
-  const rootRunId = instructionEvidence.binding !== null ? instructionRunId : (reference?.rootRunId ?? null);
-  const rootEvidencePath = instructionEvidence.binding?.relativePath ?? reference?.binding.relativePath ?? null;
-  const rootExpectedSha = instructionEvidence.binding?.sha256 ?? reference?.binding.sha256 ?? null;
-  const rootRun = rootRunId === null ? null : ((runsQuery.data ?? []).find((run) => run.id === rootRunId) ?? null);
-  const rootBindingQuery = useQuery({
-    queryKey: workbenchQueryKeys.evidence(rootRunId, rootEvidencePath),
-    queryFn: () => {
-      if (rootRunId === null || rootEvidencePath === null) throw new TypeError("root binding identity required");
-      if (rootExpectedSha === null) throw new TypeError("root binding SHA required");
-      return readExactEvidence(rootRunId, rootEvidencePath, rootExpectedSha);
-    },
-    enabled: rootRunId !== null && rootEvidencePath !== null,
-  });
-  // S-05/c: the sole retained-Run inspection helper reads only the exact
-  // linked binding bytes. Absent bytes yield no binding; no current default is
-  // reconstructed for a historical or unrecorded Run.
-  const rootBindingInspection = retainedRunInspection(rootBindingQuery.data ?? null, null);
-  const parsedRootBinding = rootBindingInspection.binding;
-  const rootBinding =
-    parsedRootBinding !== null && rootRun !== null && validInstructionBindingRoot(parsedRootBinding, rootRun)
-      ? parsedRootBinding
-      : null;
-  const methodKey: BoundInstructionMethodKey = {
-    kind: reference?.kind ?? null,
-    stage: selectedRun?.stage ?? null,
-    role: selectedRun?.role ?? null,
-    qa: reference?.qa ?? null,
-  };
-  const boundMethods = rootBinding === null ? [] : boundInstructionMethods(rootBinding.methods, methodKey);
-  // D06.2/D06.4: the effective model reference is retained per method in the
-  // root binding evidence. Read it from the exact linked bytes; never infer a
-  // current default for a historical chain. Indexes align with rootBinding.methods.
-  const bindingModelSelections =
-    rootBindingQuery.data === undefined ? [] : readBindingModelSelections(rootBindingQuery.data);
-  const boundMethodModel = (method: (typeof boundMethods)[number]) => {
-    const index = rootBinding?.methods.indexOf(method) ?? -1;
-    return index < 0 ? null : (bindingModelSelections[index] ?? null);
-  };
+  const selection = modelSelectionQuery.data ?? null;
+  const retained = selection === null ? null : retainedRunPresentation(selection);
+  const historical = selection !== null && isHistoricalRunProvenance(selection);
+  const originalRootEvidence = historical ? selection.originalRoot : null;
+  const originalReferenceEvidence = historical ? selection.originalReference : null;
+  const originalRoot = originalRootEvidence?.ref ?? null;
+  const originalReference = originalReferenceEvidence?.ref ?? null;
   const turnEvidenceRefs = [
     ...instructionEvidence.prepared,
     ...instructionEvidence.submitted,
@@ -372,6 +330,22 @@ export const WorkItemContext = ({
     })),
   });
   const turnBytes = new Map(turnPaths.map((path, index) => [path, turnQueries[index]?.data] as const));
+  const firstPreparedRef = instructionEvidence.prepared[0] ?? null;
+  const firstPreparedBytes = firstPreparedRef === null ? undefined : turnBytes.get(firstPreparedRef.relativePath);
+  const firstPrepared = firstPreparedBytes === undefined ? null : parsePreparedRequestEvidence(firstPreparedBytes);
+  const rootRunId = retained?.rootRunId ?? firstPrepared?.rootRunId ?? null;
+  const rootEvidencePath =
+    originalRoot?.relativePath ?? (firstPrepared?.bindingSha256 === undefined ? null : instructionBindingPath);
+  const rootExpectedSha = originalRoot?.sha256 ?? firstPrepared?.bindingSha256 ?? null;
+  const rootBindingQuery = useQuery({
+    queryKey: workbenchQueryKeys.evidence(rootRunId, rootEvidencePath),
+    queryFn: () => {
+      if (rootRunId === null || rootEvidencePath === null) throw new TypeError("root binding identity required");
+      if (rootExpectedSha === null) throw new TypeError("root binding SHA required");
+      return readExactEvidence(rootRunId, rootEvidencePath, rootExpectedSha);
+    },
+    enabled: rootRunId !== null && rootEvidencePath !== null && rootExpectedSha !== null,
+  });
   const turnInspections =
     instructionRunId === null
       ? []
@@ -408,16 +382,14 @@ export const WorkItemContext = ({
           });
           const { prepared, submission } = validated;
           const linkedRequest = validated.requestRef;
-          const retainedTurnInspection = retainedRunInspection(null, preparedBytes ?? null);
-          const turnModelSelection =
-            prepared === null || preparedBytes === undefined ? null : retainedTurnInspection.turn;
+          // Current produced v2 prepared/submission presentation only. The
+          // retained selection and the admitted model both come from the same
+          // strict v2 prepared object; no predecessor version branch exists.
           const selectedModel =
-            prepared?.version === 2
-              ? prepared.model === undefined || prepared.modelOrigin === undefined
-                ? null
-                : { model: prepared.model, origin: prepared.modelOrigin }
-              : turnModelSelection;
-          const admittedModel = prepared?.version === 2 ? turnModelSelection : null;
+            prepared === null || prepared.model === undefined || prepared.modelOrigin === undefined
+              ? null
+              : { model: prepared.model, origin: prepared.modelOrigin };
+          const admittedModel = preparedBytes === undefined ? null : readTurnModelSelection(preparedBytes);
           return {
             promptId,
             runId: instructionRunId,
@@ -450,18 +422,26 @@ export const WorkItemContext = ({
           relativePath: ref.relativePath,
         }));
   const bindingEvidenceSelection: EvidenceSelection | null =
-    rootRunId !== null && rootEvidencePath !== null
-      ? { kind: "EVIDENCE", runId: rootRunId, relativePath: rootEvidencePath }
-      : null;
+    originalRoot !== null && rootRunId !== null
+      ? { kind: "EVIDENCE", runId: originalRootEvidence?.runId ?? rootRunId, relativePath: originalRoot.relativePath }
+      : instructionEvidence.binding !== null && instructionRunId !== null
+        ? { kind: "EVIDENCE", runId: instructionRunId, relativePath: instructionEvidence.binding.relativePath }
+        : null;
   const referenceEvidenceSelection: EvidenceSelection | null =
-    instructionRunId !== null && instructionEvidence.bindingReference !== null
-      ? { kind: "EVIDENCE", runId: instructionRunId, relativePath: instructionEvidence.bindingReference.relativePath }
-      : null;
+    originalReference !== null && rootRunId !== null
+      ? {
+          kind: "EVIDENCE",
+          runId: originalReferenceEvidence?.runId ?? rootRunId,
+          relativePath: originalReference.relativePath,
+        }
+      : instructionEvidence.bindingReference !== null && instructionRunId !== null
+        ? { kind: "EVIDENCE", runId: instructionRunId, relativePath: instructionEvidence.bindingReference.relativePath }
+        : null;
   const instructionPending =
     instructionRunId !== null &&
     [
       instructionRunId === proposalRunId ? proposalEventsQuery : instructionEventsQuery,
-      referenceQuery,
+      modelSelectionQuery,
       rootBindingQuery,
       ...turnQueries,
     ].some((query) => query.isFetching);
@@ -675,13 +655,13 @@ export const WorkItemContext = ({
             content={
               <div data-testid="run-instruction-binding" className="order-workbench-context-selected">
                 <WorkbenchStatus
-                  tone={rootBinding === null ? "neutral" : "info"}
+                  tone={retained === null ? "neutral" : historical ? "warning" : "info"}
                   label={
-                    rootBinding === null
-                      ? "Instruction binding unavailable"
-                      : instructionEvidence.binding !== null
-                        ? "Managed binding · root Run"
-                        : "Managed binding · reference to root Run"
+                    retained === null
+                      ? "Run provenance unavailable"
+                      : retained.current
+                        ? "Current v3 Project-effective provenance"
+                        : "Historical Run provenance"
                   }
                 />
                 {instructionPending ? <WorkbenchNotice tone="info" title="Resolving Run instruction evidence" /> : null}
@@ -689,14 +669,9 @@ export const WorkItemContext = ({
                   label="Retained Run inspection"
                   items={[
                     {
-                      id: "retained-binding-record",
-                      label: "Retained binding record",
-                      value:
-                        rootBindingInspection.binding === null ? (
-                          "Not recorded"
-                        ) : (
-                          <code>{rootBindingInspection.binding.origin}</code>
-                        ),
+                      id: "retained-status",
+                      label: "Retained status",
+                      value: retained === null ? "Not recorded" : <code>{retained.statusLabel}</code>,
                     },
                     {
                       id: "retained-turn-records",
@@ -708,11 +683,11 @@ export const WorkItemContext = ({
                     },
                   ]}
                 />
-                {rootBindingQuery.isError || referenceQuery.isError ? (
+                {modelSelectionQuery.isError || rootBindingQuery.isError ? (
                   <WorkbenchNotice
                     tone="warning"
-                    title="Instruction binding could not be read"
-                    description="Retained binding evidence is unavailable for this historical or unrecorded Run."
+                    title="Run provenance could not be read"
+                    description="The one authenticated retained-model carrier is unavailable for this Run; no current method is inferred."
                   />
                 ) : null}
                 {turnQueries.some((query) => query.isError) ? (
@@ -722,16 +697,16 @@ export const WorkItemContext = ({
                     description="A linked prepared, submitted, or request evidence object failed its exact identity check."
                   />
                 ) : null}
-                {rootBinding === null && !instructionPending && !rootBindingQuery.isError && !referenceQuery.isError ? (
+                {retained === null && !instructionPending && !modelSelectionQuery.isError ? (
                   <WorkbenchNotice
                     tone="warning"
-                    title="Instruction binding unavailable"
-                    description="No governed binding is recorded for this Run; no current default method is inferred."
+                    title="Run provenance unavailable"
+                    description="No governed current-v3 or historical provenance is recorded for this Run; no current default method is inferred."
                   />
                 ) : null}
-                {rootBinding !== null ? (
+                {retained !== null ? (
                   <WorkbenchFacts
-                    label="Retained binding identity"
+                    label="Retained provenance identity"
                     items={[
                       {
                         id: "binding-root-run",
@@ -739,11 +714,24 @@ export const WorkItemContext = ({
                         value: <code>{rootRunId}</code>,
                         emphasis: "strong" as const,
                       },
-                      { id: "binding-origin", label: "Binding origin", value: <code>{rootBinding.origin}</code> },
+                      { id: "provenance-run", label: "Provenance Run", value: <code>{retained.runId}</code> },
+                      { id: "binding-origin", label: "Selection origin", value: <code>{retained.originLabel}</code> },
                       {
                         id: "binding-config",
                         label: "Configuration SHA",
-                        value: <code>{rootBinding.configurationSha256}</code>,
+                        value: <code>{retained.configurationSha256 ?? "—"}</code>,
+                      },
+                      { id: "provenance-project", label: "Project", value: <code>{retained.projectId}</code> },
+                      {
+                        id: "provenance-root",
+                        label: "Canonical Git root",
+                        value: <code>{retained.repositoryRoot}</code>,
+                      },
+                      { id: "provenance-prompt", label: "Prompt id", value: <code>{retained.promptId ?? "—"}</code> },
+                      {
+                        id: "provenance-skills",
+                        label: "Skill ids",
+                        value: <code>{retained.skillIds.join(", ") || "—"}</code>,
                       },
                       {
                         id: "binding-evidence-sha",
@@ -783,85 +771,33 @@ export const WorkItemContext = ({
                     ]}
                   />
                 ) : null}
-                {boundMethods.length === 0 && rootBinding !== null ? (
+                {retained !== null ? (
+                  <div data-testid="bound-method-0">
+                    <WorkbenchFacts
+                      label="Retained effective model"
+                      items={[
+                        {
+                          id: "method-model-0",
+                          label: "Selected model",
+                          value: <code>{modelRefLabel(retained.model)}</code>,
+                          emphasis: "strong" as const,
+                        },
+                        {
+                          id: "method-model-origin-0",
+                          label: "Selection origin",
+                          value: <code>{retained.originLabel}</code>,
+                        },
+                      ]}
+                    />
+                  </div>
+                ) : null}
+                {retained !== null && retained.model === null ? (
                   <WorkbenchNotice
-                    tone="warning"
-                    title="No method bound for the selected Run"
-                    description="The retained binding has no method for this step/category/role; no current default is substituted."
+                    tone="info"
+                    title="No retained model selection"
+                    description="The admitted provenance records no effective model reference. No current default is inferred for a historical or unrecorded Run."
                   />
                 ) : null}
-                {boundMethods.map((method, index) => {
-                  const selection = boundMethodModel(method);
-                  return (
-                    <div key={`${boundMethodKeyLabel(method)}:${index}`} data-testid={`bound-method-${index}`}>
-                      <WorkbenchFacts
-                        label="Bound method identity"
-                        items={[
-                          {
-                            id: `method-key-${index}`,
-                            label: "Method key",
-                            value: <code>{boundMethodKeyLabel(method)}</code>,
-                            emphasis: "strong" as const,
-                          },
-                          {
-                            id: `method-prompt-${index}`,
-                            label: "Step prompt id",
-                            value: <code>{method.prompt.id}</code>,
-                          },
-                          {
-                            id: `method-prompt-sha-${index}`,
-                            label: "Step prompt SHA",
-                            value: <code>{method.prompt.sha256}</code>,
-                          },
-                        ]}
-                      />
-                      {selection === null || selection.model === null ? (
-                        <WorkbenchNotice
-                          tone="info"
-                          title="No retained model selection"
-                          description="This bound method records no effective model reference. No current default is inferred for a historical or legacy Run."
-                        />
-                      ) : (
-                        <div data-testid={`bound-method-model-${index}`}>
-                          <WorkbenchFacts
-                            label="Retained effective model"
-                            items={[
-                              {
-                                id: `method-model-${index}`,
-                                label: "Selected model",
-                                value: <code>{modelRefLabel(selection.model)}</code>,
-                                emphasis: "strong" as const,
-                              },
-                              {
-                                id: `method-model-origin-${index}`,
-                                label: "Selection origin",
-                                value: <code>{modelOriginLabel(selection.origin)}</code>,
-                              },
-                            ]}
-                          />
-                        </div>
-                      )}
-                      <WorkbenchFacts
-                        label="Selected skills"
-                        items={
-                          method.skills.length === 0
-                            ? [{ id: `skills-none-${index}`, label: "Skills", value: "None selected" }]
-                            : method.skills.map((skill, skillIndex) => ({
-                                id: `skill-${index}-${skillIndex}`,
-                                label: `Skill ${skillIndex + 1} · ${skill.id}`,
-                                value: (
-                                  <span>
-                                    <code>{skill.sha256}</code>
-                                    {" · "}
-                                    {boundSkillSelectionLabel(skill)}
-                                  </span>
-                                ),
-                              }))
-                        }
-                      />
-                    </div>
-                  );
-                })}
                 <WorkbenchNotice
                   tone="info"
                   title="Selected model and managed methods are not native capabilities"

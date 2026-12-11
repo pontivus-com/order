@@ -2,7 +2,7 @@ import { Link } from "@astryxdesign/core/Link";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
-import { type AbsoluteDirectoryPath, OrderConfigV5StateSchema, type ProjectId } from "../../src/core/contracts.ts";
+import type { AbsoluteDirectoryPath, ProjectId } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
 import { ModelRuntimeSettings } from "./ModelRuntimeSettings.tsx";
 import { ProjectReferenceSettings } from "./ProjectReferenceSettings.tsx";
@@ -100,7 +100,7 @@ export const ProjectConfigurationWorkspace = ({
 
   const configQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsConfig,
-    queryFn: api.getOrderConfigState,
+    queryFn: api.getOrderConfigV5State,
   });
   const repositoriesQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsRepositories,
@@ -123,13 +123,14 @@ export const ProjectConfigurationWorkspace = ({
   }, [section, projectId, repositoryRoot]);
 
   const target: ProjectRecoveryTarget = { projectId, repositoryRoot };
-  // The daemon serves strict v5; the editor sub-components recheck the same
-  // exact registration before every instruction/reference Save.
-  const configState = OrderConfigV5StateSchema.safeParse(configQuery.data);
+  // The strict v5 client already parsed the daemon state; the editor
+  // sub-components recheck the same exact registration before every
+  // instruction/reference Save. A failed parse is a query error, never an
+  // unloaded configuration that silently disables editing.
   const exactProject =
-    !configState.success || repositoriesQuery.data === undefined
+    configQuery.data === undefined || repositoriesQuery.data === undefined
       ? null
-      : exactInstalledProject(configState.data.config, repositoriesQuery.data, projectId, repositoryRoot);
+      : exactInstalledProject(configQuery.data.config, repositoriesQuery.data, projectId, repositoryRoot);
   const editable = exactProject?.status === "READY";
 
   const recovery =
@@ -228,11 +229,34 @@ export const ProjectConfigurationWorkspace = ({
         }
         content={
           <div className="order-settings-primary">
+            {configQuery.isError ? (
+              <WorkbenchNotice
+                tone="danger"
+                title="Project configuration unavailable"
+                description={errorText(configQuery.error)}
+                action={
+                  <WorkbenchAction
+                    label="Retry project configuration"
+                    onClick={() => {
+                      void configQuery.refetch();
+                    }}
+                  />
+                }
+              />
+            ) : null}
             {instructionsQuery.isError ? (
               <WorkbenchNotice
                 tone="danger"
                 title="Project instructions unavailable"
                 description={errorText(instructionsQuery.error)}
+                action={
+                  <WorkbenchAction
+                    label="Retry project instructions"
+                    onClick={() => {
+                      void instructionsQuery.refetch();
+                    }}
+                  />
+                }
               />
             ) : null}
             {readiness}

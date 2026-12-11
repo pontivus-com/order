@@ -39,7 +39,7 @@ const recoveryPath = (destination: ReadinessRecoveryDestination): string =>
 export const SettingsDiagnostics = ({ section, selectedSubject, projectTarget = null }: SettingsDiagnosticsProps) => {
   const configQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsConfig,
-    queryFn: api.getOrderConfigState,
+    queryFn: api.getOrderConfigV5State,
   });
   const repositoriesQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsRepositories,

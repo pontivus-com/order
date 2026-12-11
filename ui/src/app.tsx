@@ -8,7 +8,6 @@ import {
   type AbsoluteDirectoryPath,
   type ArtifactRef,
   type CreateWorkItemSource,
-  OrderConfigV5StateSchema,
   ProjectIdSchema,
   type ProjectManifest,
   type Sha256,
@@ -38,7 +37,7 @@ import {
 import {
   type ContextDocumentIdentity,
   installationReadinessBlockerText,
-  settingsDestinationForReadinessBlocker,
+  readinessRecoveryDestination,
   sourceDiagnosticsForWorkItem,
   type WorkflowMaterial,
 } from "./workbench-presentation.ts";
@@ -220,7 +219,7 @@ export const App = () => {
   // Project is ever introduced here.
   const projectConfigQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsConfig,
-    queryFn: api.getOrderConfigState,
+    queryFn: api.getOrderConfigV5State,
     enabled: projectConfigurationSection !== null,
   });
   const projectRepositoriesQuery = useQuery({
@@ -712,12 +711,10 @@ export const App = () => {
     if (projectConfigurationSection === null) return null;
     const parsed = ProjectIdSchema.safeParse(applicationRoute.projectId);
     if (!parsed.success) return null;
-    const configState = OrderConfigV5StateSchema.safeParse(projectConfigQuery.data);
+    const state = projectConfigQuery.data;
     const repositories = projectRepositoriesQuery.data;
-    if (!configState.success || repositories === undefined) return null;
-    const matching = installedProjects(configState.data.config, repositories).filter(
-      (row) => row.projectId === parsed.data,
-    );
+    if (state === undefined || repositories === undefined) return null;
+    const matching = installedProjects(state.config, repositories).filter((row) => row.projectId === parsed.data);
     return matching.length === 1 ? { projectId: parsed.data, repositoryRoot: matching[0]!.repositoryRoot } : null;
   })();
   const configurationProjectId =
@@ -824,13 +821,12 @@ export const App = () => {
             />
             <div className="order-app-readiness-list">
               {readinessQuery.data.blockers.map((blocker) => {
-                const section = settingsDestinationForReadinessBlocker(blocker);
+                // The one canonical readiness -> recovery mapping, read with no
+                // exact Project target: only installation destinations exist.
+                const recovery = readinessRecoveryDestination(blocker, null);
+                const section = recovery.owner === "INSTALLATION" ? recovery.section : "repositories";
                 const destination =
-                  section === "repositories"
-                    ? "Repositories"
-                    : section === "opencode"
-                      ? "OpenCode accounts"
-                      : "Model & runtime";
+                  section === "repositories" ? "Repositories" : section === "opencode" ? "OpenCode accounts" : "Skills";
                 return (
                   <div className="order-app-readiness-item" key={blocker}>
                     <div>
