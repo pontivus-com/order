@@ -18,13 +18,18 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 
 import {
+  AgentInstructionsConfigV3Schema,
   ArtifactRefSchema,
+  type OrderConfigV5,
+  ProjectIdSchema,
+  ProjectWorkflowSettingsSchema,
   RepositoryPathSchema,
   RunSchema,
   type Approval,
   type RunId,
   type WorkItem,
 } from "../src/core/contracts.ts";
+import { stageTemplateForSchema } from "../src/core/work-item-source.ts";
 import {
   readArtifactContent,
   saveArtifactContent,
@@ -66,6 +71,10 @@ import {
 } from "../src/daemon/runtime.ts";
 import { classifyHttpFailure, startOrderDaemon } from "../src/daemon/server.ts";
 import { stageCompletionOutcomes, stagePrompt } from "../src/daemon/stage-prompt.ts";
+import {
+  readAgentInstructionsState,
+  writeAgentInstructionsExpected,
+} from "../src/shell/agent-instructions-config.ts";
 import { buildOrderConfig, writeOrderConfig } from "../src/shell/config.ts";
 import {
   adoptProposalPatch,
@@ -271,16 +280,48 @@ const requireBinary = (): string => {
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
+/** Strict v5 OrderConfig + strict v3 AgentInstructionsConfigV3: the one
+ * registered Project "fixture" is fenced to its exact canonical Git root. The
+ * strict selector admits no global/default fallback, so every successor
+ * binding resolves against this exact row rather than a stale fixture. The
+ * model matches the fake provider's only offered model so the bound method
+ * stays productive. No assertion or production path is weakened. */
+const registerStrictFixtureState = (
+  stateRoot: string,
+  repositoryRoot: string,
+): OrderConfigV5 => {
+  const projectId = ProjectIdSchema.parse("fixture");
+  const config = buildOrderConfig([repositoryRoot], [
+    { projectId, repositoryRoot, referenceRoots: [] },
+  ]);
+  writeOrderConfig(stateRoot, config);
+  const current = readAgentInstructionsState(stateRoot);
+  const configuration = AgentInstructionsConfigV3Schema.parse({
+    ...current.configuration,
+    projectSettings: [
+      ProjectWorkflowSettingsSchema.parse({
+        projectId,
+        repositoryRoot,
+        defaultModel: { providerID: "opencode", id: "glm-5.3-flash-free" },
+        assignmentOverrides: [],
+        assignmentModels: [],
+        promptOverrides: [],
+        skillOverrides: [],
+      }),
+    ],
+  });
+  if (writeAgentInstructionsExpected(stateRoot, current.sha256, configuration) === null)
+    throw new TypeError("fixture Project settings row could not be adopted");
+  return config;
+};
+
 const openRuntime = (
   repositoryRoot: string,
   stateRoot: string,
 ): { database: ReturnType<typeof openOrderDatabase>; runtime: CoordinatorRuntime } => {
   const database = openOrderDatabase(stateRoot);
-  const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 5,
-    repositoryRoots: [repositoryRoot],
-    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
-  });
+  const config = registerStrictFixtureState(stateRoot, repositoryRoot);
+  const runtime = createCoordinatorRuntime(database, stateRoot, process.env, config);
   return { database, runtime };
 };
 
@@ -796,7 +837,10 @@ const boundR1 = async (args: ScenarioArgs): Promise<void> => {
   try {
     const created = await createWorkItem(runtime, {
       projectId: "fixture",
-      schemaId: "change-v1",
+      // change-v2 keeps the prior admitted R1 completion visible as an offered
+      // artifact for the successor binding; strict change-v1 scopes offers to
+      // the latest run and cannot bind this exact prior completion.
+      schemaId: "change-v2",
       title: "bound R1 output",
       concernIds: ["shell"],
     });
@@ -804,13 +848,16 @@ const boundR1 = async (args: ScenarioArgs): Promise<void> => {
     const workItem = getWorkItem(runtime, created.id);
     const outputPath = `docs/order/work-items/${workItem.id}/research.md`;
     mkdirSync(dirname(join(repository, outputPath)), { recursive: true });
-    writeFileSync(join(repository, outputPath), "# Change research\n");
+    const producingTemplate = stageTemplateForSchema("change-v2", "R1");
+    if (producingTemplate === null) throw new TypeError("missing change-v2 R1 producing template");
+    writeFileSync(join(repository, outputPath), producingTemplate);
     const artifact = await currentFileArtifact(
       runtime,
       workItem,
       RepositoryPathSchema.parse(outputPath),
       "R1",
-      "P1",
+      // A change-v2 current producing output carries no legacy authority layer.
+      null,
     );
     writeBindingId(artifact.id);
     const offeredEvidence = unoffered
@@ -849,7 +896,7 @@ const boundR1 = async (args: ScenarioArgs): Promise<void> => {
         mode: "INTERACTIVE",
         role: "STAGE",
         triggerEventId: null,
-        status: "COMPLETED",
+        status: "CANCELLED",
         attempt: 1,
         baselineCommit: await resolveHeadCommit(repository),
         contextHash: sha256Text("prior-change-r1-draft"),
@@ -859,6 +906,12 @@ const boundR1 = async (args: ScenarioArgs): Promise<void> => {
         endedAt: nowIsoDateTime(),
       }),
     );
+    appendRunEvent(runtime, priorRun.id, {
+      tag: "STAGE_STARTED",
+      stage: "R1",
+      mode: "INTERACTIVE",
+      contextHash: priorRun.contextHash,
+    });
     appendRunEvent(runtime, priorRun.id, {
       tag: "STAGE_COMPLETED",
       completion: { stage: "R1", outcome: "CONFIRMED" },
@@ -871,7 +924,10 @@ const boundR1 = async (args: ScenarioArgs): Promise<void> => {
       contextHash: priorRun.contextHash,
       evidence: [],
     });
-    const run = await startStageRun(runtime, created.id, "INTERACTIVE");
+    const run = await startStageRun(runtime, created.id, {
+      mode: "INTERACTIVE",
+      expectedTerminalRunId: priorRun.id,
+    });
     await drainStageTurns(runtime);
     const settled = getRun(runtime, run.id);
     const after = getWorkItem(runtime, created.id);
@@ -1276,25 +1332,10 @@ const proposalReconcile = async (args: ScenarioArgs): Promise<void> => {
   const repository = requireArg(args, 0);
   const state = requireArg(args, 1);
   claimStateRootCustody(state);
-  writeOrderConfig(
-    state,
-    buildOrderConfig(
-      [repository],
-      [{ projectId: "fixture", repositoryRoot: repository, referenceRoots: [] }],
-    ),
-  );
   const database = openOrderDatabase(state);
+  const config = registerStrictFixtureState(state, repository);
   try {
-    const runtime = createCoordinatorRuntime(
-      database,
-      state,
-      process.env,
-      {
-        version: 5,
-        repositoryRoots: [repository],
-        projectReferences: [{ projectId: "fixture", repositoryRoot: repository, referenceRoots: [] }],
-      },
-    );
+    const runtime = createCoordinatorRuntime(database, state, process.env, config);
     const workItem = await createWorkItem(runtime, {
       projectId: "fixture",
       schemaId: "change-v1",
