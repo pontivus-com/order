@@ -25,8 +25,6 @@ import { loadValidatedProjectManifest } from "../src/shell/project.ts";
 import { openOrderDatabase } from "../src/shell/sqlite.ts";
 
 import {
-  createFakeOpenCode,
-  createFakeOpenCodeWithOutputs,
   createRepository,
   fixtureManifest,
   fixturePlan,
@@ -38,6 +36,10 @@ import {
   tempDir,
   registerDaemonCleanup,
 } from "./daemon-support.ts";
+import {
+  createFakeOpenCode,
+  createFakeOpenCodeWithOutputs,
+} from "./ready-provider.ts";
 
 const addStageCompletionRationale = (binary: string): string => {
   let source = readFileSync(binary, "utf8");

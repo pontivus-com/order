@@ -8,12 +8,12 @@ import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 
 import {
-  createFakeOpenCode,
   createRepository,
   providerEnvironment,
   registerDaemonCleanup,
   tempDir,
 } from "../daemon-support.ts";
+import { createFakeOpenCode } from "../ready-provider.ts";
 import type {
   ApiT03ScenarioOutput,
   DecisionScenarioOutput,

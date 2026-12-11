@@ -5,12 +5,12 @@ import { describe, expect, it } from "vitest";
 
 import { parseProjectAgentInstructionsConfig } from "../src/core/agent-instructions.ts";
 import {
-  createFakeOpenCode,
   createRepository,
   providerEnvironment,
   tempDir,
   registerDaemonCleanup,
 } from "./daemon-support.ts";
+import { createFakeOpenCode } from "./ready-provider.ts";
 import type {
   AccountBlockerOutput,
   ActivationRefusalOutput,

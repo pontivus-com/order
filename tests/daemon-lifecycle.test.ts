@@ -4,13 +4,13 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
-  createFakeOpenCode,
   createRepository,
   ensureFixtureDist,
   providerEnvironment,
   tempDir,
   registerDaemonCleanup,
 } from "./daemon-support.ts";
+import { createFakeOpenCode } from "./ready-provider.ts";
 import type {
   BoundR1ScenarioOutput,
   CurrentLifecycleScenarioOutput,
