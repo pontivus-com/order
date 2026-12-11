@@ -17,7 +17,6 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { canonicalJson } from "../core/canonical.ts";
-import { legacyArtifactSelect } from "../installer/legacy-codecs.ts";
 import {
   type ArtifactRef,
   ArtifactRefSchema,
@@ -32,6 +31,7 @@ import {
   type WorkItemSourcePath,
   WorkItemSourcePathSchema,
 } from "../core/contracts.ts";
+import { legacyArtifactSelect } from "../installer/legacy-codecs.ts";
 import { statePaths } from "./runtime.ts";
 import {
   candidateReviewSchemaSql,
@@ -1028,9 +1028,7 @@ export const migrateOrderDatabaseV5ToV6 = (
   const path = statePaths(archive.stateRoot).database;
   if (
     !archive.preparedCandidates.has(path) ||
-    ![".legacy-v2.", ".legacy-v3.", ".legacy-v4.", ".legacy-v5."].some((prefix) =>
-      archive.suffix.startsWith(prefix),
-    )
+    ![".legacy-v2.", ".legacy-v3.", ".legacy-v4.", ".legacy-v5."].some((prefix) => archive.suffix.startsWith(prefix))
   )
     throw new TypeError("v5→v6 requires archived original and verified migration candidate");
   requireInstallerDatabaseCandidates(archive, candidates, false);
@@ -1079,18 +1077,18 @@ export const migrateOrderDatabaseV5ToV6 = (
           ];
         }),
       );
-    const update = database.query("UPDATE runs SET historicalProvenanceSha256=?2 WHERE id=?1;");
     database.transaction(() => {
       const before = snapshot();
       database.exec("ALTER TABLE runs ADD COLUMN historicalProvenanceSha256 TEXT NULL;");
       requireV6ProvenanceSchema(database);
+      // Prepare only after the column exists: a genuine v5 database has no
+      // historicalProvenanceSha256 column at the time this statement is bound.
+      const update = database.query("UPDATE runs SET historicalProvenanceSha256=?2 WHERE id=?1;");
       for (const [runId, provenanceSha] of provenance) {
         const id = RunIdSchema.parse(runId);
         const sha = Sha256Schema.parse(provenanceSha);
         update.run(id, sha);
-        const observed = database
-          .query("SELECT historicalProvenanceSha256 FROM runs WHERE id=?1;")
-          .get(id);
+        const observed = database.query("SELECT historicalProvenanceSha256 FROM runs WHERE id=?1;").get(id);
         if (recordRow(observed ?? {}).historicalProvenanceSha256 !== sha) {
           throw new TypeError(`v5→v6 historical SHA anchor was not materialized for Run ${id}`);
         }
