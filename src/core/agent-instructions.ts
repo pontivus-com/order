@@ -11,16 +11,12 @@ import type {
   WorkItemKind,
 } from "./contracts.ts";
 import {
-  type AgentInstructionsConfig,
   type AgentInstructionsConfigV3,
-  AgentInstructionsConfigSchema,
   AgentInstructionsConfigV3Schema,
   type CuratedSkillSourceRecord,
-  type InstructionAssignment,
   type InstructionAssignmentV3,
   type InstructionConditionalV3,
   type InstructionMethod,
-  type InstructionModelOrigin,
   type InstructionSkillOrigin,
   type OpenCodeModelRef,
   type ProjectModelReadiness,
@@ -34,13 +30,6 @@ import {
 export const decodeAgentInstructionsBytes = (bytes: Uint8Array): string =>
   new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 
-/** Parse and validate a complete shipped or saved (v1/v2) instruction document. */
-export const parseAgentInstructionsConfig = (bytes: Uint8Array): AgentInstructionsConfig => {
-  const text = decodeAgentInstructionsBytes(bytes);
-  const parsed: unknown = JSON.parse(text);
-  return AgentInstructionsConfigSchema.parse(parsed);
-};
-
 /** Parse and validate the current strict v3 Project-scoped instruction document. */
 export const parseProjectAgentInstructionsConfig = (bytes: Uint8Array): AgentInstructionsConfigV3 => {
   const text = decodeAgentInstructionsBytes(bytes);
@@ -48,8 +37,8 @@ export const parseProjectAgentInstructionsConfig = (bytes: Uint8Array): AgentIns
   return AgentInstructionsConfigV3Schema.parse(parsed);
 };
 
-/** Deterministic serialization of a complete configuration document (one canonical JSON + LF). */
-export const serializeAgentInstructionsConfig = (config: AgentInstructionsConfig | AgentInstructionsConfigV3): string =>
+/** Deterministic serialization of a complete strict v3 configuration document (one canonical JSON + LF). */
+export const serializeAgentInstructionsConfig = (config: AgentInstructionsConfigV3): string =>
   `${canonicalJson(config)}\n`;
 
 /** Parse the single immutable packaged source-record catalog (D05.7). */
@@ -68,19 +57,18 @@ export const curatedSkillSourceIdentity = (record: CuratedSkillSourceRecord): st
   });
 
 /**
- * Validate every v2 skill origin against the immutable catalog. A CURATED
+ * Validate every curated skill origin against the immutable catalog. A CURATED
  * origin must name an exact record with matching id and effective bytes; a
- * LOCAL origin must not claim packaged provenance. v1 skills are LOCAL by
- * construction and are preserved unchanged. No provenance is inferred.
+ * LOCAL origin must not claim packaged provenance. No provenance is inferred
+ * and no predecessor document shape is admitted.
  */
 export const validateSkillSourceRecords = (
-  config: AgentInstructionsConfig,
+  config: AgentInstructionsConfigV3,
   catalog: SkillLibrarySourceCatalog,
   sha256Text: (text: string) => Sha256,
 ): void => {
   const byId = new Map(catalog.records.map((record) => [record.sourceId, record] as const));
   for (const skill of config.skills) {
-    if (!("origin" in skill)) continue; // retained v1: LOCAL by construction
     if (skill.origin.kind === "LOCAL") continue;
     const record = byId.get(skill.origin.sourceId);
     if (record === undefined) {
@@ -108,9 +96,9 @@ export const assignmentKey = (a: AssignmentKeyTuple): string =>
   `${a.kind}/${a.stage}/${a.role}/${a.qa ? "QA" : "ORDINARY"}`;
 
 export const findAssignment = (
-  config: AgentInstructionsConfig | AgentInstructionsConfigV3,
+  config: AgentInstructionsConfigV3,
   key: AssignmentKeyTuple,
-): InstructionAssignment | InstructionAssignmentV3 | null => {
+): InstructionAssignmentV3 | null => {
   const target = assignmentKey(key);
   const found = config.assignments.find((a) => assignmentKey(a) === target);
   return found ?? null;
@@ -119,50 +107,30 @@ export const findAssignment = (
 /** Effective model for one key: exact Project entry, else same-Project default, else fail closed. */
 export type EffectiveInstructionModel = Readonly<{
   model: OpenCodeModelRef;
-  /** Legacy-shaped origin keeps historical v1/v2 consumers byte-compatible. */
-  origin: InstructionModelOrigin;
-  /** Precise Project provenance, present only for strict v3 selections. */
-  projectOrigin?: ProjectMethodOrigin;
+  origin: ProjectMethodOrigin;
 }>;
 
 /**
- * The single model matcher. With a Project row it selects only that Project's
- * assignmentModels then that same Project's defaultModel; it never consults a
- * v4/global default or another Project. Without a row it preserves the strict
- * read-only v1/v2 selector for historical evidence.
+ * The one model matcher. It selects only the exact Project's assignmentModels
+ * then that same Project's defaultModel; it never consults a global/v4 default,
+ * a foreign Project or a predecessor-origin vocabulary.
  */
 export const resolveEffectiveInstructionModel = (
-  config: AgentInstructionsConfig | AgentInstructionsConfigV3,
   key: AssignmentKeyTuple,
-  configuredDefault: OpenCodeModelRef | null,
-  project?: ProjectWorkflowSettings,
+  project: ProjectWorkflowSettings,
 ): EffectiveInstructionModel => {
   const label = assignmentKey(key);
-  if (project !== undefined) {
-    const projectMatching = project.assignmentModels.filter((entry) => assignmentKey(entry) === label);
-    if (projectMatching.length > 1) {
-      throw new Error(`ambiguous Project instruction model selection for ${label}`);
-    }
-    if (projectMatching.length === 1) {
-      return { model: projectMatching[0].model, origin: "ASSIGNMENT", projectOrigin: "PROJECT_ASSIGNMENT" };
-    }
-    if (project.defaultModel !== null) {
-      return { model: project.defaultModel, origin: "INHERITED", projectOrigin: "PROJECT_DEFAULT" };
-    }
-    throw new Error(`missing Project instruction model selection for ${label}`);
+  const projectMatching = project.assignmentModels.filter((entry) => assignmentKey(entry) === label);
+  if (projectMatching.length > 1) {
+    throw new Error(`ambiguous Project instruction model selection for ${label}`);
   }
-  const modelSelection = "modelSelection" in config ? config.modelSelection : undefined;
-  const matching = modelSelection?.assignmentModels.filter((entry) => assignmentKey(entry) === label) ?? [];
-  if (matching.length > 1) {
-    throw new Error(`ambiguous instruction model selection for ${label}`);
+  if (projectMatching.length === 1) {
+    return { model: projectMatching[0].model, origin: "PROJECT_ASSIGNMENT" };
   }
-  if (matching.length === 1) {
-    return { model: matching[0].model, origin: "ASSIGNMENT" };
+  if (project.defaultModel !== null) {
+    return { model: project.defaultModel, origin: "PROJECT_DEFAULT" };
   }
-  if (configuredDefault !== null) {
-    return { model: configuredDefault, origin: "INHERITED" };
-  }
-  throw new Error(`missing instruction model selection for ${label}`);
+  throw new Error(`missing Project instruction model selection for ${label}`);
 };
 
 /**
@@ -199,16 +167,15 @@ export const projectConditionalIsAdmitted = (
 
 /** Input to the one pure Project method/model selector. */
 export type ProjectEffectiveMethodInput = Readonly<{
-  config: AgentInstructionsConfig | AgentInstructionsConfigV3;
+  config: AgentInstructionsConfigV3;
   projectId: ProjectId;
-  repositoryRoot: AbsoluteDirectoryPath | null;
+  repositoryRoot: AbsoluteDirectoryPath;
   kind: WorkItemKind;
   stage: InstructionStage;
   role: RunRole;
   qa: boolean;
   /** null = no concern context supplied; [] = explicitly zero manifest concerns. */
   concernIds: readonly ConcernId[] | null;
-  configuredDefault: OpenCodeModelRef | null;
   sha256Text: (text: string) => Sha256;
 }>;
 
@@ -216,9 +183,9 @@ export type ProjectEffectiveMethodInput = Readonly<{
 export type ProjectEffectiveMethod = Readonly<{
   method: InstructionMethod;
   projectId: ProjectId;
-  repositoryRoot: AbsoluteDirectoryPath | null;
+  repositoryRoot: AbsoluteDirectoryPath;
   concerns: readonly ConcernId[] | null;
-  modelOrigin: InstructionModelOrigin | ProjectMethodOrigin;
+  modelOrigin: ProjectMethodOrigin;
 }>;
 
 /**
@@ -227,15 +194,18 @@ export type ProjectEffectiveMethod = Readonly<{
  * second registry: it resolves the exact Project row or the immutable shipped
  * template, applies same-Project Markdown precedence, required-first dedup and
  * exact pair/triple concerns, and chooses assignment model before same-Project
- * default with no foreign/global fallback.
+ * default with no foreign/global/predecessor fallback.
  */
 export const selectProjectEffectiveMethod = (input: ProjectEffectiveMethodInput): ProjectEffectiveMethod => {
-  const { config, projectId, repositoryRoot, kind, stage, role, qa, concernIds, configuredDefault, sha256Text } = input;
+  const { config, projectId, repositoryRoot, kind, stage, role, qa, concernIds, sha256Text } = input;
   const key = { kind, stage, role, qa };
   const label = assignmentKey(key);
-  const project = config.version === 3 ? exactProjectSettings(config, projectId, repositoryRoot) : null;
+  const project = exactProjectSettings(config, projectId, repositoryRoot);
+  if (project === null) {
+    throw new Error(`missing registered Project settings for ${projectId}`);
+  }
 
-  const override = project?.assignmentOverrides.find((candidate) => assignmentKey(candidate) === label);
+  const override = project.assignmentOverrides.find((candidate) => assignmentKey(candidate) === label);
   const assignment = override ?? findAssignment(config, key);
   if (assignment === null) {
     throw new Error(`no admitted instruction assignment for ${label}`);
@@ -253,10 +223,7 @@ export const selectProjectEffectiveMethod = (input: ProjectEffectiveMethodInput)
     const overrideMarkdown = project?.skillOverrides.find((entry) => entry.id === id)?.markdown;
     const markdown = overrideMarkdown ?? definition?.markdown;
     if (markdown === undefined) throw new Error(`missing skill ${id}`);
-    const origin: InstructionSkillOrigin | undefined =
-      definition !== undefined && "origin" in definition
-        ? (definition.origin as InstructionSkillOrigin | undefined)
-        : undefined;
+    const origin = definition?.origin;
     return { id, markdown, sha256: sha256Text(markdown), ...(origin !== undefined ? { origin } : {}) };
   };
 
@@ -288,12 +255,7 @@ export const selectProjectEffectiveMethod = (input: ProjectEffectiveMethodInput)
     });
   }
 
-  const selection = resolveEffectiveInstructionModel(
-    config,
-    key,
-    config.version === 3 ? null : configuredDefault,
-    project ?? undefined,
-  );
+  const selection = resolveEffectiveInstructionModel(key, project);
   const method: InstructionMethod = {
     kind,
     stage,
@@ -309,7 +271,7 @@ export const selectProjectEffectiveMethod = (input: ProjectEffectiveMethodInput)
     projectId,
     repositoryRoot,
     concerns: concernIds === null ? null : [...concernIds],
-    modelOrigin: selection.projectOrigin ?? selection.origin,
+    modelOrigin: selection.origin,
   };
 };
 
@@ -346,7 +308,7 @@ export const projectModelReadiness = (
     const label = assignmentKey(key);
     const matching = project?.assignmentModels.filter((entry) => assignmentKey(entry) === label) ?? [];
     const selectedModel = matching.length === 1 ? matching[0].model : (project?.defaultModel ?? null);
-    const origin: InstructionModelOrigin | "MISSING" =
+    const origin: "ASSIGNMENT" | "INHERITED" | "MISSING" =
       matching.length === 1 ? "ASSIGNMENT" : matching.length === 0 && selectedModel !== null ? "INHERITED" : "MISSING";
     return { ...key, selectedModel, origin };
   });
@@ -370,9 +332,6 @@ export const runInstructionProvenance = (
   }>,
 ): RunInstructionProvenance => {
   const { selected } = input;
-  if (selected.repositoryRoot === null) {
-    throw new TypeError("Run provenance requires the exact registered Project root");
-  }
   if (selected.modelOrigin !== "PROJECT_ASSIGNMENT" && selected.modelOrigin !== "PROJECT_DEFAULT") {
     throw new TypeError("Run provenance requires a Project-scoped model origin");
   }
@@ -392,27 +351,22 @@ export const runInstructionProvenance = (
   };
 };
 
-/**
- * Run binding entry point. Historical v1/v2 runs keep their exact read-only
- * resolution; the same pure selector that backs the Settings preview owns all
- * method/model choice, so there is no duplicate matcher.
- */
+/** Run binding projection: the same one pure selector, never a second matcher. */
 export const resolveInstructionMethod = (
   input: Readonly<{
-    config: AgentInstructionsConfig;
+    config: AgentInstructionsConfigV3;
     kind: WorkItemKind;
     stage: InstructionStage;
     role: RunRole;
     qa: boolean;
     projectId: ProjectId;
+    repositoryRoot: AbsoluteDirectoryPath;
     concernIds: readonly ConcernId[];
-    configuredDefault: OpenCodeModelRef | null;
     sha256Text: (text: string) => Sha256;
   }>,
 ): InstructionMethod =>
   selectProjectEffectiveMethod({
     ...input,
-    repositoryRoot: null,
     concernIds: input.concernIds,
   }).method;
 
@@ -425,38 +379,14 @@ export const TASK_INSTRUCTION_VARIANTS = [
   { stage: "EXECUTION", role: "REMEDIATOR", qa: true },
 ] as const satisfies readonly { stage: InstructionStage; role: RunRole; qa: boolean }[];
 
-/** Effective model selection for all five task-chain role variants, in TASK_INSTRUCTION_VARIANTS order. */
-export type ModelSelectionForMethod = EffectiveInstructionModel &
-  Readonly<{
-    kind: WorkItemKind;
-    stage: InstructionStage;
-    role: RunRole;
-    qa: boolean;
-  }>;
-
-export const modelSelectionForMethods = (
-  input: Readonly<{
-    config: AgentInstructionsConfig;
-    kind: WorkItemKind;
-    configuredDefault: OpenCodeModelRef | null;
-  }>,
-): readonly ModelSelectionForMethod[] =>
-  TASK_INSTRUCTION_VARIANTS.map((variant) => ({
-    kind: input.kind,
-    stage: variant.stage,
-    role: variant.role,
-    qa: variant.qa,
-    ...resolveEffectiveInstructionModel(input.config, { kind: input.kind, ...variant }, input.configuredDefault),
-  }));
-
 /** Resolve the complete immutable method set for a task's first admitted Run. */
 export const resolveTaskInstructionMethods = (
   input: Readonly<{
-    config: AgentInstructionsConfig;
+    config: AgentInstructionsConfigV3;
     kind: WorkItemKind;
     projectId: ProjectId;
+    repositoryRoot: AbsoluteDirectoryPath;
     concernIds: readonly ConcernId[];
-    configuredDefault: OpenCodeModelRef | null;
     sha256Text: (text: string) => Sha256;
   }>,
 ): readonly InstructionMethod[] =>
@@ -487,7 +417,6 @@ export const instructionMethodIdentity = (method: InstructionMethod): string =>
     skills: method.skills.map((skill) => ({
       id: skill.id,
       sha256: skill.sha256,
-      // v1 skills carry no origin; retained identities stay byte-identical.
       ...("origin" in skill && skill.origin !== undefined ? { origin: skill.origin } : {}),
     })),
   });

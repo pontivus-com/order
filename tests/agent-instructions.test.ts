@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import {
-  parseAgentInstructionsConfig,
+  parseProjectAgentInstructionsConfig,
   serializeAgentInstructionsConfig,
   parseSkillLibrarySourceCatalog,
   curatedSkillSourceIdentity,
@@ -19,27 +19,20 @@ import {
   projectConditionalIsAdmitted,
   projectModelReadiness,
   runInstructionProvenance,
-  parseProjectAgentInstructionsConfig,
 } from "../src/core/agent-instructions.ts";
 import {
-  AgentInstructionsConfigSchema,
   AgentInstructionsConfigV3Schema,
-  HistoricalOrderConfigSchema,
-  InstructionBindingSchema,
   InstructionBindingV3Schema,
   InstructionBindingReferenceV3Schema,
   OrderConfigV5Schema,
   ProjectModelReadinessSchema,
   RunInstructionProvenanceSchema,
   Sha256Schema,
-  InstructionBindingReferenceSchema,
+  SkillLibrarySourceCatalogSchema,
+  type ProjectWorkflowSettings,
   ProviderPreparedRequestSchema,
   ProviderSubmissionSchema,
 } from "../src/core/contracts.ts";
-import {
-  readAgentSkillLibrary,
-  agentSkillLibrarySha256,
-} from "../src/shell/agent-instructions-config.ts";
 
 const resourcePath = new URL(
   "../resources/agent-instructions.json",
@@ -63,15 +56,46 @@ const config = JSON.parse(raw) as {
     required: string[];
     conditional: { skillId: string; projectId: string; concernId: string }[];
   }[];
+  projectSettings: unknown[];
 };
+const shipped = parseProjectAgentInstructionsConfig(new TextEncoder().encode(raw));
+const sha256Text = (text: string) =>
+  Sha256Schema.parse(
+    `sha256:${createHash("sha256").update(text, "utf8").digest("hex")}`,
+  );
+const rootAlpha = "/srv/order-alpha";
+const rootBeta = "/srv/order-beta";
+const projectRow = (
+  projectId: string,
+  repositoryRoot: string,
+  model: { providerID: string; id: string } | null,
+): ProjectWorkflowSettings => ({
+  projectId,
+  repositoryRoot,
+  defaultModel: model,
+  assignmentOverrides: [],
+  assignmentModels: [],
+  promptOverrides: [],
+  skillOverrides: [],
+});
+const alphaModel = { providerID: "opencode", id: "alpha-assignment-model" } as const;
+const betaModel = { providerID: "opencode", id: "beta-default-model" } as const;
+const v3From = (projectSettings: readonly unknown[]) =>
+  AgentInstructionsConfigV3Schema.parse({
+    version: 3,
+    skills: shipped.skills,
+    prompts: shipped.prompts,
+    assignments: shipped.assignments,
+    projectSettings,
+  });
 
 describe("shipped agent-instructions resource (D05.7)", () => {
   it("is byte-exact UTF-8/LF with a final newline and no CRLF/NUL", () => {
     expect(raw.endsWith("\n")).toBe(true);
     expect(raw.includes("\r")).toBe(false);
     expect(raw.includes("\0")).toBe(false);
-    expect(config.version).toBe(2);
-    expect(AgentInstructionsConfigSchema.safeParse(JSON.parse(raw)).success).toBe(true);
+    expect(config.version).toBe(3);
+    expect(AgentInstructionsConfigV3Schema.safeParse(JSON.parse(raw)).success).toBe(true);
     const design = readFileSync(designPath, "utf8");
     expect(design).toContain("#### D05.7 — Governed library and initial defaults");
     expect(design).toContain("13 prompt IDs and 22 assignment keys");
@@ -108,6 +132,7 @@ describe("shipped agent-instructions resource (D05.7)", () => {
     expect(config.assignments.flatMap((assignment) => assignment.conditional)).toEqual([]);
     expect(config.assignments.flatMap((assignment) => assignment.required)).toHaveLength(41);
     expect(raw).not.toContain('"projectId": "order"');
+    expect(config.projectSettings).toEqual([]);
     for (const assignment of config.assignments) {
       expect(prompts.has(assignment.promptId)).toBe(true);
       for (const id of assignment.required) expect(skills.has(id)).toBe(true);
@@ -122,18 +147,21 @@ describe("shipped agent-instructions resource (D05.7)", () => {
     );
     const catalog = parseSkillLibrarySourceCatalog(bytes);
     expect(catalog.records).toHaveLength(10);
-    expect(agentSkillLibrarySha256()).toBe(
+    expect(
+      Sha256Schema.parse(
+        `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
+      ),
+    ).toBe(
       Sha256Schema.parse(
         "sha256:cb095c239c6eb53fc783ea6ae769b1290ab8cf381abdb7ab874c0cef7c61d9d6",
       ),
     );
     // The browser-visible parsed catalog is the same immutable packaged catalog.
-    expect(readAgentSkillLibrary()).toEqual(catalog);
+    expect(SkillLibrarySourceCatalogSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)))).toEqual(catalog);
     const byId = new Map(catalog.records.map((record) => [record.sourceId, record]));
-    const parsed = parseAgentInstructionsConfig(new TextEncoder().encode(raw));
     let curatedCount = 0;
-    for (const skill of parsed.skills) {
-      if (!("origin" in skill) || skill.origin.kind !== "CURATED") continue;
+    for (const skill of shipped.skills) {
+      if (skill.origin.kind !== "CURATED") continue;
       curatedCount += 1;
       const record = byId.get(skill.origin.sourceId);
       expect(record).toBeDefined();
@@ -143,20 +171,13 @@ describe("shipped agent-instructions resource (D05.7)", () => {
       expect(curatedSkillSourceIdentity(record!)).toBe(
         curatedSkillSourceIdentity(byId.get(skill.origin.sourceId)!),
       );
-      expect(record!.sha256).toBe(
-        Sha256Schema.parse(
-          `sha256:${createHash("sha256").update(record!.markdown).digest("hex")}`,
-        ),
-      );
+      expect(record!.sha256).toBe(sha256Text(record!.markdown));
       expect(record!.license.length).toBeGreaterThan(0);
       expect(record!.notices).toBeDefined();
       expect(record!.repository.length).toBeGreaterThan(0);
       expect(record!.commit).toMatch(/^[0-9a-f]{40}$/);
     }
     expect(curatedCount).toBe(10);
-    // Substantive source/competency qualification, not structure or checksum
-    // alone: each immutable record has a reviewed disposition at the R1 owner
-    // and the D05.7 closure records the effective-content audit.
     const researchPath = new URL(
       "../docs/order/work-items/work_1b6f557c-689e-4f51-9b20-7e9bbd7a3e05/research.md",
       import.meta.url,
@@ -174,8 +195,6 @@ describe("shipped agent-instructions resource (D05.7)", () => {
     const closure = readFileSync(designPath, "utf8");
     expect(closure).toContain("2026-12-06 closure disposition (D05.7 owner)");
 
-    // Effective-content exclusions are proved on the immutable record bytes,
-    // not by document phrases or count/checksum adequacy.
     const adversarial = byId.get("moka/adversarial-tester");
     expect(adversarial).toBeDefined();
     expect(adversarial!.sha256.startsWith("sha256:4007860141dde67")).toBe(true);
@@ -188,8 +207,6 @@ describe("shipped agent-instructions resource (D05.7)", () => {
     ]) {
       expect(adversarial!.markdown).not.toContain(excluded);
     }
-    // The only permitted mention is the recorded boundary-exclusion line, not
-    // an operative instruction to treat those files as authority.
     expect(
       adversarial!.markdown.split("\n").filter((line) =>
         line.includes("CLAUDE.md") || line.includes("AGENTS.md")),
@@ -210,26 +227,16 @@ describe("shipped agent-instructions resource (D05.7)", () => {
   });
 
   it("U2-DEC06-LIBRARY-CONTRACT-SEED", () => {
-    const parsed = parseAgentInstructionsConfig(new TextEncoder().encode(raw));
-    const sha256Text = (text: string) =>
-      Sha256Schema.parse(
-        `sha256:${createHash("sha256").update(text).digest("hex")}`,
-      );
-    const catalog = readAgentSkillLibrary();
-    const keys = parsed.assignments.map(
-      (a) => `${a.kind}/${a.stage}/${a.role}/${a.qa ? "QA" : "ORDINARY"}`,
-    );
-    expect(new Set(keys).size).toBe(22);
-    expect(parsed.prompts).toHaveLength(13);
-    expect(() => validateSkillSourceRecords(parsed, catalog, sha256Text)).not.toThrow();
+    const catalog = readCatalog();
+    expect(() => validateSkillSourceRecords(shipped, catalog, sha256Text)).not.toThrow();
     type WithOrigin = { origin?: { kind: string; sourceId?: string } };
-    const curated = parsed.skills.find(
+    const curated = shipped.skills.find(
       (skill) => (skill as WithOrigin).origin?.kind === "CURATED",
     );
     expect(curated).toBeDefined();
     const curatedSourceId = (curated as WithOrigin | undefined)?.origin?.sourceId ?? "";
     const withSkill = (origin: unknown, markdown: string) =>
-      ({ ...parsed, skills: [{ id: "research", name: "Research", markdown, origin }] }) as
+      ({ ...shipped, skills: [{ id: "research", name: "Research", markdown, origin }] }) as
         Parameters<typeof validateSkillSourceRecords>[0];
     expect(() =>
       validateSkillSourceRecords(
@@ -251,11 +258,7 @@ describe("shipped agent-instructions resource (D05.7)", () => {
   });
 
   it("U2-DEC06-LIBRARY-CONTRACT-COMPATIBILITY", () => {
-    const sha256Text = (text: string) =>
-      Sha256Schema.parse(
-        `sha256:${createHash("sha256").update(text).digest("hex")}`,
-      );
-    const v1 = {
+    const legacyV1 = {
       version: 1,
       skills: [{ id: "research", name: "Research", markdown: "# Research" }],
       prompts: [{ id: "prompt", name: "Prompt", markdown: "# Prompt" }],
@@ -269,37 +272,41 @@ describe("shipped agent-instructions resource (D05.7)", () => {
         conditional: [],
       }],
     };
-    expect(AgentInstructionsConfigSchema.safeParse(v1).success).toBe(true);
-    expect(() =>
-      validateSkillSourceRecords(
-        AgentInstructionsConfigSchema.parse(v1),
-        readAgentSkillLibrary(),
-        sha256Text,
-      ),
-    ).not.toThrow();
-    // Strict v2 origin admits only {kind:LOCAL} or {kind:CURATED,sourceId};
-    // extra fields, a missing sourceId and unknown top-level keys refuse.
+    // The current path is strict v3: predecessor documents are refused, never
+    // coerced, and strict unknown fields still fail closed.
+    expect(AgentInstructionsConfigV3Schema.safeParse(legacyV1).success).toBe(false);
     expect(
-      AgentInstructionsConfigSchema.safeParse({
-        ...v1,
+      AgentInstructionsConfigV3Schema.safeParse({
+        ...legacyV1,
         version: 2,
-        skills: [{ ...v1.skills[0]!, origin: { kind: "CURATED" } }],
+        skills: [{ ...legacyV1.skills[0]!, origin: { kind: "CURATED" } }],
       }).success,
     ).toBe(false);
     expect(
-      AgentInstructionsConfigSchema.safeParse({
-        ...v1,
+      AgentInstructionsConfigV3Schema.safeParse({
+        ...legacyV1,
         version: 2,
-        skills: [{ ...v1.skills[0]!, origin: { kind: "LOCAL", sourceId: "x" } }],
+        skills: [{ ...legacyV1.skills[0]!, origin: { kind: "LOCAL", sourceId: "x" } }],
       }).success,
     ).toBe(false);
-    expect(AgentInstructionsConfigSchema.safeParse({ ...v1, extra: true }).success).toBe(false);
+    expect(AgentInstructionsConfigV3Schema.safeParse({ ...shipped, extra: true }).success).toBe(false);
+    expect(() => parseProjectAgentInstructionsConfig(new TextEncoder().encode(JSON.stringify(legacyV1)))).toThrow();
+    expect(v3From([]).version).toBe(3);
   });
 });
 
+function readCatalog() {
+  const bytes = new Uint8Array(
+    readFileSync(new URL("../resources/agent-skill-library.json", import.meta.url)),
+  );
+  return parseSkillLibrarySourceCatalog(bytes);
+}
+
 describe("agent instruction resolution (D05.1/D05.2)", () => {
-  const config = parseAgentInstructionsConfig(readFileSync(resourcePath));
-  const sha256Text = (text: string) => `sha256:${"0".repeat(64)}` as const;
+  const authority = v3From([
+    projectRow("registered-alpha", rootAlpha, betaModel),
+    projectRow("registered-beta", rootBeta, betaModel),
+  ]);
 
   // One independently selectable case for every exact D05.7 assignment key.
   // Method identities and required placements come from the shipped D05.7
@@ -340,9 +347,6 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
         "-" +
         (qa ? "QA" : "ORDINARY"),
       () => {
-        // D05.7 retains ten reviewed curated definitions, but only genuinely
-        // required placements are shipped. The source-selection table qualifies
-        // definitions; the seed table carries no implicit Project selectors.
         const design = readFileSync(designPath, "utf8");
         const section = design.slice(
           design.indexOf("#### D05.7 — Governed library and initial defaults"),
@@ -372,7 +376,6 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
           "write-great-skill",
         ])
           expect(reviewedSources).toContain(name);
-        const authority = config;
         const key = { kind, stage, role, qa };
         const assignment = authority.assignments.find(
           (a) =>
@@ -383,32 +386,26 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
         );
         if (assignment === undefined)
           throw Error("missing governing assignment " + JSON.stringify(key));
-        expect(findAssignment(config, key)).toEqual(assignment);
-        const sha256Text = (text: string) =>
-          Sha256Schema.parse(
-            "sha256:" + createHash("sha256").update(text, "utf8").digest("hex"),
-          );
+        expect(findAssignment(authority, key)).toEqual(assignment);
         const prompt = authority.prompts.find(
           (p) => p.id === assignment.promptId,
         );
         if (prompt === undefined) throw Error("missing governing prompt");
         const inputs = [
-          { projectId: "registered-alpha", concernIds: [] },
-          { projectId: "registered-beta", concernIds: ["foundation", "ui", "verification"] },
+          { projectId: "registered-alpha", repositoryRoot: rootAlpha, concernIds: [] as readonly string[] },
+          { projectId: "registered-beta", repositoryRoot: rootBeta, concernIds: ["foundation", "ui", "verification"] as readonly string[] },
         ];
         for (const input of inputs) {
           const method = resolveInstructionMethod({
-            config,
+            config: authority,
             ...key,
             ...input,
             sha256Text,
-            configuredDefault: testDefaultModel,
           });
-          const matching = assignment.conditional.filter(
-            (c) =>
-              c.projectId === input.projectId &&
-              input.concernIds.includes(c.concernId),
-          );
+          const matching = assignment.conditional.filter((c) => {
+            const concernId = "concernId" in c ? c.concernId : null;
+            return c.projectId === input.projectId && concernId !== null && input.concernIds.includes(concernId);
+          });
           const conditional = [...new Set(matching.map((c) => c.skillId))]
             .sort()
             .filter((id) => !assignment.required.includes(id));
@@ -434,15 +431,15 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
                 : [
                     {
                       projectId: selector!.projectId,
-                      concernId: selector!.concernId,
+                      concernId: "concernId" in selector! ? selector!.concernId : null,
                     },
                   ],
             };
           });
           expect(method).toEqual({
             ...key,
-            model: testDefaultModel,
-            modelOrigin: "INHERITED",
+            model: betaModel,
+            modelOrigin: "PROJECT_DEFAULT",
             prompt: {
               id: prompt.id,
               markdown: prompt.markdown,
@@ -473,40 +470,49 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
 
   it("round-trips the shipped configuration deterministically", () => {
     expect(
-      parseAgentInstructionsConfig(
-        new TextEncoder().encode(serializeAgentInstructionsConfig(config)),
+      parseProjectAgentInstructionsConfig(
+        new TextEncoder().encode(serializeAgentInstructionsConfig(shipped)),
       ),
-    ).toEqual(config);
+    ).toEqual(shipped);
   });
 
   it("rejects malformed, incomplete and non-UTF8 documents", () => {
     expect(() =>
-      parseAgentInstructionsConfig(new TextEncoder().encode("{}")),
+      parseProjectAgentInstructionsConfig(new TextEncoder().encode("{}")),
     ).toThrow();
     expect(() =>
-      parseAgentInstructionsConfig(new Uint8Array([0xff, 0xfe, 0xfd])),
+      parseProjectAgentInstructionsConfig(new Uint8Array([0xff, 0xfe, 0xfd])),
     ).toThrow();
     const broken = {
-      ...config,
-      assignments: config.assignments.map((a, i) =>
+      ...shipped,
+      assignments: shipped.assignments.map((a, i) =>
         i === 0 ? { ...a, promptId: "missing" } : a,
       ),
     };
-    expect(() => AgentInstructionsConfigSchemaParse(broken)).toThrow();
+    expect(() => v3Parse(broken)).toThrow();
   });
 
   it("never selects a specialist from packaged defaults for any project or concern name", () => {
-    for (const projectId of ["registered-alpha", "registered-beta", "order"]) {
+    const selected = v3From([
+      projectRow("registered-alpha", rootAlpha, betaModel),
+      projectRow("registered-beta", rootBeta, betaModel),
+      projectRow("order", "/srv/order", betaModel),
+    ]);
+    for (const [projectId, repositoryRoot] of [
+      ["registered-alpha", rootAlpha],
+      ["registered-beta", rootBeta],
+      ["order", "/srv/order"],
+    ] as const) {
       const method = resolveInstructionMethod({
-        config,
+        config: selected,
         kind: "CHANGE",
         stage: "EXECUTION",
         role: "BUILDER",
         qa: false,
         projectId,
+        repositoryRoot,
         concernIds: ["ui", "core", "foundation", "verification"],
         sha256Text,
-        configuredDefault: testDefaultModel,
       });
       expect(method.skills.map((skill) => skill.id)).toEqual(["engineering"]);
       expect(method.skills[0]?.selection).toBe("REQUIRED");
@@ -515,9 +521,11 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
   });
 
   it("selects specialists only for an exact explicitly configured project/concern reference", () => {
-    const selected = AgentInstructionsConfigSchema.parse({
-      ...config,
-      assignments: config.assignments.map((assignment) =>
+    const selected = AgentInstructionsConfigV3Schema.parse({
+      version: 3,
+      skills: shipped.skills,
+      prompts: shipped.prompts,
+      assignments: shipped.assignments.map((assignment) =>
         assignment.kind === "CHANGE" &&
         assignment.stage === "EXECUTION" &&
         assignment.role === "BUILDER" &&
@@ -532,8 +540,14 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
             }
           : assignment,
       ),
+      projectSettings: [
+        projectRow("registered-alpha", rootAlpha, betaModel),
+        projectRow("registered-beta", rootBeta, betaModel),
+        projectRow("unregistered-project", "/srv/unregistered", betaModel),
+        projectRow("order", "/srv/order", betaModel),
+      ],
     });
-    const resolve = (projectId: string, concernIds: string[]) =>
+    const resolve = (projectId: string, repositoryRoot: string, concernIds: string[]) =>
       resolveInstructionMethod({
         config: selected,
         kind: "CHANGE",
@@ -541,29 +555,31 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
         role: "BUILDER",
         qa: false,
         projectId,
+        repositoryRoot,
         concernIds,
         sha256Text,
-        configuredDefault: testDefaultModel,
       });
-    expect(resolve("registered-alpha", ["ui"]).skills.map((skill) => skill.id)).toEqual([
+    expect(resolve("registered-alpha", rootAlpha, ["ui"]).skills.map((skill) => skill.id)).toEqual([
       "engineering",
       "ui-engineering",
     ]);
-    expect(resolve("registered-beta", ["core"]).skills.map((skill) => skill.id)).toEqual([
+    expect(resolve("registered-beta", rootBeta, ["core"]).skills.map((skill) => skill.id)).toEqual([
       "engineering",
       "moka/model-check-design",
     ]);
-    expect(resolve("registered-alpha", ["core"]).skills.map((skill) => skill.id)).toEqual(["engineering"]);
-    expect(resolve("registered-beta", ["ui"]).skills.map((skill) => skill.id)).toEqual(["engineering"]);
-    expect(resolve("unregistered-project", ["ui", "core"]).skills.map((skill) => skill.id)).toEqual(["engineering"]);
-    expect(resolve("order", ["ui", "core"]).skills.map((skill) => skill.id)).toEqual(["engineering"]);
-    expect(resolve("registered-alpha", ["ui"]).skills.find((skill) => skill.id === "engineering")?.selection).toBe("REQUIRED");
+    expect(resolve("registered-alpha", rootAlpha, ["core"]).skills.map((skill) => skill.id)).toEqual(["engineering"]);
+    expect(resolve("registered-beta", rootBeta, ["ui"]).skills.map((skill) => skill.id)).toEqual(["engineering"]);
+    expect(resolve("unregistered-project", "/srv/unregistered", ["ui", "core"]).skills.map((skill) => skill.id)).toEqual(["engineering"]);
+    expect(resolve("order", "/srv/order", ["ui", "core"]).skills.map((skill) => skill.id)).toEqual(["engineering"]);
+    expect(resolve("registered-alpha", rootAlpha, ["ui"]).skills.find((skill) => skill.id === "engineering")?.selection).toBe("REQUIRED");
   });
 
   it("never duplicates an explicitly required skill even with matching conditional references", () => {
-    const selected = AgentInstructionsConfigSchema.parse({
-      ...config,
-      assignments: config.assignments.map((assignment) =>
+    const selected = AgentInstructionsConfigV3Schema.parse({
+      version: 3,
+      skills: shipped.skills,
+      prompts: shipped.prompts,
+      assignments: shipped.assignments.map((assignment) =>
         assignment.kind === "AUDIT" && assignment.stage === "R1"
           ? {
               ...assignment,
@@ -574,6 +590,7 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
             }
           : assignment,
       ),
+      projectSettings: [projectRow("registered-alpha", rootAlpha, betaModel)],
     });
     const method = resolveInstructionMethod({
       config: selected,
@@ -582,9 +599,9 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
       role: "STAGE",
       qa: false,
       projectId: "registered-alpha",
+      repositoryRoot: rootAlpha,
       concernIds: ["verification"],
       sha256Text,
-      configuredDefault: testDefaultModel,
     });
     expect(method.skills.map((skill) => skill.id)).toEqual([
       "research",
@@ -597,7 +614,7 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
 
   it("rejects missing assignment and renders labelled non-authority method text", () => {
     expect(
-      findAssignment(config, {
+      findAssignment(shipped, {
         kind: "CHANGE",
         stage: "R1" as never,
         role: "BUILDER",
@@ -605,15 +622,15 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
       }),
     ).toBeNull();
     const method = resolveInstructionMethod({
-      config,
+      config: authority,
       kind: "AUDIT",
       stage: "R1",
       role: "STAGE",
       qa: false,
       projectId: "registered-alpha",
+      repositoryRoot: rootAlpha,
       concernIds: [],
       sha256Text,
-      configuredDefault: testDefaultModel,
     });
     const rendered = renderInstructionMethod(method);
     expect(rendered).toContain("not canonical authority");
@@ -622,27 +639,21 @@ describe("agent instruction resolution (D05.1/D05.2)", () => {
   });
 });
 
-function AgentInstructionsConfigSchemaParse(value: unknown) {
-  return parseAgentInstructionsConfig(
+function v3Parse(value: unknown) {
+  return parseProjectAgentInstructionsConfig(
     new TextEncoder().encode(JSON.stringify(value)),
   );
 }
 
-const parsedConfig = parseAgentInstructionsConfig(readFileSync(resourcePath));
-const testSha256Text = (_text: string) => `sha256:${"0".repeat(64)}` as const;
-const testDefaultModel = {
-  providerID: "simulation",
-  id: "order-sim-model",
-} as const;
-
 describe("immutable method binding contracts (D05.3a)", () => {
+  const chain = v3From([projectRow("alpha", rootAlpha, betaModel)]);
   const methods = resolveTaskInstructionMethods({
-    config: parsedConfig,
+    config: chain,
     kind: "CHANGE",
-    projectId: "registered-alpha",
+    projectId: "alpha",
+    repositoryRoot: rootAlpha,
     concernIds: ["ui"],
-    sha256Text: testSha256Text,
-    configuredDefault: testDefaultModel,
+    sha256Text,
   });
 
   it("binds all five ordinary and linked-QA role variants", () => {
@@ -682,79 +693,100 @@ describe("immutable method binding contracts (D05.3a)", () => {
   });
 
   it("enforces the strict root binding, reference and transport evidence schemas", () => {
-    const bound = InstructionBindingSchema.parse({
-      version: 1,
+    const bound = InstructionBindingV3Schema.parse({
+      version: 3,
       workItemId: "work_11111111-1111-4111-8111-111111111111",
       approvalId: null,
       executionTaskId: null,
       runId: "run_11111111-1111-4111-8111-111111111111",
       baselineCommit: "a".repeat(40),
-      configurationSha256: `sha256:${"a".repeat(64)}`,
+      configurationSha256: sha256Text("config-bytes"),
+      projectId: "alpha",
+      repositoryRoot: rootAlpha,
       origin: "NEW_STAGE",
-      legacyPredecessorRunId: null,
-      legacyTriggerEventId: null,
       methods: [
         {
           ...resolveInstructionMethod({
-            config: parsedConfig,
+            config: chain,
             kind: "CHANGE",
             stage: "R1",
             role: "STAGE",
             qa: false,
-            projectId: "registered-alpha",
+            projectId: "alpha",
+            repositoryRoot: rootAlpha,
             concernIds: [],
-            sha256Text: testSha256Text,
-            configuredDefault: testDefaultModel,
+            sha256Text,
           }),
-          model: testDefaultModel,
-          modelOrigin: "INHERITED",
+          projectId: "alpha",
+          repositoryRoot: rootAlpha,
+          concerns: [],
+          model: betaModel,
+          modelOrigin: "PROJECT_DEFAULT",
         },
       ],
     });
     expect(bound.origin).toBe("NEW_STAGE");
     expect(
-      InstructionBindingSchema.parse({ ...bound, version: 2 }).version,
-    ).toBe(2);
-    expect(() =>
-      InstructionBindingSchema.parse({ ...bound, version: 3 }),
-    ).toThrow();
-    const legacyMethods = bound.methods.map(
-      ({ model, modelOrigin, ...method }) => method,
-    );
-    const legacy = { ...bound, version: 1, methods: legacyMethods };
-    expect(InstructionBindingSchema.parse(legacy)).toEqual(legacy);
-    expect(() =>
-      InstructionBindingSchema.parse({ ...legacy, version: 2 }),
-    ).toThrow();
-    expect(() =>
-      InstructionBindingSchema.parse({
-        ...legacy,
-        methods: legacyMethods.map((method) => ({
-          ...method,
-          model: testDefaultModel,
-        })),
-      }),
-    ).toThrow();
-    expect(() =>
-      InstructionBindingSchema.parse({
-        ...legacy,
-        methods: [...legacyMethods, ...bound.methods],
-      }),
-    ).toThrow();
-    expect(() =>
-      InstructionBindingSchema.parse({ ...bound, extra: true }),
-    ).toThrow();
-    expect(() =>
-      InstructionBindingReferenceSchema.parse({ ...bound }),
-    ).toThrow();
+      InstructionBindingV3Schema.safeParse({ ...bound, version: 2 }).success,
+    ).toBe(false);
+    expect(
+      InstructionBindingV3Schema.safeParse({ ...bound, version: 1 }).success,
+    ).toBe(false);
+    expect(
+      InstructionBindingV3Schema.safeParse({
+        ...bound,
+        methods: [{ ...bound.methods[0]!, projectId: "beta" }],
+      }).success,
+    ).toBe(false);
+    expect(
+      InstructionBindingV3Schema.safeParse({
+        ...bound,
+        methods: [{ ...bound.methods[0]!, repositoryRoot: rootBeta }],
+      }).success,
+    ).toBe(false);
+    expect(
+      InstructionBindingV3Schema.safeParse({
+        ...bound,
+        methods: [...bound.methods, ...bound.methods],
+      }).success,
+    ).toBe(false);
+    expect(
+      InstructionBindingV3Schema.safeParse({ ...bound, extra: true }).success,
+    ).toBe(false);
+    expect(
+      InstructionBindingReferenceV3Schema.safeParse({ ...bound }).success,
+    ).toBe(false);
+
+    const reference = {
+      version: 3,
+      runId: bound.runId,
+      workItemId: bound.workItemId,
+      projectId: "alpha",
+      repositoryRoot: rootAlpha,
+      binding: {
+        relativePath: "provider/binding.json",
+        sha256: sha256Text("binding"),
+        mediaType: "application/json",
+      },
+      kind: "CHANGE",
+      stage: "R1",
+      role: "STAGE",
+      qa: false,
+      model: betaModel,
+      modelOrigin: "PROJECT_DEFAULT",
+    };
+    expect(InstructionBindingReferenceV3Schema.safeParse(reference).success).toBe(true);
+    expect(
+      InstructionBindingReferenceV3Schema.safeParse({ ...reference, modelOrigin: "LEGACY_PROVEN" }).success,
+    ).toBe(false);
 
     const requestRef = {
       relativePath: "provider/prompt/request.txt",
-      sha256: `sha256:${"b".repeat(64)}`,
+      sha256: sha256Text("request"),
       mediaType: "text/plain; charset=utf-8",
     };
     const prepared = ProviderPreparedRequestSchema.parse({
-      version: 1,
+      version: 2,
       runId: bound.runId,
       triggeringRunEventId: "event_11111111-1111-4111-8111-111111111111",
       providerSessionId: "session-1",
@@ -762,31 +794,40 @@ describe("immutable method binding contracts (D05.3a)", () => {
       kind: "FORMAT_REPAIR",
       rootRunId: bound.runId,
       bindingSha256: bound.configurationSha256,
-      model: testDefaultModel,
-      modelOrigin: "INHERITED",
+      admittedModel: betaModel,
       request: requestRef,
     });
     expect(prepared.kind).toBe("FORMAT_REPAIR");
-    expect(() =>
+    expect(
+      ProviderPreparedRequestSchema.safeParse({ ...prepared, version: 1 }).success,
+    ).toBe(false);
+    expect(
       ProviderSubmissionSchema.parse({
+        version: 2,
+        runId: bound.runId,
+        promptId: "prompt-1",
+        status: "UNCONFIRMED",
+        preparedSha256: requestRef.sha256,
+      }).version,
+    ).toBe(2);
+    expect(
+      ProviderSubmissionSchema.safeParse({
+        version: 2,
+        runId: bound.runId,
+        promptId: "prompt-1",
+        status: "CONFIRMED_BUT_NOT_SENT",
+        preparedSha256: requestRef.sha256,
+      }).success,
+    ).toBe(false);
+    expect(
+      ProviderSubmissionSchema.safeParse({
         version: 1,
         runId: bound.runId,
         promptId: "prompt-1",
         status: "UNCONFIRMED",
         preparedSha256: requestRef.sha256,
-        model: testDefaultModel,
-        modelOrigin: "INHERITED",
-      }),
-    ).not.toThrow();
-    expect(() =>
-      ProviderSubmissionSchema.parse({
-        version: 1,
-        runId: bound.runId,
-        promptId: "prompt-1",
-        status: "CONFIRMED_BUT_NOT_SENT",
-        preparedSha256: requestRef.sha256,
-      }),
-    ).toThrow();
+      }).success,
+    ).toBe(false);
   });
 });
 
@@ -806,166 +847,134 @@ describe("effective instruction model selection (D06.1/D06.2)", () => {
     id: "glm-5.3-flash-free",
   } as const;
 
-  const entry = (
-    key: Readonly<{ kind: string; stage: string; role: string; qa: boolean }>,
-    model: unknown = assignedModel,
-  ) => ({ ...key, model });
-
-  const withSelection = (entries: readonly unknown[]) =>
-    AgentInstructionsConfigSchemaParse({
-      ...parsedConfig,
-      modelSelection: { assignmentModels: entries },
-    });
-
   it("lets an exact per-assignment model win over the centralized default", () => {
-    const config = withSelection([entry(builderKey)]);
-    const resolved = resolveEffectiveInstructionModel(
-      config,
-      builderKey,
-      centralizedDefault,
-    );
+    const project = projectRow("alpha", rootAlpha, centralizedDefault);
+    const withAssignment = AgentInstructionsConfigV3Schema.parse({
+      ...shipped,
+      version: 3,
+      projectSettings: [
+        {
+          ...project,
+          assignmentModels: [{ ...builderKey, model: assignedModel }],
+        },
+      ],
+    }).projectSettings[0]!;
+    const resolved = resolveEffectiveInstructionModel(builderKey, withAssignment);
     expect(resolved.model).toEqual(assignedModel);
-    expect(resolved.origin).toBe("ASSIGNMENT");
+    expect(resolved.origin).toBe("PROJECT_ASSIGNMENT");
   });
 
   it("inherits the centralized default when no assignment entry matches the key", () => {
-    const unrelatedKey = {
-      kind: "AUDIT",
-      stage: "R1",
-      role: "STAGE",
-      qa: false,
-    } as const;
-    const config = withSelection([entry(unrelatedKey, assignedModel)]);
-    const resolved = resolveEffectiveInstructionModel(
-      config,
-      builderKey,
-      centralizedDefault,
-    );
+    const project = projectRow("alpha", rootAlpha, centralizedDefault);
+    const resolved = resolveEffectiveInstructionModel(builderKey, project);
     expect(resolved.model).toEqual(centralizedDefault);
-    expect(resolved.origin).toBe("INHERITED");
-    expect(
-      resolveEffectiveInstructionModel(
-        parsedConfig,
-        builderKey,
-        centralizedDefault,
-      ),
-    ).toEqual(resolved);
+    expect(resolved.origin).toBe("PROJECT_DEFAULT");
+    expect(resolveEffectiveInstructionModel(builderKey, project)).toEqual(resolved);
   });
 
   it("fails closed when neither an exact entry nor a centralized default exists", () => {
-    expect(() =>
-      resolveEffectiveInstructionModel(parsedConfig, builderKey, null),
-    ).toThrow();
-    const unrelated = withSelection([
-      entry({ kind: "AUDIT", stage: "R1", role: "STAGE", qa: false }),
-    ]);
-    expect(() =>
-      resolveEffectiveInstructionModel(unrelated, builderKey, null),
-    ).toThrow();
+    const unconfigured = projectRow("alpha", rootAlpha, null);
+    expect(() => resolveEffectiveInstructionModel(builderKey, unconfigured)).toThrow();
+    // A global v1/v2 modelSelection is refused by the strict v3 document.
+    expect(
+      AgentInstructionsConfigV3Schema.safeParse({
+        ...shipped,
+        modelSelection: { assignmentModels: [{ ...builderKey, model: assignedModel }] },
+      }).success,
+    ).toBe(false);
   });
 
   it("rejects unknown and mismatched assignment keys in modelSelection", () => {
-    // Valid enum values that are not one of the 22 shipped D05.7 assignment keys.
-    expect(() =>
-      withSelection([
-        entry({
-          kind: "AUDIT",
-          stage: "EXECUTION",
-          role: "BUILDER",
-          qa: false,
-        }),
-      ]),
-    ).toThrow();
-    // Same kind/stage/role as a shipped key, but the wrong qa flag.
-    expect(() =>
-      withSelection([
-        entry({
-          kind: "CHANGE",
-          stage: "EXECUTION",
-          role: "BUILDER",
-          qa: true,
-        }),
-      ]),
-    ).toThrow();
+    const unknownKey = AgentInstructionsConfigV3Schema.safeParse({
+      ...shipped,
+      projectSettings: [
+        {
+          ...projectRow("alpha", rootAlpha, centralizedDefault),
+          assignmentModels: [
+            { kind: "AUDIT", stage: "EXECUTION", role: "BUILDER", qa: false, model: assignedModel },
+          ],
+        },
+      ],
+    });
+    expect(unknownKey.success).toBe(false);
+    const wrongQa = AgentInstructionsConfigV3Schema.safeParse({
+      ...shipped,
+      projectSettings: [
+        {
+          ...projectRow("alpha", rootAlpha, centralizedDefault),
+          assignmentModels: [{ ...builderKey, qa: true, model: assignedModel }],
+        },
+      ],
+    });
+    expect(wrongQa.success).toBe(false);
   });
 
   it("rejects duplicate keys and strict unknown fields in modelSelection", () => {
-    expect(() =>
-      withSelection([entry(builderKey), entry(builderKey)]),
-    ).toThrow();
-    expect(() =>
-      AgentInstructionsConfigSchemaParse({
-        ...parsedConfig,
-        modelSelection: {
-          assignmentModels: [{ ...entry(builderKey), extra: true }],
-        },
-      }),
-    ).toThrow();
-    expect(() =>
-      AgentInstructionsConfigSchemaParse({
-        ...parsedConfig,
-        modelSelection: { assignmentModels: [entry(builderKey)], extra: true },
-      }),
-    ).toThrow();
-    expect(() =>
-      AgentInstructionsConfigSchemaParse({
-        ...parsedConfig,
-        modelSelection: {
-          assignmentModels: [
-            entry(builderKey, { ...assignedModel, extra: true }),
-          ],
-        },
-      }),
-    ).toThrow();
-    expect(() =>
-      AgentInstructionsConfigSchemaParse({
-        ...parsedConfig,
-        extraTopLevel: true,
-      }),
-    ).toThrow();
+    expect(
+      AgentInstructionsConfigV3Schema.safeParse({
+        ...shipped,
+        projectSettings: [
+          {
+            ...projectRow("alpha", rootAlpha, centralizedDefault),
+            assignmentModels: [
+              { ...builderKey, model: assignedModel },
+              { ...builderKey, model: assignedModel },
+            ],
+          },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      AgentInstructionsConfigV3Schema.safeParse({
+        ...shipped,
+        projectSettings: [
+          {
+            ...projectRow("alpha", rootAlpha, centralizedDefault),
+            assignmentModels: [{ ...builderKey, model: assignedModel, extra: true }],
+          },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      AgentInstructionsConfigV3Schema.safeParse({ ...shipped, extraTopLevel: true }).success,
+    ).toBe(false);
   });
 
   it("parses the shipped D05.7 bytes without modelSelection and keeps the byte-exact inventory", () => {
-    const shipped = parseAgentInstructionsConfig(new TextEncoder().encode(raw));
     expect(Object.hasOwn(shipped, "modelSelection")).toBe(false);
     expect(shipped.skills).toHaveLength(22);
     expect(shipped.prompts).toHaveLength(13);
     expect(shipped.assignments).toHaveLength(22);
-    expect(
-      resolveEffectiveInstructionModel(shipped, builderKey, centralizedDefault),
-    ).toEqual({
-      model: centralizedDefault,
-      origin: "INHERITED",
+    const selected = selectProjectEffectiveMethod({
+      config: v3From([projectRow("alpha", rootAlpha, centralizedDefault)]),
+      projectId: "alpha",
+      repositoryRoot: rootAlpha,
+      kind: builderKey.kind,
+      stage: builderKey.stage,
+      role: builderKey.role,
+      qa: builderKey.qa,
+      concernIds: [],
+      sha256Text,
     });
+    expect(selected.method.model).toEqual(centralizedDefault);
+    expect(selected.modelOrigin).toBe("PROJECT_DEFAULT");
   });
 });
 
 describe("S-01 strict Project-scoped v5/v3 configuration (P6 §35.12)", () => {
-  const sha256Text = (text: string) =>
-    Sha256Schema.parse(`sha256:${createHash("sha256").update(text, "utf8").digest("hex")}`);
-  const rootAlpha = "/srv/order-alpha";
-  const rootBeta = "/srv/order-beta";
   const builderKey = {
     kind: "CHANGE",
     stage: "EXECUTION",
     role: "BUILDER",
     qa: false,
   } as const;
-  const builderAssignment = config.assignments.find(
+  const builderAssignment = shipped.assignments.find(
     (assignment) =>
       assignment.kind === builderKey.kind &&
       assignment.stage === builderKey.stage &&
       assignment.role === builderKey.role &&
       assignment.qa === builderKey.qa,
   )!;
-  const v3From = (projectSettings: readonly unknown[]) =>
-    AgentInstructionsConfigV3Schema.parse({
-      version: 3,
-      skills: config.skills,
-      prompts: config.prompts,
-      assignments: config.assignments,
-      projectSettings,
-    });
   const alphaModel = { providerID: "opencode", id: "alpha-assignment-model" } as const;
   const betaModel = { providerID: "opencode", id: "beta-default-model" } as const;
 
@@ -988,7 +997,6 @@ describe("S-01 strict Project-scoped v5/v3 configuration (P6 §35.12)", () => {
       }),
     ).toThrow(/unique by projectId/);
     expect(() => OrderConfigV5Schema.parse({ ...v5, repositoryRoots: [rootAlpha, rootAlpha] })).toThrow();
-    // A historical v4 global model never parses as productive v5.
     expect(
       OrderConfigV5Schema.safeParse({
         version: 4,
@@ -999,53 +1007,35 @@ describe("S-01 strict Project-scoped v5/v3 configuration (P6 §35.12)", () => {
     ).toBe(false);
   });
 
-  it("S-01 read-only historical branches accept v1-v4 bytes without rewriting them", () => {
+  it("S-01 strict current path refuses legacy v1-v4 OrderConfig and v1/v2 instruction bytes", () => {
+    // Legacy bytes are never admitted by the productive path and are never rewritten.
+    for (const legacy of [
+      { version: 4, model: null, repositoryRoots: [], referenceRoots: [] },
+      { version: 3, model: betaModel, repositoryRoots: [rootAlpha], referenceRoots: [] },
+      { version: 1, model: betaModel, repositoryRoots: [rootAlpha], referenceRoots: [] },
+      { version: 5, repositoryRoots: [], projectReferences: [] },
+    ]) {
+      expect(OrderConfigV5Schema.safeParse(legacy).success).toBe(
+        legacy.version === 5,
+      );
+    }
+    const legacyInstruction = {
+      ...JSON.parse(raw),
+      version: 2,
+      projectSettings: undefined,
+    };
+    delete legacyInstruction.projectSettings;
     expect(
-      HistoricalOrderConfigSchema.safeParse({
-        version: 4,
-        model: null,
-        repositoryRoots: [],
-        referenceRoots: [],
-      }).success,
-    ).toBe(true);
-    expect(
-      HistoricalOrderConfigSchema.safeParse({
-        version: 3,
-        model: betaModel,
-        repositoryRoots: [rootAlpha],
-        referenceRoots: [],
-      }).success,
-    ).toBe(true);
-    expect(
-      HistoricalOrderConfigSchema.safeParse({
-        version: 1,
-        model: betaModel,
-        repositoryRoots: [rootAlpha],
-        referenceRoots: [],
-      }).success,
-    ).toBe(true);
-    expect(
-      HistoricalOrderConfigSchema.safeParse({
-        version: 5,
-        repositoryRoots: [],
-        projectReferences: [],
-      }).success,
+      AgentInstructionsConfigV3Schema.safeParse(legacyInstruction).success,
     ).toBe(false);
-    // The shipped v1/v2 document still parses byte-identically through the legacy parser.
-    expect(AgentInstructionsConfigSchema.safeParse(JSON.parse(raw)).success).toBe(true);
-    expect(parseAgentInstructionsConfig(new TextEncoder().encode(raw)).version).toBe(2);
+    expect(() =>
+      parseProjectAgentInstructionsConfig(new TextEncoder().encode(JSON.stringify(legacyInstruction))),
+    ).toThrow();
+    expect(config.version).toBe(3);
   });
 
   it("S-01 strict v3 enforces Project uniqueness, admitted keys and exact same-Project conditionals", () => {
-    const row = {
-      projectId: "alpha",
-      repositoryRoot: rootAlpha,
-      defaultModel: betaModel,
-      assignmentOverrides: [],
-      assignmentModels: [{ ...builderKey, model: alphaModel }],
-      promptOverrides: [],
-      skillOverrides: [],
-    };
+    const row = projectRow("alpha", rootAlpha, betaModel);
     const valid = v3From([row]);
     expect(valid.projectSettings).toHaveLength(1);
     expect(parseProjectAgentInstructionsConfig(new TextEncoder().encode(JSON.stringify(valid)))).toEqual(valid);
@@ -1070,7 +1060,6 @@ describe("S-01 strict Project-scoped v5/v3 configuration (P6 §35.12)", () => {
       ]),
     ).toThrow(/enclosing Project/);
     expect(() => v3From([{ ...row, extra: true }])).toThrow();
-    // Project-only pair and manifest-concern triple are both admitted in v3.
     const pairAndTriple = v3From([
       {
         ...row,
@@ -1091,9 +1080,7 @@ describe("S-01 strict Project-scoped v5/v3 configuration (P6 §35.12)", () => {
   it("S-01 one selector keeps the exact root fence, null-vs-empty concerns and required-first dedup", () => {
     const v3 = v3From([
       {
-        projectId: "alpha",
-        repositoryRoot: rootAlpha,
-        defaultModel: betaModel,
+        ...projectRow("alpha", rootAlpha, betaModel),
         assignmentOverrides: [
           {
             ...builderAssignment,
@@ -1105,8 +1092,6 @@ describe("S-01 strict Project-scoped v5/v3 configuration (P6 §35.12)", () => {
           },
         ],
         assignmentModels: [{ ...builderKey, model: alphaModel }],
-        promptOverrides: [],
-        skillOverrides: [],
       },
     ]);
     const base = {
@@ -1116,7 +1101,6 @@ describe("S-01 strict Project-scoped v5/v3 configuration (P6 §35.12)", () => {
       stage: builderKey.stage,
       role: builderKey.role,
       qa: builderKey.qa,
-      configuredDefault: null,
       sha256Text,
     } as const;
     const noConcerns = selectProjectEffectiveMethod({ ...base, repositoryRoot: rootAlpha, concernIds: null });
@@ -1130,17 +1114,13 @@ describe("S-01 strict Project-scoped v5/v3 configuration (P6 §35.12)", () => {
     expect(emptyConcerns.concerns).toEqual([]);
     expect(withConcerns.concerns).toEqual(["ui"]);
     const ids = (method: typeof noConcerns.method) => method.skills.map((skill) => skill.id);
-    // Project-wide pair matches even with no concern context; triple needs an admitted concern.
     expect(ids(noConcerns.method)).toEqual(["engineering", "ui-engineering"]);
     expect(ids(emptyConcerns.method)).toEqual(["engineering", "ui-engineering"]);
     expect(ids(withConcerns.method)).toEqual(["engineering", "qc", "ui-engineering"]);
-    // Required-first dedup keeps one engineering entry even when a triple also names it.
     expect(ids(withConcerns.method).filter((id) => id === "engineering")).toHaveLength(1);
     expect(withConcerns.method.skills[0]!.selection).toBe("REQUIRED");
-    // Assignment model wins over this Project's own default; no foreign/global fallback.
     expect(withConcerns.modelOrigin).toBe("PROJECT_ASSIGNMENT");
     expect(withConcerns.method.model).toEqual(alphaModel);
-    // Settings preview consumes the same pure selector, not a second matcher.
     expect(previewProjectEffectiveMethod({ ...base, repositoryRoot: rootAlpha, concernIds: ["ui"] })).toEqual({
       projectId: "alpha",
       repositoryRoot: rootAlpha,
@@ -1150,7 +1130,6 @@ describe("S-01 strict Project-scoped v5/v3 configuration (P6 §35.12)", () => {
       prompt: withConcerns.method.prompt,
       skills: withConcerns.method.skills,
     });
-    // Exact root fence: the same ProjectId at a different root is refused.
     expect(() => selectProjectEffectiveMethod({ ...base, repositoryRoot: rootBeta, concernIds: ["ui"] })).toThrow(
       /identity fence/,
     );
@@ -1170,13 +1149,8 @@ describe("S-01 strict Project-scoped v5/v3 configuration (P6 §35.12)", () => {
   it("S-01 missing selection fails locally and readiness/provenance stay Project-fenced", () => {
     const unconfigured = v3From([
       {
-        projectId: "alpha",
-        repositoryRoot: rootAlpha,
-        defaultModel: null,
-        assignmentOverrides: [],
+        ...projectRow("alpha", rootAlpha, null),
         assignmentModels: [],
-        promptOverrides: [],
-        skillOverrides: [],
       },
     ]);
     const base = {
@@ -1188,27 +1162,15 @@ describe("S-01 strict Project-scoped v5/v3 configuration (P6 §35.12)", () => {
       role: builderKey.role,
       qa: builderKey.qa,
       concernIds: [],
-      configuredDefault: betaModel,
       sha256Text,
     } as const;
-    // A v4/global default is never a productive fallback for a v3 Project.
     expect(() => selectProjectEffectiveMethod(base)).toThrow(/missing Project instruction model/);
     const readiness = projectModelReadiness({ config: unconfigured, projectId: "alpha", repositoryRoot: rootAlpha });
     expect(ProjectModelReadinessSchema.safeParse(readiness).success).toBe(true);
     expect(readiness.configuredDefault).toBeNull();
     expect(readiness.missing.some((entry) => entry.role === "BUILDER" && entry.qa === false)).toBe(true);
 
-    const configured = v3From([
-      {
-        projectId: "alpha",
-        repositoryRoot: rootAlpha,
-        defaultModel: betaModel,
-        assignmentOverrides: [],
-        assignmentModels: [],
-        promptOverrides: [],
-        skillOverrides: [],
-      },
-    ]);
+    const configured = v3From([projectRow("alpha", rootAlpha, betaModel)]);
     const selected = selectProjectEffectiveMethod({ ...base, config: configured });
     expect(selected.modelOrigin).toBe("PROJECT_DEFAULT");
     const provenance = runInstructionProvenance({
@@ -1237,7 +1199,7 @@ describe("S-01 strict Project-scoped v5/v3 configuration (P6 §35.12)", () => {
           projectId: "alpha",
           repositoryRoot: rootAlpha,
           concerns: [],
-          model: selected.method.model!,
+          model: betaModel,
           modelOrigin: "PROJECT_DEFAULT",
         },
       ],
@@ -1268,23 +1230,12 @@ describe("S-01 strict Project-scoped v5/v3 configuration (P6 §35.12)", () => {
     const overridePrompt = "# Project A step prompt override\n\nOnly alpha uses this step text.";
     const v3 = v3From([
       {
-        projectId: "alpha",
-        repositoryRoot: rootAlpha,
-        defaultModel: { providerID: "opencode", id: "alpha-default-model" },
-        assignmentOverrides: [],
+        ...projectRow("alpha", rootAlpha, { providerID: "opencode", id: "alpha-default-model" }),
         assignmentModels: [{ ...builderKey, model: alphaModel }],
         promptOverrides: [{ id: builderAssignment.promptId, markdown: overridePrompt }],
         skillOverrides: [{ id: sharedSkillId, markdown: overrideMarkdown }],
       },
-      {
-        projectId: "beta",
-        repositoryRoot: rootBeta,
-        defaultModel: betaModel,
-        assignmentOverrides: [],
-        assignmentModels: [],
-        promptOverrides: [],
-        skillOverrides: [],
-      },
+      projectRow("beta", rootBeta, betaModel),
     ]);
     const resolveFor = (projectId: string, repositoryRoot: string) =>
       selectProjectEffectiveMethod({
@@ -1296,7 +1247,6 @@ describe("S-01 strict Project-scoped v5/v3 configuration (P6 §35.12)", () => {
         role: builderKey.role,
         qa: builderKey.qa,
         concernIds: [],
-        configuredDefault: null,
         sha256Text,
       });
     const alpha = resolveFor("alpha", rootAlpha);
@@ -1305,20 +1255,16 @@ describe("S-01 strict Project-scoped v5/v3 configuration (P6 §35.12)", () => {
     const shippedSkill = config.skills.find((skill) => skill.id === sharedSkillId)!;
     const shippedPrompt = config.prompts.find((prompt) => prompt.id === builderAssignment.promptId)!;
 
-    // The shared skill definition is not rewritten when one Project overrides it.
     expect(sharedDefinition.markdown).toBe(shippedSkill.markdown);
     expect(sharedDefinition.markdown).not.toBe(overrideMarkdown);
-    // Alpha sees only its own override bytes; beta keeps the shared shipped bytes.
     expect(alpha.method.skills.find((skill) => skill.id === sharedSkillId)!.markdown).toBe(overrideMarkdown);
     expect(alpha.method.prompt.markdown).toBe(overridePrompt);
     expect(beta.method.skills.find((skill) => skill.id === sharedSkillId)!.markdown).toBe(shippedSkill.markdown);
     expect(beta.method.prompt.markdown).toBe(shippedPrompt.markdown);
-    // Each Project binds its own model and nothing leaks across roots.
     expect(alpha.method.model).toEqual(alphaModel);
     expect(alpha.modelOrigin).toBe("PROJECT_ASSIGNMENT");
     expect(beta.method.model).toEqual(betaModel);
     expect(beta.modelOrigin).toBe("PROJECT_DEFAULT");
-    // Repeatable and independent of resolution order.
     expect(resolveFor("alpha", rootAlpha)).toEqual(alpha);
     expect(resolveFor("beta", rootBeta)).toEqual(beta);
   });

@@ -170,50 +170,6 @@ export const OpenCodeAccountLoginAttemptSchema = z.strictObject({
   status: z.enum(["PENDING", "COMPLETED", "FAILED", "EXPIRED", "CANCELLED"]),
   message: z.string().min(1).nullable(),
 });
-export const LegacyPredecessorConfigV1Schema = z.strictObject({
-  version: z.literal(1),
-  model: OpenCodeModelRefSchema,
-  repositoryRoots: z
-    .array(AbsoluteDirectoryPathSchema)
-    .min(1)
-    .refine(unique, "repositoryRoots must be unique")
-    .readonly(),
-  referenceRoots: z.array(AbsoluteDirectoryPathSchema).refine(unique, "referenceRoots must be unique").readonly(),
-});
-
-export const LegacyOrderConfigV2Schema = z.strictObject({
-  version: z.literal(2),
-  model: OpenCodeModelRefSchema,
-  repositoryRoots: z
-    .array(AbsoluteDirectoryPathSchema)
-    .min(1)
-    .refine(unique, "repositoryRoots must be unique")
-    .readonly(),
-  referenceRoots: z.array(AbsoluteDirectoryPathSchema).refine(unique, "referenceRoots must be unique").readonly(),
-  workItemRoot: AbsoluteDirectoryPathSchema,
-});
-
-export const LegacyOrderConfigV3Schema = z.strictObject({
-  version: z.literal(3),
-  model: OpenCodeModelRefSchema,
-  repositoryRoots: z
-    .array(AbsoluteDirectoryPathSchema)
-    .min(1)
-    .refine(unique, "repositoryRoots must be unique")
-    .readonly(),
-  referenceRoots: z.array(AbsoluteDirectoryPathSchema).refine(unique, "referenceRoots must be unique").readonly(),
-});
-
-// P6 §35.11/§35.12: v1-v4 grammar is retained ONLY as read-only migration
-// input. A historical model or unscoped reference root never supplies a
-// productive v5 value (no foreign/global legacy fallback).
-export const OrderConfigSchema = z.strictObject({
-  version: z.literal(4),
-  model: OpenCodeModelRefSchema.nullable(),
-  repositoryRoots: z.array(AbsoluteDirectoryPathSchema).refine(unique, "repositoryRoots must be unique").readonly(),
-  referenceRoots: z.array(AbsoluteDirectoryPathSchema).refine(unique, "referenceRoots must be unique").readonly(),
-});
-
 /** One exact Project's external reference grant; the root is an identity fence, not a second registry. */
 export const ProjectReferenceSchema = z.strictObject({
   projectId: ProjectIdSchema,
@@ -240,20 +196,6 @@ export const OrderConfigV5Schema = z
     }
   });
 export type OrderConfigV5 = Readonly<z.infer<typeof OrderConfigV5Schema>>;
-
-/** Read-only parser for every historical config version; productive reads use v5 only. */
-export const HistoricalOrderConfigSchema = z.union([
-  LegacyPredecessorConfigV1Schema,
-  LegacyOrderConfigV2Schema,
-  LegacyOrderConfigV3Schema,
-  OrderConfigSchema,
-]);
-export type HistoricalOrderConfig = Readonly<z.infer<typeof HistoricalOrderConfigSchema>>;
-
-export const OrderConfigStateSchema = z.strictObject({
-  config: OrderConfigSchema,
-  sha256: Sha256Schema,
-});
 
 export const OrderConfigV5StateSchema = z.strictObject({
   config: OrderConfigV5Schema,
@@ -412,11 +354,6 @@ export type RemoveOpenCodeAccount = Readonly<z.infer<typeof RemoveOpenCodeAccoun
 export type StartOpenCodeAccountLogin = Readonly<z.infer<typeof StartOpenCodeAccountLoginSchema>>;
 export type OpenCodeAccountLoginAttemptId = z.infer<typeof OpenCodeAccountLoginAttemptIdSchema>;
 export type OpenCodeAccountLoginAttempt = Readonly<z.infer<typeof OpenCodeAccountLoginAttemptSchema>>;
-export type LegacyPredecessorConfigV1 = Readonly<z.infer<typeof LegacyPredecessorConfigV1Schema>>;
-export type LegacyOrderConfigV2 = Readonly<z.infer<typeof LegacyOrderConfigV2Schema>>;
-export type LegacyOrderConfigV3 = Readonly<z.infer<typeof LegacyOrderConfigV3Schema>>;
-export type OrderConfig = Readonly<z.infer<typeof OrderConfigSchema>>;
-export type OrderConfigState = Readonly<z.infer<typeof OrderConfigStateSchema>>;
 export type ConnectedRepositoryState = Readonly<z.infer<typeof ConnectedRepositoryStateSchema>>;
 export type InstallationReadinessBlocker = z.infer<typeof InstallationReadinessBlockerSchema>;
 export type InstallationReadiness = Readonly<z.infer<typeof InstallationReadinessSchema>>;
@@ -2242,9 +2179,6 @@ export type InstructionModelOrigin = z.infer<typeof InstructionModelOriginSchema
  */
 export const ProjectMethodOriginSchema = z.enum(["PROJECT_ASSIGNMENT", "PROJECT_DEFAULT"]);
 export type ProjectMethodOrigin = z.infer<typeof ProjectMethodOriginSchema>;
-const LegacyModelOriginSchema = z.enum(["LEGACY_PROVEN", "LEGACY_DEFAULT"]);
-export const ModelSelectionOriginSchema = z.union([InstructionModelOriginSchema, LegacyModelOriginSchema]);
-export type ModelSelectionOrigin = z.infer<typeof ModelSelectionOriginSchema>;
 
 export const InstructionAssignmentSchema = z.strictObject({
   kind: WorkItemKindSchema,
@@ -2276,91 +2210,6 @@ export const InstructionAssignmentModelRefSchema = z.strictObject({
 });
 export type InstructionAssignmentModelRef = Readonly<z.infer<typeof InstructionAssignmentModelRefSchema>>;
 
-/** Optional model-selection section of the instruction configuration (D06.1). */
-export const InstructionModelSelectionSchema = z.strictObject({
-  assignmentModels: z.array(InstructionAssignmentModelRefSchema).readonly(),
-});
-export type InstructionModelSelection = Readonly<z.infer<typeof InstructionModelSelectionSchema>>;
-
-type InstructionConfigFields = Readonly<{
-  skills: readonly z.infer<typeof InstructionSkillSchema>[];
-  prompts: readonly z.infer<typeof InstructionPromptSchema>[];
-  assignments: readonly z.infer<typeof InstructionAssignmentSchema>[];
-  modelSelection?: z.infer<typeof InstructionModelSelectionSchema>;
-}>;
-
-const refineInstructionConfig = (value: InstructionConfigFields, ctx: z.RefinementCtx): void => {
-  const skillIds = new Set(value.skills.map((s) => s.id));
-  const promptIds = new Set(value.prompts.map((p) => p.id));
-  if (skillIds.size !== value.skills.length) {
-    ctx.addIssue({ code: "custom", message: "duplicate instruction skill id" });
-  }
-  if (promptIds.size !== value.prompts.length) {
-    ctx.addIssue({ code: "custom", message: "duplicate instruction prompt id" });
-  }
-  const keys = value.assignments.map(instructionAssignmentKey);
-  const admittedKeys = new Set(keys);
-  if (admittedKeys.size !== keys.length) {
-    ctx.addIssue({ code: "custom", message: "duplicate instruction assignment key" });
-  }
-  if (value.modelSelection !== undefined) {
-    const modelKeys = value.modelSelection.assignmentModels.map(instructionAssignmentKey);
-    if (new Set(modelKeys).size !== modelKeys.length) {
-      ctx.addIssue({ code: "custom", message: "duplicate model selection assignment key" });
-    }
-    for (const entry of value.modelSelection.assignmentModels) {
-      const key = instructionAssignmentKey(entry);
-      if (!admittedKeys.has(key)) {
-        ctx.addIssue({ code: "custom", message: `model selection key has no admitted assignment: ${key}` });
-      }
-    }
-  }
-  for (const assignment of value.assignments) {
-    if (!promptIds.has(assignment.promptId)) {
-      ctx.addIssue({ code: "custom", message: `unresolved step prompt ${assignment.promptId}` });
-    }
-    for (const id of assignment.required) {
-      if (!skillIds.has(id)) ctx.addIssue({ code: "custom", message: `unresolved required skill ${id}` });
-    }
-    const triples = assignment.conditional.map((c) => `${c.skillId}/${c.projectId}/${c.concernId}`);
-    if (new Set(triples).size !== triples.length) {
-      ctx.addIssue({ code: "custom", message: "duplicate conditional selector" });
-    }
-    for (const c of assignment.conditional) {
-      if (!skillIds.has(c.skillId)) {
-        ctx.addIssue({ code: "custom", message: `unresolved conditional skill ${c.skillId}` });
-      }
-    }
-  }
-};
-
-const AgentInstructionsConfigV1Schema = z
-  .strictObject({
-    version: z.literal(1),
-    skills: z.array(InstructionSkillSchema).readonly(),
-    prompts: z.array(InstructionPromptSchema).readonly(),
-    assignments: z.array(InstructionAssignmentSchema).readonly(),
-    modelSelection: InstructionModelSelectionSchema.optional(),
-  })
-  .superRefine(refineInstructionConfig);
-
-const AgentInstructionsConfigV2Schema = z
-  .strictObject({
-    version: z.literal(2),
-    skills: z.array(InstructionSkillV2Schema).readonly(),
-    prompts: z.array(InstructionPromptSchema).readonly(),
-    assignments: z.array(InstructionAssignmentSchema).readonly(),
-    modelSelection: InstructionModelSelectionSchema.optional(),
-  })
-  .superRefine(refineInstructionConfig);
-
-export const AgentInstructionsConfigSchema = z.union([
-  AgentInstructionsConfigV1Schema,
-  AgentInstructionsConfigV2Schema,
-]);
-export type AgentInstructionsConfig = Readonly<z.infer<typeof AgentInstructionsConfigSchema>>;
-export type AgentInstructionsConfigV1 = Readonly<z.infer<typeof AgentInstructionsConfigV1Schema>>;
-export type AgentInstructionsConfigV2 = Readonly<z.infer<typeof AgentInstructionsConfigV2Schema>>;
 export type InstructionSkill = Readonly<z.infer<typeof InstructionSkillSchema>>;
 export type InstructionSkillV2 = Readonly<z.infer<typeof InstructionSkillV2Schema>>;
 export type InstructionPrompt = Readonly<z.infer<typeof InstructionPromptSchema>>;
@@ -2552,7 +2401,7 @@ export const InstructionModelReadinessChainSchema = z.strictObject({
   role: InstructionRoleSchema,
   qa: z.boolean(),
   selectedModel: OpenCodeModelRefSchema.nullable(),
-  origin: z.union([ModelSelectionOriginSchema, z.literal("NONE")]),
+  origin: z.union([InstructionModelOriginSchema, z.literal("NONE")]),
   wouldUseEditedValue: z.boolean(),
 });
 
@@ -2562,19 +2411,6 @@ export const InstructionModelReadinessSchema = z.strictObject({
   retainedChains: z.array(InstructionModelReadinessChainSchema).readonly(),
 });
 export type InstructionModelReadiness = Readonly<z.infer<typeof InstructionModelReadinessSchema>>;
-
-export const AgentInstructionsStateSchema = z.strictObject({
-  configuration: AgentInstructionsConfigSchema,
-  sha256: Sha256Schema,
-  modelReadiness: InstructionModelReadinessSchema.optional(),
-});
-export type AgentInstructionsState = Readonly<z.infer<typeof AgentInstructionsStateSchema>>;
-
-export const AgentInstructionsPutSchema = z.strictObject({
-  configuration: AgentInstructionsConfigSchema,
-  expectedSha256: Sha256Schema,
-});
-export type AgentInstructionsPut = Readonly<z.infer<typeof AgentInstructionsPutSchema>>;
 
 /** The one authenticated PUT owns a whole strict v3 document plus its Settings SHA. */
 export const AgentInstructionsV3PutSchema = z.strictObject({
@@ -2590,7 +2426,7 @@ export const InstructionMethodSchema = z
     role: InstructionRoleSchema,
     qa: z.boolean(),
     model: OpenCodeModelRefSchema.optional(),
-    modelOrigin: z.union([InstructionModelOriginSchema, z.literal("LEGACY_PROVEN")]).optional(),
+    modelOrigin: ProjectMethodOriginSchema.optional(),
     prompt: z.strictObject({
       id: NonEmptyNoNulStringSchema,
       sha256: Sha256Schema,
@@ -2602,7 +2438,7 @@ export const InstructionMethodSchema = z
           id: NonEmptyNoNulStringSchema,
           sha256: Sha256Schema,
           markdown: InstructionMarkdownSchema,
-          // v1 methods omit origin; v2 methods bind the immutable curated identity.
+          // A shared skill retains the immutable curated identity; a Project override keeps the shared skill's origin.
           origin: InstructionSkillOriginSchema.optional(),
           selection: z.enum(["REQUIRED", "CONDITIONAL"]),
           matches: z
@@ -2618,67 +2454,7 @@ export const InstructionMethodSchema = z
   );
 export type InstructionMethod = Readonly<z.infer<typeof InstructionMethodSchema>>;
 
-export const InstructionBindingOriginSchema = z.enum(["NEW_STAGE", "NEW_TASK", "LEGACY_FIRST_ADMISSION"]);
-export const InstructionBindingSchema = z
-  .strictObject({
-    version: z.union([z.literal(1), z.literal(2)]),
-    workItemId: WorkItemIdSchema,
-    approvalId: ApprovalIdSchema.nullable(),
-    executionTaskId: ExecutionTaskIdSchema.nullable(),
-    runId: RunIdSchema,
-    baselineCommit: GitCommitSchema,
-    configurationSha256: Sha256Schema,
-    origin: InstructionBindingOriginSchema,
-    legacyPredecessorRunId: RunIdSchema.nullable(),
-    legacyTriggerEventId: RunEventIdSchema.nullable(),
-    methods: z.array(InstructionMethodSchema).min(1).readonly(),
-  })
-  .refine(
-    (binding) =>
-      binding.methods.every((method) => method.model !== undefined) ||
-      (binding.version === 1 && binding.methods.every((method) => method.model === undefined)),
-    "new bindings require complete model custody; historical bindings must not mix bound and unbound methods",
-  )
-  .refine(
-    (binding) =>
-      binding.methods.every(
-        (method) =>
-          method.modelOrigin !== "LEGACY_PROVEN" ||
-          (binding.version === 2 &&
-            binding.origin === "NEW_STAGE" &&
-            binding.approvalId === null &&
-            binding.executionTaskId === null &&
-            binding.legacyPredecessorRunId !== null &&
-            method.role === "STAGE" &&
-            binding.methods.length === 1),
-      ),
-    "legacy proof origin is restricted to linked STAGE bindings",
-  )
-  .refine(
-    (binding) => unique(binding.methods.map(instructionAssignmentKey)),
-    "duplicate retained instruction method key",
-  );
-export type InstructionBinding = Readonly<z.infer<typeof InstructionBindingSchema>>;
-
 export const ProviderRequestKindSchema = z.enum(["PRODUCTIVE", "FORMAT_REPAIR"]);
-const ProviderPreparedRequestV1Schema = z
-  .strictObject({
-    version: z.literal(1),
-    runId: RunIdSchema,
-    triggeringRunEventId: RunEventIdSchema,
-    providerSessionId: z.string().min(1),
-    promptId: z.string().min(1),
-    kind: ProviderRequestKindSchema,
-    rootRunId: RunIdSchema,
-    bindingSha256: Sha256Schema,
-    model: OpenCodeModelRefSchema.optional(),
-    modelOrigin: InstructionModelOriginSchema.optional(),
-    request: EvidenceRefSchema,
-  })
-  .refine(
-    (value) => (value.model === undefined) === (value.modelOrigin === undefined),
-    "prepared request model and origin must be present together",
-  );
 
 const ProviderPreparedRequestV2Schema = z
   .strictObject({
@@ -2691,7 +2467,7 @@ const ProviderPreparedRequestV2Schema = z
     rootRunId: RunIdSchema,
     bindingSha256: Sha256Schema,
     model: OpenCodeModelRefSchema.optional(),
-    modelOrigin: ModelSelectionOriginSchema.optional(),
+    modelOrigin: InstructionModelOriginSchema.optional(),
     admittedModel: OpenCodeModelRefSchema,
     request: EvidenceRefSchema,
   })
@@ -2706,27 +2482,11 @@ const ProviderPreparedRequestV2Schema = z
     "admitted model must match retained selection",
   );
 
-export const ProviderPreparedRequestSchema = z.union([
-  ProviderPreparedRequestV1Schema,
-  ProviderPreparedRequestV2Schema,
-]);
+/** The one current produced provider prepared-request codec (v2 only). */
+export const ProviderPreparedRequestSchema = ProviderPreparedRequestV2Schema;
 export type ProviderPreparedRequest = Readonly<z.infer<typeof ProviderPreparedRequestSchema>>;
 
 export const ProviderSubmissionStatusSchema = z.enum(["CONFIRMED", "UNCONFIRMED"]);
-const ProviderSubmissionV1Schema = z
-  .strictObject({
-    version: z.literal(1),
-    runId: RunIdSchema,
-    promptId: z.string().min(1),
-    status: ProviderSubmissionStatusSchema,
-    preparedSha256: Sha256Schema,
-    model: OpenCodeModelRefSchema.optional(),
-    modelOrigin: InstructionModelOriginSchema.optional(),
-  })
-  .refine(
-    (value) => (value.model === undefined) === (value.modelOrigin === undefined),
-    "provider submission model and origin must be present together",
-  );
 
 const ProviderSubmissionV2Schema = z.strictObject({
   version: z.literal(2),
@@ -2736,36 +2496,13 @@ const ProviderSubmissionV2Schema = z.strictObject({
   preparedSha256: Sha256Schema,
 });
 
-export const ProviderSubmissionSchema = z.union([ProviderSubmissionV1Schema, ProviderSubmissionV2Schema]);
+/** The one current produced provider submission codec (v2 only). */
+export const ProviderSubmissionSchema = ProviderSubmissionV2Schema;
 export type ProviderSubmission = Readonly<z.infer<typeof ProviderSubmissionSchema>>;
 
-const InstructionBindingReferenceV1Schema = z.strictObject({
-  version: z.literal(1),
-  runId: RunIdSchema,
-  workItemId: WorkItemIdSchema,
-  approvalId: ApprovalIdSchema,
-  executionTaskId: ExecutionTaskIdSchema,
-  rootRunId: RunIdSchema,
-  binding: EvidenceRefSchema,
-  kind: WorkItemKindSchema,
-  stage: InstructionStageSchema,
-  role: InstructionRoleSchema,
-  qa: z.boolean(),
-});
-const InstructionBindingReferenceV2Schema = InstructionBindingReferenceV1Schema.extend({
-  version: z.literal(2),
-  model: OpenCodeModelRefSchema,
-  modelOrigin: LegacyModelOriginSchema,
-});
-export const InstructionBindingReferenceSchema = z.union([
-  InstructionBindingReferenceV1Schema,
-  InstructionBindingReferenceV2Schema,
-]);
-export type InstructionBindingReference = Readonly<z.infer<typeof InstructionBindingReferenceSchema>>;
-
 // --- P6 §35.12: current strict Project-effective v3 method/model binding ---
-// v1/v2 binding and reference schemas above remain strictly read-only: their
-// bytes and hashes are historical Run evidence and are never rewritten.
+// Old binding/reference bytes are protected historical evidence, never decoded
+// by an ordinary runtime schema.
 
 /** One retained v3 method bound to the exact registered Project identity. */
 export const InstructionMethodV3Schema = z.strictObject({
