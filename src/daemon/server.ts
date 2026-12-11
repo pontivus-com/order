@@ -98,12 +98,12 @@ import {
   pauseCoordinatorScheduler,
   readReferencedEvidence,
   reconcileAcceptanceSource,
-  reconcileStageAuthority,
   reconcileExecutionAuthority,
-  requestAcceptanceReanalysis,
-  reconcileStageSave,
   reconcileSources,
+  reconcileStageAuthority,
+  reconcileStageSave,
   recoverInterruptedRuns,
+  requestAcceptanceReanalysis,
   requestCoalescedRefill,
   resumeWorkItem,
   saveArtifactContent,
@@ -116,7 +116,7 @@ import {
   updateTitle,
 } from "./coordinator.ts";
 import { observeExecutionTaskActionEligibility } from "./execution-actions";
-import { originalInstructionApprovalId, readRunModelSelection } from "./instruction-binding";
+import { originalInstructionApprovalId, readRunModelSelectionInspection } from "./instruction-binding";
 import {
   activateSavedOpenCodeAccount,
   cancelSavedOpenCodeAccountLogin,
@@ -1260,12 +1260,13 @@ const routeApi = async (
       return jsonResponse(listRunEvents(runtime, runId, Number(raw)));
     }
     if (parts[3] === "evidence" && parts.length === 4 && request.method === "GET") {
-      // D06.4: read-only retained model projection for the selected Run on
-      // the existing evidence inspection endpoint. No admitted work is read
-      // for mutation, re-resolved or replayed.
+      // D06.4/P6 §35.12: one strict read-only inspection object for the
+      // selected Run on the existing evidence endpoint — the current-v3
+      // provenance of its retained binding or the anchored historical carrier.
+      // No array, no admitted-work mutation, no re-resolution or replay.
       if (url.searchParams.get("view") === "model-selection") {
         const run = getRun(runtime, runId);
-        return jsonResponse(readRunModelSelection(runtime, run, originalInstructionApprovalId(runtime, run)));
+        return jsonResponse(readRunModelSelectionInspection(runtime, run, originalInstructionApprovalId(runtime, run)));
       }
       const path = url.searchParams.get("path");
       if (path === null) throw badRequest("evidence path query parameter is required");

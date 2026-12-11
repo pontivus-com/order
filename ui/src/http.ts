@@ -1,7 +1,7 @@
 import { z } from "zod";
 import {
-  AbsoluteDirectoryPathSchema,
   type AbsoluteDirectoryPath,
+  AbsoluteDirectoryPathSchema,
   type ActivateOpenCodeAccount,
   ActivateOpenCodeAccountSchema,
   type AgentInstructionsConfigV3,
@@ -36,7 +36,6 @@ import {
   ExpectedHashWorkItemBodyWriteSchema,
   type ExpectedHashWriteResult,
   ExpectedHashWriteResultSchema,
-  HistoricalRunProvenanceV1Schema,
   type InstallationReadiness,
   InstallationReadinessSchema,
   InstructionModelReadinessSchema,
@@ -77,7 +76,8 @@ import {
   RunEventSchema,
   type RunId,
   RunIdSchema,
-  RunInstructionProvenanceSchema,
+  type RunModelSelectionInspection,
+  RunModelSelectionInspectionSchema,
   RunSchema,
   type SetWorkItemArchived,
   SetWorkItemArchivedSchema,
@@ -676,11 +676,8 @@ export const getOrderConfigV5State = async (): Promise<OrderConfigV5State> =>
  * RunInstructionProvenance or the anchored HistoricalRunProvenanceV1 carrier —
  * never an array and never predecessor binding/provider bytes.
  */
-export const RunModelSelectionSchema = z.union([RunInstructionProvenanceSchema, HistoricalRunProvenanceV1Schema]);
-export type RunModelSelection = Readonly<z.infer<typeof RunModelSelectionSchema>>;
-
-export const getRunModelSelection = async (runId: RunId): Promise<RunModelSelection> =>
-  RunModelSelectionSchema.parse(
+export const getRunModelSelection = async (runId: RunId): Promise<RunModelSelectionInspection> =>
+  RunModelSelectionInspectionSchema.parse(
     await json(`/api/runs/${encodeURIComponent(RunIdSchema.parse(runId))}/evidence?view=model-selection`),
   );
 

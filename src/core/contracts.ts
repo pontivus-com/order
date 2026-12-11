@@ -2663,3 +2663,15 @@ export const HistoricalRunProvenanceV1Schema = z.strictObject({
   modelProof: HistoricalModelProofSchema,
 });
 export type HistoricalRunProvenanceV1 = Readonly<z.infer<typeof HistoricalRunProvenanceV1Schema>>;
+
+/**
+ * The one strict union served by authenticated GET
+ * /api/runs/:id/evidence?view=model-selection: exactly one current-v3
+ * RunInstructionProvenance object or one anchored HistoricalRunProvenanceV1
+ * carrier. Reuses both owners; never an array and never a legacy decode.
+ */
+export const RunModelSelectionInspectionSchema = z.union([
+  RunInstructionProvenanceSchema,
+  HistoricalRunProvenanceV1Schema,
+]);
+export type RunModelSelectionInspection = Readonly<z.infer<typeof RunModelSelectionInspectionSchema>>;
