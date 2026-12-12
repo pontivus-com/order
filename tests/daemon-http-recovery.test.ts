@@ -41,7 +41,7 @@ describe("daemon control plane", () => {
   it("U2-P10-SETTLEMENT-HTTP", async () => {
     const repository = createRepository();
     const state = tempDir("order-http-exact-settlement-");
-    const output = await runScenario<SettlementHttpOutput>("settlement-http", [repository, state]);
+    const output = await runScenario<SettlementHttpOutput>("settlement-http", [repository, state], providerEnvironment(createFakeOpenCode("fix"), state));
     expect(output.classified, JSON.stringify(output)).toMatchObject({
       status:409,code:"WORK_ITEM_SOURCE_CONFLICT",sourceDiagnostic:{
         code:"SOURCE_SETTLEMENT_REQUIRED",path:output.sourcePath,workItemId:output.workItemId,

@@ -52,6 +52,7 @@ import { classifyHttpFailure, resolveDaemonBind } from "../src/daemon/server.ts"
 import {
   connectedRepositoryStates,
   projectProductiveBlockers,
+  requireAvailableProjectModel,
   requireStageRunReadiness,
 } from "../src/daemon/settings-readiness.ts";
 import { stagePrompt } from "../src/daemon/stage-prompt.ts";
@@ -812,6 +813,26 @@ const ProjectReadinessIsolationSchema = z.object({
 });
 export type ProjectReadinessIsolationOutput = z.infer<typeof ProjectReadinessIsolationSchema>;
 
+// The configuration check and the live catalog check are separate admission steps.
+const researchFailure = async (
+  owner: ReturnType<typeof createCoordinatorRuntimeOwner>,
+  work: Awaited<ReturnType<typeof createWorkItem>>,
+): Promise<string | null> => {
+  await requireStageRunReadiness(owner, work.id);
+  const readiness = agentInstructionsModelReadiness(owner, work.projectId, work.repositoryRoot);
+  const model = readiness.assignments.find((row) =>
+    row.kind === "CHANGE" && row.stage === "R1" && row.role === "STAGE" && !row.qa,
+  )?.selectedModel;
+  if (!model) throw new Error("missing R1 assignment");
+  try {
+    await requireAvailableProjectModel(owner.current, model);
+    return null;
+  } catch (error) {
+    if (error instanceof TypeError && "orderCode" in error) return String(error.orderCode);
+    throw error;
+  }
+};
+
 /** S-UAT-04: an unavailable Project A (unavailable selected model, then no
  *  registration at all) must not block an unrelated READY Project B. Both
  *  Projects come from S-06/a's released v5/v3 fixtures and the readiness view
@@ -854,8 +875,10 @@ const projectReadinessIsolation = async (args: readonly string[]): Promise<void>
 
     const readinessA = agentInstructionsModelReadiness(owner, FIXTURE_PROJECT_A_ID, repositoryRootA);
     const readinessB = agentInstructionsModelReadiness(owner, FIXTURE_PROJECT_B_ID, repositoryRootB);
-    const aStageFailure = await failureOf(() => requireStageRunReadiness(owner, workA.id));
-    const bStageFailure = await failureOf(() => requireStageRunReadiness(owner, workB.id));
+    promoteIdeaToR1(database, workA.id);
+    promoteIdeaToR1(database, workB.id);
+    const aStageFailure = await researchFailure(owner, workA);
+    const bStageFailure = await researchFailure(owner, workB);
 
     // A fully unregistered Project is the second S-UAT-04 arm: removing A from
     // the v5 registry changes neither B's saved row nor B's admission.
@@ -869,7 +892,7 @@ const projectReadinessIsolation = async (args: readonly string[]): Promise<void>
     );
     afterRuntime.schedulerStopped = true;
     const afterOwner = createCoordinatorRuntimeOwner(afterRuntime);
-    const bAdmittedWithoutA = (await failureOf(() => requireStageRunReadiness(afterOwner, workB.id))) === null;
+    const bAdmittedWithoutA = (await researchFailure(afterOwner, workB)) === null;
     const aAbsentFromRegistry = !(await connectedRepositoryStates(
       bOnly as unknown as Parameters<typeof connectedRepositoryStates>[0],
     )).some((state) => state.projectId === FIXTURE_PROJECT_A_ID);
@@ -940,7 +963,8 @@ const projectRoleAdmission = async (args: readonly string[]): Promise<void> => {
       { projectId: FIXTURE_PROJECT_A_ID, schemaId: "change-v1", title: "Research admitted", concernIds: [] },
       [repositoryRoot],
     );
-    const researchAdmitted = (await failureOf(() => requireStageRunReadiness(owner, work.id))) === null;
+    promoteIdeaToR1(database, work.id);
+    const researchAdmitted = (await researchFailure(owner, work)) === null;
     const reviewerBlockers = await projectProductiveBlockers(owner, FIXTURE_PROJECT_A_ID, repositoryRoot, {
       kind: "CHANGE",
       stage: "EXECUTION",
@@ -948,13 +972,25 @@ const projectRoleAdmission = async (args: readonly string[]): Promise<void> => {
       qa: false,
     });
     const readiness = agentInstructionsModelReadiness(owner, FIXTURE_PROJECT_A_ID, repositoryRoot);
+    const reviewer = readiness.assignments.find((row) =>
+      row.kind === "CHANGE" && row.stage === "EXECUTION" && row.role === "REVIEWER" && !row.qa,
+    )?.selectedModel;
+    if (!reviewer || reviewerBlockers.length) throw new Error("missing Reviewer configuration");
+    let reviewerModelInvalid = false;
+    try {
+      await requireAvailableProjectModel(runtime, reviewer);
+    } catch (error) {
+      if (!(error instanceof TypeError && "orderCode" in error && error.orderCode === "PROJECT_MODEL_UNAVAILABLE"))
+        throw error;
+      reviewerModelInvalid = true;
+    }
     console.log(
       JSON.stringify(
         RoleAdmissionOutputSchema.parse({
           researchAdmitted,
-          reviewerModelInvalid: reviewerBlockers.includes("PROJECT_MODEL_UNAVAILABLE"),
+          reviewerModelInvalid,
           researchModel: readiness.configuredDefault?.id ?? null,
-          reviewerModel: FIXTURE_MODEL_UNAVAILABLE.id,
+          reviewerModel: reviewer.id,
         }),
       ),
     );
