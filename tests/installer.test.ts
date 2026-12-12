@@ -1285,7 +1285,9 @@ describe("actual IA25 installer transaction", () => {
         ["Replacement for " + fixture.project + " (blank removes): "]:
           replacement,
       },
-      readiness: { ready: true, blockers: [] },
+      readiness: { ready: true, blockers: [], projects: [{
+        projectId: "installer-fixture", repositoryRoot: replacement, ready: true, blockers: [],
+      }] },
     });
     expect(outcome.failure).toBeNull();
     expect(outcome.stdout).toContain(
