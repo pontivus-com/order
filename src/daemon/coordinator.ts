@@ -210,7 +210,9 @@ const settleAcceptanceOwners = async (runtime: CoordinatorRuntime): Promise<void
     const history = loadCandidateReviewEvents(runtime.database, approval.id);
     if (history.length === 0 || history.some((value) => candidateReviewEventIsTerminal(value.event.tag))) continue;
     try {
-      await settleCandidateVerification(runtime, workItem.id, approval.id, history.length, requestCoalescedRefill);
+      await withWorkItemOperatorMutation(runtime, workItem.id, () =>
+        settleCandidateVerification(runtime, workItem.id, approval.id, history.length, requestCoalescedRefill),
+      );
     } catch (error) {
       rethrowUnprovedInfrastructureFailure(runtime, error);
       if (!candidateReviewObservationBlocksAdmission(error))
@@ -359,31 +361,10 @@ const driveExecutionTask = async (
       if (active !== null) throw new TypeError("execution drive does not own the active Run");
       return;
     }
-    const settledWorkItemId = refreshed.workItem.id;
-    const settledApprovalId = refreshed.approval.id;
+
     await executePostSignoffRun(runtime, next, refreshed.task, refreshed.approval);
-    // The final task may have opened QA. Settle that owner before the drive
-    // releases it; settlement consumes no task slot and never reexecutes a
-    // successful task.
-    if (!runtime.schedulerStopped) {
-      const owner = getWorkItem(runtime, settledWorkItemId);
-      const sequence = loadCandidateReviewEvents(runtime.database, settledApprovalId).length;
-      if (owner.stage === "AWAITING_ACCEPTANCE" && owner.status === "ACTIVE" && sequence > 0) {
-        try {
-          await settleCandidateVerification(
-            runtime,
-            settledWorkItemId,
-            settledApprovalId,
-            sequence,
-            requestCoalescedRefill,
-          );
-        } catch (error) {
-          rethrowUnprovedInfrastructureFailure(runtime, error);
-          if (!candidateReviewObservationBlocksAdmission(error))
-            console.error("Order deferred driven QA settlement", settledApprovalId, error);
-        }
-      }
-    }
+    // Completion publishes the round atomically. Only the coordinator's
+    // post-release refill may consume it once all sibling effects drain.
     if (activeExecutionRun(runtime, taskId) !== null)
       throw new TypeError("execution Run did not settle; defer after exact effect drain");
     if (runtime.schedulerStopped) return;

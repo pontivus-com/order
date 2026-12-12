@@ -27,6 +27,7 @@ import {
 } from "../shell/sqlite.ts";
 import { getWorkItem } from "./authority.ts";
 import {
+  acceptanceEffectsDrained,
   acceptanceObservationCodeForFailure,
   observeCurrentCandidateReview,
   requireCurrentAcceptanceIdentity,
@@ -157,6 +158,8 @@ const appendQaEvent = (
       sequence,
       held ? "BLOCKED" : "ACTIVE",
     );
+    if (runtime.schedulerStopped || !acceptanceEffectsDrained(runtime, current))
+      throw new TypeError("QA settlement requires drained effects");
     if (current.workItem.status !== (held ? "BLOCKED" : "ACTIVE"))
       throw new TypeError("QA lifecycle status changed before effect");
     recheck?.(current);
@@ -225,6 +228,7 @@ export const settleCandidateVerification = async (
 ): Promise<boolean> => {
   const before = requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, sequence);
   if (before.workItem.stage !== "AWAITING_ACCEPTANCE" || before.workItem.status !== "ACTIVE") return false;
+  if (!acceptanceEffectsDrained(runtime, before)) return false;
   let proof: Awaited<ReturnType<typeof observeCurrentCandidateReview>>;
   try {
     proof = await observeCurrentCandidateReview(runtime, workItemId, approvalId, sequence);
@@ -372,17 +376,7 @@ export const resumeQaVerification = (
     )
       throw new TypeError("QA Resume does not bind the exact unresolved hold and sequence");
     const requireDrained = (identity: typeof before): void => {
-      if (
-        runtime.unprovedProcessSettlement !== null ||
-        identity.runs.some(
-          (run) =>
-            runtime.activeProviders.has(run.id) ||
-            runtime.activeProviderDrains.has(run.id) ||
-            runtime.executionGateAborts.has(run.id) ||
-            runtime.stageTurnTasks.has(run.id) ||
-            (run.executionTaskId !== null && runtime.executionDrives.has(run.executionTaskId)),
-        )
-      )
+      if (!acceptanceEffectsDrained(runtime, identity))
         throw new TypeError("QA Resume requires drained effects");
     };
     requireDrained(before);

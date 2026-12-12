@@ -350,6 +350,20 @@ export const prepareQueuedCandidateReviewContext = async (
       throw new TypeError("queued QA admission changed");
   }
 };
+export const acceptanceEffectsDrained = (
+  runtime: CoordinatorRuntime,
+  identity: ReturnType<typeof requireCurrentAcceptanceIdentity>,
+): boolean =>
+  runtime.unprovedProcessSettlement === null &&
+  !identity.runs.some(
+    (run) =>
+      runtime.activeProviders.has(run.id) ||
+      runtime.activeProviderDrains.has(run.id) ||
+      runtime.stageTurnTasks.has(run.id) ||
+      runtime.executionGateAborts.has(run.id) ||
+      (run.executionTaskId !== null && runtime.executionDrives.has(run.executionTaskId)),
+  );
+
 export const prepareCandidateTestCopy = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
@@ -359,20 +373,6 @@ export const prepareCandidateTestCopy = (
   withWorkItemOperatorMutation(runtime, workItemId, async () => {
     const input = QaPrepareTestCopyCommandSchema.parse(command);
     const before = requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, input.expectedReviewSequence);
-    const assertDrained = () => {
-      if (
-        runtime.unprovedProcessSettlement !== null ||
-        before.runs.some(
-          (run) =>
-            runtime.activeProviders.has(run.id) ||
-            runtime.activeProviderDrains.has(run.id) ||
-            runtime.stageTurnTasks.has(run.id) ||
-            runtime.executionGateAborts.has(run.id) ||
-            (run.executionTaskId !== null && runtime.executionDrives.has(run.executionTaskId)),
-        )
-      )
-        throw new TypeError("candidate inspection requires drained effects");
-    };
     const events = before.runs.flatMap((run) => listRunEvents(runtime, run.id));
     const assertIdentity = () => {
       const current = requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, input.expectedReviewSequence);
@@ -381,7 +381,8 @@ export const prepareCandidateTestCopy = (
         canonicalJson(current.runs.flatMap((run) => listRunEvents(runtime, run.id))) !== canonicalJson(events)
       )
         throw new TypeError("candidate inspection identity changed");
-      assertDrained();
+      if (runtime.schedulerStopped || !acceptanceEffectsDrained(runtime, current))
+        throw new TypeError("candidate inspection requires drained effects");
     };
     const prove = async () => {
       assertIdentity();
@@ -407,6 +408,16 @@ export const prepareCandidateTestCopy = (
         throw new TypeError("candidate inspection requires exact current verified member");
       return proof;
     };
+    // The completing transaction can become visible before its drive has
+    // released provider custody. Join only those owners, then prove the
+    // original command, Run events and round again under the same exclusion.
+    const drives = new Set<Promise<void>>();
+    for (const run of before.runs) {
+      if (run.executionTaskId === null) continue;
+      const drive = runtime.executionDrives.get(run.executionTaskId);
+      if (drive !== undefined) drives.add(drive);
+    }
+    if (drives.size > 0) await Promise.all(drives);
     const proof = await prove();
     const member = proof.runEvents.find((event) => event.id === input.candidateEventId);
     if (member?.event.tag !== "CANDIDATE_RECORDED") throw new TypeError("candidate member missing");
