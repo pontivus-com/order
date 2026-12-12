@@ -1316,6 +1316,38 @@ describe("U2 reported Workbench browser regressions", () => {
     } finally { /* shared page released in afterAll */ }
   });
 
+  it("V-UAT-06 delays model Save while the provider readiness read owns account control", async () => {
+    const { page, errors } = await openPage();
+    const { config, instructions, instructionSha } = configurationFixture();
+    let writes = 0;
+    let release!: () => void;
+    const blocked = new Promise<void>(resolve => { release = resolve; });
+    try {
+      await page.route("**/api/**", async route => {
+        const path = new URL(route.request().url()).pathname;
+        if (route.request().method() !== "GET") writes++;
+        if (path === "/api/settings/readiness") await blocked;
+        let body = commonResponse(path, "order");
+        if (path === "/api/settings/config") body = { config, sha256: sha };
+        if (path === "/api/settings/agent-instructions") body = { configuration: instructions, sha256: instructionSha };
+        if (path === "/api/settings/models") body = [{providerID:"opencode",id:"model-a"},{providerID:"opencode",id:"model-b"}];
+        await route.fulfill({ json: body });
+      });
+      await page.goto(baseUrl + "/projects/configuration/models?project=order");
+      await page.getByTestId("settings-model").getByRole("combobox").click();
+      await page.getByRole("option", {name: "opencode/model-b", exact: true}).click();
+      const save = page.getByRole("button", {name: "Save model", exact: true});
+      await page.getByText("Checking provider before saving…").waitFor();
+      expect(await save.isDisabled()).toBe(true);
+      release();
+      await expect.poll(() => save.isEnabled()).toBe(true);
+      expect(writes).toBe(0);
+      expect(errors).toEqual([]);
+    } finally {
+      release();
+    }
+  });
+
   it("V-UAT-06 stalled Project inventory and failed config allow explicit retry without writes", async () => {
     const { page, errors } = await openPage();
     const { config, instructions, instructionSha } = configurationFixture();

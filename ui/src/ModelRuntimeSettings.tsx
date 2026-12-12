@@ -1,5 +1,5 @@
 import { Selector } from "@astryxdesign/core/Selector";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsFetching, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import { exactProjectSettings } from "../../src/core/agent-instructions.ts";
@@ -72,6 +72,10 @@ export const ModelRuntimeSettings = ({
   onPendingChange,
 }: ModelRuntimeSettingsProps) => {
   const queryClient = useQueryClient();
+  // These read-only observations own provider controls while in flight. The
+  // daemon refuses a simultaneous Settings write before it can check the SHA.
+  const readinessReads = useIsFetching({ queryKey: workbenchQueryKeys.settingsReadiness });
+  const accountReads = useIsFetching({ queryKey: workbenchQueryKeys.openCodeAccountState });
   const stateQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsAgentInstructionsProject(projectId, repositoryRoot),
     queryFn: () => api.getProjectAgentInstructionsState(projectId, repositoryRoot),
@@ -196,6 +200,7 @@ export const ModelRuntimeSettings = ({
     },
   });
 
+  const observing = readinessReads > 0 || accountReads > 0 || modelsQuery.isFetching;
   const dirty = editable && (selection !== configuredKey || conflict);
   useEffect(() => {
     onDirtyChange?.(dirty || updateModel.isPending || uncertain || conflict);
@@ -276,6 +281,7 @@ export const ModelRuntimeSettings = ({
       ) : null}
       {state === null ? <WorkbenchState kind="loading" title="Loading Project configuration…" /> : null}
       {modelsQuery.isPending ? <WorkbenchState kind="loading" title="Loading available models…" /> : null}
+      {dirty && observing ? <WorkbenchState kind="loading" title="Checking provider before saving…" /> : null}
       {modelsQuery.error ? (
         <WorkbenchNotice
           tone="danger"
@@ -341,6 +347,7 @@ export const ModelRuntimeSettings = ({
                     disabled={
                       updateModel.isPending ||
                       !editable ||
+                      observing ||
                       modelsQuery.isError ||
                       (selection !== "" && !availableModels.some((model) => modelKey(model) === selection)) ||
                       selection === configuredKey ||

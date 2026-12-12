@@ -2855,7 +2855,10 @@ try {
               new URL(response.url()).pathname === "/api/settings/agent-instructions"),
             repair.getByRole("button", {name: "Save model", exact: true}).click(),
           ]);
-          assert(save.status() === 200, "rendered Project model save returned " + save.status());
+          if (save.status() !== 200) {
+            const failure = z.object({code: z.string(), message: z.string()}).parse(await save.json());
+            throw new Error("rendered Project model save returned " + save.status() + " " + failure.code + " " + failure.message);
+          }
           await repair.reload();
           await repair.getByTestId("settings-model").getByRole("combobox").waitFor({state: "visible"});
           assert(canonicalJson(projectModelRow(state)) === canonicalJson(retainedModelRow),

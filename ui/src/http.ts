@@ -738,7 +738,7 @@ export const putProjectAgentInstructions = async (
   );
 
 export const getInstallationReadiness = async (): Promise<InstallationReadiness> =>
-  InstallationReadinessSchema.parse(await json("/api/settings/readiness"));
+  InstallationReadinessSchema.parse(await configurationRead("/api/settings/readiness"));
 
 export const getConnectedRepositories = async (): Promise<readonly ConnectedRepositoryState[]> =>
   ConnectedRepositoryStateSchema.array()
@@ -758,7 +758,7 @@ export const inspectRepositoryCandidate = async (root: string): Promise<Connecte
 export const getAvailableOpenCodeModels = async (): Promise<readonly OpenCodeModelRef[]> =>
   OpenCodeModelRefSchema.array()
     .readonly()
-    .parse(await json("/api/settings/models"));
+    .parse(await configurationRead("/api/settings/models"));
 
 export const connectRepository = async (input: ConnectRepository) =>
   await json("/api/settings/repositories/connect", mutation("POST", ConnectRepositorySchema.parse(input)));
@@ -820,7 +820,7 @@ export const migrateWorkItemDocumentRoot = async (
   );
 
 export const getOpenCodeAccountState = async (): Promise<OpenCodeAccountState> =>
-  OpenCodeAccountStateSchema.parse(await json("/api/opencode/accounts"));
+  OpenCodeAccountStateSchema.parse(await configurationRead("/api/opencode/accounts"));
 
 export const activateOpenCodeAccount = async (
   accountId: OpenCodeAccountId,
