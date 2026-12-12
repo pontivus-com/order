@@ -2235,7 +2235,10 @@ const producingAuthorityScenario = async (args: ScenarioArgs): Promise<void> => 
       diagFirstEvents: first.events.map((e) => e.event.tag),
       diagSecondEvents: second.events.map((e) => e.event.tag),
       diagFirstText: first.events.filter((e) => e.event.tag === "AGENT_MESSAGE_FINAL").map((e) => e.event.tag === "AGENT_MESSAGE_FINAL" ? e.event.text : null),
-      diagProvider: first.events.filter((e) => e.event.tag === "PROVIDER_FAILED").map((e) => JSON.stringify(e.event)).slice(0, 2),
+      diagProvider: [...first.events, ...second.events]
+        .flatMap(({ event }) =>
+          event.tag === "PROVIDER_FAILED" ? [event.detail] :
+          event.tag === "CONFORMANCE_FAILED" ? [event.summary] : []),
       initial: paths(initial.context),
       producing: paths(candidate.context),
       firstStatus: first.run.status,
@@ -2391,6 +2394,14 @@ const governanceProposalScenario = async (args: ScenarioArgs): Promise<void> => 
     } catch (error) {
       changedOwnerError = message(error);
     }
+    const changedOwnerNoEffects =
+      readFileSync(join(repositoryRoot, productPath), "utf8") === "# product\n" &&
+      !listRunEvents(runtime, run.id).some(
+        (event) =>
+          (event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" ||
+            event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED") &&
+          event.event.proposalEventId === proposal.id,
+      );
     writeFileSync(manifestPath, originalManifest);
     writeFileSync(join(repositoryRoot, productPath), "# product adopted\n");
     let noIntentError: string | null = null;
@@ -2585,6 +2596,7 @@ const governanceProposalScenario = async (args: ScenarioArgs): Promise<void> => 
       danglingPreserved,
       rejectedPostimages,
       changedOwnerError,
+      changedOwnerNoEffects,
       noIntentError,
       noIntentPreserved,
       prematureIntent,

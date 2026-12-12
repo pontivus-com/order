@@ -829,6 +829,8 @@ describe("daemon control plane", () => {
     const output = await runScenario<{
       initial: string[]; producing: string[]; firstStatus: string; secondStatus: string;
       firstFailed: boolean; secondConformed: boolean; stage: string;
+      diagFirstEvents: string[]; diagSecondEvents: string[];
+      diagFirstText: (string | null)[]; diagProvider: string[];
       downstream: string[]; outputPath: string; downstreamStale: string | null;
     }>("producing-authority", [repository, state, binary]);
     expect(output.initial).not.toContain("docs/additional.md");
@@ -836,9 +838,15 @@ describe("daemon control plane", () => {
     expect(output.producing).toContain("docs/dependency.md");
     expect(output.producing).not.toContain(output.outputPath);
     expect(output.producing).not.toContain("docs/historical.md");
-    expect(output.firstStatus).toBe("BLOCKED");
-    expect(output.firstFailed).toBe(true);
-    expect(output.secondStatus).toBe("COMPLETED");
+    const diagnostic = JSON.stringify({
+      first: output.diagFirstEvents,
+      second: output.diagSecondEvents,
+      rationale: output.diagFirstText,
+      provider: output.diagProvider,
+    });
+    expect(output.firstStatus, diagnostic).toBe("BLOCKED");
+    expect(output.firstFailed, diagnostic).toBe(true);
+    expect(output.secondStatus, diagnostic).toBe("COMPLETED");
     expect(output.secondConformed).toBe(true);
     expect(output.stage).toBe("R2");
     expect(output.downstreamStale).toBeNull();
@@ -1020,7 +1028,7 @@ describe("daemon control plane", () => {
         driftError: string | null; driftPreserved: boolean;
         danglingRejected: boolean; danglingPreserved: boolean;
         rejectedPostimages: { fault: string; error: string | null; preserved: boolean; intent: boolean }[];
-        changedOwnerError: string | null; noIntentError: string | null;
+        changedOwnerError: string | null; changedOwnerNoEffects: boolean; noIntentError: string | null;
         noIntentPreserved: boolean; prematureIntent: boolean;
         repeatedError: string | null; repeatedPreserved: boolean;
         exactDispositions: number; adoptionRequests: number; stage: string;
@@ -1042,9 +1050,13 @@ describe("daemon control plane", () => {
       expect(output.driftPreserved).toBe(true);
       expect(output.danglingRejected).toBe(true);
       expect(output.danglingPreserved).toBe(true);
-      expect(output.changedOwnerError).toContain(
-        "not admitted by current resolved authority",
+      // Removing the selected source while retaining its explicit ref makes
+      // the manifest invalid before proposal-tuple resolution. Require that
+      // exact fail-closed boundary and independently prove no mutation.
+      expect(output.changedOwnerError).toBe(
+        "AuthorityRef PRODUCT source is not selected by authority.p1-p6: docs/product.md",
       );
+      expect(output.changedOwnerNoEffects).toBe(true);
       expect(output.noIntentError).toContain("baseSha256 is stale");
       expect(output.noIntentPreserved).toBe(true);
       expect(output.prematureIntent).toBe(false);

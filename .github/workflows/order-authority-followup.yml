@@ -1,8 +1,8 @@
-name: Order focused authority remediation
+name: Order focused authority follow-up
 on:
   push:
     branches: [release/v0.6.0]
-    paths: ['.github/workflows/order-focused.yml']
+    paths: ['.github/workflows/order-authority-followup.yml']
 permissions:
   contents: read
 jobs:
