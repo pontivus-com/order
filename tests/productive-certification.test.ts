@@ -972,6 +972,11 @@ const stageEvidenceSchema = z
     missingAuthorityStatus: z.number(),
     accountWorkspacePaths: z.array(z.string()),
     restart: z.object({
+      retired: RunSchema,
+      resumed: RunSchema,
+      originalEvents: z.array(RunEventSchema),
+      linkedEvents: z.array(RunEventSchema),
+      inFlight: RunSchema,
       interrupted: RunSchema,
       interruptedEvents: z.array(RunEventSchema),
       retry: RunSchema,
@@ -2582,13 +2587,23 @@ describe(mandatoryTitle, () => {
     expect(proof.unready.blockers).toContain("OPENCODE_ACCOUNT_REQUIRED");
     expect(proof.missingAccountStatus).toBe(409);
     expect(proof.missingAccountFailure).toEqual({
-      code: "CURRENT_STATE_CONFLICT",
+      code: "OPENCODE_ACCOUNT_REQUIRED",
       message: expect.stringContaining("OPENCODE_ACCOUNT_REQUIRED"),
     });
   });
   for (const id of ["OC-46", "OC-51"] as const)
     it(id, () => {
       const proof = stageEvidence().restart;
+      expect(proof.retired).toMatchObject({ status: "CANCELLED", terminalClassification: null });
+      expect(proof.originalEvents.map(row => row.event.tag)).toContain("HUMAN_INPUT_REQUESTED");
+      expect(proof.linkedEvents[0]?.event).toMatchObject({
+        tag: "STAGE_STARTED", continuedFromRunId: proof.retired.id,
+      });
+      expect(proof.resumed.status).toBe("WAITING_FOR_INPUT");
+      expect(proof.inFlight.status).toBe("RUNNING");
+      expect(proof.inFlight.id).toBe(proof.interrupted.id);
+      expect(proof.inFlight.providerSessionId).not.toBeNull();
+      expect(proof.retry.providerSessionId).not.toBe(proof.inFlight.providerSessionId);
       expect(proof.interrupted.terminalClassification).toBe(
         "COORDINATOR_INTERRUPTED",
       );

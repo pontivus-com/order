@@ -7074,28 +7074,22 @@ p6 = []
       // signed task is available and its three real Drive controllers are armed.
       const executionCoordinator: typeof import("../src/daemon/coordinator.ts") =
         await import(installed("src/daemon/coordinator.ts"));
-      if (caseScope === "execution" || caseScope === "full") {
-        await wait("idle scheduler before execution sign-off", async () => {
-          try { executionCoordinator.pauseCoordinatorScheduler(daemon.coordinator); return true; }
-          catch (error) {
-            if (error instanceof TypeError && error.message === "TICK_ALREADY_ACTIVE") return null;
-            throw error;
-          }
-        });
-      }
+      const pauseAtIdle = (label: string) => wait(label, async () => {
+        try {
+          executionCoordinator.pauseCoordinatorScheduler(daemon.coordinator);
+          return true;
+        } catch (error) {
+          if (error instanceof TypeError && error.message === "TICK_ALREADY_ACTIVE") return null;
+          throw error;
+        }
+      });
+      if (caseScope === "execution" || caseScope === "full")
+        await pauseAtIdle("idle scheduler before execution sign-off");
       const approval = caseId === "PV-APPROVAL" ? await (async () => {
         // P05 ends at the signed, idle EXECUTION boundary. Pause the actual
         // fixture scheduler (not the sign-off or mutation guard) so this case
         // does not dispatch P06/P07 work. Other selected cases prove admission.
-        const coordinator: typeof import("../src/daemon/coordinator.ts") =
-          await import(installed("src/daemon/coordinator.ts"));
-        await wait("idle Approval fixture scheduler", async () => {
-          try { coordinator.pauseCoordinatorScheduler(daemon.coordinator); return true; }
-          catch (error) {
-            if (error instanceof TypeError && error.message === "TICK_ALREADY_ACTIVE") return null;
-            throw error;
-          }
-        });
+        await pauseAtIdle("idle Approval fixture scheduler");
         const browser = await chromium.launch({headless: true, executablePath: chromium.executablePath()});
         try {
           const page = await browser.newPage({viewport: {width: 1400, height: 1000}});
@@ -8067,7 +8061,10 @@ p6 = []
       } finally {
         await opAccount.stopOpenCodeAccountControl(secondaryControl);
       }
-      const restart = await waiting("Research interrupted by daemon restart");
+      // Leave only the intended dialogue eligible for automatic continuation.
+      for (const prior of [drift, instructionDrift])
+        await json("POST", "/api/runs/" + prior.run.id + "/cancel", {});
+      const restart = await waiting("Research awaiting an answer at restart");
       const sourceBeforeActive = WorkItemSourceSnapshotSchema.parse(
         await json("GET", workPath(restart.item.id) + "/source"),
       );
@@ -8218,7 +8215,43 @@ p6 = []
             ?.trustedAccountId === boundBefore,
         "blocked mutation altered active integration",
       );
+      const loss = await create("Interrupted live Research turn");
+      const pending = launch({
+        prompt: "Order lifecycle stage: R1",
+        requiredContext: [sourceMarker],
+        forbiddenContext: [dependencyMarker],
+        steps: [],
+        fault: "stall",
+      });
+      const activeLoss = await begin(loss);
+      const trace = join(pending.dir, "requests.jsonl");
+      await wait("submitted live Research turn", async () =>
+        existsSync(trace) && readFileSync(trace, "utf8").split("\n").slice(0, -1).some(line => {
+          const event = JSON.parse(line);
+          return event.kind === "fault-request" && event.fault === "stall";
+        }) ? true : null);
+      const inFlight = await currentRun(loss, activeLoss);
+      assert(inFlight.status === "RUNNING" && inFlight.providerSessionId !== null &&
+        daemon.coordinator.activeProviders.has(inFlight.id), "no live provider at interruption");
+      // Capture the actual submitted turn before clean shutdown writes its
+      // disposition. Drain the physical processes before booting that image.
+      const paths = runtime.statePaths(state);
+      const crashImage = join(root, "submitted.sqlite3");
+      const lossEvidence = join(paths.evidence, inFlight.id);
+      const capturedEvidence = join(root, "submitted-evidence");
+      writeFileSync(crashImage, daemon.coordinator.database.serialize(), { mode: 0o600 });
+      cpSync(lossEvidence, capturedEvidence, { recursive: true, verbatimSymlinks: true });
       await daemon.stop();
+      await stopChild(pending.child);
+      children.delete(pending.child);
+      for (const suffix of ["", "-wal", "-shm"]) {
+        if (existsSync(paths.database + suffix))
+          renameSync(paths.database + suffix, join(root, "drained.sqlite3" + suffix));
+      }
+      renameSync(lossEvidence, join(root, "drained-evidence"));
+      renameSync(capturedEvidence, lossEvidence);
+      renameSync(crashImage, paths.database);
+      const continuation = waitingCase();
       daemon = await server.startOrderDaemon(env);
       const openedAgain = await request(
         "POST",
@@ -8235,8 +8268,27 @@ p6 = []
       );
       assert(reconnected.status === 303, "Restart browser bootstrap failed");
       cookie = reconnected.headers.get("set-cookie")?.split(";")[0] ?? "";
-      const interrupted = await waitRun(restart.item, restart.run, "FAILED");
-      const interruptedEvents = await events(restart.run);
+      const linked = await wait("linked Research successor", async () => {
+        const history = await runs(restart.item);
+        assert(history.length <= 2, "duplicate linked continuation");
+        return history.find(row => row.id !== restart.run.id) ?? null;
+      });
+      const resumed = await waitRun(restart.item, linked, "WAITING_FOR_INPUT");
+      await settle(continuation);
+      const retired = await currentRun(restart.item, restart.run);
+      const originalEvents = await events(restart.run);
+      const linkedEvents = await events(resumed);
+      const start = linkedEvents[0]?.event;
+      assert(retired.status === "CANCELLED" && retired.terminalClassification === null &&
+        start?.tag === "STAGE_STARTED" && start.continuedFromRunId === retired.id &&
+        resumed.providerSessionId !== null && resumed.providerSessionId !== restart.run.providerSessionId &&
+        originalEvents.some(row => canonicalJson(row) === canonicalJson(restart.question)) &&
+        ![...originalEvents, ...linkedEvents].some(row =>
+          row.event.tag === "HUMAN_INPUT_RECEIVED" || row.event.tag === "PROVIDER_FAILED"),
+        "restart lost the settled question, fabricated input or reused the prior session");
+      await json("POST", "/api/runs/" + resumed.id + "/cancel", {});
+      const interrupted = await waitRun(loss, activeLoss, "FAILED");
+      const interruptedEvents = await events(activeLoss);
       assert(
         interrupted.terminalClassification === "COORDINATOR_INTERRUPTED" &&
           !interruptedEvents.some(
@@ -8245,18 +8297,29 @@ p6 = []
         "restart misclassified interrupted Run",
       );
       const retryCase = waitingCase(),
-        retryRun = await begin(restart.item, {
+        retryRun = await begin(loss, {
           mode: "INTERACTIVE",
-          expectedTerminalRunId: restart.run.id,
+          expectedTerminalRunId: interrupted.id,
         });
-      const retry = await waitRun(restart.item, retryRun, "WAITING_FOR_INPUT");
+      const retry = await waitRun(loss, retryRun, "WAITING_FOR_INPUT");
       await settle(retryCase);
       assert(
-        retry.id !== restart.run.id &&
-          retry.providerSessionId !== restart.run.providerSessionId,
+        retry.id !== interrupted.id &&
+          retry.providerSessionId !== null && retry.providerSessionId !== inFlight.providerSessionId,
         "restart reused lost Run/session",
       );
       await json("POST", "/api/runs/" + retry.id + "/cancel", {});
+      // A decision pass can still own the scheduler after tickActive clears.
+      // The account route rechecks exclusion itself and rearms after mutation.
+      const waitForAccountAdmission = async () => {
+        await pauseAtIdle("idle scheduler before account mutation");
+        await wait("coordinator and account reads drained", async () => {
+          const current = daemon.coordinator;
+          return current.operatorMutations.size === 0 && current.activeAccountControls.size === 0 &&
+            current.pendingAccountControlOperations === 0 ? true : null;
+        });
+      };
+      await waitForAccountAdmission();
       const switched = OpenCodeAccountStateSchema.parse(
         await json("POST", secondaryUrl + "/activate", {
           expectedActiveAccountId: accountId,
@@ -8278,6 +8341,7 @@ p6 = []
         "later Run did not use newly selected integration",
       );
       await json("POST", "/api/runs/" + switchedRun.run.id + "/cancel", {});
+      await waitForAccountAdmission();
       const restoredSelection = OpenCodeAccountStateSchema.parse(
         await json("POST", accountUrl + "/activate", {
           expectedActiveAccountId: secondaryAccount.id,
@@ -8287,6 +8351,7 @@ p6 = []
         restoredSelection.activeAccountId === accountId,
         "original selected credential not restored",
       );
+      await waitForAccountAdmission();
       await json("DELETE", secondaryUrl, {
         expectedActiveAccountId: accountId,
       });
@@ -8312,7 +8377,7 @@ p6 = []
             /OpenCode (exited|stdout closed|server readiness|startup)/.test(
               failure.message,
             ),
-          "account control fault mislabeled as project admission",
+          "account control fault mislabeled as project admission: " + controlFailureStatus + " " + controlFailureBody,
         );
         observationFailureReadiness = InstallationReadinessSchema.parse(
           await json("GET", "/api/settings/readiness"),
@@ -8339,6 +8404,7 @@ p6 = []
         (await accountState()).activeAccountId === accountId,
         "account control did not recover exact selected identity",
       );
+      await waitForAccountAdmission();
       const renamed = OpenCodeAccountStateSchema.parse(
         await json("PATCH", accountUrl, { label: "Certification renamed" }),
       );
@@ -8369,6 +8435,7 @@ p6 = []
           accountControlWorkspaces.every((path) => path === accountWorkspace),
         "account-control process was launched outside its private workspace",
       );
+      await waitForAccountAdmission();
       const removed = OpenCodeAccountStateSchema.parse(
         await json("DELETE", accountUrl, {
           expectedActiveAccountId: accountId,
@@ -8399,12 +8466,12 @@ p6 = []
         .parse(await missingAccountResponse.json());
       assert(
         missingAccountResponse.status === 409 &&
-          missingAccountFailure.code === "CURRENT_STATE_CONFLICT" &&
+          missingAccountFailure.code === "OPENCODE_ACCOUNT_REQUIRED" &&
           missingAccountFailure.message.includes("OPENCODE_ACCOUNT_REQUIRED") &&
           (await runs(missingAccount)).length === 0 &&
           WorkItemSchema.parse(await json("GET", workPath(missingAccount.id)))
             .stage === "IDEA",
-        "missing account did not reject through exact readiness owner",
+        "missing account did not reject through exact readiness owner: " + JSON.stringify(missingAccountFailure),
       );
       stopAt("active", {
         candidate,
@@ -8426,7 +8493,7 @@ p6 = []
         missingAuthorityStatus,
         work,
         accountWorkspacePaths,
-        restart: { interrupted, interruptedEvents, retry },
+        restart: { retired, resumed, originalEvents, linkedEvents, inFlight, interrupted, interruptedEvents, retry },
         account: {
           blockedAccounts,
           activeRejections,
@@ -9414,7 +9481,7 @@ p6 = []
         missingAuthorityStatus,
         staleQaObservation: staleQaObservation.status,
         accountWorkspacePaths,
-        restart: { interrupted, interruptedEvents, retry },
+        restart: { retired, resumed, originalEvents, linkedEvents, inFlight, interrupted, interruptedEvents, retry },
         account: {
           blockedAccounts,
           activeRejections,
