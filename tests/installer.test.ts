@@ -382,7 +382,6 @@ describe("guided productive installer setup", () => {
       "Retain saved OpenCode credentials or login again? [retain/login]: ":
         "login",
       [`Use Project installer-fixture at ${project}? [yes/no]: `]: "yes",
-      "Adopt historical reference roots for Project installer-fixture? [yes/no]: ": "no",
       "STAGE reference roots for Project installer-fixture (first path, blank for none): ": "",
       "Select model for Project installer-fixture: ": "1",
     });
@@ -395,7 +394,6 @@ describe("guided productive installer setup", () => {
     expect(output.prompts).toEqual([
       "Replacement for " + missingTarget + " (blank removes): ",
       `Use Project installer-fixture at ${project}? [yes/no]: `,
-      "Adopt historical reference roots for Project installer-fixture? [yes/no]: ",
       "STAGE reference roots for Project installer-fixture (first path, blank for none): ",
       "Select model for Project installer-fixture: ",
     ]);
@@ -1101,7 +1099,7 @@ describe("actual IA25 installer transaction", () => {
       ),
     ).toEqual({
       command: ["readiness"],
-      marker: true,
+      marker: false,
       auth: true,
     });
     expect(updated.stdout).toContain("Order updated successfully.");
@@ -1172,7 +1170,7 @@ describe("actual IA25 installer transaction", () => {
         outcome.events.find(
           (event: { command: string[] }) => event.command[0] === "readiness",
         ),
-      ).toMatchObject({ marker: true, auth: true });
+      ).toMatchObject({ marker: false, auth: true });
       expect(outcome.stdout).toContain("Order updated successfully.");
       expect(outcome.stdout).toContain(
         kind === "absent"
@@ -1221,7 +1219,6 @@ describe("actual IA25 installer transaction", () => {
         setupAnswers: {
           ["Replacement for " + invalid + " (blank removes): "]:
             fixture.project,
-          "Adopt historical reference roots for Project installer-fixture? [yes/no]: ": "no",
           "STAGE reference roots for Project installer-fixture (first path, blank for none): ": retainedReference,
           "Add another STAGE reference root for Project installer-fixture (blank to continue): ": "",
           "Retain saved OpenCode credentials or login again? [retain/login]: ":
@@ -1231,7 +1228,7 @@ describe("actual IA25 installer transaction", () => {
       });
       expect(outcome.failure).toBeNull();
       expect(outcome.prompts[0]).toBe("Replacement for " + invalid + " (blank removes): ");
-      expect(outcome.prompts).toContain("Adopt historical reference roots for Project installer-fixture? [yes/no]: ");
+      expect(outcome.prompts).toContain("STAGE reference roots for Project installer-fixture (first path, blank for none): ");
       expect(outcome.config).toEqual({
         version: 5,
         repositoryRoots: [fixture.project],
@@ -1340,7 +1337,10 @@ describe("actual IA25 installer transaction", () => {
         ...fixture,
         binary,
         providerRecordPath,
-        setupAnswers: { "Adopt historical reference roots for Project installer-fixture? [yes/no]: ": "yes" },
+        setupAnswers: {
+          "STAGE reference roots for Project installer-fixture (first path, blank for none): ": reference,
+          "Add another STAGE reference root for Project installer-fixture (blank to continue): ": "",
+        },
         driftAtModelSelection: kind === "target" ? fixture.project : reference,
         readiness: { ready: true, blockers: [] },
       });
@@ -1431,7 +1431,12 @@ describe("actual IA25 installer transaction", () => {
       });
     }
     expect(outcome.config).toEqual(config);
-    expect(outcome.stateEntries.some((name: string) => name.includes(".installer-recovery."))).toBe(false);
+    const retained = outcome.stateEntries.filter((name: string) => name.includes(".installer-recovery."));
+    expect(retained).toHaveLength(failRestart ? 0 : 1);
+    if (!failRestart) {
+      expect(retained[0]).toMatch(/^agent-instructions\.json\.installer-recovery\./);
+      expect(readFileSync(join(fixture.stateRoot, retained[0]), "utf8")).toBe(original);
+    }
   });
 
   it("fresh blocker rolls back actual activated paths without publishing a marker", () => {
@@ -1731,11 +1736,19 @@ describe("actual IA25 installer transaction", () => {
     "REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION",
     "OPENCODE_ACCOUNT_REQUIRED",
   ])("blocks fresh commit on canonical readiness blocker %s", (blocker) => {
+    const fixture = transactionFixture();
+    // Keep the original case identity while exercising the Project-scoped blocker.
+    const code = blocker === "REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION"
+      ? "PROJECT_REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION" : blocker;
     const outcome = runInstallerTransaction({
-      ...transactionFixture(),
-      readiness: { ready: false, blockers: [blocker] },
+      ...fixture,
+      readiness: code === "PROJECT_REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION"
+        ? { ready: true, blockers: [], projects: [{
+            projectId: "installer-fixture", repositoryRoot: fixture.project, ready: false, blockers: [code],
+          }] }
+        : { ready: false, blockers: [blocker] },
     });
-    expect(outcome.failure).toContain(blocker);
+    expect(outcome.failure).toContain(code);
     expect(outcome.marker).toBeNull();
     expect(outcome.app || outcome.launcher || outcome.unit).toBe(false);
   });
@@ -2469,6 +2482,7 @@ describe("actual IA25 installer transaction", () => {
       createPriorDeployment(fixture);
       const outcome = runInstallerTransaction({
         ...fixture,
+        ...nativeV2Predecessor(fixture, legacyDatabaseVersion),
         establishedHistory: "yes",
         readiness: { ready: true, blockers: [] },
         legacyDatabaseVersion,
@@ -2519,6 +2533,7 @@ describe("actual IA25 installer transaction", () => {
       createPriorDeployment(fixture);
       const outcome = runInstallerTransaction({
         ...fixture,
+        ...nativeV2Predecessor(fixture, row.legacyDatabaseVersion),
         establishedHistory: "yes",
         readiness: { ready: true, blockers: [] },
         databaseSidecars: true,
@@ -2602,6 +2617,7 @@ describe("actual IA25 installer transaction", () => {
     createPriorDeployment(fixture);
     const outcome = runInstallerTransaction({
       ...fixture,
+      ...nativeV2Predecessor(fixture, 2),
       establishedHistory: "yes",
       legacyDatabaseVersion: 1,
       databaseSidecars: true,
@@ -3042,7 +3058,8 @@ describe("actual IA25 installer transaction", () => {
           source: { sourcePath: path },
           document: source.toString("base64"),
         });
-        expect(readFileSync(document)).toEqual(source);
+        if (scenario === "activation-failed") expect(existsSync(document)).toBe(false);
+        else expect(readFileSync(document)).toEqual(source);
       }
       if (scenario === "success") {
         expect(outcome.failure).toBeNull();
@@ -3350,6 +3367,7 @@ describe("actual IA25 installer transaction", () => {
       createPriorDeployment(fixture);
       const outcome = runInstallerTransaction({
         ...fixture,
+        ...nativeV2Predecessor(fixture, 2),
         establishedHistory: "yes",
         legacyDatabaseVersion: 2,
         databaseSidecars: true,
@@ -3503,6 +3521,7 @@ describe("actual IA25 installer transaction", () => {
       const databaseFaultSuffix = "-wal";
       const outcome = runInstallerTransaction({
         ...fixture,
+        ...nativeV2Predecessor(fixture, databaseFault === "copy-replaced" ? 2 : 1),
         establishedHistory: "yes",
         legacyDatabaseVersion: databaseFault === "copy-replaced" ? 2 : 1,
         databaseSidecars: true,
@@ -3575,6 +3594,7 @@ describe("actual IA25 installer transaction", () => {
     createPriorDeployment(fixture);
     const outcome = runInstallerTransaction({
       ...fixture,
+      ...nativeV2Predecessor(fixture, 2),
       establishedHistory: "yes",
       readiness: { ready: true, blockers: [] },
       legacyDatabaseVersion: 2,
@@ -3970,6 +3990,10 @@ describe("actual IA25 installer transaction", () => {
   it("configuration recovery unlink failure after commit is non-destructive", () => {
     const fixture = transactionFixture();
     createPriorDeployment(fixture);
+    // Retirement applies only to a current configuration. Historical
+    // preimages remain available for deliberate Project adoption.
+    writeFileSync(join(fixture.stateRoot, "config.json"),
+      JSON.stringify({ version: 5, repositoryRoots: [], projectReferences: [] }));
     const outcome = runInstallerTransaction({
       ...fixture,
       establishedHistory: "yes",
@@ -4047,6 +4071,10 @@ describe("actual IA25 installer transaction", () => {
     (failCleanup) => {
       const fixture = transactionFixture();
       createPriorDeployment(fixture);
+      // Retirement applies only to a current configuration. Historical
+      // preimages remain available for deliberate Project adoption.
+      writeFileSync(join(fixture.stateRoot, "config.json"),
+        JSON.stringify({ version: 5, repositoryRoots: [], projectReferences: [] }));
       const outcome = runInstallerTransaction({
         ...fixture,
         establishedHistory: "yes",

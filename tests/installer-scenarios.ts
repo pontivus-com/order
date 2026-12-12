@@ -487,12 +487,16 @@ const transaction = async (fixture: Fixture): Promise<void> => {
         db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;");
         db.exec(predecessorV4Schema);
         db.exec("DROP TABLE candidateReviewEvents; ALTER TABLE workItems DROP COLUMN archived; PRAGMA user_version = 2;");
+        if (fixture.versionInWal === 2) db.exec("PRAGMA user_version = 1;");
         db.query("INSERT INTO workItems VALUES (?1,'installer-fixture',?2,'Migration fixture','origin',?3,'ACTIVE',NULL,'[]','2026-11-11T03:30:00.000Z')")
           .run(migrationWorkItem, fixture.project, fixture.repositoryNativeV2.activeExecution ? "EXECUTION" : "PLAN");
         db.query("INSERT INTO workItemSources VALUES (?1,'change-v1','legacy.md',?2,NULL)").run(migrationWorkItem, sha);
         db.exec("CREATE TABLE sentinel(value TEXT NOT NULL) STRICT; INSERT INTO sentinel VALUES ('original');");
       } finally { db.close(); }
-      if (fixture.databaseSidecars) leaveWal("UPDATE sentinel SET value='original WAL';", "original WAL", 2);
+      if (fixture.databaseSidecars) leaveWal(
+        "UPDATE sentinel SET value='original WAL';" + (fixture.versionInWal === 2 ? " PRAGMA user_version=2;" : ""),
+        "original WAL", 2,
+      );
     } else if (fixture.legacyDatabaseVersion === 6) {
       const { openOrderDatabase } = await import("../src/shell/sqlite.ts");
       const db = openOrderDatabase(fixture.stateRoot);
@@ -824,7 +828,17 @@ const transaction = async (fixture: Fixture): Promise<void> => {
         if (fixture.readinessDrift) replaceDeploymentMember(fixture.readinessDrift, ".readiness-external");
         if (fixture.failMarker) fs.mkdirSync(marker);
         if (fixture.readinessError) throw new TypeError("injected " + fixture.readinessError);
-        return new Response(JSON.stringify(fixture.readiness), { status: fixture.readinessStatus ?? 200, headers: { "content-type": "application/json" } });
+        // Include the selected Project on normal readiness observations. Keep
+        // explicitly malformed bodies and explicit Project rows intact.
+        let readiness = fixture.readiness;
+        if (readiness && typeof readiness === "object" && "ready" in readiness && !("projects" in readiness)) {
+          const selected = prompts.find(prompt => prompt.startsWith("Use Project "));
+          const projectId = selected?.match(/^Use Project (\S+) at /)?.[1];
+          readiness = { ...readiness, projects: projectId ? [{
+            projectId, repositoryRoot: fixture.project, ready: true, blockers: [],
+          }] : [] };
+        }
+        return new Response(JSON.stringify(readiness), { status: fixture.readinessStatus ?? 200, headers: { "content-type": "application/json" } });
       }
       return originalFetch(input, init);
     };
@@ -861,7 +875,6 @@ const transaction = async (fixture: Fixture): Promise<void> => {
       // Guided Project adoption is part of the current v5/v3 setup; answer it
       // with the same explicit consent fixture used by the setup owner tests.
       if (prompt.startsWith("Use Project ") && prompt.endsWith("? [yes/no]: ")) return "yes";
-      if (prompt.startsWith("Adopt historical reference roots for Project ")) return "no";
       if (prompt.startsWith("STAGE reference roots for Project ")) return "";
       if (prompt.startsWith("Select model for Project ")) return "1";
       throw new Error("unexpected transaction prompt: " + prompt);
