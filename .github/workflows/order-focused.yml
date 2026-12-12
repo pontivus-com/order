@@ -1,0 +1,95 @@
+name: Order focused measurements
+on:
+  push:
+    branches: [release/v0.6.0]
+    paths: ['.github/workflows/order-focused.yml']
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CI: "1"
+    steps:
+      - name: Checkout candidate
+        run: |
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin "$GITHUB_SHA"
+          git checkout --detach "$GITHUB_SHA"
+      - name: Install exact Node and Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_root="${RUNNER_TEMP}/node"
+          mkdir -p "${node_root}"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" \
+            "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${node_root}" --strip-components=1
+          echo "${node_root}/bin" >> "${GITHUB_PATH}"
+
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" \
+            "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+
+      - name: Verify toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v26.13.0"
+          test "$(bun --version)" = "1.4.4"
+
+      - run: bun ci
+      - name: Compare identical installer selections
+        run: |
+          cat > "$RUNNER_TEMP/measure.py" <<'PY'
+          import subprocess, sys, time, pathlib, json
+          start = time.monotonic()
+          proc = subprocess.Popen(['node','node_modules/vitest/vitest.mjs','run','--no-file-parallelism','--maxWorkers=1','--maxConcurrency=1','--reporter=default','--reporter=json','--outputFile.json=/tmp/order-result.json',*sys.argv[1:]])
+          peak=0
+          seen=set()
+          costs={}
+          while proc.poll() is None:
+              total=0
+              table={}
+              for path in pathlib.Path('/proc').glob('[0-9]*/stat'):
+                  try:
+                      data=path.read_text().rsplit(')',1)[1].split()
+                      table[int(path.parent.name)]=(int(data[1]),int(data[21])*4,path.parent)
+                  except (OSError,ValueError,IndexError): pass
+              for pid,(parent,rss,root) in table.items():
+                  cursor=pid
+                  while cursor in table and cursor!=proc.pid and cursor>1: cursor=table[cursor][0]
+                  if cursor!=proc.pid: continue
+                  total+=rss
+                  try:
+                      cmd=root.joinpath('cmdline').read_bytes().split(b'\0')
+                      kind=next((x for x in ['generate-authority-catalog','installer-scenarios','daemon-authority-scenarios','opencode','git','tar','bun'] if any(x.encode() in a for a in cmd[:2])), 'other')
+                      seen.add((pid,kind))
+                      costs[kind]=costs.get(kind,0)+1
+                  except OSError: pass
+              peak=max(peak,total)
+              time.sleep(.05)
+          print('METRICS',sys.argv[1],round(time.monotonic()-start,2),'seconds summed peak RSS KiB',peak,'sampled processes',{k:sum(t==k for _,t in seen) for k in costs},'process samples',costs,flush=True)
+          report=json.loads(pathlib.Path('/tmp/order-result.json').read_text())
+          print('RESULT',report['numPassedTests'],report['numFailedTests'])
+          for suite in report['testResults']:
+              for t in suite['assertionResults']:
+                  if t['status']=='failed': print('DEFECT',t['fullName'],str(t['failureMessages'])[:240])
+          sys.exit(proc.returncode)
+          PY
+          for rev in 116f2345acb1b4d7df7f2cc1d7521066884f1123 "$GITHUB_SHA"; do
+            git checkout --detach "$rev"
+            python "$RUNNER_TEMP/measure.py" tests/installer.test.ts -t 'migrates retained v4|fresh blocker rolls back|commits only after fresh|interrupted first installation' || echo "diagnostic failure $rev"
+          done
+      - name: Installer owner
+        if: always()
+        run: python "$RUNNER_TEMP/measure.py" tests/installer.test.ts
+      - name: Authority owner
+        if: always()
+        run: python "$RUNNER_TEMP/measure.py" tests/daemon-authority.test.ts

@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -10,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach } from "vitest";
+import { afterAll, afterEach } from "vitest";
 
 import { parseProjectAgentInstructionsConfig } from "../src/core/agent-instructions.ts";
 import {
@@ -159,8 +160,20 @@ inheritEnv = ["PATH"]
 materialRefs = ["AGENTS.md"]
 `;
 
+let suiteRoot: string | undefined;
+const fixtureCache = (): string => suiteRoot ??= mkdtempSync(join(tmpdir(), "order-daemon-cache-"));
+afterAll(() => {
+  if (suiteRoot) rmSync(suiteRoot, { recursive: true, force: true });
+  suiteRoot = undefined;
+});
+
 export const createRepository = (projectId = "fixture"): string => {
   const root = tempDir("order-daemon-repo-");
+  const template = join(fixtureCache(), "project");
+  if (projectId === "fixture" && existsSync(template)) {
+    cpSync(template, root, { recursive: true, verbatimSymlinks: true });
+    return root;
+  }
   mkdirSync(join(root, "docs"), { recursive: true });
   mkdirSync(join(root, "src"), { recursive: true });
   writeFileSync(join(root, "AGENTS.md"), "# fixture authority\n");
@@ -182,6 +195,7 @@ export const createRepository = (projectId = "fixture"): string => {
   runGit(root, "config", "user.name", "Fixture");
   runGit(root, "add", ".");
   runGit(root, "commit", "-m", "fixture baseline");
+  if (projectId === "fixture") cpSync(root, template, { recursive: true, verbatimSymlinks: true });
   return root;
 };
 

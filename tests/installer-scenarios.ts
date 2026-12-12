@@ -476,7 +476,7 @@ const transaction = async (fixture: Fixture): Promise<void> => {
     const migrationTarget = "docs/order/work-items/" + migrationWorkItem + "/work-request.md";
     let migrationObservation: MigrationObservation = null;
     if (fixture.repositoryNativeV2 !== undefined) {
-      const { openOrderDatabase } = await import("../src/shell/sqlite.ts");
+
       const { renderWorkItemSourceMarkdown } = await import("../src/core/work-item-source.ts");
       const markdown = renderWorkItemSourceMarkdown({
         formatVersion: 1, id: migrationWorkItem, projectId: "installer-fixture", concernIds: [],
@@ -484,9 +484,11 @@ const transaction = async (fixture: Fixture): Promise<void> => {
       }, "Migration fixture");
       fs.writeFileSync(path.join(fixture.repositoryNativeV2.root, "legacy.md"), markdown);
       const sha = "sha256:" + crypto.createHash("sha256").update(markdown).digest("hex");
-      const db = openOrderDatabase(fixture.stateRoot);
+      const db = new Database(databasePath, { create: true, strict: true });
       try {
-        db.exec("ALTER TABLE artifactRefs DROP COLUMN orderSourceJson; DROP TABLE candidateReviewEvents; ALTER TABLE workItems DROP COLUMN archived; PRAGMA user_version = 2;");
+        db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;");
+        db.exec(predecessorV4Schema);
+        db.exec("DROP TABLE candidateReviewEvents; ALTER TABLE workItems DROP COLUMN archived; PRAGMA user_version = 2;");
         db.query("INSERT INTO workItems VALUES (?1,'installer-fixture',?2,'Migration fixture','origin',?3,'ACTIVE',NULL,'[]','2026-11-11T03:30:00.000Z')")
           .run(migrationWorkItem, fixture.project, fixture.repositoryNativeV2.activeExecution ? "EXECUTION" : "PLAN");
         db.query("INSERT INTO workItemSources VALUES (?1,'change-v1','legacy.md',?2,NULL)").run(migrationWorkItem, sha);
@@ -494,18 +496,16 @@ const transaction = async (fixture: Fixture): Promise<void> => {
       } finally { db.close(); }
       if (fixture.databaseSidecars) leaveWal("UPDATE sentinel SET value='original WAL';", "original WAL", 2);
     } else if (fixture.legacyDatabaseVersion === 3 || fixture.legacyDatabaseVersion === 4 || fixture.legacyDatabaseVersion === 5) {
-      const { openOrderDatabase } = await import("../src/shell/sqlite.ts");
-      // The v4 input uses the frozen DDL from 7c686470:src/shell/sqlite.ts, not a downgraded v5 database.
-      const db = fixture.legacyDatabaseVersion === 4
-        ? new Database(databasePath, { create: true, strict: true })
-        : openOrderDatabase(fixture.stateRoot);
+      // Build predecessors from frozen DDL so current-only columns cannot leak in.
+      const db = new Database(databasePath, { create: true, strict: true });
       try {
-        if (fixture.legacyDatabaseVersion === 4) {
-          db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;");
-          db.exec(predecessorV4Schema);
-          db.exec("PRAGMA user_version = 4;");
+        db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;");
+        db.exec(predecessorV4Schema);
+        if (fixture.legacyDatabaseVersion === 3) db.exec("DROP TABLE candidateReviewEvents;");
+        if (fixture.legacyDatabaseVersion === 5) {
+          db.exec("ALTER TABLE artifactRefs ADD COLUMN orderSourceJson TEXT CHECK (orderSourceJson IS NULL OR (json_valid(orderSourceJson) AND role='GOVERNANCE' AND authorityLayer IS NOT NULL AND gitCommit IS NOT NULL));");
         }
-        if (fixture.legacyDatabaseVersion === 3) db.exec("ALTER TABLE artifactRefs DROP COLUMN orderSourceJson; DROP TABLE candidateReviewEvents; PRAGMA user_version = 3;");
+        db.exec("PRAGMA user_version = " + fixture.legacyDatabaseVersion + ";");
         db.exec("CREATE TABLE sentinel(value TEXT NOT NULL) STRICT; INSERT INTO sentinel VALUES ('original');");
         db.query("INSERT INTO workItems VALUES (?1,'installer-fixture',?2,'Legacy complete','origin','COMPLETE','COMPLETE','CANDIDATE_DONE','[]',0,'2026-11-11T03:30:00.000Z')").run(migrationWorkItem,fixture.project);
         if (fixture.v3MigrationCorrupt) db.exec("DROP TABLE artifactDependencies;");
@@ -558,6 +558,26 @@ const transaction = async (fixture: Fixture): Promise<void> => {
       // Node-compatible child_process delegates to Bun's object-form spawn.
       // Fixture processes are real external effects, never host-command stubs.
       if (!Array.isArray(argv)) return originalSpawn(argv as ObjectSpawnArg);
+      // Cache immutable Git outputs only. Extraction and catalog verification
+      // still run against each transaction's own writable application tree.
+      const cache = process.env.ORDER_INSTALLER_TEST_CACHE;
+      const archiveCommand = argv[0] === "git" && argv[1] === "-C" && argv[2] === sourceRoot &&
+        argv[3] === "archive" && argv[4] === "--format=tar" && argv[5]?.startsWith("--output=") &&
+        argv[6] === sourceCommit && argv.length === 7;
+      const catalogCommand = argv[0].endsWith("/runtime/bun/bin/bun") &&
+        argv[1] === "scripts/generate-authority-catalog.ts" && argv[2] === "generate" &&
+        argv[3] === sourceRoot && argv[4] === options.cwd && argv[5] === sourceCommit && argv.length === 6;
+      if (cache && (archiveCommand || catalogCommand)) {
+        const target = archiveCommand ? argv[5].slice("--output=".length) : path.join(argv[4], "ORDER_AUTHORITY.json");
+        const saved = path.join(cache, sourceCommit + (archiveCommand ? ".tar" : ".json"));
+        if (fs.existsSync(saved)) {
+          fs.copyFileSync(saved, target, fs.constants.COPYFILE_FICLONE | fs.constants.COPYFILE_EXCL);
+          return result();
+        }
+        const built = originalSpawn(argv, options);
+        if (built.success) fs.copyFileSync(target, saved, fs.constants.COPYFILE_EXCL);
+        return built;
+      }
       if (argv[0] === "systemctl") {
         events.push({ command: argv.slice(2), marker: fs.existsSync(marker) });
         const verb = argv[2];
@@ -665,7 +685,7 @@ const transaction = async (fixture: Fixture): Promise<void> => {
                   document: readBytes(path.join(fixture.project, migrationTarget)),
                 };
               } finally { db.close(); }
-              if (fixture.candidateSidecars) leaveWal("UPDATE sentinel SET value='candidate';", "candidate", 5);
+              if (fixture.candidateSidecars) leaveWal("UPDATE sentinel SET value='candidate';", "candidate", 6);
               if (fixture.loseDatabaseArchive) {
                 const name = fs.readdirSync(fixture.stateRoot).find(name => name.startsWith("order.sqlite3.legacy-v2."));
                 if (!name) throw new Error("expected actual v2 database archive");

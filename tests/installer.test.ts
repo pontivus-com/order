@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   lstatSync,
   symlinkSync,
@@ -15,7 +16,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { OrderConfigV5Schema } from "../src/core/contracts.ts";
 import { readAgentInstructionsState } from "../src/shell/agent-instructions-config.ts";
@@ -98,8 +99,20 @@ function runScenario<T>(
   return JSON.parse(payload) as T;
 }
 
+let suiteRoot: string | undefined;
+const fixtureCache = (): string => suiteRoot ??= mkdtempSync(join(tmpdir(), "order-installer-cache-"));
+afterAll(() => {
+  if (suiteRoot) rmSync(suiteRoot, { recursive: true, force: true });
+  suiteRoot = undefined;
+});
+
 const createProject = (): string => {
   const root = tempDir("order-installer-project-");
+  const template = join(fixtureCache(), "project");
+  if (existsSync(template)) {
+    cpSync(template, root, { recursive: true, verbatimSymlinks: true });
+    return root;
+  }
   writeFileSync(join(root, "AGENTS.md"), "# project authority\n");
   writeFileSync(
     join(root, "pontivus-order.toml"),
@@ -122,6 +135,7 @@ const createProject = (): string => {
   run(["git", "config", "user.email", "order@example.invalid"], root);
   run(["git", "add", "."], root);
   run(["git", "commit", "-qm", "fixture"], root);
+  cpSync(root, template, { recursive: true, verbatimSymlinks: true });
   return root;
 };
 
@@ -644,6 +658,7 @@ const predecessorV4Schema =
 const runInstallerTransaction = (fixture: InstallerTransactionFixture) => {
   const result = runScenarioProcess("transaction", [JSON.stringify(fixture)], {
     ...process.env,
+    ORDER_INSTALLER_TEST_CACHE: fixtureCache(),
     HOME: fixture.home,
     XDG_CONFIG_HOME: join(fixture.home, ".config"),
     XDG_STATE_HOME: join(fixture.home, ".local/state"),
@@ -2954,10 +2969,9 @@ describe("actual IA25 installer transaction", () => {
         expect(outcome.failure).toBeNull();
         expect(outcome.marker).toBe(outcome.sourceCommit + "\n");
         expect(outcome.config).toEqual({
-          version: 4,
-          model: config.model,
+          version: 5,
           repositoryRoots: config.repositoryRoots,
-          referenceRoots: [],
+          projectReferences: [],
         });
         for (const [index, suffix] of ["", "-wal", "-shm"].entries()) {
           const archive = outcome.stateEntries.find((name: string) =>
