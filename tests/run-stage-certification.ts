@@ -3332,6 +3332,18 @@ try {
       }
       assert(daemon.coordinator.activeProviders.size === 0 && daemon.coordinator.executionDrives.size === 0,
         "restored seed has active execution");
+      // Inspect each open round before the next scheduler decision can verify it.
+      const coordinator: typeof import("../src/daemon/coordinator.ts") =
+        await import(installed("src/daemon/coordinator.ts"));
+      await wait("idle matched scheduler", async () => {
+        try {
+          coordinator.pauseCoordinatorScheduler(daemon.coordinator);
+          return true;
+        } catch (error) {
+          if (error instanceof TypeError && error.message === "TICK_ALREADY_ACTIVE") return null;
+          throw error;
+        }
+      });
       const signed: { work: WorkItem; approval: Approval; tasks: readonly ExecutionTask[]; closure: readonly ArtifactRef[] }[] = [];
       for (const item of seed.items) {
         const approval = ApprovalSchema.parse(await json("POST", workPath(item.work.id) + "/signoff", {
@@ -3374,8 +3386,11 @@ try {
         observationsByRun.set(run.id, { drive, ...proof });
         return { run, drive, ...proof };
       };
-      const tick = await request("POST", "/api/tick", {}, { Authorization: "Bearer " + token });
-      assert(tick.ok || tick.status === 409, "matched execution admission failed: " + await tick.text());
+      const dispatch = async () => {
+        const tick = await request("POST", "/api/tick", {}, { Authorization: "Bearer " + token });
+        assert(tick.ok, "matched execution admission failed: " + await tick.text());
+      };
+      await dispatch();
       const first = await wait("matched initial admitted builders", async () => {
         const active = (await actualRuns()).filter(row => row.run.status === "RUNNING");
         assert(active.length <= expectedCapacity && active.every(row => row.run.role === "BUILDER"),
@@ -3392,38 +3407,8 @@ try {
         "matched live request barrier did not prove distinct in-flight task owners");
       for (const row of held) row.drive.release();
       await Promise.all(held.map(row => settle(row.drive)));
-      await wait("matched task execution and Acceptance readiness", async () => {
-        const rows = await actualRuns();
-        assert(rows.every(row => !["FAILED", "BLOCKED", "CANCELLED"].includes(row.run.status)),
-          "matched execution failed: " + JSON.stringify(rows.map(row => row.run)));
-        const pending = rows.filter(row => row.run.status === "RUNNING" && !observationsByRun.has(row.run.id));
-        if (pending.length > 0) {
-          const registered = await Promise.all(pending.map(row => registerRun(row, false)));
-          await Promise.all(registered.map(row => settle(row.drive)));
-        }
-        const current = await Promise.all(signed.map(owner => json("GET", workPath(owner.work.id)).then(value => WorkItemSchema.parse(value))));
-        return current.every(work => work.stage === "AWAITING_ACCEPTANCE") &&
-          daemon.coordinator.executionDrives.size === 0 ? true : null;
-      }, 480_000);
-      const historyRows = await actualRuns();
-      // The terminal Run's mutable session pointer can be retired by
-      // publication. Use the independently observed live admission, already
-      // correlated to the persisted Run in register(), not a terminal pointer.
-      const executionIntervals = historyRows.map(({ run }) => {
-        const observed = observationsByRun.get(run.id);
-        assert(observed !== undefined && observed.readback.lineage.runId === run.id &&
-          (run.providerSessionId === null || run.providerSessionId === observed.readback.sessionId),
-          "matched interval lacks exact admitted session for " + run.id);
-        return executionIntervalSchema.parse({
-          runId: run.id, workItemId: run.workItemId, taskId: run.executionTaskId,
-          providerSessionId: observed.readback.sessionId, startedAt: run.startedAt, endedAt: run.endedAt,
-        });
-      });
-      const inFlightTasks = requireMatchedCapacityWorkload(executionIntervals);
-      assert(inFlightTasks === expectedCapacity && observationsByRun.size === historyRows.length,
-        "matched settled workload or observed overlap differs");
-      const taskProofs = [];
-      for (const owner of signed) {
+      const inspectOwner = async (owner: typeof signed[number], historyRows: Awaited<ReturnType<typeof actualRuns>>) => {
+        const taskProofs = [];
         const qaBase = workPath(owner.work.id) + "/approvals/" + owner.approval.id;
         const history = CandidateReviewEventSchema.array().parse(await json("GET", qaBase + "/qa-events"));
         const opened = history.find(event => event.event.tag === "OPENED");
@@ -3564,7 +3549,51 @@ try {
           taskProofs.push({ key, task, approval: owner.approval, closure: owner.closure, roles: roleProofs,
             acceptance: { history, opened, member }, patch: { sha256: patchEvent.event.patch.sha256, changedPaths: patchEvent.event.changedPaths } });
         }
-      }
+        return taskProofs;
+      };
+      const taskProofs: Awaited<ReturnType<typeof inspectOwner>> = [];
+      const inspected = new Set<WorkItem["id"]>();
+      await wait("matched task execution and Acceptance readiness", async () => {
+        const rows = await actualRuns();
+        assert(rows.every(row => !["FAILED", "BLOCKED", "CANCELLED"].includes(row.run.status)),
+          "matched execution failed: " + JSON.stringify(rows.map(row => row.run)));
+        const pending = rows.filter(row => row.run.status === "RUNNING" && !observationsByRun.has(row.run.id));
+        if (pending.length > 0) {
+          const registered = await Promise.all(pending.map(row => registerRun(row, false)));
+          await Promise.all(registered.map(row => settle(row.drive)));
+        }
+        if (daemon.coordinator.executionDrives.size !== 0) return null;
+        const current = await Promise.all(signed.map(owner => json("GET", workPath(owner.work.id)).then(value => WorkItemSchema.parse(value))));
+        for (const owner of signed) {
+          const work = current.find(row => row.id === owner.work.id);
+          if (work?.stage !== "AWAITING_ACCEPTANCE" || inspected.has(work.id)) continue;
+          taskProofs.push(...await inspectOwner(owner, await actualRuns()));
+          inspected.add(work.id);
+        }
+        if (current.every(work => work.stage === "COMPLETE" && work.outcome === "CANDIDATE_DONE")) {
+          assert(inspected.size === signed.length, "matched settlement bypassed an inspection");
+          return true;
+        }
+        await dispatch();
+        return null;
+      }, 480_000);
+      const historyRows = await actualRuns();
+      // The terminal Run's mutable session pointer can be retired by
+      // publication. Use the independently observed live admission, already
+      // correlated to the persisted Run in register(), not a terminal pointer.
+      const executionIntervals = historyRows.map(({ run }) => {
+        const observed = observationsByRun.get(run.id);
+        assert(observed !== undefined && observed.readback.lineage.runId === run.id &&
+          (run.providerSessionId === null || run.providerSessionId === observed.readback.sessionId),
+          "matched interval lacks exact admitted session for " + run.id);
+        return executionIntervalSchema.parse({
+          runId: run.id, workItemId: run.workItemId, taskId: run.executionTaskId,
+          providerSessionId: observed.readback.sessionId, startedAt: run.startedAt, endedAt: run.endedAt,
+        });
+      });
+      const inFlightTasks = requireMatchedCapacityWorkload(executionIntervals);
+      assert(inFlightTasks === expectedCapacity && observationsByRun.size === historyRows.length,
+        "matched settled workload or observed overlap differs");
       assert(children.size === 0 && daemon.coordinator.activeProviders.size === 0 &&
         daemon.coordinator.activeProviderDrains.size === 0 && daemon.coordinator.executionDrives.size === 0 &&
         seed.items.every(item => command(item.work.repositoryRoot, ["git", "rev-parse", "HEAD"]) === item.signoff.baselineCommit),
