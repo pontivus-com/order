@@ -2222,9 +2222,24 @@ const launchRegistered = (value: unknown) => {
   };
 };
 const settle = async (caseRun: ReturnType<typeof launch>) => {
-  const exit = await wait("Drive exact settlement at " + new Error().stack?.split("\n").slice(1, 4).join(" "), async () =>
-    caseRun.child.exitCode === null ? null : caseRun.child.exitCode,
-  );
+  const trace = join(caseRun.dir, "requests.jsonl");
+  let inspected = 0;
+  const exit = await wait("Drive exact settlement for " + caseRun.scenario.role, async () => {
+    const size = lstatSync(trace, { throwIfNoEntry: false })?.size ?? 0;
+    if (size > inspected) {
+      const data = readFileSync(trace, "utf8");
+      // Inspect only complete records. A rejected exchange can never satisfy
+      // the exact trace check below, even if the provider retries it.
+      for (const line of data.split("\n").slice(0, -1)) {
+        const entry = JSON.parse(line);
+        if (entry.kind === "unexpected") {
+          throw new Error("Drive rejected " + caseRun.scenario.role + " request " + entry.index + ": " + entry.message);
+        }
+      }
+      if (data.endsWith("\n")) inspected = size;
+    }
+    return caseRun.child.exitCode ?? (caseRun.child.signalCode == null ? null : 1);
+  });
   children.delete(caseRun.child);
   assert(
     exit === 0 &&
@@ -7226,6 +7241,7 @@ CREATE TABLE candidateReviewEvents (
               role,
               task,
               prompt: "Order execution role: " + role,
+              forbiddenTools: role === "REVIEWER" ? ["edit", "write", "patch"] : [],
               requiredContext: [productMarker],
               forbiddenContext: [dependencyMarker],
               steps,
@@ -7254,23 +7270,9 @@ CREATE TABLE candidateReviewEvents (
           [readValue(3), edit(3, 2)],
           [message("Corrected the proven test failure.")],
         );
-        const reviewer = executionCase(
-          "REVIEWER",
-          [
-            readValue(2),
-            {
-              tool: "edit",
-              input: {
-                path: "src/value.ts",
-                oldString: "export const value = 2;",
-                newString: "export const value = 99;",
-              },
-              required: ["Permission denied"],
-              forbidden: [],
-            },
-          ],
-          [pass],
-        );
+        // OpenCode excludes denied tools before invocation. Check the actual
+        // advertised set on every request and read the remediated value.
+        const reviewer = executionCase("REVIEWER", [readValue(2)], [pass]);
         // Sign-off and each completed execution drive arm a coalesced refill.
         // Retry only its in-flight-pass refusal; any other tick failure remains
         // authoritative, and no tick is used to synthesize QA settlement.
