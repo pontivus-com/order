@@ -22,6 +22,8 @@ import {
   EvidenceRefSchema,
   ApprovalSchema,
   InstallationReadinessSchema,
+  ExecutionTaskIdSchema,
+  RunIdSchema,
   RunSchema,
   RunEventSchema,
   WorkItemSchema,
@@ -3111,9 +3113,9 @@ try {
             await page.getByTestId("work-item-workspace").waitFor({state: "visible"});
           }
           const nextLabel = work.stage === "AWAITING_SIGNOFF" ? "Approval" : stageLabels[nextStages[stage] as keyof typeof stageLabels];
-          await page.getByTestId("workflow-rail").getByRole("button", {name: nextLabel, exact: true}).waitFor({state: "visible"});
+          await page.getByTestId("workflow-rail").getByRole("button", {name: "Inspect " + nextLabel, exact: true}).waitFor({state: "visible"});
           await wait("rendered current stage " + nextLabel, async () =>
-            (await page.getByTestId("workflow-rail").getByRole("button", {name: nextLabel, exact: true}).getAttribute("aria-current")) === "step" ? true : null);
+            (await page.getByTestId("workflow-rail").getByRole("button", {name: "Inspect " + nextLabel, exact: true}).getAttribute("aria-current")) === "step" ? true : null);
           stageResults.push({stage, next: work.stage, operator, decision, outcome, adopted, adoptionEvent,
             conformance, conformanceHistory, proposalTrace, conformanceTrace, history: proposalHistory,
             proposalHistory, feedback, rejected, marker});
@@ -6934,6 +6936,19 @@ CREATE TABLE candidateReviewEvents (
         "stale signoff package produced an Approval",
       );
       let renderedSignoff: {path: string; expectedPackageHash: string; approvedBy: string; status: number} | undefined;
+      // Sign-off wakes the scheduler immediately. Hold dispatch until the
+      // signed task is available and its three real Drive controllers are armed.
+      const executionCoordinator: typeof import("../src/daemon/coordinator.ts") =
+        await import(installed("src/daemon/coordinator.ts"));
+      if (caseScope === "execution" || caseScope === "full") {
+        await wait("idle scheduler before execution sign-off", async () => {
+          try { executionCoordinator.pauseCoordinatorScheduler(daemon.coordinator); return true; }
+          catch (error) {
+            if (error instanceof TypeError && error.message === "TICK_ALREADY_ACTIVE") return null;
+            throw error;
+          }
+        });
+      }
       const approval = caseId === "PV-APPROVAL" ? await (async () => {
         // P05 ends at the signed, idle EXECUTION boundary. Pause the actual
         // fixture scheduler (not the sign-off or mutation guard) so this case
@@ -7273,7 +7288,20 @@ CREATE TABLE candidateReviewEvents (
           }
           throw new Error("Coordinator tick did not become available");
         };
-        const firstTick = await tick();
+        const admittedTick = async () => z.strictObject({
+          result: z.enum(["NO_WORK", "STARTED"]),
+          executionTaskId: ExecutionTaskIdSchema.nullable(),
+          runId: RunIdSchema.nullable(),
+        }).parse(await tick());
+        // Every decision still passes through authenticated /api/tick. Preserve
+        // automatic coalesced refills and the original first dispatch evidence.
+        let firstTick: Awaited<ReturnType<typeof admittedTick>> | undefined;
+        await executionCoordinator.startCoordinatorScheduler(daemon.coordinator, admittedTick, async () => {
+          firstTick = await admittedTick();
+          return firstTick;
+        });
+        assert(firstTick?.result === "STARTED" && firstTick.executionTaskId === task.id,
+          "signed task did not start at the first armed tick: " + JSON.stringify(firstTick));
         const executionTraces = await Promise.all(
           [builder, remediator, reviewer].map(settle),
         );
@@ -8845,7 +8873,7 @@ CREATE TABLE candidateReviewEvents (
             .waitFor({ state: "visible" });
           await page
             .getByTestId("workflow-rail")
-            .getByRole("button", { name: "Research", exact: true })
+            .getByRole("button", { name: "Inspect Research", exact: true })
             .click();
           const review = page.getByTestId("proposal-review-workspace");
           await review.waitFor({ state: "visible" });
@@ -8989,7 +9017,7 @@ CREATE TABLE candidateReviewEvents (
           await settle(adoptCase);
           await page
             .getByTestId("workflow-rail")
-            .getByRole("button", { name: "Research", exact: true })
+            .getByRole("button", { name: "Inspect Research", exact: true })
             .click();
           const draftPreview = page.getByTestId("current-draft-preview");
           await draftPreview.waitFor({ state: "visible" });
