@@ -4979,6 +4979,17 @@ CREATE TABLE candidateReviewEvents (
       mkdirSync(migrationState);
       const migrationProject = join(root, "migration-project");
       mkdirSync(migrationProject);
+      const migrationProjectId = ProjectIdSchema.parse("migration-fixture");
+      writeFileSync(join(migrationProject, "pontivus-order.toml"), `version = 1
+projectId = "${migrationProjectId}"
+[authority]
+p1 = ["docs/predecessor-governance.md"]
+p2 = []
+p3 = []
+p4 = []
+p5 = []
+p6 = []
+`);
       const migrationDbPath = join(migrationState, "order.sqlite3");
       const migrationStartedAt = "2026-11-11T03:30:00.000Z",
         migrationEndedAt = "2026-11-11T03:31:00.000Z";
@@ -5618,6 +5629,17 @@ CREATE TABLE candidateReviewEvents (
       // through v6 before ordinary runtime access. No runtime compatibility.
       const converter: typeof import("../src/installer/legacy-conversion.ts") =
         await import(installed("src/installer/legacy-conversion.ts"));
+      // The converter verifies repository membership before reading Run history.
+      config.writeOrderConfig(
+        migrationState,
+        config.buildOrderConfig([migrationProject], [
+          {
+            projectId: migrationProjectId,
+            repositoryRoot: migrationProject,
+            referenceRoots: [],
+          },
+        ]),
+      );
       const v5 = migrationInstallerDb.observeInstallerDatabaseCandidates(archive, true, undefined, true);
       await converter.migrateDatabaseV5ToV6(archive, v5, (path, _created, expected) => {
         assert(Buffer.from(readFileSync(path)).equals(expected), "historical carrier bytes changed");
@@ -5655,17 +5677,7 @@ CREATE TABLE candidateReviewEvents (
       // and no unscoped reference root; the selected model is an explicit v3
       // row for the exact migrated Project/root. The predecessor v4 SQLite
       // footprint above stays byte-immutable.
-      config.writeOrderConfig(
-        migrationState,
-        config.buildOrderConfig([migrationProject], [
-          {
-            projectId: certifiedProjectId,
-            repositoryRoot: migrationProject,
-            referenceRoots: [],
-          },
-        ]),
-      );
-      setProjectDefaultModel(migrationState, model, certifiedProjectId, migrationProject);
+      setProjectDefaultModel(migrationState, model, migrationProjectId, migrationProject);
       const migratedConfig = config.readOrderConfig(migrationState);
       const migrationDatabase =
         migrationSqlite.openOrderDatabase(migrationState);
