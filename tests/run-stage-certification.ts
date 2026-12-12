@@ -7083,7 +7083,7 @@ p6 = []
           throw error;
         }
       });
-      if (caseScope === "execution" || caseScope === "full")
+      if (caseScope === "active" || caseScope === "execution" || caseScope === "full")
         await pauseAtIdle("idle scheduler before execution sign-off");
       const approval = caseId === "PV-APPROVAL" ? await (async () => {
         // P05 ends at the signed, idle EXECUTION boundary. Pause the actual
@@ -7143,6 +7143,43 @@ p6 = []
         "actual signed execution-task materialization differs",
       );
       const task = tasks[0]!;
+      // Sign-off and each completed execution drive arm a coalesced refill.
+      // Retry only its in-flight-pass refusal; any other tick failure remains
+      // authoritative, and no tick is used to synthesize QA settlement.
+      const tick = async () => {
+        const deadline = Date.now() + 10_000;
+        while (Date.now() < deadline) {
+          const response = await request(
+            "POST",
+            "/api/tick",
+            {},
+            { Authorization: "Bearer " + token },
+          );
+          if (response.status === 200) return response.json();
+          const body = await response.text();
+          if (!body.includes("TICK_ALREADY_ACTIVE"))
+            throw new Error("Actual execution tick failed: " + body);
+          await Bun.sleep(50);
+        }
+        throw new Error("Coordinator tick did not become available");
+      };
+      const admittedTick = async () => z.strictObject({
+        result: z.enum(["NO_WORK", "STARTED"]),
+        executionTaskId: ExecutionTaskIdSchema.nullable(),
+        runId: RunIdSchema.nullable(),
+      }).parse(await tick());
+      if (caseScope === "active") {
+        // Account cases need an idle signed task before restarting. Stop only
+        // this fixture's automatic Builder through the real Cancel command.
+        const dispatch = await admittedTick();
+        assert(dispatch.result === "STARTED" && dispatch.executionTaskId === task.id && dispatch.runId !== null,
+          "wrong signed task admitted before account checks: " + JSON.stringify(dispatch));
+        const cancelled = RunSchema.parse(await json("POST", "/api/runs/" + dispatch.runId + "/cancel", {}));
+        const stopped = ExecutionTaskSchema.array().parse(await json("GET", workPath(work.id) + "/tasks"));
+        assert(cancelled.id === dispatch.runId && cancelled.role === "BUILDER" && cancelled.status === "CANCELLED" &&
+          stopped.some(row => row.id === task.id && row.state === "BLOCKED") &&
+          !daemon.coordinator.executionDrives.has(task.id), "signed task did not drain before account checks");
+      }
       const approvalPath =
         workPath(work.id) + "/approvals/" + approval.id + "/artifacts";
       const currentApproval = ApprovalSchema.parse(
@@ -7383,31 +7420,6 @@ p6 = []
         // OpenCode excludes denied tools before invocation. Check the actual
         // advertised set on every request and read the remediated value.
         const reviewer = executionCase("REVIEWER", [readValue(2)], [pass]);
-        // Sign-off and each completed execution drive arm a coalesced refill.
-        // Retry only its in-flight-pass refusal; any other tick failure remains
-        // authoritative, and no tick is used to synthesize QA settlement.
-        const tick = async () => {
-          const deadline = Date.now() + 10_000;
-          while (Date.now() < deadline) {
-            const response = await request(
-              "POST",
-              "/api/tick",
-              {},
-              { Authorization: "Bearer " + token },
-            );
-            if (response.status === 200) return response.json();
-            const body = await response.text();
-            if (!body.includes("TICK_ALREADY_ACTIVE"))
-              throw new Error("Actual execution tick failed: " + body);
-            await Bun.sleep(50);
-          }
-          throw new Error("Coordinator tick did not become available");
-        };
-        const admittedTick = async () => z.strictObject({
-          result: z.enum(["NO_WORK", "STARTED"]),
-          executionTaskId: ExecutionTaskIdSchema.nullable(),
-          runId: RunIdSchema.nullable(),
-        }).parse(await tick());
         // Every decision still passes through authenticated /api/tick. Preserve
         // automatic coalesced refills and the original first dispatch evidence.
         let firstTick: Awaited<ReturnType<typeof admittedTick>> | undefined;
