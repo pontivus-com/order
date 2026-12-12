@@ -65,6 +65,10 @@ const cleanupTemporaryState = (): void => {
 /** Register the shared temporary/dist cleanup exactly once per split test file. */
 export const registerDaemonCleanup = (): void => {
   afterEach(cleanupTemporaryState);
+  afterAll(() => {
+    if (suiteRoot) rmSync(suiteRoot, { recursive: true, force: true });
+    suiteRoot = undefined;
+  });
 };
 
 export const runGit = (cwd: string, ...args: string[]): string =>
@@ -164,10 +168,7 @@ materialRefs = ["AGENTS.md"]
 
 let suiteRoot: string | undefined;
 const fixtureCache = (): string => suiteRoot ??= mkdtempSync(join(tmpdir(), "order-daemon-cache-"));
-afterAll(() => {
-  if (suiteRoot) rmSync(suiteRoot, { recursive: true, force: true });
-  suiteRoot = undefined;
-});
+
 
 export const createRepository = (projectId = "fixture"): string => {
   const root = tempDir("order-daemon-repo-");

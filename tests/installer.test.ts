@@ -1051,7 +1051,7 @@ describe("actual IA25 installer transaction", () => {
     expect(updated.prompts[0]).toContain(
       "Did installation admission previously complete",
     );
-    expect(updated.config).toEqual(incomplete);
+    expect(updated.config).toEqual({ version: 5, repositoryRoots: [], projectReferences: [] });
     expect(updated.marker).toBe(updated.sourceCommit + "\n");
     expect(
       updated.events.find(
@@ -1119,11 +1119,11 @@ describe("actual IA25 installer transaction", () => {
       expect(outcome.prompts[0]).toContain(
         "Did installation admission previously complete",
       );
-      expect(outcome.config).toEqual(
-        existing === null
-          ? { version: 4, model: null, repositoryRoots: [], referenceRoots: [] }
-          : { ...existing, version: 4 },
-      );
+      expect(outcome.config).toEqual({
+        version: 5,
+        repositoryRoots: existing?.repositoryRoots ?? [],
+        projectReferences: [],
+      });
       expect(existsSync(providerRecordPath)).toBe(false);
       expect(outcome.marker).toBe(outcome.sourceCommit + "\n");
       expect(
@@ -1179,22 +1179,23 @@ describe("actual IA25 installer transaction", () => {
         setupAnswers: {
           ["Replacement for " + invalid + " (blank removes): "]:
             fixture.project,
-          ["Replacement for " + missingReference + " (blank removes): "]: "",
+          "Adopt historical reference roots for Project installer-fixture? [yes/no]: ": "no",
+          "STAGE reference roots for Project installer-fixture (first path, blank for none): ": retainedReference,
+          "Add another STAGE reference root for Project installer-fixture (blank to continue): ": "",
           "Retain saved OpenCode credentials or login again? [retain/login]: ":
             "login",
         },
         readiness: { ready: true, blockers: [] },
       });
       expect(outcome.failure).toBeNull();
-      expect(outcome.prompts.slice(0, 2)).toEqual([
-        "Replacement for " + invalid + " (blank removes): ",
-        "Replacement for " + missingReference + " (blank removes): ",
-      ]);
+      expect(outcome.prompts[0]).toBe("Replacement for " + invalid + " (blank removes): ");
+      expect(outcome.prompts).toContain("Adopt historical reference roots for Project installer-fixture? [yes/no]: ");
       expect(outcome.config).toEqual({
-        version: 4,
-        model,
+        version: 5,
         repositoryRoots: [fixture.project],
-        referenceRoots: [retainedReference],
+        projectReferences: [{
+          projectId: "installer-fixture", repositoryRoot: fixture.project, referenceRoots: [retainedReference],
+        }],
       });
       const calls = readFileSync(providerRecordPath, "utf8")
         .trim()
@@ -1218,6 +1219,7 @@ describe("actual IA25 installer transaction", () => {
   it("re-proves the repaired target before provider startup and uses the explicit replacement", () => {
     const fixture = transactionFixture();
     const replacement = createProject();
+    const missing = join(fixture.home, "unavailable-second-root");
     const recordRoot = tempDir("order-transaction-startup-proof-");
     const providerRecordPath = join(recordRoot, "calls.jsonl");
     const binary = createFakeOpenCode(recordRoot, {
@@ -1229,7 +1231,7 @@ describe("actual IA25 installer transaction", () => {
       JSON.stringify({
         version: 4,
         model,
-        repositoryRoots: [fixture.project],
+        repositoryRoots: [fixture.project, missing],
         referenceRoots: [],
       }) + "\n",
       { mode: 0o600 },
@@ -1240,6 +1242,7 @@ describe("actual IA25 installer transaction", () => {
       providerRecordPath,
       driftBeforeProvider: fixture.project,
       setupAnswers: {
+        ["Replacement for " + missing + " (blank removes): "]: "",
         ["Replacement for " + fixture.project + " (blank removes): "]:
           replacement,
       },
@@ -1253,10 +1256,9 @@ describe("actual IA25 installer transaction", () => {
       "Replacement for " + fixture.project + " (blank removes): ",
     );
     expect(outcome.config).toEqual({
-      version: 4,
-      model,
+      version: 5,
       repositoryRoots: [replacement],
-      referenceRoots: [],
+      projectReferences: [],
     });
     const calls = readFileSync(providerRecordPath, "utf8")
       .trim()
@@ -1296,6 +1298,7 @@ describe("actual IA25 installer transaction", () => {
         ...fixture,
         binary,
         providerRecordPath,
+        setupAnswers: { "Adopt historical reference roots for Project installer-fixture? [yes/no]: ": "yes" },
         driftAtModelSelection: kind === "target" ? fixture.project : reference,
         readiness: { ready: true, blockers: [] },
       });

@@ -269,7 +269,8 @@ export const convertHistoricalConfigForAdoption = (historical: HistoricalOrderCo
     projectReferences: [],
   }),
   legacyModel: historical.model,
-  legacyReferenceRoots: canonicalRoots(historical.referenceRoots, false),
+  // Historical paths are evidence. Resolve them only on explicit Project adoption.
+  legacyReferenceRoots: storedRoots(historical.referenceRoots),
 });
 
 export const readLegacyOrderConfigV2ForInstall = (

@@ -837,7 +837,8 @@ const transaction = async (fixture: Fixture): Promise<void> => {
           fs.existsSync(fixture.providerRecordPath)) {
         throw new Error("provider invoked before root correction");
       }
-      const driftRoot = prompt === "STAGE reference root (blank for none): "
+      // Invalidate the first admitted root while the second is being repaired.
+      const driftRoot = prompt === "Replacement for " + path.join(fixture.home, "unavailable-second-root") + " (blank removes): "
         ? fixture.driftBeforeProvider
         : prompt.startsWith("Select model") ? fixture.driftAtModelSelection : undefined;
       if (driftRoot) {

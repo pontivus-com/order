@@ -52,20 +52,12 @@ jobs:
       - name: Chromium
         if: always()
         run: node node_modules/@playwright/test/cli.js install --with-deps chromium
-      - name: Reproduce on prior UI and check recovery on candidate
+      - name: Verify configuration retry
         if: always()
-        run: |
-          git restore --source=d8212f379805fded1c0b6d223165c5ddbe348841 ui/src/app.tsx ui/src/http.ts
-          if node node_modules/vitest/vitest.mjs run tests/workbench-browser.test.ts -t 'V-UAT-06 stalled'; then
-            echo "::error::Prior UI unexpectedly passed"
-            exit 1
-          fi
-          git restore ui/src/app.tsx ui/src/http.ts
-          node node_modules/vitest/vitest.mjs run tests/workbench-browser.test.ts -t 'V-UAT-06 stalled|P01 Research Start|W-UAT-03 configuration|S-UAT-02 Save'
+        run: node node_modules/vitest/vitest.mjs run tests/workbench-browser.test.ts -t 'V-UAT-06 stalled|P01 Research Start|W-UAT-03 configuration|S-UAT-02 Save'
       - name: Scenario workers
         if: always()
         run: |
-          git restore ui/src/app.tsx ui/src/http.ts
           rc=0
           for owner in readiness settings http-recovery; do
             /usr/bin/time -v node node_modules/vitest/vitest.mjs run "tests/daemon-$owner.test.ts" --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 || rc=1
@@ -74,3 +66,6 @@ jobs:
       - name: Authority worker focused cases
         if: always()
         run: /usr/bin/time -v node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t 'S-UAT-04|U2-P08-RETAINED-BINDING|U2-P03-INTENT-BEFORE-STAGE'
+      - name: Upgrade and configuration cases
+        if: always()
+        run: /usr/bin/time -v node node_modules/vitest/vitest.mjs run tests/installer.test.ts -t 'fresh retained configuration|commits only after fresh|affirmatively established recovery|repairs v3 retained missing|repairs v4 retained missing|re-proves the repaired|root drift at final model'

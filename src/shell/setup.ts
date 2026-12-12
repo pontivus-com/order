@@ -350,7 +350,10 @@ const runGuidedSetupInternal = async (
       const roots = installerRoots;
       const pathsStillExact = (): boolean => {
         const exact = buildOrderConfig(roots.repositoryRoots, roots.projectReferences);
-        return JSON.stringify(exact.repositoryRoots) === JSON.stringify(roots.repositoryRoots);
+        return (
+          JSON.stringify(exact.repositoryRoots) === JSON.stringify(roots.repositoryRoots) &&
+          JSON.stringify(exact.projectReferences) === JSON.stringify(roots.projectReferences)
+        );
       };
       if (!pathsStillExact()) return false;
       await loadConfiguredProjects(roots.repositoryRoots);
@@ -504,7 +507,14 @@ const runGuidedSetupInternal = async (
     const answer = (await question(`Adopt historical reference roots for Project ${projectId}? [yes/no]: `))
       .trim()
       .toLowerCase();
-    if (answer === "yes") referenceRoots = legacyAdmission.legacyReferenceRoots;
+    if (answer === "yes") {
+      for (const root of legacyAdmission.legacyReferenceRoots) {
+        if (proveConfiguredDirectoryRoots([root])[0] !== root) {
+          throw new TypeError("Historical reference root identity changed. Select the exact path explicitly.");
+        }
+      }
+      referenceRoots = legacyAdmission.legacyReferenceRoots;
+    }
   }
   const firstReference = (
     await question(`STAGE reference roots for Project ${projectId} (first path, blank for none): `)
@@ -542,6 +552,7 @@ const runGuidedSetupInternal = async (
   if (!Number.isInteger(selectedIndex) || selectedIndex < 0 || selectedIndex >= models.length) {
     throw new TypeError("model selection must be one listed number");
   }
+  if (!(await reproveInstallerRoots())) throw new TypeError("configured root identity changed after model selection");
   const selectedModel = models[selectedIndex]!;
   const instructionWrite: Readonly<{
     configuration: AgentInstructionsConfigV3;

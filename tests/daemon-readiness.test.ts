@@ -150,10 +150,10 @@ describe("daemon control plane", () => {
 
 ## Evidence/references
 `;
-    const output = await runScenario<ReferenceRootsOutput>("stage-reference-roots", [
+    const output = (await runScenario<ReferenceRootsOutput>("stage-reference-roots", [
       repository,
       sourceMarkdown,
-    ]).prompt;
+    ])).prompt;
 
     expect(output).toContain("Configured external reference roots (read-only, non-authoritative):");
     expect(output).toContain("/home/test/reference");

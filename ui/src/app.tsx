@@ -739,11 +739,11 @@ export const App = () => {
 
   const main =
     projectConfigurationSection !== null ? (
-      projectConfigQuery.isLoadingError || projectRepositoriesQuery.isLoadingError ? (
+      !workspaceDirty && (projectConfigQuery.isError || projectRepositoriesQuery.isError) ? (
         <WorkbenchErrorState
           title="Project configuration unavailable"
           description={
-            projectConfigQuery.isLoadingError
+            projectConfigQuery.isError
               ? "Could not load saved configuration. Check the daemon connection and retry."
               : "Could not load the repository inventory. Check repository access and retry."
           }
