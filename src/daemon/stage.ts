@@ -1012,7 +1012,19 @@ export type AnchorlessStageSaveCause = Extract<
   { tag: "SOURCE_CHANGED" | "ARTIFACT_CHANGED" }
 >;
 
-/** The ordinary, non-linked instruction binding used by an anchorless successor. */
+export const requireStageMethodAvailable = async (
+  runtime: CoordinatorRuntime,
+  workItem: WorkItem,
+  method: BoundInstructionMethod,
+): Promise<void> => {
+  if (method.model === undefined)
+    throw readinessFailure("PROJECT_MODEL_REQUIRED", "Select a model in Project configuration");
+  if (!projectReferenceRootsAreReady(runtime.config, workItem.projectId, workItem.repositoryRoot))
+    throw readinessFailure("PROJECT_REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION", "Repair Project references");
+  await requireAvailableProjectModel(runtime, method.model);
+};
+
+/** Resolve the ordinary non-linked stage method, including an anchorless Save successor. */
 export const resolveAnchorlessStageBinding = (
   runtime: CoordinatorRuntime,
   workItem: WorkItem,
@@ -1220,27 +1232,8 @@ const prepareStageRunUnlocked = async (
           // Consume the predecessor's immutable recorded method bytes and model.
           boundMethod: resolveBoundInstructionMethod(runtime, predecessor, null, stageKey),
         }
-      : (() => {
-          const instructions = readAgentInstructionsState(runtime.stateRoot);
-          return {
-            configurationSha256: instructions.sha256,
-            boundMethod: selectProjectEffectiveMethod({
-              config: instructions.configuration,
-              ...stageKey,
-              projectId: workItem.projectId,
-              repositoryRoot: workItem.repositoryRoot,
-              concernIds: workItem.concernIds,
-              sha256Text,
-            }).method,
-          };
-        })();
-  // Validate the actual selected method, including retained continuations.
-  // A changed Project default cannot override a linked Run's immutable model.
-  if (binding.boundMethod.model === undefined)
-    throw readinessFailure("PROJECT_MODEL_REQUIRED", "Select a model in Project configuration");
-  if (!projectReferenceRootsAreReady(runtime.config, workItem.projectId, workItem.repositoryRoot))
-    throw readinessFailure("PROJECT_REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION", "Repair Project references");
-  await requireAvailableProjectModel(runtime, binding.boundMethod.model);
+      : resolveAnchorlessStageBinding(runtime, workItem, targetStage);
+  await requireStageMethodAvailable(runtime, workItem, binding.boundMethod);
   return async () => {
     const contextState = await resolveStageContextState(runtime, workItem, targetStage, true, producingOutput);
     if (contextState.staleStage !== null || contextState.context.contextHash !== context.contextHash)
@@ -1702,6 +1695,10 @@ const submitRunInputUnlocked = async (
   if (!(await stageSessionMaterialIsCurrent(runtime, workItem, run, context)))
     throw stageContinuationFailure("stage input requires a linked continuation");
 
+  const method = resolveBoundInstructionMethod(runtime, run, null, {
+    kind: workItemKindForSchema(workItem.schemaId), stage: run.stage, role: "STAGE", qa: false,
+  });
+  await requireStageMethodAvailable(runtime, workItem, method);
   const received = withTransaction(runtime.database, () => {
     const currentRun = getRun(runtime, run.id);
     const currentEvents = listRunEvents(runtime, currentRun.id);
@@ -1713,7 +1710,9 @@ const submitRunInputUnlocked = async (
     );
     if (refusal !== null) throw new TypeError(refusal);
     const currentWorkItem = getWorkItem(runtime, currentRun.workItemId);
-    if (currentWorkItem.stage !== currentRun.stage || currentWorkItem.status !== "ACTIVE") {
+    if (runtime.schedulerStopped || canonicalJson(run) !== canonicalJson(currentRun) ||
+        canonicalJson(workItem) !== canonicalJson(currentWorkItem) ||
+        currentWorkItem.stage !== currentRun.stage || currentWorkItem.status !== "ACTIVE") {
       throw new TypeError("WorkItem lifecycle changed before human input commit");
     }
     if (currentRun.status === "WAITING_FOR_INPUT") {

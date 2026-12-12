@@ -811,6 +811,12 @@ export const App = () => {
         <WorkItemWorkspace
           key={selectedWorkItem.id}
           workItem={selectedWorkItem}
+          onReadinessRecovery={(destination) => {
+            if (destination.owner === "INSTALLATION") return navigateSettings(destination.section);
+            if (destination.project.projectId === selectedWorkItem.projectId &&
+                destination.project.repositoryRoot === selectedWorkItem.repositoryRoot)
+              requestDestination(projectConfigurationDestination(destination.section, destination.project.projectId));
+          }}
           schemas={schemasQuery.data ?? []}
           selectedWorkItemFetching={selectedWorkItemQuery.isFetching}
           selectedWorkItemUpdatedAt={selectedWorkItemQuery.dataUpdatedAt}

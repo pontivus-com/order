@@ -1330,7 +1330,16 @@ const routeApi = async (
       requireKeys(body, ["text", "requestEventId"]);
       const rawEventId = body.requestEventId;
       const requestEventId = rawEventId === null ? null : await parseRequest(() => RunEventIdSchema.parse(rawEventId));
-      return jsonResponse(await submitRunInput(runtime, runId, requireString(body, "text"), requestEventId));
+      const text = requireString(body, "text");
+      requireOpenCodeAccountStableForRunStart(owner);
+      const selected = getWorkItem(runtime, getRun(runtime, runId).workItemId);
+      await requireExecutionReadiness(owner, {
+        projectId: selected.projectId,
+        repositoryRoot: selected.repositoryRoot,
+      });
+      requireOpenCodeAccountStableForRunStart(owner);
+      if (owner.current !== runtime) throw new TypeError("Order configuration changed before input");
+      return jsonResponse(await submitRunInput(runtime, runId, text, requestEventId));
     }
     if (parts[3] === "cancel" && parts.length === 4 && request.method === "POST") {
       const body = await readJsonBody(request);

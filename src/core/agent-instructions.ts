@@ -140,7 +140,10 @@ export const resolveEffectiveInstructionModel = (
   project: ProjectWorkflowSettings,
 ): EffectiveInstructionModel => {
   const selection = selectedInstructionModel(key, project);
-  if (selection === null) throw new Error(`missing Project instruction model selection for ${assignmentKey(key)}`);
+  if (selection === null) throw Object.assign(
+    new TypeError(`Select a Project model for ${assignmentKey(key)}`),
+    { orderCode: "PROJECT_MODEL_REQUIRED" as const },
+  );
   return selection;
 };
 
@@ -161,7 +164,9 @@ export const exactProjectSettings = (
   const row = matches[0];
   if (row === undefined) return null;
   if (repositoryRoot === null || row.repositoryRoot !== repositoryRoot) {
-    throw new Error(`Project identity fence refused for ${projectId}: exact canonical Git root required`);
+    throw Object.assign(new TypeError(`Verify the registered repository root for Project ${projectId}`), {
+      orderCode: "REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION" as const,
+    });
   }
   return row;
 };
@@ -213,7 +218,9 @@ export const selectProjectEffectiveMethod = (input: ProjectEffectiveMethodInput)
   const label = assignmentKey(key);
   const project = exactProjectSettings(config, projectId, repositoryRoot);
   if (project === null) {
-    throw new Error(`missing registered Project settings for ${projectId}`);
+    throw Object.assign(new TypeError(`Configure Project ${projectId} before starting work`), {
+      orderCode: "PROJECT_CONFIGURATION_REQUIRED" as const,
+    });
   }
 
   const override = project.assignmentOverrides.find((candidate) => assignmentKey(candidate) === label);

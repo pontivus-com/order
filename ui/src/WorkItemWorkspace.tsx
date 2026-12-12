@@ -62,6 +62,7 @@ import {
   createTitleMutationConfig,
   createWorkItemMutationReporter,
   createWorkItemRefreshCommand,
+  workItemReadinessRecovery,
 } from "./useWorkItemCommands.ts";
 import {
   useAuthorityCurrentnessObservation,
@@ -85,6 +86,7 @@ import {
   retainedRefreshFailureCount,
   runIsActive,
   sourceDiagnosticsForWorkItem,
+  type ReadinessRecoveryDestination,
   type WorkflowMaterial,
   workflowMaterialIdentity,
   workflowMaterialLabel,
@@ -144,6 +146,7 @@ export const WorkItemWorkspace = ({
   onContextOpenChange,
   contextContent,
   onBack,
+  onReadinessRecovery,
   onContextSelectionChange,
   onContextDocumentChange,
   onCreateRemediation,
@@ -159,6 +162,7 @@ export const WorkItemWorkspace = ({
   onContextOpenChange: (open: boolean) => void;
   contextContent: ReactNode;
   onBack: () => void;
+  onReadinessRecovery: (destination: ReadinessRecoveryDestination) => void;
   onContextSelectionChange: (step: WorkItem["stage"], material: WorkflowMaterial) => void;
   onContextDocumentChange: (path: string | null, sha256: Sha256 | null, artifactId?: ArtifactRef["id"] | null) => void;
   onCreateRemediation: (workItem: WorkItem) => void;
@@ -1376,6 +1380,7 @@ export const WorkItemWorkspace = ({
   );
   const currentProviderFailurePresentation =
     currentProviderFailure === undefined ? null : runEventPresentation(currentProviderFailure);
+  const prerequisite = workItemReadinessRecovery(workItem, start.error ?? resumeCurrent.error);
   const summaryBlocker =
     pendingSave !== null
       ? {
@@ -1439,16 +1444,17 @@ export const WorkItemWorkspace = ({
                         ? {
                             status: "error" as const,
                             title: "Could not start current workflow step",
-                            description: start.error instanceof Error ? start.error.message : String(start.error),
+                            prerequisite,
+                            description: prerequisite?.description ??
+                              (start.error instanceof Error ? start.error.message : String(start.error)),
                           }
                         : resumeCurrent.error
                           ? {
                               status: "error" as const,
                               title: "Could not resume current workflow owner",
-                              description:
-                                resumeCurrent.error instanceof Error
-                                  ? resumeCurrent.error.message
-                                  : String(resumeCurrent.error),
+                              prerequisite,
+                              description: prerequisite?.description ??
+                                (resumeCurrent.error instanceof Error ? resumeCurrent.error.message : String(resumeCurrent.error)),
                             }
                           : reconcileAuthority.error
                             ? {
@@ -1521,6 +1527,13 @@ export const WorkItemWorkspace = ({
   const inspectedHistorical =
     !currentStepSelected || (materialIdentity !== canonicalCurrentMaterialIdentity && !inspectingCurrentPackage);
 
+  const recoveryAction = summaryBlocker !== null && "prerequisite" in summaryBlocker && prerequisite !== null ? (
+    <WorkbenchAction
+      label={prerequisite.destination.owner === "PROJECT" ? "Open Project configuration" : "Open Settings"}
+      onClick={() => onReadinessRecovery(prerequisite.destination)}
+    />
+  ) : null;
+
   const currentOwnerAction =
     authorityObservationFailed && !canReconcile ? (
       <WorkbenchAction
@@ -1532,7 +1545,7 @@ export const WorkItemWorkspace = ({
           void authorityCurrentnessQuery.refetch();
         }}
       />
-    ) : independentAttemptAdmitted && retryCommand !== null && "continueFromRunId" in retryCommand ? (
+    ) : recoveryAction !== null ? recoveryAction : independentAttemptAdmitted && retryCommand !== null && "continueFromRunId" in retryCommand ? (
       // Explicit confirmation of an alternate admitted Start stays with the
       // material. The rail owns the single direct command; no duplicate dispatch.
       <WorkbenchAction
@@ -1564,6 +1577,7 @@ export const WorkItemWorkspace = ({
         tone={summaryBlocker.status === "error" ? "danger" : summaryBlocker.status}
         title={summaryBlocker.title}
         description={summaryBlocker.description}
+        action={recoveryAction}
       />
     );
 

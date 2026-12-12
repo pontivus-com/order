@@ -27,7 +27,7 @@ import { loadArtifact, loadWorkItem, withTransaction } from "../shell/sqlite.ts"
 import { activeRunStatuses, appendRunEvent, getRun, stopActiveProvider, updateRun } from "./run.ts";
 import { recordStageEntry, stageEntryHistory } from "./run-history.ts";
 import { type CoordinatorRuntime, pendingStageSave } from "./runtime.ts";
-import { prepareAnchorlessStageSuccessor, resolveAnchorlessStageBinding } from "./stage.ts";
+import { prepareAnchorlessStageSuccessor, requireStageMethodAvailable, resolveAnchorlessStageBinding } from "./stage.ts";
 import type { AnchorlessStageSaveCause } from "./stage.ts";
 import { requireSelectedRepositorySourcePaths } from "./source-observation.ts";
 
@@ -127,6 +127,7 @@ const prepareAnchorlessAdmission = async (
   if (observation.staleStage !== null)
     throw staleAuthorityFailure(observation.staleStage, "current upstream conformance is missing or stale");
   const binding = resolveAnchorlessStageBinding(runtime, next, to);
+  await requireStageMethodAvailable(runtime, next, binding.boundMethod);
   const baselineCommit = await resolveHeadCommit(next.repositoryRoot);
   if ((await resolveHeadCommit(next.repositoryRoot)) !== baselineCommit)
     throw new TypeError("anchorless Save baseline changed during preparation");

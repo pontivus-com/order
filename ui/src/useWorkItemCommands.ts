@@ -9,9 +9,27 @@ import type {
   WorkItem,
   WorkItemSourceDiagnostic,
 } from "../../src/core/contracts.ts";
+import { InstallationReadinessBlockerSchema, ProjectProductiveReadinessBlockerSchema } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
-import { sourceDiagnosticsForWorkItem } from "./workbench-presentation.ts";
+import {
+  installationReadinessBlockerText,
+  readinessRecoveryDestination,
+  sourceDiagnosticsForWorkItem,
+} from "./workbench-presentation.ts";
+
+export const workItemReadinessRecovery = (workItem: WorkItem, error: unknown) => {
+  if (!api.isOrderHttpRequestFailure(error)) return null;
+  const blocker = ProjectProductiveReadinessBlockerSchema.or(InstallationReadinessBlockerSchema)
+    .safeParse(error.orderError.code);
+  if (!blocker.success) return null;
+  return {
+    description: installationReadinessBlockerText(blocker.data),
+    destination: readinessRecoveryDestination(blocker.data, {
+      projectId: workItem.projectId, repositoryRoot: workItem.repositoryRoot,
+    }),
+  };
+};
 
 // Command helpers are ordinary closures over their explicitly supplied owner
 // bindings. They deliberately call no React hooks: flattening them at the
