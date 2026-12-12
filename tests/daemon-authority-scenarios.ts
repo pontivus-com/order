@@ -101,6 +101,7 @@ import {
   getWorkItemSource,
   listExecutionTasks,
   startStageRun,
+  stopCoordinatorScheduler,
   waitForExecutionDrains,
   listRuns,
   pauseCoordinatorScheduler,
@@ -2294,7 +2295,14 @@ const producingAuthorityScenario = async (args: ScenarioArgs): Promise<void> => 
       downstreamStale: downstream.staleStage,
     });
   } finally {
-    database.close();
+    // R1 completion can enqueue R2 after the original turn resolves. Drain
+    // its admission and provider before releasing this case's state root.
+    try {
+      while (runtime.operatorMutations.size > 0) await Bun.sleep(10);
+      await stopCoordinatorScheduler(runtime);
+    } finally {
+      database.close();
+    }
   }
 };
 
@@ -2885,7 +2893,7 @@ const retainedBindingScenario = async (args: ScenarioArgs): Promise<void> => {
       configurationSha256: sha256Text(markdown),
       projectId: work.projectId,
       repositoryRoot: work.repositoryRoot,
-      origin: "NEW_TASK",
+      origin: "NEW_STAGE",
       methods: [
         {
           ...key,
@@ -4577,7 +4585,13 @@ const sUat04RootFenceScenario = async (args: ScenarioArgs): Promise<void> => {
     const foreignAlpha = { projectId: alpha.projectId, repositoryRoot: betaRoot };
     const foreignBeta = { projectId: beta.projectId, repositoryRoot: alphaRoot };
     const refuses = (fn: () => unknown): boolean => {
-      try { fn(); return false; } catch (error) { return message(error).includes("identity fence"); }
+      try {
+        fn();
+        return false;
+      } catch (error) {
+        return error instanceof TypeError && "orderCode" in error &&
+          error.orderCode === "REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION";
+      }
     };
 
     json({

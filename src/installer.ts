@@ -504,6 +504,8 @@ const configureOrder = async (
       return (await converter()).convertLegacyStateForInstall({
         stateRoot: locations.stateRoot,
         publication,
+        projectManifestCreated,
+        manifestEffects,
         writeStdout: (value) => process.stdout.write(value),
         onIncompleteDatabaseInspection,
       });
