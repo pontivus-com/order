@@ -25,7 +25,6 @@ import {
 } from "../core/execution.ts";
 import { preSignoffResumeOwnerIsAdmitted, routeApprovalStale, transitionWorkItem } from "../core/lifecycle.ts";
 import { nonExecutionResumeIsAdmitted } from "../core/stage-admission.ts";
-import { workItemKindForSchema } from "../core/work-item-source.ts";
 import { newCandidateReviewEventId, nowIsoDateTime } from "../shell/runtime.ts";
 import {
   loadCandidateReviewEvents,
@@ -44,7 +43,7 @@ import {
 } from "./approval-authority.ts";
 import { currentApprovalForWorkItem } from "./authority";
 import { getWorkItem, staleAuthorityFailure, staleAuthorityOwnerForFailure } from "./authority.ts";
-import { createExecutionRun } from "./execution.ts";
+import { createExecutionRun, prepareExecutionBinding } from "./execution.ts";
 import {
   executionAdmissionHasCapacity,
   latestRunForTask,
@@ -52,7 +51,6 @@ import {
   runHistoryForTask,
 } from "./execution-history.ts";
 import { blockOldApprovalAndReturn, markTaskState } from "./execution-settlement.ts";
-import { readInstructionBindingRoot } from "./instruction-binding.ts";
 import { listRunEvents, listRuns } from "./run.ts";
 import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
 import { revalidateWorkItemSource } from "./work-item-source.ts";
@@ -156,16 +154,7 @@ const prepareExecutionResume = async (
       (submissionId !== null && (entitlement.role === "BUILDER" || entitlement.triggerEventId === null))
     )
       throw new TypeError("execution Resume successor entitlement unavailable");
-    const binding = readInstructionBindingRoot(runtime, latestRun, approval.id);
-    const methods = binding.methods.filter(
-      (method) =>
-        method.kind === workItemKindForSchema(workItem.schemaId) &&
-        method.stage === "EXECUTION" &&
-        method.role === entitlement.role &&
-        method.qa === (submissionId !== null),
-    );
-    if (methods.length !== 1 || methods[0]?.model === undefined || methods[0]?.modelOrigin === undefined)
-      throw new TypeError("execution Resume retained method/model unavailable");
+    const bind = await prepareExecutionBinding(runtime, workItem, task, approval, entitlement.role, submissionId !== null);
     const context = await approvalContext(
       runtime,
       approval,
@@ -173,11 +162,13 @@ const prepareExecutionResume = async (
       entitlement.role,
       submissionId === null ? undefined : { submissionId, triggerEventId: entitlement.triggerEventId! },
     );
-    return { entitlement, context, submissionId, history, events, review };
+    return { entitlement, context, submissionId, history, events, review, bind };
   }
   await approvalContext(runtime, approval, task, "BUILDER");
+  await prepareExecutionBinding(runtime, workItem, task, approval, "BUILDER", false);
   return {
     entitlement: null,
+    bind: null,
     context: null,
     submissionId: null,
     history,
@@ -247,7 +238,7 @@ const resumeExecutionWorkItemUnlocked = async (
       )
         throw new TypeError("execution Resume owner changed before commit");
       let next: Run | null = null;
-      if (prepared.entitlement !== null && prepared.context !== null) {
+      if (prepared.entitlement !== null && prepared.context !== null && prepared.bind !== null) {
         if (!executionAdmissionHasCapacity(runtime)) throw new TypeError("execution Resume capacity unavailable");
         next = createExecutionRun(
           runtime,
@@ -257,7 +248,7 @@ const resumeExecutionWorkItemUnlocked = async (
           prepared.entitlement.role,
           prepared.entitlement.triggerEventId,
           prepared.context.contextHash,
-          prepared.submissionId !== null,
+          prepared.bind,
         );
         if (
           prepared.submissionId !== null &&

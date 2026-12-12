@@ -6,7 +6,6 @@ import {
   type ArtifactRefId,
   type EvidenceRef,
   type InstructionMethod,
-  type InstructionMethodV3,
   type Run,
   type RunEvent,
   type RunEventId,
@@ -71,6 +70,7 @@ import {
 } from "./authority.ts";
 import {
   type BoundInstructionMethod,
+  toProjectMethod,
   instructionBindingEvidenceForRun,
   readInstructionBindingRoot,
   recordInstructionBinding,
@@ -151,27 +151,6 @@ import {
  * canonical Git-root fence at the single binding point. No global model or
  * default is ever a source, and no v1/v2 method is rewritten in place.
  */
-const toProjectMethod = (
-  method: BoundInstructionMethod,
-  workItem: WorkItem,
-  concerns: InstructionMethodV3["concerns"],
-): InstructionMethodV3 => {
-  if ("projectId" in method) return method;
-  if (method.model === undefined || method.modelOrigin === undefined) {
-    throw new TypeError("new v3 instruction binding requires a Project-qualified model and origin");
-  }
-  // The strict selector already returns a ProjectMethodOrigin; no predecessor
-  // origin vocabulary is admitted or rewritten here.
-  return {
-    ...method,
-    projectId: workItem.projectId,
-    repositoryRoot: workItem.repositoryRoot,
-    concerns,
-    model: method.model,
-    modelOrigin: method.modelOrigin,
-  };
-};
-
 const cancelledStageRun = (runtime: CoordinatorRuntime, runId: RunId): Run | null => {
   const current = getRun(runtime, runId);
   if (current.status === "CANCELLED") return current;
@@ -1266,6 +1245,8 @@ const prepareStageRunUnlocked = async (
     const contextState = await resolveStageContextState(runtime, workItem, targetStage, true, producingOutput);
     if (contextState.staleStage !== null || contextState.context.contextHash !== context.contextHash)
       throw new TypeError("stage authority changed during Start preparation");
+    if (retainedBinding === null && readAgentInstructionsState(runtime.stateRoot).sha256 !== binding.configurationSha256)
+      throw new TypeError("Project instructions changed during stage admission");
     if (hold !== null)
       withTransaction(runtime.database, () => {
         if (

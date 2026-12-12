@@ -28,6 +28,7 @@ import {
   type RunId,
   type RunModelSelectionInspection,
   type RunRole,
+  type WorkItem,
   type WorkItemId,
   type WorkItemKind,
 } from "../core/contracts.ts";
@@ -77,6 +78,27 @@ export type BoundInstructionBinding = InstructionBindingV3;
 
 /** The one current non-root reference grammar: Project-qualified v3 bytes only. */
 export type BoundInstructionBindingReference = InstructionBindingReferenceV3;
+
+export const toProjectMethod = (
+  method: BoundInstructionMethod,
+  workItem: WorkItem,
+  concerns: InstructionMethodV3["concerns"],
+): InstructionMethodV3 => {
+  if ("projectId" in method) return method;
+  if (method.model === undefined || method.modelOrigin === undefined) {
+    throw new TypeError("new v3 instruction binding requires a Project-qualified model and origin");
+  }
+  // The strict selector already returns a ProjectMethodOrigin; no predecessor
+  // origin vocabulary is admitted or rewritten here.
+  return {
+    ...method,
+    projectId: workItem.projectId,
+    repositoryRoot: workItem.repositoryRoot,
+    concerns,
+    model: method.model,
+    modelOrigin: method.modelOrigin,
+  };
+};
 
 /** The key-based lookup over an immutable method set; it never re-resolves a selection. */
 const findBoundMethod = (
@@ -295,7 +317,7 @@ const referenceRootRun = (runtime: CoordinatorRuntime, run: Run, reference: Boun
       ? loadRunsForWorkItem(runtime.database, run.workItemId)
       : loadRunsForExecutionTask(runtime.database, run.executionTaskId);
   const roots = history.filter((candidate) => {
-    if (candidate.attempt >= run.attempt) return false;
+    if (candidate.attempt >= run.attempt || historicalAnchor(runtime, candidate) !== null) return false;
     const ref = evidenceRefAtPath(runtime, candidate.id, INSTRUCTION_BINDING_PATH);
     return ref !== null && canonicalJson(ref) === canonicalJson(reference.binding);
   });
@@ -385,6 +407,7 @@ export const findTaskInstructionBindingRoot = (
       readHistoricalRunProvenance(runtime, candidate);
       continue;
     }
+    readInstructionBindingRoot(runtime, candidate, originalInstructionApprovalId(runtime, candidate));
     const ref = evidenceRefAtPath(runtime, candidate.id, INSTRUCTION_BINDING_PATH);
     if (ref === null) continue;
     if (found !== null) {
@@ -470,17 +493,11 @@ export const assertProviderProjectModel = (
   const project = assertProviderBindingRoot(runtime, run, approvalId, binding);
   if (selectedModel === null)
     throw new TypeError("v3 Run requires its retained Project model at the provider boundary");
-  const root = getRun(runtime, binding.rootRunId);
-  const rootBinding = readInstructionBindingRoot(runtime, root, approvalId);
-  const admitted = rootBinding.methods.filter((method) => method.stage === run.stage && method.role === run.role);
+  const method = selectedRunMethod(runtime, run, approvalId);
   if (
-    admitted.length === 0 ||
-    !admitted.some(
-      (method) => isModelRef(method.model) && canonicalJson(method.model) === canonicalJson(selectedModel.model),
-    )
-  ) {
-    throw new TypeError("provider model is not the Run's retained Project-qualified model");
-  }
+    canonicalJson(method.model) !== canonicalJson(selectedModel.model) ||
+    projectOriginToInstructionOrigin(method.modelOrigin) !== selectedModel.origin
+  ) throw new TypeError("provider model is not the exact ordinary or QA selection for this Run");
   return project;
 };
 
@@ -517,6 +534,29 @@ export const assertCapturedModel = (
   }
 };
 
+const selectedRunMethod = (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  approvalId: ApprovalId | null,
+): InstructionMethodV3 => {
+  const binding = readInstructionBindingRoot(runtime, run, approvalId);
+  const qa =
+    approvalId === null
+      ? false
+      : (() => {
+          const taskRuns = loadRunsForExecutionTask(runtime.database, run.executionTaskId!);
+          const events = taskRuns.flatMap((candidate) => listRunEvents(runtime, candidate.id));
+          return (
+            linkedSubmission(run, taskRuns, events, loadCandidateReviewEvents(runtime.database, approvalId)) !== null
+          );
+        })();
+  const matches = binding.methods.filter(
+    (method) => method.stage === run.stage && method.role === run.role && method.qa === qa,
+  );
+  if (matches.length !== 1) throw new TypeError("Run lacks a unique ordinary or QA method");
+  return resolveBoundInstructionMethod(runtime, run, approvalId, matches[0]!);
+};
+
 /**
  * The one read-only model-selection inspection producer. It serves exactly one
  * object at the existing evidence endpoint: the current Project-effective
@@ -528,34 +568,13 @@ export const assertCapturedModel = (
 export const readRunModelSelectionInspection = (
   runtime: CoordinatorRuntime,
   run: Run,
-  approvalId: ApprovalId | null,
+  approvalId?: ApprovalId | null,
 ): RunModelSelectionInspection => {
   try {
+    if (approvalId === undefined) approvalId = originalInstructionApprovalId(runtime, run);
     if (historicalAnchor(runtime, run) !== null) return readHistoricalRunProvenance(runtime, run);
     const binding = readInstructionBindingRoot(runtime, run, approvalId);
-    const referenceRef = evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_REFERENCE_PATH);
-    const reference =
-      referenceRef === null ? null : parseBoundReference(readEvidenceRef(runtime, run.id, referenceRef));
-    const qa =
-      approvalId === null
-        ? false
-        : (() => {
-            const taskRuns = loadRunsForExecutionTask(runtime.database, run.executionTaskId!);
-            const events = taskRuns.flatMap((candidate) => listRunEvents(runtime, candidate.id));
-            return (
-              linkedSubmission(run, taskRuns, events, loadCandidateReviewEvents(runtime.database, approvalId)) !== null
-            );
-          })();
-    const methods =
-      reference === null
-        ? binding.methods.filter((method) => method.stage === run.stage && method.role === run.role && method.qa === qa)
-        : [findBoundMethod(binding.methods, reference)];
-    if (methods.length !== 1 || methods[0]?.qa !== qa) {
-      // A requested historical inspection with unprovable retained provenance is
-      // typed unavailable, never an empty successful history or a generic 409.
-      historicalInspectionUnavailable("retained method does not identify the exact ordinary or QA Run");
-    }
-    const method = methods[0]!;
+    const method = selectedRunMethod(runtime, run, approvalId);
     return runInstructionProvenance({
       runId: run.id,
       configurationSha256: binding.configurationSha256,

@@ -1,4 +1,4 @@
-import { selectProjectEffectiveMethod, TASK_INSTRUCTION_VARIANTS } from "../core/agent-instructions.ts";
+import { resolveTaskInstructionMethods } from "../core/agent-instructions.ts";
 import { candidateSubmissionEvents, linkedSubmission } from "../core/candidate-verification.ts";
 import { canonicalJson } from "../core/canonical.ts";
 import {
@@ -6,7 +6,6 @@ import {
   type CandidateReviewEvent,
   type ExecutionTask,
   type ExecutionTaskId,
-  type InstructionMethodV3,
   ProviderSubmissionSchema,
   type Run,
   type RunEventId,
@@ -67,10 +66,8 @@ import { drainRetiredExecutionEffects, settleExecutionRunFailure } from "./execu
 import { applyExecutionBlockDecision, blockOldApprovalAndReturn, markTaskState } from "./execution-settlement.ts";
 import { executeMutatingRun, executeReviewerRun, reviewFailureReaction } from "./execution-turn.ts";
 import {
-  type BoundInstructionMethod,
+  toProjectMethod,
   findTaskInstructionBindingRoot,
-  isModelRef,
-  isProjectMethodOrigin,
   readInstructionBindingRoot,
   recordInstructionBinding,
   recordInstructionBindingReference,
@@ -84,8 +81,8 @@ import {
   runAcceptsFinalization,
   stopActiveProvider,
 } from "./run.ts";
-import { readEvidenceRef } from "./run-evidence.ts";
-import { requireProvedRetainedModelForRun } from "./run-failure.ts";
+import { historicalAnchor, readEvidenceRef } from "./run-evidence.ts";
+import { readinessFailure, requireAvailableProjectModel } from "./settings-readiness.ts";
 import {
   type CoordinatorRuntime,
   rethrowUnprovedInfrastructureFailure,
@@ -93,115 +90,71 @@ import {
 } from "./runtime.ts";
 import { validationFailure } from "./validation.ts";
 
-/**
- * Form the one immutable v3 Project method for a new task-chain root binding.
- * An already Project-qualified method is retained byte-for-byte; a freshly
- * Project-selected method gains the exact WorkItem ProjectId and canonical
- * Git-root fence at the single binding point. No global model/default is a
- * source, and no v1/v2 method is rewritten in place.
- */
-const toProjectMethod = (
-  method: BoundInstructionMethod,
-  workItem: WorkItem,
-  concerns: InstructionMethodV3["concerns"],
-): InstructionMethodV3 => {
-  if ("projectId" in method) return method;
-  if (method.model === undefined || method.modelOrigin === undefined) {
-    throw new TypeError("new v3 instruction binding requires a Project-qualified model and origin");
-  }
-  // The strict selector already returns a ProjectMethodOrigin; no predecessor
-  // origin vocabulary is admitted or rewritten here.
-  return {
-    ...method,
-    projectId: workItem.projectId,
-    repositoryRoot: workItem.repositoryRoot,
-    concerns,
-    model: method.model,
-    modelOrigin: method.modelOrigin,
-  };
-};
-
-const bindInstructionMethodsForExecutionRun = (
+/** Observe availability before admitting a Run. Publish the exact checked
+ * binding under the caller's existing task/Approval transaction. */
+export const prepareExecutionBinding = async (
   runtime: CoordinatorRuntime,
-  run: Run,
   workItem: WorkItem,
   task: ExecutionTask,
   approval: Approval,
+  role: Exclude<RunRole, "STAGE">,
   qa: boolean,
-): void => {
-  const history = runHistoryForTask(runtime, task.id).filter((candidate) => candidate.id !== run.id);
+): Promise<(run: Run) => void> => {
+  const history = runHistoryForTask(runtime, task.id);
   const root = findTaskInstructionBindingRoot(runtime, history);
   const kind = workItemKindForSchema(workItem.schemaId);
-  const role = run.role as Exclude<RunRole, "STAGE">;
+  const key = { kind, stage: "EXECUTION" as const, role, qa };
+  const requireOwner = (run: Run) => {
+    if (runtime.schedulerStopped || run.workItemId !== workItem.id || run.executionTaskId !== task.id ||
+        run.baselineCommit !== approval.baselineCommit || run.role !== role ||
+        canonicalJson(runHistoryForTask(runtime, task.id).filter((value) => value.id !== run.id)) !== canonicalJson(history))
+      throw new TypeError("execution binding owner changed during admission");
+  };
   if (root !== null) {
     const retained = readInstructionBindingRoot(runtime, root.root, approval.id);
-    const method = retained.methods.find(
-      (candidate) =>
-        candidate.kind === kind && candidate.stage === "EXECUTION" && candidate.role === role && candidate.qa === qa,
-    );
-    if (
-      method === undefined ||
-      !("projectId" in method) ||
-      !isModelRef(method.model) ||
-      !isProjectMethodOrigin(method.modelOrigin)
-    ) {
-      throw new TypeError("retained root has no admitted Project-qualified role method");
-    }
-    const rootBoundModels = retained.methods
-      .filter(
-        (candidate) => candidate.kind === kind && candidate.stage === "EXECUTION" && candidate.role === root.root.role,
-      )
-      .map((candidate) => candidate.model);
-    requireProvedRetainedModelForRun(runtime, root.root, approval.id, rootBoundModels, {
-      kind,
-      stage: "EXECUTION",
-      role,
-      qa,
-    });
-    recordInstructionBindingReference(runtime, run, {
+    const method = retained.methods.find((candidate) =>
+      candidate.kind === kind && candidate.stage === "EXECUTION" && candidate.role === role && candidate.qa === qa);
+    if (!method) throw new TypeError("retained root has no admitted Project-qualified role method");
+    await requireAvailableProjectModel(runtime, method.model);
+    return (run) => {
+      requireOwner(run);
+      recordInstructionBindingReference(runtime, run, {
+        workItemId: workItem.id,
+        approvalId: approval.id,
+        executionTaskId: task.id,
+        rootRunId: root.root.id,
+        binding: root.ref,
+        ...key,
+      });
+    };
+  }
+  if (history.length > 0 && !qa)
+    throw new TypeError("historical execution cannot be automatically rebound");
+  const instructions = readAgentInstructionsState(runtime.stateRoot);
+  const concernIds = task.concernIds ?? [];
+  const methods = resolveTaskInstructionMethods({
+    config: instructions.configuration, kind, projectId: workItem.projectId,
+    repositoryRoot: workItem.repositoryRoot, concernIds, sha256Text,
+  }).map((method) => toProjectMethod(method, workItem, concernIds));
+  const selected = methods.find((method) => method.role === role && method.qa === qa);
+  if (!selected) throw readinessFailure("PROJECT_MODEL_REQUIRED", "Select an execution model for this Project");
+  await requireAvailableProjectModel(runtime, selected.model);
+  return (run) => {
+    requireOwner(run);
+    if (readAgentInstructionsState(runtime.stateRoot).sha256 !== instructions.sha256)
+      throw new TypeError("Project instructions changed during task admission");
+    recordInstructionBinding(runtime, run, {
       workItemId: workItem.id,
       approvalId: approval.id,
       executionTaskId: task.id,
-      rootRunId: root.root.id,
-      binding: root.ref,
-      kind,
-      stage: "EXECUTION",
-      role,
-      qa,
+      baselineCommit: approval.baselineCommit,
+      configurationSha256: instructions.sha256,
+      projectId: workItem.projectId,
+      repositoryRoot: workItem.repositoryRoot,
+      origin: "NEW_TASK",
+      methods,
     });
-    return;
-  }
-  const instructions = readAgentInstructionsState(runtime.stateRoot);
-  // S-01's one pure Project selector for every applicable role/QA key: exact
-  // READY ProjectId + canonical Git root, assignment model before the
-  // same-Project default, with no global model or default copied into a Run.
-  const concernIds = task.concernIds ?? [];
-  const methods: InstructionMethodV3[] = TASK_INSTRUCTION_VARIANTS.map((variant) =>
-    toProjectMethod(
-      selectProjectEffectiveMethod({
-        config: instructions.configuration,
-        kind,
-        ...variant,
-        projectId: workItem.projectId,
-        repositoryRoot: workItem.repositoryRoot,
-        concernIds,
-        sha256Text,
-      }).method,
-      workItem,
-      concernIds,
-    ),
-  );
-  recordInstructionBinding(runtime, run, {
-    workItemId: workItem.id,
-    approvalId: approval.id,
-    executionTaskId: task.id,
-    baselineCommit: approval.baselineCommit,
-    configurationSha256: instructions.sha256,
-    projectId: workItem.projectId,
-    repositoryRoot: workItem.repositoryRoot,
-    origin: "NEW_TASK",
-    methods,
-  });
+  };
 };
 
 export const createExecutionRun = (
@@ -212,7 +165,7 @@ export const createExecutionRun = (
   role: Exclude<RunRole, "STAGE">,
   triggerEventId: RunEventId | null,
   contextHash: Sha256,
-  qa = false,
+  bind: (run: Run) => void,
 ): Run => {
   if (workItem.id !== approval.workItemId || task.approvalId !== approval.id) {
     throw new TypeError("execution Run admission lacks exact current identity");
@@ -237,7 +190,7 @@ export const createExecutionRun = (
       endedAt: null,
     }),
   );
-  bindInstructionMethodsForExecutionRun(runtime, run, workItem, task, approval, qa);
+  bind(run);
   return run;
 };
 
@@ -259,6 +212,8 @@ export const continuationForRunningTask = async (
   if (last === undefined) {
     throw new TypeError("RUNNING ExecutionTask has no Run history");
   }
+  if (historicalAnchor(runtime, last) !== null)
+    throw new TypeError("historical execution requires an independently authorized new Run");
   if (!isPostSignoffRole(last.role)) {
     throw new TypeError("ExecutionTask Run history contains STAGE role");
   }
@@ -302,7 +257,9 @@ export const continuationForRunningTask = async (
   ): Promise<Run | null> => {
     if (submissionId !== null && triggerEventId === null) throw new TypeError("QA continuation lacks exact trigger");
     let context: ResolvedContext;
+    let bind: (run: Run) => void;
     try {
+      bind = await prepareExecutionBinding(runtime, workItem, task, approval, role, submissionId !== null);
       context = await approvalContext(
         runtime,
         approval,
@@ -373,7 +330,7 @@ export const continuationForRunningTask = async (
         role,
         triggerEventId,
         context.contextHash,
-        submissionId !== null,
+        bind,
       );
       if (replacesDirect && submissionId !== null) {
         storeCandidateReviewEvent(runtime.database, {
@@ -457,6 +414,7 @@ export const startExactExecutionTask = async (
 
   await verifyInitialSignedTaskSpecification(runtime, approval, task);
   const context = await approvalContext(runtime, approval, task, "BUILDER");
+  const bind = await prepareExecutionBinding(runtime, workItem, task, approval, "BUILDER", false);
   const run = withTransaction(runtime.database, () => {
     const currentWorkItem = getWorkItem(runtime, workItem.id);
     if (currentWorkItem.stage !== "EXECUTION" || currentWorkItem.status !== "ACTIVE") {
@@ -497,6 +455,7 @@ export const startExactExecutionTask = async (
       "BUILDER",
       null,
       context.contextHash,
+      bind,
     );
   });
 
@@ -762,7 +721,9 @@ export const startEligibleTask = async (
         const { task, member } = queued;
         if (refusedTaskIds.has(task.id)) return null;
         let context: ResolvedContext;
+        let bind: (run: Run) => void;
         try {
+          bind = await prepareExecutionBinding(runtime, workItem, task, approval, "REVIEWER", true);
           context = await prepareQueuedCandidateReviewContext(runtime, proof, queued);
         } catch (error) {
           rethrowUnprovedInfrastructureFailure(runtime, error);
@@ -788,7 +749,7 @@ export const startEligibleTask = async (
             "REVIEWER",
             member[1],
             context.contextHash,
-            true,
+            bind,
           );
           storeCandidateReviewEvent(runtime.database, {
             id: newCandidateReviewEventId(),
@@ -827,8 +788,10 @@ export const startEligibleTask = async (
       for (const task of tasks) {
         if (refusedTaskIds.has(task.id) || !executionTaskIsEligible(task, tasks)) continue;
         let context: ResolvedContext;
+        let bind: (run: Run) => void;
         try {
           context = await approvalContext(runtime, approval, task, "BUILDER");
+          bind = await prepareExecutionBinding(runtime, workItem, task, approval, "BUILDER", false);
         } catch (error) {
           rethrowUnprovedInfrastructureFailure(runtime, error);
           refusedTaskIds.add(task.id);
@@ -871,6 +834,7 @@ export const startEligibleTask = async (
             "BUILDER",
             null,
             context.contextHash,
+            bind,
           );
         });
         return { workItem, approval, task: { ...task, state: "RUNNING" as const }, run };

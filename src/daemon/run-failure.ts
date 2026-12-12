@@ -1,22 +1,16 @@
 import {
-  type ApprovalId,
   type EvidenceRef,
-  type InstructionStage,
-  type OpenCodeModelRef,
-  ProviderDiagnosticRecordSchema,
   type Run,
   type RunEvent,
   type RunEventPayload,
   type RunId,
-  type RunRole,
-  type WorkItemKind,
 } from "../core/contracts.ts";
 import { productiveInvocationFailureClassification } from "../shell/opencode.ts";
 import { type ProviderTurnFailureDetail, providerFailureDetailText } from "../shell/opencode-turn.ts";
 import { nowIsoDateTime } from "../shell/runtime.ts";
 import { withTransaction } from "../shell/sqlite.ts";
 import { activeRunStatuses, appendRunEvent, getRun, listRunEvents, updateRun } from "./run.ts";
-import { parseStrictJson, readEvidenceRef, validatePayloadEvidence } from "./run-evidence.ts";
+import { readEvidenceRef, validatePayloadEvidence } from "./run-evidence.ts";
 import type { CoordinatorRuntime } from "./runtime.ts";
 
 export const latestProviderDiagnosticEvidence = (
@@ -36,54 +30,6 @@ export const latestProviderDiagnosticEvidence = (
   if (diagnostic === undefined) return null;
   if (diagnostic.event.tag !== "PROVIDER_DIAGNOSTICS_RECORDED") return null;
   return diagnostic.event.evidence;
-};
-
-/**
- * P6 §35.12 — a retained root Run's Project model may authorize a later Run's
- * admission only with independently persisted, SHA-checked, successful
- * provider proof. A historical/legacy binding never authorizes continuation
- * by itself. This guard is read-only: it writes no binding, model or provider
- * state, and it alters no producer or codec behavior.
- */
-export const requireProvedRetainedModelForRun = (
-  runtime: CoordinatorRuntime,
-  root: Run,
-  approvalId: ApprovalId,
-  boundModels: readonly OpenCodeModelRef[],
-  key: Readonly<{ kind: WorkItemKind; stage: InstructionStage; role: RunRole; qa: boolean }>,
-): void => {
-  const evidence = latestProviderDiagnosticEvidence(runtime, root.id);
-  const diagnosticRefs =
-    evidence === null
-      ? []
-      : evidence.filter(
-          (ref) => ref.relativePath.startsWith("provider/") && ref.relativePath.endsWith("/diagnostic.json"),
-        );
-  for (const ref of diagnosticRefs) {
-    // Hash-verified read of the root's own persisted bytes; missing, corrupt
-    // or mismatched evidence fails closed before any record is considered.
-    const bytes = readEvidenceRef(runtime, root.id, ref);
-    const record = parseStrictJson(bytes, ProviderDiagnosticRecordSchema);
-    const repairCoherent =
-      record.formatRepairSucceeded === null
-        ? record.formatRepairAttempted === false
-        : record.formatRepairAttempted === true && record.formatRepairSucceeded === true;
-    const proved =
-      record.outcome === "SUCCEEDED" &&
-      record.failurePhase === null &&
-      record.exceptionMessage === null &&
-      repairCoherent &&
-      boundModels.some((model) => record.providerId === model.providerID && record.modelId === model.id) &&
-      (root.providerSessionId === null || record.providerSessionId === root.providerSessionId) &&
-      ref.relativePath === `provider/${record.promptId}/diagnostic.json`;
-    if (proved) return;
-  }
-  throw new TypeError(
-    `HISTORICAL/UNPROVED retained model authorization refused for Approval ${approvalId}, root Run ${root.id}: ` +
-      `method ${key.kind}/${key.stage}/${key.role}/${key.qa ? "QA" : "ORDINARY"} root-bound models ` +
-      `${boundModels.map((model) => `${model.providerID}/${model.id}`).join(", ")} have no independently ` +
-      `persisted, SHA-checked successful provider diagnostic proving that exact retained selection`,
-  );
 };
 
 export type RunFailurePayload = Extract<RunEventPayload, { tag: "PROVIDER_FAILED" | "PRODUCTIVE_INVOCATION_FAILED" }>;

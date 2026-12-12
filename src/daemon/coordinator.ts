@@ -14,7 +14,6 @@ import type {
 import { workItemSchemaCatalog } from "../core/work-item-source.ts";
 import { loadConfiguredProjects } from "../shell/project.ts";
 import {
-  loadApprovals,
   loadCandidateReviewEvents,
   loadRunningExecutionTaskLinks,
   loadRunningRuns,
@@ -23,7 +22,7 @@ import {
 import { saveArtifactContent as writeArtifactContent, recoverArtifactSaveUnlocked } from "./artifact-commands.ts";
 import { stageSaveTargetPath } from "./stage-save.ts";
 import { signOffWorkItem as commitSignOffWorkItem } from "./approval-authority.ts";
-import { currentLifecycleArtifacts, getArtifact, getWorkItem, staleAuthorityOwnerForFailure } from "./authority.ts";
+import { currentApprovalForWorkItem, currentLifecycleArtifacts, getArtifact, getWorkItem, staleAuthorityOwnerForFailure } from "./authority.ts";
 import { candidateReviewObservationBlocksAdmission } from "./candidate-proof.ts";
 import { continuationForRunningTask, executePostSignoffRun, startEligibleTask } from "./execution.ts";
 import { resumeWorkItemUnlocked } from "./execution-actions.ts";
@@ -198,25 +197,26 @@ export const getDocumentationGitStatus = documentationGitStatus;
 export const commitDocumentation = commitWorkItemDocumentation;
 
 const settleAcceptanceOwners = async (runtime: CoordinatorRuntime): Promise<void> => {
-  for (const approval of loadApprovals(runtime.database)) {
+  for (const workItem of loadWorkItems(runtime.database)) {
     if (runtime.schedulerStopped) return;
-    const workItem = getWorkItem(runtime, approval.workItemId);
     if (
       workItem.stage !== "AWAITING_ACCEPTANCE" ||
       workItem.status !== "ACTIVE" ||
       runtime.operatorMutations.has(workItem.id)
     )
       continue;
-    const history = loadCandidateReviewEvents(runtime.database, approval.id);
-    if (history.length === 0 || history.some((value) => candidateReviewEventIsTerminal(value.event.tag))) continue;
     try {
+      const approval = currentApprovalForWorkItem(runtime, workItem.id);
+      if (approval === null) continue;
+      const history = loadCandidateReviewEvents(runtime.database, approval.id);
+      if (history.length === 0 || history.some((value) => candidateReviewEventIsTerminal(value.event.tag))) continue;
       await withWorkItemOperatorMutation(runtime, workItem.id, () =>
         settleCandidateVerification(runtime, workItem.id, approval.id, history.length, requestCoalescedRefill),
       );
     } catch (error) {
       rethrowUnprovedInfrastructureFailure(runtime, error);
       if (!candidateReviewObservationBlocksAdmission(error))
-        console.error("Order deferred automatic QA settlement", approval.id, error);
+        console.error("Order deferred automatic QA settlement", workItem.id, error);
     }
   }
 };
@@ -350,27 +350,17 @@ const driveExecutionTask = async (
   repositoryRoots: readonly string[],
   admittedRun: Run,
 ): Promise<void> => {
-  // The drive owns only the Run admitted by the decision pass and successors
-  // it creates itself; an abandoned active row is never relaunched.
-  let next: Run | null = admittedRun;
-  while (next !== null && !runtime.schedulerStopped) {
-    const refreshed = await runningTaskById(runtime, taskId);
-    if (refreshed === null || !repositoryRoots.includes(refreshed.workItem.repositoryRoot)) return;
-    const active = activeExecutionRun(runtime, taskId);
-    if (active?.id !== next.id) {
-      if (active !== null) throw new TypeError("execution drive does not own the active Run");
-      return;
-    }
-
-    await executePostSignoffRun(runtime, next, refreshed.task, refreshed.approval);
-    // Completion publishes the round atomically. Only the coordinator's
-    // post-release refill may consume it once all sibling effects drain.
-    if (activeExecutionRun(runtime, taskId) !== null)
-      throw new TypeError("execution Run did not settle; defer after exact effect drain");
-    if (runtime.schedulerStopped) return;
-    const current = await runningTaskById(runtime, taskId);
-    next = current === null ? null : await continuationForLiveRunningTask(runtime, current);
-  }
+  // A drive owns exactly its admitted Run. The decision pass can admit
+  // its successor only after release, using the same path as cold recovery.
+  if (runtime.schedulerStopped) return;
+  const refreshed = await runningTaskById(runtime, taskId);
+  if (refreshed === null || !repositoryRoots.includes(refreshed.workItem.repositoryRoot)) return;
+  const active = activeExecutionRun(runtime, taskId);
+  if (active === null) return;
+  if (active.id !== admittedRun.id) throw new TypeError("execution drive does not own the active Run");
+  await executePostSignoffRun(runtime, admittedRun, refreshed.task, refreshed.approval);
+  if (activeExecutionRun(runtime, taskId) !== null)
+    throw new TypeError("execution Run did not settle; defer after exact effect drain");
 };
 
 const trackExecutionDrive = (

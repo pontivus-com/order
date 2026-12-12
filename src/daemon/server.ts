@@ -116,7 +116,7 @@ import {
   updateTitle,
 } from "./coordinator.ts";
 import { observeExecutionTaskActionEligibility } from "./execution-actions";
-import { originalInstructionApprovalId, readRunModelSelectionInspection } from "./instruction-binding";
+import { readRunModelSelectionInspection } from "./instruction-binding";
 import {
   activateSavedOpenCodeAccount,
   cancelSavedOpenCodeAccountLogin,
@@ -1155,7 +1155,12 @@ const routeApi = async (
       if (url.searchParams.size !== 0) throw badRequest("unsupported candidate inspection query");
       const approvalId = await parseRequest(() => ApprovalIdSchema.parse(parts[4]));
       const command = await parseRequest(async () => QaPrepareTestCopyCommandSchema.parse(await readJsonBody(request)));
-      return jsonResponse(await prepareCandidateTestCopy(runtime, workItemId, approvalId, command));
+      try {
+        return jsonResponse(await prepareCandidateTestCopy(runtime, workItemId, approvalId, command));
+      } finally {
+        // Drive release may have requested settlement while inspection owned the WorkItem.
+        if (!runtime.schedulerStopped) requestCoalescedRefill(runtime);
+      }
     }
     // Genuine reanalysis remains the only human QA decision; ordinary
     // report/submit/retest/accept and candidate acceptance are retired.
@@ -1313,7 +1318,8 @@ const routeApi = async (
       // No array, no admitted-work mutation, no re-resolution or replay.
       if (url.searchParams.get("view") === "model-selection") {
         const run = getRun(runtime, runId);
-        return jsonResponse(readRunModelSelectionInspection(runtime, run, originalInstructionApprovalId(runtime, run)));
+        if ([...url.searchParams].length !== 1) throw badRequest("model-selection accepts only its exact view");
+        return jsonResponse(readRunModelSelectionInspection(runtime, run));
       }
       const path = url.searchParams.get("path");
       if (path === null) throw badRequest("evidence path query parameter is required");
