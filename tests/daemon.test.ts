@@ -76,8 +76,7 @@ describe("daemon control plane", () => {
     expect(empty.config).not.toHaveProperty("model");
     expect(empty.schedulerStopped).toBe(false);
     expect(empty.readiness.ready).toBe(false);
-    expect(empty.readiness.blockers).toContain("REPOSITORY_REQUIRED");
-    expect(empty.readiness.blockers).toContain("MODEL_INVALID");
+    expect(empty.readiness.blockers).toEqual(["REPOSITORY_REQUIRED"]);
 
     const repository = createRepository("drifted");
     const driftState = tempDir("order-daemon-drift-v4-");

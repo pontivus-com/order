@@ -3982,20 +3982,33 @@ try {
             { kind: "ROLE", binding: rootBinding },
             { kind: "CHECKPOINT", binding: rootBinding },
           ];
-          await cancelWaiting(root.run);
+          // A linked continuation must inherit a settled question from a live predecessor.
           let predecessor = root.run;
+          const sourcePath = join(target, "src/value.ts");
+          const source = readFileSync(sourcePath, "utf8");
           for (const kind of ["RETRY", "QA", "RESTART"] as const) {
+            let next: Run;
             if (kind === "RESTART") {
               await daemon.stop();
+              const drive = launchRegistered(waitingScenario(alternateModel));
               daemon = await server.startOrderDaemon(env);
               await reconnect();
+              const linked = await wait("F06 restart continuation", async () => {
+                const latest = (await runs(rootItem)).at(-1);
+                return latest && latest.id !== predecessor.id ? latest : null;
+              });
+              await drive.register(linked, null);
+              next = await waitRun(rootItem, linked, "WAITING_FOR_INPUT");
+              await settle(drive);
+            } else {
+              // Changing tracked material makes the current session stale without cancelling the question.
+              writeFileSync(sourcePath, kind === "RETRY" ? source + "// F06 retry\n" : source);
+              next = (await continueWaiting(rootItem, predecessor, alternateModel)).run;
             }
-            const successor = await continueWaiting(
-              rootItem,
-              predecessor,
-              alternateModel,
-            );
-            const bound = await bindingFor(successor.run);
+            const bound = await bindingFor(next);
+            const start = bound.history[0]?.event;
+            assert(start?.tag === "STAGE_STARTED" && start.continuedFromRunId === predecessor.id,
+              "F06 successor lost its exact predecessor");
             assert(
               bound.run.id !== rootBinding.run.id &&
                 bound.bindingRef.sha256 !== rootBinding.bindingRef.sha256 &&
@@ -4008,9 +4021,9 @@ try {
               "linked STAGE selection or root custody changed across " + kind,
             );
             retained.push({ kind, binding: bound });
-            await cancelWaiting(successor.run);
-            predecessor = successor.run;
+            predecessor = next;
           }
+          await cancelWaiting(predecessor);
           const rootBytes = await evidenceBytes(
             root.run,
             rootBinding.bindingRef,
@@ -4412,7 +4425,22 @@ try {
             });
           const beforeEvents = await events(pending.run);
           const before = await modelInstructionRead();
-          const beforeReadiness = readinessSchema.parse(before.modelReadiness);
+          const bindingOwner: typeof import("../src/daemon/instruction-binding.ts") =
+            await import(installed("src/daemon/instruction-binding.ts"));
+          const inspectReadiness = (snapshot: typeof before) => {
+            const current = readinessSchema.parse(snapshot.modelReadiness);
+            const inspected = readinessSchema.parse(bindingOwner.projectInstructionModelReadiness(
+              daemon.coordinator,
+              snapshot.configuration,
+              { projectId: pending.item.projectId, repositoryRoot: pending.item.repositoryRoot },
+              { inspectRetainedChains: true },
+            ));
+            assert(current.retainedChains.length === 0 &&
+              canonicalJson(current) === canonicalJson({ ...inspected, retainedChains: [] }),
+              "F06 current Settings must agree with the inspected assignment values without loading history");
+            return inspected;
+          };
+          const beforeReadiness = inspectReadiness(before);
           const sourceBefore = WorkItemSourceSnapshotSchema.parse(
             await json("GET", workPath(pending.item.id) + "/source"),
           );
@@ -4472,7 +4500,7 @@ try {
             };
           });
           const after = await modelInstructionRead();
-          const afterReadiness = readinessSchema.parse(after.modelReadiness);
+          const afterReadiness = inspectReadiness(after);
           const sourceAfter = WorkItemSourceSnapshotSchema.parse(
             await json("GET", workPath(pending.item.id) + "/source"),
           );
