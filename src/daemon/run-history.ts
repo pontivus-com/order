@@ -1,4 +1,4 @@
-import { canonicalJson, latestCurrentStageRun, orderedEvents } from "../core/canonical.ts";
+import { canonicalJson, isProviderTurnTrigger, latestCurrentStageRun, orderedEvents } from "../core/canonical.ts";
 import type {
   Run,
   RunEvent,
@@ -86,16 +86,7 @@ export const recordStageEntry = (
   });
 };
 
-/** Only canonical productive-turn triggers can identify provider evidence. */
-export const isProviderTurnTrigger = (run: Run, event: RunEvent): boolean =>
-  event.runId === run.id &&
-  (run.role === "STAGE"
-    ? event.event.tag === "STAGE_STARTED" || event.event.tag === "HUMAN_INPUT_RECEIVED"
-    : run.role === "REVIEWER"
-      ? event.event.tag === "VALIDATION_PASSED" && event.event.stage === "V3"
-      : (event.event.tag === "OBSERVATION_RECORDED" && event.event.title === "EXECUTION_CONTEXT_READY") ||
-        event.event.tag === "GATE_PASSED" ||
-        event.event.tag === "GATE_FAILED");
+export { isProviderTurnTrigger } from "../core/canonical.ts";
 
 /**
  * Pre-dispatch admission of the exact provider-turn trigger. `isProviderTurnTrigger`

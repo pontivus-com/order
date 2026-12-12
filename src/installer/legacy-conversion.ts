@@ -18,9 +18,10 @@ import {
 } from "node:fs";
 import { isAbsolute, join, normalize, relative, sep } from "node:path";
 
-import { canonicalJson } from "../core/canonical.ts";
+import { linkedSubmission } from "../core/candidate-verification.ts";
+import { canonicalJson, isProviderTurnTrigger, orderedEvents } from "../core/canonical.ts";
 import { canonicalAbsolutePathIsWithinRoot } from "../core/governance.ts";
-import { duplicateWorkItemSourceIds, workItemDocumentPath } from "../core/work-item-source.ts";
+import { duplicateWorkItemSourceIds, workItemDocumentPath, workItemKindForSchema } from "../core/work-item-source.ts";
 import {
   type AgentInstructionsConfigV3,
   type OpenCodeModelRef,
@@ -29,7 +30,17 @@ import {
   OrderConfigV5Schema,
   type RepositoryPath,
   type RunId,
-  RunIdSchema,
+  type Run,
+  type RunEvent,
+  type EvidenceRef,
+  HISTORICAL_PROVENANCE_PATH,
+  type HistoricalRunProvenanceV1,
+  HistoricalRunProvenanceV1Schema,
+  InstructionBindingV3Schema,
+  InstructionBindingReferenceV3Schema,
+  ProviderPreparedRequestSchema,
+  ProviderSubmissionSchema,
+  ProviderDiagnosticRecordSchema,
   type Sha256,
   Sha256Schema,
   type WorkItemId,
@@ -41,6 +52,9 @@ import {
   type HistoricalOrderConfig,
   HistoricalOrderConfigSchema,
   InstructionBindingReferenceSchema,
+  InstructionBindingSchema,
+  ProviderPreparedRequestV1Schema,
+  ProviderSubmissionV1Schema,
   type LegacyOrderConfigV2,
   LegacyOrderConfigV2Schema,
   type LegacyOrderConfigV3,
@@ -50,6 +64,7 @@ import {
   type OrderConfig,
   OrderConfigSchema,
 } from "./legacy-codecs.ts";
+import { shippedV3Configuration } from "../shell/agent-instructions-config.ts";
 import { type InstallerConfigPublication, type InstallerConfigSnapshot, readOrderConfig } from "../shell/config.ts";
 import {
   type InstallerManifestCustody,
@@ -58,15 +73,22 @@ import {
   prepareProjectRootForInstall,
 } from "../shell/project.ts";
 import { createWorkingTreeFileExclusive, readWorkingTreeFile } from "../shell/repository.ts";
-import { ensureSupportedStateRoot, sha256, sha256Text } from "../shell/runtime.ts";
+import { formatRepairPromptId, openCodePromptId } from "../shell/opencode-turn.ts";
+import { ensureSupportedStateRoot, observeRunEvidenceBytes, sha256, sha256Text, statePaths, writeRunEvidenceBytes } from "../shell/runtime.ts";
 import {
   type InstallerDatabaseCustody,
   type LegacyDatabaseArchive,
   migrateOrderDatabaseV5ToV6,
-  readArchivedInstallerDatabase,
   readOrderV2MigrationStateForInstall,
 } from "../shell/installer-database.ts";
-import { recordRow } from "../shell/sqlite.ts";
+import {
+  loadApprovalsForWorkItem,
+  loadCandidateReviewEvents,
+  loadRunEvents,
+  loadRunsForWorkItem,
+  loadTaskStatesForApproval,
+  loadWorkItems,
+} from "../shell/sqlite.ts";
 import { readWorkItemArchived, type ParsedWorkItemSource, readWorkItemSource } from "../shell/work-item-source.ts";
 
 // --- Pure historical config canonicalization (installer-tool-only) ---
@@ -321,8 +343,11 @@ export type SavedAgentInstructionsPreimage = Readonly<{
 export const readSavedAgentInstructionsForUpgrade = (stateRoot: string): SavedAgentInstructionsPreimage | null => {
   const bytes = readSavedAgentInstructionsBytes(stateRoot);
   if (bytes === null) return null;
-  const value: unknown = JSON.parse(new TextDecoder().decode(bytes));
-  if (typeof value === "object" && value !== null && "version" in value && value.version === 3) return null;
+  const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  if (typeof value === "object" && value !== null && "version" in value && value.version === 3) {
+    AgentInstructionsConfigV3Schema.parse(value);
+    return null;
+  }
   return {
     bytes,
     sha256: Sha256Schema.parse(sha256(bytes)),
@@ -341,16 +366,9 @@ export const convertAgentInstructionsForAdoption = (
   if (source.version === 3) {
     return { config: AgentInstructionsConfigV3Schema.parse(source), legacyModelSelection: undefined };
   }
-  const config = AgentInstructionsConfigV3Schema.parse({
-    version: 3,
-    skills: source.skills.map((skill) =>
-      "origin" in skill ? skill : { ...skill, origin: { kind: "LOCAL" as const } },
-    ),
-    prompts: source.prompts,
-    assignments: source.assignments,
-    projectSettings: [],
-  });
-  return { config, legacyModelSelection: source.modelSelection };
+  // Global edits have no proved Project owner. Keep their protected original
+  // and expose only the shipped v3 baseline until an explicit Project Save.
+  return { config: shippedV3Configuration(), legacyModelSelection: source.modelSelection };
 };
 
 // --- Legacy v2 WorkItem source scanning (installer-tool-only) ---
@@ -659,9 +677,10 @@ export const convertLegacyStateForInstall = async (input: LegacyConversionInput)
         };
 
   const converted = configConverted || instructions !== null;
-  if (converted) {
-    input.writeStdout("Order installer — historical configuration and instructions converted for current admission.\n");
-  }
+  input.writeStdout(`Order configuration: ${configConverted ? "CONVERT_PROVED" : "RETAIN_CURRENT"}\n`);
+  input.writeStdout(`Agent instructions: ${instructions === null ? "RETAIN_CURRENT" : "CONVERT_PROVED"}\n`);
+  if (converted)
+    input.writeStdout("OPERATOR_ADOPTION_REQUIRED: confirm each Project’s model, workflow and reference grants in Project configuration.\n");
   return {
     converted,
     configConverted,
@@ -673,37 +692,269 @@ export const convertLegacyStateForInstall = async (input: LegacyConversionInput)
   };
 };
 
-/**
- * Derive the one-way historical SHA anchor for each exact Run that retains a
- * predecessor binding reference. Read the complete archived WAL namespace on
- * an isolated copy so SQLite cannot create indexes beside the originals.
- */
-export const readHistoricalProvenanceForInstall = (archive: LegacyDatabaseArchive): ReadonlyMap<RunId, Sha256> =>
-  readArchivedInstallerDatabase(archive, (database) => {
-    const anchors = new Map<RunId, Sha256>();
-    const rows = database
-      .query("SELECT runId, eventJson FROM runEvents ORDER BY runId, sequence;")
-      .all()
-      .map(recordRow);
-    for (const row of rows) {
-      if (typeof row.runId !== "string" || typeof row.eventJson !== "string") continue;
-      const event: unknown = JSON.parse(row.eventJson);
-      if (typeof event !== "object" || event === null || !("binding" in event)) continue;
-      const reference = InstructionBindingReferenceSchema.safeParse(event.binding);
-      if (!reference.success || reference.data.version !== 2) continue;
-      const runId = RunIdSchema.parse(reference.data.runId);
-      if (anchors.has(runId)) continue;
-      anchors.set(runId, Sha256Schema.parse(sha256Text(canonicalJson(reference.data))));
+const historicalProviderProof = (
+  run: Run,
+  events: readonly RunEvent[],
+  root: HistoricalRunProvenanceV1["originalRoot"],
+  expected: OpenCodeModelRef | undefined,
+  read: (ref: EvidenceRef) => Uint8Array,
+): Pick<HistoricalRunProvenanceV1, "providerEvidence" | "modelProof"> => {
+  const captures = new Map<string, { ref: EvidenceRef; sequence: number }>();
+  for (const { event, sequence } of events) {
+    if (event.tag !== "PROVIDER_DIAGNOSTICS_RECORDED") continue;
+    for (const ref of event.evidence) {
+      if (!ref.relativePath.startsWith("provider/")) continue;
+      if (captures.has(ref.relativePath)) throw new TypeError("ambiguous provider capture");
+      captures.set(ref.relativePath, { ref, sequence });
     }
-    return anchors;
-  });
+  }
+  type Original = HistoricalRunProvenanceV1["originalRoot"];
+  const originals: Original[] = [];
+  const witnesses: Original[] = [];
+  let model = expected;
+  let session = run.providerSessionId;
+  const agree = (claim: OpenCodeModelRef | undefined) => {
+    if (claim === undefined) return;
+    if (model !== undefined && canonicalJson(model) !== canonicalJson(claim))
+      throw new TypeError("conflicting retained model claims");
+    model = claim;
+  };
+  const qualify = (ref: EvidenceRef, kind: Original["kind"], witness = false) => {
+    const original = { runId: run.id, ref, kind };
+    originals.push(original);
+    if (witness) witnesses.push(original);
+  };
+  const decode = (ref: EvidenceRef): unknown => JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(read(ref)));
+  const triggers = events.filter((event) => isProviderTurnTrigger(run, event));
+  for (const trigger of triggers) {
+    const prompt = openCodePromptId(run, trigger.id);
+    const diagnostic = captures.get(`provider/${prompt}/diagnostic.json`);
+    let last = trigger.sequence;
+    let confirmed = false;
+    let repaired = false;
+    for (const kind of ["PRODUCTIVE", "FORMAT_REPAIR"] as const) {
+      const repair = kind === "FORMAT_REPAIR";
+      const id = repair ? formatRepairPromptId(prompt) : prompt;
+      const path = `provider/${id}/`;
+      const prepared = captures.get(path + "prepared.json");
+      if (!prepared) continue;
+      if (repair && !confirmed) throw new TypeError("repair lacks confirmed productive submission");
+      repaired = repair;
+      const request = captures.get(path + "request.txt");
+      const raw = decode(prepared.ref);
+      const record = ProviderPreparedRequestSchema.safeParse(raw);
+      const value = record.success ? record.data : ProviderPreparedRequestV1Schema.parse(raw);
+      if (
+        value.runId !== run.id || value.rootRunId !== root.runId || value.bindingSha256 !== root.ref.sha256 ||
+        value.triggeringRunEventId !== trigger.id || value.kind !== kind || value.promptId !== id ||
+        (session !== null && value.providerSessionId !== session) ||
+        !request || request.sequence !== prepared.sequence || prepared.sequence <= last ||
+        canonicalJson(request.ref) !== canonicalJson(value.request) || read(request.ref).length === 0 ||
+        triggers.some((other) => other.sequence > trigger.sequence && other.sequence < prepared.sequence)
+      ) throw new TypeError("prepared request does not prove exact trigger, request, binding and session");
+      session = value.providerSessionId;
+      agree(value.model);
+      if (value.version === 2) agree(value.admittedModel);
+      qualify(request.ref, repair ? "REPAIR" : "PREPARED");
+      qualify(prepared.ref, repair ? "REPAIR" : "PREPARED", value.version === 2);
+      last = prepared.sequence;
+      confirmed = false;
+      const submitted = captures.get(path + "submitted.json");
+      const uncertain = captures.get(path + "submission-unconfirmed.json");
+      if (submitted && uncertain) throw new TypeError("competing provider submission markers");
+      const marker = submitted ?? uncertain;
+      if (!marker) continue;
+      const bytes = decode(marker.ref);
+      const current = ProviderSubmissionSchema.safeParse(bytes);
+      const submission = current.success ? current.data : ProviderSubmissionV1Schema.parse(bytes);
+      if (
+        submission.runId !== run.id || submission.promptId !== id ||
+        submission.preparedSha256 !== prepared.ref.sha256 || marker.sequence <= last ||
+        submission.status !== (submitted ? "CONFIRMED" : "UNCONFIRMED")
+      ) throw new TypeError("provider submission lineage changed");
+      if (submission.version === 1) agree(submission.model);
+      confirmed = submitted !== undefined;
+      last = marker.sequence;
+      qualify(marker.ref, repair ? "REPAIR" : "SUBMITTED");
+    }
+    if (diagnostic) {
+      const value = ProviderDiagnosticRecordSchema.parse(decode(diagnostic.ref));
+      const success = value.outcome === "SUCCEEDED";
+      if (
+        value.promptId !== prompt || diagnostic.sequence <= last ||
+        (session !== null && value.providerSessionId !== session) ||
+        (repaired && !value.formatRepairAttempted) ||
+        (success && (!confirmed || value.failurePhase !== null || value.exceptionMessage !== null ||
+          value.formatRepairAttempted !== repaired || value.formatRepairSucceeded !== (repaired ? true : null)))
+      ) throw new TypeError("diagnostic cannot prove its exact provider turn");
+      session = value.providerSessionId;
+      if (success) agree(OpenCodeModelRefSchema.parse({ providerID: value.providerId, id: value.modelId }));
+      qualify(diagnostic.ref, "DIAGNOSTIC", success);
+      const stderr = captures.get(`provider/${prompt}/stderr.txt`);
+      if (stderr) {
+        if (stderr.sequence !== diagnostic.sequence) throw new TypeError("foreign diagnostic stderr");
+        read(stderr.ref);
+        qualify(stderr.ref, "DIAGNOSTIC");
+      }
+    }
+  }
+  for (const [path, capture] of captures) {
+    if (originals.some((item) => item.ref.relativePath === path)) continue;
+    if (triggers.some((event) => path === `provider/${event.id}/order-stage-batch-admission.json` &&
+        event.sequence < capture.sequence)) {
+      read(capture.ref);
+      qualify(capture.ref, "DIAGNOSTIC");
+    } else throw new TypeError("unproved or unsupported provider evidence: " + path);
+  }
+  const compare = (a: Original, b: Original): number => {
+    const order = captures.get(a.ref.relativePath)!.sequence - captures.get(b.ref.relativePath)!.sequence;
+    if (order !== 0) return order;
+    if (a.kind !== b.kind) return a.kind < b.kind ? -1 : 1;
+    return a.ref.relativePath < b.ref.relativePath ? -1 : a.ref.relativePath > b.ref.relativePath ? 1 : 0;
+  };
+  return {
+    providerEvidence: originals.sort(compare),
+    modelProof: witnesses.length > 0 && model !== undefined
+      ? {
+          status: "PROVED",
+          model,
+          source: witnesses.some((item) => item.kind === "DIAGNOSTIC") ? "CONFIRMED_DIAGNOSTIC" : "PREPARED",
+          evidence: witnesses.sort(compare),
+        }
+      : { status: "UNKNOWN", reason: model === undefined ? "NEVER_RECORDED" : "NO_CONFIRMED_SELECTION" },
+  };
+};
 
-// SQLite v5→v6 historical SHA anchor materialization is owned by the shell
-// installer-database tool and re-exported here for the sole installer invoker.
-export const migrateDatabaseV5ToV6 = (
+const historicalCarriers = (
+  database: Parameters<typeof loadWorkItems>[0],
+  stateRoot: string,
+  projects: Awaited<ReturnType<typeof loadConfiguredProjects>>,
+): HistoricalRunProvenanceV1[] => {
+  const result: HistoricalRunProvenanceV1[] = [];
+  const read = (id: RunId, ref: EvidenceRef): Uint8Array => {
+    const bytes = observeRunEvidenceBytes(stateRoot, id, ref.relativePath);
+    if (bytes === null || sha256(bytes) !== ref.sha256) throw new TypeError("missing or corrupt original evidence");
+    return bytes;
+  };
+  const decode = (id: RunId, ref: EvidenceRef): unknown =>
+    JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(read(id, ref)));
+  let visited = 0;
+  for (const item of loadWorkItems(database)) {
+    const runs = loadRunsForWorkItem(database, item.id);
+    if (!runs.length) continue;
+    if (projects.filter((row) => row.manifest.projectId === item.projectId &&
+        row.repositoryRoot === item.repositoryRoot).length !== 1)
+      throw new TypeError("cannot prove registered Project for " + item.id);
+    const all = runs.flatMap((run) => [...orderedEvents(run, loadRunEvents(database, run.id))]);
+    const capture = (id: RunId, path: string) => {
+      const refs = all.flatMap(({ runId, event }) =>
+        runId === id && event.tag === "PROVIDER_DIAGNOSTICS_RECORDED"
+          ? event.evidence.filter((ref) => ref.relativePath === path)
+          : [],
+      );
+      if (refs.length > 1) throw new TypeError("ambiguous original binding capture");
+      return refs[0];
+    };
+    for (const run of runs) {
+      visited++;
+      const direct = capture(run.id, "instructions/binding.json");
+      const link = capture(run.id, "instructions/binding-reference.json");
+      if (!!direct === !!link) throw new TypeError("expected exactly one binding or reference for " + run.id);
+      const raw = decode(run.id, (direct ?? link)!);
+      const current = direct ? InstructionBindingV3Schema.safeParse(raw) : InstructionBindingReferenceV3Schema.safeParse(raw);
+      if (current.success) {
+        const value = current.data;
+        if (value.runId !== run.id || value.workItemId !== item.id ||
+            value.projectId !== item.projectId || value.repositoryRoot !== item.repositoryRoot)
+          throw new TypeError("foreign current binding");
+        continue;
+      }
+      const events = all.filter((event) => event.runId === run.id);
+      const task = run.executionTaskId;
+      const approval = task === null ? null : loadApprovalsForWorkItem(database, item.id).filter((candidate) =>
+        loadTaskStatesForApproval(database, candidate.id).some(([id]) => id === task),
+      );
+      if ((task === null) !== (run.role === "STAGE") ||
+          (approval !== null && (approval.length !== 1 || approval[0]?.baselineCommit !== run.baselineCommit)))
+        throw new TypeError("historical Run lacks exact Approval membership");
+      const approvalId = approval?.[0]?.id ?? null;
+      const chain = runs.filter((other) => other.executionTaskId === task);
+      const chainEvents = all.filter((event) => chain.some((member) => member.id === event.runId));
+      const qa = approvalId !== null &&
+        linkedSubmission(run, chain, chainEvents, loadCandidateReviewEvents(database, approvalId)) !== null;
+      const kind = workItemKindForSchema(item.schemaId);
+      const reference = link ? InstructionBindingReferenceSchema.parse(raw) : null;
+      const root = reference === null ? run : chain.find((candidate) => candidate.id === reference.rootRunId);
+      if (!root || root.baselineCommit !== run.baselineCommit || root.stage !== run.stage ||
+          (reference && (root.attempt >= run.attempt || reference.runId !== run.id ||
+            reference.workItemId !== item.id || reference.approvalId !== approvalId ||
+            reference.executionTaskId !== task || reference.role !== run.role || reference.stage !== run.stage ||
+            reference.kind !== kind || reference.qa !== qa)))
+        throw new TypeError("foreign or noncausal historical binding reference");
+      const rootRef = capture(root.id, "instructions/binding.json");
+      if (!rootRef || (reference && canonicalJson(reference.binding) !== canonicalJson(rootRef)))
+        throw new TypeError("required original root is missing or disputed");
+      const binding = InstructionBindingSchema.parse(decode(root.id, rootRef));
+      if (binding.runId !== root.id || binding.workItemId !== item.id || binding.executionTaskId !== task ||
+          binding.approvalId !== approvalId || binding.baselineCommit !== run.baselineCommit ||
+          (binding.origin === "NEW_STAGE") !== (run.role === "STAGE") ||
+          binding.methods.some((method) => [method.prompt, ...method.skills].some(
+            (part) => sha256Text(part.markdown) !== part.sha256)))
+        throw new TypeError("invalid historical root identity or method hash");
+      if (run.triggerEventId !== null && !chainEvents.some((event) => event.id === run.triggerEventId &&
+          chain.some((member) => member.id === event.runId && member.attempt < run.attempt)))
+        throw new TypeError("historical Run has a foreign trigger");
+      const methods = binding.methods.filter((method) =>
+        method.kind === kind && method.stage === run.stage && method.role === run.role && method.qa === qa,
+      );
+      if (methods.length !== 1) throw new TypeError("historical method membership is not unique");
+      const method = methods[0]!;
+      const selected = reference?.version === 2 ? reference.model : method.model;
+      if (method.model && canonicalJson(method.model) !== canonicalJson(selected))
+        throw new TypeError("binding and reference model conflict");
+      const originalRoot = { runId: root.id, kind: "ROOT" as const, ref: rootRef };
+      result.push(HistoricalRunProvenanceV1Schema.parse({
+        kind: "HISTORICAL_NONPRODUCTIVE", version: 1,
+        runId: run.id, workItemId: item.id, projectId: item.projectId, repositoryRoot: item.repositoryRoot,
+        approvalId, executionTaskId: task, stage: run.stage, role: run.role, attempt: run.attempt,
+        baselineCommit: run.baselineCommit, triggerEventId: run.triggerEventId, rootRunId: root.id, originalRoot,
+        originalReference: link ? { runId: run.id, kind: "REFERENCE", ref: link } : null,
+        ...historicalProviderProof(run, events, originalRoot, selected, (ref) => read(run.id, ref)),
+      }));
+    }
+  }
+  if (visited !== database.query("SELECT id FROM runs;").all().length) throw new TypeError("unowned historical Run");
+  return result;
+};
+
+export const migrateDatabaseV5ToV6 = async (
   archive: LegacyDatabaseArchive,
   candidates: Parameters<typeof migrateOrderDatabaseV5ToV6>[1],
-  provenance: ReadonlyMap<RunId, Sha256>,
-): void => migrateOrderDatabaseV5ToV6(archive, candidates, provenance);
+  observeCarrier: (path: string, created: boolean) => void,
+): Promise<void> => {
+  const { stateRoot } = archive;
+  try {
+    const projects = await loadConfiguredProjects(readOrderConfig(stateRoot).repositoryRoots);
+    migrateOrderDatabaseV5ToV6(archive, candidates, (database) => {
+      const anchors = new Map<RunId, Sha256>();
+      const carriers = historicalCarriers(database, stateRoot, projects);
+      for (const carrier of carriers) {
+        const id = carrier.runId;
+        const path = HISTORICAL_PROVENANCE_PATH;
+        const bytes = new TextEncoder().encode(canonicalJson(carrier) + "\n");
+        const created = observeRunEvidenceBytes(stateRoot, id, path) === null;
+        const digest = writeRunEvidenceBytes(stateRoot, id, path, bytes);
+        observeCarrier(join(statePaths(stateRoot).evidence, id, path), created);
+        const persisted = observeRunEvidenceBytes(stateRoot, id, path);
+        if (persisted === null || sha256(persisted) !== digest || digest !== sha256(bytes))
+          throw new TypeError("historical evidence readback failed");
+        anchors.set(id, digest);
+      }
+      return anchors;
+    });
+  } catch (error) {
+    throw new TypeError("BLOCK_UNPROVABLE: cannot establish SQLite v6 Run provenance. Preserve the prior installation and restore original evidence. " + String(error), { cause: error });
+  }
+};
 
 export type { InstallerDatabaseCustody, LegacyDatabaseArchive };

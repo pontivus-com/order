@@ -213,7 +213,7 @@ const assertFixedInstructionInventory = (candidate: IntegrityConfig, shipped: In
 };
 
 /** The strict v3 shipped catalog identity; no historical decode occurs here. */
-const shippedV3Configuration = (): AgentInstructionsConfigV3 =>
+export const shippedV3Configuration = (): AgentInstructionsConfigV3 =>
   parseProjectAgentInstructionsConfig(shippedAgentInstructionsBytes());
 
 /** Current productive readback: strict v3 shipped catalog plus v3 current SHA validation. */

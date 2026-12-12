@@ -44,6 +44,7 @@ import {
 import { appendRunEvent, getRun, listRunEvents } from "./run.ts";
 import {
   evidenceRefAtPath,
+  historicalAnchor,
   historicalInspectionUnavailable,
   readEvidenceRef,
   readHistoricalRunProvenance,
@@ -320,6 +321,8 @@ export const readInstructionBindingRoot = (
   run: Run,
   approvalId: ApprovalId | null,
 ): BoundInstructionBinding => {
+  if (historicalAnchor(runtime, run) !== null)
+    historicalInspectionUnavailable("historical Runs cannot provide productive instruction bindings");
   const direct = evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_PATH);
   if (direct !== null) {
     if (evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_REFERENCE_PATH) !== null) {
@@ -378,6 +381,10 @@ export const findTaskInstructionBindingRoot = (
 ): { root: Run; ref: EvidenceRef } | null => {
   let found: { root: Run; ref: EvidenceRef } | null = null;
   for (const candidate of history) {
+    if (historicalAnchor(runtime, candidate) !== null) {
+      readHistoricalRunProvenance(runtime, candidate);
+      continue;
+    }
     const ref = evidenceRefAtPath(runtime, candidate.id, INSTRUCTION_BINDING_PATH);
     if (ref === null) continue;
     if (found !== null) {
@@ -510,53 +517,6 @@ export const assertCapturedModel = (
   }
 };
 
-/** Read-only retained model selections for every bound method of one Run. */
-export const readRunModelSelection = (
-  runtime: CoordinatorRuntime,
-  run: Run,
-  approvalId: ApprovalId | null,
-): readonly {
-  kind: WorkItemKind;
-  stage: InstructionStage;
-  role: RunRole;
-  qa: boolean;
-  selectedModel: OpenCodeModelRef | null;
-  origin: InstructionModelOrigin | "NONE";
-}[] => {
-  if (!hasInstructionBinding(runtime, run)) return [];
-  const binding = readInstructionBindingRoot(runtime, run, approvalId);
-  const referenceRef = evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_REFERENCE_PATH);
-  const reference = referenceRef === null ? null : parseBoundReference(readEvidenceRef(runtime, run.id, referenceRef));
-  const qa =
-    approvalId === null
-      ? false
-      : (() => {
-          const taskRuns = loadRunsForExecutionTask(runtime.database, run.executionTaskId!);
-          const events = taskRuns.flatMap((candidate) => listRunEvents(runtime, candidate.id));
-          return (
-            linkedSubmission(run, taskRuns, events, loadCandidateReviewEvents(runtime.database, approvalId)) !== null
-          );
-        })();
-  const methods =
-    reference === null
-      ? binding.methods.filter((method) => method.stage === run.stage && method.role === run.role && method.qa === qa)
-      : [findBoundMethod(binding.methods, reference)];
-  if (methods.length !== 1 || methods[0]?.qa !== qa) {
-    throw new TypeError("retained method does not identify the exact ordinary or QA Run");
-  }
-  return methods.map((method) => {
-    const selected = resolveRetainedModelForRun(runtime, run, approvalId, method);
-    return {
-      kind: method.kind,
-      stage: method.stage,
-      role: method.role,
-      qa: method.qa,
-      selectedModel: selected?.model ?? null,
-      origin: selected?.origin ?? "NONE",
-    };
-  });
-};
-
 /**
  * The one read-only model-selection inspection producer. It serves exactly one
  * object at the existing evidence endpoint: the current Project-effective
@@ -570,7 +530,8 @@ export const readRunModelSelectionInspection = (
   run: Run,
   approvalId: ApprovalId | null,
 ): RunModelSelectionInspection => {
-  if (hasInstructionBinding(runtime, run)) {
+  try {
+    if (historicalAnchor(runtime, run) !== null) return readHistoricalRunProvenance(runtime, run);
     const binding = readInstructionBindingRoot(runtime, run, approvalId);
     const referenceRef = evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_REFERENCE_PATH);
     const reference =
@@ -615,11 +576,9 @@ export const readRunModelSelectionInspection = (
         modelOrigin: method.modelOrigin,
       },
     });
+  } catch {
+    return historicalInspectionUnavailable("the selected Run's original binding and evidence could not be verified");
   }
-  // No strict current-v3 binding: only the fail-closed, SHA-anchored historical
-  // reader may admit a read-only provenance object. Absent, corrupt or
-  // unprovable data throws HISTORICAL_INSPECTION_UNAVAILABLE there.
-  return readHistoricalRunProvenance(runtime, run);
 };
 
 export type InstructionModelReadinessAssignment = Readonly<{
@@ -725,6 +684,7 @@ export const projectInstructionModelReadiness = (
       const chains = new Map<RunId | ExecutionTaskId, Run[]>();
       const continued = new Set<RunId>();
       for (const run of runs) {
+        if (historicalAnchor(runtime, run) !== null) continue;
         let key: RunId | ExecutionTaskId = run.executionTaskId ?? run.id;
         if (run.role === "STAGE") {
           const starts = listRunEvents(runtime, run.id).filter((event) => event.event.tag === "STAGE_STARTED");
@@ -775,8 +735,8 @@ export const projectInstructionModelReadiness = (
         }
         const approvalId = originalInstructionApprovalId(runtime, root);
         const binding = readInstructionBindingRoot(runtime, root, approvalId);
-        const observations = chain.flatMap((member) => {
-          if (!hasInstructionBinding(runtime, member)) return [];
+        for (const member of chain) {
+          if (!hasInstructionBinding(runtime, member)) continue;
           const memberBinding = readInstructionBindingRoot(runtime, member, approvalId);
           if (stageChain) {
             const start = listRunEvents(runtime, member.id).find((event) => event.event.tag === "STAGE_STARTED");
@@ -815,25 +775,14 @@ export const projectInstructionModelReadiness = (
           } else if (memberBinding.runId !== root.id) {
             throw new TypeError("retained task member refers to a different root");
           }
-          return readRunModelSelection(runtime, member, approvalId);
-        });
+          readRunModelSelectionInspection(runtime, member, approvalId);
+        }
         const status = chain[chain.length - 1]?.status;
         for (const method of binding.methods) {
-          const selected = observations.filter(
-            (value) =>
-              value.kind === method.kind &&
-              value.stage === method.stage &&
-              value.role === method.role &&
-              value.qa === method.qa &&
-              value.selectedModel !== null,
-          );
           const retained = {
             model: method.model,
             origin: projectOriginToInstructionOrigin(method.modelOrigin),
           };
-          if (selected.some((value) => canonicalJson(value.selectedModel) !== canonicalJson(retained.model))) {
-            throw new TypeError("retained chain contains conflicting selected models");
-          }
           const current = effectiveFor(method);
           retainedChains.push({
             workItemId: workItem.id,

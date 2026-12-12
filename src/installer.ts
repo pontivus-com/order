@@ -491,7 +491,13 @@ const configureOrder = async (
     onIncompleteDatabaseInspection,
     manifestEffects,
     projectManifestCreated,
+  }).catch((error: unknown) => {
+    throw new TypeError("BLOCK_UNPROVABLE: preserve original configuration and instructions. " + String(error), { cause: error });
   });
+  if (conversion.configConverted)
+    process.stdout.write(`Configuration preimage: ${publication.snapshot.recoveryPath} SHA-256 ${publication.snapshot.original?.sha256}\n`);
+  if (conversion.instructions !== null)
+    process.stdout.write(`Review original workflows and models at ${publication.instructions?.snapshot.recoveryPath} SHA-256 ${conversion.instructions.expectedSha256}\n`);
   const code = await setupModule.runInstallerGuidedSetup(
     runtimeEnvironment(locations),
     (value) => process.stdout.write(value),
@@ -506,8 +512,6 @@ const configureOrder = async (
       ? {
           roots: conversion.configConverted ? conversion.roots : null,
           instructions: conversion.instructions,
-          legacyModel: conversion.legacyModel,
-          legacyReferenceRoots: conversion.legacyReferenceRoots,
         }
       : null,
   );
@@ -1337,6 +1341,7 @@ export const runInstaller = async (
   let configCaptureIncomplete: string | null = null;
   let published: Parameters<InstallerConfigPublication["onPublished"]>[0] | null = null;
   let databaseArchive: LegacyDatabaseArchive | null = null;
+  const carriers = new Map<string, { identity: InstallerFileIdentity; created: boolean }>();
   let databaseCustody: InstallerDatabaseCustody | null = null;
   const unarchivedDatabase: { custody: InstallerDatabaseCustody | null } = {
     custody: null,
@@ -1598,8 +1603,9 @@ export const runInstaller = async (
       databaseCandidates = undefined;
       databaseCandidateEffectsStarted = true;
       // The converter owns the one-way historical SHA anchor materialization.
-      const provenance = configuredSetup.converter.readHistoricalProvenanceForInstall(databaseArchive);
-      configuredSetup.converter.migrateDatabaseV5ToV6(databaseArchive, databaseWriterBaseline, provenance);
+      await configuredSetup.converter.migrateDatabaseV5ToV6(databaseArchive, databaseWriterBaseline, (path, created) => {
+        carriers.set(path, { identity: captureInstallerFile(path), created });
+      });
       databaseCandidates = sqliteUpgradeModule.observeInstallerDatabaseCandidates(
         databaseCustody,
         true,
@@ -1647,7 +1653,11 @@ export const runInstaller = async (
       databaseWriterBaseline,
     );
     sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, false);
-    if (!established) await configuredSetup.setupModule.requireFreshInstallerReadiness(runtimeEnvironment(locations));
+    if (established) {
+      await configuredSetup.setupModule.reportEstablishedInstallerReadiness(runtimeEnvironment(locations), (value) =>
+        process.stdout.write(value),
+      );
+    } else await configuredSetup.setupModule.requireFreshInstallerReadiness(runtimeEnvironment(locations));
 
     // Readiness is an observation of the admitted deployment, not permission
     // to publish a marker into a replacement directory or changed unit/config.
@@ -1669,6 +1679,7 @@ export const runInstaller = async (
       requireInstallerDirectory(locations.installRoot, stagingIdentity);
       requireInstallerFile(launcher, launcherIdentity);
       requireInstallerFile(prior.unitPath, unitPublished);
+      for (const [path, carrier] of carriers) requireInstallerFile(path, carrier.identity);
       setupModule.requireInstallerConfigPublication(configSnapshot, published);
       if (instructionsSnapshot !== null && instructionsPublished !== null)
         setupModule.requireInstallerConfigPublication(instructionsSnapshot, instructionsPublished);
@@ -1801,6 +1812,15 @@ export const runInstaller = async (
           throw failure;
         }
       });
+    }
+    if (!databaseRestoreIncomplete) {
+      for (const [path, carrier] of [...carriers].reverse()) {
+        if (!carrier.created) continue;
+        compensate("historical evidence compensation incomplete: " + path, () => {
+          requireInstallerFile(path, carrier.identity);
+          rmSync(path);
+        });
+      }
     }
     if (instructionsSnapshot !== null && setupModule !== null) {
       const snapshot = instructionsSnapshot;
@@ -1947,9 +1967,11 @@ export const runInstaller = async (
 
   // Never roll back a committed installation because finalization failed.
   try {
-    if (configSnapshot !== null && setupModule !== null)
+    // Predecessor selections are evidence, not implicitly adopted Settings.
+    // Retain the exact private preimages for deliberate Project recovery.
+    if (configSnapshot !== null && setupModule !== null && !configuredSetup?.conversion.configConverted)
       setupModule.releaseInstallerConfigSnapshot(configSnapshot, configEffects);
-    if (instructionsSnapshot !== null && setupModule !== null)
+    if (instructionsSnapshot !== null && setupModule !== null && configuredSetup?.conversion.instructions == null)
       setupModule.releaseInstallerConfigSnapshot(instructionsSnapshot);
     if (unitRecovery !== null) releaseServiceRecovery(unitRecovery, remove);
     if (legacyMigration !== null) retireLegacyGateweftArtifacts(legacyMigration, locations, environment);
@@ -1982,11 +2004,6 @@ export const runInstaller = async (
           .filter((path): path is string => typeof path === "string" && footprintEntryExists(path))
           .join(", "),
       { cause: error },
-    );
-  }
-  if (established && configuredSetup !== null) {
-    await configuredSetup.setupModule.reportEstablishedInstallerReadiness(runtimeEnvironment(locations), (value) =>
-      process.stdout.write(value),
     );
   }
   process.stdout.write(

@@ -66,11 +66,9 @@ export { requireInstallerManifest, restoreInstallerManifest } from "./project.ts
 export type SetupQuestion = (prompt: string) => Promise<string>;
 
 /** Converter-produced current admission for the installer-only guided path. */
-export type InstallerLegacyAdmission = Readonly<{
+export type InstallerSetupInput = Readonly<{
   roots: readonly string[] | null;
   instructions: Readonly<{ configuration: AgentInstructionsConfigV3; expectedSha256: Sha256 }> | null;
-  legacyModel: OpenCodeModelRef | null;
-  legacyReferenceRoots: readonly string[];
 }> | null;
 
 const asErrorCode = (error: unknown): string | null =>
@@ -197,20 +195,20 @@ const runGuidedSetupInternal = async (
   _onIncompleteDatabaseInspection: () => void = () => {},
   _manifestEffects?: InstallerManifestEffects,
   identityWritten: (root: string, before: RepositoryGitIdentity, written: RepositoryGitIdentity) => void = () => {},
-  legacyAdmission: InstallerLegacyAdmission = null,
+  installerInput: InstallerSetupInput = null,
 ): Promise<number> => {
   const stateRoot = resolveStateRoot(environment);
   requireSetupHome(environment);
-  const currentConfig = legacyAdmission?.roots == null ? readConfiguredForSetup(stateRoot, publication) : null;
+  const currentConfig = installerInput?.roots == null ? readConfiguredForSetup(stateRoot, publication) : null;
 
   // Established recovery never selects a provider or assigns a Project.
   if (publication !== undefined && established) {
-    const historical = legacyAdmission?.instructions;
-    if (historical != null) {
+    const preparedInstructions = installerInput?.instructions;
+    if (preparedInstructions != null) {
       const written = writeAgentInstructionsExpected(
         stateRoot,
-        historical.expectedSha256,
-        historical.configuration,
+        preparedInstructions.expectedSha256,
+        preparedInstructions.configuration,
         publication.instructions,
       );
       if (written === null) throw new TypeError("saved agent instructions changed during conversion");
@@ -219,7 +217,7 @@ const runGuidedSetupInternal = async (
       currentConfig ??
       OrderConfigV5Schema.parse({
         version: 5,
-        repositoryRoots: legacyAdmission?.roots ?? [],
+        repositoryRoots: installerInput?.roots ?? [],
         projectReferences: [],
       });
     writeOrderConfig(stateRoot, retained, publication);
@@ -355,7 +353,7 @@ const runGuidedSetupInternal = async (
     return [...repositoryRoots].sort();
   };
 
-  const initialRoots: readonly string[] = legacyAdmission?.roots ?? currentConfig?.repositoryRoots ?? [];
+  const initialRoots: readonly string[] = installerInput?.roots ?? currentConfig?.repositoryRoots ?? [];
   installerRoots = { repositoryRoots: await repairInstallerRoots(initialRoots), projectReferences: [] };
 
   const reproveInstallerRoots = async (): Promise<boolean> => {
@@ -446,7 +444,11 @@ const runGuidedSetupInternal = async (
       const configured = await loadConfiguredProjects(retained.repositoryRoots);
       const byId = new Map(configured.map((project) => [project.manifest.projectId, project] as const));
       const instructions = observeSavedInstructionsForSetup(stateRoot);
-      let incomplete = false;
+      let incomplete = configured.some((project) =>
+        !instructions.configuration.projectSettings.some(
+          (row) => row.projectId === project.manifest.projectId && row.repositoryRoot === project.repositoryRoot,
+        ),
+      );
       for (const settings of instructions.configuration.projectSettings) {
         const project = byId.get(settings.projectId);
         if (
@@ -466,7 +468,10 @@ const runGuidedSetupInternal = async (
           return 1;
         }
       }
-      if (incomplete) writeStdout("requires operator action: complete Project model selection in browser Settings.\n");
+      if (incomplete) {
+        writeStdout("Select a model for each incomplete Project in browser Project configuration.\n");
+        return 1;
+      }
     } catch (error) {
       if (processSettlementUnproved(error)) throw error;
       writeStdout(`${String(error)}\n`);
@@ -504,32 +509,7 @@ const runGuidedSetupInternal = async (
   // Historical model and unscoped reference roots are evidence only. The
   // operator may explicitly adopt reference roots for this one Project; a model
   // is always chosen from the observed usable models below.
-  if (legacyAdmission?.legacyModel != null) {
-    writeStdout(
-      "Historical global model (adoption evidence only, never assigned implicitly): " +
-        JSON.stringify(legacyAdmission.legacyModel) +
-        "\n",
-    );
-  }
   let referenceRoots: readonly string[] = [];
-  if (legacyAdmission !== null && legacyAdmission.legacyReferenceRoots.length > 0) {
-    writeStdout(
-      "Historical unscoped reference roots (adoption evidence only): " +
-        JSON.stringify(legacyAdmission.legacyReferenceRoots) +
-        "\n",
-    );
-    const answer = (await question(`Adopt historical reference roots for Project ${projectId}? [yes/no]: `))
-      .trim()
-      .toLowerCase();
-    if (answer === "yes") {
-      for (const root of legacyAdmission.legacyReferenceRoots) {
-        if (proveConfiguredDirectoryRoots([root])[0] !== root) {
-          throw new TypeError("Historical reference root identity changed. Select the exact path explicitly.");
-        }
-      }
-      referenceRoots = legacyAdmission.legacyReferenceRoots;
-    }
-  }
   const firstReference = (
     await question(`STAGE reference roots for Project ${projectId} (first path, blank for none): `)
   ).trim();
@@ -539,8 +519,6 @@ const runGuidedSetupInternal = async (
       `Add another STAGE reference root for Project ${projectId} (blank to continue): `,
       question,
     );
-  } else if (!installerRoots || referenceRoots.length === 0) {
-    referenceRoots = [];
   }
 
   const projectReferences: OrderConfigProjectReferenceInput[] = [];
@@ -558,7 +536,7 @@ const runGuidedSetupInternal = async (
   if (installerRoots !== null) installerRoots = { repositoryRoots, projectReferences };
   const config = buildOrderConfig(repositoryRoots, projectReferences);
 
-  const admittedInstructions = legacyAdmission?.instructions;
+  const admittedInstructions = installerInput?.instructions;
   const saved = admittedInstructions == null ? observeSavedInstructionsForSetup(stateRoot) : null;
   const instructionBase: AgentInstructionsConfigV3 | undefined =
     admittedInstructions?.configuration ?? saved?.configuration;
@@ -639,7 +617,7 @@ export const runInstallerGuidedSetup = async (
   onIncompleteDatabaseInspection: () => void = () => {},
   manifestEffects?: InstallerManifestEffects,
   identityWritten: (root: string, before: RepositoryGitIdentity, written: RepositoryGitIdentity) => void = () => {},
-  legacyAdmission: InstallerLegacyAdmission = null,
+  installerInput: InstallerSetupInput = null,
 ): Promise<number> =>
   runGuidedSetupInternal(
     false,
@@ -652,7 +630,7 @@ export const runInstallerGuidedSetup = async (
     onIncompleteDatabaseInspection,
     manifestEffects,
     identityWritten,
-    legacyAdmission,
+    installerInput,
   );
 
 /** Strict current-version readback used by the installer's joined custody check. */
@@ -705,6 +683,10 @@ export const reportEstablishedInstallerReadiness = async (
 ): Promise<void> => {
   try {
     const readiness = await observeInstalledReadiness(environment);
+    for (const project of readiness.projects) {
+      if (project.blockers.length > 0)
+        writeStdout(`Project ${project.projectId} requires attention: ${project.blockers.join(", ")}\n`);
+    }
     writeStdout(
       readiness.ready
         ? "Productive readiness confirmed.\n"

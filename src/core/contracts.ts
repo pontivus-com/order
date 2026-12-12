@@ -2641,6 +2641,8 @@ export type RunInstructionProvenance = Readonly<z.infer<typeof RunInstructionPro
 
 // --- P6 §35.12: current read-only historical Run inspection carrier ---
 
+export const HISTORICAL_PROVENANCE_PATH = EvidencePathSchema.parse("instructions/historical-provenance.v1.json");
+
 /** Opaque locator of an original persisted EvidenceRef; never an old payload decode. */
 export const HistoricalOriginalEvidenceSchema = z.strictObject({
   runId: RunIdSchema,

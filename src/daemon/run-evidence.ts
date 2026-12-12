@@ -5,6 +5,7 @@ import {
   EvidencePathSchema,
   type EvidenceRef,
   evidenceRefsInPayload,
+  HISTORICAL_PROVENANCE_PATH,
   type HistoricalRunProvenanceV1,
   HistoricalRunProvenanceV1Schema,
   type ProviderDiagnosticRecord,
@@ -392,7 +393,12 @@ export const recordProviderDiagnostics = (
   return evidence;
 };
 
-const HISTORICAL_PROVENANCE_PATH = "instructions/historical-provenance.v1.json";
+export const historicalAnchor = (runtime: CoordinatorRuntime, run: Run): string | null => {
+  const row = runtime.database.query("SELECT historicalProvenanceSha256 FROM runs WHERE id = ?1;").get(run.id);
+  if (row === null || typeof row !== "object" || !("historicalProvenanceSha256" in row))
+    historicalInspectionUnavailable("missing Run provenance column");
+  return row.historicalProvenanceSha256 === null ? null : Sha256Schema.parse(row.historicalProvenanceSha256);
+};
 
 /**
  * P6 §34.5: the exact code is carried on `orderCode`, not only in the message,
@@ -429,16 +435,9 @@ const verifyOriginalEvidence = (
  * authorizes continuation and never rebinds a pre-v3 Run.
  */
 export const readHistoricalRunProvenance = (runtime: CoordinatorRuntime, run: Run): HistoricalRunProvenanceV1 => {
-  const anchorRow = runtime.database
-    .query("SELECT historicalProvenanceSha256 FROM runs WHERE id = ?1;")
-    .get(RunIdSchema.parse(run.id));
-  if (anchorRow === null || anchorRow === undefined) historicalInspectionUnavailable("Run does not exist");
-  const anchorValue = (anchorRow as Readonly<Record<string, unknown>>).historicalProvenanceSha256;
-  if (anchorValue === null || anchorValue === undefined) {
-    historicalInspectionUnavailable("Run has no historical provenance anchor");
-  }
-  const anchor = Sha256Schema.parse(anchorValue);
-  const path = EvidencePathSchema.parse(HISTORICAL_PROVENANCE_PATH);
+  const anchor = historicalAnchor(runtime, run);
+  if (anchor === null) historicalInspectionUnavailable("Run has no historical provenance anchor");
+  const path = HISTORICAL_PROVENANCE_PATH;
   const bytes = observeRunEvidenceBytes(runtime.stateRoot, run.id, path);
   if (bytes === null) historicalInspectionUnavailable("historical provenance carrier is absent");
   if (sha256(bytes) !== anchor)
@@ -481,23 +480,43 @@ export const readHistoricalRunProvenance = (runtime: CoordinatorRuntime, run: Ru
   if (value.approvalId !== expectedApprovalId)
     historicalInspectionUnavailable("historical provenance Approval identity disagrees");
 
-  const roots = loadRunsForWorkItem(runtime.database, run.workItemId).filter(
-    (candidate) => candidate.id === value.rootRunId && candidate.attempt < run.attempt,
-  );
-  if (roots.length !== 1 || value.originalRoot.runId !== value.rootRunId) {
-    historicalInspectionUnavailable("historical provenance lacks a unique causal root");
-  }
+  const runs = loadRunsForWorkItem(runtime.database, run.workItemId);
+  const root = runs.find((candidate) => candidate.id === value.rootRunId);
+  const reference = value.originalReference;
+  if (
+    !root || root.executionTaskId !== run.executionTaskId || root.stage !== run.stage ||
+    root.baselineCommit !== run.baselineCommit || value.originalRoot.runId !== root.id ||
+    value.originalRoot.kind !== "ROOT" || value.originalRoot.ref.relativePath !== "instructions/binding.json" ||
+    (reference === null
+      ? root.id !== run.id
+      : root.attempt >= run.attempt || reference.kind !== "REFERENCE" || reference.runId !== run.id ||
+        reference.ref.relativePath !== "instructions/binding-reference.json" || historicalAnchor(runtime, root) === null)
+  ) historicalInspectionUnavailable("historical provenance lacks a unique causal root");
+  if (value.triggerEventId !== run.triggerEventId)
+    historicalInspectionUnavailable("historical trigger identity changed");
   if (value.triggerEventId !== null) {
     const trigger = getRunEvent(runtime, value.triggerEventId);
-    if (trigger.runId !== run.id)
-      historicalInspectionUnavailable("historical provenance trigger belongs to another Run");
+    if (!runs.some((candidate) => candidate.id === trigger.runId &&
+        candidate.executionTaskId === run.executionTaskId && candidate.attempt < run.attempt))
+      historicalInspectionUnavailable("historical trigger belongs to another task chain");
+  }
+  if (value.providerEvidence.some((original) => original.runId !== run.id ||
+      !original.ref.relativePath.startsWith("provider/") || original.kind === "ROOT" || original.kind === "REFERENCE"))
+    historicalInspectionUnavailable("foreign historical provider evidence");
+  if (value.modelProof.status === "PROVED") {
+    const witnesses = value.modelProof.evidence;
+    const strongest = witnesses.some((item) => item.kind === "DIAGNOSTIC") ? "CONFIRMED_DIAGNOSTIC"
+      : witnesses.some((item) => item.kind === "SESSION") ? "CONFIRMED_SESSION" : "PREPARED";
+    if (strongest !== value.modelProof.source || witnesses.some((witness) =>
+        !value.providerEvidence.some((item) => canonicalJson(item) === canonicalJson(witness)) ||
+        !(witness.kind === "SESSION" ||
+          (witness.kind === "DIAGNOSTIC" && witness.ref.relativePath.endsWith("/diagnostic.json")) ||
+          ((witness.kind === "PREPARED" || witness.kind === "REPAIR") && witness.ref.relativePath.endsWith("/prepared.json")))))
+      historicalInspectionUnavailable("historical model witnesses are inconsistent");
   }
 
   verifyOriginalEvidence(runtime, value.originalRoot);
   if (value.originalReference !== null) verifyOriginalEvidence(runtime, value.originalReference);
   for (const original of value.providerEvidence) verifyOriginalEvidence(runtime, original);
-  if (value.modelProof.status === "PROVED") {
-    for (const original of value.modelProof.evidence) verifyOriginalEvidence(runtime, original);
-  }
   return value;
 };

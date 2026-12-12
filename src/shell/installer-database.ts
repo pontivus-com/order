@@ -1035,7 +1035,7 @@ const legacyRunSelect =
 export const migrateOrderDatabaseV5ToV6 = (
   archive: LegacyDatabaseArchive,
   candidates: ReadonlyMap<string, InstallerDatabaseCandidate | null>,
-  provenance: ReadonlyMap<RunId, Sha256> = new Map(),
+  convert: (database: Database) => ReadonlyMap<RunId, Sha256>,
 ): void => {
   const path = statePaths(archive.stateRoot).database;
   if (
@@ -1091,11 +1091,12 @@ export const migrateOrderDatabaseV5ToV6 = (
       );
     database.transaction(() => {
       const before = snapshot();
+      const provenance = convert(database);
       database.exec("ALTER TABLE runs ADD COLUMN historicalProvenanceSha256 TEXT NULL;");
       requireV6ProvenanceSchema(database);
       // Prepare only after the column exists: a genuine v5 database has no
       // historicalProvenanceSha256 column at the time this statement is bound.
-      const update = database.query("UPDATE runs SET historicalProvenanceSha256=?2 WHERE id=?1;");
+      const update = database.query("UPDATE runs SET historicalProvenanceSha256=?2 WHERE id=?1 AND historicalProvenanceSha256 IS NULL;");
       for (const [runId, provenanceSha] of provenance) {
         const id = RunIdSchema.parse(runId);
         const sha = Sha256Schema.parse(provenanceSha);

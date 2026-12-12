@@ -201,6 +201,17 @@ export const canonicalApprovalPackageJson = (input: Parameters<typeof buildAppro
   canonicalJson(buildApprovalPackageProjection(input));
 
 // Shared exact RunEvent ordering used by STAGE admission and candidate verification.
+/** Only canonical productive-turn triggers can identify provider evidence. */
+export const isProviderTurnTrigger = (run: Run, event: RunEvent): boolean =>
+  event.runId === run.id &&
+  (run.role === "STAGE"
+    ? event.event.tag === "STAGE_STARTED" || event.event.tag === "HUMAN_INPUT_RECEIVED"
+    : run.role === "REVIEWER"
+      ? event.event.tag === "VALIDATION_PASSED" && event.event.stage === "V3"
+      : (event.event.tag === "OBSERVATION_RECORDED" && event.event.title === "EXECUTION_CONTEXT_READY") ||
+        event.event.tag === "GATE_PASSED" ||
+        event.event.tag === "GATE_FAILED");
+
 export const orderedEvents = (run: Pick<Run, "id">, events: readonly RunEvent[]): readonly RunEvent[] => {
   let prior = 0;
   const ids = new Set<RunEventId>();
