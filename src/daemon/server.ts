@@ -747,6 +747,7 @@ const routeApi = async (
   bind: BindAddress,
   request: Request,
   url: URL,
+  admittedRequests: Set<Promise<unknown>>,
 ): Promise<Response> => {
   const runtime = owner.current;
   if (request.method === "GET" && url.pathname === "/api/health") {
@@ -1202,7 +1203,27 @@ const routeApi = async (
     if (parts[3] === "stage-decision" && parts.length === 4 && request.method === "POST") {
       const body = await readJsonBody(request);
       const command = await parseRequest(() => StageDecisionCommandSchema.parse(body));
-      return jsonResponse(await submitStageDecision(runtime, workItemId, command));
+      // The receipt is the committed event. Keep the guarded continuation
+      // in shutdown custody even after the browser receives that receipt.
+      return new Promise<Response>((resolve, reject) => {
+        let committed = false;
+        const operation = submitStageDecision(runtime, workItemId, command, (event) => {
+          resolve(jsonResponse(event));
+          committed = true;
+        });
+        admittedRequests.add(operation);
+        void operation.then(
+          () => admittedRequests.delete(operation),
+          (error: unknown) => {
+            admittedRequests.delete(operation);
+            if (!committed) reject(error);
+            else {
+              retainUnprovedInfrastructureFailure(runtime, error);
+              console.error("Order deferred committed stage decision", workItemId, error);
+            }
+          },
+        );
+      });
     }
     if (parts[3] === "tasks" && parts.length === 4 && request.method === "GET") {
       const entries = [...url.searchParams.entries()];
@@ -1402,7 +1423,7 @@ export const startDaemonServer = (
     connectTokens: new Map(),
   };
 
-  const admittedRequests = new Set<Promise<Response>>();
+  const admittedRequests = new Set<Promise<unknown>>();
   let closing = false;
   let stopping: Promise<void> | undefined;
 
@@ -1431,7 +1452,7 @@ export const startDaemonServer = (
       }
 
       if (url.pathname.startsWith("/api/")) {
-        const operation = routeApi(owner, sessions, bind, request, url);
+        const operation = routeApi(owner, sessions, bind, request, url, admittedRequests);
         admittedRequests.add(operation);
         try {
           return await operation;
@@ -1471,7 +1492,7 @@ export const startDaemonServer = (
     stopping = (async () => {
       // No request can acquire custody after the synchronous ingress fence.
       // Wait even for an abandoned client's already admitted operation.
-      await Promise.allSettled([...admittedRequests]);
+      while (admittedRequests.size > 0) await Promise.allSettled([...admittedRequests]);
       await server.stop(false);
     })();
     return stopping;

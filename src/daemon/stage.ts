@@ -1800,6 +1800,7 @@ export const submitStageDecision = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   command: StageDecisionCommand,
+  onCommitted?: (event: RunEvent) => void,
 ): Promise<RunEvent> =>
   withWorkItemOperatorMutation(runtime, workItemId, async () => {
     const owner = getWorkItem(runtime, workItemId);
@@ -1808,8 +1809,14 @@ export const submitStageDecision = (
       (stageContinuationHold(runtime, owner) !== null || stageContinuationHold(runtime, owner, true) !== null)
     )
       throw new TypeError("retained continuation owns acceptance");
-    const decision = await submitStageDecisionUnlocked(runtime, workItemId, command, continueAcceptedStageUnlocked);
+    const decision = await submitStageDecisionUnlocked(runtime, workItemId, command, (owner, recorded) => {
+      // Publication and conformance retain this WorkItem guard after the
+      // durable decision is acknowledged. Recovery consumes the same event.
+      onCommitted?.(recorded);
+      return continueAcceptedStageUnlocked(owner, recorded);
+    });
     if (command.decision.tag === "RETURN") {
+      onCommitted?.(decision);
       await stopActiveProvider(runtime, decision.runId);
       await wakePendingStageEntryUnlocked(runtime, workItemId);
     }
