@@ -47,6 +47,8 @@ import {
   type InstallerManifestCustody,
   type InstallerManifestEffects,
   loadConfiguredProjects,
+  inspectProjectManifestBootstrap,
+  prepareProjectRootForInstall,
 } from "./project.ts";
 import { loadDaemonToken, resolveStateRoot } from "./runtime.ts";
 
@@ -56,6 +58,7 @@ export type { InstallerConfigPublication, InstallerConfigSnapshot } from "./conf
 export {
   captureInstallerConfigSnapshot,
   releaseInstallerConfigSnapshot,
+  requireInstallerSnapshotCustody,
   requireInstallerConfigPublication,
   restoreInstallerConfig,
 } from "./config.ts";
@@ -189,13 +192,14 @@ const runGuidedSetupInternal = async (
   environment: NodeJS.ProcessEnv,
   writeStdout: (value: string) => void,
   question: SetupQuestion,
-  _projectManifestCreated: (custody: InstallerManifestCustody) => void,
+  projectManifestCreated: (custody: InstallerManifestCustody) => void,
   publication?: InstallerConfigPublication,
   established = false,
   _onIncompleteDatabaseInspection: () => void = () => {},
-  _manifestEffects?: InstallerManifestEffects,
+  manifestEffects?: InstallerManifestEffects,
   identityWritten: (root: string, before: RepositoryGitIdentity, written: RepositoryGitIdentity) => void = () => {},
   installerInput: InstallerSetupInput = null,
+  selectedProject?: (project: ConfiguredProject) => void,
 ): Promise<number> => {
   const stateRoot = resolveStateRoot(environment);
   requireSetupHome(environment);
@@ -316,6 +320,7 @@ const runGuidedSetupInternal = async (
     const accepted: string[] = [];
     const repairRoots = async (roots: readonly string[], target: boolean): Promise<string[]> => {
       const result: string[] = [];
+      let creatingManifest = false;
       const prove = async (path: string, retained: boolean): Promise<string> => {
         if (!isAbsolute(path)) throw new TypeError("configured root must be absolute");
         const exact = proveConfiguredDirectoryRoots([path])[0]!;
@@ -323,12 +328,28 @@ const runGuidedSetupInternal = async (
         if ([stateRoot, ...accepted].some((root) => pathIsWithin(root, exact) || pathIsWithin(exact, root))) {
           throw new TypeError("configured roots must remain path-disjoint");
         }
-        if (target) await loadConfiguredProjects([exact]);
+        if (target) {
+          try {
+            await loadConfiguredProjects([exact]);
+          } catch (error) {
+            if (publication === undefined || retained) throw error;
+            const proposal = await inspectProjectManifestBootstrap(exact);
+            const consent = await question(
+              `Create pontivus-order.toml for new Project ${proposal.manifest.projectId} at ${exact} (SHA-256 ${proposal.sha256})? [yes/no]: `,
+            );
+            if (consent.trim().toLowerCase() !== "yes") throw error;
+            creatingManifest = true;
+            const created = await prepareProjectRootForInstall(exact, projectManifestCreated, manifestEffects, proposal.sha256);
+            if (!created || created[1] === null) throw new TypeError("Project bootstrap identity changed");
+            await loadConfiguredProjects([exact]);
+            creatingManifest = false;
+          }
+        }
         return exact;
       };
       for (const root of roots) {
         let candidate = root;
-        let retained = true;
+        let retained = initial.includes(root);
         while (candidate !== "") {
           try {
             const exact = await prove(candidate, retained);
@@ -336,6 +357,7 @@ const runGuidedSetupInternal = async (
             accepted.push(exact);
             break;
           } catch (error) {
+            if (creatingManifest) throw error;
             writeStdout(`Root requires attention: ${candidate}: ${String(error)}\n`);
             candidate = (await question(`Replacement for ${root} (blank removes): `)).trim();
             retained = false;
@@ -354,7 +376,8 @@ const runGuidedSetupInternal = async (
   };
 
   const initialRoots: readonly string[] = installerInput?.roots ?? currentConfig?.repositoryRoots ?? [];
-  installerRoots = { repositoryRoots: await repairInstallerRoots(initialRoots), projectReferences: [] };
+  if (publication !== undefined || reconfigure || currentConfig === null)
+    installerRoots = { repositoryRoots: await repairInstallerRoots(initialRoots), projectReferences: [] };
 
   const reproveInstallerRoots = async (): Promise<boolean> => {
     if (installerRoots === null) return true;
@@ -444,7 +467,7 @@ const runGuidedSetupInternal = async (
       const configured = await loadConfiguredProjects(retained.repositoryRoots);
       const byId = new Map(configured.map((project) => [project.manifest.projectId, project] as const));
       const instructions = observeSavedInstructionsForSetup(stateRoot);
-      let incomplete = configured.some((project) =>
+      let incomplete = configured.length === 0 || configured.some((project) =>
         !instructions.configuration.projectSettings.some(
           (row) => row.projectId === project.manifest.projectId && row.repositoryRoot === project.repositoryRoot,
         ),
@@ -583,7 +606,9 @@ const runGuidedSetupInternal = async (
       const exact = buildOrderConfig(config.repositoryRoots, config.projectReferences);
       if (JSON.stringify(exact) !== JSON.stringify(config))
         throw new TypeError("configured root identity changed during setup");
-      await loadConfiguredProjects(config.repositoryRoots);
+      const observed = await loadConfiguredProjects(config.repositoryRoots);
+      if (!observed.some((row) => row.manifest.projectId === projectId && row.repositoryRoot === project.repositoryRoot))
+        throw new TypeError("selected Project registration changed during setup");
       if (instructionWrite !== null) {
         const written = writeAgentInstructionsExpected(
           stateRoot,
@@ -596,6 +621,7 @@ const runGuidedSetupInternal = async (
     },
   );
   if (identityResult !== 0) return identityResult;
+  selectedProject?.(project);
   writeStdout("Order configuration complete.\n");
   return 0;
 };
@@ -618,6 +644,7 @@ export const runInstallerGuidedSetup = async (
   manifestEffects?: InstallerManifestEffects,
   identityWritten: (root: string, before: RepositoryGitIdentity, written: RepositoryGitIdentity) => void = () => {},
   installerInput: InstallerSetupInput = null,
+  selectedProject?: (project: ConfiguredProject) => void,
 ): Promise<number> =>
   runGuidedSetupInternal(
     false,
@@ -631,6 +658,7 @@ export const runInstallerGuidedSetup = async (
     manifestEffects,
     identityWritten,
     installerInput,
+    selectedProject,
   );
 
 /** Strict current-version readback used by the installer's joined custody check. */
@@ -666,13 +694,20 @@ const observeInstalledReadiness = async (environment: NodeJS.ProcessEnv): Promis
   }
 };
 
-export const requireFreshInstallerReadiness = async (environment: NodeJS.ProcessEnv): Promise<void> => {
+export const requireFreshInstallerReadiness = async (
+  environment: NodeJS.ProcessEnv,
+  selected: ConfiguredProject | undefined,
+): Promise<void> => {
+  if (!selected) throw new TypeError("fresh installation lacks explicit Project selection");
   const readiness = await observeInstalledReadiness(environment);
-  if (!readiness.ready) {
+  const rows = readiness.projects.filter((row) => row.projectId === selected.manifest.projectId);
+  const row = rows[0];
+  if (!readiness.ready || readiness.blockers.length !== 0 || rows.length !== 1 ||
+      !row || row.repositoryRoot !== selected.repositoryRoot || !row.ready || row.blockers.length !== 0) {
+    const blockers = [...readiness.blockers, ...(row?.blockers ?? [])];
     throw new TypeError(
-      "fresh installation is not productively ready: " +
-        readiness.blockers.join(", ") +
-        "; retry guided installation after correcting these blockers",
+      `Fresh installation requires the selected Project ${selected.manifest.projectId} at ${selected.repositoryRoot}. ` +
+      (blockers.join(", ") || "Verify Project registration and readiness."),
     );
   }
 };
@@ -688,9 +723,11 @@ export const reportEstablishedInstallerReadiness = async (
         writeStdout(`Project ${project.projectId} requires attention: ${project.blockers.join(", ")}\n`);
     }
     writeStdout(
-      readiness.ready
+      readiness.ready && readiness.projects.length > 0 && readiness.projects.every((project) => project.ready)
         ? "Productive readiness confirmed.\n"
-        : `Requires operator action in browser Settings: ${readiness.blockers.join(", ")}\n`,
+        : readiness.ready
+          ? "Complete the affected Project configuration in browser Settings.\n"
+          : `Requires operator action in browser Settings: ${readiness.blockers.join(", ")}\n`,
     );
   } catch {
     writeStdout("Productive readiness could not be confirmed; inspect browser Settings.\n");

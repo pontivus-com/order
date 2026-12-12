@@ -501,8 +501,6 @@ const configureOrder = async (
         publication,
         writeStdout: (value) => process.stdout.write(value),
         onIncompleteDatabaseInspection,
-        manifestEffects,
-        projectManifestCreated,
       });
     }
   };
@@ -513,6 +511,7 @@ const configureOrder = async (
     process.stdout.write(`Configuration preimage: ${publication.snapshot.recoveryPath} SHA-256 ${publication.snapshot.original?.sha256}\n`);
   if (conversion.instructions !== null)
     process.stdout.write(`Review original workflows and models at ${publication.instructions?.snapshot.recoveryPath} SHA-256 ${conversion.instructions.expectedSha256}\n`);
+  let selectedProject: import("./shell/project.ts").ConfiguredProject | undefined;
   const code = await setupModule.runInstallerGuidedSetup(
     runtimeEnvironment(locations),
     (value) => process.stdout.write(value),
@@ -529,11 +528,12 @@ const configureOrder = async (
           instructions: conversion.instructions,
         }
       : null,
+    (project) => { selectedProject = project; },
   );
   if (code !== 0) fail("Order guided configuration did not complete");
   const currentConfig = setupModule.readInstalledOrderConfigForInstall(locations.stateRoot);
   if (currentConfig.version !== 5) fail("installer requires the current v5 OrderConfig");
-  return { setupModule, converter, conversion, currentConfig } as const;
+  return { setupModule, converter, conversion, currentConfig, selectedProject } as const;
 };
 
 // Invocation-local proof shared by installer-owned regular file effects.
@@ -1672,7 +1672,9 @@ export const runInstaller = async (
       await configuredSetup.setupModule.reportEstablishedInstallerReadiness(runtimeEnvironment(locations), (value) =>
         process.stdout.write(value),
       );
-    } else await configuredSetup.setupModule.requireFreshInstallerReadiness(runtimeEnvironment(locations));
+    } else await configuredSetup.setupModule.requireFreshInstallerReadiness(
+      runtimeEnvironment(locations), configuredSetup.selectedProject,
+    );
 
     // Readiness is an observation of the admitted deployment, not permission
     // to publish a marker into a replacement directory or changed unit/config.
@@ -1696,8 +1698,9 @@ export const runInstaller = async (
       requireInstallerFile(prior.unitPath, unitPublished);
       for (const [path, carrier] of carriers) requireInstallerFile(path, carrier.identity);
       setupModule.requireInstallerConfigPublication(configSnapshot, published);
-      if (instructionsSnapshot !== null && instructionsPublished !== null)
-        setupModule.requireInstallerConfigPublication(instructionsSnapshot, instructionsPublished);
+      setupModule.requireInstallerSnapshotCustody(configSnapshot, published);
+      if (instructionsSnapshot === null) throw new TypeError("installer instruction custody unavailable");
+      setupModule.requireInstallerSnapshotCustody(instructionsSnapshot, instructionsPublished);
       for (const custody of createdProjectManifests.values()) setupModule.requireInstallerManifest(custody);
       for (const [root, , written] of writtenGitIdentities) {
         if (JSON.stringify(await setupModule.repositoryLocalIdentity(root)) !== JSON.stringify(written))

@@ -337,6 +337,20 @@ export const requireInstallerConfigPublication = (
   requireInstallerConfigIdentity(snapshot.target, published);
 };
 
+/** Verify unchanged targets and every protected recovery copy before commit. */
+export const requireInstallerSnapshotCustody = (
+  snapshot: InstallerConfigSnapshot,
+  published: InstallerConfigIdentity | null,
+): void => {
+  requireInstallerConfigIdentity(snapshot.target, published ?? snapshot.original);
+  if (snapshot.original !== null) {
+    if (!snapshot.recoveryPath || !snapshot.recoveryIdentity ||
+        snapshot.original.sha256 !== snapshot.recoveryIdentity.sha256)
+      throw new TypeError("installer recovery copy lacks its original digest");
+    requireInstallerConfigIdentity(snapshot.recoveryPath, snapshot.recoveryIdentity);
+  }
+};
+
 const fsyncConfigDirectory = (target: string, sync: typeof fsyncSync = fsyncSync): void => {
   const parentDescriptor = openSync(dirname(target), constants.O_RDONLY | constants.O_DIRECTORY);
   try {

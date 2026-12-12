@@ -67,13 +67,8 @@ import {
 } from "./legacy-codecs.ts";
 import { shippedV3Configuration } from "../shell/agent-instructions-config.ts";
 import { type InstallerConfigPublication, type InstallerConfigSnapshot, readOrderConfig } from "../shell/config.ts";
-import {
-  type InstallerManifestCustody,
-  type InstallerManifestEffects,
-  loadConfiguredProjects,
-  prepareProjectRootForInstall,
-} from "../shell/project.ts";
-import { createWorkingTreeFileExclusive, readWorkingTreeFile } from "../shell/repository.ts";
+import { loadConfiguredProjects, readProjectManifestSnapshot } from "../shell/project.ts";
+import { createWorkingTreeFileExclusive, proveRepositoryRoot, readWorkingTreeFile } from "../shell/repository.ts";
 import { formatRepairPromptId, openCodePromptId } from "../shell/opencode-turn.ts";
 import { ensureSupportedStateRoot, observeRunEvidenceBytes, sha256, sha256Text, statePaths, writeRunEvidenceBytes } from "../shell/runtime.ts";
 import {
@@ -550,34 +545,19 @@ const pathIsWithin = (parent: string, candidate: string): boolean => {
   return child === "" || (!isAbsolute(child) && child !== ".." && !child.startsWith(`..${sep}`));
 };
 
-const exactProjectRootForUpgrade = async (
-  candidate: string,
-  writeStdout: (value: string) => void,
-  projectManifestCreated: (custody: InstallerManifestCustody) => void,
-  manifestEffects?: InstallerManifestEffects,
-): Promise<string | null> => {
-  const prepared = await prepareProjectRootForInstall(candidate, projectManifestCreated, manifestEffects);
-  if (prepared === null) return null;
-  const [repositoryRoot, createdManifestPath] = prepared;
-  if (createdManifestPath !== null) {
-    writeStdout(
-      "Order installer — created missing project manifest at " +
-        createdManifestPath +
-        " from existing repository identity" +
-        ((await Bun.file(`${repositoryRoot}/AGENTS.md`).exists()) ? " and root AGENTS.md authority" : "") +
-        ".\n",
-    );
-  }
-  return repositoryRoot;
+const exactProjectRootForUpgrade = async (candidate: string): Promise<string | null> => {
+  const root = await proveRepositoryRoot(candidate).catch(() => null);
+  if (root !== candidate) return null;
+  // A predecessor root may contain historical work. A generated Project ID
+  // could never prove ownership of those records.
+  readProjectManifestSnapshot(root);
+  return root;
 };
 
 export const legacyTargetRootsForUpgrade = async (
   stateRoot: string,
   configuredRoots: readonly string[],
-  writeStdout: (value: string) => void,
-  projectManifestCreated: (custody: InstallerManifestCustody) => void,
   onIncompleteDatabaseInspection: () => void,
-  manifestEffects?: InstallerManifestEffects,
 ): Promise<readonly string[]> => {
   const { readLegacyWorkItemRepositoryRootsForInstall } = await import("../shell/installer-database.ts");
   const observedRoots = readLegacyWorkItemRepositoryRootsForInstall(stateRoot, onIncompleteDatabaseInspection);
@@ -588,12 +568,12 @@ export const legacyTargetRootsForUpgrade = async (
   }
   const migrated = new Set<string>();
   for (const configured of configuredRoots) {
-    const exact = await exactProjectRootForUpgrade(configured, writeStdout, projectManifestCreated, manifestEffects);
+    const exact = await exactProjectRootForUpgrade(configured);
     if (exact !== null) migrated.add(exact);
   }
   for (const observed of observedRoots) {
-    const exact = await exactProjectRootForUpgrade(observed, writeStdout, projectManifestCreated, manifestEffects);
-    if (exact === null) return [];
+    const exact = await exactProjectRootForUpgrade(observed);
+    if (exact === null) throw new TypeError("cannot prove original WorkItem repository: " + observed);
     migrated.add(exact);
   }
   const roots = [...migrated].sort();
@@ -608,8 +588,6 @@ export type LegacyConversionInput = Readonly<{
   publication: InstallerConfigPublication;
   writeStdout: (value: string) => void;
   onIncompleteDatabaseInspection: () => void;
-  manifestEffects?: InstallerManifestEffects;
-  projectManifestCreated: (custody: InstallerManifestCustody) => void;
 }>;
 
 export type LegacyConversionResult = Readonly<{
@@ -653,10 +631,7 @@ export const convertLegacyStateForInstall = async (input: LegacyConversionInput)
       roots = await legacyTargetRootsForUpgrade(
         input.stateRoot,
         historical.repositoryRoots,
-        input.writeStdout,
-        input.projectManifestCreated,
         input.onIncompleteDatabaseInspection,
-        input.manifestEffects,
       );
     }
     legacyModel = adoption.legacyModel;
