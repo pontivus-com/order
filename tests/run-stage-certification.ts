@@ -99,7 +99,6 @@ import {
 // one-way converter, never through an ordinary runtime compatibility reader.
 import { AgentInstructionsConfigSchema } from "../src/installer/legacy-codecs.ts";
 import {
-  convertAgentInstructionsForAdoption,
   readOrderConfigForUpgrade,
 } from "../src/installer/legacy-conversion.ts";
 import { canonicalJson, currentArtifactIdentity } from "../src/core/canonical.ts";
@@ -3224,34 +3223,38 @@ try {
         return AgentInstructionsConfigSchema.parse(JSON.parse(
           command(resolve("."), ["git", "show", revision + ":" + resource])));
       };
-      const selected = readResource("HEAD", "d20310b2ef077f9a6efcde64b515252051200bad");
+      const selected = readResource("217d535ae09bfbc28b1c1d069d60fdefd5f5f44e", "d20310b2ef077f9a6efcde64b515252051200bad");
       const selectedRow = current.configuration.projectSettings.find(
         (settings) => settings.projectId === certifiedProjectId && settings.repositoryRoot === target,
       );
       assert(selectedRow !== undefined, "matched Project model row absent from productive Settings");
-      matchedSelectedConfig = withProjectRow(
-        convertAgentInstructionsForAdoption(selected).config,
-        selectedRow,
-      );
+      // Explicitly author the matched fixture on the registered Project. Only shell
+      // is shared by the historical selectors and the signed fixture manifest.
+      const fixtureConfig = (fixture: typeof selected, broad = false) =>
+        withProjectRow(current.configuration, {
+          ...selectedRow,
+          promptOverrides: fixture.prompts.map(({ id, markdown }) => ({ id, markdown })),
+          skillOverrides: fixture.skills.map(({ id, markdown }) => ({ id, markdown })),
+          assignmentOverrides: fixture.assignments.map(assignment => {
+            const declared = assignment.conditional.filter(selector => selector.projectId === project);
+            const conditional = declared.filter(selector => selector.concernId === "shell");
+            const applicable = new Set([...assignment.required, ...conditional.map(selector => selector.skillId)]);
+            const extras = broad && assignment.kind === "CHANGE"
+              ? declared.map(selector => selector.skillId).filter(id => !applicable.has(id))
+              : [];
+            return { ...assignment, conditional, required: [...new Set([...assignment.required, ...extras])] };
+          }),
+        });
+      matchedSelectedConfig = fixtureConfig(selected);
       let desired = matchedSelectedConfig;
       if (matchedArmId === "S1-broad") {
-        const assignments = desired.assignments.map(assignment => {
-          if (assignment.kind !== "CHANGE") return assignment;
-          const applicable = new Set([...assignment.required, ...assignment.conditional
-            .filter(selector => selector.projectId === project && "concernId" in selector && selector.concernId === "shell")
-            .map(selector => selector.skillId)]);
-          const extras = assignment.conditional
-            .filter(selector => selector.projectId === project && !applicable.has(selector.skillId))
-            .map(selector => selector.skillId);
-          return { ...assignment, required: [...new Set([...assignment.required, ...extras])] };
-        });
-        desired = AgentInstructionsConfigV3Schema.parse({ ...desired, assignments });
-        assert(canonicalJson(desired.assignments) !== canonicalJson(matchedSelectedConfig.assignments),
+        desired = fixtureConfig(selected, true);
+        assert(canonicalJson(desired.projectSettings) !== canonicalJson(matchedSelectedConfig.projectSettings),
           "broad method control did not add any nonapplicable declared skill");
       } else if (matchedArmId === "S4-prior") {
         const prior = readResource("d9e192d559ccf2859e873d040fb1bd91444976c0",
           "4bbbf703e96c540b687341248204d7bef8a19a5e");
-        desired = withProjectRow(convertAgentInstructionsForAdoption(prior).config, selectedRow);
+        desired = fixtureConfig(prior);
       }
       if (canonicalJson(current.configuration) !== canonicalJson(desired)) {
         const saved = await request("PUT", "/api/settings/agent-instructions", {
