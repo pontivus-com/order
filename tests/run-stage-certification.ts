@@ -3407,6 +3407,8 @@ try {
         "matched live request barrier did not prove distinct in-flight task owners");
       for (const row of held) row.drive.release();
       await Promise.all(held.map(row => settle(row.drive)));
+      const { toProjectMethod }: typeof import("../src/daemon/instruction-binding.ts") =
+        await import(installed("src/daemon/instruction-binding.ts"));
       const inspectOwner = async (owner: typeof signed[number], historyRows: Awaited<ReturnType<typeof actualRuns>>) => {
         const taskProofs = [];
         const qaBase = workPath(owner.work.id) + "/approvals/" + owner.approval.id;
@@ -3505,13 +3507,13 @@ try {
             const requestText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readEvidence(run, prepared.request));
             const method = binding.methods.find(value => value.stage === "EXECUTION" && value.role === run.role && !value.qa);
             assert(method !== undefined && requestText.includes(renderInstructionMethod(method).trimEnd()), "retained method bytes not consumed");
-            const resolveMethod = (configuration: AgentInstructionsConfigV3) => selectProjectEffectiveMethod({
+            const resolveMethod = (configuration: AgentInstructionsConfigV3) => toProjectMethod(selectProjectEffectiveMethod({
               config: configuration, kind: method.kind, stage: method.stage, role: method.role, qa: method.qa,
               projectId: ProjectIdSchema.parse(owner.work.projectId),
               repositoryRoot: AbsoluteDirectoryPathSchema.parse(owner.work.repositoryRoot),
-              concernIds: task.concernIds,
+              concernIds: task.concernIds ?? [],
               sha256Text: (value: string) => Sha256Schema.parse(hash(value)),
-            }).method;
+            }).method, owner.work, task.concernIds ?? []);
             assert(canonicalJson(method) === canonicalJson(resolveMethod(effectiveConfig)), "retained method differs from Settings");
             const selected = resolveMethod(selectedConfig);
             const identity = (skill: { id: string; sha256: string }) => skill.id + ":" + skill.sha256;
