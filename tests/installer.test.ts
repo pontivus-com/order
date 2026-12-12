@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { OrderConfigV5Schema } from "../src/core/contracts.ts";
 import { readAgentInstructionsState } from "../src/shell/agent-instructions-config.ts";
 
 const temporary: string[] = [];
@@ -796,9 +797,15 @@ describe("actual IA25 installer transaction", () => {
       readiness: { ready: true, blockers: [] },
     });
     expect(installed.failure).toBeNull();
-    expect(
+    // The installer converts historical v4 input to the canonical current v5
+    // shape; its v5 Project-scoped document is not byte-identical to the old
+    // global-model preimage. Prove the current schema and preserved roots instead.
+    const installedConfig = OrderConfigV5Schema.parse(
       JSON.parse(Buffer.from(installed.configBytes, "base64").toString("utf8")),
-    ).toEqual(JSON.parse(original));
+    );
+    expect(installedConfig.repositoryRoots).toEqual(
+      (JSON.parse(original) as { repositoryRoots?: readonly string[] }).repositoryRoots ?? [],
+    );
     expect(installed.custodyObservations).toEqual([
       {
         deployment: "candidate",
