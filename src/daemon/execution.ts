@@ -18,6 +18,7 @@ import {
 import { executionTaskActionIsAdmitted } from "../core/execution";
 import {
   entitledExecutionContinuation,
+  executionBlockerResolved,
   executionRecoveryBudgetIsExhausted,
   executionTaskIsEligible,
   isPostSignoffRole,
@@ -99,6 +100,7 @@ export const prepareExecutionBinding = async (
   approval: Approval,
   role: Exclude<RunRole, "STAGE">,
   qa: boolean,
+  admission: "START" | "RESUME" | "SUBMIT" | "REFILL" | "AUTOMATIC" = "AUTOMATIC",
 ): Promise<(run: Run) => void> => {
   const history = runHistoryForTask(runtime, task.id);
   const root = findTaskInstructionBindingRoot(runtime, history);
@@ -128,8 +130,24 @@ export const prepareExecutionBinding = async (
       });
     };
   }
-  if (history.length > 0 && !qa)
-    throw new TypeError("historical execution cannot be automatically rebound");
+  const last = history.at(-1);
+  if (last !== undefined) {
+    if (admission === "AUTOMATIC" || (admission === "SUBMIT" && (!qa || role !== "REVIEWER")))
+      throw new TypeError("historical execution requires independent admission");
+    const events = history.flatMap((value) => listRunEvents(runtime, value.id));
+    const latest = events.filter((value) => value.runId === last.id);
+    if (executionRecoveryBudgetIsExhausted(last, history, latest, priorSemanticRepairClassifications(runtime, task.id)))
+      throw new TypeError("historical execution recovery budget exhausted");
+    // Ordinary Resume returns a resolved terminal block to TODO. QA and
+    // continuation failures require their own explicit successor entitlement.
+    if (admission === "REFILL" && (
+      task.state !== "TODO" || role !== "BUILDER" || qa ||
+      !executionBlockerResolved({ taskId: task.id, history, materialFresh: true }) ||
+      latest.some((entry) => entry.event.tag === "EXECUTION_CONTINUATION_FAILED") ||
+      linkedSubmission(last, history, events, loadCandidateReviewEvents(runtime.database, approval.id)) !== null
+    ))
+      throw new TypeError("historical predecessor does not admit ordinary refill");
+  }
   const instructions = readAgentInstructionsState(runtime.stateRoot);
   const concernIds = task.concernIds ?? [];
   const methods = resolveTaskInstructionMethods({
@@ -141,6 +159,8 @@ export const prepareExecutionBinding = async (
   await requireAvailableProjectModel(runtime, selected.model);
   return (run) => {
     requireOwner(run);
+    if (last !== undefined && findTaskInstructionBindingRoot(runtime, history) !== null)
+      throw new TypeError("task binding changed during admission");
     if (readAgentInstructionsState(runtime.stateRoot).sha256 !== instructions.sha256)
       throw new TypeError("Project instructions changed during task admission");
     recordInstructionBinding(runtime, run, {
@@ -414,7 +434,7 @@ export const startExactExecutionTask = async (
 
   await verifyInitialSignedTaskSpecification(runtime, approval, task);
   const context = await approvalContext(runtime, approval, task, "BUILDER");
-  const bind = await prepareExecutionBinding(runtime, workItem, task, approval, "BUILDER", false);
+  const bind = await prepareExecutionBinding(runtime, workItem, task, approval, "BUILDER", false, "START");
   const run = withTransaction(runtime.database, () => {
     const currentWorkItem = getWorkItem(runtime, workItem.id);
     if (currentWorkItem.stage !== "EXECUTION" || currentWorkItem.status !== "ACTIVE") {
@@ -662,10 +682,9 @@ export const startEligibleTask = async (
     if (workItem.status !== "ACTIVE" || currentApprovalForWorkItem(runtime, workItem.id)?.id !== approval.id) continue;
     if (workItem.stage === "AWAITING_ACCEPTANCE") {
       const history = loadCandidateReviewEvents(runtime.database, approval.id);
-      const request = history.findLast((value) => value.event.tag === "QA_REVIEW_REQUESTED");
-      const submission = history.findLast((value) => value.event.tag === "SUBMIT");
-      const queuedEntry =
-        request?.event.tag === "QA_REVIEW_REQUESTED" ? request : submission?.event.tag === "SUBMIT" ? submission : null;
+      const queuedEntry = history.findLast(
+        (value) => value.event.tag === "QA_REVIEW_REQUESTED" || value.event.tag === "SUBMIT",
+      ) ?? null;
       if (
         queuedEntry === null ||
         history.some((value) => value.event.tag === "REVIEW_COMPLETED" && value.event.submissionId === queuedEntry.id)
@@ -698,8 +717,8 @@ export const startEligibleTask = async (
           // defect, not an invalid signed specification; retained SUBMIT drains
           // its original lineage only.
           if (
-            submission?.id === queuedId &&
-            (await returnInvalidInitialSpecification(runtime, workItem, approval, task, submission))
+            queuedEntry.event.tag === "SUBMIT" &&
+            (await returnInvalidInitialSpecification(runtime, workItem, approval, task, queuedEntry))
           )
             return null;
         } catch (error) {
@@ -723,7 +742,10 @@ export const startEligibleTask = async (
         let context: ResolvedContext;
         let bind: (run: Run) => void;
         try {
-          bind = await prepareExecutionBinding(runtime, workItem, task, approval, "REVIEWER", true);
+          bind = await prepareExecutionBinding(
+            runtime, workItem, task, approval, "REVIEWER", true,
+            queuedEntry.event.tag === "SUBMIT" && queuedEntry.actor !== null ? "SUBMIT" : "AUTOMATIC",
+          );
           context = await prepareQueuedCandidateReviewContext(runtime, proof, queued);
         } catch (error) {
           rethrowUnprovedInfrastructureFailure(runtime, error);
@@ -791,7 +813,7 @@ export const startEligibleTask = async (
         let bind: (run: Run) => void;
         try {
           context = await approvalContext(runtime, approval, task, "BUILDER");
-          bind = await prepareExecutionBinding(runtime, workItem, task, approval, "BUILDER", false);
+          bind = await prepareExecutionBinding(runtime, workItem, task, approval, "BUILDER", false, "REFILL");
         } catch (error) {
           rethrowUnprovedInfrastructureFailure(runtime, error);
           refusedTaskIds.add(task.id);
