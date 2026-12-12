@@ -5,7 +5,6 @@ import {
   mkdirSync,
   readFileSync,
   writeFileSync,
-  appendFileSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -1940,7 +1939,7 @@ const waitEvent = async (
       );
     return null;
   });
-const launch = (value: unknown, queued = false) => {
+const launch = (value: unknown) => {
   const scenario = driveScenarioSchema.parse(value);
   const name = "case-" + crypto.randomUUID(),
     dir = join(harness, name);
@@ -1958,8 +1957,7 @@ const launch = (value: unknown, queued = false) => {
     join(dir, "scenario.json"),
     JSON.stringify({ ...scenario, autoSettle: scenario.fault === undefined }),
   );
-  if (queued) appendFileSync(join(harness, "case-queue"), name + "\n");
-  else writeFileSync(join(harness, "active-case"), name + "\n");
+  writeFileSync(join(harness, "active-case"), name + "\n");
   const child = Bun.spawn(
     ["bun", resolve("tests/opencode-drive-controller.ts")],
     {
@@ -1968,7 +1966,7 @@ const launch = (value: unknown, queued = false) => {
         PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT: driveRoot,
         ORDER_SD20_BACKEND_ENDPOINT: endpoints.backend,
         ORDER_DRIVE_SCENARIO_ROOT: dir,
-        ORDER_DRIVE_QUEUED: queued ? "1" : "0",
+        ORDER_DRIVE_QUEUED: "0",
       },
       stdout: "ignore",
       stderr: "inherit",
@@ -2975,7 +2973,7 @@ try {
           const firstFeedback = "Retain the exact export requirement.";
           const secondFeedback = "Record the rendered adopted proposition in the Research document.";
           const firstReply = "The exact export requirement is retained; the revision will record it.";
-          const drive = launch({
+          const drive = launchRegistered({
             ...turn("Order lifecycle stage: " + stage, stage === "R1"
               ? [{tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: questionText}]
               : proposalEvents(markdown)),
@@ -2989,6 +2987,7 @@ try {
               turn('"tag":"HUMAN_INPUT_RECEIVED","text":' + JSON.stringify(secondFeedback), proposalEvents(markdown)),
             ] : [],
           });
+          await drive.register(operator);
           const feedback: RunEvent[] = [];
           let rejected: RunEvent | null = null;
           if (stage === "R1") {
@@ -3044,7 +3043,7 @@ try {
           await review.getByRole("button", {name: "Back to workflow attempt", exact: true}).click();
           // The conformance turn is launched before consent: ACCEPT admits it in
           // the same durable transaction and the browser never submits it.
-          const conformanceDrive = launch({
+          const conformanceDrive = launchRegistered({
             ...turn("Order lifecycle stage: " + stage, [{
               tag: "AGENT_MESSAGE_FINAL",
               text: "Exact adopted output " + path + " at " + hash(markdown) +
@@ -3075,6 +3074,7 @@ try {
             return null;
           });
           seenRuns.add(conformance.id);
+          await conformanceDrive.register(conformance);
           const conformanceHistory = await wait("conformance completion " + stage, async () => {
             const history = await events(conformance);
             return history.some(event => event.event.tag === "CONFORMANCE_PASSED") &&
@@ -7183,7 +7183,8 @@ CREATE TABLE candidateReviewEvents (
         caseScope === "full" ||
         caseScope === "execution"
       ) {
-        writeFileSync(join(harness, "case-queue"), "");
+        // The previous single-case selector would shadow exact execution claims.
+        rmSync(join(harness, "active-case"), {force: true});
         const edit = (from: number, to: number) => ({
           tool: "edit",
           input: {
@@ -7217,7 +7218,7 @@ CREATE TABLE candidateReviewEvents (
           finalEvents: unknown[],
           continuations: unknown[] = [],
         ) =>
-          launch(
+          launchRegistered(
             {
               role,
               task,
@@ -7228,7 +7229,6 @@ CREATE TABLE candidateReviewEvents (
               finalEvents,
               continuations,
             },
-            true,
           );
         const builder = executionCase(
           "BUILDER",
@@ -7302,9 +7302,20 @@ CREATE TABLE candidateReviewEvents (
         });
         assert(firstTick?.result === "STARTED" && firstTick.executionTaskId === task.id,
           "signed task did not start at the first armed tick: " + JSON.stringify(firstTick));
-        const executionTraces = await Promise.all(
-          [builder, remediator, reviewer].map(settle),
-        );
+        const executionTraces = [];
+        for (const drive of [builder, remediator, reviewer]) {
+          const selected = await wait("signed " + drive.scenario.role + " Run", async () => {
+            const owners = (await runs(work)).filter(row =>
+              row.executionTaskId === task.id && row.role === drive.scenario.role);
+            assert(owners.length <= 1, "ambiguous signed " + drive.scenario.role + " Run");
+            return owners[0] ?? null;
+          });
+          await drive.register(selected, approval.id);
+          executionTraces.push(await settle(drive));
+        }
+        assert(executionTraces.length === 3 &&
+          [builder, remediator, reviewer].every(drive => existsSync(join(drive.dir, "session-readback.json")) &&
+            existsSync(join(drive.dir, "settled"))), "unclaimed or unsettled execution scenario");
         const executionRuns = (await runs(work)).filter(
           (run) => run.executionTaskId === task.id,
         );
@@ -7837,14 +7848,6 @@ CREATE TABLE candidateReviewEvents (
         await failure(escape, await begin(escape), "OC-39");
       } finally {
         rmSync(join(target, "escape"), { recursive: true, force: true });
-      }
-      // The queue is reserved for the exact execution roles above; STAGE again
-      // selects an isolated single provider case. Scopes without queued
-      // execution producers never create the queue file.
-      const caseQueue = join(harness, "case-queue");
-      if (existsSync(caseQueue)) {
-        assert(readFileSync(caseQueue, "utf8") === "", "unexpected unused execution scenario");
-        rmSync(caseQueue);
       }
       const waitingCase = () =>
         launch({

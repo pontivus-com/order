@@ -1,4 +1,4 @@
-name: Order rendered transitions and signed dispatch
+name: Order exact provider handoffs
 on:
   push:
     branches: [release/v0.6.0]
