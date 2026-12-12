@@ -126,7 +126,8 @@ export const ModelRuntimeSettings = ({
       ? null
       : exactInstalledProject(configQuery.data.config, repositoriesQuery.data, projectId, repositoryRoot);
   const exactProject = installed?.status === "READY" ? installed : null;
-  const editable = exactProject !== null && config !== null;
+  const editable = exactProject !== null && config !== null && !stateQuery.isError &&
+    !repositoriesQuery.isError && !configQuery.isError;
 
   const [selection, setSelection] = useState("");
   const [loadedSha, setLoadedSha] = useState<Sha256 | null>(null);
@@ -174,7 +175,7 @@ export const ModelRuntimeSettings = ({
           ...config.projectSettings.filter(
             (row) => !(row.projectId === projectId && row.repositoryRoot === repositoryRoot),
           ),
-          { ...(projectRow ?? emptyRow(projectId, repositoryRoot)), defaultModel: model },
+          { ...(projectRow ?? emptyRow(projectId, repositoryRoot)), defaultModel: model ?? null },
         ],
       });
       return await saveConfiguration(queryClient, next, loadedSha, () => setUncertain(true));
@@ -279,7 +280,7 @@ export const ModelRuntimeSettings = ({
           action={<WorkbenchAction label="Reload project configuration" onClick={reloadCurrentConfiguration} />}
         />
       ) : null}
-      {state === null ? <WorkbenchState kind="loading" title="Loading Project configuration…" /> : null}
+      {stateQuery.isPending ? <WorkbenchState kind="loading" title="Loading Project configuration…" /> : null}
       {modelsQuery.isPending ? <WorkbenchState kind="loading" title="Loading available models…" /> : null}
       {dirty && observing ? <WorkbenchState kind="loading" title="Checking provider before saving…" /> : null}
       {modelsQuery.error ? (

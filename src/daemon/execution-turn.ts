@@ -27,7 +27,6 @@ import {
 import { routeApprovalStale, routeValidationFailure } from "../core/lifecycle.ts";
 import { workItemKindForSchema } from "../core/work-item-source.ts";
 import { type CandidateCapture, captureCandidate, replayAndVerifyCandidate } from "../shell/candidate-workspace.ts";
-import { readOrderConfig } from "../shell/config.ts";
 import {
   productiveInvocationFailure,
   productiveInvocationFailureClassification,
@@ -118,27 +117,6 @@ const renderableInstructionMethod = (method: BoundInstructionMethod): Instructio
   prompt: method.prompt,
   skills: method.skills,
 });
-
-/**
- * The exact admitted Run Project's v5 external-reference grant. Both fence
- * parts come from the Run's WorkItem (ProjectId and canonical Git root); an
- * installation-global or other Project's roots are never consulted. An absent
- * grant is fail-closed empty access, never an installation-global or
- * foreign-Project fallback.
- */
-const projectReferenceRootsForRun = (runtime: CoordinatorRuntime, workItem: WorkItem): readonly string[] => {
-  const config = readOrderConfig(runtime.stateRoot);
-  const grants = config.projectReferences.filter(
-    (grant) => grant.projectId === workItem.projectId && grant.repositoryRoot === workItem.repositoryRoot,
-  );
-  if (grants.length > 1) {
-    throw productiveInvocationFailure(
-      "PRECONDITION_FAILED",
-      new TypeError(`Run Project ${workItem.projectId} has ambiguous v5 reference grants`),
-    );
-  }
-  return grants[0]?.referenceRoots ?? [];
-};
 
 export const executionPrompt = async (
   workItem: WorkItem,
@@ -356,7 +334,7 @@ export const startProviderForExecutionRun = async (
     run.role,
     task,
     context.artifacts,
-    projectReferenceRootsForRun(runtime, workItem),
+    [], // External directories are a STAGE-only grant.
     protectedPaths,
     retainedModel,
   );
@@ -460,7 +438,6 @@ export const executeMutatingRun = async (
   let diagnosticEvidence: readonly EvidenceRef[] = [];
   let providerPhase = false;
   try {
-    const referenceRoots = projectReferenceRootsForRun(runtime, workItem);
     const failure =
       run.role === "REMEDIATOR" && run.triggerEventId !== null ? getRunEvent(runtime, run.triggerEventId) : undefined;
     const review =
@@ -550,7 +527,7 @@ export const executeMutatingRun = async (
         triggerId,
         run.role,
         task,
-        referenceRoots,
+        [],
         turnPrompt,
         selectedModel,
         (record, stderr) => {
@@ -913,7 +890,6 @@ export const executeReviewerRun = async (
   let reviewOutcome: "PASS" | "FAIL" | null = null;
   let diagnosticEvidence: readonly EvidenceRef[] = [];
   try {
-    const referenceRoots = projectReferenceRootsForRun(runtime, workItem);
     const prompt = await executionPrompt(
       workItem,
       "REVIEWER",
@@ -961,7 +937,7 @@ export const executeReviewerRun = async (
       v3.id,
       "REVIEWER",
       task,
-      referenceRoots,
+      [],
       prompt,
       selectedModel,
       (record, stderr) => {

@@ -822,8 +822,8 @@ const routeApi = async (
     // target there is no per-Project projection to return and no global fallback.
     const projectId = url.searchParams.get("projectId");
     const repositoryRoot = url.searchParams.get("repositoryRoot");
-    if (projectId === null && repositoryRoot === null) return jsonResponse(state);
-    if (projectId === null || repositoryRoot === null)
+    if (url.searchParams.size === 0) return jsonResponse(state);
+    if (url.searchParams.size !== 2 || projectId === null || repositoryRoot === null)
       throw badRequest("agent-instructions readiness requires both projectId and repositoryRoot");
     const target = await parseRequest(() => ({
       projectId: ProjectIdSchema.parse(projectId),

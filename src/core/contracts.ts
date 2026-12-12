@@ -2240,8 +2240,7 @@ export type InstructionPrompt = Readonly<z.infer<typeof InstructionPromptSchema>
 export type InstructionAssignment = Readonly<z.infer<typeof InstructionAssignmentSchema>>;
 
 // P6 §35.12: an exact conditional is either a Project-only pair or a
-// manifest-concern triple. The shipped v1/v2 document keeps its triple-only
-// grammar; the productive v3 branch admits both without mutating old bytes.
+// manifest-concern triple. Both are part of the current v3 grammar.
 export const ProjectOnlyConditionalSchema = z.strictObject({
   skillId: NonEmptyNoNulStringSchema,
   projectId: ProjectIdSchema,
@@ -2302,6 +2301,10 @@ const refineProjectInstructionConfig = (
       if (!skillIds.has(id)) ctx.addIssue({ code: "custom", message: `unresolved required skill ${id}` });
     }
   }
+  for (const assignment of value.assignments)
+    for (const conditional of assignment.conditional)
+      if (!skillIds.has(conditional.skillId))
+        ctx.addIssue({ code: "custom", message: "unresolved template conditional skill" });
   const projectIds = new Set(value.projectSettings.map((settings) => settings.projectId));
   if (projectIds.size !== value.projectSettings.length) {
     ctx.addIssue({ code: "custom", message: "duplicate projectSettings projectId" });
@@ -2326,14 +2329,16 @@ const refineProjectInstructionConfig = (
         ctx.addIssue({ code: "custom", message: `project key has no admitted template: ${key}` });
       }
     }
-    const overridePromptIds = new Set(settings.promptOverrides.map((entry) => entry.id));
-    const overrideSkillIds = new Set(settings.skillOverrides.map((entry) => entry.id));
+    for (const override of settings.promptOverrides)
+      if (!promptIds.has(override.id)) ctx.addIssue({ code: "custom", message: "unknown Project prompt override" });
+    for (const override of settings.skillOverrides)
+      if (!skillIds.has(override.id)) ctx.addIssue({ code: "custom", message: "unknown Project skill override" });
     for (const assignment of settings.assignmentOverrides) {
-      if (!promptIds.has(assignment.promptId) && !overridePromptIds.has(assignment.promptId)) {
+      if (!promptIds.has(assignment.promptId)) {
         ctx.addIssue({ code: "custom", message: `unresolved project step prompt ${assignment.promptId}` });
       }
       for (const id of assignment.required) {
-        if (!skillIds.has(id) && !overrideSkillIds.has(id)) {
+        if (!skillIds.has(id)) {
           ctx.addIssue({ code: "custom", message: `unresolved project required skill ${id}` });
         }
       }
@@ -2341,7 +2346,7 @@ const refineProjectInstructionConfig = (
         if (conditional.projectId !== settings.projectId) {
           ctx.addIssue({ code: "custom", message: "conditional projectId must equal the enclosing Project" });
         }
-        if (!skillIds.has(conditional.skillId) && !overrideSkillIds.has(conditional.skillId)) {
+        if (!skillIds.has(conditional.skillId)) {
           ctx.addIssue({ code: "custom", message: `unresolved project conditional skill ${conditional.skillId}` });
         }
       }

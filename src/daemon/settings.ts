@@ -1,13 +1,12 @@
 import {
   AbsoluteDirectoryPathSchema,
   type AgentInstructionsConfigV3,
-  AgentInstructionsConfigV3Schema,
+  instructionAssignmentKey,
   type ConnectedRepositoryState,
   type ConnectRepository,
   ConnectRepositorySchema,
   type DisconnectRepository,
   type InstallationReadiness,
-  type InstructionAssignmentModelRef,
   type MigrateWorkItemDocumentRoot,
   MigrateWorkItemDocumentRootSchema,
   type OpenCodeModelRef,
@@ -17,7 +16,6 @@ import {
   type ProjectId,
   ProjectReferenceSchema,
   type ProjectWorkflowSettings,
-  ProjectWorkflowSettingsSchema,
   type Sha256,
   type UpdateRepositoryGitIdentity,
   UpdateRepositoryGitIdentitySchema,
@@ -209,9 +207,9 @@ const readReadyRoots = (config: OrderConfigV5) => readyRepositoryRoots(config);
  * plus the exact ProjectId its validated manifest declares. A ProjectId reused
  * from another root cannot match, and a disconnected/ATTENTION root is absent.
  */
-const readyProjectRegistry = async (config: OrderConfigV5): Promise<Map<ProjectId, string>> => {
+const readyProjectRegistry = async (config: OrderConfigV5, runtime?: CoordinatorRuntime): Promise<Map<ProjectId, string>> => {
   const ready = new Map<ProjectId, string>();
-  for (const state of await readConnectedStates(config)) {
+  for (const state of await readConnectedStates(config, runtime)) {
     if (state.status === "READY" && state.projectId !== null && !ready.has(state.projectId)) {
       ready.set(state.projectId, state.repositoryRoot);
     }
@@ -241,42 +239,34 @@ const assertReadyProjectRow = (
  * is renamed; it stays inactive and is never silently rewritten.
  */
 export const validateInstructionSelectors = async (
-  config: OrderConfigV5,
+  ready: ReadonlyMap<ProjectId, string>,
   current: AgentInstructionsConfigV3,
   proposed: AgentInstructionsConfigV3,
 ): Promise<void> => {
-  const ready = await readyProjectRegistry(config);
-  const retained = new Set<string>();
-  for (const assignment of current.assignments)
-    for (const selector of assignment.conditional) retained.add(selectorKey(selector));
-  for (const row of current.projectSettings)
-    for (const override of row.assignmentOverrides)
-      for (const selector of override.conditional) retained.add(selectorKey(selector));
-
-  const proposedSelectors: readonly { selector: ConditionalSelector; enclosingRoot: string | null }[] = [
-    ...proposed.assignments.flatMap((assignment) =>
-      assignment.conditional.map((selector) => ({ selector: selector as ConditionalSelector, enclosingRoot: null })),
-    ),
-    ...proposed.projectSettings.flatMap((row) =>
-      row.assignmentOverrides.flatMap((override) =>
-        override.conditional.map((selector) => ({
-          selector: selector as ConditionalSelector,
-          enclosingRoot: row.repositoryRoot,
-        })),
-      ),
-    ),
-  ];
+  // Retention belongs to the same Project, root and assignment. Moving an
+  // existing pair or triple to a different assignment is a new admission.
+  const proposedSelectors = proposed.projectSettings.flatMap((row) => {
+    const prior = current.projectSettings.find((saved) =>
+      saved.projectId === row.projectId && saved.repositoryRoot === row.repositoryRoot);
+    return row.assignmentOverrides.flatMap((override) => {
+      const previous = prior?.assignmentOverrides.find((entry) =>
+        instructionAssignmentKey(entry) === instructionAssignmentKey(override));
+      const retained = new Set(previous?.conditional.map(selectorKey));
+      return override.conditional
+        .filter((selector) => !retained.has(selectorKey(selector)))
+        .map((selector) => ({ selector: selector as ConditionalSelector, enclosingRoot: row.repositoryRoot }));
+    });
+  });
 
   const manifests = new Map<string, Awaited<ReturnType<typeof loadValidatedProjectManifest>>>();
   for (const { selector, enclosingRoot } of proposedSelectors) {
-    if (retained.has(selectorKey(selector))) continue;
     const readyRoot = ready.get(selector.projectId as ProjectId);
     if (readyRoot === undefined) {
       throw new TypeError(
         `conditional instruction selector requires a configured READY project: ${selector.projectId}`,
       );
     }
-    if (enclosingRoot !== null && enclosingRoot !== readyRoot) {
+    if (enclosingRoot !== readyRoot) {
       throw new TypeError(
         `conditional instruction selector requires the exact canonical Git root: ${selector.projectId}`,
       );
@@ -303,6 +293,14 @@ const changedProjectRows = (
   current: AgentInstructionsConfigV3,
   proposed: AgentInstructionsConfigV3,
 ): readonly ProjectWorkflowSettings[] => {
+  if (JSON.stringify(current.prompts) !== JSON.stringify(proposed.prompts) ||
+      JSON.stringify(current.assignments) !== JSON.stringify(proposed.assignments))
+    throw new TypeError("Edit workflow templates through Project configuration");
+  for (const saved of current.projectSettings) {
+    if (!proposed.projectSettings.some((row) =>
+        row.projectId === saved.projectId && row.repositoryRoot === saved.repositoryRoot))
+      throw new TypeError("Saved Project settings cannot be discarded or rebound to another repository");
+  }
   const prior = new Map(current.projectSettings.map((row) => [row.projectId, row]));
   return proposed.projectSettings.filter((row) => {
     const saved = prior.get(row.projectId);
@@ -317,20 +315,24 @@ const assertRowsAdmitted = (
   for (const row of rows) assertReadyProjectRow(registry, row.projectId, row.repositoryRoot);
 };
 
-const assertRowModelsAvailable = (
+const changedModelSelections = (
+  current: AgentInstructionsConfigV3,
   rows: readonly ProjectWorkflowSettings[],
-  models: readonly OpenCodeModelRef[],
-): void => {
+): readonly OpenCodeModelRef[] => {
+  const changed: OpenCodeModelRef[] = [];
+  const collect = (model: OpenCodeModelRef | null, previous?: OpenCodeModelRef | null) => {
+    if (model !== null && (model.providerID !== previous?.providerID || model.id !== previous?.id))
+      changed.push(model);
+  };
   for (const row of rows) {
-    const selected = [row.defaultModel, ...row.assignmentModels.map((entry) => entry.model)].filter(
-      (model): model is OpenCodeModelRef => model !== null,
-    );
-    for (const model of selected) {
-      if (!models.some((entry) => entry.providerID === model.providerID && entry.id === model.id)) {
-        throw new TypeError("selected OpenCode model is not currently available");
-      }
-    }
+    const prior = current.projectSettings.find((saved) =>
+      saved.projectId === row.projectId && saved.repositoryRoot === row.repositoryRoot);
+    collect(row.defaultModel, prior?.defaultModel);
+    for (const assignment of row.assignmentModels)
+      collect(assignment.model, prior?.assignmentModels.find((entry) =>
+        instructionAssignmentKey(entry) === instructionAssignmentKey(assignment))?.model);
   }
+  return changed;
 };
 
 /** Validate and persist a whole-document instruction edit under the existing Settings exclusion. */
@@ -367,12 +369,17 @@ export const saveAgentInstructionsExpected = async (
     }
     const changed = changedProjectRows(current.configuration, input.configuration);
 
-    // First async preflight: the live READY registry and exact manifest concerns.
-    assertRowsAdmitted(await readyProjectRegistry(loadedConfig.config), changed);
-    await validateInstructionSelectors(loadedConfig.config, current.configuration, input.configuration);
+    const requireProjectEdits = async () => {
+      if (changed.length === 0) return;
+      const registry = await readyProjectRegistry(loadedConfig.config, runtime);
+      assertRowsAdmitted(registry, changed);
+      await validateInstructionSelectors(registry, current.configuration, input.configuration);
+    };
+    await requireProjectEdits();
 
     // Second async preflight: the common account/provider catalog.
-    if (changed.length !== 0) {
+    const selections = changedModelSelections(current.configuration, changed);
+    if (selections.length !== 0) {
       const account = await openCodeAccountState(runtime);
       if (
         account.activeAccountId === null ||
@@ -380,7 +387,11 @@ export const saveAgentInstructionsExpected = async (
       ) {
         throw new TypeError("selected OpenCode model requires a usable active account");
       }
-      assertRowModelsAvailable(changed, await availableOpenCodeModels(owner));
+      const models = await availableOpenCodeModels(owner);
+      for (const model of selections) {
+        if (!models.some((entry) => entry.providerID === model.providerID && entry.id === model.id))
+          throw new TypeError("selected OpenCode model is not currently available");
+      }
       const confirmed = await openCodeAccountState(runtime);
       if (
         confirmed.activeAccountId !== account.activeAccountId ||
@@ -392,8 +403,7 @@ export const saveAgentInstructionsExpected = async (
 
     // Re-prove every admission after the awaits: no changed row may become
     // effective against a stale registry, config, account or instruction SHA.
-    assertRowsAdmitted(await readyProjectRegistry(loadedConfig.config), changed);
-    await validateInstructionSelectors(loadedConfig.config, current.configuration, input.configuration);
+    await requireProjectEdits();
     const confirmedConfig = readOrderConfigState(runtime.stateRoot);
     if (
       owner.current !== runtime ||
@@ -416,51 +426,6 @@ export const saveAgentInstructionsExpected = async (
   } finally {
     owner.settingsMutationActive = false;
   }
-};
-
-/** One exact Project model row mutation; the only productive model writer. */
-export type ProjectModelMutation = Readonly<{
-  projectId: ProjectId;
-  repositoryRoot: string;
-  expectedInstructionSha256: Sha256;
-  defaultModel?: OpenCodeModelRef | null;
-  assignmentModels?: readonly InstructionAssignmentModelRef[];
-}>;
-
-export const setProjectModel = async (
-  owner: CoordinatorRuntimeOwner,
-  input: ProjectModelMutation,
-): Promise<ProjectAgentInstructionsState> => {
-  const current = agentInstructionsState(owner);
-  const repositoryRoot = AbsoluteDirectoryPathSchema.parse(input.repositoryRoot);
-  const index = current.configuration.projectSettings.findIndex(
-    (row) => row.projectId === input.projectId && row.repositoryRoot === repositoryRoot,
-  );
-  const base: ProjectWorkflowSettings =
-    index < 0
-      ? ProjectWorkflowSettingsSchema.parse({
-          projectId: input.projectId,
-          repositoryRoot,
-          defaultModel: null,
-          assignmentOverrides: [],
-          assignmentModels: [],
-          promptOverrides: [],
-          skillOverrides: [],
-        })
-      : current.configuration.projectSettings[index]!;
-  const row = ProjectWorkflowSettingsSchema.parse({
-    ...base,
-    ...(input.defaultModel === undefined ? {} : { defaultModel: input.defaultModel }),
-    ...(input.assignmentModels === undefined ? {} : { assignmentModels: input.assignmentModels }),
-  });
-  const projectSettings = [...current.configuration.projectSettings];
-  if (index < 0) projectSettings.push(row);
-  else projectSettings[index] = row;
-  const configuration = AgentInstructionsConfigV3Schema.parse({ ...current.configuration, projectSettings });
-  return saveAgentInstructionsExpected(owner, {
-    configuration,
-    expectedSha256: input.expectedInstructionSha256,
-  });
 };
 
 const assertNoOverlap = (repositories: readonly string[], references: readonly string[]): void => {
@@ -852,7 +817,7 @@ export const setProjectReferenceRoots = async (
       throw new TypeError("Order configuration changed since it was loaded");
     }
     const repositoryRoot = AbsoluteDirectoryPathSchema.parse(input.repositoryRoot);
-    assertReadyProjectRow(await readyProjectRegistry(current.config), input.projectId, repositoryRoot);
+    assertReadyProjectRow(await readyProjectRegistry(current.config, runtime), input.projectId, repositoryRoot);
 
     const references = proveConfiguredDirectoryRoots(input.referenceRoots);
     const otherGrants = current.config.projectReferences
@@ -879,7 +844,7 @@ export const setProjectReferenceRoots = async (
     const proposed = OrderConfigV5Schema.parse({ ...current.config, projectReferences });
 
     const requireCandidate = async (): Promise<void> => {
-      const registry = await readyProjectRegistry(proposed);
+      const registry = await readyProjectRegistry(proposed, runtime);
       assertReadyProjectRow(registry, input.projectId, repositoryRoot);
       const observed = (await readConnectedStates(proposed)).find((state) => state.repositoryRoot === repositoryRoot);
       if (observed?.status !== "READY" || observed.projectId !== input.projectId) {

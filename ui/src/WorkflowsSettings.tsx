@@ -215,7 +215,7 @@ export const WorkflowsSettings = ({
   const pendingAdd = requiredSkillChoice !== "" || skillChoice !== "" || concernChoice !== "";
   const committableDirty = editorDirty || draft !== null;
   const dirty = committableDirty || conditionalEdit !== null || pendingAdd;
-  const readOnly = exactProject === null;
+  const readOnly = exactProject === null || stateQuery.isError || configQuery.isError || repositoriesQuery.isError;
   const blocked = saving || conflict || uncertain || readOnly;
 
   const availableModels = modelsQuery.data ?? [];
@@ -811,7 +811,7 @@ export const WorkflowsSettings = ({
 
   const content =
     state === null ? (
-      <WorkbenchState kind="loading" title="Loading Project configuration…" />
+      stateQuery.isPending ? <WorkbenchState kind="loading" title="Loading Project configuration…" /> : null
     ) : activeAssignment === null || promptId === null ? (
       <WorkbenchState kind="empty" title="Select a workflow assignment" />
     ) : (
