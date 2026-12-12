@@ -5235,7 +5235,7 @@ p6 = []
           throw new Error("predecessor approval is absent: " + key);
         return value;
       };
-      const buildV4 = (stateRoot: string): void => {
+      const buildPredecessor = (stateRoot: string, version: 4 | 5): void => {
         const database = new Database(join(stateRoot, "order.sqlite3"), {
           create: true,
           strict: true,
@@ -5245,7 +5245,9 @@ p6 = []
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;",
           );
           database.exec(predecessorV4Schema);
-          database.exec("PRAGMA user_version = 4;");
+          if (version === 5)
+            database.exec(`ALTER TABLE artifactRefs ADD COLUMN ${migrationSqlite.orderSourceColumnSql}`);
+          database.exec("PRAGMA user_version = " + version);
           const insertWork = database.query(
             "INSERT INTO workItems(id,projectId,repositoryRoot,title,origin,stage,status,outcome,concernIdsJson,archived,createdAt) VALUES (?1,'migration-fixture',?2,?3,'origin',?4,?5,?6,'[\"shell\"]',?7,?8)",
           );
@@ -5461,6 +5463,40 @@ p6 = []
             migrationStartedAt,
             migrationCanonical.canonicalJson(pendingProposal),
           );
+          // Only the independent v5 fixture has pre-existing v1 binding evidence.
+          // No model claim or provider invocation is inferred for these Runs.
+          if (version === 5) {
+            for (const [index, key, stage, task] of [
+              [1, "completed", "EXECUTION", 1],
+              [2, "acceptance", "EXECUTION", 3],
+              [3, "interrupted", "R1", null],
+              [4, "adoption", "R2", null],
+            ] as const) {
+              const runId = RunIdSchema.parse(migrationId("run", index));
+              const markdown = "# Historical " + stage + " fixture\n";
+              const prompt = { id: "fixture", markdown, sha256: hash(markdown) };
+              const methods = (task === null ? ["STAGE"] : ["BUILDER", "REVIEWER"]).flatMap(role =>
+                (task === null ? [false] : [false, true]).map(qa => ({
+                  kind: "CHANGE", stage, role, qa, prompt, skills: [],
+                })),
+              );
+              const bytes = new TextEncoder().encode(canonicalJson({
+                version: 1, runId, workItemId: migrationStateFor(key).id,
+                approvalId: task === null ? null : migrationApprovalFor(key).id,
+                executionTaskId: task === null ? null : migrationId("task", task),
+                baselineCommit: migrationHead, configurationSha256: hash(canonicalJson(methods)),
+                origin: task === null ? "NEW_STAGE" : "NEW_TASK",
+                legacyPredecessorRunId: null, legacyTriggerEventId: null, methods,
+              }) + "\n");
+              const relativePath = "instructions/binding.json";
+              const sha256 = runtime.writeRunEvidenceBytes(stateRoot, runId, relativePath, bytes);
+              insertEvent.run(migrationId("event", 5 + index), runId, index === 4 ? 3 : 2,
+                migrationStartedAt, canonicalJson(RunEventPayloadSchema.parse({
+                  tag: "PROVIDER_DIAGNOSTICS_RECORDED",
+                  evidence: [{ relativePath, sha256, mediaType: "application/json" }],
+                })));
+            }
+          }
           const insertReview = database.query(
             "INSERT INTO candidateReviewEvents(id,approvalId,sequence,occurredAt,actor,eventJson) VALUES (?1,?2,1,?3,NULL,?4)",
           );
@@ -5540,7 +5576,8 @@ p6 = []
               .get(),
           ).value,
         );
-      buildV4(migrationState);
+      buildPredecessor(migrationState, 4);
+      const originalV4 = byteHash(readFileSync(migrationDbPath));
       const versionBefore = Number(
         migrationRow(
           (() => {
@@ -5630,25 +5667,52 @@ p6 = []
       const converter: typeof import("../src/installer/legacy-conversion.ts") =
         await import(installed("src/installer/legacy-conversion.ts"));
       // The converter verifies repository membership before reading Run history.
-      config.writeOrderConfig(
-        migrationState,
-        config.buildOrderConfig([migrationProject], [
-          {
-            projectId: migrationProjectId,
-            repositoryRoot: migrationProject,
-            referenceRoots: [],
-          },
-        ]),
-      );
-      const v5 = migrationInstallerDb.observeInstallerDatabaseCandidates(archive, true, undefined, true);
-      await converter.migrateDatabaseV5ToV6(archive, v5, (path, _created, expected) => {
-        assert(Buffer.from(readFileSync(path)).equals(expected), "historical carrier bytes changed");
+      const projectConfig = config.buildOrderConfig([migrationProject], [
+        { projectId: migrationProjectId, repositoryRoot: migrationProject, referenceRoots: [] },
+      ]);
+      config.writeOrderConfig(migrationState, projectConfig);
+      const unbound = migrationInstallerDb.observeInstallerDatabaseCandidates(archive, true, undefined, true);
+      let refusal = "";
+      try {
+        await converter.migrateDatabaseV5ToV6(archive, unbound, () => {
+          throw new Error("unbound history published evidence");
+        });
+      } catch (error) {
+        refusal = error instanceof Error ? error.message : String(error);
+      }
+      assert(refusal.startsWith("BLOCK_UNPROVABLE:") &&
+        refusal.endsWith("expected exactly one binding or reference for " + migrationId("run", 1)), refusal);
+      assert(!existsSync(runtime.statePaths(migrationState).evidence) &&
+        canonicalJson(archiveBytes()) === canonicalJson(archiveBefore) &&
+        canonicalJson(migrationSnapshot(migrationState)) === canonicalJson(beforeMigration),
+        "refused conversion changed historical evidence");
+      migrationInstallerDb.restoreOrderDatabaseAfterFailedInstall(archive);
+      const restoredV4 = byteHash(readFileSync(migrationDbPath));
+      assert(restoredV4 === originalV4, "failed v6 conversion lost the original v4 database");
+
+      const boundState = join(root, "bound-v5");
+      mkdirSync(boundState);
+      buildPredecessor(boundState, 5);
+      config.writeOrderConfig(boundState, projectConfig);
+      const boundPath = join(boundState, "order.sqlite3");
+      const originalV5 = byteHash(readFileSync(boundPath));
+      await converter.preflightDatabaseV5(boundState, [migrationProject], () => {
+        throw new Error("incomplete v5 preflight restoration");
       });
-      const v6 = migrationInstallerDb.observeInstallerDatabaseCandidates(archive, true, v5, true);
-      migrationInstallerDb.requireInstallerDatabaseCandidates(archive, v6, false);
-      assert(JSON.stringify(archiveBytes()) === JSON.stringify(archiveBefore), "v6 changed predecessor archive");
+      const boundArchive = migrationInstallerDb.prepareOrderDatabaseForInstall(boundState);
+      assert(boundArchive !== null && boundArchive.suffix.startsWith(".legacy-v5."), "missing v5 archive");
+      const v5 = migrationInstallerDb.observeInstallerDatabaseCandidates(boundArchive, true, undefined, true);
+      const carriers = new Set<string>();
+      await converter.migrateDatabaseV5ToV6(boundArchive, v5, (path, created, expected) => {
+        assert(created && Buffer.from(readFileSync(path)).equals(expected), "historical carrier bytes changed");
+        carriers.add(path);
+      });
+      const v6 = migrationInstallerDb.observeInstallerDatabaseCandidates(boundArchive, true, v5, true);
+      migrationInstallerDb.requireInstallerDatabaseCandidates(boundArchive, v6, false);
+      assert(carriers.size === 4 && byteHash(readFileSync(boundPath + boundArchive.suffix)) === originalV5,
+        "v6 conversion lost evidence or changed the v5 archive");
       const storedApprovals = (() => {
-        const database = new Database(migrationDbPath, { readonly: true });
+        const database = new Database(boundPath, { readonly: true });
         try {
           return database
             .query(
@@ -5677,20 +5741,30 @@ p6 = []
       // and no unscoped reference root; the selected model is an explicit v3
       // row for the exact migrated Project/root. The predecessor v4 SQLite
       // footprint above stays byte-immutable.
-      setProjectDefaultModel(migrationState, model, migrationProjectId, migrationProject);
-      const migratedConfig = config.readOrderConfig(migrationState);
+      setProjectDefaultModel(boundState, model, migrationProjectId, migrationProject);
+      const migratedConfig = config.readOrderConfig(boundState);
       const migrationDatabase =
-        migrationSqlite.openOrderDatabase(migrationState);
+        migrationSqlite.openOrderDatabase(boundState);
       assert(migrationRow(migrationDatabase.query("PRAGMA user_version").get()).user_version === 6,
         "packaged migration did not reach v6");
       const migrationRuntime = migrationRuntimeModule.createCoordinatorRuntime(
         migrationDatabase,
-        migrationState,
+        boundState,
         env,
         migratedConfig as unknown as Parameters<
           typeof migrationRuntimeModule.createCoordinatorRuntime
         >[3],
       );
+      const evidence: typeof import("../src/daemon/run-evidence.ts") =
+        await import(installed("src/daemon/run-evidence.ts"));
+      const inspected = migrationSqlite.loadWorkItems(migrationDatabase).flatMap(item =>
+        migrationSqlite.loadRunsForWorkItem(migrationDatabase, item.id).map(run => {
+          const history = evidence.readHistoricalRunProvenance(migrationRuntime, run);
+          assert(history.originalRoot.runId === run.id && history.modelProof.status === "UNKNOWN" &&
+            history.modelProof.reason === "NEVER_RECORDED", "historical model or root was inferred");
+          return history.runId;
+        }),
+      ).sort();
       const migratedWorkItems =
         migrationSqlite.loadWorkItems(migrationDatabase);
       const migratedWorkItemFor = (key: string) => {
@@ -5817,17 +5891,8 @@ p6 = []
           };
         },
       );
-      if (
-        !recoveredRuns.every(
-          (run) =>
-            run.status === "FAILED" &&
-            run.classification === "COORDINATOR_INTERRUPTED" &&
-            run.providerSessionId === null,
-        )
-      )
-        throw new Error(
-          "interrupted predecessor Runs were not classified by the existing recovery owner",
-        );
+      assert(canonicalJson(recoveryAfter) === canonicalJson(recoveryBefore),
+        "startup rewrote a read-only historical Run");
       const adoptionEvents = migrationSqlite
         .loadRunEvents(migrationDatabase, migrationId("run", 4))
         .map((event) => event.event.tag);
@@ -5879,7 +5944,7 @@ p6 = []
       // Genuine rollback of the same predecessor bytes on a fresh store.
       const rollbackState = join(root, "migration-rollback");
       mkdirSync(rollbackState);
-      buildV4(rollbackState);
+      buildPredecessor(rollbackState, 4);
       const rollbackPath = join(rollbackState, "order.sqlite3");
       const rollbackNamespace = () =>
         ["", "-wal", "-shm"].map((suffix) =>
@@ -5917,6 +5982,7 @@ p6 = []
           "rollback did not restore the exact predecessor namespace",
         );
       migrationProof = {
+        refusal, originalV4, restoredV4, inspected,
         versionBefore,
         versionAfter,
         unopenedRefusal,

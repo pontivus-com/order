@@ -1018,6 +1018,10 @@ const stageEvidenceSchema = z
       targetValue: z.string(),
     }),
     migrationProof: z.object({
+      refusal: z.string(),
+      originalV4: z.string(),
+      restoredV4: z.string(),
+      inspected: z.array(z.string()),
       versionBefore: z.number(),
       versionAfter: z.number(),
       unopenedRefusal: z.string().nullable(),
@@ -4447,6 +4451,9 @@ describe(mandatoryTitle, () => {
     const proof = stageEvidence().migrationProof;
     // Genuine frozen-v4 predecessor bytes; the installer, not a downgraded v5
     // database, establishes the additive v5 schema.
+    expect(proof.refusal).toMatch(/^BLOCK_UNPROVABLE: .*expected exactly one binding or reference for run_/);
+    expect(proof.restoredV4).toBe(proof.originalV4);
+    expect(proof.inspected).toEqual([1, 2, 3, 4].map(i => "run_00000000-0000-4000-8000-00000000000" + i));
     expect(proof.versionBefore).toBe(4);
     expect(proof.versionAfter).toBe(5);
     expect(proof.unopenedRefusal).toBe(
@@ -4619,9 +4626,8 @@ describe(mandatoryTitle, () => {
       candidateHash: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
     });
     expect(proof.acceptance.history[0]!.event.tag).not.toBe("ACCEPT");
-    // Interrupted Run and interrupted adoption are classified by the existing
-    // recovery owner, without provider-session reuse, rebind or fabricated
-    // adoption.
+    // Converted Runs are read-only. Their old session references are history,
+    // and startup cannot dispatch, settle or adopt anything on their behalf.
     expect(proof.recovery.before.map((row) => row.status)).toEqual([
       "RUNNING",
       "RUNNING",
@@ -4630,22 +4636,19 @@ describe(mandatoryTitle, () => {
       "ses_predecessor_interrupted",
       "ses_predecessor_adoption",
     ]);
-    expect(proof.recovery.after).toEqual([]);
+    expect(proof.recovery.after).toEqual(proof.recovery.before);
     expect(proof.recovery.runs).toHaveLength(2);
     for (const run of proof.recovery.runs)
       expect(run).toMatchObject({
-        status: "FAILED",
-        classification: "COORDINATOR_INTERRUPTED",
-        providerSessionId: null,
+        status: "RUNNING",
+        classification: null,
+        providerSessionId: proof.recovery.before.find(row => row.id === run.id)!.providerSessionId,
       });
     expect(proof.recovery.runs.map((run) => run.events)).toEqual([
-      ["STAGE_STARTED"],
-      ["STAGE_STARTED", "ARTIFACT_PROPOSAL_CREATED"],
+      ["STAGE_STARTED", "PROVIDER_DIAGNOSTICS_RECORDED"],
+      ["STAGE_STARTED", "ARTIFACT_PROPOSAL_CREATED", "PROVIDER_DIAGNOSTICS_RECORDED"],
     ]);
-    expect(proof.recovery.adoptionEvents).toEqual([
-      "STAGE_STARTED",
-      "ARTIFACT_PROPOSAL_CREATED",
-    ]);
+    expect(proof.recovery.adoptionEvents).toEqual(proof.recovery.runs[1]!.events);
     expect(proof.recovery.adoptionEvents).not.toContain(
       "ARTIFACT_PROPOSAL_DISPOSITIONED",
     );
@@ -4657,7 +4660,7 @@ describe(mandatoryTitle, () => {
     expect(proof.postUpgrade.start).toEqual({
       runs: 4,
       approvals: 4,
-      events: 5,
+      events: 9,
       reviews: 1,
       artifacts: 9,
     });
