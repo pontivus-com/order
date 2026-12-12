@@ -2943,7 +2943,7 @@ describe("actual IA25 installer transaction", () => {
         expect(existsSync(document)).toBe(false);
       } else {
         expect(outcome.migrationObservation).toMatchObject({
-          version: 5,
+          version: 6,
           workItem: { stage: "R1", archived: 0 },
           source: { sourcePath: path },
           document: source.toString("base64"),
@@ -3022,7 +3022,7 @@ describe("actual IA25 installer transaction", () => {
         readiness: { ready: true, blockers: [] },
       });
       expect(outcome.migrationObservation).toMatchObject({
-        version: 5,
+        version: 6,
         workItem: {
           stage: "COMPLETE",
           status: "COMPLETE",
@@ -3081,7 +3081,7 @@ describe("actual IA25 installer transaction", () => {
       ).toBe(true);
       if (scenario !== "migration") {
         expect(outcome.migrationObservation).toEqual({
-          version: 5,
+          version: 6,
           workItem: {
             stage: "COMPLETE",
             status: "COMPLETE",

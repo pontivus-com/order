@@ -832,6 +832,12 @@ const transaction = async (fixture: Fixture): Promise<void> => {
       if (prompt === "Target repository root: ") return fixture.project;
       if (prompt === "Add another target repository root (blank to continue): " || prompt === "STAGE reference root (blank for none): ") return "";
       if (prompt === "Select model: ") return "1";
+      // Guided Project adoption is part of the current v5/v3 setup; answer it
+      // with the same explicit consent fixture used by the setup owner tests.
+      if (prompt.startsWith("Use Project ") && prompt.endsWith("? [yes/no]: ")) return "yes";
+      if (prompt.startsWith("Adopt historical reference roots for Project ")) return "no";
+      if (prompt.startsWith("STAGE reference roots for Project ")) return "";
+      if (prompt.startsWith("Select model for Project ")) return "1";
       throw new Error("unexpected transaction prompt: " + prompt);
     };
     let failure: string | null = null;
