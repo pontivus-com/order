@@ -1,4 +1,4 @@
-name: Order model save and exact handoff
+name: Order signed reviewer after remediation
 on:
   push:
     branches: [release/v0.6.0]
@@ -68,16 +68,8 @@ jobs:
           bun add --exact opencode-drive@2.4.1 effect@4.0.1
           test "$(node -p "require('${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}/node_modules/opencode-drive/package.json').version")" = "2.4.1"
           test "$(node -p "require('${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}/node_modules/effect/package.json').version")" = "4.0.1"
-      - name: Install Chromium
-        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
-      - name: Typecheck and verify manifest conflict
+      - name: Typecheck
         run: |
           bun run tsc --noEmit
-          node node_modules/vitest/vitest.mjs run tests/installer.test.ts -t 'refuses an existing incompatible project manifest'
-      - name: Browser readiness and recovery
-        run: |
-          bun run check
-          node node_modules/vitest/vitest.mjs run tests/workbench-browser.test.ts -t 'V-UAT-06|W-UAT-03' --reporter=verbose
       - name: Packaged daemon and browser
-        if: always()
-        run: /usr/bin/time -v bun tests/run-required-verification.ts --case tests/productive-certification.test.ts 'Order required certification PV-PROPOSAL'
+        run: /usr/bin/time -v bun tests/run-required-verification.ts --case tests/productive-certification.test.ts 'Order required certification PV-EXECUTION'

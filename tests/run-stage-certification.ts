@@ -7309,7 +7309,9 @@ CREATE TABLE candidateReviewEvents (
         for (const drive of [builder, remediator, reviewer]) {
           const selected = await wait("signed " + drive.scenario.role + " Run", async () => {
             const owners = (await runs(work)).filter(row =>
-              row.executionTaskId === task.id && row.role === drive.scenario.role);
+              // The first reviewer intentionally fails its V3 gate before a
+              // model is invoked. Keep that history for the V3 assertion below.
+              row.executionTaskId === task.id && row.role === drive.scenario.role && row.status === "RUNNING");
             assert(owners.length <= 1, "ambiguous signed " + drive.scenario.role + " Run");
             return owners[0] ?? null;
           });
