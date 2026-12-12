@@ -59,6 +59,7 @@ import {
   resolveStageContextState,
   staleAuthorityFailure,
 } from "./authority.ts";
+import { historicalAnchor } from "./run-evidence.ts";
 import { appendRunEvent, getRun, getRunEvent, listRunEvents, listRuns, stopActiveProvider, updateRun } from "./run.ts";
 import {
   type CoordinatorRuntime,
@@ -677,6 +678,7 @@ export const reconcilePendingArtifactProposals = async (
       continue;
     if (workItem.stage === "EXECUTION" || workItem.stage === "COMPLETE") continue;
     for (const run of listRuns(runtime, workItem.id)) {
+      if (historicalAnchor(runtime, run) !== null) continue;
       for (const event of listRunEvents(runtime, run.id)) {
         if (event.event.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED") continue;
         const proposal = getRunEvent(runtime, event.event.proposalEventId);
@@ -709,6 +711,7 @@ export const settleInterruptedStageRun = (runtime: CoordinatorRuntime, runId: Ru
   if (
     run.role !== "STAGE" ||
     run.status !== "RUNNING" ||
+    historicalAnchor(runtime, run) !== null ||
     hasUnresolvedArtifactProposal(runtime, run.id) ||
     pendingStageSave(runtime, run.workItemId) !== null ||
     runtime.stageTurnTasks.has(run.id) ||

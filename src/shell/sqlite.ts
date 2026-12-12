@@ -658,9 +658,11 @@ export const nextRunEventSequence = (database: Database, runId: RunId): number =
 
 export const storeRunEvent = (database: Database, event: RunEvent): void => {
   const value = RunEventSchema.parse(event);
-  database
-    .query("INSERT INTO runEvents(id, runId, sequence, occurredAt, eventJson) VALUES (?1, ?2, ?3, ?4, ?5);")
+  const result = database
+    .query(`INSERT INTO runEvents(id, runId, sequence, occurredAt, eventJson)
+            SELECT ?1, ?2, ?3, ?4, ?5 FROM runs WHERE id=?2 AND historicalProvenanceSha256 IS NULL;`)
     .run(value.id, value.runId, value.sequence, value.occurredAt, canonicalJson(value.event));
+  if (result.changes !== 1) throw new TypeError("Run event requires a current writable Run");
 };
 
 export const loadCandidateReviewEvents = (
@@ -751,9 +753,9 @@ export const storeRun = (database: Database, run: Run): void => {
 
 export const updateStoredRun = (database: Database, run: Run): void => {
   const value = RunSchema.parse(run);
-  database
+  const result = database
     .query(
-      "UPDATE runs SET status=?2, providerSessionId=?3, terminalClassification=?4, endedAt=?5, contextHash=?6 WHERE id=?1;",
+      "UPDATE runs SET status=?2, providerSessionId=?3, terminalClassification=?4, endedAt=?5, contextHash=?6 WHERE id=?1 AND historicalProvenanceSha256 IS NULL;",
     )
     .run(
       value.id,
@@ -763,6 +765,7 @@ export const updateStoredRun = (database: Database, run: Run): void => {
       value.endedAt,
       value.contextHash,
     );
+  if (result.changes !== 1) throw new TypeError("Run update requires a current writable Run");
 };
 
 export const loadTaskStatesForApproval = (

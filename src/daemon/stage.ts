@@ -105,6 +105,8 @@ import {
 } from "./run.ts";
 import {
   confirmProviderResultEvidence,
+  historicalAnchor,
+  historicalInspectionUnavailable,
   createAgentActivityRecorder,
   offeredProviderEvidence,
   persistProviderEvents,
@@ -1321,7 +1323,7 @@ const wakePendingStageEntryUnlocked = async (
   )
     return null;
   const entry = pendingStageEntry(runtime, owner);
-  if (entry === null) return null;
+  if (entry === null || historicalAnchor(runtime, getRun(runtime, entry.runId)) !== null) return null;
   const runs = listRuns(runtime, workItemId);
   if (
     runs.some(
@@ -1446,6 +1448,8 @@ export const resumeStageContinuation = (
       runtime.stageTurnTasks.has(run.id)
     )
       throw new TypeError("continuation predecessor is not drained");
+    if (historicalAnchor(runtime, run) !== null)
+      historicalInspectionUnavailable("a converted Run cannot resume a productive stage session");
     if (operation.tag === "ACCEPT") {
       const decision = getRunEvent(runtime, operation.decisionEventId);
       if (decision.event.tag !== "STAGE_DECISION_RECORDED" || decision.event.decision.tag !== "ACCEPT")
@@ -1455,6 +1459,7 @@ export const resumeStageContinuation = (
         target.tag === "PROPOSAL" &&
         proposalDisposition(runtime, getRunEvent(runtime, target.proposalEventId)) === null
       ) {
+        await requireRetainedStageMethod(runtime, owner, run);
         await proveHeldAcceptedProposal(runtime, target.proposalEventId, decision.id, hold.id);
         withTransaction(runtime.database, () => {
           if (
@@ -1536,6 +1541,7 @@ export const settleAbandonedStageSession = (runtime: CoordinatorRuntime, run: Ru
     run.role !== "STAGE" ||
     run.status !== "RUNNING" ||
     run.providerSessionId === null ||
+    historicalAnchor(runtime, run) !== null ||
     runtime.unprovedProcessSettlement !== null ||
     runtime.operatorMutations.has(run.workItemId) ||
     runtime.stageTurnTasks.has(run.id) ||
@@ -1589,6 +1595,7 @@ export const recoverStageContinuation = (runtime: CoordinatorRuntime, workItemId
     const run = latestCurrentStageRun(owner, listRuns(runtime, workItemId));
     if (
       !run ||
+      historicalAnchor(runtime, run) !== null ||
       runtime.unprovedProcessSettlement !== null ||
       runtime.stageTurnTasks.has(run.id) ||
       runtime.activeProviders.has(run.id) ||
@@ -1665,6 +1672,15 @@ export const startStageRun = (
     return startStageRunUnlocked(runtime, workItemId, start, inherited);
   });
 
+const requireRetainedStageMethod = async (runtime: CoordinatorRuntime, workItem: WorkItem, run: Run): Promise<void> => {
+  if (run.workItemId !== workItem.id || run.stage !== workItem.stage || !isPreSignoffStage(run.stage))
+    throw new TypeError("retained stage method requires its current WorkItem owner");
+  const method = resolveBoundInstructionMethod(runtime, run, null, {
+    kind: workItemKindForSchema(workItem.schemaId), stage: run.stage, role: "STAGE", qa: false,
+  });
+  await requireStageMethodAvailable(runtime, workItem, method);
+};
+
 const submitRunInputUnlocked = async (
   runtime: CoordinatorRuntime,
   runId: RunId,
@@ -1695,10 +1711,7 @@ const submitRunInputUnlocked = async (
   if (!(await stageSessionMaterialIsCurrent(runtime, workItem, run, context)))
     throw stageContinuationFailure("stage input requires a linked continuation");
 
-  const method = resolveBoundInstructionMethod(runtime, run, null, {
-    kind: workItemKindForSchema(workItem.schemaId), stage: run.stage, role: "STAGE", qa: false,
-  });
-  await requireStageMethodAvailable(runtime, workItem, method);
+  await requireRetainedStageMethod(runtime, workItem, run);
   const received = withTransaction(runtime.database, () => {
     const currentRun = getRun(runtime, run.id);
     const currentEvents = listRunEvents(runtime, currentRun.id);
@@ -1797,6 +1810,13 @@ export const submitStageDecision = (
       (stageContinuationHold(runtime, owner) !== null || stageContinuationHold(runtime, owner, true) !== null)
     )
       throw new TypeError("retained continuation owns acceptance");
+    const run = getRun(runtime, command.expectedRunId);
+    if (run.workItemId !== owner.id) throw new TypeError("stage decision belongs to another WorkItem");
+    if (historicalAnchor(runtime, run) !== null)
+      historicalInspectionUnavailable("a converted Run is read-only");
+    // Human consent is independent of live provider availability. The
+    // conformance successor performs its own catalog check before admission.
+    if (command.decision.tag === "ACCEPT") readInstructionBindingRoot(runtime, run, null);
     const decision = await submitStageDecisionUnlocked(runtime, workItemId, command, (owner, recorded) => {
       // Publication and conformance retain this WorkItem guard after the
       // durable decision is acknowledged. Recovery consumes the same event.

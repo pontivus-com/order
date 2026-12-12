@@ -37,6 +37,7 @@ import { recoverInterruptedExecutionRun } from "./execution-settlement.ts";
 import { reconcilePendingArtifactProposals } from "./proposal-publication.ts";
 import { settleCandidateVerification } from "./qa-settlement.ts";
 import { stopActiveProvider } from "./run.ts";
+import { historicalAnchor } from "./run-evidence.ts";
 import {
   type CoordinatorRuntime,
   latchRuntimeInfrastructureFault,
@@ -446,6 +447,7 @@ const recoverExactRunningTask = async (
     return null;
   const abandoned = activeExecutionRun(runtime, taskId);
   if (abandoned !== null) {
+    if (historicalAnchor(runtime, abandoned) !== null) return null;
     await recoverInterruptedExecutionRun(runtime, abandoned, running.approval, running.task);
     running = await runningTaskById(runtime, taskId);
   }
