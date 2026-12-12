@@ -1009,6 +1009,7 @@ type ScenarioName =
   | "stage-reference-roots"
   | "project-readiness-isolation"
   | "project-role-admission"
+  | "worker-state"
   | "cli-grammar";
 
 const main = async (): Promise<void> => {
@@ -1033,6 +1034,9 @@ const main = async (): Promise<void> => {
       return projectReadinessIsolation(args);
     case "project-role-admission":
       return projectRoleAdmission(args);
+    case "worker-state":
+      console.log(JSON.stringify({ pid: process.pid, args, home: process.env.HOME, probe: process.env.ORDER_TEST_PROBE ?? null }));
+      return;
     case "cli-grammar":
       return cliGrammar();
     default:

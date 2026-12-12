@@ -387,6 +387,7 @@ describe("daemon control plane", () => {
   it("serves strict current Settings HTTP, retires global model mutation and admits only exact Project readiness", async () => {
     const repositoryA = createRepository("project-a");
     const repositoryB = createRepository("project-b");
+    ensureFixtureDist();
     const state = tempDir("order-http-settings-readiness-");
     const binary = createFakeOpenCode();
     const output = await runScenario<SettingsReadinessHttpOutput>(

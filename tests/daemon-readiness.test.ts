@@ -31,6 +31,23 @@ const scenarioModule = join(process.cwd(), "tests", "daemon-readiness-scenarios.
 const runScenario = scenarioRunner<string>(scenarioModule);
 
 describe("daemon control plane", () => {
+  it("isolates sequential worker requests and restarts after a rejected scenario", async () => {
+    type Probe = { pid: number; args: string[]; home: string; probe: string | null };
+    const home = tempDir("order-worker-home-");
+    const baseline = await runScenario<Probe>("worker-state");
+    const changed = await runScenario<Probe>("worker-state", ["one"], { HOME: home, ORDER_TEST_PROBE: "only-one" });
+    expect(changed).toEqual({ pid: baseline.pid, args: ["one"], home, probe: "only-one" });
+    const before = await runScenario<CliGrammarOutput>("cli-grammar");
+    expect(before.nonLoopbackRejected).toBe(true);
+    expect(await runScenario<Probe>("worker-state")).toEqual(baseline);
+    await expect(runScenario("invalid-worker-request", [], { HOME: home })).rejects.toThrow(
+      "unknown daemon readiness scenario: invalid-worker-request",
+    );
+    const restarted = await runScenario<Probe>("worker-state");
+    expect(restarted.pid).not.toBe(baseline.pid);
+    expect(restarted).toEqual({ ...baseline, pid: restarted.pid });
+    expect(await runScenario<CliGrammarOutput>("cli-grammar")).toEqual(before);
+  });
   it("admits only authenticated canonical loopback readiness in the installed setup owner", async () => {
     const state = tempDir("order-installer-readiness-");
     const result = await runScenario<ReadinessHttpOutput>("readiness-http", [state]);
