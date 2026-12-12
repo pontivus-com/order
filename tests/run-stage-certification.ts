@@ -6507,13 +6507,11 @@ CREATE TABLE candidateReviewEvents (
           .map((line) => JSON.parse(line));
         return rows.find((row) => row.kind === "fault-request") ?? null;
       });
-      // The production turn deadline is read from Date.now. Inject the canonical
-      // one-hour expiry only at the observed stall request and restore real time
-      // as soon as the productive failure is classified. The shifted clock is
-      // therefore never visible to Drive's attach/scheduling loop or to the
-      // recovery Run's admission deadlines. No wall-clock interval is a pass
-      // condition; the terminal classification, provider interruption, absence
-      // of silent retry and absence of promotion are the behavioral evidence.
+      // Advance only after observing the actual stall. Keep both attempts on
+      // one timeline through cancellation. Restoring wall time between them
+      // makes the prior Run appear to end an hour after its successor starts.
+      // The terminal classification, provider interruption, absence of silent
+      // retry and absence of promotion are the behavioral evidence.
       const realNow = Date.now;
       let clockOffset = 0;
       let restoreClock: () => void = () => {};
@@ -6531,10 +6529,6 @@ CREATE TABLE candidateReviewEvents (
           clockOffset = 3_600_001;
         }
         const failed = await assertProviderFailure(item, run);
-        // The Run is now terminally FAILED and its diagnostic is durable. Restore
-        // the real clock before settlement and the fresh recovery Run so Drive
-        // attachment and daemon admission keep their own deadlines intact.
-        if (fault === "stall") restoreClock();
         assert(
           failed.diagnostics.length === 1 &&
             failed.run.providerSessionId !== null,

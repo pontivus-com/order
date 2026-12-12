@@ -71,14 +71,6 @@ import { readWorkItemArchived, type ParsedWorkItemSource, readWorkItemSource } f
 
 // --- Pure historical config canonicalization (installer-tool-only) ---
 
-const asErrorCode = (error: unknown): string | null =>
-  typeof error === "object" &&
-  error !== null &&
-  "code" in error &&
-  typeof (error as { code?: unknown }).code === "string"
-    ? (error as { code: string }).code
-    : null;
-
 const canonicalDirectory = (value: string): string => {
   const canonical = realpathSync(value);
   if (!statSync(canonical).isDirectory()) throw new TypeError(`configured root is not a directory: ${value}`);
@@ -291,12 +283,7 @@ const readHistoricalFromSnapshot = (
   // A current v5 document is not historical input; it is admitted by the
   // ordinary current reader and needs no conversion.
   if (typeof value === "object" && value !== null && "version" in value && value.version === 5) return null;
-  try {
-    return readOrderConfigForUpgrade(stateRoot, bytes);
-  } catch (error) {
-    if (asErrorCode(error) === "ENOENT") return null;
-    throw error;
-  }
+  return readOrderConfigForUpgrade(stateRoot, bytes);
 };
 
 // --- Saved instruction adoption (installer-tool-only) ---
@@ -608,6 +595,7 @@ export type LegacyConversionInput = Readonly<{
 
 export type LegacyConversionResult = Readonly<{
   converted: boolean;
+  configConverted: boolean;
   legacyV2Config: LegacyOrderConfigV2 | null;
   roots: readonly string[];
   legacyModel: OpenCodeModelRef | null;
@@ -676,6 +664,7 @@ export const convertLegacyStateForInstall = async (input: LegacyConversionInput)
   }
   return {
     converted,
+    configConverted,
     legacyV2Config,
     roots,
     legacyModel,

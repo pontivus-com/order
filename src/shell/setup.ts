@@ -50,6 +50,7 @@ import {
 } from "./project.ts";
 import { loadDaemonToken, resolveStateRoot } from "./runtime.ts";
 
+export { captureInstallerInstructionsSnapshot } from "./agent-instructions-config.ts";
 export type { InstallerConfigPublication, InstallerConfigSnapshot } from "./config.ts";
 // The installed setup boundary exposes the existing config owner’s rollback effects.
 export {
@@ -66,7 +67,7 @@ export type SetupQuestion = (prompt: string) => Promise<string>;
 
 /** Converter-produced current admission for the installer-only guided path. */
 export type InstallerLegacyAdmission = Readonly<{
-  roots: readonly string[];
+  roots: readonly string[] | null;
   instructions: Readonly<{ configuration: AgentInstructionsConfigV3; expectedSha256: Sha256 }> | null;
   legacyModel: OpenCodeModelRef | null;
   legacyReferenceRoots: readonly string[];
@@ -200,11 +201,20 @@ const runGuidedSetupInternal = async (
 ): Promise<number> => {
   const stateRoot = resolveStateRoot(environment);
   requireSetupHome(environment);
-  const currentConfig = legacyAdmission !== null ? null : readConfiguredForSetup(stateRoot, publication);
+  const currentConfig = legacyAdmission?.roots == null ? readConfiguredForSetup(stateRoot, publication) : null;
 
-  // Established recovery is nonmutating: no provider work, no Project
-  // assignment and no saved-instruction rewrite.
+  // Established recovery never selects a provider or assigns a Project.
   if (publication !== undefined && established) {
+    const historical = legacyAdmission?.instructions;
+    if (historical != null) {
+      const written = writeAgentInstructionsExpected(
+        stateRoot,
+        historical.expectedSha256,
+        historical.configuration,
+        publication.instructions,
+      );
+      if (written === null) throw new TypeError("saved agent instructions changed during conversion");
+    }
     const retained =
       currentConfig ??
       OrderConfigV5Schema.parse({
@@ -601,6 +611,7 @@ const runGuidedSetupInternal = async (
           stateRoot,
           instructionWrite.expected,
           instructionWrite.configuration,
+          publication?.instructions,
         );
         if (written === null) throw new TypeError("saved agent instructions changed during setup");
       }

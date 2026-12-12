@@ -1,4 +1,4 @@
-name: Order packaged workflow and installer evidence
+name: Order packaged workflow and transaction proof
 on:
   push:
     branches: [release/v0.6.0]
@@ -116,5 +116,17 @@ jobs:
           test "$(bun --version)" = "1.4.4"
 
       - run: bun ci
-      - name: Measure installer owner
-        run: /usr/bin/time -v node node_modules/vitest/vitest.mjs run tests/installer.test.ts --maxWorkers=1 --maxConcurrency=1 --reporter=verbose
+      - name: Verify stopped conversion and rollback
+        run: /usr/bin/time -v node node_modules/vitest/vitest.mjs run tests/installer.test.ts -t 'converts v2 instructions independently|fresh blocker rolls back|legacy-root-absent|config-only|legacy$|v6 sidecars|current v6 database|without inventing an archive' --maxWorkers=1 --maxConcurrency=1 --reporter=verbose
+      - name: Check source and types
+        if: always()
+        run: |
+          rc=0
+          bun run check || rc=1
+          bun run tsc --noEmit || rc=1
+          exit "$rc"
+      - name: Build and prove recovery owner
+        if: always()
+        run: |
+          node node_modules/vite/bin/vite.js build
+          /usr/bin/time -v node node_modules/vitest/vitest.mjs run tests/daemon-http-recovery.test.ts --maxWorkers=1 --maxConcurrency=1 --reporter=verbose

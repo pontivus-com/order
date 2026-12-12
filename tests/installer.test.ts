@@ -1400,12 +1400,45 @@ describe("actual IA25 installer transaction", () => {
     expect(outcome.stdout).not.toContain("Order installed successfully.");
   });
 
-  it("fresh blocker rolls back actual activated paths without publishing a marker", () => {
+  it.each([false, true])("converts v2 instructions independently of v5 Project configuration (restart failure %s)", (failRestart) => {
+    const fixture = transactionFixture();
+    createPriorDeployment(fixture);
+    const config = {
+      version: 5, repositoryRoots: [fixture.project],
+      projectReferences: [{
+        projectId: "installer-fixture", repositoryRoot: fixture.project,
+        referenceRoots: [tempDir("order-retained-grant-")],
+      }],
+    };
+    writeFileSync(join(fixture.stateRoot, "config.json"), JSON.stringify(config), { mode: 0o600 });
+    const target = join(fixture.stateRoot, "agent-instructions.json");
+    const { skills, prompts, assignments } = readAgentInstructionsState(fixture.stateRoot).configuration;
+    const original = JSON.stringify({ version: 2, skills, prompts, assignments }) + "\n";
+    writeFileSync(target, original, { mode: 0o600 });
     const outcome = runInstallerTransaction({
-      ...transactionFixture(),
+      ...fixture, establishedHistory: "yes", failRestart, readiness: { ready: true, blockers: [] },
+    });
+    if (failRestart) {
+      expect(outcome.failure).toContain("injected host failure");
+      expect(readFileSync(target, "utf8")).toBe(original);
+    } else {
+      expect(outcome.failure).toBeNull();
+      expect(readAgentInstructionsState(fixture.stateRoot).configuration).toEqual({
+        version: 3, skills, prompts, assignments, projectSettings: [],
+      });
+    }
+    expect(outcome.config).toEqual(config);
+    expect(outcome.stateEntries.some((name: string) => name.includes(".installer-recovery."))).toBe(false);
+  });
+
+  it("fresh blocker rolls back actual activated paths without publishing a marker", () => {
+    const fixture = transactionFixture();
+    const outcome = runInstallerTransaction({
+      ...fixture,
       readiness: { ready: false, blockers: ["OPENCODE_ACCOUNT_REQUIRED"] },
     });
     expect(outcome.failure).toContain("OPENCODE_ACCOUNT_REQUIRED");
+    expect(existsSync(join(fixture.stateRoot, "agent-instructions.json"))).toBe(false);
     expect(outcome.marker).toBeNull();
     expect(outcome.config).toBeNull();
     expect(outcome.app || outcome.launcher || outcome.unit).toBe(false);

@@ -251,6 +251,7 @@ const installerConfigEffects: InstallerConfigEffects = {
 };
 
 export type InstallerConfigPublication = Readonly<{
+  instructions?: InstallerConfigPublication;
   snapshot: InstallerConfigSnapshot;
   onPublished: (identity: InstallerConfigIdentity) => void;
   effects?: InstallerConfigEffects | undefined;
@@ -387,9 +388,16 @@ export const captureInstallerConfigSnapshot = (
   stateRoot: string,
   onIncompleteCapture: (recoveryPath: string) => void = () => {},
   effects: InstallerConfigEffects = installerConfigEffects,
+): InstallerConfigSnapshot =>
+  captureInstallerFileSnapshot(stateRoot, statePaths(stateRoot).config, onIncompleteCapture, effects);
+
+export const captureInstallerFileSnapshot = (
+  stateRoot: string,
+  target: string,
+  onIncompleteCapture: (recoveryPath: string) => void,
+  effects: InstallerConfigEffects = installerConfigEffects,
 ): InstallerConfigSnapshot => {
   ensureSupportedStateRoot(stateRoot);
-  const target = statePaths(stateRoot).config;
   let original: ObservedInstallerConfig | null;
   try {
     original = observeInstallerConfig(target);
@@ -488,9 +496,6 @@ export const writeOrderConfig = (
   const canonical = canonicalCurrentOrderConfig(stateRoot, config);
   const target = statePaths(stateRoot).config;
   const temporary = `${target}.tmp.${process.pid}.${crypto.randomUUID()}`;
-  if (installer !== undefined && installer.snapshot.target !== target) {
-    throw new TypeError("installer config snapshot belongs to another state root");
-  }
   const bytes = new TextEncoder().encode(`${JSON.stringify(canonical)}\n`);
   const effects = installer?.effects ?? installerConfigEffects;
   if (installer === undefined) {
@@ -506,40 +511,53 @@ export const writeOrderConfig = (
     }
     fsyncConfigDirectory(target, effects.fsync);
     return readOrderConfig(stateRoot);
-  } else {
-    let created: Pick<InstallerConfigIdentity, "device" | "inode"> | null = null;
-    let identity: InstallerConfigIdentity;
-    try {
-      identity = writeExclusiveConfigBytes(temporary, bytes, 0o600, effects, (value) => {
-        created = value;
-      });
-      requireInstallerConfigIdentity(temporary, identity);
-      requireInstallerConfigIdentity(target, installer.snapshot.original);
-      effects.rename(temporary, target);
-      installer.onPublished(identity);
-    } catch (error) {
-      try {
-        removeOwnedInstallerConfigTemporary(temporary, created, effects);
-      } catch (failure) {
-        throw new AggregateError(
-          [error, failure],
-          "installer configuration publication failed: " +
-            String(error) +
-            "; " +
-            String(failure) +
-            "; inspect " +
-            temporary,
-        );
-      }
-      throw error;
-    }
-    fsyncConfigDirectory(target, effects.fsync);
-    // Use the already observed exact publication for canonical readback.
-    // A syntactically valid replacement must not acquire installer custody.
-    const observed = requireInstallerConfigIdentity(target, identity);
-    if (observed === null) throw new TypeError(`installer configuration publication is absent: ${target}`);
-    return canonicalCurrentOrderConfig(stateRoot, parseConfigBytes(observed.bytes));
   }
+  const observed = publishInstallerBytes(target, bytes, installer);
+  return canonicalCurrentOrderConfig(stateRoot, parseConfigBytes(observed));
+};
+
+export const publishInstallerBytes = (
+  target: string,
+  bytes: Uint8Array,
+  installer: InstallerConfigPublication,
+): Uint8Array => {
+  const temporary = `${target}.tmp.${process.pid}.${crypto.randomUUID()}`;
+  const effects = installer.effects ?? installerConfigEffects;
+  if (installer.snapshot.target !== target) {
+    throw new TypeError("installer config snapshot belongs to another state root");
+  }
+  let created: Pick<InstallerConfigIdentity, "device" | "inode"> | null = null;
+  let identity: InstallerConfigIdentity;
+  try {
+    identity = writeExclusiveConfigBytes(temporary, bytes, 0o600, effects, (value) => {
+      created = value;
+    });
+    requireInstallerConfigIdentity(temporary, identity);
+    requireInstallerConfigIdentity(target, installer.snapshot.original);
+    effects.rename(temporary, target);
+    installer.onPublished(identity);
+  } catch (error) {
+    try {
+      removeOwnedInstallerConfigTemporary(temporary, created, effects);
+    } catch (failure) {
+      throw new AggregateError(
+        [error, failure],
+        "installer configuration publication failed: " +
+          String(error) +
+          "; " +
+          String(failure) +
+          "; inspect " +
+          temporary,
+      );
+    }
+    throw error;
+  }
+  fsyncConfigDirectory(target, effects.fsync);
+  // Use the already observed exact publication for canonical readback.
+  // A syntactically valid replacement must not acquire installer custody.
+  const observed = requireInstallerConfigIdentity(target, identity);
+  if (observed === null) throw new TypeError(`installer configuration publication is absent: ${target}`);
+  return observed.bytes;
 };
 
 export type OrderConfigExpectedWriteResult =

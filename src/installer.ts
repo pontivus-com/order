@@ -504,7 +504,7 @@ const configureOrder = async (
     identityWritten,
     conversion.converted
       ? {
-          roots: conversion.roots,
+          roots: conversion.configConverted ? conversion.roots : null,
           instructions: conversion.instructions,
           legacyModel: conversion.legacyModel,
           legacyReferenceRoots: conversion.legacyReferenceRoots,
@@ -1332,6 +1332,8 @@ export const runInstaller = async (
   let restartAttempted = false;
   let setupModule: typeof import("./shell/setup.ts") | null = null;
   let configSnapshot: InstallerConfigSnapshot | null = null;
+  let instructionsSnapshot: InstallerConfigSnapshot | null = null;
+  let instructionsPublished: Parameters<InstallerConfigPublication["onPublished"]>[0] | null = null;
   let configCaptureIncomplete: string | null = null;
   let published: Parameters<InstallerConfigPublication["onPublished"]>[0] | null = null;
   let databaseArchive: LegacyDatabaseArchive | null = null;
@@ -1448,12 +1450,21 @@ export const runInstaller = async (
       },
       configEffects,
     );
+    instructionsSnapshot = setupModule.captureInstallerInstructionsSnapshot(locations.stateRoot, (path) => {
+      configCaptureIncomplete = path;
+    });
     step("configuring Project-scoped provider, model and reference access");
     configuredSetup = await configureOrder(
       locations,
       established,
       {
         snapshot: configSnapshot,
+        instructions: {
+          snapshot: instructionsSnapshot,
+          onPublished: (identity) => {
+            instructionsPublished = identity;
+          },
+        },
         onPublished: (identity) => {
           published = identity;
         },
@@ -1659,6 +1670,8 @@ export const runInstaller = async (
       requireInstallerFile(launcher, launcherIdentity);
       requireInstallerFile(prior.unitPath, unitPublished);
       setupModule.requireInstallerConfigPublication(configSnapshot, published);
+      if (instructionsSnapshot !== null && instructionsPublished !== null)
+        setupModule.requireInstallerConfigPublication(instructionsSnapshot, instructionsPublished);
       for (const custody of createdProjectManifests.values()) setupModule.requireInstallerManifest(custody);
       for (const [root, , written] of writtenGitIdentities) {
         if (JSON.stringify(await setupModule.repositoryLocalIdentity(root)) !== JSON.stringify(written))
@@ -1788,6 +1801,13 @@ export const runInstaller = async (
           throw failure;
         }
       });
+    }
+    if (instructionsSnapshot !== null && setupModule !== null) {
+      const snapshot = instructionsSnapshot;
+      const module = setupModule;
+      compensate(`instructions restoration incomplete: ${snapshot.recoveryPath ?? snapshot.target}`, () =>
+        module.restoreInstallerConfig(snapshot, instructionsPublished),
+      );
     }
     if (configSnapshot !== null && setupModule !== null) {
       const snapshot = configSnapshot;
@@ -1929,6 +1949,8 @@ export const runInstaller = async (
   try {
     if (configSnapshot !== null && setupModule !== null)
       setupModule.releaseInstallerConfigSnapshot(configSnapshot, configEffects);
+    if (instructionsSnapshot !== null && setupModule !== null)
+      setupModule.releaseInstallerConfigSnapshot(instructionsSnapshot);
     if (unitRecovery !== null) releaseServiceRecovery(unitRecovery, remove);
     if (legacyMigration !== null) retireLegacyGateweftArtifacts(legacyMigration, locations, environment);
     writeProfilePath(locations.home, locations.binDir);

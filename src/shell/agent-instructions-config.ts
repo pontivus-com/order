@@ -16,6 +16,7 @@ import {
   type SkillLibrarySourceCatalog,
   SkillLibrarySourceCatalogSchema,
 } from "../core/contracts.ts";
+import { captureInstallerFileSnapshot, type InstallerConfigPublication, publishInstallerBytes } from "./config.ts";
 import { createRegularFileExclusive, replaceRegularFileExpectedHash } from "./file-write.ts";
 import { ensureSupportedStateRoot, sha256, sha256Text } from "./runtime.ts";
 
@@ -236,11 +237,17 @@ export const readAgentInstructionsState = (stateRoot: string): ProjectAgentInstr
   return stateFromBytes(shipped, new TextEncoder().encode(serializeAgentInstructionsConfig(shipped)));
 };
 
+export const captureInstallerInstructionsSnapshot = (
+  stateRoot: string,
+  onIncompleteCapture: (recoveryPath: string) => void,
+) => captureInstallerFileSnapshot(stateRoot, agentInstructionsPath(stateRoot), onIncompleteCapture);
+
 /** Expected-SHA v3 publication; the exact current document is the only input. */
 export const writeAgentInstructionsExpected = (
   stateRoot: string,
   expectedSha256: Sha256,
   configuration: AgentInstructionsConfigV3,
+  installer?: InstallerConfigPublication,
 ): ProjectAgentInstructionsState | null => {
   ensureSupportedStateRoot(stateRoot);
   const expected = Sha256Schema.parse(expectedSha256);
@@ -251,6 +258,12 @@ export const writeAgentInstructionsExpected = (
   parseProjectAgentInstructionsConfig(bytes);
 
   const target = agentInstructionsPath(stateRoot);
+  if (installer !== undefined) {
+    const original = installer.snapshot.original;
+    if ((original?.sha256 ?? readAgentInstructionsState(stateRoot).sha256) !== expected) return null;
+    const observed = publishInstallerBytes(target, bytes, installer);
+    return stateFromBytes(parseProjectAgentInstructionsConfig(observed), observed);
+  }
   if (readSavedAgentInstructionsBytes(stateRoot) === null) {
     if (readAgentInstructionsState(stateRoot).sha256 !== expected) return null;
     createRegularFileExclusive(target, bytes);
