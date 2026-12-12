@@ -7319,6 +7319,13 @@ CREATE TABLE candidateReviewEvents (
           });
           await drive.register(selected, approval.id);
           executionTraces.push(await settle(drive));
+          // Drive has sent the last reply. The coordinator still has to
+          // validate it and commit the independent review before readback.
+          if (drive === reviewer) {
+            const terminal = await waitRun(work, selected, "COMPLETED");
+            assert(terminal.terminalClassification === "CANDIDATE_DONE",
+              "unexpected final reviewer classification: " + terminal.terminalClassification);
+          }
         }
         assert(executionTraces.length === 3 &&
           [builder, remediator, reviewer].every(drive => existsSync(join(drive.dir, "session-readback.json")) &&

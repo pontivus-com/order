@@ -1,4 +1,4 @@
-name: Order exact read-only reviewer proof
+name: Order committed reviewer readback
 on:
   push:
     branches: [release/v0.6.0]
