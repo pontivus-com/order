@@ -42,7 +42,13 @@ import {
   loadWorkItems,
 } from "../shell/sqlite.ts";
 import { appendRunEvent, getRun, listRunEvents } from "./run.ts";
-import { evidenceRefAtPath, readEvidenceRef, readHistoricalRunProvenance, writeRunEvidence } from "./run-evidence.ts";
+import {
+  evidenceRefAtPath,
+  historicalInspectionUnavailable,
+  readEvidenceRef,
+  readHistoricalRunProvenance,
+  writeRunEvidence,
+} from "./run-evidence.ts";
 import type { CoordinatorRuntime } from "./runtime.ts";
 
 const INSTRUCTION_BINDING_PATH = "instructions/binding.json";
@@ -584,7 +590,9 @@ export const readRunModelSelectionInspection = (
         ? binding.methods.filter((method) => method.stage === run.stage && method.role === run.role && method.qa === qa)
         : [findBoundMethod(binding.methods, reference)];
     if (methods.length !== 1 || methods[0]?.qa !== qa) {
-      throw new TypeError("retained method does not identify the exact ordinary or QA Run");
+      // A requested historical inspection with unprovable retained provenance is
+      // typed unavailable, never an empty successful history or a generic 409.
+      historicalInspectionUnavailable("retained method does not identify the exact ordinary or QA Run");
     }
     const method = methods[0]!;
     return runInstructionProvenance({
@@ -648,12 +656,23 @@ export type InstructionModelReadiness = Readonly<{
  * The one Project-qualified readiness projection, released to Settings. The
  * current effective value comes only from the S-01 pure selector for the exact
  * registered ProjectId + canonical root; a missing selection stays local.
- * Retained chains are filtered to that same Project and never re-resolved.
+ *
+ * P6 §35.3/§35.12: current configuration and admission reads must depend only
+ * on current admissible configuration and the exact operation's evidence.
+ * Traversing retained Run chains is a separate historical inspection; callers
+ * that perform that inspection pass `inspectRetainedChains: true`. All other
+ * callers (Settings projection, readiness/admission) pass false so a malformed,
+ * missing or disputed historical carrier cannot poison current configuration.
  */
+export type ProjectInstructionModelReadinessOptions = Readonly<{
+  inspectRetainedChains?: boolean;
+}>;
+
 export const projectInstructionModelReadiness = (
   runtime: CoordinatorRuntime,
   config: AgentInstructionsConfigV3,
   project: BoundProjectIdentity,
+  options: ProjectInstructionModelReadinessOptions = {},
 ): InstructionModelReadiness => {
   const readiness = projectModelReadiness({
     config,
@@ -697,139 +716,141 @@ export const projectInstructionModelReadiness = (
   };
 
   const retainedChains: InstructionModelReadinessChain[] = [];
-  for (const workItem of loadWorkItems(runtime.database)) {
-    if (workItem.projectId !== project.projectId || workItem.repositoryRoot !== project.repositoryRoot) continue;
-    const runs = [...loadRunsForWorkItem(runtime.database, workItem.id)].sort((a, b) => a.attempt - b.attempt);
-    const byId = new Map(runs.map((run) => [run.id, run]));
-    const chainKeys = new Map<RunId, RunId | ExecutionTaskId>();
-    const chains = new Map<RunId | ExecutionTaskId, Run[]>();
-    const continued = new Set<RunId>();
-    for (const run of runs) {
-      let key: RunId | ExecutionTaskId = run.executionTaskId ?? run.id;
-      if (run.role === "STAGE") {
-        const starts = listRunEvents(runtime, run.id).filter((event) => event.event.tag === "STAGE_STARTED");
-        if (starts.length > 1 || (hasInstructionBinding(runtime, run) && starts.length !== 1)) {
-          throw new TypeError("ambiguous or missing retained STAGE chain start");
-        }
-        const start = starts[0]?.event;
-        if (
-          start?.tag === "STAGE_STARTED" &&
-          (start.stage !== run.stage || start.mode !== run.mode || start.contextHash !== run.contextHash)
-        ) {
-          throw new TypeError("retained STAGE start does not identify its Run");
-        }
-        if (start?.tag === "STAGE_STARTED" && start.continuedFromRunId !== undefined) {
-          const predecessor = byId.get(start.continuedFromRunId);
-          const predecessorKey = chainKeys.get(start.continuedFromRunId);
+  if (options.inspectRetainedChains !== false) {
+    for (const workItem of loadWorkItems(runtime.database)) {
+      if (workItem.projectId !== project.projectId || workItem.repositoryRoot !== project.repositoryRoot) continue;
+      const runs = [...loadRunsForWorkItem(runtime.database, workItem.id)].sort((a, b) => a.attempt - b.attempt);
+      const byId = new Map(runs.map((run) => [run.id, run]));
+      const chainKeys = new Map<RunId, RunId | ExecutionTaskId>();
+      const chains = new Map<RunId | ExecutionTaskId, Run[]>();
+      const continued = new Set<RunId>();
+      for (const run of runs) {
+        let key: RunId | ExecutionTaskId = run.executionTaskId ?? run.id;
+        if (run.role === "STAGE") {
+          const starts = listRunEvents(runtime, run.id).filter((event) => event.event.tag === "STAGE_STARTED");
+          if (starts.length > 1 || (hasInstructionBinding(runtime, run) && starts.length !== 1)) {
+            throw new TypeError("ambiguous or missing retained STAGE chain start");
+          }
+          const start = starts[0]?.event;
           if (
-            predecessor === undefined ||
-            predecessorKey === undefined ||
-            predecessor.role !== "STAGE" ||
-            predecessor.stage !== run.stage ||
-            predecessor.attempt >= run.attempt ||
-            predecessor.endedAt === null ||
-            predecessor.endedAt > run.startedAt ||
-            continued.has(predecessor.id)
+            start?.tag === "STAGE_STARTED" &&
+            (start.stage !== run.stage || start.mode !== run.mode || start.contextHash !== run.contextHash)
           ) {
-            throw new TypeError("retained STAGE continuation does not identify its predecessor chain");
+            throw new TypeError("retained STAGE start does not identify its Run");
           }
-          continued.add(predecessor.id);
-          key = predecessorKey;
+          if (start?.tag === "STAGE_STARTED" && start.continuedFromRunId !== undefined) {
+            const predecessor = byId.get(start.continuedFromRunId);
+            const predecessorKey = chainKeys.get(start.continuedFromRunId);
+            if (
+              predecessor === undefined ||
+              predecessorKey === undefined ||
+              predecessor.role !== "STAGE" ||
+              predecessor.stage !== run.stage ||
+              predecessor.attempt >= run.attempt ||
+              predecessor.endedAt === null ||
+              predecessor.endedAt > run.startedAt ||
+              continued.has(predecessor.id)
+            ) {
+              throw new TypeError("retained STAGE continuation does not identify its predecessor chain");
+            }
+            continued.add(predecessor.id);
+            key = predecessorKey;
+          }
         }
+        chainKeys.set(run.id, key);
+        const chain = chains.get(key) ?? [];
+        chain.push(run);
+        chains.set(key, chain);
       }
-      chainKeys.set(run.id, key);
-      const chain = chains.get(key) ?? [];
-      chain.push(run);
-      chains.set(key, chain);
-    }
-    for (const chain of chains.values()) {
-      const stageChain = chain[0]?.role === "STAGE";
-      const root = stageChain
-        ? [...chain].reverse().find((run) => evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_PATH) !== null)
-        : findTaskInstructionBindingRoot(runtime, chain)?.root;
-      if (root === undefined) {
-        if (chain.some((run) => hasInstructionBinding(runtime, run))) {
-          throw new TypeError("retained chain references a missing root");
+      for (const chain of chains.values()) {
+        const stageChain = chain[0]?.role === "STAGE";
+        const root = stageChain
+          ? [...chain].reverse().find((run) => evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_PATH) !== null)
+          : findTaskInstructionBindingRoot(runtime, chain)?.root;
+        if (root === undefined) {
+          if (chain.some((run) => hasInstructionBinding(runtime, run))) {
+            throw new TypeError("retained chain references a missing root");
+          }
+          continue; // pre-binding history has no retained model claim
         }
-        continue; // pre-binding history has no retained model claim
-      }
-      const approvalId = originalInstructionApprovalId(runtime, root);
-      const binding = readInstructionBindingRoot(runtime, root, approvalId);
-      const observations = chain.flatMap((member) => {
-        if (!hasInstructionBinding(runtime, member)) return [];
-        const memberBinding = readInstructionBindingRoot(runtime, member, approvalId);
-        if (stageChain) {
-          const start = listRunEvents(runtime, member.id).find((event) => event.event.tag === "STAGE_STARTED");
-          if (start?.event.tag !== "STAGE_STARTED") {
-            throw new TypeError("retained STAGE binding disagrees with its continuation lineage");
-          }
-          const lineageOk = memberBinding.origin === "NEW_STAGE";
-          if (!lineageOk) {
-            throw new TypeError("retained STAGE binding disagrees with its continuation lineage");
-          }
-          if (start.event.continuedFromRunId !== undefined) {
-            const predecessor = byId.get(start.event.continuedFromRunId)!;
-            if (hasInstructionBinding(runtime, predecessor)) {
-              const prior = readInstructionBindingRoot(runtime, predecessor, null);
-              const priorMethod = prior.methods[0];
-              const method = memberBinding.methods[0];
-              if (
-                priorMethod === undefined ||
-                method === undefined ||
-                prior.methods.length !== 1 ||
-                memberBinding.methods.length !== 1 ||
-                prior.configurationSha256 !== memberBinding.configurationSha256 ||
-                canonicalJson(priorMethod.prompt) !== canonicalJson(method.prompt) ||
-                canonicalJson(priorMethod.skills) !== canonicalJson(method.skills) ||
-                priorMethod.kind !== method.kind ||
-                priorMethod.stage !== method.stage ||
-                priorMethod.role !== method.role ||
-                priorMethod.qa !== method.qa ||
-                canonicalJson(priorMethod.model) !== canonicalJson(method.model) ||
-                priorMethod.modelOrigin !== method.modelOrigin
-              ) {
-                throw new TypeError("retained STAGE continuation changed its method or selected model");
+        const approvalId = originalInstructionApprovalId(runtime, root);
+        const binding = readInstructionBindingRoot(runtime, root, approvalId);
+        const observations = chain.flatMap((member) => {
+          if (!hasInstructionBinding(runtime, member)) return [];
+          const memberBinding = readInstructionBindingRoot(runtime, member, approvalId);
+          if (stageChain) {
+            const start = listRunEvents(runtime, member.id).find((event) => event.event.tag === "STAGE_STARTED");
+            if (start?.event.tag !== "STAGE_STARTED") {
+              throw new TypeError("retained STAGE binding disagrees with its continuation lineage");
+            }
+            const lineageOk = memberBinding.origin === "NEW_STAGE";
+            if (!lineageOk) {
+              throw new TypeError("retained STAGE binding disagrees with its continuation lineage");
+            }
+            if (start.event.continuedFromRunId !== undefined) {
+              const predecessor = byId.get(start.event.continuedFromRunId)!;
+              if (hasInstructionBinding(runtime, predecessor)) {
+                const prior = readInstructionBindingRoot(runtime, predecessor, null);
+                const priorMethod = prior.methods[0];
+                const method = memberBinding.methods[0];
+                if (
+                  priorMethod === undefined ||
+                  method === undefined ||
+                  prior.methods.length !== 1 ||
+                  memberBinding.methods.length !== 1 ||
+                  prior.configurationSha256 !== memberBinding.configurationSha256 ||
+                  canonicalJson(priorMethod.prompt) !== canonicalJson(method.prompt) ||
+                  canonicalJson(priorMethod.skills) !== canonicalJson(method.skills) ||
+                  priorMethod.kind !== method.kind ||
+                  priorMethod.stage !== method.stage ||
+                  priorMethod.role !== method.role ||
+                  priorMethod.qa !== method.qa ||
+                  canonicalJson(priorMethod.model) !== canonicalJson(method.model) ||
+                  priorMethod.modelOrigin !== method.modelOrigin
+                ) {
+                  throw new TypeError("retained STAGE continuation changed its method or selected model");
+                }
               }
             }
+          } else if (memberBinding.runId !== root.id) {
+            throw new TypeError("retained task member refers to a different root");
           }
-        } else if (memberBinding.runId !== root.id) {
-          throw new TypeError("retained task member refers to a different root");
-        }
-        return readRunModelSelection(runtime, member, approvalId);
-      });
-      const status = chain[chain.length - 1]?.status;
-      for (const method of binding.methods) {
-        const selected = observations.filter(
-          (value) =>
-            value.kind === method.kind &&
-            value.stage === method.stage &&
-            value.role === method.role &&
-            value.qa === method.qa &&
-            value.selectedModel !== null,
-        );
-        const retained = {
-          model: method.model,
-          origin: projectOriginToInstructionOrigin(method.modelOrigin),
-        };
-        if (selected.some((value) => canonicalJson(value.selectedModel) !== canonicalJson(retained.model))) {
-          throw new TypeError("retained chain contains conflicting selected models");
-        }
-        const current = effectiveFor(method);
-        retainedChains.push({
-          workItemId: workItem.id,
-          executionTaskId: root.executionTaskId,
-          rootRunId: root.id,
-          status,
-          kind: method.kind,
-          stage: method.stage,
-          role: method.role,
-          qa: method.qa,
-          selectedModel: retained.model,
-          origin: retained.origin,
-          wouldUseEditedValue:
-            current !== null &&
-            (canonicalJson(retained.model) !== canonicalJson(current.model) || retained.origin !== current.origin),
+          return readRunModelSelection(runtime, member, approvalId);
         });
+        const status = chain[chain.length - 1]?.status;
+        for (const method of binding.methods) {
+          const selected = observations.filter(
+            (value) =>
+              value.kind === method.kind &&
+              value.stage === method.stage &&
+              value.role === method.role &&
+              value.qa === method.qa &&
+              value.selectedModel !== null,
+          );
+          const retained = {
+            model: method.model,
+            origin: projectOriginToInstructionOrigin(method.modelOrigin),
+          };
+          if (selected.some((value) => canonicalJson(value.selectedModel) !== canonicalJson(retained.model))) {
+            throw new TypeError("retained chain contains conflicting selected models");
+          }
+          const current = effectiveFor(method);
+          retainedChains.push({
+            workItemId: workItem.id,
+            executionTaskId: root.executionTaskId,
+            rootRunId: root.id,
+            status,
+            kind: method.kind,
+            stage: method.stage,
+            role: method.role,
+            qa: method.qa,
+            selectedModel: retained.model,
+            origin: retained.origin,
+            wouldUseEditedValue:
+              current !== null &&
+              (canonicalJson(retained.model) !== canonicalJson(current.model) || retained.origin !== current.origin),
+          });
+        }
       }
     }
   }

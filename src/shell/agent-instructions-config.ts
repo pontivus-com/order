@@ -140,6 +140,22 @@ const stateFromBytes = (
 });
 
 /**
+ * P6 §34.5/§35.12: a malformed or inconsistent saved v3 document is a genuine
+ * daemon defect, not a recoverable readiness prerequisite and never absence.
+ * The external message is safe; the detailed schema diagnostic stays on the
+ * failure object for internal logging and is never returned to the client.
+ */
+export type AgentInstructionsReadDefect = TypeError & Readonly<{ defect: true; diagnostic: string }>;
+
+const readDefect = (error: unknown): AgentInstructionsReadDefect => {
+  const diagnostic = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  return Object.assign(new TypeError("saved agent instructions cannot be read safely"), {
+    defect: true as const,
+    diagnostic,
+  });
+};
+
+/**
  * Current strict v3 structural view. The core v3 schema owns each exact shape;
  * these guards only read the stable identity fields on every current load/save.
  */
@@ -204,8 +220,15 @@ export const readAgentInstructionsState = (stateRoot: string): ProjectAgentInstr
   const shipped = shippedV3Configuration();
   const saved = readSavedAgentInstructionsBytes(stateRoot);
   if (saved !== null) {
-    const configuration = parseProjectAgentInstructionsConfig(saved);
-    assertFixedInstructionInventory(configuration, shipped);
+    let configuration: AgentInstructionsConfigV3;
+    try {
+      configuration = parseProjectAgentInstructionsConfig(saved);
+      assertFixedInstructionInventory(configuration, shipped);
+    } catch (error) {
+      // Never let malformed persisted bytes masquerade as absent configuration
+      // or as a Project-model prerequisite; retain the diagnostic internally.
+      throw readDefect(error);
+    }
     return stateFromBytes(configuration, saved);
   }
   // Absent file: shipped catalog in v3 shape with empty projectSettings. Its

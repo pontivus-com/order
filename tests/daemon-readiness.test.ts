@@ -205,7 +205,7 @@ describe("daemon control plane", () => {
 
     expect(output.aModel).toBe("fixture-model-unavailable");
     expect(output.bModel).toBe("glm-5.3-flash-free");
-    expect(output.aStageFailure).toContain("MODEL_INVALID");
+    expect(output.aStageFailure).toContain("PROJECT_MODEL_UNAVAILABLE");
     expect(output.bStageFailure).toBeNull();
     expect(output.bAdmittedWithoutA).toBe(true);
     expect(output.aAbsentFromRegistry).toBe(true);

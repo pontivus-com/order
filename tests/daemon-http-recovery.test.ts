@@ -436,8 +436,10 @@ describe("daemon control plane", () => {
     // A's unavailable Project model yields a typed 409 before any effect; B
     // stays independently admissible and deliberate A configuration admits A.
     expect(output.startAStatus).toBe(409);
-    expect(output.startACode).toBe("CURRENT_STATE_CONFLICT");
-    expect(output.startAMessage).toContain("MODEL_INVALID");
+    // P6 §34.5: the exact canonical Project blocker is the HTTP code, not a
+    // generic conflict inferred from the refusal message.
+    expect(output.startACode).toBe("PROJECT_MODEL_UNAVAILABLE");
+    expect(output.startAMessage).toContain("PROJECT_MODEL_UNAVAILABLE");
     expect(output.startAUnchanged).toBe(true);
     expect(output.startAAfterStatus).toBe(201);
     expect(output.startBStatus).toBe(201);

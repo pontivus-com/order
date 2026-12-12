@@ -946,7 +946,7 @@ const projectRoleAdmission = async (args: readonly string[]): Promise<void> => {
       JSON.stringify(
         RoleAdmissionOutputSchema.parse({
           researchAdmitted,
-          reviewerModelInvalid: reviewerBlockers.includes("MODEL_INVALID"),
+          reviewerModelInvalid: reviewerBlockers.includes("PROJECT_MODEL_UNAVAILABLE"),
           researchModel: readiness.configuredDefault?.id ?? null,
           reviewerModel: FIXTURE_MODEL_UNAVAILABLE.id,
         }),

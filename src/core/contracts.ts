@@ -263,10 +263,37 @@ export const InstallationReadinessBlockerSchema = z.enum([
   "OPENCODE_MODEL_OBSERVATION_FAILED",
 ]);
 
+/**
+ * P6 §35.3: the per-Project readiness vocabulary. These are deliberately
+ * separate from the installation-level blockers: a degraded Project never
+ * poisons an unrelated READY Project, and no Project-specific failure is
+ * promoted to an installation-global prohibition.
+ */
+export const ProjectProductiveReadinessBlockerSchema = z.enum([
+  "PROJECT_CONFIGURATION_REQUIRED",
+  "PROJECT_MODEL_REQUIRED",
+  "PROJECT_MODEL_UNAVAILABLE",
+  "PROJECT_REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION",
+  "REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION",
+  "REPOSITORY_GIT_IDENTITY_REQUIRED",
+]);
+
+/** P6 §35.3: one independently classified row per registered READY Project. */
+export const ProjectProductiveReadinessSchema = z.strictObject({
+  projectId: ProjectIdSchema,
+  repositoryRoot: AbsoluteDirectoryPathSchema,
+  ready: z.boolean(),
+  blockers: z.array(ProjectProductiveReadinessBlockerSchema).readonly(),
+});
+
 export const InstallationReadinessSchema = z
   .strictObject({
     ready: z.boolean(),
     blockers: z.array(InstallationReadinessBlockerSchema).readonly(),
+    // P6 §35.3 canonical field. Defaulted for transitional producers so that
+    // prior observation shapes still parse; every daemon-owned projection emits
+    // the complete row set explicitly.
+    projects: z.array(ProjectProductiveReadinessSchema).readonly().default([]),
   })
   .superRefine((value, ctx) => {
     if (value.ready !== (value.blockers.length === 0)) {
@@ -356,6 +383,8 @@ export type OpenCodeAccountLoginAttemptId = z.infer<typeof OpenCodeAccountLoginA
 export type OpenCodeAccountLoginAttempt = Readonly<z.infer<typeof OpenCodeAccountLoginAttemptSchema>>;
 export type ConnectedRepositoryState = Readonly<z.infer<typeof ConnectedRepositoryStateSchema>>;
 export type InstallationReadinessBlocker = z.infer<typeof InstallationReadinessBlockerSchema>;
+export type ProjectProductiveReadinessBlocker = z.infer<typeof ProjectProductiveReadinessBlockerSchema>;
+export type ProjectProductiveReadiness = Readonly<z.infer<typeof ProjectProductiveReadinessSchema>>;
 export type InstallationReadiness = Readonly<z.infer<typeof InstallationReadinessSchema>>;
 export type ConnectRepository = Readonly<z.infer<typeof ConnectRepositorySchema>>;
 export type DisconnectRepository = Readonly<z.infer<typeof DisconnectRepositorySchema>>;

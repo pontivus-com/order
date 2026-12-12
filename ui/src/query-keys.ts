@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type {
+  AbsoluteDirectoryPath,
   Approval,
   ApprovalId,
   ArtifactRefId,
@@ -11,6 +12,7 @@ import type {
   ExecutionTaskAction,
   ExecutionTaskId,
   OpenCodeAccountLoginAttemptId,
+  ProjectId,
   RunEventId,
   RunId,
   Sha256,
@@ -26,6 +28,16 @@ export const workbenchQueryKeys = {
   workItemSourceDiagnostics: ["workItemSourceDiagnostics"] as const,
   settingsConfig: ["settings", "config"] as const,
   settingsAgentInstructions: ["settings", "agentInstructions"] as const,
+  /**
+   * P6 §35.3/§35.12: a Project-qualified readiness projection is a distinct
+   * cache identity from the unscoped shared v3 document. Both exact ProjectId
+   * and canonical repositoryRoot fence it, so A→B→A switching, a reused id at a
+   * different root, and a returned unscoped PUT body can never be mistaken for
+   * another Project's readiness. The shared prefix keeps a successful document
+   * mutation invalidating every projection below it.
+   */
+  settingsAgentInstructionsProject: (projectId: ProjectId, repositoryRoot: AbsoluteDirectoryPath | string) =>
+    ["settings", "agentInstructions", "project", projectId, repositoryRoot] as const,
   settingsReadiness: ["settings", "readiness"] as const,
   settingsRepositories: ["settings", "repositories"] as const,
   settingsModels: ["settings", "models"] as const,

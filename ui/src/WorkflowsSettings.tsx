@@ -132,7 +132,7 @@ export const WorkflowsSettings = ({
 }: ProjectWorkflowsSettingsProps) => {
   const queryClient = useQueryClient();
   const stateQuery = useQuery({
-    queryKey: workbenchQueryKeys.settingsAgentInstructions,
+    queryKey: workbenchQueryKeys.settingsAgentInstructionsProject(projectId, repositoryRoot),
     queryFn: () => api.getProjectAgentInstructionsState(projectId, repositoryRoot),
   });
   const modelsQuery = useQuery({

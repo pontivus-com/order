@@ -113,7 +113,7 @@ export const ProjectConfigurationWorkspace = ({
   // One shared instruction read keeps the exact-Project readiness projection in
   // the same cache identity the editors and diagnostics consume.
   const instructionsQuery = useQuery({
-    queryKey: workbenchQueryKeys.settingsAgentInstructions,
+    queryKey: workbenchQueryKeys.settingsAgentInstructionsProject(projectId, repositoryRoot),
     queryFn: () => api.getProjectAgentInstructionsState(projectId, repositoryRoot),
   });
 

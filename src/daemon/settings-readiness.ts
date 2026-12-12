@@ -12,11 +12,14 @@ import {
   type OpenCodeModelRef,
   type OrderConfigV5,
   type ProjectId,
+  type ProjectProductiveReadiness,
+  type ProjectProductiveReadinessBlocker,
   type RunRole,
   type WorkItem,
   type WorkItemId,
   type WorkItemKind,
 } from "../core/contracts.ts";
+import { exactProjectSettings } from "../core/agent-instructions.ts";
 import { workItemKindForSchema } from "../core/work-item-source.ts";
 import { readAgentInstructionsState } from "../shell/agent-instructions-config.ts";
 import { readCurrentOrderAuthorityCatalog } from "../shell/authority-catalog.ts";
@@ -367,17 +370,26 @@ export const providerReadinessBlockers = async (
   // when no configured READY Project has an explicitly usable productive model.
   // A selected but unavailable model blocks only its own Project, never the
   // installation or an unrelated READY Project.
-  if (requireAvailableDefault) {
+  if (requireAvailableDefault && accounts !== null && usableAccount) {
     const projects = (await connectedRepositoryStates(runtime.config, runtime)).filter(
       (state) => state.status === "READY" && state.projectId !== null,
     );
     let hasUsableProjectModel = false;
+    let observationFailed = false;
     for (const state of projects) {
       if (state.projectId === null) continue;
       const projectBlockers = await projectProductiveBlockers(owner, state.projectId, state.repositoryRoot);
-      if (!projectBlockers.includes("MODEL_INVALID")) hasUsableProjectModel = true;
+      if (
+        projectBlockers.includes("OPENCODE_ACCOUNT_OBSERVATION_FAILED") ||
+        projectBlockers.includes("OPENCODE_MODEL_OBSERVATION_FAILED")
+      ) {
+        observationFailed = true;
+      }
+      if (projectBlockers.length === 0) hasUsableProjectModel = true;
     }
-    if (!hasUsableProjectModel) blockers.push("MODEL_INVALID");
+    // MODEL_INVALID is a bootstrap capability blocker only when observations
+    // succeeded and no registered READY Project has an explicitly usable model.
+    if (!hasUsableProjectModel && !observationFailed) blockers.push("MODEL_INVALID");
   }
 
   return blockers;
@@ -393,21 +405,28 @@ export const providerReadinessBlockers = async (
  * unavailable-model claim. A Project with no explicit row has no local claim
  * here (the binding owner refuses new work) and blocks nothing unrelated.
  */
+export type ProductiveBlocker = InstallationReadiness["blockers"][number] | ProjectProductiveReadinessBlocker;
+
 export const projectProductiveBlockers = async (
   owner: CoordinatorRuntimeOwner,
   projectId: ProjectId,
   repositoryRoot: string,
   operation?: ProjectOperationKey,
-): Promise<readonly InstallationReadiness["blockers"][number][]> => {
+): Promise<readonly ProductiveBlocker[]> => {
   const runtime = owner.current;
   const canonicalRoot = AbsoluteDirectoryPathSchema.parse(repositoryRoot);
-  const blockers: InstallationReadiness["blockers"][number][] = [];
+  const blockers: ProductiveBlocker[] = [];
 
   const state = readAgentInstructionsState(runtime.stateRoot);
-  const readiness = projectInstructionModelReadiness(runtime, state.configuration, {
-    projectId,
-    repositoryRoot: canonicalRoot,
-  });
+  // P6 §35.3: admission consumes only current admissible configuration; any
+  // retained Run chain is a separate historical inspection, never a predicate
+  // or a poison for this operation.
+  const readiness = projectInstructionModelReadiness(
+    runtime,
+    state.configuration,
+    { projectId, repositoryRoot: canonicalRoot },
+    { inspectRetainedChains: false },
+  );
   const selected: readonly OpenCodeModelRef[] = (() => {
     if (operation === undefined) return [readiness.configuredDefault];
     const assigned = readiness.assignments.find(
@@ -421,10 +440,23 @@ export const projectProductiveBlockers = async (
     return [assigned?.selectedModel ?? readiness.configuredDefault];
   })().filter((model): model is OpenCodeModelRef => model !== null);
 
-  blockers.push(...(await selectedModelBlockers(owner, selected)));
+  if (selected.length === 0) {
+    // An absent required model is a typed Project prerequisite, never an empty
+    // successful selection. A missing row and a missing explicit default are
+    // distinct facts.
+    const project = exactProjectSettings(state.configuration, projectId, canonicalRoot);
+    blockers.push(project === null ? "PROJECT_CONFIGURATION_REQUIRED" : "PROJECT_MODEL_REQUIRED");
+  } else {
+    // Account/catalog observation failures keep their distinct installation
+    // codes; a model proved unavailable in a successfully observed catalog is
+    // reported against the Project, never as a global prohibition.
+    for (const code of await selectedModelBlockers(owner, selected)) {
+      blockers.push(code === "MODEL_INVALID" ? "PROJECT_MODEL_UNAVAILABLE" : code);
+    }
+  }
 
   if (!projectReferenceRootsAreReady(runtime.config, projectId, canonicalRoot)) {
-    blockers.push("REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION");
+    blockers.push("PROJECT_REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION");
   }
   return [...new Set(blockers)];
 };
@@ -435,6 +467,74 @@ export const orderAuthorityAvailable = async (): Promise<boolean> =>
     () => false,
   );
 
+/**
+ * P6 §35.3: one row per currently registered, independently verified READY
+ * ProjectId + canonical repositoryRoot pair. A repository whose ProjectId
+ * cannot be proved stays an ATTENTION repository entry and never becomes a
+ * fabricated Project row. Each row is independently classified: a degraded
+ * Project A never poisons an unrelated READY Project B, and no Project-only
+ * failure is promoted to an installation-global prohibition.
+ */
+const projectReadinessRows = async (
+  owner: CoordinatorRuntimeOwner,
+  commonPrerequisitesSatisfied: boolean,
+): Promise<readonly ProjectProductiveReadiness[]> => {
+  const runtime = owner.current;
+  const states = (await connectedRepositoryStates(runtime.config, runtime)).filter(
+    (state) => state.status === "READY" && state.projectId !== null,
+  );
+  if (states.length === 0) return [];
+
+  const instructions = readAgentInstructionsState(runtime.stateRoot);
+  // Observe the catalog at most once for the whole projection. A failed
+  // observation proves nothing about any selected model's availability.
+  let catalog: readonly OpenCodeModelRef[] | null = null;
+  try {
+    catalog = await availableOpenCodeModels(owner);
+  } catch {
+    catalog = null;
+  }
+
+  return states.map((state) => {
+    const projectId = state.projectId as ProjectId;
+    const repositoryRoot = AbsoluteDirectoryPathSchema.parse(state.repositoryRoot);
+    const blockers: ProjectProductiveReadinessBlocker[] = [];
+
+    const project = exactProjectSettings(instructions.configuration, projectId, repositoryRoot);
+    if (project === null) {
+      blockers.push("PROJECT_CONFIGURATION_REQUIRED");
+    } else if (project.defaultModel === null) {
+      blockers.push("PROJECT_MODEL_REQUIRED");
+    } else if (catalog !== null) {
+      const defaultModel = project.defaultModel;
+      if (!catalog.some((entry) => entry.providerID === defaultModel.providerID && entry.id === defaultModel.id)) {
+        blockers.push("PROJECT_MODEL_UNAVAILABLE");
+      }
+    }
+
+    if (!projectReferenceRootsAreReady(runtime.config, projectId, repositoryRoot)) {
+      blockers.push("PROJECT_REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION");
+    }
+    if (
+      state.gitIdentity === null ||
+      admittedGitIdentityValue(state.gitIdentity.authorNameValues) === null ||
+      admittedGitIdentityValue(state.gitIdentity.authorEmailValues) === null
+    ) {
+      blockers.push("REPOSITORY_GIT_IDENTITY_REQUIRED");
+    }
+
+    return {
+      projectId,
+      repositoryRoot,
+      // P6 §35.3: a row is ready only with zero row blockers AND satisfied
+      // common provider/authority prerequisites. This is an overview, not the
+      // per-operation admission predicate.
+      ready: blockers.length === 0 && commonPrerequisitesSatisfied,
+      blockers: [...new Set(blockers)],
+    };
+  });
+};
+
 export const installationReadiness = async (owner: CoordinatorRuntimeOwner): Promise<InstallationReadiness> => {
   const runtime = owner.current;
   const repositories = await connectedRepositoryStates(runtime.config, runtime);
@@ -442,50 +542,43 @@ export const installationReadiness = async (owner: CoordinatorRuntimeOwner): Pro
 
   if (runtime.config.repositoryRoots.length === 0) {
     blockers.push("REPOSITORY_REQUIRED");
-  } else if (repositories.some((state) => state.status === "ATTENTION")) {
+  } else if (!repositories.some((state) => state.status === "READY" && state.projectId !== null)) {
+    // Installation-level attention means no admitted READY registered target
+    // despite configured roots — not that any one of several repositories is
+    // in ATTENTION. See P6 §35.3 scope and classification.
     blockers.push("REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION");
   }
 
-  if (
-    repositories.some(
-      (state) =>
-        state.status === "READY" &&
-        (state.gitIdentity === null ||
-          admittedGitIdentityValue(state.gitIdentity.authorNameValues) === null ||
-          admittedGitIdentityValue(state.gitIdentity.authorEmailValues) === null),
-    )
-  ) {
-    blockers.push("REPOSITORY_GIT_IDENTITY_REQUIRED");
-  }
-
   if (!(await orderAuthorityAvailable())) blockers.push("ORDER_AUTHORITY_REQUIRED");
-  // Installation status aggregates each registered Project's own v5 grant;
-  // there is no installation-global referenceRoots field to prove.
-  const config = runtime.config;
-  if (
-    config.projectReferences.some(
-      (grant) => !projectReferenceRootsAreReady(config, grant.projectId, grant.repositoryRoot),
-    )
-  ) {
-    blockers.push("REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION");
-  }
 
   blockers.push(...(await providerReadinessBlockers(owner, true)));
 
+  const uniqueBlockers = [...new Set(blockers)];
   return InstallationReadinessSchema.parse({
-    ready: blockers.length === 0,
-    blockers: [...new Set(blockers)],
+    ready: uniqueBlockers.length === 0,
+    blockers: uniqueBlockers,
+    projects: await projectReadinessRows(owner, uniqueBlockers.length === 0),
   });
 };
+
+/**
+ * P6 §34.5: a typed pre-effect refusal. The exact canonical blocker is carried
+ * on `orderCode`, never recovered by parsing the message. `classifyHttpFailure`
+ * preserves it as the HTTP error code with status 409.
+ */
+export type OrderReadinessFailure = TypeError & Readonly<{ orderCode: ProductiveBlocker }>;
+
+export const readinessFailure = (code: ProductiveBlocker, message: string): OrderReadinessFailure =>
+  Object.assign(new TypeError(message), { orderCode: code });
 
 export const affectedProductiveBlockers = async (
   owner: CoordinatorRuntimeOwner,
   repositoryRoot: string,
   projectId?: ProjectId,
   operation?: ProjectOperationKey,
-): Promise<readonly InstallationReadiness["blockers"][number][]> => {
+): Promise<readonly ProductiveBlocker[]> => {
   const runtime = owner.current;
-  const blockers: InstallationReadiness["blockers"][number][] = [];
+  const blockers: ProductiveBlocker[] = [];
   if (!runtime.config.repositoryRoots.includes(repositoryRoot)) {
     blockers.push("REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION");
   } else {
@@ -522,7 +615,7 @@ export const requireStageRunReadiness = async (
     stageOperationForWorkItem(workItem) ?? undefined,
   );
   if (blockers.length !== 0) {
-    throw new TypeError(`productive stage work requires readiness: ${blockers.join(",")}`);
+    throw readinessFailure(blockers[0], `productive stage work requires readiness: ${blockers.join(",")}`);
   }
 };
 
@@ -554,7 +647,7 @@ export const requireExecutionReadiness = async (
     }
     const blockers = await projectProductiveBlockers(owner, target.projectId, target.repositoryRoot, target.operation);
     if (blockers.length !== 0) {
-      throw new TypeError(`target Project requires readiness: ${blockers.join(",")}`);
+      throw readinessFailure(blockers[0], `target Project requires readiness: ${blockers.join(",")}`);
     }
   }
   return roots;

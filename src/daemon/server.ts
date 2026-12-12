@@ -315,6 +315,32 @@ export const classifyHttpFailure = (
       staleAuthorityOwner: null,
     };
 
+  // P6 §34.5: a proved data-integrity defect is a genuine internal failure,
+  // not a fabricated readiness refusal. The detailed diagnostic stays internal.
+  if (error instanceof TypeError && "defect" in error && error.defect === true) {
+    return {
+      status: 500,
+      code: "INTERNAL_ERROR",
+      message: "Internal daemon error",
+      sourceDiagnostic: null,
+      staleAuthorityOwner: null,
+    };
+  }
+
+  // P6 §34.5/§35.3: typed pre-effect refusals carry the exact canonical code.
+  // Never recover a readiness or historical-inspection code by parsing message
+  // text. Source-conflict, stale-authority, stage-continuation and acceptance
+  // classifications above take precedence and remain intact.
+  if (error instanceof TypeError && "orderCode" in error && typeof error.orderCode === "string") {
+    return {
+      status: 409,
+      code: error.orderCode,
+      message: error.message,
+      sourceDiagnostic: null,
+      staleAuthorityOwner: null,
+    };
+  }
+
   if (
     error instanceof TypeError &&
     "orderHttpStatus" in error &&

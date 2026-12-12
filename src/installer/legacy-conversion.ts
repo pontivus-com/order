@@ -623,30 +623,43 @@ export type LegacyConversionResult = Readonly<{
  */
 export const convertLegacyStateForInstall = async (input: LegacyConversionInput): Promise<LegacyConversionResult> => {
   ensureSupportedStateRoot(input.stateRoot);
+
+  // P6 §35.12: configuration and saved instructions carry INDEPENDENT versions.
+  // A current v5 config must never bypass conversion of persisted v1/v2
+  // instructions merely because the config is already current. Convert only the
+  // components that actually have a proved, supported predecessor format; an
+  // already-current v5/v3 component is left byte-identical.
   const historical = readHistoricalFromSnapshot(input.stateRoot, input.publication.snapshot);
-  if (historical === null) {
-    return {
-      converted: false,
-      legacyV2Config: null,
-      roots: [],
-      legacyModel: null,
-      legacyReferenceRoots: [],
-      instructions: null,
-    };
+  let legacyV2Config: LegacyOrderConfigV2 | null = null;
+  let roots: readonly string[] = [];
+  let legacyModel: OpenCodeModelRef | null = null;
+  let legacyReferenceRoots: readonly string[] = [];
+  let configConverted = false;
+
+  if (historical !== null) {
+    configConverted = true;
+    legacyV2Config = historical.version === 2 ? canonicalLegacyOrderConfigV2(input.stateRoot, historical) : null;
+    const adoption = convertHistoricalConfigForAdoption(historical);
+    roots = adoption.config.repositoryRoots;
+    if (historical.version === 1) {
+      roots = await legacyTargetRootsForUpgrade(
+        input.stateRoot,
+        historical.repositoryRoots,
+        input.writeStdout,
+        input.projectManifestCreated,
+        input.onIncompleteDatabaseInspection,
+        input.manifestEffects,
+      );
+    }
+    legacyModel = adoption.legacyModel;
+    legacyReferenceRoots = adoption.legacyReferenceRoots;
   }
-  const legacyV2Config = historical.version === 2 ? canonicalLegacyOrderConfigV2(input.stateRoot, historical) : null;
-  const adoption = convertHistoricalConfigForAdoption(historical);
-  let roots = adoption.config.repositoryRoots;
-  if (historical.version === 1) {
-    roots = await legacyTargetRootsForUpgrade(
-      input.stateRoot,
-      historical.repositoryRoots,
-      input.writeStdout,
-      input.projectManifestCreated,
-      input.onIncompleteDatabaseInspection,
-      input.manifestEffects,
-    );
-  }
+
+  // Read the instruction bytes independently of the config version. A v3
+  // document returns null (already current); v1/v2 converts; an unprovable or
+  // unsupported document throws here, refusing conversion while the original
+  // bytes, SHA and rollback custody remain intact. No historical global model,
+  // workflow, prompt, skill or reference grant is adopted into a Project here.
   const preimage = readSavedAgentInstructionsForUpgrade(input.stateRoot);
   const instructions =
     preimage === null
@@ -655,13 +668,17 @@ export const convertLegacyStateForInstall = async (input: LegacyConversionInput)
           configuration: convertAgentInstructionsForAdoption(preimage.configuration).config,
           expectedSha256: preimage.sha256,
         };
-  input.writeStdout("Order installer — historical configuration and instructions converted for current admission.\n");
+
+  const converted = configConverted || instructions !== null;
+  if (converted) {
+    input.writeStdout("Order installer — historical configuration and instructions converted for current admission.\n");
+  }
   return {
-    converted: true,
+    converted,
     legacyV2Config,
     roots,
-    legacyModel: adoption.legacyModel,
-    legacyReferenceRoots: adoption.legacyReferenceRoots,
+    legacyModel,
+    legacyReferenceRoots,
     instructions,
   };
 };

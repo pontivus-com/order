@@ -184,10 +184,14 @@ export const agentInstructionsModelReadiness = (
   projectId: ProjectId,
   repositoryRoot: string,
 ): InstructionModelReadiness =>
-  projectInstructionModelReadiness(owner.current, agentInstructionsState(owner).configuration, {
-    projectId,
-    repositoryRoot: AbsoluteDirectoryPathSchema.parse(repositoryRoot),
-  });
+  // A current Settings read is not a historical inspection: corrupt retained
+  // Run provenance must not make current Project configuration unreadable.
+  projectInstructionModelReadiness(
+    owner.current,
+    agentInstructionsState(owner).configuration,
+    { projectId, repositoryRoot: AbsoluteDirectoryPathSchema.parse(repositoryRoot) },
+    { inspectRetainedChains: false },
+  );
 
 type ConditionalSelector = Readonly<{ skillId: string; projectId: string; concernId?: string }>;
 

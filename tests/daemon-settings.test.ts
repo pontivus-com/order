@@ -70,11 +70,21 @@ describe("daemon control plane", () => {
       providerEnvironment(binary, state),
     );
 
+    // P6 §35.3: the unrelated ATTENTION repository is not aggregated globally;
+    // global readiness here is governed by the common bootstrap prerequisite.
     expect(output.global.ready).toBe(false);
-    expect(output.global.blockers).toContain(
-      "REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION",
-    );
-    expect(output.stageFailure).toBeNull();
+    // P6 §35.3: an unrelated ATTENTION repository is never aggregated into an
+    // installation-global blocker; it appears only against its own Project row.
+    expect(output.global.blockers).not.toContain("REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION");
+    const readyRow = output.global.projects.find((project) => project.projectId === "settings-ready");
+    expect(readyRow).toBeDefined();
+    expect(readyRow?.repositoryRoot).toBe(readyRepository);
+    expect(readyRow?.blockers).not.toContain("REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION");
+    // This fixture has no saved Project settings row, so the exact target-local
+    // prerequisite is the typed refusal — never the unrelated repository's
+    // attention. Execution roots remain isolated to the ready repository.
+    expect(output.stageFailure).toContain("PROJECT_CONFIGURATION_REQUIRED");
+    expect(output.stageFailure).not.toContain("REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION");
     expect(output.executionRoots).toEqual([readyRepository]);
   });
 
