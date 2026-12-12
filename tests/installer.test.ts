@@ -408,6 +408,45 @@ describe("guided productive installer setup", () => {
     ).toBe(true);
   });
 
+  it("reselects a Project model without clearing saved methods or another Project's grants", () => {
+    const home = tempDir("order-reconfigure-home-");
+    const state = tempDir("order-reconfigure-state-");
+    const project = createProject();
+    const other = createProject();
+    const manifest = join(other, "pontivus-order.toml");
+    writeFileSync(manifest, readFileSync(manifest, "utf8").replace("installer-fixture", "second-fixture"));
+    run(["git", "commit", "-qam", "second fixture"], other);
+    const binary = createFakeOpenCode(tempDir("order-reconfigure-provider-"), {});
+    const grant = {
+      projectId: "second-fixture", repositoryRoot: other,
+      referenceRoots: [tempDir("order-second-reference-")],
+    };
+    writeFileSync(join(state, "config.json"), JSON.stringify({
+      version: 5, repositoryRoots: [project, other], projectReferences: [grant],
+    }), { mode: 0o600 });
+    const initial = readAgentInstructionsState(state).configuration;
+    const row = {
+      projectId: "installer-fixture", repositoryRoot: project, defaultModel: null,
+      assignmentModels: [], assignmentOverrides: [], skillOverrides: [],
+      promptOverrides: [{ id: initial.prompts[0]!.id, markdown: "Preserve the exact Project prompt." }],
+    };
+    const second = { ...row, projectId: "second-fixture", repositoryRoot: other, promptOverrides: [] };
+    writeFileSync(join(state, "agent-instructions.json"), JSON.stringify({
+      ...initial, projectSettings: [row, second],
+    }), { mode: 0o600 });
+    const outcome = runSetup(home, state, binary, {
+      "Configure Project number: ": "1",
+      "STAGE reference roots for Project installer-fixture (first path, blank for none): ": "",
+      "Select model for Project installer-fixture: ": "1",
+    });
+    expect(outcome.code).toBe(0);
+    expect(outcome.config).toMatchObject({ version: 5, projectReferences: [grant] });
+    expect(readAgentInstructionsState(state).configuration.projectSettings).toEqual([
+      { ...row, defaultModel: { providerID: "opencode", id: "glm-5.3-flash-free" } },
+      second,
+    ]);
+  });
+
   it("fresh success completes provider, model and repository choices before returning zero", () => {
     const home = tempDir("order-installer-home-");
     const stateRoot = tempDir("order-installer-state-");

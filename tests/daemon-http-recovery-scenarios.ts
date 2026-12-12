@@ -17,7 +17,7 @@ import type { Approval, ArtifactRef, OpenCodeModelRef, Run, RunId, WorkItem, Wor
 import { parseWorkItemSourceMarkdown, workItemDocumentPath } from "../src/core/work-item-source.ts";
 import { saveArtifactContent as saveArtifactContentCommand } from "../src/daemon/artifact-commands.ts";
 import { approvalContext, listExecutionTasks } from "../src/daemon/approval-authority.ts";
-import { currentFileArtifact } from "../src/daemon/authority.ts";
+import { currentFileArtifact, resolveStageContextState } from "../src/daemon/authority.ts";
 import { workspaceForRun } from "../src/daemon/execution-candidate.ts";
 import { createExecutionRun } from "../src/daemon/execution.ts";
 import { recordInstructionBinding } from "../src/daemon/instruction-binding.ts";
@@ -508,6 +508,8 @@ const settlementHttp = async (repository: string, state: string): Promise<void> 
       gitCommit: null,
     };
     storeArtifact(database, artifact);
+    // Materialize the initial governance snapshots before observing settlement.
+    await resolveStageContextState(runtime, before, "R1", true);
     const oldArtifacts = JSON.stringify(loadArtifactsForWorkItem(database, created.id));
     const stale = await saveArtifactContentCommand(runtime, artifact.id, {
       expectedSha256: sha256Text("wrong"),
@@ -522,7 +524,8 @@ const settlementHttp = async (repository: string, state: string): Promise<void> 
     const originalQuery = runtime.database.query;
     const boundQuery = originalQuery.bind(runtime.database);
     runtime.database.query = ((statement: string) => {
-      if (statement.startsWith("INSERT INTO artifactRefs(")) {
+      if (statement.startsWith("INSERT INTO artifactRefs(") &&
+          readFileSync(join(repository, path), "utf8") === "# after\n") {
         throw new TypeError("fixture artifact rollback");
       }
       return boundQuery(statement);

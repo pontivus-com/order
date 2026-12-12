@@ -130,6 +130,10 @@ const withProjectModel = (
   model: OpenCodeModelRef,
 ): AgentInstructionsConfigV3 => {
   const projectId = ProjectIdSchema.parse(project.manifest.projectId);
+  const existing = base.projectSettings.find((row) => row.projectId === projectId);
+  if (existing && existing.repositoryRoot !== project.repositoryRoot) {
+    throw new TypeError("Project identity changed. Resolve the saved configuration before selecting a model.");
+  }
   const others = base.projectSettings.filter((settings) => settings.projectId !== projectId);
   return AgentInstructionsConfigV3Schema.parse({
     ...base,
@@ -139,10 +143,10 @@ const withProjectModel = (
         projectId,
         repositoryRoot: project.repositoryRoot,
         defaultModel: model,
-        assignmentOverrides: [],
-        assignmentModels: [],
-        promptOverrides: [],
-        skillOverrides: [],
+        assignmentOverrides: existing?.assignmentOverrides ?? [],
+        assignmentModels: existing?.assignmentModels ?? [],
+        promptOverrides: existing?.promptOverrides ?? [],
+        skillOverrides: existing?.skillOverrides ?? [],
       },
     ].sort((left, right) => left.projectId.localeCompare(right.projectId)),
   });
@@ -529,8 +533,18 @@ const runGuidedSetupInternal = async (
     referenceRoots = [];
   }
 
-  const projectReferences: readonly OrderConfigProjectReferenceInput[] =
-    referenceRoots.length === 0 ? [] : [{ projectId, repositoryRoot: project.repositoryRoot, referenceRoots }];
+  const projectReferences: OrderConfigProjectReferenceInput[] = [];
+  for (const grant of currentConfig?.projectReferences ?? []) {
+    if (grant.projectId === projectId) continue;
+    const registered = configuredProjects.some(
+      (row) => row.manifest.projectId === grant.projectId && row.repositoryRoot === grant.repositoryRoot,
+    );
+    if (!registered) throw new TypeError("Project reference identity changed during setup");
+    projectReferences.push(grant);
+  }
+  if (referenceRoots.length > 0) {
+    projectReferences.push({ projectId, repositoryRoot: project.repositoryRoot, referenceRoots });
+  }
   if (installerRoots !== null) installerRoots = { repositoryRoots, projectReferences };
   const config = buildOrderConfig(repositoryRoots, projectReferences);
 

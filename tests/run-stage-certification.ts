@@ -5921,12 +5921,12 @@ CREATE TABLE candidateReviewEvents (
         (await configState()).sha256 === beforeAdd.sha256,
       "invalid Add mutated repository/config",
     );
-    writeFileSync(join(addition, "gateweft.toml"), "legacy\n");
+    writeFileSync(join(addition, "gateweft.toml"), readFileSync(join(target, "pontivus-order.toml")));
     const legacy = await inspectCandidate(addition);
     assert(
       legacy.bootstrapManifestSha256 === null &&
         legacy.attention.includes("PROJECT_MANIFEST_INVALID"),
-      "legacy manifest was bootstrappable",
+      "conflicting governed manifest was bootstrappable",
     );
     rmSync(join(addition, "gateweft.toml"));
     writeFileSync(join(addition, "pontivus-order.toml"), "invalid toml");
