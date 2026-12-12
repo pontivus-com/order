@@ -38,11 +38,26 @@ const scenarioModule = "tests/daemon-http-recovery-scenarios.ts";
 const runScenario = scenarioRunner<string>(scenarioModule);
 
 describe("daemon control plane", () => {
-  // U2-P10-SETTLEMENT-HTTP was removed: its fixture premise (publication
-  // committed, durable settlement faulted) is incompatible with the canonical
-  // strict pre-publication refusal, which leaves the file, owner and artifacts
-  // unchanged and therefore invalidates the stale-replay/reconcile chain it
-  // asserted. The sibling COMMIT case retains the settlement-path coverage.
+  it("U2-P10-SETTLEMENT-HTTP", async () => {
+    const repository = createRepository();
+    const state = tempDir("order-http-exact-settlement-");
+    const output = await runScenario<SettlementHttpOutput>("settlement-http", [repository, state]);
+    expect(output.classified).toMatchObject({
+      status:409,code:"WORK_ITEM_SOURCE_CONFLICT",sourceDiagnostic:{
+        code:"SOURCE_SETTLEMENT_REQUIRED",path:output.sourcePath,workItemId:output.workItemId,
+      },staleAuthorityOwner:null,
+    });
+    expect(output.classified.message).toContain("fixture artifact rollback");
+    expect(output.commandDiagnosticRejected).toBe(false);
+    expect(output.stale.tag).toBe("STALE");
+    expect(output.stalePreserved).toBe(true);
+    expect(output.unsettled).toMatchObject({bytes:"# after\n",ownerUnchanged:true,artifactsUnchanged:true,latched:false});
+    expect(output.retry.tag).toBe("STALE");
+    expect(output.refusedReplayUnchanged).toBe(true);
+    expect(output.recovered).toBe(true);
+    expect(output.reconciledWithoutReplay).toBe(true);
+  });
+
   it("U2-P10-SETTLEMENT-HTTP-COMMIT", async () => {
     const repository = createRepository();
     const state = tempDir("order-http-commit-boundary-");

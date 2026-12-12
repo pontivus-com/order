@@ -485,13 +485,7 @@ const openOwnedDaemon = async (runtime: CoordinatorRuntime): Promise<{
 // ---------------------------------------------------------------------------
 
 const settlementHttp = async (repository: string, state: string): Promise<void> => {
-  const database = openOrderDatabase(state);
-  const runtime = createCoordinatorRuntime(database, state, process.env, {
-    version: 5,
-    repositoryRoots: [repository],
-    projectReferences: [{ projectId: "fixture", repositoryRoot: repository, referenceRoots: [] }],
-  });
-  ensureFixtureProjectSettings(state, repository);
+  const { database, runtime } = openRuntime(repository, state);
   try {
     const created = await createWorkItem(runtime, {
       projectId: "fixture",

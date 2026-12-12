@@ -5495,6 +5495,16 @@ CREATE TABLE candidateReviewEvents (
       } finally {
         migratedDatabase.close();
       }
+      // Preserve the v5 checkpoint above, then follow the installed converter
+      // through v6 before ordinary runtime access. No runtime compatibility.
+      const converter: typeof import("../src/installer/legacy-conversion.ts") =
+        await import(installed("src/installer/legacy-conversion.ts"));
+      const v5 = migrationInstallerDb.observeInstallerDatabaseCandidates(archive, true, undefined, true);
+      const anchors = converter.readHistoricalProvenanceForInstall(archive);
+      converter.migrateDatabaseV5ToV6(archive, v5, anchors);
+      const v6 = migrationInstallerDb.observeInstallerDatabaseCandidates(archive, true, v5, true);
+      migrationInstallerDb.requireInstallerDatabaseCandidates(archive, v6, false);
+      assert(JSON.stringify(archiveBytes()) === JSON.stringify(archiveBefore), "v6 changed predecessor archive");
       const storedApprovals = (() => {
         const database = new Database(migrationDbPath, { readonly: true });
         try {
@@ -5539,10 +5549,8 @@ CREATE TABLE candidateReviewEvents (
       const migratedConfig = config.readOrderConfig(migrationState);
       const migrationDatabase =
         migrationSqlite.openOrderDatabase(migrationState);
-      // The statically resolved src/daemon/runtime.ts signature still carries
-      // the predecessor v4 OrderConfig parameter (S-04 owner); the installed
-      // joined candidate consumes v5. This type-only bridge changes no value
-      // and adds no compatibility object at runtime.
+      assert(migrationRow(migrationDatabase.query("PRAGMA user_version").get()).user_version === 6,
+        "packaged migration did not reach v6");
       const migrationRuntime = migrationRuntimeModule.createCoordinatorRuntime(
         migrationDatabase,
         migrationState,
