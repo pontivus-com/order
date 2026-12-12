@@ -1,4 +1,4 @@
-name: Order matched scenario timings
+name: Order matched installer timings
 on:
   push:
     branches: [release/v0.6.0]
@@ -86,6 +86,8 @@ jobs:
           rc=0
           for rev in 116f2345acb1b4d7df7f2cc1d7521066884f1123 "$GITHUB_SHA"; do
             git checkout --detach "$rev"
-            /usr/bin/time -v python "$RUNNER_TEMP/measure.py" tests/daemon-readiness.test.ts -t 'admits only authenticated|exact prospective conformed|CLI grammar' || rc=1
+            /usr/bin/time -v python "$RUNNER_TEMP/measure.py" tests/installer.test.ts -t 'fresh success completes|fresh blocker rolls back' || rc=1
           done
+          grep -rohE '/api/[^" ]*plugin[^" ]*' node_modules/@opencode/client | cut -c1-80 | head || true
+          node node_modules/vitest/vitest.mjs run tests/installer.test.ts -t 'retained missing roots|re-proves the repaired|root drift at final|reselects a Project' --reporter=verbose || rc=1
           exit "$rc"

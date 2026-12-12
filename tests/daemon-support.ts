@@ -275,6 +275,9 @@ const server = Bun.serve({
       return json({ message: "unauthorized" }, 401);
     }
     const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname === "/api/plugin") {
+      return json({ location: { directory: process.cwd() }, data: [{ id: "fixture", name: "fixture" }] });
+    }
     if (request.method === "GET" && url.pathname === "/api/info") {
       return json({ version: "2.4.4" });
     }

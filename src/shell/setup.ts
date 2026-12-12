@@ -549,7 +549,7 @@ const runGuidedSetupInternal = async (
   const config = buildOrderConfig(repositoryRoots, projectReferences);
 
   const admittedInstructions = legacyAdmission?.instructions;
-  const saved = admittedInstructions === undefined ? observeSavedInstructionsForSetup(stateRoot) : null;
+  const saved = admittedInstructions == null ? observeSavedInstructionsForSetup(stateRoot) : null;
   const instructionBase: AgentInstructionsConfigV3 | undefined =
     admittedInstructions?.configuration ?? saved?.configuration;
   const expected: Sha256 | undefined = admittedInstructions?.expectedSha256 ?? saved?.sha256;
