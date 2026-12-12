@@ -7,6 +7,7 @@
  * injected programs are explicit here and fail the child with a nonzero exit.
  */
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   appendFileSync,
   chmodSync,
@@ -30,6 +31,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 
 import {
+  AbsoluteDirectoryPathSchema,
   type Approval,
   AgentInstructionsConfigV3Schema,
   type EvidenceRef,
@@ -38,6 +40,7 @@ import {
   InstructionBindingV3Schema,
   type HumanInputCategory,
   type OrderConfigV5,
+  OrderConfigV5Schema,
   ProjectIdSchema,
   ProjectWorkflowSettingsSchema,
   ProviderPreparedRequestSchema,
@@ -47,6 +50,7 @@ import {
   type RunEventPayload,
   RunEventSchema,
   RunStatusSchema,
+  Sha256Schema,
   StageCompletionSchema,
   type WorkItem,
 } from "../src/core/contracts.ts";
@@ -56,7 +60,11 @@ import {
   selectSignedExecutionPromptMaterial,
   signedContextUsesV4,
 } from "../src/core/authority-selection.ts";
-import { parseProjectAgentInstructionsConfig } from "../src/core/agent-instructions.ts";
+import {
+  exactProjectSettings,
+  parseProjectAgentInstructionsConfig,
+  selectProjectEffectiveMethod,
+} from "../src/core/agent-instructions.ts";
 import { candidateMembershipCanonicalJson } from "../src/core/candidate-verification.ts";
 import { canonicalJson, latestCurrentStageRun } from "../src/core/canonical.ts";
 import {
@@ -4376,6 +4384,137 @@ const fixturePlanText = (): string => {
   return plan.replace('"tasks":[]', '"tasks":[{"id":"T1","objective":"fixture","dependsOn":[],"scope":["src/target.ts"],"exclusions":[],"acceptanceRefs":[],"changeSurface":["src/target.ts"],"gateIds":["test"],"authorityRefs":[],"concernIds":["shell"]}]');
 };
 
+/**
+ * S-UAT-04 exact root fence at the real daemon projection. This runs in the
+ * Bun child because it opens SQLite and the strict binding reader; the Node
+ * parent only asserts the canonical facts printed here.
+ */
+const sUat04RootFenceScenario = async (args: ScenarioArgs): Promise<void> => {
+  const alphaRoot = requireArg(args, 0);
+  const betaRoot = requireArg(args, 1);
+  const stateRoot = requireArg(args, 2);
+  const alphaRefs = requireArg(args, 3);
+  const betaRefs = requireArg(args, 4);
+  const [alphaManifest, betaManifest] = await Promise.all([
+    loadValidatedProjectManifest(alphaRoot),
+    loadValidatedProjectManifest(betaRoot),
+  ]);
+  const v5 = OrderConfigV5Schema.parse({
+    version: 5,
+    repositoryRoots: [alphaRoot, betaRoot],
+    projectReferences: [
+      { projectId: "alpha", repositoryRoot: alphaRoot, referenceRoots: [alphaRefs] },
+      { projectId: "beta", repositoryRoot: betaRoot, referenceRoots: [betaRefs] },
+    ],
+  });
+  const alpha = v5.projectReferences[0]!;
+  const beta = v5.projectReferences[1]!;
+  const database = openOrderDatabase(stateRoot);
+  try {
+    const runtime = createCoordinatorRuntime(database, stateRoot, process.env, v5);
+    const shipped = JSON.parse(
+      readFileSync("resources/agent-instructions.json", "utf8"),
+    ) as {
+      skills: unknown[];
+      prompts: unknown[];
+      assignments: {
+        kind: string; stage: string; role: string; qa: boolean; promptId: string;
+      }[];
+    };
+    const builderKey = { kind: "CHANGE", stage: "EXECUTION", role: "BUILDER", qa: false } as const;
+    const builderAssignment = shipped.assignments.find(
+      (assignment) =>
+        assignment.kind === builderKey.kind &&
+        assignment.stage === builderKey.stage &&
+        assignment.role === builderKey.role &&
+        assignment.qa === builderKey.qa,
+    );
+    if (builderAssignment === undefined) throw new TypeError("S-UAT-04 fixture lost its builder assignment");
+    const alphaModel = { providerID: "opencode", id: "alpha-only-model" } as const;
+    const betaModel = { providerID: "opencode", id: "beta-only-model" } as const;
+    const alphaPrompt = "# Alpha step prompt\n\nOnly Project alpha uses this step text.\n";
+    const alphaSkill = "# Alpha engineering\n\nOnly Project alpha uses this method.\n";
+    const v3 = AgentInstructionsConfigV3Schema.parse({
+      version: 3,
+      skills: shipped.skills,
+      prompts: shipped.prompts,
+      assignments: shipped.assignments,
+      projectSettings: [
+        {
+          projectId: alpha.projectId,
+          repositoryRoot: alpha.repositoryRoot,
+          defaultModel: alphaModel,
+          assignmentOverrides: [],
+          assignmentModels: [{ ...builderKey, model: alphaModel }],
+          promptOverrides: [{ id: builderAssignment.promptId, markdown: alphaPrompt }],
+          skillOverrides: [{ id: "engineering", markdown: alphaSkill }],
+        },
+        {
+          projectId: beta.projectId,
+          repositoryRoot: beta.repositoryRoot,
+          defaultModel: betaModel,
+          assignmentOverrides: [],
+          assignmentModels: [{ ...builderKey, model: betaModel }],
+          promptOverrides: [],
+          skillOverrides: [],
+        },
+      ],
+    });
+    const sha256Text = (text: string) =>
+      Sha256Schema.parse(`sha256:${createHash("sha256").update(text, "utf8").digest("hex")}`);
+    const methodFor = (project: Readonly<{ projectId: string; repositoryRoot: string }>) =>
+      selectProjectEffectiveMethod({
+        config: v3,
+        projectId: ProjectIdSchema.parse(project.projectId),
+        repositoryRoot: AbsoluteDirectoryPathSchema.parse(project.repositoryRoot),
+        ...builderKey,
+        concernIds: [],
+        sha256Text,
+      });
+
+    const alphaReadiness = projectInstructionModelReadiness(runtime, v3, alpha);
+    const betaReadiness = projectInstructionModelReadiness(runtime, v3, beta);
+    const alphaModels = [alphaReadiness.configuredDefault, ...alphaReadiness.assignments.map((a) => a.selectedModel)];
+    const betaModels = [betaReadiness.configuredDefault, ...betaReadiness.assignments.map((a) => a.selectedModel)];
+    const alphaMethod = methodFor(alpha);
+    const betaMethod = methodFor(beta);
+    const alphaSkillBytes = alphaMethod.method.skills.find((skill) => skill.id === "engineering")!;
+    const betaSkillBytes = betaMethod.method.skills.find((skill) => skill.id === "engineering")!;
+
+    const foreignAlpha = { projectId: alpha.projectId, repositoryRoot: betaRoot };
+    const foreignBeta = { projectId: beta.projectId, repositoryRoot: alphaRoot };
+    const refuses = (fn: () => unknown): boolean => {
+      try { fn(); return false; } catch (error) { return message(error).includes("identity fence"); }
+    };
+
+    json({
+      manifestIds: [alphaManifest.projectId, betaManifest.projectId],
+      alphaDefault: alphaReadiness.configuredDefault?.id ?? null,
+      betaDefault: betaReadiness.configuredDefault?.id ?? null,
+      alphaHasAlphaOnly: alphaModels.some((m) => m?.id === "alpha-only-model"),
+      alphaHasBetaOnly: alphaModels.some((m) => m?.id === "beta-only-model"),
+      betaHasBetaOnly: betaModels.some((m) => m?.id === "beta-only-model"),
+      betaHasAlphaOnly: betaModels.some((m) => m?.id === "alpha-only-model"),
+      alphaMethodModel: alphaMethod.method.model?.id ?? null,
+      betaMethodModel: betaMethod.method.model?.id ?? null,
+      alphaMethodPrompt: alphaMethod.method.prompt.markdown,
+      betaMethodPrompt: betaMethod.method.prompt.markdown,
+      alphaSkillMarkdown: alphaSkillBytes.markdown,
+      betaSkillMarkdown: betaSkillBytes.markdown,
+      skillShaDiffers: alphaSkillBytes.sha256 !== betaSkillBytes.sha256,
+      alphaRefs: alpha.referenceRoots,
+      betaRefs: beta.referenceRoots,
+      fenceProjectionAlpha: refuses(() => projectInstructionModelReadiness(runtime, v3, foreignAlpha)),
+      fenceProjectionBeta: refuses(() => projectInstructionModelReadiness(runtime, v3, foreignBeta)),
+      fenceExactSettings: refuses(() => exactProjectSettings(v3, alpha.projectId, betaRoot)),
+      fenceSelectorAlpha: refuses(() => methodFor(foreignAlpha)),
+      fenceSelectorBeta: refuses(() => methodFor(foreignBeta)),
+    });
+  } finally {
+    await closeOrderDatabase(stateRoot, database);
+  }
+};
+
 /* ------------------------------------------------------------------------- *
  * Scenario dispatch. The name is a finite literal set, never free-form code.
  * ------------------------------------------------------------------------- */
@@ -4408,6 +4547,7 @@ const scenarios: Readonly<Record<string, Scenario>> = {
   "retained-binding": retainedBindingScenario,
   "retained-legacy-role": retainedLegacyRoleScenario,
   "retained-stage-chain": retainedStageChainScenario,
+  "s-uat-04-root-fence": sUat04RootFenceScenario,
   "feedback-settlement": feedbackSettlementScenario,
   "r2-clarification-provider": r2ClarificationProviderScenario,
   "feedback-prompt": feedbackPromptScenario,

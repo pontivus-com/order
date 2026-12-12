@@ -61,7 +61,7 @@ import { currentFileArtifact, getWorkItem, resolveStageContextState } from "../s
 import { candidateMembershipCanonicalJson } from "../src/core/candidate-verification.ts";
 import { createExecutionRun } from "../src/daemon/execution.ts";
 import { appendRunEvent, insertRun, nextAttempt, updateRun } from "../src/daemon/run.ts";
-import { writeRunEvidence } from "../src/daemon/run-evidence.ts";
+import { recordProviderDiagnostics, writeRunEvidence } from "../src/daemon/run-evidence.ts";
 import { type CoordinatorRuntime, createCoordinatorRuntimeOwner } from "../src/daemon/runtime.ts";
 import { resolveDaemonBind, startDaemonServer } from "../src/daemon/server.ts";
 import {
@@ -334,6 +334,27 @@ export async function seedCandidateFixture(
 
   const ordinary = await approvalContext(runtime, approval, running, "BUILDER");
   const builder = createExecutionRun(runtime, currentWorkItem, running, approval, "BUILDER", null, ordinary.contextHash);
+  // P6 §35.12: a later retained REVIEWER/QA binding needs an independently
+  // persisted, SHA-checked successful diagnostic proving the root's model.
+  // The previous harness supplied it implicitly; write it explicitly here.
+  recordProviderDiagnostics(
+    runtime,
+    builder.id,
+    {
+      providerId: "opencode",
+      modelId: "glm-5.3-flash-free",
+      providerSessionId: "fixture-builder-session",
+      promptId: "fixture-builder-execution",
+      startedAt: FIXTURE_TIMESTAMP,
+      endedAt: FIXTURE_TIMESTAMP,
+      outcome: "SUCCEEDED",
+      formatRepairAttempted: false,
+      formatRepairSucceeded: null,
+      failurePhase: null,
+      exceptionMessage: null,
+    },
+    null,
+  );
 
   let patchBytes: Uint8Array = new TextEncoder().encode("patch");
   if (realPatch) {

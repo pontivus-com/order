@@ -11,7 +11,7 @@ import { existsSync, readFileSync, statSync, writeFileSync, mkdirSync, chmodSync
 import { dirname, join } from "node:path";
 import type { Database } from "bun:sqlite";
 
-import { OrderHttpErrorSchema, RunIdSchema, WorkItemSchema, WorkItemSourceReconciliationSchema } from "../src/core/contracts.ts";
+import { AgentInstructionsConfigV3Schema, OrderHttpErrorSchema, RunIdSchema, WorkItemSchema, WorkItemSourceReconciliationSchema } from "../src/core/contracts.ts";
 import type { Approval, ArtifactRef, OpenCodeModelRef, Run, RunId, WorkItem, WorkItemId } from "../src/core/contracts.ts";
 import { parseWorkItemSourceMarkdown, workItemDocumentPath } from "../src/core/work-item-source.ts";
 import { saveArtifactContent as saveArtifactContentCommand } from "../src/daemon/artifact-commands.ts";
@@ -81,8 +81,8 @@ import {
   FIXTURE_PROJECT_B_ID,
   providerEnvironment,
 } from "./daemon-support.ts";
-import { readAgentInstructionsState } from "../src/shell/agent-instructions-config.ts";
-import { readOrderConfigState } from "../src/shell/config.ts";
+import { readAgentInstructionsState, writeAgentInstructionsExpected } from "../src/shell/agent-instructions-config.ts";
+import { readOrderConfigState, writeOrderConfig } from "../src/shell/config.ts";
 
 // ---------------------------------------------------------------------------
 // Canonical fact projections. They are copied from the parent's typed case
@@ -340,6 +340,38 @@ const firstEvent = (runtime: CoordinatorRuntime, runId: RunId): unknown => {
 
 const providerRef: OpenCodeModelRef = { providerID: "opencode", id: "glm-5.3-flash-free" };
 
+/** P6 §35.12: give the shared `fixture` Project one current v3 settings row
+ * through the one expected-SHA writer. These scenarios predate the strict root
+ * fence; without a proved row the pure selector and strict admission correctly
+ * refuse, so the fixture — not the product — must be brought forward. */
+const ensureFixtureProjectSettings = (stateRoot: string, repositoryRoot: string): void => {
+  const current = readAgentInstructionsState(stateRoot);
+  const already = current.configuration.projectSettings.some(
+    (row) => row.projectId === "fixture" && row.repositoryRoot === repositoryRoot,
+  );
+  if (already) return;
+  const next = AgentInstructionsConfigV3Schema.parse({
+    ...current.configuration,
+    projectSettings: [
+      ...current.configuration.projectSettings.filter(
+        (row) => !(row.projectId === "fixture" && row.repositoryRoot === repositoryRoot),
+      ),
+      {
+        projectId: "fixture",
+        repositoryRoot,
+        defaultModel: providerRef,
+        assignmentOverrides: [],
+        assignmentModels: [],
+        promptOverrides: [],
+        skillOverrides: [],
+      },
+    ],
+  });
+  if (writeAgentInstructionsExpected(stateRoot, current.sha256, next) === null) {
+    throw new TypeError("fixture Project settings write was stale");
+  }
+};
+
 const openRuntime = (
   repositoryRoot: string,
   stateRoot: string,
@@ -351,11 +383,16 @@ const openRuntime = (
     process.env.PONTIVUS_ORDER_OPENCODE_MODEL = "opencode/glm-5.3-flash-free";
   }
   const database = openOrderDatabase(stateRoot);
-  const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
-    version: 5,
+  const config = {
+    version: 5 as const,
     repositoryRoots: [repositoryRoot],
-    projectReferences: [{ projectId: "fixture", repositoryRoot, referenceRoots: [] }],
-  });
+    projectReferences: [{ projectId: "fixture" as const, repositoryRoot, referenceRoots: [] }],
+  };
+  // Persist the same v5 config the runtime receives: strict provider/instruction
+  // preflights re-read config.json from the owned state root.
+  writeOrderConfig(stateRoot, config);
+  const runtime = createCoordinatorRuntime(database, stateRoot, process.env, config);
+  ensureFixtureProjectSettings(stateRoot, repositoryRoot);
   return { database, runtime };
 };
 
@@ -453,6 +490,7 @@ const settlementHttp = async (repository: string, state: string): Promise<void> 
     repositoryRoots: [repository],
     projectReferences: [{ projectId: "fixture", repositoryRoot: repository, referenceRoots: [] }],
   });
+  ensureFixtureProjectSettings(state, repository);
   try {
     const created = await createWorkItem(runtime, {
       projectId: "fixture",
@@ -461,16 +499,16 @@ const settlementHttp = async (repository: string, state: string): Promise<void> 
       concernIds: ["shell"],
     });
     const source = await getWorkItemSource(runtime, created.id);
-    updateWorkItemLifecycle(database, created.id, { stage: "PLAN", status: "ACTIVE", outcome: null });
+    updateWorkItemLifecycle(database, created.id, { stage: "R1", status: "ACTIVE", outcome: null });
     const before = getWorkItem(runtime, created.id);
-    const path = `docs/order/work-items/${created.id}/implementation-plan.md`;
+    const path = `docs/order/work-items/${created.id}/research.md`;
     writeFileSync(join(repository, path), "# before\n");
     const artifact: ArtifactRef = {
       id: newArtifactRefId(),
       workItemId: created.id,
       repositoryPath: path,
-      role: "PLAN",
-      authorityLayer: "P7",
+      role: "R1",
+      authorityLayer: "P1",
       sha256: sha256Text("# before\n"),
       gitCommit: null,
     };
@@ -481,9 +519,19 @@ const settlementHttp = async (repository: string, state: string): Promise<void> 
       markdown: "# forbidden\n",
     });
     const stalePreserved = readFileSync(join(repository, path), "utf8") === "# before\n";
-    database.exec(
-      "CREATE TEMP TRIGGER refuse_artifact_settlement BEFORE INSERT ON artifactRefs BEGIN SELECT RAISE(ABORT,'fixture artifact rollback'); END;",
-    );
+    // A raw SQLite trigger error is now correctly classified as an
+    // infrastructure defect (500). To exercise the canonical *source
+    // settlement* conflict, inject a plain, non-SQLite settlement fault at the
+    // exact artifactRefs insert; strict custody still proves the write unproved
+    // and retains the original bytes without latching an infrastructure fault.
+    const originalQuery = runtime.database.query;
+    const boundQuery = originalQuery.bind(runtime.database);
+    runtime.database.query = ((statement: string) => {
+      if (statement.startsWith("INSERT INTO artifactRefs(")) {
+        throw new TypeError("fixture artifact rollback");
+      }
+      return boundQuery(statement);
+    }) as typeof runtime.database.query;
     let classified: ReturnType<typeof classifyHttpFailure> | undefined;
     try {
       await saveArtifactContentCommand(runtime, artifact.id, {
@@ -501,7 +549,7 @@ const settlementHttp = async (repository: string, state: string): Promise<void> 
       artifactsUnchanged: JSON.stringify(loadArtifactsForWorkItem(database, created.id)) === oldArtifacts,
       latched: runtime.infrastructureFault !== null,
     };
-    database.exec("DROP TRIGGER refuse_artifact_settlement");
+    runtime.database.query = originalQuery;
     const retry = await saveArtifactContentCommand(runtime, artifact.id, {
       expectedSha256: artifact.sha256,
       markdown: "# after\n",
@@ -676,6 +724,7 @@ const sourceConflict = async (repository: string, state: string): Promise<void> 
     repositoryRoots: [repository],
     projectReferences: [{ projectId: "fixture", repositoryRoot: repository, referenceRoots: [] }],
   });
+  ensureFixtureProjectSettings(state, repository);
   try {
     const created = await createWorkItem(runtime, {
       projectId: "fixture",
@@ -892,6 +941,10 @@ const apiT01 = async (repository: string, state: string, binary: string): Promis
       const refusalsUnchanged = snapshot(a) === initial;
       const started = await postStart(a, { mode: "INTERACTIVE" });
       const runId = runIdFrom(await started.json());
+      // The harness remedy removed the slow plugin poll, so the provider turn
+      // can settle between two snapshots. Settle it first: a no-effect proof
+      // must compare stable state, not race the original Start's own effects.
+      await Promise.all([...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)));
       const afterStart = snapshot(a);
       const item = getWorkItem(runtime, a);
       const startedEvent = retryStartedFrom(runtime, getRun(runtime, runId));
@@ -1719,7 +1772,9 @@ const settingsReadinessHttp = async (repositoryA: string, repositoryB: string, s
       const evidenceResponse = startedA === null
         ? null
         : await daemon.send("GET", `/api/runs/${startedA}/evidence?view=model-selection`);
-      const modelSelection = evidenceResponse === null ? [] : objectArray(await evidenceResponse.json());
+      // P6 §35.12: the model-selection evidence view is one strict read-only
+      // inspection object, not the legacy array projection.
+      const modelSelection = evidenceResponse === null ? null : objectMap(await evidenceResponse.json());
 
       // Settle the real provider work started by the admitted Runs before the
       // scenario child exits; no provider process may outlive its proof.
@@ -1763,7 +1818,7 @@ const settingsReadinessHttp = async (repositoryA: string, repositoryB: string, s
           startAAfterMessage: JSON.stringify(startAAfterBody),
           startBStatus: startBResponse.status,
           modelSelectionStatus: evidenceResponse === null ? 0 : evidenceResponse.status,
-          modelSelectionCount: modelSelection.length,
+          modelSelectionCount: modelSelection === null ? 0 : 1,
         } satisfies SettingsReadinessHttpOutput),
       );
     } finally {
@@ -1849,7 +1904,7 @@ const readinessObservation = async (repositoryA: string, repositoryB: string, st
         failedAccountBlockers: failedAccountObservation.map(String),
         failedCatalogBlockers: failedCatalogObservation.map(String),
         available: available.length === 0,
-        unavailable: unavailable.includes("MODEL_INVALID"),
+        unavailable: unavailable.includes("PROJECT_MODEL_UNAVAILABLE"),
         absentAccount: absentAccount.includes("OPENCODE_ACCOUNT_REQUIRED") && !absentAccount.includes("OPENCODE_ACCOUNT_OBSERVATION_FAILED"),
         failedAccountObservation: failedAccountObservation.includes("OPENCODE_ACCOUNT_OBSERVATION_FAILED") && !failedAccountObservation.includes("OPENCODE_ACCOUNT_REQUIRED"),
         failedCatalogObservation: failedCatalogObservation.includes("OPENCODE_MODEL_OBSERVATION_FAILED") && !failedCatalogObservation.includes("MODEL_INVALID"),
