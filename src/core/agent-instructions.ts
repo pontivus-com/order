@@ -253,23 +253,23 @@ export const selectProjectEffectiveMethod = (input: ProjectEffectiveMethodInput)
     selection: "REQUIRED" | "CONDITIONAL";
     matches: readonly { projectId: ProjectId; concernId: ConcernId | null }[];
   }[] = [];
-  const seen = new Set<string>();
-  for (const id of assignment.required) {
-    if (seen.has(id)) continue;
-    seen.add(id);
-    selected.push({ ...skillText(id), selection: "REQUIRED", matches: [] });
-  }
-  const conditional = [...assignment.conditional].sort((a, b) =>
-    a.skillId < b.skillId ? -1 : a.skillId > b.skillId ? 1 : 0,
-  );
-  for (const entry of conditional) {
+  const matches = new Map<string, Set<ConcernId | null>>();
+  for (const entry of assignment.conditional) {
     if (!projectConditionalIsAdmitted(entry, { projectId, concerns: concernIds })) continue;
-    if (seen.has(entry.skillId)) continue;
-    seen.add(entry.skillId);
+    const admitted = matches.get(entry.skillId) ?? new Set<ConcernId | null>();
+    admitted.add("concernId" in entry ? entry.concernId : null);
+    matches.set(entry.skillId, admitted);
+  }
+  const required = new Set(assignment.required);
+  // Render each skill once. A required skill still retains the complete,
+  // deterministic set of conditional matches that also selected it.
+  for (const id of new Set([...required, ...[...matches.keys()].sort()])) {
+    const admitted = [...(matches.get(id) ?? [])].sort((a, b) =>
+      a === b ? 0 : a === null ? -1 : b === null ? 1 : a < b ? -1 : 1);
     selected.push({
-      ...skillText(entry.skillId),
-      selection: "CONDITIONAL",
-      matches: [{ projectId: entry.projectId, concernId: "concernId" in entry ? entry.concernId : null }],
+      ...skillText(id),
+      selection: required.has(id) ? "REQUIRED" : "CONDITIONAL",
+      matches: admitted.map((concernId) => ({ projectId, concernId })),
     });
   }
 
