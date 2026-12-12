@@ -1,4 +1,4 @@
-name: Order recovery and migration proof
+name: Order cold recovery and lifecycle proof
 on:
   push:
     branches: [release/v0.6.0]
@@ -53,6 +53,11 @@ jobs:
         continue-on-error: true
         id: recovery
         run: node node_modules/vitest/vitest.mjs run tests/daemon-http-recovery.test.ts -t 'U2-P10-SETTLEMENT-HTTP'
+      - name: Readiness worker smoke
+        id: smoke
+        continue-on-error: true
+        timeout-minutes: 2
+        run: node node_modules/vitest/vitest.mjs run tests/daemon-readiness.test.ts --reporter=verbose -t 'admits only authenticated|exact prospective conformed|external reference|CLI'
       - name: Install exact OpenCode
         shell: bash
         run: |
@@ -78,4 +83,4 @@ jobs:
         run: /usr/bin/time -v bun tests/run-required-verification.ts --case tests/productive-certification.test.ts 'Order required certification PV-UI'
       - name: Require recovery
         if: always()
-        run: test "${{ steps.recovery.outcome }}" = success
+        run: test "${{ steps.recovery.outcome }}" = success && test "${{ steps.smoke.outcome }}" = success

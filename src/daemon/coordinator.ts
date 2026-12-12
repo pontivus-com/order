@@ -17,6 +17,7 @@ import {
   loadApprovals,
   loadCandidateReviewEvents,
   loadRunningExecutionTaskLinks,
+  loadRunningRuns,
   loadWorkItems,
 } from "../shell/sqlite.ts";
 import { saveArtifactContent as writeArtifactContent, recoverArtifactSaveUnlocked } from "./artifact-commands.ts";
@@ -47,7 +48,7 @@ import {
   withRepositorySaveRecovery,
 } from "./runtime.ts";
 import { requireSelectedRepositorySourcePaths, workItemSourceDiagnostics } from "./source-observation.ts";
-import { recoverStageContinuation, resumeStageContinuation } from "./stage.ts";
+import { recoverStageContinuation, resumeStageContinuation, settleAbandonedStageSession } from "./stage.ts";
 import { pendingStageEntry, stageEntryHistory } from "./run-history.ts";
 import { commitWorkItemDocumentation, documentationGitStatus } from "./work-item-documentation.ts";
 import {
@@ -633,8 +634,14 @@ export const recoverInterruptedRuns = async (
   runtime.tickActive = true;
   try {
     await reconcilePendingArtifactProposals(runtime, repositoryRoots);
-    // STAGE recovery is dispatched by the readiness-gated coordinator tick,
-    // after source/Save and publication custody have been settled.
+    // Settle lost sessions only on reconciled roots. New admissions remain
+    // exclusively owned by the readiness-gated coordinator tick.
+    requireRuntimeInfrastructureSound(runtime);
+    for (const run of loadRunningRuns(runtime.database)) {
+      if (run.role !== "STAGE") continue;
+      const owner = getWorkItem(runtime, run.workItemId);
+      if (repositoryRoots.includes(owner.repositoryRoot)) settleAbandonedStageSession(runtime, run);
+    }
     await settleInterruptedExecutionOwners(runtime, repositoryRoots);
   } catch (error) {
     rethrowUnprovedInfrastructureFailure(runtime, error);

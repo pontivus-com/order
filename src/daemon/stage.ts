@@ -1535,6 +1535,63 @@ export const resumeStageContinuation = (
     return getWorkItem(runtime, workItemId);
   });
 
+const markInterruptedStage = (runtime: CoordinatorRuntime, run: Run): void => {
+  withTransaction(runtime.database, () => {
+    updateRun(runtime, run.id, {
+      status: "FAILED",
+      terminalClassification: "COORDINATOR_INTERRUPTED",
+      endedAt: nowIsoDateTime(),
+      providerSessionId: null,
+    });
+  });
+};
+
+// Cold recovery never dispatches a provider. A retained session with no
+// current entry anchor cannot be resumed from a missing transport capture.
+// Preserve draft evidence without treating creation as human disposition.
+export const settleAbandonedStageSession = (runtime: CoordinatorRuntime, run: Run): void => {
+  if (
+    run.role !== "STAGE" ||
+    run.status !== "RUNNING" ||
+    run.providerSessionId === null ||
+    runtime.unprovedProcessSettlement !== null ||
+    runtime.operatorMutations.has(run.workItemId) ||
+    runtime.stageTurnTasks.has(run.id) ||
+    runtime.activeProviders.has(run.id) ||
+    runtime.activeProviderDrains.has(run.id) ||
+    pendingStageSave(runtime, run.workItemId) !== null
+  )
+    return;
+  const owner = getWorkItem(runtime, run.workItemId);
+  if (
+    owner.status !== "ACTIVE" ||
+    owner.archived ||
+    owner.stage !== run.stage ||
+    !isPreSignoffStage(owner.stage) ||
+    latestCurrentStageRun(owner, listRuns(runtime, owner.id))?.id !== run.id
+  )
+    return;
+  const events = listRunEvents(runtime, run.id);
+  const start = events[0]?.event;
+  if (
+    start?.tag !== "STAGE_STARTED" ||
+    "entryEventId" in start ||
+    start.continuedFromRunId !== undefined ||
+    "acceptedDecisionEventId" in start ||
+    start.contextHash !== run.contextHash ||
+    stageEntryHistory(runtime, owner.id).head !== null
+  )
+    return;
+  const interaction = stageRunInteraction(run, events);
+  if (
+    interaction.tag !== "PROCESSING" &&
+    !(interaction.tag === "OPEN" && events.at(-1)?.event.tag === "ARTIFACT_PROPOSAL_CREATED")
+  )
+    return;
+  if (events.some(({ event }) => event.tag !== "STAGE_STARTED" && event.tag !== "ARTIFACT_PROPOSAL_CREATED")) return;
+  markInterruptedStage(runtime, run);
+};
+
 export const recoverStageContinuation = (runtime: CoordinatorRuntime, workItemId: WorkItemId): Promise<Run | null> =>
   withWorkItemOperatorMutation(runtime, workItemId, async () => {
     const owner = getWorkItem(runtime, workItemId);
@@ -1574,14 +1631,7 @@ export const recoverStageContinuation = (runtime: CoordinatorRuntime, workItemId
     if (!trigger) throw new TypeError("interrupted stage lacks exact productive trigger");
     const uninvoked = interaction.tag === "PROCESSING" && stageTurnWasUninvoked(runtime, run, trigger);
     if (interaction.tag === "PROCESSING" && !uninvoked) {
-      withTransaction(runtime.database, () => {
-        updateRun(runtime, run.id, {
-          status: "FAILED",
-          terminalClassification: "COORDINATOR_INTERRUPTED",
-          endedAt: nowIsoDateTime(),
-          providerSessionId: null,
-        });
-      });
+      markInterruptedStage(runtime, run);
       return null;
     }
     const controlling = stageContinuationControlEvent(events);
