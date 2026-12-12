@@ -8,11 +8,13 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterAll, afterEach } from "vitest";
 
 import { parseProjectAgentInstructionsConfig } from "../src/core/agent-instructions.ts";
@@ -814,17 +816,44 @@ export const buildProjectScopedFixtures = (
 };
 
 
+// Use the installed authority reader on a clean immutable candidate. Generate
+// and verify its exact catalog once per suite, outside the working tree.
+// Uncommitted source must run in place so tests never exercise stale HEAD.
+const preparedScenario = (modulePath: string): string => {
+  const source = process.cwd();
+  if (runGit(source, "status", "--porcelain", "--untracked-files=normal") !== "") return modulePath;
+  const commit = runGit(source, "rev-parse", "HEAD");
+  const root = join(fixtureCache(), commit);
+  if (!existsSync(root)) {
+    const staging = mkdtempSync(join(fixtureCache(), "candidate-"));
+    const archive = join(fixtureCache(), commit + ".tar");
+    try {
+      execFileSync("git", ["archive", "--format=tar", "--output=" + archive, commit]);
+      execFileSync("tar", ["-xf", archive, "-C", staging]);
+      symlinkSync(join(source, "node_modules"), join(staging, "node_modules"), "dir");
+      execFileSync("bun", ["scripts/generate-authority-catalog.ts", "generate", source, staging, commit]);
+      execFileSync("bun", ["scripts/generate-authority-catalog.ts", "verify", staging, commit]);
+      if (runGit(source, "rev-parse", "HEAD") !== commit) throw new Error("Scenario candidate changed during setup");
+      renameSync(staging, root);
+    } finally {
+      rmSync(archive, { force: true });
+    }
+  }
+  return join(root, "tests", basename(modulePath));
+};
+
 // One lazy Bun child per suite. A crash invalidates the child, never a later case.
 export const scenarioRunner = <Name extends string>(modulePath: string) => {
   const start = () => {
-    const child = spawn("bun", [modulePath, "--suite"], { stdio: "pipe" });
+    const entry = preparedScenario(modulePath);
+    const child = spawn("bun", [entry, "--suite"], { stdio: "pipe" });
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })[Symbol.asyncIterator]();
     const closed = once(child, "close").catch((error: unknown) => [String(error)]);
     let diagnostic = "";
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => { diagnostic = (diagnostic + chunk).slice(-16384); });
     child.stdin.on("error", () => child.kill());
-    return { child, lines, closed, diagnostic: () => diagnostic };
+    return { child, entry, lines, closed, diagnostic: () => diagnostic };
   };
   let worker: ReturnType<typeof start> | undefined;
   let busy = false;
@@ -840,6 +869,10 @@ export const scenarioRunner = <Name extends string>(modulePath: string) => {
     const active = worker ??= start();
     busy = true;
     try {
+      if (active.entry !== modulePath && existsSync(join(process.cwd(), "dist/index.html"))) {
+        const dist = join(dirname(active.entry), "..", "dist");
+        if (!existsSync(dist)) cpSync(join(process.cwd(), "dist"), dist, { recursive: true });
+      }
       active.child.stdin.write(JSON.stringify({ name, args, environment }) + "\n");
       let payload = "";
       for (;;) {
