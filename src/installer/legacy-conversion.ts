@@ -18,6 +18,7 @@ import {
 } from "node:fs";
 import { isAbsolute, join, normalize, relative, sep } from "node:path";
 
+import { requireBindingMethods } from "../core/agent-instructions.ts";
 import { linkedSubmission } from "../core/candidate-verification.ts";
 import { canonicalJson, isProviderTurnTrigger, orderedEvents } from "../core/canonical.ts";
 import { canonicalAbsolutePathIsWithinRoot } from "../core/governance.ts";
@@ -796,7 +797,10 @@ const historicalProviderProof = (
         read(stderr.ref);
         qualify(stderr.ref, "DIAGNOSTIC");
       }
+      last = diagnostic.sequence;
     }
+    if (triggers.some((other) => other.sequence > trigger.sequence && other.sequence < last))
+      throw new TypeError("provider capture crosses a later turn trigger");
   }
   for (const [path, capture] of captures) {
     if (originals.some((item) => item.ref.relativePath === path)) continue;
@@ -861,14 +865,6 @@ const historicalCarriers = (
       const link = capture(run.id, "instructions/binding-reference.json");
       if (!!direct === !!link) throw new TypeError("expected exactly one binding or reference for " + run.id);
       const raw = decode(run.id, (direct ?? link)!);
-      const current = direct ? InstructionBindingV3Schema.safeParse(raw) : InstructionBindingReferenceV3Schema.safeParse(raw);
-      if (current.success) {
-        const value = current.data;
-        if (value.runId !== run.id || value.workItemId !== item.id ||
-            value.projectId !== item.projectId || value.repositoryRoot !== item.repositoryRoot)
-          throw new TypeError("foreign current binding");
-        continue;
-      }
       const events = all.filter((event) => event.runId === run.id);
       const task = run.executionTaskId;
       const approval = task === null ? null : loadApprovalsForWorkItem(database, item.id).filter((candidate) =>
@@ -883,6 +879,37 @@ const historicalCarriers = (
       const qa = approvalId !== null &&
         linkedSubmission(run, chain, chainEvents, loadCandidateReviewEvents(database, approvalId)) !== null;
       const kind = workItemKindForSchema(item.schemaId);
+      const current = direct ? InstructionBindingV3Schema.safeParse(raw) : InstructionBindingReferenceV3Schema.safeParse(raw);
+      if (current.success) {
+        const value = current.data;
+        if (value.runId !== run.id || value.workItemId !== item.id ||
+            value.projectId !== item.projectId || value.repositoryRoot !== item.repositoryRoot)
+          throw new TypeError("foreign current binding");
+        const binding = "methods" in value ? value : (() => {
+          const roots = chain.filter((candidate) => {
+            const found = capture(candidate.id, "instructions/binding.json");
+            return candidate.attempt < run.attempt && found && canonicalJson(found) === canonicalJson(value.binding);
+          });
+          const source = roots[0];
+          if (task === null || roots.length !== 1 || !source || source.stage !== run.stage ||
+              source.baselineCommit !== run.baselineCommit || value.role !== run.role ||
+              value.stage !== run.stage || value.kind !== kind || value.qa !== qa)
+            throw new TypeError("current reference lacks an exact earlier task root");
+          const retained = InstructionBindingV3Schema.parse(decode(source.id, value.binding));
+          if (retained.runId !== source.id) throw new TypeError("current reference root mismatch");
+          return retained;
+        })();
+        const selected = binding.methods.find((method) =>
+          method.kind === kind && method.stage === run.stage && method.role === run.role && method.qa === qa);
+        if (binding.approvalId !== approvalId || binding.executionTaskId !== task ||
+            binding.baselineCommit !== run.baselineCommit || (binding.origin === "NEW_STAGE") !== (task === null) ||
+            !selected ||
+            ("binding" in value && (value.modelOrigin !== selected.modelOrigin ||
+              canonicalJson(value.model) !== canonicalJson(selected.model))))
+          throw new TypeError("current Run does not prove its retained Project method");
+        requireBindingMethods(binding, kind, run.stage, sha256Text);
+        continue;
+      }
       const reference = link ? InstructionBindingReferenceSchema.parse(raw) : null;
       const root = reference === null ? run : chain.find((candidate) => candidate.id === reference.rootRunId);
       if (!root || root.baselineCommit !== run.baselineCommit || root.stage !== run.stage ||
@@ -901,6 +928,14 @@ const historicalCarriers = (
           binding.methods.some((method) => [method.prompt, ...method.skills].some(
             (part) => sha256Text(part.markdown) !== part.sha256)))
         throw new TypeError("invalid historical root identity or method hash");
+      if (binding.legacyPredecessorRunId !== null) {
+        const prior = chain.find((candidate) => candidate.id === binding.legacyPredecessorRunId);
+        if (!prior || prior.attempt >= root.attempt || prior.stage !== root.stage ||
+            (binding.legacyTriggerEventId !== null && binding.legacyTriggerEventId !== prior.triggerEventId &&
+             !chainEvents.some((event) => event.runId === prior.id && event.id === binding.legacyTriggerEventId)))
+          throw new TypeError("historical binding has an unproved predecessor or trigger");
+      } else if (binding.legacyTriggerEventId !== null || binding.origin === "LEGACY_FIRST_ADMISSION")
+        throw new TypeError("historical binding is missing its claimed predecessor");
       if (run.triggerEventId !== null && !chainEvents.some((event) => event.id === run.triggerEventId &&
           chain.some((member) => member.id === event.runId && member.attempt < run.attempt)))
         throw new TypeError("historical Run has a foreign trigger");

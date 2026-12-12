@@ -483,15 +483,30 @@ const configureOrder = async (
   const converterUrl = pathToFileURL(
     join(locations.installRoot, "app", "src", "installer", "legacy-conversion.ts"),
   ).href;
-  const converter = (await import(converterUrl)) as typeof import("./installer/legacy-conversion.ts");
-  const conversion = await converter.convertLegacyStateForInstall({
-    stateRoot: locations.stateRoot,
-    publication,
-    writeStdout: (value) => process.stdout.write(value),
-    onIncompleteDatabaseInspection,
-    manifestEffects,
-    projectManifestCreated,
-  }).catch((error: unknown) => {
+  const converter = async () => (await import(converterUrl)) as typeof import("./installer/legacy-conversion.ts");
+  // Already-upgraded installations use only current readers. Missing files
+  // belong to guided setup. A database upgrade is independently versioned.
+  const configure = async (): Promise<import("./installer/legacy-conversion.ts").LegacyConversionResult> => {
+    try {
+      if (publication.snapshot.original !== null) setupModule.readInstalledOrderConfigForInstall(locations.stateRoot);
+      if (publication.instructions?.snapshot.original != null)
+        setupModule.readInstalledInstructionsForInstall(locations.stateRoot);
+      return {
+        converted: false, configConverted: false, legacyV2Config: null, roots: [],
+        legacyModel: null, legacyReferenceRoots: [], instructions: null,
+      };
+    } catch {
+      return (await converter()).convertLegacyStateForInstall({
+        stateRoot: locations.stateRoot,
+        publication,
+        writeStdout: (value) => process.stdout.write(value),
+        onIncompleteDatabaseInspection,
+        manifestEffects,
+        projectManifestCreated,
+      });
+    }
+  };
+  const conversion = await configure().catch((error: unknown) => {
     throw new TypeError("BLOCK_UNPROVABLE: preserve original configuration and instructions. " + String(error), { cause: error });
   });
   if (conversion.configConverted)
@@ -1521,7 +1536,7 @@ export const runInstaller = async (
       databaseWriterBaseline = databaseCandidates;
       databaseCandidates = undefined;
       databaseCandidateEffectsStarted = true;
-      await configuredSetup.converter.migrateRepositoryNativeV2StateForInstall(
+      await (await configuredSetup.converter()).migrateRepositoryNativeV2StateForInstall(
         locations.stateRoot,
         configuredSetup.conversion.legacyV2Config,
       );
@@ -1603,7 +1618,7 @@ export const runInstaller = async (
       databaseCandidates = undefined;
       databaseCandidateEffectsStarted = true;
       // The converter owns the one-way historical SHA anchor materialization.
-      await configuredSetup.converter.migrateDatabaseV5ToV6(databaseArchive, databaseWriterBaseline, (path, created) => {
+      await (await configuredSetup.converter()).migrateDatabaseV5ToV6(databaseArchive, databaseWriterBaseline, (path, created) => {
         carriers.set(path, { identity: captureInstallerFile(path), created });
       });
       databaseCandidates = sqliteUpgradeModule.observeInstallerDatabaseCandidates(

@@ -1,5 +1,6 @@
 import {
   projectModelReadiness,
+  requireBindingMethods,
   runInstructionProvenance,
   selectProjectEffectiveMethod,
 } from "../core/agent-instructions.ts";
@@ -33,7 +34,8 @@ import {
   type WorkItemKind,
 } from "../core/contracts.ts";
 import type { ProviderInvocationCapture } from "../shell/opencode-turn.ts";
-import { sha256 } from "../shell/runtime.ts";
+import { workItemKindForSchema } from "../core/work-item-source.ts";
+import { sha256Text } from "../shell/runtime.ts";
 import {
   loadApprovalsForWorkItem,
   loadCandidateReviewEvents,
@@ -144,20 +146,6 @@ export const isModelRef = (value: unknown): value is OpenCodeModelRef =>
 export const isProjectMethodOrigin = (value: unknown): value is ProjectMethodOrigin =>
   value === "PROJECT_ASSIGNMENT" || value === "PROJECT_DEFAULT";
 
-/** Fail closed on any corrupt content hash or non-Project model origin in a v3 binding. */
-export const validateRetainedModels = (binding: BoundInstructionBinding): void => {
-  for (const method of binding.methods) {
-    if (
-      [method.prompt, ...method.skills].some((part) => sha256(new TextEncoder().encode(part.markdown)) !== part.sha256)
-    ) {
-      throw new TypeError("retained instruction method content hash mismatch");
-    }
-    if (!isModelRef(method.model) || !isProjectMethodOrigin(method.modelOrigin)) {
-      throw new TypeError("retained instruction binding has a corrupt Project model selection");
-    }
-  }
-};
-
 /** Write an immutable Project-qualified v3 root binding in the Run decision transaction. */
 export const recordInstructionBinding = (
   runtime: CoordinatorRuntime,
@@ -170,7 +158,6 @@ export const recordInstructionBinding = (
     ...value,
   });
   assertRootBindingIdentity(runtime, binding, run, value.approvalId);
-  validateRetainedModels(binding);
   const ref = writeRunEvidence(
     runtime,
     run.id,
@@ -308,6 +295,7 @@ const assertRootBindingIdentity = (
   ) {
     throw new TypeError("v3 instruction binding Project identity does not match its WorkItem");
   }
+  requireBindingMethods(binding, workItemKindForSchema(workItem.schemaId), run.stage, sha256Text);
 };
 
 /** Resolve the one strict v3 root Run a retained reference points at. */
@@ -352,7 +340,6 @@ export const readInstructionBindingRoot = (
     }
     const binding = parseBoundBinding(readEvidenceRef(runtime, run.id, direct));
     assertRootBindingIdentity(runtime, binding, run, approvalId);
-    validateRetainedModels(binding);
     return binding;
   }
   const referenceRef = evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_REFERENCE_PATH);
@@ -379,7 +366,6 @@ export const readInstructionBindingRoot = (
   }
   const binding = parseBoundBinding(readEvidenceRef(runtime, root.id, rootRef));
   assertRootBindingIdentity(runtime, binding, root, approvalId);
-  validateRetainedModels(binding);
   const method = findBoundMethod(binding.methods, reference);
   const project = bindingProjectIdentity(binding);
   if (
@@ -681,7 +667,7 @@ export const projectInstructionModelReadiness = (
         repositoryRoot: project.repositoryRoot,
         ...key,
         concernIds: null,
-        sha256Text: (text) => sha256(new TextEncoder().encode(text)),
+        sha256Text,
       });
       if (selected.method.model === undefined) return null;
       return {

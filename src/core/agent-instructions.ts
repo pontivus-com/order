@@ -9,12 +9,14 @@ import type {
   RunRole,
   Sha256,
   WorkItemKind,
+  WorkStage,
 } from "./contracts.ts";
 import {
   type AgentInstructionsConfigV3,
   AgentInstructionsConfigV3Schema,
   type CuratedSkillSourceRecord,
   type InstructionAssignmentV3,
+  type InstructionBindingV3,
   type InstructionConditionalV3,
   type InstructionMethod,
   type InstructionSkillOrigin,
@@ -386,6 +388,27 @@ export const TASK_INSTRUCTION_VARIANTS = [
   { stage: "EXECUTION", role: "REVIEWER", qa: true },
   { stage: "EXECUTION", role: "REMEDIATOR", qa: true },
 ] as const satisfies readonly { stage: InstructionStage; role: RunRole; qa: boolean }[];
+
+/** The installer and the active daemon require the same closed method set. */
+export const requireBindingMethods = (
+  binding: InstructionBindingV3,
+  kind: WorkItemKind,
+  stage: WorkStage,
+  sha256Text: (text: string) => Sha256,
+): void => {
+  const variants = binding.origin === "NEW_TASK"
+    ? TASK_INSTRUCTION_VARIANTS
+    : [{ stage, role: "STAGE", qa: false } as const];
+  if (
+    (binding.origin === "NEW_TASK") !== (stage === "EXECUTION") ||
+    binding.methods.length !== variants.length ||
+    variants.some((variant) => !binding.methods.some((method) =>
+      method.kind === kind && method.stage === variant.stage && method.role === variant.role &&
+      method.qa === variant.qa)) ||
+    binding.methods.some((method) => [method.prompt, ...method.skills].some(
+      (part) => sha256Text(part.markdown) !== part.sha256))
+  ) throw new TypeError("incomplete or corrupt Project instruction binding");
+};
 
 /** Resolve the complete immutable method set for a task's first admitted Run. */
 export const resolveTaskInstructionMethods = (

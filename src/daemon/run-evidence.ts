@@ -31,7 +31,7 @@ import {
   loadTaskStatesForApproval,
   loadWorkItems,
 } from "../shell/sqlite.ts";
-import { appendRunEvent, getRunEvent, listRunEvents } from "./run.ts";
+import { appendRunEvent, getRun, getRunEvent, listRunEvents } from "./run.ts";
 import { type CoordinatorRuntime, requireRuntimeInfrastructureSound } from "./runtime.ts";
 
 export const writeRunEvidence = (
@@ -420,8 +420,10 @@ const verifyOriginalEvidence = (
   runtime: CoordinatorRuntime,
   original: Readonly<HistoricalRunProvenanceV1["originalRoot"]>,
 ): void => {
-  const linked = evidenceRefAtPath(runtime, original.runId, original.ref.relativePath);
-  if (linked === null || canonicalJson(linked) !== canonicalJson(original.ref)) {
+  const { ref } = providerCaptureAtPath(
+    runtime, getRun(runtime, original.runId), listRunEvents(runtime, original.runId), original.ref.relativePath,
+  );
+  if (canonicalJson(ref) !== canonicalJson(original.ref)) {
     historicalInspectionUnavailable(`original ${original.kind} EvidenceRef is not persisted by its producing Run`);
   }
   // Hash-verified read without decoding or interpreting the historical bytes.
@@ -492,6 +494,11 @@ export const readHistoricalRunProvenance = (runtime: CoordinatorRuntime, run: Ru
       : root.attempt >= run.attempt || reference.kind !== "REFERENCE" || reference.runId !== run.id ||
         reference.ref.relativePath !== "instructions/binding-reference.json" || historicalAnchor(runtime, root) === null)
   ) historicalInspectionUnavailable("historical provenance lacks a unique causal root");
+  if (reference !== null && root !== undefined) {
+    const source = readHistoricalRunProvenance(runtime, root);
+    if (source.originalReference !== null || canonicalJson(source.originalRoot) !== canonicalJson(value.originalRoot))
+      historicalInspectionUnavailable("historical root anchor disagrees with the selected reference");
+  }
   if (value.triggerEventId !== run.triggerEventId)
     historicalInspectionUnavailable("historical trigger identity changed");
   if (value.triggerEventId !== null) {
