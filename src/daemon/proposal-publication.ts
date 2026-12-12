@@ -310,6 +310,15 @@ const admitPendingArtifactProposal = async (
     throw new TypeError("proposal is not the single current PENDING decision");
   }
   const workItem = getWorkItem(runtime, run.workItemId);
+  // Refuse a drifted base before re-resolving material that includes that same
+  // file. Otherwise the drift can mask its own cause as stale upstream authority
+  // or a mismatched tuple. No publication or intent is admitted by this read.
+  try {
+    readProposalBase(workItem.repositoryRoot, proposalPayload.targetPath, proposalPayload.baseSha256);
+  } catch (error) {
+    if (proposalCurrentDrift(error)) throw productiveInvocationFailure("PRECONDITION_FAILED", error);
+    throw error;
+  }
   const project = await loadValidatedProjectManifest(workItem.repositoryRoot);
   // Read-only resolution: the same captured material that backs current
   // admission, never a fresh current-tree substitution for admitted identity.

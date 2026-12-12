@@ -121,11 +121,13 @@ import {
   resolveRetainedModelForRun,
 } from "../src/daemon/instruction-binding.ts";
 import {
+  admittedProposalTuples,
   adoptArtifactProposal,
   adoptArtifactProposalUnlocked,
   hasUnresolvedArtifactProposal,
   rejectArtifactProposal,
   observeProposalAdoptionEligibility,
+  proposalTupleIsAdmitted,
   reconcilePendingArtifactProposals,
 } from "../src/daemon/proposal-publication.ts";
 import {
@@ -2513,9 +2515,15 @@ const governanceProposalScenario = async (args: ScenarioArgs): Promise<void> => 
     // on the next owner instead of appending to a cancelled attempt.
     const entry = events.find((event) => event.event.tag === "STAGE_ENTRY_RECORDED");
     if (!entry || getRun(runtime, run.id).status !== "CANCELLED") throw new Error("authority change did not retire its owner");
+    await seedCurrentUpstreamAuthority(runtime, workItem.id, ownerStage === "R2" ? "R1" : "R2");
+    const currentWork = getWorkItem(runtime, workItem.id);
+    const currentContext = await resolveStageContextState(runtime, currentWork, ownerStage);
+    if (currentContext.staleStage !== null) throw new TypeError("successor fixture upstream authority is stale");
     const successor = insertRun(runtime, {
       ...run,
       id: newRunId(),
+      baselineCommit: await resolveHeadCommit(repositoryRoot),
+      contextHash: currentContext.context.contextHash,
       attempt: nextAttempt(runtime, workItem.id, ownerStage, null),
       startedAt: nowIsoDateTime(),
     });
@@ -2540,6 +2548,12 @@ const governanceProposalScenario = async (args: ScenarioArgs): Promise<void> => 
       rationale: "This base will become stale",
       supersedesProposalEventId: null,
     });
+    const tuples = await admittedProposalTuples(
+      currentWork, ownerStage, currentContext.context.authority,
+      await loadValidatedProjectManifest(repositoryRoot), currentContext.context.artifacts,
+    );
+    if (stale.event.tag !== "ARTIFACT_PROPOSAL_CREATED" || !proposalTupleIsAdmitted(tuples, stale.event))
+      throw new TypeError("successor proposal is not admitted before deliberate base drift");
     writeFileSync(join(repositoryRoot, productPath), "# external change\n");
     let staleReadError: string | null = null;
     try {
