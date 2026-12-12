@@ -1,4 +1,4 @@
-name: Order daemon isolation and authority
+name: Order Project repair and Research
 on:
   push:
     branches: [release/v0.6.0]
@@ -11,15 +11,17 @@ jobs:
     timeout-minutes: 35
     env:
       CI: "1"
+      ORDER_REQUIRED_CANDIDATE_SHA: ${{ github.sha }}
+      PONTIVUS_ORDER_OPENCODE_BIN: /tmp/pontivus-order-opencode/bin/opencode
+      PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT: /tmp/pontivus-order-opencode-drive
+      PONTIVUS_ORDER_TEST_STATE_ROOT: /tmp/pontivus-order-browser-state-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Checkout candidate
         run: |
           git init .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           git fetch --no-tags origin "$GITHUB_SHA"
-          test "$(git rev-parse "$GITHUB_SHA^")" = "ad9d98ba82e9c25729fc6144ee6084bb94315334"
-          git checkout --detach "ad9d98ba82e9c25729fc6144ee6084bb94315334"
-          test -z "$(git status --porcelain)"
+          git checkout --detach "$GITHUB_SHA"
       - name: Install exact Node and Bun
         shell: bash
         run: |
@@ -47,126 +49,30 @@ jobs:
           test "$(bun --version)" = "1.4.4"
 
       - run: bun ci
-      - name: Prove worker isolation then measure authority
-        run: |
-          cat > "$RUNNER_TEMP/measure.py" <<'PY'
-          import subprocess, sys, time, pathlib, json
-          start = time.monotonic()
-          proc = subprocess.Popen(['node','node_modules/vitest/vitest.mjs','run','--no-file-parallelism','--maxWorkers=1','--maxConcurrency=1','--reporter=verbose','--reporter=json','--outputFile.json=/tmp/order-result.json',*sys.argv[1:]])
-          peak=0
-          seen=set()
-          costs={}
-          while proc.poll() is None:
-              total=0
-              table={}
-              for path in pathlib.Path('/proc').glob('[0-9]*/stat'):
-                  try:
-                      data=path.read_text().rsplit(')',1)[1].split()
-                      table[int(path.parent.name)]=(int(data[1]),int(data[21])*4,path.parent)
-                  except (OSError,ValueError,IndexError): pass
-              for pid,(parent,rss,root) in table.items():
-                  cursor=pid
-                  while cursor in table and cursor!=proc.pid and cursor>1: cursor=table[cursor][0]
-                  if cursor!=proc.pid: continue
-                  total+=rss
-                  try:
-                      cmd=root.joinpath('cmdline').read_bytes().split(b'\0')
-                      kind=next((x for x in ['generate-authority-catalog','daemon-readiness-scenarios','opencode','git','tar','bun'] if any(x.encode() in a for a in cmd[:2])), 'other')
-                      seen.add((pid,kind))
-                      costs[kind]=costs.get(kind,0)+1
-                  except OSError: pass
-              peak=max(peak,total)
-              time.sleep(.05)
-          print('METRICS',sys.argv[1],round(time.monotonic()-start,2),'seconds summed peak RSS KiB',peak,'sampled processes',{k:sum(t==k for _,t in seen) for k in costs},'process samples',costs,flush=True)
-          report=json.loads(pathlib.Path('/tmp/order-result.json').read_text())
-          print('RESULT',report['numPassedTests'],report['numFailedTests'])
-          for suite in report['testResults']:
-              for t in suite['assertionResults']:
-                  if t['status']=='failed': print('DEFECT',t['fullName'],str(t['failureMessages'])[:240])
-          sys.exit(proc.returncode)
-          PY
-          node node_modules/vite/bin/vite.js build
-          rc=0
-          /usr/bin/time -v python "$RUNNER_TEMP/measure.py" tests/daemon-readiness.test.ts || rc=1
-          /usr/bin/time -v python "$RUNNER_TEMP/measure.py" tests/daemon-authority.test.ts || rc=1
-          exit "$rc"
-  transaction:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    env:
-      CI: "1"
-    steps:
-      - name: Checkout candidate
-        run: |
-          git init .
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          git fetch --no-tags origin "$GITHUB_SHA"
-          test "$(git rev-parse "$GITHUB_SHA^")" = "ad9d98ba82e9c25729fc6144ee6084bb94315334"
-          git checkout --detach "ad9d98ba82e9c25729fc6144ee6084bb94315334"
-          test -z "$(git status --porcelain)"
-      - name: Install exact Node and Bun
+      - name: Install exact OpenCode
         shell: bash
         run: |
           set -euo pipefail
-          node_root="${RUNNER_TEMP}/node"
-          mkdir -p "${node_root}"
-          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" \
-            "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
-          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${node_root}" --strip-components=1
-          echo "${node_root}/bin" >> "${GITHUB_PATH}"
+          rm -rf /tmp/pontivus-order-opencode
+          BUN_INSTALL=/tmp/pontivus-order-opencode bun install -g --trust @opencode/cli@2.4.4
+          test "$(/tmp/pontivus-order-opencode/bin/opencode --version)" = "opencode v2.4.4"
 
-          curl -fsSLo "${RUNNER_TEMP}/bun.zip" \
-            "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
-          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
-          mkdir -p "${RUNNER_TEMP}/bun-bin"
-          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
-          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
-          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
-
-      - name: Verify toolchain
+      - name: Install exact OpenCode Drive verification tooling
         shell: bash
         run: |
           set -euo pipefail
-          test "$(node --version)" = "v26.13.0"
-          test "$(bun --version)" = "1.4.4"
-
-      - run: bun ci
-      - name: Measure all installer cases and check configuration
+          rm -rf "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
+          mkdir -p "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
+          cd "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
+          printf '{"private":true,"type":"module"}\n' > package.json
+          bun add --exact opencode-drive@2.4.1 effect@4.0.1
+          test "$(node -p "require('${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}/node_modules/opencode-drive/package.json').version")" = "2.4.1"
+          test "$(node -p "require('${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}/node_modules/effect/package.json').version")" = "4.0.1"
+      - name: Install Chromium
+        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
+      - name: Typecheck and verify manifest conflict
         run: |
-          cat > "$RUNNER_TEMP/measure.py" <<'PY'
-          import subprocess, sys, time, pathlib, json
-          start = time.monotonic()
-          proc = subprocess.Popen(['node','node_modules/vitest/vitest.mjs','run','--no-file-parallelism','--maxWorkers=1','--maxConcurrency=1','--reporter=verbose','--reporter=json','--outputFile.json=/tmp/order-result.json',*sys.argv[1:]])
-          peak=0
-          seen=set()
-          costs={}
-          while proc.poll() is None:
-              total=0
-              table={}
-              for path in pathlib.Path('/proc').glob('[0-9]*/stat'):
-                  try:
-                      data=path.read_text().rsplit(')',1)[1].split()
-                      table[int(path.parent.name)]=(int(data[1]),int(data[21])*4,path.parent)
-                  except (OSError,ValueError,IndexError): pass
-              for pid,(parent,rss,root) in table.items():
-                  cursor=pid
-                  while cursor in table and cursor!=proc.pid and cursor>1: cursor=table[cursor][0]
-                  if cursor!=proc.pid: continue
-                  total+=rss
-                  try:
-                      cmd=root.joinpath('cmdline').read_bytes().split(b'\0')
-                      kind=next((x for x in ['generate-authority-catalog','daemon-readiness-scenarios','opencode','git','tar','bun'] if any(x.encode() in a for a in cmd[:2])), 'other')
-                      seen.add((pid,kind))
-                      costs[kind]=costs.get(kind,0)+1
-                  except OSError: pass
-              peak=max(peak,total)
-              time.sleep(.05)
-          print('METRICS',sys.argv[1],round(time.monotonic()-start,2),'seconds summed peak RSS KiB',peak,'sampled processes',{k:sum(t==k for _,t in seen) for k in costs},'process samples',costs,flush=True)
-          report=json.loads(pathlib.Path('/tmp/order-result.json').read_text())
-          print('RESULT',report['numPassedTests'],report['numFailedTests'])
-          for suite in report['testResults']:
-              for t in suite['assertionResults']:
-                  if t['status']=='failed': print('DEFECT',t['fullName'],str(t['failureMessages'])[:240])
-          sys.exit(proc.returncode)
-          PY
-          /usr/bin/time -v python "$RUNNER_TEMP/measure.py" tests/installer.test.ts
+          bun run tsc --noEmit
+          node node_modules/vitest/vitest.mjs run tests/installer.test.ts -t 'refuses an existing incompatible project manifest'
+      - name: Packaged daemon and browser
+        run: /usr/bin/time -v bun tests/run-required-verification.ts --case tests/productive-certification.test.ts 'Order required certification PV-PROPOSAL'

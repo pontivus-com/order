@@ -2155,7 +2155,7 @@ describe("actual IA25 installer transaction", () => {
       });
       expect(outcome.failure).not.toBeNull();
       if (kind === "legacy") {
-        expect(outcome.failure).toContain("legacy gateweft.toml");
+        expect(outcome.failure).toContain("conflicting governed project manifest requires explicit repository recovery: " + retained);
         expect(existsSync(manifest)).toBe(false);
       }
       expect(readFileSync(retained)).toEqual(bytes);

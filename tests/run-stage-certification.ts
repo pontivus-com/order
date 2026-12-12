@@ -2812,6 +2812,64 @@ try {
       const mutations: string[] = [];
       let invalidProposalGuard: {status: number; code: string; message: string} | undefined;
       try {
+        // V-UAT-06: reproduce an upgraded Project with no selected model in
+        // disposable installed state, then use only productive ingress for repair.
+        await daemon.stop();
+        const initial = readAgentInstructionsState(state);
+        const missing = writeAgentInstructionsExpected(state, initial.sha256, withProjectRow(initial.configuration, {
+          ...retainedModelRow, defaultModel: null, assignmentModels: [],
+        }));
+        assert(missing !== null, "could not prepare missing Project model");
+        const restartAndConnect = async () => {
+          daemon = await server.startOrderDaemon(env);
+          cookie = "";
+          const minted = await request("POST", "/api/auth/connect-token", {}, {
+            Authorization: "Bearer " + runtime.loadDaemonToken(state),
+          });
+          assert(minted.status === 200, "Project recovery session unavailable");
+          const login = z.object({token: z.string()}).parse(await minted.json());
+          const session = await fetch(base + "/connect?token=" + encodeURIComponent(login.token), {redirect: "manual"});
+          cookie = session.headers.get("set-cookie")?.split(";")[0] ?? "";
+          assert(session.status === 303 && cookie !== "", "Project recovery reconnect failed");
+        };
+        await restartAndConnect();
+        const denied = await request("POST", workPath(work.id) + "/runs", {mode: "INTERACTIVE"});
+        const refusal = z.object({code: z.string()}).parse(await denied.json());
+        assert(denied.status === 409 && refusal.code === "PROJECT_MODEL_REQUIRED",
+          "missing Project model Start returned " + denied.status + " " + refusal.code);
+        assert((await runs(work)).length === 0 && readAgentInstructionsState(state).sha256 === missing.sha256 &&
+          canonicalJson(await json("GET", workPath(work.id))) === canonicalJson(work),
+          "refused Start changed Project instructions, WorkItem or Run history");
+        const repair = await browser.newPage({viewport: {width: 1400, height: 1000}});
+        try {
+          const mint = await request("POST", "/api/auth/connect-token", {}, {
+            Authorization: "Bearer " + runtime.loadDaemonToken(state),
+          });
+          const login = z.object({token: z.string()}).parse(await mint.json());
+          await repair.goto(base + "/connect?token=" + encodeURIComponent(login.token));
+          await repair.goto(base + "/projects/configuration/models?project=" + encodeURIComponent(project));
+          await repair.getByTestId("settings-model").getByRole("combobox").click();
+          await repair.getByRole("option", {name: /simulation\/order-sim-model/}).click();
+          const [save] = await Promise.all([
+            repair.waitForResponse(response => response.request().method() === "PUT" &&
+              new URL(response.url()).pathname === "/api/settings/agent-instructions"),
+            repair.getByRole("button", {name: "Save model", exact: true}).click(),
+          ]);
+          assert(save.status() === 200, "rendered Project model save returned " + save.status());
+          await repair.reload();
+          await repair.getByTestId("settings-model").getByRole("combobox").waitFor({state: "visible"});
+          assert(canonicalJson(projectModelRow(state)) === canonicalJson(retainedModelRow),
+            "Project model repair altered effective instructions");
+        } finally {
+          await repair.close();
+        }
+        const repaired = readAgentInstructionsState(state);
+        await daemon.stop();
+        await restartAndConnect();
+        assert(readAgentInstructionsState(state).sha256 === repaired.sha256 &&
+          canonicalJson(projectModelRow(state)) === canonicalJson(retainedModelRow),
+          "Project configuration changed across restart");
+        console.info("V-UAT-06 Project model refusal, rendered repair and daemon restart passed");
         const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
         const pageErrors: string[] = [];
         page.on("pageerror", error => {
@@ -2823,7 +2881,9 @@ try {
           if (path.startsWith("/api/") && request.method() !== "GET")
             mutations.push(request.method() + " " + path);
         });
-        const connect = await request("POST", "/api/auth/connect-token", {}, { Authorization: "Bearer " + token });
+        const connect = await request("POST", "/api/auth/connect-token", {}, {
+          Authorization: "Bearer " + runtime.loadDaemonToken(state),
+        });
         assert(connect.status === 200, "rendered proposal browser bootstrap refused");
         const connectToken = z.object({token: z.string()}).parse(await connect.json()).token;
         await page.goto(base + "/connect?token=" + encodeURIComponent(connectToken));
