@@ -1824,6 +1824,11 @@ assert(
   setupExit === 0 && setupOutput.includes("Order configuration complete"),
   "real setup reconfiguration failed",
 );
+if (acrossRoots) {
+  assert(setupOutput.includes(". " + secondProject + " (" + secondTarget + ")"),
+    "second capacity Project was not listed as READY during setup");
+  setProjectDefaultModel(state, model, ProjectIdSchema.parse(secondProject), secondTarget);
+}
 } else {
   assert(restoredSeed !== null, "matched seed absent");
   setupExit = restoredSeed.setupExit;
@@ -1834,6 +1839,13 @@ assert(canonicalJson(configured.repositoryRoots) === canonicalJson(repositoryRoo
 const retainedModelRow = projectModelRow(state);
 assert(canonicalJson(retainedModelRow.defaultModel) === canonicalJson(model),
   "fixture setup retained a foreign Project model: " + JSON.stringify(retainedModelRow.defaultModel));
+if (acrossRoots) {
+  const secondRow = readAgentInstructionsState(state).configuration.projectSettings.find(
+    row => row.projectId === secondProject && row.repositoryRoot === secondTarget,
+  );
+  assert(secondRow !== undefined && canonicalJson(secondRow.defaultModel) === canonicalJson(model),
+    "capacity comparison lost the second Project model");
+}
 let daemon = await server.startOrderDaemon(env);
 const base = "http://" + bind;
 let cookie = "";
