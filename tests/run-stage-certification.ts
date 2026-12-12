@@ -1908,6 +1908,8 @@ const waitRun = async (
       )
         throw new Error(
           "Unexpected terminal Run " +
+            JSON.stringify((await runs(work)).map(({ stage, attempt, status, startedAt, endedAt }) =>
+              ({ stage, attempt, status, startedAt, endedAt }))) + " " +
             JSON.stringify(value) +
             " events " +
             JSON.stringify(await events(run)),

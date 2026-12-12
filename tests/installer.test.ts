@@ -197,9 +197,6 @@ const server = Bun.serve({
   port: 0,
   fetch(request) {
     const url = new URL(request.url);
-    if (request.method === "GET" && url.pathname === "/api/plugin") {
-      return json({ location: { directory: process.cwd() }, data: [{ id: "fixture", name: "fixture" }] });
-    }
     if (request.method === "GET" && url.pathname === "/api/info") {
       return json({ version: "2.4.4" });
     }
@@ -643,7 +640,7 @@ type InstallerTransactionFixture = Readonly<{
   failCleanup?: "config" | "application" | "launcher" | "unit";
   readinessToken?: "missing" | "invalid";
   bind?: string;
-  legacyDatabaseVersion?: 1 | 2 | 3 | 4 | 5;
+  legacyDatabaseVersion?: 1 | 2 | 3 | 4 | 5 | 6;
   v3MigrationCorrupt?: boolean;
   repositoryNativeV2?: Readonly<{ root: string; activeExecution: boolean }>;
   legacyRootInWal?: boolean;
@@ -2099,10 +2096,11 @@ describe("actual IA25 installer transaction", () => {
       const fixture = transactionFixture();
       createPriorDeployment(fixture);
       const manifest = join(fixture.project, "pontivus-order.toml");
+      const validManifest = readFileSync(manifest);
       rmSync(manifest);
       const retained =
         kind === "legacy" ? join(fixture.project, "gateweft.toml") : manifest;
-      const bytes = Buffer.from("version = 999\n");
+      const bytes = kind === "legacy" ? validManifest : Buffer.from("version = 999\n");
       writeFileSync(retained, bytes);
       const original = lstatSync(retained);
       writeFileSync(
@@ -2885,14 +2883,14 @@ describe("actual IA25 installer transaction", () => {
     "pre-start-content-drift",
     "pre-start-disappearance",
   ] as const)(
-    "preserves unarchived v4 sidecars and blocks startup on %s",
+    "preserves unarchived v6 sidecars and blocks startup on %s",
     (databaseFault) => {
       const fixture = transactionFixture();
       createPriorDeployment(fixture);
       const outcome = runInstallerTransaction({
         ...fixture,
         establishedHistory: "yes",
-        legacyDatabaseVersion: 5,
+        legacyDatabaseVersion: 6,
         databaseSidecars: true,
         databaseFault,
         databaseFaultSuffix: "-wal",
@@ -2931,7 +2929,7 @@ describe("actual IA25 installer transaction", () => {
     const outcome = runInstallerTransaction({
       ...fixture,
       establishedHistory: "yes",
-      legacyDatabaseVersion: 5,
+      legacyDatabaseVersion: 6,
       databaseSidecars: true,
       databaseFault: "candidate-drift",
       databaseFaultSuffix: "-wal",
@@ -3039,13 +3037,13 @@ describe("actual IA25 installer transaction", () => {
     },
   );
 
-  it("does not mutate or archive a current v5 database with WAL/SHM present", () => {
+  it("does not mutate or archive a current v6 database with WAL/SHM present", () => {
     const fixture = transactionFixture();
     createPriorDeployment(fixture);
     const outcome = runInstallerTransaction({
       ...fixture,
       establishedHistory: "yes",
-      legacyDatabaseVersion: 5,
+      legacyDatabaseVersion: 6,
       databaseSidecars: true,
       failRestart: true,
       readiness: { ready: true, blockers: [] },

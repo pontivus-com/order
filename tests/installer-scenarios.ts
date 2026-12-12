@@ -97,7 +97,7 @@ const fixtureSchema = z.strictObject({
   readinessToken: z.enum(["missing", "invalid"]).optional(),
   bind: z.string().optional(),
   legacyDatabaseVersion: z.union([
-    z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5),
+    z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6),
   ]).optional(),
   v3MigrationCorrupt: z.boolean().optional(),
   repositoryNativeV2: z.strictObject({ root: z.string(), activeExecution: z.boolean() }).optional(),
@@ -495,6 +495,13 @@ const transaction = async (fixture: Fixture): Promise<void> => {
         db.exec("CREATE TABLE sentinel(value TEXT NOT NULL) STRICT; INSERT INTO sentinel VALUES ('original');");
       } finally { db.close(); }
       if (fixture.databaseSidecars) leaveWal("UPDATE sentinel SET value='original WAL';", "original WAL", 2);
+    } else if (fixture.legacyDatabaseVersion === 6) {
+      const { openOrderDatabase } = await import("../src/shell/sqlite.ts");
+      const db = openOrderDatabase(fixture.stateRoot);
+      try {
+        db.exec("CREATE TABLE sentinel(value TEXT NOT NULL) STRICT; INSERT INTO sentinel VALUES ('original');");
+      } finally { db.close(); }
+      if (fixture.databaseSidecars) leaveWal("UPDATE sentinel SET value='original WAL';", "original WAL", 6);
     } else if (fixture.legacyDatabaseVersion === 3 || fixture.legacyDatabaseVersion === 4 || fixture.legacyDatabaseVersion === 5) {
       // Build predecessors from frozen DDL so current-only columns cannot leak in.
       const db = new Database(databasePath, { create: true, strict: true });
