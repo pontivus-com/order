@@ -711,7 +711,7 @@ export const getProjectAgentInstructionsState = async (
           projectId: ProjectIdSchema.parse(projectId),
           repositoryRoot: AbsoluteDirectoryPathSchema.parse(repositoryRoot),
         }).toString()}`;
-  return ProjectInstructionStateSchema.parse(await json(`/api/settings/agent-instructions${query}`));
+  return ProjectInstructionStateSchema.parse(await configurationRead(`/api/settings/agent-instructions${query}`));
 };
 
 /**

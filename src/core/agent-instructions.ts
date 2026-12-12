@@ -115,10 +115,10 @@ export type EffectiveInstructionModel = Readonly<{
  * then that same Project's defaultModel; it never consults a global/v4 default,
  * a foreign Project or a predecessor-origin vocabulary.
  */
-export const resolveEffectiveInstructionModel = (
+const selectedInstructionModel = (
   key: AssignmentKeyTuple,
   project: ProjectWorkflowSettings,
-): EffectiveInstructionModel => {
+): EffectiveInstructionModel | null => {
   const label = assignmentKey(key);
   const projectMatching = project.assignmentModels.filter((entry) => assignmentKey(entry) === label);
   if (projectMatching.length > 1) {
@@ -130,7 +130,16 @@ export const resolveEffectiveInstructionModel = (
   if (project.defaultModel !== null) {
     return { model: project.defaultModel, origin: "PROJECT_DEFAULT" };
   }
-  throw new Error(`missing Project instruction model selection for ${label}`);
+  return null;
+};
+
+export const resolveEffectiveInstructionModel = (
+  key: AssignmentKeyTuple,
+  project: ProjectWorkflowSettings,
+): EffectiveInstructionModel => {
+  const selection = selectedInstructionModel(key, project);
+  if (selection === null) throw new Error(`missing Project instruction model selection for ${assignmentKey(key)}`);
+  return selection;
 };
 
 /**
@@ -305,11 +314,10 @@ export const projectModelReadiness = (
       role: assignment.role,
       qa: assignment.qa,
     };
-    const label = assignmentKey(key);
-    const matching = project?.assignmentModels.filter((entry) => assignmentKey(entry) === label) ?? [];
-    const selectedModel = matching.length === 1 ? matching[0].model : (project?.defaultModel ?? null);
+    const selection = project === null ? null : selectedInstructionModel(key, project);
+    const selectedModel = selection?.model ?? null;
     const origin: "ASSIGNMENT" | "INHERITED" | "MISSING" =
-      matching.length === 1 ? "ASSIGNMENT" : matching.length === 0 && selectedModel !== null ? "INHERITED" : "MISSING";
+      selection === null ? "MISSING" : selection.origin === "PROJECT_ASSIGNMENT" ? "ASSIGNMENT" : "INHERITED";
     return { ...key, selectedModel, origin };
   });
   return {

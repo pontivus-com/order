@@ -10,7 +10,9 @@ import type {
   CandidateReviewEvent,
   EvidencePath,
   ExecutionTask,
+  InstallationReadiness,
   InstallationReadinessBlocker,
+  ProjectProductiveReadinessBlocker,
   InstructionModelReadiness,
   ProjectId,
   Run,
@@ -125,17 +127,22 @@ export type ReadinessRecoveryDestination =
       project: ProjectRecoveryTarget;
     }>;
 
-/**
- * GW-DOC-INSTALLATION-READINESS §7/D05.5 — the ONE readiness -> recovery
- * mapping. It consumes the released InstallationReadinessBlocker vocabulary,
- * which is also the vocabulary of the released per-Project blocker projection.
- * Installation concerns go to Installation Settings; a model/reference concern
- * reaches Project configuration only with the exact registered ProjectId and
- * canonical root supplied by the caller. There is no global productive fallback
- * and no second readiness rule.
- */
+type ReadinessBlocker = InstallationReadinessBlocker | ProjectProductiveReadinessBlocker;
+
+export const projectReadinessBlockers = (
+  readiness: InstallationReadiness | undefined,
+  target: ProjectRecoveryTarget | null,
+): readonly ReadinessBlocker[] => {
+  if (readiness === undefined || target === null) return [];
+  const row = readiness.projects.find(
+    (project) => project.projectId === target.projectId && project.repositoryRoot === target.repositoryRoot,
+  );
+  const local = row?.blockers ?? ["REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION" as const];
+  return [...new Set([...readiness.blockers.filter((code) => code !== "MODEL_INVALID"), ...local])];
+};
+
 export const readinessRecoveryDestination = (
-  blocker: InstallationReadinessBlocker,
+  blocker: ReadinessBlocker,
   project: ProjectRecoveryTarget | null = null,
 ): ReadinessRecoveryDestination => {
   switch (blocker) {
@@ -148,13 +155,16 @@ export const readinessRecoveryDestination = (
     case "OPENCODE_ACCOUNT_OBSERVATION_FAILED":
     case "OPENCODE_MODEL_OBSERVATION_FAILED":
       return { owner: "INSTALLATION", section: "opencode" };
+    case "PROJECT_CONFIGURATION_REQUIRED":
+    case "PROJECT_MODEL_REQUIRED":
+    case "PROJECT_MODEL_UNAVAILABLE":
     case "MODEL_INVALID":
       // With no exact Project target this is an installation/provider concern,
       // never a global productive model editor.
       return project === null
         ? { owner: "INSTALLATION", section: "opencode" }
         : { owner: "PROJECT", section: "models", project };
-    case "REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION":
+    case "PROJECT_REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION":
       return project === null
         ? { owner: "INSTALLATION", section: "repositories" }
         : { owner: "PROJECT", section: "references", project };
@@ -182,7 +192,7 @@ export const installedProjectReadinessRecovery = (
   return readiness === null ? null : projectModelReadinessRecovery(target, readiness);
 };
 
-export const installationReadinessBlockerText = (blocker: InstallationReadinessBlocker): string => {
+export const installationReadinessBlockerText = (blocker: ReadinessBlocker): string => {
   switch (blocker) {
     case "REPOSITORY_REQUIRED":
       return "Target repository required";
@@ -194,7 +204,13 @@ export const installationReadinessBlockerText = (blocker: InstallationReadinessB
       return "Repository-local Git identity requires attention";
     case "MODEL_INVALID":
       return "Model unavailable / invalid";
-    case "REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION":
+    case "PROJECT_CONFIGURATION_REQUIRED":
+      return "Configure this Project at its registered repository root";
+    case "PROJECT_MODEL_REQUIRED":
+      return "Select a default model for this Project";
+    case "PROJECT_MODEL_UNAVAILABLE":
+      return "Select an available Project model";
+    case "PROJECT_REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION":
       return "Reference-root configuration needs attention";
     case "OPENCODE_ACCOUNT_REQUIRED":
       return "OpenCode account required";

@@ -21,11 +21,7 @@ import { workbenchQueryKeys } from "./query-keys.ts";
  */
 export type InstallationSettingsSection = "repositories" | "opencode" | "skills";
 export type ProjectConfigurationSection = "models" | "workflows" | "references";
-// The pre-existing section vocabulary is kept intact for its current callers;
-// "model" is the retired global-model section and "workflows" is retained here
-// only by those callers. S-05/b/c/d move models/workflows/references to the
-// exact Project destination typed above.
-export type SettingsSection = "repositories" | "opencode" | "model" | "skills" | "workflows";
+export type SettingsSection = InstallationSettingsSection;
 export type ConfigurationSection = SettingsSection | ProjectConfigurationSection;
 
 export const INSTALLATION_SETTINGS_SECTIONS: readonly InstallationSettingsSection[] = [
@@ -58,7 +54,6 @@ export const settingsSectionPath = (section: ConfigurationSection, projectId: Pr
     if (projectId === null) throw new TypeError("Project configuration requires an exact registered ProjectId");
     return projectConfigurationPath(section, projectId);
   }
-  if (section === "model") return "/settings/model";
   return installationSettingsPath(section);
 };
 
@@ -76,11 +71,11 @@ export const settingsDestinationFromLocation = (
   if (pathname === "/settings/repositories") return { section: "repositories", projectId: null };
   if (pathname === "/settings/opencode") return { section: "opencode", projectId: null };
   if (pathname === "/settings/skills") return { section: "skills", projectId: null };
-  if (pathname === "/settings/model") return { section: "model", projectId: null };
-  if (pathname === "/settings/workflows") return { section: "workflows", projectId: null };
   const projectConfiguration = /^\/projects\/configuration\/(models|workflows|references)$/.exec(pathname);
   if (projectConfiguration !== null) {
-    const parsed = ProjectIdSchema.safeParse(new URLSearchParams(search).get("project"));
+    const ids = new URLSearchParams(search).getAll("project");
+    if (ids.length !== 1) return null;
+    const parsed = ProjectIdSchema.safeParse(ids[0]);
     if (!parsed.success) return null;
     return { section: projectConfiguration[1] as ProjectConfigurationSection, projectId: parsed.data };
   }

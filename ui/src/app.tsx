@@ -5,7 +5,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
-  type AbsoluteDirectoryPath,
   type ArtifactRef,
   type CreateWorkItemSource,
   ProjectIdSchema,
@@ -37,6 +36,7 @@ import {
 import {
   type ContextDocumentIdentity,
   installationReadinessBlockerText,
+  projectReadinessBlockers,
   readinessRecoveryDestination,
   sourceDiagnosticsForWorkItem,
   type WorkflowMaterial,
@@ -220,6 +220,12 @@ export const App = () => {
   const projectConfigQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsConfig,
     queryFn: api.getOrderConfigV5State,
+    enabled: projectConfigurationSection !== null,
+    retry: false,
+  });
+  const savedInstructionsQuery = useQuery({
+    queryKey: workbenchQueryKeys.settingsAgentInstructions,
+    queryFn: () => api.getProjectAgentInstructionsState(),
     enabled: projectConfigurationSection !== null,
     retry: false,
   });
@@ -596,9 +602,7 @@ export const App = () => {
               {
                 repositories: "Repositories",
                 opencode: "OpenCode",
-                model: "Model",
                 skills: "Skills",
-                workflows: "Workflows",
               } as const
             )[pendingRoute.settingsSection]
           : pendingRoute.workItemId === null
@@ -719,17 +723,13 @@ export const App = () => {
     const matching = installedProjects(state.config, repositories).filter((row) => row.projectId === parsed.data);
     return matching.length === 1 ? { projectId: parsed.data, repositoryRoot: matching[0]!.repositoryRoot } : null;
   })();
-  const configurationProjectId =
-    projectConfigurationSection === null
-      ? ""
-      : ProjectIdSchema.safeParse(applicationRoute.projectId).success
-        ? applicationRoute.projectId
-        : "";
-  // A non-canonical sentinel root for unresolved targets is never a productive
-  // root: exactInstalledProject fails on it and the workspace stays read-only.
-  const configurationRoot: AbsoluteDirectoryPath =
-    projectConfigurationTarget?.repositoryRoot ??
-    `/__unresolved_project_root__/${encodeURIComponent(configurationProjectId)}`;
+  const savedProject = savedInstructionsQuery.data?.configuration.projectSettings.find(
+    (row) => row.projectId === applicationRoute.projectId,
+  );
+  const queueTarget = readinessQuery.data?.projects.find((row) => row.projectId === queueProjectId) ?? null;
+  const queueBlockers = queueTarget === null
+    ? (readinessQuery.data?.blockers ?? [])
+    : projectReadinessBlockers(readinessQuery.data, queueTarget);
 
   const selectedWorkItemPending =
     settingsSection === null &&
@@ -739,34 +739,54 @@ export const App = () => {
 
   const main =
     projectConfigurationSection !== null ? (
-      !workspaceDirty && (projectConfigQuery.isError || projectRepositoriesQuery.isError) ? (
+      projectConfigQuery.isError && !workspaceDirty ? (
         <WorkbenchErrorState
           title="Project configuration unavailable"
-          description={
-            projectConfigQuery.isError
-              ? "Could not load saved configuration. Check the daemon connection and retry."
-              : "Could not load the repository inventory. Check repository access and retry."
-          }
-          action={
-            <WorkbenchAction
-              label="Retry"
-              onClick={() => {
-                void projectConfigQuery.refetch();
-                void projectRepositoriesQuery.refetch();
-              }}
-            />
-          }
+          description={errorText(projectConfigQuery.error)}
+          action={<WorkbenchAction label="Retry" onClick={() => void projectConfigQuery.refetch()} />}
         />
-      ) : projectConfigQuery.isPending || projectRepositoriesQuery.isPending ? (
+      ) : projectConfigQuery.isPending ? (
         <WorkbenchEmptyState title="Loading Project configuration…" />
+      ) : projectConfigurationTarget === null || (projectRepositoriesQuery.isError && !workspaceDirty) ? (
+        <section className="order-settings-screen">
+          <h1>Project configuration · {applicationRoute.projectId}</h1>
+          {savedProject ? (
+            <p>
+              Saved root <code>{savedProject.repositoryRoot}</code> · Default model{" "}
+              {savedProject.defaultModel === null
+                ? "not selected"
+                : `${savedProject.defaultModel.providerID}/${savedProject.defaultModel.id}`}
+            </p>
+          ) : savedInstructionsQuery.isError ? (
+            <WorkbenchNotice tone="danger" title="Saved instructions unavailable" description={errorText(savedInstructionsQuery.error)} />
+          ) : savedInstructionsQuery.isSuccess ? (
+            <p>No saved Project settings.</p>
+          ) : null}
+          {projectRepositoriesQuery.isPending ? (
+            <WorkbenchEmptyState title="Checking repository registration before editing…" />
+          ) : (
+            <WorkbenchErrorState
+              title="Repository registration unavailable"
+              description={projectRepositoriesQuery.isError
+                ? errorText(projectRepositoriesQuery.error)
+                : "Check this Project’s registration in Settings → Repositories."}
+              action={<WorkbenchAction label="Retry" onClick={() => {
+                void projectRepositoriesQuery.refetch();
+                void savedInstructionsQuery.refetch();
+                void projectConfigQuery.refetch();
+              }} />}
+            />
+          )}
+        </section>
       ) : (
         <Suspense fallback={<WorkbenchEmptyState title="Loading Project configuration…" />}>
           <ProjectConfigurationWorkspace
             section={projectConfigurationSection}
-            projectId={configurationProjectId}
-            repositoryRoot={configurationRoot}
+            key={JSON.stringify([projectConfigurationTarget.projectId, projectConfigurationTarget.repositoryRoot])}
+            projectId={projectConfigurationTarget.projectId}
+            repositoryRoot={projectConfigurationTarget.repositoryRoot}
             onNavigate={navigateProjectConfiguration}
-            hrefForSection={(section) => projectConfigurationPath(section, configurationProjectId)}
+            hrefForSection={(section) => projectConfigurationPath(section, projectConfigurationTarget.projectId)}
             onDirtyChange={setWorkspaceDirty}
             onPendingChange={(pending) => {
               workspacePending.current = pending;
@@ -832,7 +852,7 @@ export const App = () => {
       />
     ) : (
       <div className="order-queue-workspace">
-        {readinessQuery.data && !readinessQuery.data.ready ? (
+        {queueBlockers.length > 0 ? (
           <section className="order-app-readiness" data-testid="installation-readiness">
             <WorkbenchNotice
               tone="warning"
@@ -840,11 +860,23 @@ export const App = () => {
               description="Productive readiness is derived from canonical installation state. Each unresolved concern links directly to its owning Settings area; the queue never appears mysteriously empty."
             />
             <div className="order-app-readiness-list">
-              {readinessQuery.data.blockers.map((blocker) => {
-                // The one canonical readiness -> recovery mapping, read with no
-                // exact Project target: only installation destinations exist.
-                const recovery = readinessRecoveryDestination(blocker, null);
-                const section = recovery.owner === "INSTALLATION" ? recovery.section : "repositories";
+              {queueBlockers.map((blocker) => {
+                const recovery = readinessRecoveryDestination(blocker, queueTarget);
+                if (recovery.owner === "PROJECT") {
+                  const target = projectConfigurationDestination(recovery.section, recovery.project.projectId);
+                  return (
+                    <div className="order-app-readiness-item" key={blocker}>
+                      <strong>{installationReadinessBlockerText(blocker)}</strong>
+                      <Link href={destinationHref(target)} isStandalone onClick={(event) => {
+                        event.preventDefault();
+                        requestDestination(target);
+                      }}>
+                        Open Project {projectConfigurationLabel(recovery.section)}
+                      </Link>
+                    </div>
+                  );
+                }
+                const section = recovery.section;
                 const destination =
                   section === "repositories" ? "Repositories" : section === "opencode" ? "OpenCode accounts" : "Skills";
                 return (
@@ -873,7 +905,7 @@ export const App = () => {
       </div>
     );
 
-  const destination = workItemsQuery.isError ? (
+  const destination = workItemsQuery.isError && projectConfigurationSection === null && settingsSection === null ? (
     <WorkbenchErrorState
       title="Local browser session required"
       description={

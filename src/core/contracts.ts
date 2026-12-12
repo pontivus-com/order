@@ -254,10 +254,8 @@ export const ConnectedRepositoryStateSchema = z.strictObject({
 export const InstallationReadinessBlockerSchema = z.enum([
   "REPOSITORY_REQUIRED",
   "REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION",
-  "REPOSITORY_GIT_IDENTITY_REQUIRED",
   "ORDER_AUTHORITY_REQUIRED",
   "MODEL_INVALID",
-  "REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION",
   "OPENCODE_ACCOUNT_REQUIRED",
   "OPENCODE_ACCOUNT_OBSERVATION_FAILED",
   "OPENCODE_MODEL_OBSERVATION_FAILED",
@@ -290,10 +288,7 @@ export const InstallationReadinessSchema = z
   .strictObject({
     ready: z.boolean(),
     blockers: z.array(InstallationReadinessBlockerSchema).readonly(),
-    // P6 §35.3 canonical field. Defaulted for transitional producers so that
-    // prior observation shapes still parse; every daemon-owned projection emits
-    // the complete row set explicitly.
-    projects: z.array(ProjectProductiveReadinessSchema).readonly().default([]),
+    projects: z.array(ProjectProductiveReadinessSchema).readonly(),
   })
   .superRefine((value, ctx) => {
     if (value.ready !== (value.blockers.length === 0)) {

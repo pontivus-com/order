@@ -135,6 +135,7 @@ import {
   stageMaterialIdentity,
   stageSessionMaterialIsCurrent,
 } from "./stage-currentness.ts";
+import { projectReferenceRootsAreReady, readinessFailure, requireAvailableProjectModel } from "./settings-readiness.ts";
 import { stageDecisionEvidence } from "./stage-feedback";
 import { stageCompletionOutcomes, stagePrompt } from "./stage-prompt.ts";
 import {
@@ -1254,6 +1255,13 @@ const prepareStageRunUnlocked = async (
             }).method,
           };
         })();
+  // Validate the actual selected method, including retained continuations.
+  // A changed Project default cannot override a linked Run's immutable model.
+  if (binding.boundMethod.model === undefined)
+    throw readinessFailure("PROJECT_MODEL_REQUIRED", "Select a model in Project configuration");
+  if (!projectReferenceRootsAreReady(runtime.config, workItem.projectId, workItem.repositoryRoot))
+    throw readinessFailure("PROJECT_REFERENCE_ROOT_CONFIGURATION_REQUIRES_ATTENTION", "Repair Project references");
+  await requireAvailableProjectModel(runtime, binding.boundMethod.model);
   return async () => {
     const contextState = await resolveStageContextState(runtime, workItem, targetStage, true, producingOutput);
     if (contextState.staleStage !== null || contextState.context.contextHash !== context.contextHash)

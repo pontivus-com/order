@@ -1264,7 +1264,7 @@ const routeApi = async (
       const roots = await requireExecutionReadiness(owner, {
         projectId: selected.projectId,
         repositoryRoot: selected.repositoryRoot,
-        operation: stageOperationForWorkItem(selected) ?? undefined,
+        operation: "continueFromRunId" in command ? undefined : (stageOperationForWorkItem(selected) ?? undefined),
       });
       requireOpenCodeAccountStableForRunStart(owner);
       if (owner.current !== runtime || !roots.includes(selected.repositoryRoot))

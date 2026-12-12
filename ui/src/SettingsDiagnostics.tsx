@@ -17,6 +17,7 @@ import {
   installationReadinessBlockerText,
   type ProjectRecoveryTarget,
   type ReadinessRecoveryDestination,
+  projectReadinessBlockers,
   readinessRecoveryDestination,
 } from "./workbench-presentation.ts";
 
@@ -58,13 +59,10 @@ export const SettingsDiagnostics = ({ section, selectedSubject, projectTarget = 
     queryFn: api.getInstallationReadiness,
   });
 
-  const recovery =
-    projectTarget === null || readinessQuery.data === undefined || readinessQuery.data.ready
-      ? []
-      : readinessQuery.data.blockers.map((blocker) => ({
-          blocker,
-          destination: readinessRecoveryDestination(blocker, projectTarget),
-        }));
+  const recovery = projectReadinessBlockers(readinessQuery.data, projectTarget).map((blocker) => ({
+    blocker,
+    destination: readinessRecoveryDestination(blocker, projectTarget),
+  }));
   const projectRecoverySections = recovery
     .map((entry) => entry.destination)
     .filter((destination) => destination.owner === "PROJECT")

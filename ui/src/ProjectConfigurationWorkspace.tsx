@@ -25,6 +25,7 @@ import { WorkflowsSettings } from "./WorkflowsSettings.tsx";
 import {
   installationReadinessBlockerText,
   type ProjectRecoveryTarget,
+  projectReadinessBlockers,
   readinessRecoveryDestination,
 } from "./workbench-presentation.ts";
 
@@ -133,13 +134,10 @@ export const ProjectConfigurationWorkspace = ({
       : exactInstalledProject(configQuery.data.config, repositoriesQuery.data, projectId, repositoryRoot);
   const editable = exactProject?.status === "READY";
 
-  const recovery =
-    readinessQuery.data?.ready === false
-      ? readinessQuery.data.blockers.map((blocker) => ({
-          blocker,
-          destination: readinessRecoveryDestination(blocker, target),
-        }))
-      : [];
+  const recovery = projectReadinessBlockers(readinessQuery.data, target).map((blocker) => ({
+    blocker,
+    destination: readinessRecoveryDestination(blocker, target),
+  }));
   const readiness = readinessQuery.isError ? (
     <WorkbenchNotice tone="danger" title="Readiness unavailable" description={errorText(readinessQuery.error)} />
   ) : readinessQuery.isPending ? (

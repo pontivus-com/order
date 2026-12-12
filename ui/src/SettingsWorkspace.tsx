@@ -144,17 +144,11 @@ export const SettingsWorkspace = ({
       <RepositorySettings onDirtyChange={onDirtyChange} />
     ) : section === "opencode" ? (
       <OpenCodeAccountSettings />
-    ) : section === "skills" ? (
+    ) : (
       <SkillsSettings
         onDirtyChange={onDirtyChange}
         onPendingChange={changePending}
         onSelectionChange={setSelectedSubject}
-      />
-    ) : (
-      <WorkbenchNotice
-        tone="warning"
-        title="Productive configuration moved"
-        description="Models, workflows and reference grants are configured for one exact registered Project from Configure Project. No installation-global productive editor remains."
       />
     );
 

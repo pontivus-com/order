@@ -40,6 +40,7 @@ import {
   type ReadinessRecoveryDestination,
   type RunEventDetailSelection,
   readinessOutcomeLabel,
+  projectReadinessBlockers,
   readinessRecoveryDestination,
   runIsActive,
   runStatusLabel,
@@ -206,18 +207,16 @@ export const ReadinessWorkspace = ({
     const repositories = repositoriesQuery.data;
     if (state === undefined || repositories === undefined) return null;
     const exact = installedProjects(state.config, repositories).filter(
-      (row) => row.projectId === workItem.projectId && row.status === "READY",
+      (row) => row.projectId === workItem.projectId && row.repositoryRoot === workItem.repositoryRoot && row.status === "READY",
     );
     return exact.length === 1 ? { projectId: exact[0]!.projectId, repositoryRoot: exact[0]!.repositoryRoot } : null;
   })();
-  const projectRecoveryDestinations: readonly ReadinessRecoveryDestination[] =
-    projectRecoveryTarget === null ||
-    installationReadinessQuery.data === undefined ||
-    installationReadinessQuery.data.ready
-      ? []
-      : installationReadinessQuery.data.blockers
-          .map((blocker) => readinessRecoveryDestination(blocker, projectRecoveryTarget))
-          .filter((destination) => destination.owner === "PROJECT");
+  const projectRecoveryDestinations: readonly ReadinessRecoveryDestination[] = projectReadinessBlockers(
+    installationReadinessQuery.data,
+    projectRecoveryTarget,
+  )
+    .map((blocker) => readinessRecoveryDestination(blocker, projectRecoveryTarget))
+    .filter((destination) => destination.owner === "PROJECT");
 
   const outcome =
     completion?.completion.stage === "R3" &&
