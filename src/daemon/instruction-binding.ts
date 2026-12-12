@@ -49,6 +49,7 @@ import {
   evidenceRefAtPath,
   historicalAnchor,
   historicalInspectionUnavailable,
+  providerCaptureAtPath,
   readEvidenceRef,
   readHistoricalRunProvenance,
   writeRunEvidence,
@@ -338,6 +339,7 @@ export const readInstructionBindingRoot = (
     if (evidenceRefAtPath(runtime, run.id, INSTRUCTION_BINDING_REFERENCE_PATH) !== null) {
       throw new TypeError("Run has both a root binding and a binding reference");
     }
+    providerCaptureAtPath(runtime, run, listRunEvents(runtime, run.id), INSTRUCTION_BINDING_PATH);
     const binding = parseBoundBinding(readEvidenceRef(runtime, run.id, direct));
     assertRootBindingIdentity(runtime, binding, run, approvalId);
     return binding;
@@ -346,6 +348,7 @@ export const readInstructionBindingRoot = (
   if (referenceRef === null) {
     throw new TypeError(`governed instruction binding is missing for Run ${run.id}`);
   }
+  providerCaptureAtPath(runtime, run, listRunEvents(runtime, run.id), INSTRUCTION_BINDING_REFERENCE_PATH);
   const reference = parseBoundReference(readEvidenceRef(runtime, run.id, referenceRef));
   if (reference.runId !== run.id || reference.workItemId !== run.workItemId) {
     throw new TypeError("retained v3 instruction binding reference identity does not match its Run");
@@ -364,6 +367,9 @@ export const readInstructionBindingRoot = (
   if (rootRef === null || canonicalJson(rootRef) !== canonicalJson(reference.binding)) {
     throw new TypeError("retained instruction binding reference does not resolve to its root evidence");
   }
+  if (evidenceRefAtPath(runtime, root.id, INSTRUCTION_BINDING_REFERENCE_PATH) !== null)
+    throw new TypeError("referenced root has competing instruction ownership");
+  providerCaptureAtPath(runtime, root, listRunEvents(runtime, root.id), INSTRUCTION_BINDING_PATH);
   const binding = parseBoundBinding(readEvidenceRef(runtime, root.id, rootRef));
   assertRootBindingIdentity(runtime, binding, root, approvalId);
   const method = findBoundMethod(binding.methods, reference);

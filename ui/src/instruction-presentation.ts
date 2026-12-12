@@ -5,6 +5,7 @@ import {
   type EvidenceRef,
   type HistoricalRunProvenanceV1,
   type InstructionAssignment,
+  InstructionBindingReferenceV3Schema,
   type InstructionModelReadiness,
   type OpenCodeModelRef,
   type ProjectId,
@@ -81,6 +82,9 @@ const parseEvidenceJson = <T>(bytes: Uint8Array, schema: { parse(value: unknown)
 // Current produced provider turn evidence (v2 only). Historical binding,
 // reference and provider bytes are never decoded here; they are inspected
 // through the one anchored current HistoricalRunProvenanceV1 projection.
+export const parseCurrentBindingReference = (bytes: Uint8Array) =>
+  parseEvidenceJson(bytes, InstructionBindingReferenceV3Schema);
+
 export const parsePreparedRequestEvidence = (bytes: Uint8Array): ProviderPreparedRequest | null =>
   parseEvidenceJson(bytes, ProviderPreparedRequestSchema);
 
@@ -249,7 +253,8 @@ export const retainedRunPresentation = (selection: RunModelSelection): RetainedR
       configurationSha256: selection.configurationSha256,
       promptId: selection.promptId,
       skillIds: selection.skillIds,
-      rootRunId: selection.runId,
+      // Current provenance identifies the selected Run, which may reference another root.
+      rootRunId: null,
     };
   }
   const proof = selection.modelProof;

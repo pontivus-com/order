@@ -1,5 +1,6 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { candidateFindingDispositions, reconstructCandidateRounds } from "../../src/core/candidate-verification";
+import { isProviderTurnTrigger } from "../../src/core/canonical.ts";
 import type { WorkItem } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
 import { readExactEvidence, validateTurnEvidence } from "./instruction-evidence.ts";
@@ -10,6 +11,7 @@ import {
   isHistoricalRunProvenance,
   modelOriginLabel,
   modelRefLabel,
+  parseCurrentBindingReference,
   parsePreparedRequestEvidence,
   parseProviderSubmissionEvidence,
   providerSubmissionLabel,
@@ -302,19 +304,23 @@ export const WorkItemContext = ({
     },
     enabled: instructionRunId !== null,
   });
-  const selection = modelSelectionQuery.data ?? null;
+  const selection = !modelSelectionQuery.isError && modelSelectionQuery.data?.runId === instructionRunId &&
+    modelSelectionQuery.data?.projectId === workItem.projectId &&
+    modelSelectionQuery.data.repositoryRoot === workItem.repositoryRoot ? modelSelectionQuery.data : null;
   const retained = selection === null ? null : retainedRunPresentation(selection);
   const historical = selection !== null && isHistoricalRunProvenance(selection);
   const originalRootEvidence = historical ? selection.originalRoot : null;
   const originalReferenceEvidence = historical ? selection.originalReference : null;
   const originalRoot = originalRootEvidence?.ref ?? null;
   const originalReference = originalReferenceEvidence?.ref ?? null;
-  const turnEvidenceRefs = [
+  const currentReference = retained?.current ? instructionEvidence.bindingReference : null;
+  const turnEvidenceRefs = retained?.current ? [
+    ...(currentReference === null ? [] : [currentReference]),
     ...instructionEvidence.prepared,
     ...instructionEvidence.submitted,
     ...instructionEvidence.unconfirmed,
     ...instructionEvidence.requests,
-  ];
+  ] : [];
   const turnPaths = [...new Set(turnEvidenceRefs.map((ref) => ref.relativePath))];
   const turnExpectedSha = new Map(turnEvidenceRefs.map((ref) => [ref.relativePath, ref.sha256] as const));
   const turnQueries = useQueries({
@@ -333,10 +339,19 @@ export const WorkItemContext = ({
   const firstPreparedRef = instructionEvidence.prepared[0] ?? null;
   const firstPreparedBytes = firstPreparedRef === null ? undefined : turnBytes.get(firstPreparedRef.relativePath);
   const firstPrepared = firstPreparedBytes === undefined ? null : parsePreparedRequestEvidence(firstPreparedBytes);
-  const rootRunId = retained?.rootRunId ?? firstPrepared?.rootRunId ?? null;
-  const rootEvidencePath =
-    originalRoot?.relativePath ?? (firstPrepared?.bindingSha256 === undefined ? null : instructionBindingPath);
-  const rootExpectedSha = originalRoot?.sha256 ?? firstPrepared?.bindingSha256 ?? null;
+  const referenceBytes = currentReference === null ? undefined : turnBytes.get(currentReference.relativePath);
+  const reference = referenceBytes === undefined ? null : parseCurrentBindingReference(referenceBytes);
+  const direct = retained?.current ? instructionEvidence.binding : null;
+  const linkedRoot = reference !== null && reference.runId === instructionRunId &&
+    reference.workItemId === workItem.id && reference.projectId === workItem.projectId &&
+    reference.repositoryRoot === workItem.repositoryRoot && reference.binding.relativePath === instructionBindingPath &&
+    firstPrepared !== null && firstPrepared.runId === instructionRunId &&
+    firstPrepared.bindingSha256 === reference.binding.sha256 && firstPrepared.rootRunId !== instructionRunId
+      ? firstPrepared.rootRunId : null;
+  const rootRunId = historical ? selection.rootRunId : direct !== null ? instructionRunId : linkedRoot;
+  const rootRef = originalRoot ?? direct ?? (linkedRoot === null ? null : reference?.binding);
+  const rootEvidencePath = rootRef?.relativePath ?? null;
+  const rootExpectedSha = rootRef?.sha256 ?? null;
   const rootBindingQuery = useQuery({
     queryKey: workbenchQueryKeys.evidence(rootRunId, rootEvidencePath),
     queryFn: () => {
@@ -347,7 +362,7 @@ export const WorkItemContext = ({
     enabled: rootRunId !== null && rootEvidencePath !== null && rootExpectedSha !== null,
   });
   const turnInspections =
-    instructionRunId === null
+    instructionRunId === null || !retained?.current || selectedRun === null
       ? []
       : instructionPromptIds(instructionEvidence).map((promptId) => {
           const preparedRef =
@@ -356,7 +371,7 @@ export const WorkItemContext = ({
             instructionEvidence.submitted.find((ref) => instructionPromptId(ref.relativePath) === promptId) ?? null;
           const unconfirmedRef =
             instructionEvidence.unconfirmed.find((ref) => instructionPromptId(ref.relativePath) === promptId) ?? null;
-          const submissionRef = submittedRef ?? unconfirmedRef;
+          const submissionRef = submittedRef && unconfirmedRef ? null : submittedRef ?? unconfirmedRef;
           const preparedBytes = preparedRef === null ? undefined : turnBytes.get(preparedRef.relativePath);
           const submissionBytes = submissionRef === null ? undefined : turnBytes.get(submissionRef.relativePath);
           const parsedPrepared = preparedBytes === undefined ? null : parsePreparedRequestEvidence(preparedBytes);
@@ -370,7 +385,7 @@ export const WorkItemContext = ({
             promptId,
             runId: instructionRunId,
             rootRunId,
-            rootExpectedSha,
+            rootExpectedSha: rootBindingQuery.isSuccess ? rootExpectedSha : null,
             preparedRef,
             prepared: parsedPrepared,
             submissionRef,
@@ -378,9 +393,11 @@ export const WorkItemContext = ({
             requests: instructionEvidence.requests,
             requestBytes,
             providerSessionId: selectedRun?.providerSessionId ?? null,
-            triggerEventIds: instructionEvents.map((event) => event.id),
+            triggerEventIds: instructionEvents.filter((event) => isProviderTurnTrigger(selectedRun, event)).map((event) => event.id),
           });
-          const { prepared, submission } = validated;
+          const prepared = validated.requestRef === null ? null : validated.prepared;
+          const submission = prepared !== null && validated.submission?.status ===
+            (submittedRef !== null ? "CONFIRMED" : "UNCONFIRMED") ? validated.submission : null;
           const linkedRequest = validated.requestRef;
           // Current produced v2 prepared/submission presentation only. The
           // retained selection and the admitted model both come from the same
@@ -389,7 +406,7 @@ export const WorkItemContext = ({
             prepared === null || prepared.model === undefined || prepared.modelOrigin === undefined
               ? null
               : { model: prepared.model, origin: prepared.modelOrigin };
-          const admittedModel = preparedBytes === undefined ? null : readTurnModelSelection(preparedBytes);
+          const admittedModel = prepared === null || preparedBytes === undefined ? null : readTurnModelSelection(preparedBytes);
           return {
             promptId,
             runId: instructionRunId,
@@ -422,8 +439,8 @@ export const WorkItemContext = ({
           relativePath: ref.relativePath,
         }));
   const bindingEvidenceSelection: EvidenceSelection | null =
-    originalRoot !== null && rootRunId !== null
-      ? { kind: "EVIDENCE", runId: originalRootEvidence?.runId ?? rootRunId, relativePath: originalRoot.relativePath }
+    rootRef != null && rootRunId !== null && rootBindingQuery.isSuccess
+      ? { kind: "EVIDENCE", runId: rootRunId, relativePath: rootRef.relativePath }
       : instructionEvidence.binding !== null && instructionRunId !== null
         ? { kind: "EVIDENCE", runId: instructionRunId, relativePath: instructionEvidence.binding.relativePath }
         : null;
@@ -675,8 +692,8 @@ export const WorkItemContext = ({
                     },
                     {
                       id: "retained-turn-records",
-                      label: "Turns with a retained model",
-                      value: String(
+                      label: historical ? "Original provider records" : "Turns with a retained model",
+                      value: historical ? String(selection.providerEvidence.length) : String(
                         turnInspections.filter((turn) => turn.selectedModel !== null || turn.admittedModel !== null)
                           .length,
                       ),
@@ -711,7 +728,7 @@ export const WorkItemContext = ({
                       {
                         id: "binding-root-run",
                         label: "Root binding Run",
-                        value: <code>{rootRunId}</code>,
+                        value: <code>{rootBindingQuery.isSuccess ? rootRunId : "Unavailable"}</code>,
                         emphasis: "strong" as const,
                       },
                       { id: "provenance-run", label: "Provenance Run", value: <code>{retained.runId}</code> },
@@ -832,7 +849,21 @@ export const WorkItemContext = ({
                         }))
                   }
                 />
-                {turnInspections.length === 0 ? (
+                {historical ? (
+                  <WorkbenchFacts
+                    label="Original provider evidence"
+                    items={selection.providerEvidence.map(({ kind, runId, ref }) => ({
+                      id: ref.relativePath,
+                      label: kind,
+                      value: onOpenEvidence === undefined ? <code>{ref.relativePath}</code> : (
+                        <WorkbenchAction
+                          label={ref.relativePath}
+                          onClick={() => onOpenEvidence({ kind: "EVIDENCE", runId, relativePath: ref.relativePath })}
+                        />
+                      ),
+                    }))}
+                  />
+                ) : turnInspections.length === 0 ? (
                   <WorkbenchNotice
                     tone="warning"
                     title="Turn evidence unavailable"
@@ -842,7 +873,7 @@ export const WorkItemContext = ({
                   turnInspections.map((turn) => (
                     <WorkbenchFacts
                       key={`turn-${turn.promptId}`}
-                      label={`Submitted turn ${turn.promptId}`}
+                      label={`Provider turn ${turn.promptId}`}
                       items={[
                         {
                           id: `turn-prompt-${turn.promptId}`,
