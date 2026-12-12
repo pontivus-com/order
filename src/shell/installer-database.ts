@@ -338,6 +338,18 @@ const readIsolatedInstallerDatabase = <T>(
   }
 };
 
+export const readArchivedInstallerDatabase = <T>(
+  archive: LegacyDatabaseArchive,
+  read: (database: Database) => T,
+): T => {
+  requireInstallerDatabaseRoot(archive);
+  const files = archive.originals.map((file) => ({ ...file, path: file.path + archive.suffix }));
+  if (files[0]?.path !== archive.archiveDatabase) throw new TypeError("installer archive primary path differs");
+  const value = probeInstallerDatabase(archive.stateRoot, files, read, () => {});
+  requireInstallerDatabaseRoot(archive);
+  return value;
+};
+
 const captureInstallerDatabaseOriginals = (
   stateRoot: string,
   onIncompleteRestore: () => void,

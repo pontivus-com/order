@@ -2509,13 +2509,27 @@ const governanceProposalScenario = async (args: ScenarioArgs): Promise<void> => 
       lstatSync(join(repositoryRoot, danglingPath)).isSymbolicLink() &&
       readlinkSync(join(repositoryRoot, danglingPath)) === danglingTarget &&
       !existsSync(danglingTarget);
-    appendRunEvent(runtime, run.id, {
+    // Publication retired the first operator. Exercise stale-base admission
+    // on the next owner instead of appending to a cancelled attempt.
+    const entry = events.find((event) => event.event.tag === "STAGE_ENTRY_RECORDED");
+    if (!entry || getRun(runtime, run.id).status !== "CANCELLED") throw new Error("authority change did not retire its owner");
+    const successor = insertRun(runtime, {
+      ...run,
+      id: newRunId(),
+      attempt: nextAttempt(runtime, workItem.id, ownerStage, null),
+      startedAt: nowIsoDateTime(),
+    });
+    appendRunEvent(runtime, successor.id, {
+      tag: "STAGE_STARTED", stage: ownerStage, mode: "INTERACTIVE", contextHash: successor.contextHash,
+      entryEventId: entry.id, initialEntry: false,
+    });
+    appendRunEvent(runtime, successor.id, {
       tag: "AGENT_MESSAGE_FINAL",
       text: "Second permanent authority proposal",
       evidence: [],
     });
     const staleBase = sha256Text("# product adopted\n");
-    const stale = appendRunEvent(runtime, run.id, {
+    const stale = appendRunEvent(runtime, successor.id, {
       tag: "ARTIFACT_PROPOSAL_CREATED",
       targetPath: productPath,
       baseSha256: staleBase,
@@ -2539,7 +2553,7 @@ const governanceProposalScenario = async (args: ScenarioArgs): Promise<void> => 
     } catch (error) {
       staleError = message(error);
     }
-    const finalEvents = listRunEvents(runtime, run.id);
+    const finalEvents = [...listRunEvents(runtime, run.id), ...listRunEvents(runtime, successor.id)];
     json({
       adopted: { role: adopted.role, layer: adopted.authorityLayer, path: adopted.repositoryPath },
       contentAfterFirstAdoption: finalEvents.some(

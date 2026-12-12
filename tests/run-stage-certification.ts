@@ -2222,7 +2222,7 @@ const launchRegistered = (value: unknown) => {
   };
 };
 const settle = async (caseRun: ReturnType<typeof launch>) => {
-  const exit = await wait("Drive exact settlement", async () =>
+  const exit = await wait("Drive exact settlement at " + new Error().stack?.split("\n").slice(1, 4).join(" "), async () =>
     caseRun.child.exitCode === null ? null : caseRun.child.exitCode,
   );
   children.delete(caseRun.child);
@@ -2849,7 +2849,7 @@ try {
           await repair.goto(base + "/connect?token=" + encodeURIComponent(login.token));
           await repair.goto(base + "/projects/configuration/models?project=" + encodeURIComponent(project));
           await repair.getByTestId("settings-model").getByRole("combobox").click();
-          await repair.getByRole("option", {name: /simulation\/order-sim-model/}).click();
+          await repair.getByRole("option", {name: model.providerID + "/" + model.id, exact: true}).click();
           const [save] = await Promise.all([
             repair.waitForResponse(response => response.request().method() === "PUT" &&
               new URL(response.url()).pathname === "/api/settings/agent-instructions"),

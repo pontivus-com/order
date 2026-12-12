@@ -4,7 +4,6 @@
 // a transitive import path to it. It reuses the shell installer's snapshot,
 // SQLite, file and manifest owners rather than introducing a second writer.
 
-import { Database } from "bun:sqlite";
 import {
   closeSync,
   constants,
@@ -64,6 +63,7 @@ import {
   type InstallerDatabaseCustody,
   type LegacyDatabaseArchive,
   migrateOrderDatabaseV5ToV6,
+  readArchivedInstallerDatabase,
   readOrderV2MigrationStateForInstall,
 } from "../shell/installer-database.ts";
 import { recordRow } from "../shell/sqlite.ts";
@@ -675,14 +675,12 @@ export const convertLegacyStateForInstall = async (input: LegacyConversionInput)
 
 /**
  * Derive the one-way historical SHA anchor for each exact Run that retains a
- * predecessor binding reference. The archive is opened readonly; no original
- * bytes, Run, RunEvent or Approval identity is rewritten.
+ * predecessor binding reference. Read the complete archived WAL namespace on
+ * an isolated copy so SQLite cannot create indexes beside the originals.
  */
-export const readHistoricalProvenanceForInstall = (archive: LegacyDatabaseArchive): ReadonlyMap<RunId, Sha256> => {
-  const anchors = new Map<RunId, Sha256>();
-  if (!existsSync(archive.archiveDatabase)) return anchors;
-  const database = new Database(archive.archiveDatabase, { readonly: true, create: false, strict: true });
-  try {
+export const readHistoricalProvenanceForInstall = (archive: LegacyDatabaseArchive): ReadonlyMap<RunId, Sha256> =>
+  readArchivedInstallerDatabase(archive, (database) => {
+    const anchors = new Map<RunId, Sha256>();
     const rows = database
       .query("SELECT runId, eventJson FROM runEvents ORDER BY runId, sequence;")
       .all()
@@ -697,11 +695,8 @@ export const readHistoricalProvenanceForInstall = (archive: LegacyDatabaseArchiv
       if (anchors.has(runId)) continue;
       anchors.set(runId, Sha256Schema.parse(sha256Text(canonicalJson(reference.data))));
     }
-  } finally {
-    database.close();
-  }
-  return anchors;
-};
+    return anchors;
+  });
 
 // SQLite v5→v6 historical SHA anchor materialization is owned by the shell
 // installer-database tool and re-exported here for the sole installer invoker.

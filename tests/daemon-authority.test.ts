@@ -47,18 +47,6 @@ const addStageCompletionRationale = (binary: string): string => {
         }, {
           tag: "STAGE_COMPLETED",`,
     ],
-    [
-      `if (request.method === "GET" && url.pathname === "/api/skill") {`,
-      `if (request.method === "GET" && url.pathname === "/api/plugin") {
-      return json({ location: { directory: process.cwd() }, data: [{
-        id: "fixture",
-        source: { type: "builtin" },
-        features: {},
-        state: { status: "active" },
-      }] });
-    }
-    if (request.method === "GET" && url.pathname === "/api/skill") {`,
-    ],
   ] as const;
   let applied = 0;
   for (const [from, to] of patches) {
@@ -1809,7 +1797,7 @@ describe("daemon control plane", () => {
     const output = await runScenario<readonly {
       own: boolean; sibling: boolean; common: boolean;
       closure: number; stable: boolean; v4: boolean;
-    }[]>("signed-context", [repository, state, plan]);;
+    }[]>("signed-context", [repository, state, plan]);
     expect(output).toEqual([
       {
         own: true,

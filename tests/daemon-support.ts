@@ -276,7 +276,7 @@ const server = Bun.serve({
     }
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/api/plugin") {
-      return json({ location: { directory: process.cwd() }, data: [{ id: "fixture", name: "fixture" }] });
+      return json({ location: { directory: process.cwd() }, data: [{ id: "fixture", source: { type: "builtin" }, features: {}, state: { status: "active" } }] });
     }
     if (request.method === "GET" && url.pathname === "/api/info") {
       return json({ version: "2.4.4" });
@@ -888,7 +888,7 @@ export const scenarioRunner = <Name extends string>(modulePath: string) => {
         payload += line.value + "\n";
       }
       const value: unknown = JSON.parse(payload);
-      if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      if (typeof value !== "object" || value === null || (Array.isArray(value) && name !== "signed-context")) {
         throw new TypeError(name + " did not return a canonical fact object");
       }
       return value as T;
