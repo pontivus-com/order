@@ -1,3 +1,4 @@
+import { serveScenarios } from "./daemon-fixtures.ts";
 /**
  * Bun-only scenario child for the daemon installer-readiness and signed-closure
  * proofs. Bun.serve/Response, bun:sqlite handles and CoordinatorRuntime values
@@ -1039,7 +1040,7 @@ const main = async (): Promise<void> => {
   }
 };
 
-void main().catch((error: unknown) => {
+void serveScenarios(main).catch((error: unknown) => {
   console.error(error);
   process.exit(1);
 });

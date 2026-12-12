@@ -33,9 +33,9 @@ const repository = (id: string) => ConnectedRepositoryStateSchema.parse({
 });
 const commonResponse = (path: string, project: string): unknown => {
   switch (path) {
-    case "/api/settings/readiness": return { ready: true, blockers: [] };
-    case "/api/settings/config": return { config: { version: 4, model: null,
-      repositoryRoots: ["/tmp/" + project], referenceRoots: [] }, sha256: sha };
+    case "/api/settings/readiness": return { ready: true, blockers: [], projects: [] };
+    case "/api/settings/config": return { config: { version: 5,
+      repositoryRoots: ["/tmp/" + project], projectReferences: [] }, sha256: sha };
     case "/api/settings/repositories": return [repository(project)];
     case "/api/projects": return [manifest(project)];
     case "/api/opencode/accounts": return { accounts: [], activeAccountId: null, mutationBlockers: [] };
@@ -1314,6 +1314,48 @@ describe("U2 reported Workbench browser regressions", () => {
       expect(adoptedB).toEqual(rowB);
       expect(errors).toEqual([]);
     } finally { /* shared page released in afterAll */ }
+  });
+
+  it("V-UAT-06 stalled Project inventory and failed config allow explicit retry without writes", async () => {
+    const { page, errors } = await openPage();
+    const { config, instructions, instructionSha } = configurationFixture();
+    let stalled = true;
+    let failed = false;
+    let writes = 0;
+    let release!: () => void;
+    const blocked = new Promise<void>(resolve => { release = resolve; });
+    try {
+      await page.route("**/api/**", async route => {
+        const path = new URL(route.request().url()).pathname;
+        if (route.request().method() !== "GET") writes++;
+        if (path === "/api/settings/repositories" && stalled) {
+          await blocked;
+          return route.abort();
+        }
+        if (path === "/api/settings/config" && failed) return route.abort();
+        let body = commonResponse(path, "order");
+        if (path === "/api/settings/config") body = { config, sha256: sha };
+        if (path === "/api/settings/agent-instructions") body = { configuration: instructions, sha256: instructionSha };
+        if (path === "/api/settings/models") body = [{ providerID: "opencode", id: "model-a" }];
+        await route.fulfill({ json: body });
+      });
+      await page.goto(baseUrl + "/projects/configuration/models?project=order");
+      const retry = page.getByRole("button", { name: "Retry", exact: true });
+      await page.getByText(/Could not load the repository inventory/).waitFor({ timeout: 25000 });
+      expect(await page.getByTestId("settings-model").count()).toBe(0);
+      stalled = false;
+      failed = true;
+      release();
+      await retry.click();
+      await page.getByText(/Could not load saved configuration/).waitFor();
+      failed = false;
+      await retry.click();
+      await page.getByTestId("settings-model").waitFor({ state: "visible" });
+      expect(writes).toBe(0);
+      expect(errors).toEqual([]);
+    } finally {
+      release();
+    }
   });
 
   it("W-UAT-03 configuration destinations stay distinct under direct link, refresh, history and dirty guard", async () => {

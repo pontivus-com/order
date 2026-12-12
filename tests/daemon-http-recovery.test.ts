@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { scenarioRunner } from "./daemon-support.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -35,25 +35,7 @@ registerDaemonCleanup();
 
 const scenarioModule = "tests/daemon-http-recovery-scenarios.ts";
 
-const runScenario = <T>(
-  name: string,
-  args: readonly string[],
-  environment: Record<string, string> = {},
-): T => {
-  const result = spawnSync("bun", [scenarioModule, name, ...args], {
-    cwd: process.cwd(),
-    encoding: "utf8",
-    env: { ...process.env, ...environment },
-  });
-  if (result.status !== 0) {
-    throw new Error(result.stderr || result.stdout);
-  }
-  const value: unknown = JSON.parse(result.stdout.trim());
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new TypeError("daemon HTTP recovery scenario did not return a canonical fact object");
-  }
-  return value as T;
-};
+const runScenario = scenarioRunner<string>(scenarioModule);
 
 describe("daemon control plane", () => {
   // U2-P10-SETTLEMENT-HTTP was removed: its fixture premise (publication
@@ -61,19 +43,19 @@ describe("daemon control plane", () => {
   // strict pre-publication refusal, which leaves the file, owner and artifacts
   // unchanged and therefore invalidates the stale-replay/reconcile chain it
   // asserted. The sibling COMMIT case retains the settlement-path coverage.
-  it("U2-P10-SETTLEMENT-HTTP-COMMIT", () => {
+  it("U2-P10-SETTLEMENT-HTTP-COMMIT", async () => {
     const repository = createRepository();
     const state = tempDir("order-http-commit-boundary-");
     ensureFixtureDist();
-    const output = runScenario<SettlementHttpCommitOutput>("settlement-http-commit", [repository, state]);
+    const output = await runScenario<SettlementHttpCommitOutput>("settlement-http-commit", [repository, state]);
     expect(output).toMatchObject({first:500,firstBody:{code:"INTERNAL_ERROR"},
       afterFailure:{unchanged:true,latched:true,stopped:true,unproved:true,inTransaction:false,mutationReleased:true},
       late:{event:true,terminal:true,run:true,evidence:true},
       second:500,secondBody:{code:"INTERNAL_ERROR"},stillUnchanged:true});
   });
 
-  it("classifies canonical HTTP failures without leaking unexpected daemon detail", () => {
-    const output = runScenario<ClassifyHttpFailuresOutput>("classify-http-failures", []);
+  it("classifies canonical HTTP failures without leaking unexpected daemon detail", async () => {
+    const output = await runScenario<ClassifyHttpFailuresOutput>("classify-http-failures", []);
 
     expect(output.malformed).toMatchObject({
       status: 400,
@@ -114,11 +96,11 @@ describe("daemon control plane", () => {
     expect(output.mixedRecoveryOwnersAccepted).toBe(false);
   });
 
-  it("preserves the exact canonical source diagnostic on HTTP conflict classification", () => {
+  it("preserves the exact canonical source diagnostic on HTTP conflict classification", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-http-source-conflict-");
 
-    const output = runScenario<SourceConflictOutput>("source-conflict", [repository, state]);
+    const output = await runScenario<SourceConflictOutput>("source-conflict", [repository, state]);
 
     expect(output.classified).toMatchObject({
       status: 409,
@@ -134,10 +116,10 @@ describe("daemon control plane", () => {
     expect(output.classified.message).toBe(output.classified.sourceDiagnostic.detail);
   });
 
-  it("reconciles orphan candidate evidence before charging interruption recovery", () => {
+  it("reconciles orphan candidate evidence before charging interruption recovery", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-orphan-candidate-");
-    const output = runScenario<OrphanCandidateOutput>("orphan-candidate", [repository, state]);
+    const output = await runScenario<OrphanCandidateOutput>("orphan-candidate", [repository, state]);
 
     expect(output).toEqual({
       status: "COMPLETED",
@@ -146,18 +128,18 @@ describe("daemon control plane", () => {
     });
   });
 
-  it("API-T05 enforces disjoint Resume and isolated candidate inspection over HTTP", () => {
+  it("API-T05 enforces disjoint Resume and isolated candidate inspection over HTTP", async () => {
     const repository = createRepository();
     const state = tempDir("order-http-candidate-inspection-");
     ensureFixtureDist();
-    const output = runScenario<ApiT05Output>("api-t05", [repository, state]);
+    const output = await runScenario<ApiT05Output>("api-t05", [repository, state]);
     expect(output).toEqual({
       refused:[409,409,409,400,409,409], refusalUnchanged:true,
       status:200,copyBytes:"fixed\n",isolated:true,terminalRefused:409,terminalUnchanged:true,
     });
   });
 
-  it("returns a stage Run before the OpenCode turn completes", () => {
+  it("returns a stage Run before the OpenCode turn completes", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-stage-start-visibility-");
     const binary = createFakeOpenCode("stage-delay");
@@ -165,7 +147,7 @@ describe("daemon control plane", () => {
     const providerStarted = join(binary, "..", "provider-started");
     const providerRelease = join(binary, "..", "provider-release");
 
-    const output = runScenario<StageStartVisibilityOutput>("stage-start-visibility", [repository, state, binary, providerStarted, providerRelease]);
+    const output = await runScenario<StageStartVisibilityOutput>("stage-start-visibility", [repository, state, binary, providerStarted, providerRelease]);
 
     expect(output).toEqual({
       rejectedStatuses: [400, 400],
@@ -176,12 +158,12 @@ describe("daemon control plane", () => {
     });
   });
 
-  it("API-T01 admits only initial Start and exact stage recovery over HTTP", () => {
+  it("API-T01 admits only initial Start and exact stage recovery over HTTP", async () => {
     const repository = createRepository();
     const state = tempDir("order-http-api-t01-");
     const binary = createFakeOpenCode("stage-invalid-batch");
     ensureFixtureDist();
-    const output = runScenario<ApiT01Output>("api-t01", [repository, state, binary], providerEnvironment(binary, state));
+    const output = await runScenario<ApiT01Output>("api-t01", [repository, state, binary], providerEnvironment(binary, state));
     expect(output.readiness).toBe(409);
     expect(output.readinessUnchanged).toBe(true);
     expect(output.refusals).toEqual([400, 400, 400, 400, 400, 404]);
@@ -211,11 +193,11 @@ describe("daemon control plane", () => {
     expect(output.independentAttempt).toBe(2);
   });
 
-  it("API-T06 preserves observational lifecycle reads and rejects inadmissible HTTP commands", () => {
+  it("API-T06 preserves observational lifecycle reads and rejects inadmissible HTTP commands", async () => {
     const repository = createRepository();
     const state = tempDir("order-http-api-t06-");
     ensureFixtureDist();
-    const output = runScenario<ApiT06Output>("api-t06", [repository, state], providerEnvironment(createFakeOpenCode("fix"), state));
+    const output = await runScenario<ApiT06Output>("api-t06", [repository, state], providerEnvironment(createFakeOpenCode("fix"), state));
     expect(output.currentStage).toBe("EXECUTION");
     expect(output.runsRead).toBeGreaterThan(0);
     expect(output.artifacts).toBeGreaterThan(0);
@@ -235,12 +217,12 @@ describe("daemon control plane", () => {
     expect(output.noProductiveReopen).toBe(true);
   });
 
-  it("API-T02 enforces exact proposal consent and discard over HTTP", () => {
+  it("API-T02 enforces exact proposal consent and discard over HTTP", async () => {
     const repository = createRepository();
     const state = tempDir("order-http-api-t02-");
     const binary = createFakeOpenCode("stage-invalid-batch");
     ensureFixtureDist();
-    const output = runScenario<ApiT02Output>("api-t02", [repository, state, binary], providerEnvironment(binary, state));
+    const output = await runScenario<ApiT02Output>("api-t02", [repository, state, binary], providerEnvironment(binary, state));
     expect(output.directAdopt).toBe(409);
     expect(output.aUnchanged).toBe(true);
     expect(output.decisionRefusals).toEqual([409, 404, 409, 400]);
@@ -263,11 +245,11 @@ describe("daemon control plane", () => {
 
   });
 
-  it("API-T04 settles exact source artifact authority and pre-signoff Resume commands", () => {
+  it("API-T04 settles exact source artifact authority and pre-signoff Resume commands", async () => {
     const repository = createRepository();
     const state = tempDir("order-http-api-t04-");
     ensureFixtureDist();
-    const output = runScenario<ApiT04Output>("api-t04", [repository, state], providerEnvironment(createFakeOpenCode("stage-invalid-batch"), state));
+    const output = await runScenario<ApiT04Output>("api-t04", [repository, state], providerEnvironment(createFakeOpenCode("stage-invalid-batch"), state));
     expect(output.refusals).toEqual([200, 409, 409, 409]);
     expect(output.staleTag).toBe("STALE");
     expect(output.refusalsUnchanged).toBe(true);
@@ -292,7 +274,7 @@ describe("daemon control plane", () => {
 
   it.each(["unoffered", "unoffered-question", "unoffered-block", "stage-missing-proof", "stage-corrupt-proof"])(
     "EV-T02/03/04/05/06: settles R1 %s evidence failures and allows a valid retry",
-    (mode) => {
+    async (mode) => {
       const repository = createRepository();
       const state = tempDir("order-daemon-stage-evidence-");
       const message = { tag: "AGENT_MESSAGE_FINAL", text: "Observed src/target.ts:1", evidence: [] };
@@ -303,7 +285,7 @@ describe("daemon control plane", () => {
         ...(control===null?[]:[control])];
       const binary=createFakeOpenCodeWithOutputs([JSON.stringify(batch)],mode);
       if (!unoffered) writeFileSync(join(binary, "../evidence-root"), join(state, "evidence"));
-      const output = runScenario<StageEvidenceOutput>("stage-evidence", [repository, state, binary, mode], providerEnvironment(binary, state));
+      const output = await runScenario<StageEvidenceOutput>("stage-evidence", [repository, state, binary, mode], providerEnvironment(binary, state));
       expect(output.status).toBe("FAILED");
       expect(output.classification).toBe(unoffered?"PROVIDER_FAILURE":"PRECONDITION_FAILED");
       expect(output.failure.tag).toBe(unoffered?"PROVIDER_FAILED":"PRODUCTIVE_INVOCATION_FAILED");
@@ -321,7 +303,7 @@ describe("daemon control plane", () => {
     },
   );
 
-  it("EV-T04 refuses stage evidence lost after initial admission", () => {
+  it("EV-T04 refuses stage evidence lost after initial admission", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-ev-t04-stage-");
     const mode = "stage-corrupt-proof";
@@ -329,7 +311,7 @@ describe("daemon control plane", () => {
       JSON.stringify([{tag:"AGENT_MESSAGE_FINAL",text:"Confirmed R1 evidence",evidence:[]}]),
     ], mode);
     writeFileSync(join(binary, "../evidence-root"), join(state, "evidence"));
-    const output = runScenario<StageEvidenceOutput>("stage-evidence",
+    const output = await runScenario<StageEvidenceOutput>("stage-evidence",
       [repository, state, binary, mode], providerEnvironment(binary, state));
     expect(output.status).toBe("FAILED");
     expect(output.classification).toBe("PRECONDITION_FAILED");
@@ -343,11 +325,11 @@ describe("daemon control plane", () => {
 
   it.each(["sqlite", "nonregular", "unreadable"] as const)(
     "EV-T05 preserves local R1 %s failure origin at actual confirmation",
-    (kind) => {
+    async (kind) => {
       const repository = createRepository();
       const state = tempDir("order-daemon-evidence-origin-");
       const binary = createFakeOpenCode("fix");
-      const output = runScenario<EvidenceOriginOutput>("evidence-origin", [repository, state, binary, kind], providerEnvironment(binary, state));
+      const output = await runScenario<EvidenceOriginOutput>("evidence-origin", [repository, state, binary, kind], providerEnvironment(binary, state));
       expect(output.injected).toMatchObject({lookup:1,kind,outcome:"SUCCEEDED"});
       expect(output.effects).toBe(0);
       expect(output.work).toMatchObject({stage:"R1",status:"ACTIVE"});
@@ -362,12 +344,12 @@ describe("daemon control plane", () => {
     },
   );
 
-  it("records causal admission evidence and applies no effects for a provider-success invalid STAGE batch", () => {
+  it("records causal admission evidence and applies no effects for a provider-success invalid STAGE batch", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-invalid-stage-batch-");
     const binary = createFakeOpenCode("stage-invalid-batch");
 
-    const output = runScenario<InvalidStageBatchOutput>("invalid-stage-batch", [repository, state, binary], providerEnvironment(binary, state));
+    const output = await runScenario<InvalidStageBatchOutput>("invalid-stage-batch", [repository, state, binary], providerEnvironment(binary, state));
 
     expect(output.status).toBe("FAILED");
     expect(output.classification).toBe("PROVIDER_FAILURE");
@@ -387,12 +369,12 @@ describe("daemon control plane", () => {
     )).toBe(true);
   });
 
-  it("serves strict current Settings HTTP, retires global model mutation and admits only exact Project readiness", () => {
+  it("serves strict current Settings HTTP, retires global model mutation and admits only exact Project readiness", async () => {
     const repositoryA = createRepository("project-a");
     const repositoryB = createRepository("project-b");
     const state = tempDir("order-http-settings-readiness-");
     const binary = createFakeOpenCode();
-    const output = runScenario<SettingsReadinessHttpOutput>(
+    const output = await runScenario<SettingsReadinessHttpOutput>(
       "settings-readiness-http",
       [repositoryA, repositoryB, state],
       providerEnvironment(binary, state),
@@ -432,11 +414,11 @@ describe("daemon control plane", () => {
     expect(output.modelSelectionCount).toBeGreaterThan(0);
   });
 
-  it("distinguishes failed readiness observations from absent accounts and unavailable models", () => {
+  it("distinguishes failed readiness observations from absent accounts and unavailable models", async () => {
     const repositoryA = createRepository("project-a");
     const repositoryB = createRepository("project-b");
     const state = tempDir("order-http-readiness-observation-");
-    const output = runScenario<ReadinessObservationOutput>(
+    const output = await runScenario<ReadinessObservationOutput>(
       "readiness-observation",
       [repositoryA, repositoryB, state],
     );

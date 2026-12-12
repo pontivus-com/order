@@ -1,3 +1,4 @@
+import { serveScenarios } from "./daemon-fixtures.ts";
 /**
  * Bun-only scenario child for the daemon HTTP recovery / control-plane proof.
  * Every value printed here is a canonical fact or id read back from production
@@ -1979,7 +1980,7 @@ const main = async (): Promise<void> => {
   }
 };
 
-await main().catch((error: unknown) => {
+await serveScenarios(main).catch((error: unknown) => {
   console.error(error);
   process.exit(1);
 });

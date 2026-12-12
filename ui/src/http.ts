@@ -667,8 +667,11 @@ export const readEvidence = async (runId: RunId, relativePath: string): Promise<
     ).arrayBuffer(),
   );
 
+// Configuration entry must settle even when a Git inventory or response body stalls.
+const configurationRead = (path: string) => json(path, { signal: AbortSignal.timeout(15_000) });
+
 export const getOrderConfigV5State = async (): Promise<OrderConfigV5State> =>
-  OrderConfigV5StateSchema.parse(await json("/api/settings/config"));
+  OrderConfigV5StateSchema.parse(await configurationRead("/api/settings/config"));
 
 /**
  * S-05/LEG-I04: the one authenticated retained-model inspection. The daemon
@@ -740,7 +743,7 @@ export const getInstallationReadiness = async (): Promise<InstallationReadiness>
 export const getConnectedRepositories = async (): Promise<readonly ConnectedRepositoryState[]> =>
   ConnectedRepositoryStateSchema.array()
     .readonly()
-    .parse(await json("/api/settings/repositories"));
+    .parse(await configurationRead("/api/settings/repositories"));
 
 export const inspectRepositoryCandidate = async (root: string): Promise<ConnectedRepositoryState> => {
   const exact = AbsoluteDirectoryPathSchema.parse(root);

@@ -1,3 +1,4 @@
+import { createInterface } from "node:readline";
 /**
  * Bun-only scenario fixture module. It is imported inside real Bun scenario
  * children: bun:sqlite, DaemonServer, Response and CoordinatorRuntime values
@@ -761,3 +762,31 @@ export function rollbackProjectScopedFixtureState(
   writeOrderConfig(stateRoot, fixtures.priorOrderConfig);
   return readOrderConfigState(stateRoot);
 }
+
+// Keep the Bun boundary, but amortize module loading over a single suite.
+// The host sends one request at a time and reads exactly one JSON fact line.
+export const serveScenarios = async (run: () => Promise<void>): Promise<void> => {
+  if (process.argv[2] !== "--suite") return run();
+  const baseline = { ...process.env };
+  const args = process.argv.slice(0, 2);
+  const request = z.strictObject({
+    name: z.string(),
+    args: z.array(z.string()),
+    environment: z.record(z.string(), z.string()),
+  });
+  for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
+    const input = request.parse(JSON.parse(line));
+    Object.assign(process.env, input.environment);
+    process.argv = [...args, input.name, ...input.args];
+    try {
+      await run();
+    } finally {
+      for (const key of Object.keys(process.env)) {
+        if (!(key in baseline)) delete process.env[key];
+      }
+      Object.assign(process.env, baseline);
+      process.argv = args;
+    }
+    process.stdout.write("ORDER_SCENARIO_DONE\n");
+  }
+};

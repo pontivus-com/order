@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { scenarioRunner } from "./daemon-support.ts";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -111,30 +111,13 @@ type ScenarioName =
   | "f02-review"
   | "s-uat-04-root-fence"
   | "readiness-approval";
-const runScenario = <T>(
-  name: ScenarioName,
-  args: readonly string[],
-  environment: Record<string, string> = {},
-): T => {
-  const result = spawnSync("bun", [scenarioModule, name, ...args], {
-    cwd: process.cwd(),
-    encoding: "utf8",
-    env: { ...process.env, ...environment },
-  });
-  writeFileSync("/tmp/opencode/last-scenario-stdout.json", result.stdout);
-  if (result.status !== 0) throw new Error(result.stderr || result.stdout);
-  const value: unknown = JSON.parse(result.stdout.trim());
-  if (typeof value !== "object" || value === null) {
-    throw new TypeError("daemon authority scenario did not return canonical facts");
-  }
-  return value as T;
-};
+const runScenario = scenarioRunner<ScenarioName>(scenarioModule);
 
 describe("daemon control plane", () => {
-  it("U2-P08-RETAINED-BINDING", () => {
+  it("U2-P08-RETAINED-BINDING", async () => {
     const repository = createRepository();
     const state = tempDir("order-retained-provider-custody-");
-    const output = runScenario<{
+    const output = await runScenario<{
       mismatchRejected: boolean; noSession: boolean; wrongSession: boolean;
       wrongPrompt: boolean; prematureRepair: boolean; wrongApproval: boolean;
       wrongBinding: boolean; unchanged: boolean;
@@ -204,13 +187,13 @@ describe("daemon control plane", () => {
     expect(output.foreignLegacyOwner).toBe(true);
   });
 
-  it("S-UAT-04 exact root fence refuses foreign admission", () => {
+  it("S-UAT-04 exact root fence refuses foreign admission", async () => {
     const alphaRoot = createRepository("alpha");
     const betaRoot = createRepository("beta");
     const alphaRefs = tempDir("order-s-uat-04-alpha-refs-");
     const betaRefs = tempDir("order-s-uat-04-beta-refs-");
     const state = tempDir("order-s-uat-04-fence-");
-    const output = runScenario<{
+    const output = await runScenario<{
       manifestIds: readonly string[];
       alphaDefault: string | null;
       betaDefault: string | null;
@@ -257,11 +240,11 @@ describe("daemon control plane", () => {
     expect(output.fenceSelectorBeta).toBe(true);
   });
 
-  it("U2-P08-RETAINED-BINDING-LEGACY-ROLE", () => {
+  it("U2-P08-RETAINED-BINDING-LEGACY-ROLE", async () => {
     const repository = createRepository();
     const state = tempDir("order-legacy-role-binding-");
     const binary = createFakeOpenCode("fix");
-    const output = runScenario<{
+    const output = await runScenario<{
       unprovedRefused: boolean; rollbackUnchanged: boolean; foreignApprovalRefused: boolean;
       rootUnchanged: boolean; builderSelection: unknown; reviewerSelection: unknown;
       retrySelection: unknown; defaultModel: unknown; originalModel: unknown; models: unknown[];
@@ -300,10 +283,10 @@ describe("daemon control plane", () => {
     );
   });
 
-  it("projects retained model readiness by explicit STAGE continuation, not null task identity", () => {
+  it("projects retained model readiness by explicit STAGE continuation, not null task identity", async () => {
     const repository = createRepository();
     const state = tempDir("order-retained-stage-chain-");
-    const output = runScenario<{
+    const output = await runScenario<{
       continued: string; independent: string; unchanged: boolean;
       changedRefused: boolean; corruptUnchanged: boolean;
       chains: readonly { rootRunId: string; status: string; selectedModel: { id: string } }[];
@@ -357,7 +340,7 @@ describe("daemon control plane", () => {
     staging: boolean;
     repeatedUnchanged: boolean;
   };
-  const recoverGovernanceIntent = (
+  const recoverGovernanceIntent = async (
     boundary:
       | "before-stage"
       | "before-publish"
@@ -365,7 +348,7 @@ describe("daemon control plane", () => {
       | "conflict"
       | "shared-transaction"
       | "provider-unready",
-  ): RecoveredGovernanceIntentOutput => {
+  ): Promise<RecoveredGovernanceIntentOutput> => {
     const repository = createRepository();
     writeFileSync(join(repository, "docs", "product.md"), "# product\n");
     writeFileSync(
@@ -375,12 +358,12 @@ describe("daemon control plane", () => {
     runGit(repository, "add", ".");
     runGit(repository, "commit", "--amend", "--no-edit");
     const state = tempDir("order-daemon-intent-recovery-");
-    return runScenario<ReturnType<typeof recoverGovernanceIntent>>(
+    return await runScenario<Awaited<ReturnType<typeof recoverGovernanceIntent>>>(
       "intent-recovery", [repository, state, boundary]);
   };
 
   const expectRecoveredGovernanceIntent = (
-    output: ReturnType<typeof recoverGovernanceIntent>,
+    output: Awaited<ReturnType<typeof recoverGovernanceIntent>>,
   ) => {
     expect(output).toMatchObject({
       intentCount: 1,
@@ -395,8 +378,8 @@ describe("daemon control plane", () => {
     });
   };
 
-  it("U2-P03-INTENT-BEFORE-STAGE", () => {
-    const output = recoverGovernanceIntent("before-stage");
+  it("U2-P03-INTENT-BEFORE-STAGE", async () => {
+    const output = await recoverGovernanceIntent("before-stage");
     expect(output.initialBytes).toBe("# product\n");
     expect(output.failureObservation).toMatchObject({
       refused: false,
@@ -408,8 +391,8 @@ describe("daemon control plane", () => {
     expectRecoveredGovernanceIntent(output);
   });
 
-  it("U2-P03-INTENT-BEFORE-PUBLISH", () => {
-    const output = recoverGovernanceIntent("before-publish");
+  it("U2-P03-INTENT-BEFORE-PUBLISH", async () => {
+    const output = await recoverGovernanceIntent("before-publish");
     expect(output.initialBytes).toBe("# product\n");
     expect(output.initialStaging).toBe(true);
     expect(output.failureObservation).toMatchObject({
@@ -421,8 +404,8 @@ describe("daemon control plane", () => {
     expectRecoveredGovernanceIntent(output);
   });
 
-  it("U2-P03-INTENT-PROVIDER-UNREADY", () => {
-    const output = recoverGovernanceIntent("provider-unready");
+  it("U2-P03-INTENT-PROVIDER-UNREADY", async () => {
+    const output = await recoverGovernanceIntent("provider-unready");
     expect(output.failureObservation).toMatchObject({
       refused: false,
       latched: false,
@@ -441,8 +424,8 @@ describe("daemon control plane", () => {
     expectRecoveredGovernanceIntent(output);
   });
 
-  it("U2-P03-INTENT-AFTER-PUBLISH", () => {
-    const output = recoverGovernanceIntent("after-publish");
+  it("U2-P03-INTENT-AFTER-PUBLISH", async () => {
+    const output = await recoverGovernanceIntent("after-publish");
     expect(output.initialBytes).toBe("# product adopted\n");
     expect(output.initialInode).toBe(output.finalInode);
     expect(output.failureObservation).toMatchObject({
@@ -454,8 +437,8 @@ describe("daemon control plane", () => {
     expectRecoveredGovernanceIntent(output);
   });
 
-  it("U2-P03-INTENT-CONFLICT", () => {
-    const output = recoverGovernanceIntent("conflict");
+  it("U2-P03-INTENT-CONFLICT", async () => {
+    const output = await recoverGovernanceIntent("conflict");
     expect(output.failureObservation).toEqual({
       refused: false,
       latched: false,
@@ -470,10 +453,10 @@ describe("daemon control plane", () => {
     expectRecoveredGovernanceIntent(output);
   });
 
-  it("U2-P03-INTENT-CONFLICT-ROLLED-BACK-TRANSACTION", () => {
+  it("U2-P03-INTENT-CONFLICT-ROLLED-BACK-TRANSACTION", async () => {
     // RAISE(ABORT) rejects the callback and the transaction owner proves
     // rollback. This is not a simulation of uncertain COMMIT or corruption.
-    const output = recoverGovernanceIntent("shared-transaction");
+    const output = await recoverGovernanceIntent("shared-transaction");
     expect(output.failureObservation).toEqual({
       refused: false,
       latched: false,
@@ -502,7 +485,7 @@ describe("daemon control plane", () => {
     independent: string;
     claimsReleased: boolean;
   };
-  const competeForGovernanceTarget = (boundary: "live" | "durable"): CompetingProposalsOutput => {
+  const competeForGovernanceTarget = async (boundary: "live" | "durable"): Promise<CompetingProposalsOutput> => {
     const repository = createRepository();
     writeFileSync(join(repository, "docs", "product.md"), "# product\n");
     writeFileSync(
@@ -519,12 +502,12 @@ describe("daemon control plane", () => {
     runGit(repository, "add", ".");
     runGit(repository, "commit", "--amend", "--no-edit");
     const state = tempDir("order-daemon-competing-proposals-");
-    return runScenario<ReturnType<typeof competeForGovernanceTarget>>(
+    return await runScenario<Awaited<ReturnType<typeof competeForGovernanceTarget>>>(
       "competing-proposals", [repository, state, boundary]);
   };
 
   const expectCompetingTargetRefused = (
-    output: ReturnType<typeof competeForGovernanceTarget>,
+    output: Awaited<ReturnType<typeof competeForGovernanceTarget>>,
     refusal: string,
   ) => {
     expect(output).toEqual({
@@ -542,23 +525,23 @@ describe("daemon control plane", () => {
     });
   };
 
-  it("U2-P03-INTENT-COMPETING-LIVE", () => {
+  it("U2-P03-INTENT-COMPETING-LIVE", async () => {
     expectCompetingTargetRefused(
-      competeForGovernanceTarget("live"),
+      await competeForGovernanceTarget("live"),
       "REPOSITORY_MUTATION_IN_PROGRESS",
     );
   });
 
-  it("U2-P03-INTENT-COMPETING-DURABLE", () => {
+  it("U2-P03-INTENT-COMPETING-DURABLE", async () => {
     expectCompetingTargetRefused(
-      competeForGovernanceTarget("durable"),
+      await competeForGovernanceTarget("durable"),
       "REPOSITORY_ADOPTION_INTENT_IN_PROGRESS",
     );
   });
 
-  it("U2-P03-INTENT-PARTIAL-STAGE", () => {
+  it("U2-P03-INTENT-PARTIAL-STAGE", async () => {
     const repository = createRepository();
-    const output = runScenario<{
+    const output = await runScenario<{
       wrongHash: boolean; wrongMode: boolean; modeRefusalUnchanged: boolean;
       foreignStage: boolean; unchanged: boolean; settled: string; repeated: string;
       expected: string; bytes: string; staging: boolean; legacy: boolean;
@@ -581,9 +564,9 @@ describe("daemon control plane", () => {
     expect(output.completeReplayed).toBe(output.expected);
   });
 
-  it("U2-P06-BASELINE-TREE", () => {
+  it("U2-P06-BASELINE-TREE", async () => {
     const repository = createRepository();
-    const output = runScenario<{
+    const output = await runScenario<{
       head: string; paths: string[]; modes: string[]; objectIds: string[];
       frozen: boolean; committedTarget: string; regular: boolean; missing: string | null;
     }>("baseline-tree", [repository]);
@@ -610,7 +593,7 @@ describe("daemon control plane", () => {
     expect(output.missing).toContain("Needed a single revision");
   });
 
-  it("resolves manifest precedence and P1 governance before STAGE provider use", () => {
+  it("resolves manifest precedence and P1 governance before STAGE provider use", async () => {
     const repository = createRepository();
     writeFileSync(
       join(repository, "docs", "principles.md"),
@@ -657,7 +640,7 @@ describe("daemon control plane", () => {
     runGit(repository, "commit", "--amend", "--no-edit");
 
     const state = tempDir("order-daemon-resolved-authority-");
-    const output = runScenario<{
+    const output = await runScenario<{
       p1: { layer: string; sources: string[]; precedence: string[] };
       p2: { layer: string; sources: string[]; precedence: string[] };
       p2Paths: string[];
@@ -687,8 +670,8 @@ describe("daemon control plane", () => {
     expect(output.blockedBeforeRun).toBe(true);
   });
 
-  it("binds current-v2 and historical schema pins to their exact lifecycle authority refs", () => {
-    const resolve = (schema: "change-v1" | "change-v2") => {
+  it("binds current-v2 and historical schema pins to their exact lifecycle authority refs", async () => {
+    const resolve = async (schema: "change-v1" | "change-v2") => {
       const repository = createRepository("fixture");
       writeFileSync(
         join(repository, "docs", "work-lifecycle.md"),
@@ -726,7 +709,7 @@ describe("daemon control plane", () => {
 
       const state = tempDir("order-daemon-authority-pin-");
       try {
-        return runScenario<{
+        return await runScenario<{
           staleStage: string | null; p3Paths: string[];
           p3Bindings: Array<{ repositoryPath: string; ref: string | null; ownerVersion: string | null; gitCommit: string | null }>;
           reachableP3: { layer: string; sources: string[]; precedence: string[] } | null;
@@ -748,7 +731,7 @@ describe("daemon control plane", () => {
       ["GW-DOC-LIFECYCLE-CONTEXT-V2", "docs/lifecycle-context-current.md"],
       ["GW-DOC-WORK-LIFECYCLE-V1", "docs/work-lifecycle.md"],
     ];
-    const bindingsOf = (value: ReturnType<typeof resolve>) =>
+    const bindingsOf = (value: Awaited<ReturnType<typeof resolve>>) =>
       value.p3Bindings.map(({ repositoryPath, ref, ownerVersion }) => ({
         repositoryPath,
         ref,
@@ -759,7 +742,7 @@ describe("daemon control plane", () => {
     // catalog paths. The project declares the same logical refs and the same
     // p3 documents; both stay reachable for governance but neither substitutes
     // for the mandatory Order material.
-    const current = resolve("change-v2");
+    const current = await resolve("change-v2");
     expect(current.staleStage).toBeNull();
     expect(bindingsOf(current)).toEqual([
       {
@@ -796,7 +779,7 @@ describe("daemon control plane", () => {
     });
     expect(current.projectBindings).toEqual(projectBindings);
 
-    const retained = resolve("change-v1");
+    const retained = await resolve("change-v1");
     expect(retained.staleStage).toBeNull();
     expect(bindingsOf(retained)).toEqual([
       {
@@ -829,7 +812,7 @@ describe("daemon control plane", () => {
     expect(retained.projectBindings).toEqual(projectBindings);
   });
 
-  it("requires fresh producing context for new exact declarations and excludes prose-only authority", () => {
+  it("requires fresh producing context for new exact declarations and excludes prose-only authority", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-producing-authority-");
     const binary = addStageCompletionRationale(
@@ -855,7 +838,7 @@ describe("daemon control plane", () => {
     writeFileSync(manifestPath, manifest);
     runGit(repository, "add", ".");
     runGit(repository, "commit", "--amend", "--no-edit");
-    const output = runScenario<{
+    const output = await runScenario<{
       initial: string[]; producing: string[]; firstStatus: string; secondStatus: string;
       firstFailed: boolean; secondConformed: boolean; stage: string;
       downstream: string[]; outputPath: string; downstreamStale: string | null;
@@ -876,10 +859,10 @@ describe("daemon control plane", () => {
     expect(output.downstream).not.toContain("docs/historical.md");
   });
 
-  it("satisfies a mandatory pinned template authority from the installed Order catalog when the project mapping is absent", () => {
+  it("satisfies a mandatory pinned template authority from the installed Order catalog when the project mapping is absent", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-catalog-satisfied-template-authority-");
-    const output = runScenario<{
+    const output = await runScenario<{
       withProjectMapping: Array<{ repositoryPath: string; ref: string | null }>;
       withProjectMappingStale: string | null;
       withoutProjectMapping: Array<{ repositoryPath: string; ref: string | null }>;
@@ -925,13 +908,13 @@ describe("daemon control plane", () => {
     expect(output.runCount).toBe(0);
   });
 
-  it("U2-DEC06-PLAN-PROPOSAL-REJECT", () => {
+  it("U2-DEC06-PLAN-PROPOSAL-REJECT", async () => {
     const repository = createRepository();
     writeFileSync(join(repository, "docs", "plan.md"), "# plan\n");
     runGit(repository, "add", ".");
     runGit(repository, "commit", "--amend", "--no-edit");
     const state = tempDir("order-daemon-plan-proposal-reject-");
-    const output = runScenario<{
+    const output = await runScenario<{
       eligibility: string | null; refusal: string | null; intentions: number;
       dispositions: string[]; adoptedIds: Array<string | null>; pending: boolean;
       bytes: string; noEffect: boolean; noExtraEvents: boolean;
@@ -947,13 +930,13 @@ describe("daemon control plane", () => {
     expect(output.noExtraEvents).toBe(true);
   });
 
-  it("U2-DEC06-PLAN-PROPOSAL-ELIGIBILITY", () => {
+  it("U2-DEC06-PLAN-PROPOSAL-ELIGIBILITY", async () => {
     const repository = createRepository();
     writeFileSync(join(repository, "docs", "plan.md"), "# plan\n");
     runGit(repository, "add", ".");
     runGit(repository, "commit", "--amend", "--no-edit");
     const state = tempDir("order-daemon-plan-eligibility-");
-    const output = runScenario<{
+    const output = await runScenario<{
       eligibility: string | null; rejection: string | null; ownDispositions: string[];
       ownIntentions: number; foreignIntentPreserved: boolean; foreignBytes: string;
       bytesUnchanged: boolean;
@@ -967,7 +950,7 @@ describe("daemon control plane", () => {
     expect(output.bytesUnchanged).toBe(true);
   });
 
-  it("U2-DEC06-PLAN-PROPOSAL-ADOPT", () => {
+  it("U2-DEC06-PLAN-PROPOSAL-ADOPT", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-plan-adopt-");
     const wrapper = tempDir("order-eligibility-git-");
@@ -982,7 +965,7 @@ describe("daemon control plane", () => {
       'fi',
       'exit "$status"',
     ].join("\n") + "\n", {mode: 0o755});
-    const output = runScenario<{
+    const output = await runScenario<{
       proofExact: boolean; raceSafe: boolean;
       oneIntent: boolean; intentProposal: boolean; disposition: string;
       artifactPath: string; artifactSha: string; expectedSha: string;
@@ -1000,13 +983,13 @@ describe("daemon control plane", () => {
     expect(output.noPromotion).toBe(true);
   });
 
-  it("U2-DEC06-PLAN-PROPOSAL-RECOVERY", () => {
+  it("U2-DEC06-PLAN-PROPOSAL-RECOVERY", async () => {
     const repository = createRepository();
     writeFileSync(join(repository, "docs", "plan.md"), "# plan\n");
     runGit(repository, "add", ".");
     runGit(repository, "commit", "--amend", "--no-edit");
     const state = tempDir("order-daemon-plan-recovery-");
-    const output = runScenario<{
+    const output = await runScenario<{
       recovered: unknown; competingRefused: boolean; intents: number;
       dispositions: string[]; adoptedIds: Array<string | null>; artifacts: string[];
       bytes: string; drifted: string; stage: string;
@@ -1028,7 +1011,7 @@ describe("daemon control plane", () => {
     ["DESIGN", "P4", "after-effect"],
   ] as const)(
     "adopts %s %s permanent authority with %s intent and rejects a stale base",
-    (ownerStage, layer, interruption) => {
+    async (ownerStage, layer, interruption) => {
       const repository = createRepository();
       writeFileSync(join(repository, "docs", "product.md"), "# product\n");
       writeFileSync(
@@ -1042,7 +1025,7 @@ describe("daemon control plane", () => {
       runGit(repository, "commit", "--amend", "--no-edit");
 
       const state = tempDir("order-daemon-governance-proposal-");
-      const output = runScenario<{
+      const output = await runScenario<{
         adopted: { role: string; layer: string; path: string };
         contentAfterFirstAdoption: boolean;
         staleReadError: string | null; staleError: string | null;
@@ -1092,7 +1075,7 @@ describe("daemon control plane", () => {
     },
   );
 
-  it("U2-F02-MANDATORY-QUESTIONS", () => {
+  it("U2-F02-MANDATORY-QUESTIONS", async () => {
     const task = {
       id: "T1",
       objective: "Correct the fixture target from the committed baseline",
@@ -1133,7 +1116,7 @@ describe("daemon control plane", () => {
       );
       // Seed only the upstream predecessors; neither tested stage is conformed
       // or signed off by the fixture. The actual Start produces the request.
-      const output = runScenario<{
+      const output = await runScenario<{
       stage: string; baseline: string; expectedBaseline: string;
       before: unknown; after: unknown; unchanged: boolean;
       providerObserved: boolean; preparedMatches: boolean;
@@ -1177,7 +1160,7 @@ describe("daemon control plane", () => {
   // review verdict, while real R3 Start, proposal adoption, linked continuation,
   // exact conformance and sign-off admission establish the product effects.
   // Live semantic judgment of the same plans remains T10 qualification.
-  const f02Review = (
+  const f02Review = async (
     variant:
       | "INDEPENDENT"
       | "COUPLED"
@@ -1364,7 +1347,7 @@ describe("daemon control plane", () => {
       "\n\n```order-tasks\n" +
       JSON.stringify({ version: 1, tasks }) +
       "\n```\n";
-    const output = runScenario<{
+    const output = await runScenario<{
       block: unknown; planBound: boolean; design: string; before: unknown; after: unknown;
       firstCapture: { request: string; exact: boolean };
       secondCapture: { request: string; exact: boolean };
@@ -1456,7 +1439,7 @@ describe("daemon control plane", () => {
   it("U2-F02-SIBLING-BYTES", () => f02Review("SIBLING-BYTES"));
   it("U2-F02-FRAGMENTATION", () => f02Review("FRAGMENTATION"));
 
-  it("U2-P01-FEEDBACK-SETTLEMENT", () => {
+  it("U2-P01-FEEDBACK-SETTLEMENT", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-feedback-settlement-");
     const binary = addStageCompletionRationale(
@@ -1479,7 +1462,7 @@ describe("daemon control plane", () => {
       binary,
       original.replace(from, () => to),
     );
-    const output = runScenario<{
+    const output = await runScenario<{
       status: string; classification: string | null; stage: string;
       feedback: string[]; input: string; request: string; rationale: string;
       evidence: string[]; promptId: string; priorPrompt: string;
@@ -1513,7 +1496,7 @@ describe("daemon control plane", () => {
     expect(output.requestText).not.toContain("existing admitted output");
   });
 
-  it("CL-T03 real R2 provider question, human answer and confirmed source return", () => {
+  it("CL-T03 real R2 provider question, human answer and confirmed source return", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-cl-t03-provider-");
     const binary = createFakeOpenCodeWithOutputs([
@@ -1523,20 +1506,20 @@ describe("daemon control plane", () => {
         text: "Proposed exact Work request wording: a LOCAL requirement with an observable outcome.",
         evidence: [] }]),
     ], "cl-t03-r2");
-    const settled = WorkItemSchema.parse(runScenario<unknown>(
+    const settled = WorkItemSchema.parse(await runScenario<unknown>(
       "r2-clarification-provider", [repository, state, binary],
     ));
     expect(settled.stage).toBe("R1");
     expect(settled.status).toBe("ACTIVE");
   });
 
-  it("U2-P01-FEEDBACK-PROMPT", () => {
+  it("U2-P01-FEEDBACK-PROMPT", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-decision-history-");
     const binary = addStageCompletionRationale(
       createFakeOpenCode("stage-durable-history"),
     );
-    const output = runScenario<{
+    const output = await runScenario<{
       prompt: string; saved: { tag: string; sha256: string };
       sourceHash: string; artifactId: string; artifactHash: string;
       firstAnswerId: string; providerObserved: boolean; completed: boolean;
@@ -1570,10 +1553,10 @@ describe("daemon control plane", () => {
       expect(output.prompt).not.toContain(excluded);
   });
 
-  it("U2-DEC06-READINESS-APPROVAL-SIGNOFF", () => {
+  it("U2-DEC06-READINESS-APPROVAL-SIGNOFF", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-one-time-signoff-");
-    const output = runScenario<{
+    const output = await runScenario<{
       first: boolean;
       repeated: string | null;
       stale: string | null;
@@ -1589,10 +1572,10 @@ describe("daemon control plane", () => {
     expect(output.tasks).toBeGreaterThan(0);
   });
 
-  it("R02 admits sign-off with exact committed rematerialized artifact identities", () => {
+  it("R02 admits sign-off with exact committed rematerialized artifact identities", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-committed-signoff-");
-    const output = runScenario<{
+    const output = await runScenario<{
       before: number; afterObservation: number; distinctR3: boolean; distinctPlan: boolean;
       conformedRoles: string[]; committedRoles: string[];
       mappingR3: string | null; mappingPlan: string | null;
@@ -1615,7 +1598,7 @@ describe("daemon control plane", () => {
     expect(output.stale).not.toBeNull();
   });
 
-  it("R02 binds criterion verification to exact current PLAN and R3 authority", () => {
+  it("R02 binds criterion verification to exact current PLAN and R3 authority", async () => {
     const criterion = "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW";
     const governed = fixturePlan.replace('"acceptanceRefs":[]', `"acceptanceRefs":["${criterion}"]`);
     const task = (id: string) =>
@@ -1631,11 +1614,11 @@ describe("daemon control plane", () => {
       ok: boolean; taskCount?: number; refs?: string[]; gates?: string[];
       conformedPlanRole?: string; committedPlanRole?: string; message?: string;
     };
-    const attempt = (label: string, plan: string): Attempt => {
+    const attempt = async (label: string, plan: string): Promise<Attempt> => {
       const repository = createRepository();
       const state = tempDir(`order-daemon-criterion-${label}-`);
       try {
-        const out = runScenario<{
+        const out = await runScenario<{
           ok: boolean; taskCount: number; refs: string[]; gates: string[];
           conformedPlanRole: string; committedPlanRole: string;
         }>("criterion", [repository, state, plan]);
@@ -1645,26 +1628,26 @@ describe("daemon control plane", () => {
       }
     };
 
-    const accepted = attempt("governed", governed);
+    const accepted = await attempt("governed", governed);
     expect(accepted, JSON.stringify(accepted)).toMatchObject({
       ok: true, taskCount: 1, refs: [criterion], gates: ["test"],
       conformedPlanRole: "PLAN", committedPlanRole: "PLAN",
     });
-    const sharedOutcome = attempt("shared", shared);
+    const sharedOutcome = await attempt("shared", shared);
     expect(sharedOutcome, JSON.stringify(sharedOutcome)).toMatchObject({ ok: true, taskCount: 2 });
     expect(sharedOutcome.refs).toEqual([criterion, criterion]);
-    const badCriterion = attempt("criterion", unresolvedCriterion);
+    const badCriterion = await attempt("criterion", unresolvedCriterion);
     expect(badCriterion.ok).toBe(false);
     expect(badCriterion.message ?? "").toContain("unresolved AuthorityRef");
-    const badGate = attempt("gate", unresolvedGate);
+    const badGate = await attempt("gate", unresolvedGate);
     expect(badGate.ok).toBe(false);
     expect(badGate.message ?? "").toContain("unresolved gate");
   });
 
-  it("rejects sign-off when material authority changes after R3", () => {
+  it("rejects sign-off when material authority changes after R3", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-signoff-stale-");
-    const output = runScenario<{ rejected: boolean; message: string }>(
+    const output = await runScenario<{ rejected: boolean; message: string }>(
       "stale-signoff", [repository, state, "material"])
 
     expect(output.rejected).toBe(true);
@@ -1673,7 +1656,7 @@ describe("daemon control plane", () => {
     );
   });
 
-  it("does not stale an Approval for newly reachable but non-material authority", () => {
+  it("does not stale an Approval for newly reachable but non-material authority", async () => {
     const repository = createRepository();
     mkdirSync(join(repository, "docs", "governance"), { recursive: true });
     writeFileSync(
@@ -1687,16 +1670,16 @@ describe("daemon control plane", () => {
     runGit(repository, "commit", "--amend", "--no-edit");
 
     const state = tempDir("order-daemon-new-reachable-authority-");
-    const output = runScenario<{ fresh: boolean; changedOwners: string[] }>(
+    const output = await runScenario<{ fresh: boolean; changedOwners: string[] }>(
       "approval-freshness", [repository, state, "new-reachable"]);
 
     expect(output).toEqual({ fresh: true, changedOwners: [] });
   });
 
-  it("U2-C07.01 exact Approval tasks isolate current membership from unreadable history", () => {
+  it("U2-C07.01 exact Approval tasks isolate current membership from unreadable history", async () => {
     const repository = createRepository();
     const state = tempDir("order-exact-approval-tasks-");
-    const output = runScenario<{
+    const output = await runScenario<{
       empty: number; historical: string[]; unavailableRejected: boolean;
       currentOnly: boolean; explicitCurrent: boolean; upstream: number; retained: boolean;
     }>("exact-approval-tasks", [repository, state]);
@@ -1711,10 +1694,10 @@ describe("daemon control plane", () => {
     });
   });
 
-  it("stales an Approval when material P1 authority changes post-signoff", () => {
+  it("stales an Approval when material P1 authority changes post-signoff", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-material-authority-stale-");
-    const output = runScenario<{ fresh: boolean; changedOwners: string[] }>(
+    const output = await runScenario<{ fresh: boolean; changedOwners: string[] }>(
       "approval-freshness", [repository, state, "material"]);
 
     // SD-03F: return through the earliest actual dependent stage of the
@@ -1725,14 +1708,14 @@ describe("daemon control plane", () => {
     expect(output.changedOwners).toEqual(["R1"]);
   });
 
-  it("does not let a running execution Run overwrite an observed source-drift return", () => {
+  it("does not let a running execution Run overwrite an observed source-drift return", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-running-source-drift-");
     const binary = createFakeOpenCode("noop-delay");
     const providerStarted = join(binary, "..", "provider-started");
     const providerRelease = join(binary, "..", "provider-release");
 
-    const output = runScenario<{
+    const output = await runScenario<{
       tick: { result: string };
       workItem: { stage: string; status: string; outcome: string | null };
       taskState: string | null; runStatus: string | null;
@@ -1753,23 +1736,23 @@ describe("daemon control plane", () => {
     expect(output.staleFailures).toBe(1);
   });
 
-  it("fails closed on an ordinary execution Run whose context hash no longer matches", () => {
+  it("fails closed on an ordinary execution Run whose context hash no longer matches", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-ordinary-context-hash-");
-    const output = runScenario<{
+    const output = await runScenario<{
       error: string | null; expected: string; replayed: string;
     }>("context-hash", [repository, state]);
     expect(output.error).toMatch(/context hash mismatch/);
     expect(output.replayed).toBe(output.expected);
   });
 
-  it("preserves V3 range identity and rejects a mismatched retained lifecycle owner", () => {
-    const output = runScenario<{ retained: boolean; current: boolean; refused: boolean }>(
+  it("preserves V3 range identity and rejects a mismatched retained lifecycle owner", async () => {
+    const output = await runScenario<{ retained: boolean; current: boolean; refused: boolean }>(
       "v3-range", []);;
     expect(output).toEqual({ retained: true, current: true, refused: true });
   });
 
-  it("rejects an incomplete signed baseline concern expansion even when one member matches", () => {
+  it("rejects an incomplete signed baseline concern expansion even when one member matches", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-v4-pattern-");
     mkdirSync(join(repository, "docs", "concern"), { recursive: true });
@@ -1783,7 +1766,7 @@ describe("daemon control plane", () => {
     writeFileSync(join(repository, "pontivus-order.toml"), manifest);
     runGit(repository, "add", ".");
     runGit(repository, "commit", "-m", "signed concern pattern fixture");
-    const output = runScenario<{ selected: string[]; error: string | null }>(
+    const output = await runScenario<{ selected: string[]; error: string | null }>(
       "concern-pattern", [repository, state]);
     expect(output.selected).toEqual(["docs/concern/a.md", "docs/concern/b.md"]);
     expect(output.error).toContain(
@@ -1791,7 +1774,7 @@ describe("daemon control plane", () => {
     );
   });
 
-  it("U2-P06-SIGNED-CONTEXT", () => {
+  it("U2-P06-SIGNED-CONTEXT", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-signed-context-");
     for (const name of ["own", "sibling", "common"]) {
@@ -1823,7 +1806,7 @@ describe("daemon control plane", () => {
           '"authorityRefs":["TASK-SIBLING"]',
         ),
       ]) + "\nPLAN-COMMON governs both tasks.\n";
-    const output = runScenario<readonly {
+    const output = await runScenario<readonly {
       own: boolean; sibling: boolean; common: boolean;
       closure: number; stable: boolean; v4: boolean;
     }[]>("signed-context", [repository, state, plan]);;
@@ -1847,10 +1830,10 @@ describe("daemon control plane", () => {
     ]);
   });
 
-  it("narrows retained Order authority by baseline-resolved ranges in execution context", () => {
+  it("narrows retained Order authority by baseline-resolved ranges in execution context", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-order-ranges-");
-    const output = runScenario<{
+    const output = await runScenario<{
       retained: number; selected: number; reprojected: boolean; layers: string[];
     }>("order-ranges", [repository, state]);
     expect(output.retained).toBeGreaterThan(0);
@@ -1945,16 +1928,16 @@ describe("daemon control plane", () => {
     return binary;
   };
 
-  const readinessApprovalTurn = (
+  const readinessApprovalTurn = async (
     config: ReadinessApprovalTurnConfig,
-  ): ReadinessApprovalTurnOutput => {
+  ): Promise<ReadinessApprovalTurnOutput> => {
     const repository = createRepository();
     const state = tempDir(config.statePrefix);
     const binary = patchReadinessProvider(
       createFakeOpenCodeWithOutputs(["[]"], "fix"),
     );
 
-    return runScenario<ReadinessApprovalTurnOutput>(
+    return await runScenario<ReadinessApprovalTurnOutput>(
       "readiness-approval", [repository, state, binary, JSON.stringify(config)])
   };
 
@@ -1964,8 +1947,8 @@ describe("daemon control plane", () => {
     '"gateIds":["test"]', '"gateIds":["unresolved-readiness-gate"]',
   ) + "\nReadiness approval defective PLAN variant.\n";
 
-  it("U2-DEC06-READINESS-APPROVAL-PLAN", () => {
-    const valid = readinessApprovalTurn({
+  it("U2-DEC06-READINESS-APPROVAL-PLAN", async () => {
+    const valid = await readinessApprovalTurn({
       statePrefix: "order-dec06-plan-valid-",
       stage: "PLAN",
       finalPlan: readinessValidPlan,
@@ -1981,7 +1964,7 @@ describe("daemon control plane", () => {
     expect(valid.secondTags).toContain("CONFORMANCE_PASSED");
     expect(valid.firstTags).not.toContain("STAGE_COMPLETED");
 
-    const defective = readinessApprovalTurn({
+    const defective = await readinessApprovalTurn({
       statePrefix: "order-dec06-plan-defect-",
       stage: "PLAN",
       finalPlan: readinessDefectivePlan,
@@ -2003,7 +1986,7 @@ describe("daemon control plane", () => {
       "signed task references unresolved gate: unresolved-readiness-gate",
     );
 
-    const operational = readinessApprovalTurn({
+    const operational = await readinessApprovalTurn({
       statePrefix: "order-dec06-plan-operational-",
       stage: "R3",
       finalPlan: readinessValidPlan,
@@ -2017,8 +2000,8 @@ describe("daemon control plane", () => {
     expect(operational.classification).toBe("PRECONDITION_FAILED");
   });
 
-  it("U2-DEC06-READINESS-APPROVAL-R3", () => {
-    const defectiveOutput = readinessApprovalTurn({
+  it("U2-DEC06-READINESS-APPROVAL-R3", async () => {
+    const defectiveOutput = await readinessApprovalTurn({
       statePrefix: "order-dec06-r3-defective-output-",
       stage: "R3",
       finalPlan: readinessValidPlan,
@@ -2050,7 +2033,7 @@ describe("daemon control plane", () => {
     expect(defectiveOutput.secondTags).not.toContain("CONFORMANCE_PASSED");
     expect(defectiveOutput.rationale).not.toBeNull();
 
-    const upstreamDefect = readinessApprovalTurn({
+    const upstreamDefect = await readinessApprovalTurn({
       statePrefix: "order-dec06-r3-upstream-defect-",
       stage: "R3",
       finalPlan: readinessDefectivePlan,
@@ -2079,7 +2062,7 @@ describe("daemon control plane", () => {
   });
 
   it("U2-DEC06-READINESS-APPROVAL-HISTORY", async () => {
-    const captured = readinessApprovalTurn({
+    const captured = await readinessApprovalTurn({
       statePrefix: "order-dec06-history-captured-",
       stage: "PLAN",
       finalPlan: readinessValidPlan,
@@ -2101,7 +2084,7 @@ describe("daemon control plane", () => {
     expect(captured.feedbackIds).toContain(captured.capturedAnswer?.id);
     expect(captured.firstTags).toContain("HUMAN_INPUT_RECEIVED");
 
-    const foreign = readinessApprovalTurn({
+    const foreign = await readinessApprovalTurn({
       statePrefix: "order-dec06-history-foreign-",
       stage: "PLAN",
       finalPlan: readinessValidPlan,

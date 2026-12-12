@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { scenarioRunner } from "./daemon-support.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -36,35 +36,16 @@ registerDaemonCleanup();
 
 const scenarioModule = "tests/daemon-settings-scenarios.ts";
 
-/** Launch one Bun-only scenario child. The child owns every runtime effect and
- * prints canonical facts as JSON; this Node host keeps the case identities and
- * all assertions. */
-const runScenario = <T>(
-  name: string,
-  args: readonly string[],
-  environment: Record<string, string> = {},
-): T => {
-  const result = spawnSync("bun", [scenarioModule, name, ...args], {
-    cwd: process.cwd(),
-    encoding: "utf8",
-    env: { ...process.env, ...environment },
-  });
-  if (result.status !== 0) throw new Error(result.stderr || result.stdout);
-  const value: unknown = JSON.parse(result.stdout.trim());
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new TypeError("daemon settings scenario did not return a canonical fact object");
-  }
-  return value as T;
-};
+const runScenario = scenarioRunner<string>(scenarioModule);
 
 describe("daemon control plane", () => {
-  it("keeps ready repository work admissible when an unrelated configured repository needs attention", () => {
+  it("keeps ready repository work admissible when an unrelated configured repository needs attention", async () => {
     const readyRepository = createRepository("settings-ready");
     const driftedRepository = createRepository("settings-drifted-unrelated");
     const state = tempDir("order-settings-affected-readiness-");
     const binary = createFakeOpenCode();
 
-    const output = runScenario<AffectedReadinessOutput>(
+    const output = await runScenario<AffectedReadinessOutput>(
       "affected-readiness",
       [readyRepository, driftedRepository, state],
       providerEnvironment(binary, state),
@@ -88,11 +69,11 @@ describe("daemon control plane", () => {
     expect(output.executionRoots).toEqual([readyRepository]);
   });
 
-  it("does not globally exclude ready repositories for a configured but unavailable default model", () => {
+  it("does not globally exclude ready repositories for a configured but unavailable default model", async () => {
     const repository = createRepository("settings-independent-model");
     const state = tempDir("order-settings-independent-model-");
     const binary = createFakeOpenCode();
-    const output = runScenario<IndependentModelOutput>(
+    const output = await runScenario<IndependentModelOutput>(
       "independent-model",
       [repository, state],
       providerEnvironment(binary, state),
@@ -102,11 +83,11 @@ describe("daemon control plane", () => {
     expect(output.roots).toEqual([repository]);
   });
 
-  it("keeps a structurally valid project visible and authorable when declared authority is unavailable", () => {
+  it("keeps a structurally valid project visible and authorable when declared authority is unavailable", async () => {
     const repository = createRepository("structural-recovery");
     const state = tempDir("order-structural-recovery-");
     const binary = createFakeOpenCode();
-    const output = runScenario<StructuralRecoveryOutput>(
+    const output = await runScenario<StructuralRecoveryOutput>(
       "structural-recovery",
       [repository, state],
       providerEnvironment(binary, state),
@@ -125,9 +106,9 @@ describe("daemon control plane", () => {
     expect(output.recovered).toBe("structural-recovery");
   });
 
-  it("classifies a configured root without Git metadata as unavailable", () => {
+  it("classifies a configured root without Git metadata as unavailable", async () => {
     const repository = createRepository("settings-missing-git");
-    const output = runScenario<CandidateOutput>("missing-git", [repository]);
+    const output = await runScenario<CandidateOutput>("missing-git", [repository]);
 
     expect(output).toMatchObject({
       status: "ATTENTION",
@@ -135,12 +116,12 @@ describe("daemon control plane", () => {
     });
   });
 
-  it("activates connected repositories through immutable runtime replacement and rejects stale config identity", () => {
+  it("activates connected repositories through immutable runtime replacement and rejects stale config identity", async () => {
     const repository = createRepository("settings-connect");
     const state = tempDir("order-settings-connect-");
     const binary = createFakeOpenCode();
 
-    const output = runScenario<ConnectRepositoryOutput>(
+    const output = await runScenario<ConnectRepositoryOutput>(
       "connect-repository",
       [repository, state],
       providerEnvironment(binary, state),
@@ -157,9 +138,9 @@ describe("daemon control plane", () => {
     expect(output.stale).toContain("changed since it was loaded");
   });
 
-  it("U2-C01.02 failed predecessor drain refuses configuration replacement and live rearm", () => {
+  it("U2-C01.02 failed predecessor drain refuses configuration replacement and live rearm", async () => {
     const state = tempDir("order-settings-undrained-");
-    const output = runScenario<UndrainedOutput>(
+    const output = await runScenario<UndrainedOutput>(
       "undrained-predecessor",
       [state],
     );
@@ -173,12 +154,12 @@ describe("daemon control plane", () => {
     });
   });
 
-  it("retains disconnected repository history while removing it from productive work projection", () => {
+  it("retains disconnected repository history while removing it from productive work projection", async () => {
     const repository = createRepository("settings-disconnect");
     const state = tempDir("order-settings-disconnect-");
     const binary = createFakeOpenCode();
 
-    const output = runScenario<DisconnectHistoryOutput>(
+    const output = await runScenario<DisconnectHistoryOutput>(
       "disconnect-history",
       [repository, state],
       providerEnvironment(binary, state),
@@ -188,12 +169,12 @@ describe("daemon control plane", () => {
     expect(output.stored).toEqual([output.createdId]);
   });
 
-  it("blocks Settings activation during coordinator admission and leaves persisted config unchanged", () => {
+  it("blocks Settings activation during coordinator admission and leaves persisted config unchanged", async () => {
     const repository = createRepository("settings-blocked");
     const state = tempDir("order-settings-blocked-");
     const binary = createFakeOpenCode();
 
-    const output = runScenario<ActivationRefusalOutput>(
+    const output = await runScenario<ActivationRefusalOutput>(
       "blocked-admission",
       [repository, state],
       providerEnvironment(binary, state),
@@ -203,12 +184,12 @@ describe("daemon control plane", () => {
     expect(output.same).toBe(true);
   });
 
-  it("keeps a valid connected repository when the provider is unavailable and reports it as readiness", () => {
+  it("keeps a valid connected repository when the provider is unavailable and reports it as readiness", async () => {
     const repository = createRepository("settings-provider-unavailable");
     const state = tempDir("order-settings-provider-unavailable-");
     const missingBinary = join(state, "missing-opencode");
 
-    const output = runScenario<ProviderUnavailableOutput>(
+    const output = await runScenario<ProviderUnavailableOutput>(
       "provider-unavailable",
       [repository, state, missingBinary],
     );
@@ -238,11 +219,11 @@ describe("daemon control plane", () => {
     ]);
   });
 
-  it("rejects unavailable model changes without mutating canonical config", () => {
+  it("rejects unavailable model changes without mutating canonical config", async () => {
     const state = tempDir("order-settings-model-preflight-");
     const binary = createFakeOpenCode();
 
-    const output = runScenario<ModelPreflightOutput>(
+    const output = await runScenario<ModelPreflightOutput>(
       "model-preflight",
       [state],
       providerEnvironment(binary, state),
@@ -253,12 +234,12 @@ describe("daemon control plane", () => {
     expect(output.sameRuntime).toBe(true);
   });
 
-  it("blocks Settings activation during OpenCode login/account mutation", () => {
+  it("blocks Settings activation during OpenCode login/account mutation", async () => {
     const repository = createRepository("settings-account-blocker");
     const state = tempDir("order-settings-account-blocker-");
     const binary = createFakeOpenCode();
 
-    const output = runScenario<AccountBlockerOutput>(
+    const output = await runScenario<AccountBlockerOutput>(
       "account-blocker",
       [repository, state],
       providerEnvironment(binary, state),
@@ -271,14 +252,14 @@ describe("daemon control plane", () => {
     expect(output.same).toBe(true);
   });
 
-  it("blocks Settings activation while a Run is active", () => {
+  it("blocks Settings activation while a Run is active", async () => {
     const repository = createRepository("settings-active-run");
     const candidateRepository = createRepository(
       "settings-active-run-candidate",
     );
     const state = tempDir("order-settings-active-run-");
 
-    const output = runScenario<ActiveRunOutput>(
+    const output = await runScenario<ActiveRunOutput>(
       "active-run",
       [repository, candidateRepository, state],
     );
@@ -288,11 +269,11 @@ describe("daemon control plane", () => {
     expect(output.sameRuntime).toBe(true);
   });
 
-  it("rejects stale/conflicting document-root changes and active repository work without mutation", () => {
+  it("rejects stale/conflicting document-root changes and active repository work without mutation", async () => {
     const repository = createRepository("document-root-admission");
     const state = tempDir("order-document-root-admission-");
 
-    const output = runScenario<DocumentRootOutput>(
+    const output = await runScenario<DocumentRootOutput>(
       "document-root",
       [repository, state],
     );
@@ -317,9 +298,9 @@ describe("daemon control plane", () => {
     expect(output.executionTargetExists).toBe(false);
     expect(output.runTargetExists).toBe(false);
   });
-  it("U2-DEC06-LIBRARY-SAVE-ADOPT", () => {
+  it("U2-DEC06-LIBRARY-SAVE-ADOPT", async () => {
     const state = tempDir("order-settings-library-adopt-");
-    const output = runScenario<LibrarySaveOutput>(
+    const output = await runScenario<LibrarySaveOutput>(
       "library-save-adopt",
       [state],
     );
@@ -333,9 +314,9 @@ describe("daemon control plane", () => {
     expect(output.catalogUnchanged).toBe(true);
   });
 
-  it("U2-DEC06-LIBRARY-SAVE-CONFLICT", () => {
+  it("U2-DEC06-LIBRARY-SAVE-CONFLICT", async () => {
     const state = tempDir("order-settings-library-conflict-");
-    const output = runScenario<LibraryConflictOutput>(
+    const output = await runScenario<LibraryConflictOutput>(
       "library-save-conflict",
       [state],
     );
@@ -351,11 +332,11 @@ describe("daemon control plane", () => {
   });
 });
 describe("settings model-selection persistence (D06.1)", () => {
-  it("saves a modelSelection edit with a fresh whole-config SHA and fails closed on a stale hash", () => {
+  it("saves a modelSelection edit with a fresh whole-config SHA and fails closed on a stale hash", async () => {
     const state = tempDir("order-settings-model-selection-");
     const binary = createFakeOpenCode();
 
-    const output = runScenario<ModelSelectionOutput>(
+    const output = await runScenario<ModelSelectionOutput>(
       "model-selection",
       [state],
       providerEnvironment(binary, state),
@@ -391,9 +372,9 @@ describe("settings model-selection persistence (D06.1)", () => {
     expect(output.changedAssignmentKey).toContain("fixed");
   });
 
-  it("S-UAT-02 saves shared skill without changing unrelated Project", () => {
+  it("S-UAT-02 saves shared skill without changing unrelated Project", async () => {
     const state = tempDir("order-settings-shared-skill-");
-    const output = runScenario<SharedSkillOutput>(
+    const output = await runScenario<SharedSkillOutput>(
       "shared-skill-unrelated-project",
       [state],
     );
@@ -408,12 +389,12 @@ describe("settings model-selection persistence (D06.1)", () => {
 });
 
 describe("conditional selector lifecycle under model selection (D06.1/D06.4)", () => {
-  it("leaves conditional-selector validation and retention unchanged by model-selection edits", () => {
+  it("leaves conditional-selector validation and retention unchanged by model-selection edits", async () => {
     const repository = createRepository("registered-alpha");
     const state = tempDir("order-settings-model-selectors-");
     const binary = createFakeOpenCode();
 
-    const output = runScenario<ConditionalSelectorsOutput>(
+    const output = await runScenario<ConditionalSelectorsOutput>(
       "conditional-selectors",
       [repository, state],
       providerEnvironment(binary, state),

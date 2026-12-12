@@ -221,11 +221,13 @@ export const App = () => {
     queryKey: workbenchQueryKeys.settingsConfig,
     queryFn: api.getOrderConfigV5State,
     enabled: projectConfigurationSection !== null,
+    retry: false,
   });
   const projectRepositoriesQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsRepositories,
     queryFn: api.getConnectedRepositories,
     enabled: projectConfigurationSection !== null,
+    retry: false,
   });
   const refresh = useMutation({
     mutationFn: (projectId: string) => api.reconcileProjectSources(projectId),
@@ -737,7 +739,25 @@ export const App = () => {
 
   const main =
     projectConfigurationSection !== null ? (
-      projectConfigQuery.isPending || projectRepositoriesQuery.isPending ? (
+      projectConfigQuery.isLoadingError || projectRepositoriesQuery.isLoadingError ? (
+        <WorkbenchErrorState
+          title="Project configuration unavailable"
+          description={
+            projectConfigQuery.isLoadingError
+              ? "Could not load saved configuration. Check the daemon connection and retry."
+              : "Could not load the repository inventory. Check repository access and retry."
+          }
+          action={
+            <WorkbenchAction
+              label="Retry"
+              onClick={() => {
+                void projectConfigQuery.refetch();
+                void projectRepositoriesQuery.refetch();
+              }}
+            />
+          }
+        />
+      ) : projectConfigQuery.isPending || projectRepositoriesQuery.isPending ? (
         <WorkbenchEmptyState title="Loading Project configuration…" />
       ) : (
         <Suspense fallback={<WorkbenchEmptyState title="Loading Project configuration…" />}>

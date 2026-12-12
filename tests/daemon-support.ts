@@ -1,4 +1,6 @@
-import { execFileSync } from "node:child_process";
+import { createInterface } from "node:readline";
+import { once } from "node:events";
+import { execFileSync, spawn } from "node:child_process";
 import {
   chmodSync,
   cpSync,
@@ -810,3 +812,56 @@ export const buildProjectScopedFixtures = (
   };
 };
 
+
+// One lazy Bun child per suite. A crash invalidates the child, never a later case.
+export const scenarioRunner = <Name extends string>(modulePath: string) => {
+  const start = () => {
+    const child = spawn("bun", [modulePath, "--suite"], { stdio: "pipe" });
+    const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })[Symbol.asyncIterator]();
+    const closed = once(child, "close").catch((error: unknown) => [String(error)]);
+    let diagnostic = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk: string) => { diagnostic = (diagnostic + chunk).slice(-16384); });
+    child.stdin.on("error", () => child.kill());
+    return { child, lines, closed, diagnostic: () => diagnostic };
+  };
+  let worker: ReturnType<typeof start> | undefined;
+  let busy = false;
+  afterAll(async () => {
+    if (!worker) return;
+    worker.child.stdin.end();
+    worker.child.kill();
+    await worker.closed;
+    worker = undefined;
+  });
+  return async <T>(name: Name, args: readonly string[] = [], environment: Record<string, string> = {}): Promise<T> => {
+    if (busy) throw new Error("Concurrent daemon scenarios are not supported");
+    const active = worker ??= start();
+    busy = true;
+    try {
+      active.child.stdin.write(JSON.stringify({ name, args, environment }) + "\n");
+      let payload = "";
+      for (;;) {
+        const line = await active.lines.next();
+        if (line.done) {
+          const status = await active.closed;
+          throw new Error(name + " exited " + status.join("/") + ": " + active.diagnostic());
+        }
+        if (line.value === "ORDER_SCENARIO_DONE") break;
+        payload += line.value + "\n";
+      }
+      const value: unknown = JSON.parse(payload);
+      if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        throw new TypeError(name + " did not return a canonical fact object");
+      }
+      return value as T;
+    } catch (error) {
+      active.child.kill();
+      await active.closed;
+      worker = undefined;
+      throw error;
+    } finally {
+      busy = false;
+    }
+  };
+};

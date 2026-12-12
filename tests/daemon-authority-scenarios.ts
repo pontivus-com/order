@@ -1,3 +1,4 @@
+import { serveScenarios } from "./daemon-fixtures.ts";
 /**
  * Bun-only scenario child for daemon authority proofs. Every value printed as
  * JSON is a canonical fact or id read back from production storage; no database
@@ -4565,7 +4566,7 @@ const main = async (): Promise<void> => {
   await scenario(process.argv.slice(3));
 };
 
-void main().catch((error: unknown) => {
+void serveScenarios(main).catch((error: unknown) => {
   console.error(error);
   process.exit(1);
 });

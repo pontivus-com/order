@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { scenarioRunner } from "./daemon-support.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -28,33 +28,12 @@ registerDaemonCleanup();
 
 const scenarioModule = join(process.cwd(), "tests", "daemon-readiness-scenarios.ts");
 
-/** Spawn the Bun-only child that owns the real readiness and signed-closure
- * effects. Only canonical facts and ids cross the process boundary; this Node
- * host keeps the case identities, setup and every assertion. */
-const runScenario = <T>(
-  name: string,
-  args: readonly string[] = [],
-  environment: Record<string, string> = {},
-): T => {
-  const result = spawnSync("bun", [scenarioModule, name, ...args], {
-    cwd: process.cwd(),
-    encoding: "utf8",
-    env: { ...process.env, ...environment },
-  });
-  if (result.status !== 0) {
-    throw new Error(result.stderr || result.stdout);
-  }
-  const value: unknown = JSON.parse(result.stdout.trim());
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new TypeError("daemon readiness scenario did not return a canonical fact object");
-  }
-  return value as T;
-};
+const runScenario = scenarioRunner<string>(scenarioModule);
 
 describe("daemon control plane", () => {
-  it("admits only authenticated canonical loopback readiness in the installed setup owner", () => {
+  it("admits only authenticated canonical loopback readiness in the installed setup owner", async () => {
     const state = tempDir("order-installer-readiness-");
-    const result = runScenario<ReadinessHttpOutput>("readiness-http", [state]);
+    const result = await runScenario<ReadinessHttpOutput>("readiness-http", [state]);
     expect(result.authenticated).toBe(true);
     expect(result.failures).toHaveLength(7);
     expect(result.failures.every((failure) => failure !== null)).toBe(true);
@@ -63,10 +42,10 @@ describe("daemon control plane", () => {
     expect(result.leaked).toBe(false);
   });
 
-  it("observes only the exact prospective conformed closure without persisting an Approval", () => {
+  it("observes only the exact prospective conformed closure without persisting an Approval", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-prospective-closure-");
-    const output = runScenario<ProspectiveClosureOutput>("prospective-closure", [repository, state]);
+    const output = await runScenario<ProspectiveClosureOutput>("prospective-closure", [repository, state]);
     expect(output.ids).toEqual(output.expected);
     expect(output.hasPlan).toBe(true);
     expect(output.same).toBe(true);
@@ -76,10 +55,10 @@ describe("daemon control plane", () => {
     expect(output.signedReadObservational).toBe(true);
   });
 
-  it("observes exact Approval identity, immutable membership and successful final task aggregate", () => {
+  it("observes exact Approval identity, immutable membership and successful final task aggregate", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-approval-observation-");
-    const output = runScenario<ApprovalObservationOutput>("approval-observation", [repository, state]);
+    const output = await runScenario<ApprovalObservationOutput>("approval-observation", [repository, state]);
     expect(output.current).toBe(output.approval);
     expect(output.history).toEqual([output.approval]);
     expect(output.roots).toBe(true);
@@ -91,7 +70,7 @@ describe("daemon control plane", () => {
     expect(output.ambiguous).toBe(true);
   });
 
-  it("returns stage settlement to R1 when the WorkItem source drifts during the provider turn", () => {
+  it("returns stage settlement to R1 when the WorkItem source drifts during the provider turn", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-stage-source-drift-");
     const binary = createFakeOpenCode("stage-complete-delay");
@@ -109,7 +88,7 @@ describe("daemon control plane", () => {
 
     const providerStarted = join(binary, "..", "provider-started");
     const providerRelease = join(binary, "..", "provider-release");
-    const output = runScenario<StageSourceDriftOutput>(
+    const output = await runScenario<StageSourceDriftOutput>(
       "stage-source-drift",
       [repository, state, binary],
       providerEnvironment(binary, state),
@@ -122,12 +101,12 @@ describe("daemon control plane", () => {
     expect(output.conformanceFailed).toBe(true);
   });
 
-  it("resolves an exact signed task criterion observationally even after live authority drift", () => {
+  it("resolves an exact signed task criterion observationally even after live authority drift", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-signed-criterion-");
     const ref = "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW";
     const plan = fixturePlan.replace('"acceptanceRefs":[]', '"acceptanceRefs":["' + ref + '"]');
-    const output = runScenario<SignedCriterionOutput>("signed-criterion", [repository, state, ref, plan]);
+    const output = await runScenario<SignedCriterionOutput>("signed-criterion", [repository, state, ref, plan]);
     expect(output.length).toBe(1);
     expect(output.exact.repositoryPath).toBe("AGENTS.md");
     expect(output.exact).toEqual(output.member);
@@ -137,10 +116,10 @@ describe("daemon control plane", () => {
     expect(output.historical).toEqual([output.exact]);
   });
 
-  it("rejects missing or injected signed closure membership without mutating observations", () => {
+  it("rejects missing or injected signed closure membership without mutating observations", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-signed-membership-");
-    const output = runScenario<SignedMembershipOutput>("signed-membership", [repository, state]);
+    const output = await runScenario<SignedMembershipOutput>("signed-membership", [repository, state]);
     expect(output.missing.error).toContain("signed package hash");
     expect(output.injected.error).toContain("signed package hash");
     expect(output.foreign.error).toContain("Approval does not exist for WorkItem");
@@ -171,7 +150,7 @@ describe("daemon control plane", () => {
 
 ## Evidence/references
 `;
-    const output = runScenario<ReferenceRootsOutput>("stage-reference-roots", [
+    const output = await runScenario<ReferenceRootsOutput>("stage-reference-roots", [
       repository,
       sourceMarkdown,
     ]).prompt;
@@ -181,8 +160,8 @@ describe("daemon control plane", () => {
     expect(output).toContain("They are not project authority");
   });
 
-  it("accepts only the fixed CLI grammar and loopback bind grammar", () => {
-    const output = runScenario<CliGrammarOutput>("cli-grammar");
+  it("accepts only the fixed CLI grammar and loopback bind grammar", async () => {
+    const output = await runScenario<CliGrammarOutput>("cli-grammar");
 
     expect(output.invalid).toBe(2);
     expect(output.incomplete).toBe(2);
@@ -192,12 +171,12 @@ describe("daemon control plane", () => {
     expect(output.nonLoopbackRejected).toBe(true);
   });
 
-  it("S-UAT-04 unavailable Project A does not block B", () => {
+  it("S-UAT-04 unavailable Project A does not block B", async () => {
     const repositoryA = createRepository("project-a");
     const repositoryB = createRepository("project-b");
     const state = tempDir("order-daemon-project-readiness-isolation-");
     const binary = createFakeOpenCode();
-    const output = runScenario<ProjectReadinessIsolationOutput>(
+    const output = await runScenario<ProjectReadinessIsolationOutput>(
       "project-readiness-isolation",
       [repositoryA, repositoryB, state],
       providerEnvironment(binary, state),
@@ -212,11 +191,11 @@ describe("daemon control plane", () => {
     expect(output.bRoots).toEqual([repositoryB]);
   });
 
-  it("S-UAT-04 selected Research model works despite an unrelated Reviewer failure", () => {
+  it("S-UAT-04 selected Research model works despite an unrelated Reviewer failure", async () => {
     const repository = createRepository("project-a");
     const state = tempDir("order-daemon-role-admission-");
     const binary = createFakeOpenCode();
-    const output = runScenario<RoleAdmissionOutput>(
+    const output = await runScenario<RoleAdmissionOutput>(
       "project-role-admission",
       [repository, state],
       providerEnvironment(binary, state),

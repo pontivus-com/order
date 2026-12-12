@@ -1,4 +1,4 @@
-name: Order focused measurements
+name: Order scenario and configuration checks
 on:
   push:
     branches: [release/v0.6.0]
@@ -45,51 +45,32 @@ jobs:
           test "$(bun --version)" = "1.4.4"
 
       - run: bun ci
-      - name: Compare identical installer selections
+      - name: Static checks
         run: |
-          cat > "$RUNNER_TEMP/measure.py" <<'PY'
-          import subprocess, sys, time, pathlib, json
-          start = time.monotonic()
-          proc = subprocess.Popen(['node','node_modules/vitest/vitest.mjs','run','--no-file-parallelism','--maxWorkers=1','--maxConcurrency=1','--reporter=default','--reporter=json','--outputFile.json=/tmp/order-result.json',*sys.argv[1:]])
-          peak=0
-          seen=set()
-          costs={}
-          while proc.poll() is None:
-              total=0
-              table={}
-              for path in pathlib.Path('/proc').glob('[0-9]*/stat'):
-                  try:
-                      data=path.read_text().rsplit(')',1)[1].split()
-                      table[int(path.parent.name)]=(int(data[1]),int(data[21])*4,path.parent)
-                  except (OSError,ValueError,IndexError): pass
-              for pid,(parent,rss,root) in table.items():
-                  cursor=pid
-                  while cursor in table and cursor!=proc.pid and cursor>1: cursor=table[cursor][0]
-                  if cursor!=proc.pid: continue
-                  total+=rss
-                  try:
-                      cmd=root.joinpath('cmdline').read_bytes().split(b'\0')
-                      kind=next((x for x in ['generate-authority-catalog','installer-scenarios','daemon-authority-scenarios','opencode','git','tar','bun'] if any(x.encode() in a for a in cmd[:2])), 'other')
-                      seen.add((pid,kind))
-                      costs[kind]=costs.get(kind,0)+1
-                  except OSError: pass
-              peak=max(peak,total)
-              time.sleep(.05)
-          print('METRICS',sys.argv[1],round(time.monotonic()-start,2),'seconds summed peak RSS KiB',peak,'sampled processes',{k:sum(t==k for _,t in seen) for k in costs},'process samples',costs,flush=True)
-          report=json.loads(pathlib.Path('/tmp/order-result.json').read_text())
-          print('RESULT',report['numPassedTests'],report['numFailedTests'])
-          for suite in report['testResults']:
-              for t in suite['assertionResults']:
-                  if t['status']=='failed': print('DEFECT',t['fullName'],str(t['failureMessages'])[:240])
-          sys.exit(proc.returncode)
-          PY
-          for rev in 116f2345acb1b4d7df7f2cc1d7521066884f1123 "$GITHUB_SHA"; do
-            git checkout --detach "$rev"
-            python "$RUNNER_TEMP/measure.py" tests/installer.test.ts -t 'migrates retained v4|fresh blocker rolls back|commits only after fresh|interrupted first installation' || echo "diagnostic failure $rev"
+          bun run check
+          bun run tsc --noEmit
+      - name: Chromium
+        if: always()
+        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
+      - name: Reproduce on prior UI and check recovery on candidate
+        if: always()
+        run: |
+          git restore --source=d8212f379805fded1c0b6d223165c5ddbe348841 ui/src/app.tsx ui/src/http.ts
+          if node node_modules/vitest/vitest.mjs run tests/workbench-browser.test.ts -t 'V-UAT-06 stalled'; then
+            echo "::error::Prior UI unexpectedly passed"
+            exit 1
+          fi
+          git restore ui/src/app.tsx ui/src/http.ts
+          node node_modules/vitest/vitest.mjs run tests/workbench-browser.test.ts -t 'V-UAT-06 stalled|P01 Research Start|W-UAT-03 configuration|S-UAT-02 Save'
+      - name: Scenario workers
+        if: always()
+        run: |
+          git restore ui/src/app.tsx ui/src/http.ts
+          rc=0
+          for owner in readiness settings http-recovery; do
+            /usr/bin/time -v node node_modules/vitest/vitest.mjs run "tests/daemon-$owner.test.ts" --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 || rc=1
           done
-      - name: Installer owner
+          exit "$rc"
+      - name: Authority worker focused cases
         if: always()
-        run: python "$RUNNER_TEMP/measure.py" tests/installer.test.ts
-      - name: Authority owner
-        if: always()
-        run: python "$RUNNER_TEMP/measure.py" tests/daemon-authority.test.ts
+        run: /usr/bin/time -v node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t 'S-UAT-04|U2-P08-RETAINED-BINDING|U2-P03-INTENT-BEFORE-STAGE'
