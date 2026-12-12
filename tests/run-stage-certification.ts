@@ -304,6 +304,16 @@ if (
     const scratch = join(root, "console-" + scenario),
       caseRoot = join(root, "scenario-" + scenario);
     mkdirSync(caseRoot, { mode: 0o700 });
+    let consoleBinary = binary;
+    if (scenario === "historical") {
+      // The immutable 7c686470 control enforces its own exact CLI pin.
+      const tools = join(root, "historical-tools");
+      if (!process.env.ORDER_HISTORICAL_OPENCODE_BIN)
+        command(root, ["env", "BUN_INSTALL=" + tools, "bun", "install", "-g", "--trust", "@opencode/cli@2.2.6"]);
+      consoleBinary = process.env.ORDER_HISTORICAL_OPENCODE_BIN || join(tools, "bin/opencode");
+      if (command(root, [consoleBinary, "--version"]) !== "opencode v2.2.6")
+        throw new Error("Historical bootstrap requires OpenCode 2.2.6");
+    }
     prepareConsoleIsolation(scratch);
     const child = Bun.spawn(
       [
@@ -317,7 +327,7 @@ if (
           scenario,
         ]),
       ],
-      { stdout: "pipe", stderr: "inherit" },
+      { stdout: "pipe", stderr: "inherit", env: { ...process.env, PONTIVUS_ORDER_OPENCODE_BIN: consoleBinary } },
     );
     const deadline = setTimeout(() => child.kill("SIGKILL"), 480_000);
     try {
@@ -576,9 +586,6 @@ const server: typeof import("../src/daemon/server.ts") = await import(
 );
 const op: typeof import("../src/shell/opencode.ts") = await import(
   installed("src/shell/opencode.ts")
-);
-const opAccount: typeof import("../src/shell/opencode-account.ts") = await import(
-  installed("src/shell/opencode-account.ts")
 );
 const runtime: typeof import("../src/shell/runtime.ts") = await import(
   installed("src/shell/runtime.ts")
@@ -1732,6 +1739,9 @@ if (mode === "--console-child") {
   process.exit(0);
 }
 const model = { providerID: "simulation", id: "order-sim-model" };
+const opAccount: typeof import("../src/shell/opencode-account.ts") = await import(
+  installed("src/shell/opencode-account.ts")
+);
 let setupExit: number;
 if (!matchedExecuting) {
 // Seed only the isolated provider credential prerequisite through the real

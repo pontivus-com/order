@@ -1168,13 +1168,14 @@ export const runConsoleTerminal = async (
     while (!exited && Date.now() < deadline) {
       const clean = transcript.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "");
       if (clean.includes("Select integration")) {
-        send("integration-search", "OpenCode Console");
-        if (clean.includes("Search: OpenCode Console"))
+        const name = /[●◉○]\s*OpenCode Console\r?\n/.test(clean) ? "OpenCode Console" : "OpenCode";
+        send("integration-search", name);
+        if (clean.includes("Search: " + name) && /[●◉]\s*OpenCode(?: Console)?\r?\n/.test(clean))
           send("integration-select", "\r");
       }
       if (clean.includes("Select login method")) {
         const current = clean.slice(clean.lastIndexOf("Select login method"));
-        if (/[●◉]\s*OpenCode Console account/.test(current))
+        if (/[●◉]\s*OpenCode(?: Console)? account/.test(current))
           send("oauth-select", "\r");
         else if (/[●◉]\s*API key \(service account\)/.test(current))
           send("oauth-move", "\x1b[B");
@@ -1187,7 +1188,11 @@ export const runConsoleTerminal = async (
         service.approveLatestDevice();
         sent.add("approved");
       }
-      if (clean.includes("Select model: ")) {
+      if (clean.includes("Use Project productive-adopter at " + target + "? [yes/no]: "))
+        send("project", "yes\r");
+      if (clean.includes("STAGE reference roots for Project productive-adopter (first path, blank for none): "))
+        send("project-reference", "\r");
+      if (clean.includes("Select model: ") || clean.includes("Select model for Project productive-adopter: ")) {
         const choice = clean.match(
           /^\s*(\d+)\. certification-local\/order-protocol-model\s*$/m,
         );
