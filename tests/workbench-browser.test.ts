@@ -1373,13 +1373,13 @@ describe("U2 reported Workbench browser regressions", () => {
       });
       await page.goto(baseUrl + "/projects/configuration/models?project=order");
       const retry = page.getByRole("button", { name: "Retry", exact: true });
-      await page.getByText(/Could not load the repository inventory/).waitFor({ timeout: 25000 });
+      await page.getByText("Repository registration unavailable", { exact: true }).waitFor({ timeout: 25000 });
       expect(await page.getByTestId("settings-model").count()).toBe(0);
       stalled = false;
       failed = true;
       release();
       await retry.click();
-      await page.getByText(/Could not load saved configuration/).waitFor();
+      await page.getByText("Project configuration unavailable", { exact: true }).waitFor();
       failed = false;
       await retry.click();
       await page.getByTestId("settings-model").waitFor({ state: "visible" });
