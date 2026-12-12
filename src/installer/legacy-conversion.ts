@@ -662,7 +662,9 @@ export const convertLegacyStateForInstall = async (input: LegacyConversionInput)
   input.writeStdout(`Order configuration: ${configConverted ? "CONVERT_PROVED" : "RETAIN_CURRENT"}\n`);
   input.writeStdout(`Agent instructions: ${instructions === null ? "RETAIN_CURRENT" : "CONVERT_PROVED"}\n`);
   if (converted)
-    input.writeStdout("OPERATOR_ADOPTION_REQUIRED: confirm each Project’s model, workflow and reference grants in Project configuration.\n");
+    input.writeStdout(
+      "OPERATOR_ADOPTION_REQUIRED: confirm each Project’s model, workflow and reference grants in Project configuration.\n",
+    );
   return {
     converted,
     configConverted,
@@ -727,13 +729,21 @@ const historicalProviderProof = (
       const record = ProviderPreparedRequestSchema.safeParse(raw);
       const value = record.success ? record.data : ProviderPreparedRequestV1Schema.parse(raw);
       if (
-        value.runId !== run.id || value.rootRunId !== root.runId || value.bindingSha256 !== root.ref.sha256 ||
-        value.triggeringRunEventId !== trigger.id || value.kind !== kind || value.promptId !== id ||
+        value.runId !== run.id ||
+        value.rootRunId !== root.runId ||
+        value.bindingSha256 !== root.ref.sha256 ||
+        value.triggeringRunEventId !== trigger.id ||
+        value.kind !== kind ||
+        value.promptId !== id ||
         (session !== null && value.providerSessionId !== session) ||
-        !request || request.sequence !== prepared.sequence || prepared.sequence <= last ||
-        canonicalJson(request.ref) !== canonicalJson(value.request) || read(request.ref).length === 0 ||
+        !request ||
+        request.sequence !== prepared.sequence ||
+        prepared.sequence <= last ||
+        canonicalJson(request.ref) !== canonicalJson(value.request) ||
+        read(request.ref).length === 0 ||
         triggers.some((other) => other.sequence > trigger.sequence && other.sequence < prepared.sequence)
-      ) throw new TypeError("prepared request does not prove exact trigger, request, binding and session");
+      )
+        throw new TypeError("prepared request does not prove exact trigger, request, binding and session");
       session = value.providerSessionId;
       agree(value.model);
       if (value.version === 2) agree(value.admittedModel);
@@ -750,10 +760,13 @@ const historicalProviderProof = (
       const current = ProviderSubmissionSchema.safeParse(bytes);
       const submission = current.success ? current.data : ProviderSubmissionV1Schema.parse(bytes);
       if (
-        submission.runId !== run.id || submission.promptId !== id ||
-        submission.preparedSha256 !== prepared.ref.sha256 || marker.sequence <= last ||
+        submission.runId !== run.id ||
+        submission.promptId !== id ||
+        submission.preparedSha256 !== prepared.ref.sha256 ||
+        marker.sequence <= last ||
         submission.status !== (submitted ? "CONFIRMED" : "UNCONFIRMED")
-      ) throw new TypeError("provider submission lineage changed");
+      )
+        throw new TypeError("provider submission lineage changed");
       if (submission.version === 1) agree(submission.model);
       confirmed = submitted !== undefined;
       last = marker.sequence;
@@ -763,12 +776,18 @@ const historicalProviderProof = (
       const value = ProviderDiagnosticRecordSchema.parse(decode(diagnostic.ref));
       const success = value.outcome === "SUCCEEDED";
       if (
-        value.promptId !== prompt || diagnostic.sequence <= last ||
+        value.promptId !== prompt ||
+        diagnostic.sequence <= last ||
         (session !== null && value.providerSessionId !== session) ||
         (repaired && !value.formatRepairAttempted) ||
-        (success && (!confirmed || value.failurePhase !== null || value.exceptionMessage !== null ||
-          value.formatRepairAttempted !== repaired || value.formatRepairSucceeded !== (repaired ? true : null)))
-      ) throw new TypeError("diagnostic cannot prove its exact provider turn");
+        (success &&
+          (!confirmed ||
+            value.failurePhase !== null ||
+            value.exceptionMessage !== null ||
+            value.formatRepairAttempted !== repaired ||
+            value.formatRepairSucceeded !== (repaired ? true : null)))
+      )
+        throw new TypeError("diagnostic cannot prove its exact provider turn");
       session = value.providerSessionId;
       if (success) agree(OpenCodeModelRefSchema.parse({ providerID: value.providerId, id: value.modelId }));
       qualify(diagnostic.ref, "DIAGNOSTIC", success);
@@ -785,8 +804,12 @@ const historicalProviderProof = (
   }
   for (const [path, capture] of captures) {
     if (originals.some((item) => item.ref.relativePath === path)) continue;
-    if (triggers.some((event) => path === `provider/${event.id}/order-stage-batch-admission.json` &&
-        event.sequence < capture.sequence)) {
+    if (
+      triggers.some(
+        (event) =>
+          path === `provider/${event.id}/order-stage-batch-admission.json` && event.sequence < capture.sequence,
+      )
+    ) {
       StageProviderBatchAdmissionDiagnosticSchema.parse(decode(capture.ref));
       qualify(capture.ref, "DIAGNOSTIC");
     } else throw new TypeError("unproved or unsupported provider evidence: " + path);
@@ -799,14 +822,15 @@ const historicalProviderProof = (
   };
   return {
     providerEvidence: originals.sort(compare),
-    modelProof: witnesses.length > 0 && model !== undefined
-      ? {
-          status: "PROVED",
-          model,
-          source: witnesses.some((item) => item.kind === "DIAGNOSTIC") ? "CONFIRMED_DIAGNOSTIC" : "PREPARED",
-          evidence: witnesses.sort(compare),
-        }
-      : { status: "UNKNOWN", reason: model === undefined ? "NEVER_RECORDED" : "NO_CONFIRMED_SELECTION" },
+    modelProof:
+      witnesses.length > 0 && model !== undefined
+        ? {
+            status: "PROVED",
+            model,
+            source: witnesses.some((item) => item.kind === "DIAGNOSTIC") ? "CONFIRMED_DIAGNOSTIC" : "PREPARED",
+            evidence: witnesses.sort(compare),
+          }
+        : { status: "UNKNOWN", reason: model === undefined ? "NEVER_RECORDED" : "NO_CONFIRMED_SELECTION" },
   };
 };
 
@@ -827,8 +851,10 @@ const historicalCarriers = (
   for (const item of loadWorkItems(database)) {
     const runs = loadRunsForWorkItem(database, item.id);
     if (!runs.length) continue;
-    if (projects.filter((row) => row.manifest.projectId === item.projectId &&
-        row.repositoryRoot === item.repositoryRoot).length !== 1)
+    if (
+      projects.filter((row) => row.manifest.projectId === item.projectId && row.repositoryRoot === item.repositoryRoot)
+        .length !== 1
+    )
       throw new TypeError("cannot prove registered Project for " + item.id);
     const all = runs.flatMap((run) => [...orderedEvents(run, loadRunEvents(database, run.id))]);
     const capture = (id: RunId, path: string) => {
@@ -848,80 +874,139 @@ const historicalCarriers = (
       const raw = decode(run.id, (direct ?? link)!);
       const events = all.filter((event) => event.runId === run.id);
       const task = run.executionTaskId;
-      const approval = task === null ? null : loadApprovalsForWorkItem(database, item.id).filter((candidate) =>
-        loadTaskStatesForApproval(database, candidate.id).some(([id]) => id === task),
-      );
-      if ((task === null) !== (run.role === "STAGE") ||
-          (approval !== null && (approval.length !== 1 || approval[0]?.baselineCommit !== run.baselineCommit)))
+      const approval =
+        task === null
+          ? null
+          : loadApprovalsForWorkItem(database, item.id).filter((candidate) =>
+              loadTaskStatesForApproval(database, candidate.id).some(([id]) => id === task),
+            );
+      if (
+        (task === null) !== (run.role === "STAGE") ||
+        (approval !== null && (approval.length !== 1 || approval[0]?.baselineCommit !== run.baselineCommit))
+      )
         throw new TypeError("historical Run lacks exact Approval membership");
       const approvalId = approval?.[0]?.id ?? null;
       const chain = runs.filter((other) => other.executionTaskId === task);
       const chainEvents = all.filter((event) => chain.some((member) => member.id === event.runId));
-      const qa = approvalId !== null &&
+      const qa =
+        approvalId !== null &&
         linkedSubmission(run, chain, chainEvents, loadCandidateReviewEvents(database, approvalId)) !== null;
       const kind = workItemKindForSchema(item.schemaId);
-      const current = direct ? InstructionBindingV3Schema.safeParse(raw) : InstructionBindingReferenceV3Schema.safeParse(raw);
+      const current = direct
+        ? InstructionBindingV3Schema.safeParse(raw)
+        : InstructionBindingReferenceV3Schema.safeParse(raw);
       if (current.success) {
         const value = current.data;
-        if (value.runId !== run.id || value.workItemId !== item.id ||
-            value.projectId !== item.projectId || value.repositoryRoot !== item.repositoryRoot)
+        if (
+          value.runId !== run.id ||
+          value.workItemId !== item.id ||
+          value.projectId !== item.projectId ||
+          value.repositoryRoot !== item.repositoryRoot
+        )
           throw new TypeError("foreign current binding");
-        const binding = "methods" in value ? value : (() => {
-          const roots = chain.filter((candidate) => {
-            const found = capture(candidate.id, "instructions/binding.json");
-            return candidate.attempt < run.attempt && found && canonicalJson(found) === canonicalJson(value.binding);
-          });
-          const source = roots[0];
-          if (task === null || roots.length !== 1 || !source || source.stage !== run.stage ||
-              source.baselineCommit !== run.baselineCommit || value.role !== run.role ||
-              value.stage !== run.stage || value.kind !== kind || value.qa !== qa)
-            throw new TypeError("current reference lacks an exact earlier task root");
-          const retained = InstructionBindingV3Schema.parse(decode(source.id, value.binding));
-          if (retained.runId !== source.id) throw new TypeError("current reference root mismatch");
-          return retained;
-        })();
-        const selected = binding.methods.find((method) =>
-          method.kind === kind && method.stage === run.stage && method.role === run.role && method.qa === qa);
-        if (binding.approvalId !== approvalId || binding.executionTaskId !== task ||
-            binding.baselineCommit !== run.baselineCommit || (binding.origin === "NEW_STAGE") !== (task === null) ||
-            !selected ||
-            ("binding" in value && (value.modelOrigin !== selected.modelOrigin ||
-              canonicalJson(value.model) !== canonicalJson(selected.model))))
+        const binding =
+          "methods" in value
+            ? value
+            : (() => {
+                const roots = chain.filter((candidate) => {
+                  const found = capture(candidate.id, "instructions/binding.json");
+                  return (
+                    candidate.attempt < run.attempt && found && canonicalJson(found) === canonicalJson(value.binding)
+                  );
+                });
+                const source = roots[0];
+                if (
+                  task === null ||
+                  roots.length !== 1 ||
+                  !source ||
+                  source.stage !== run.stage ||
+                  source.baselineCommit !== run.baselineCommit ||
+                  value.role !== run.role ||
+                  value.stage !== run.stage ||
+                  value.kind !== kind ||
+                  value.qa !== qa
+                )
+                  throw new TypeError("current reference lacks an exact earlier task root");
+                const retained = InstructionBindingV3Schema.parse(decode(source.id, value.binding));
+                if (retained.runId !== source.id) throw new TypeError("current reference root mismatch");
+                return retained;
+              })();
+        const selected = binding.methods.find(
+          (method) =>
+            method.kind === kind && method.stage === run.stage && method.role === run.role && method.qa === qa,
+        );
+        if (
+          binding.approvalId !== approvalId ||
+          binding.executionTaskId !== task ||
+          binding.baselineCommit !== run.baselineCommit ||
+          (binding.origin === "NEW_STAGE") !== (task === null) ||
+          !selected ||
+          ("binding" in value &&
+            (value.modelOrigin !== selected.modelOrigin ||
+              canonicalJson(value.model) !== canonicalJson(selected.model)))
+        )
           throw new TypeError("current Run does not prove its retained Project method");
         requireBindingMethods(binding, kind, run.stage, sha256Text);
         continue;
       }
       const reference = link ? InstructionBindingReferenceSchema.parse(raw) : null;
       const root = reference === null ? run : chain.find((candidate) => candidate.id === reference.rootRunId);
-      if (!root || root.baselineCommit !== run.baselineCommit || root.stage !== run.stage ||
-          (reference && (root.attempt >= run.attempt || reference.runId !== run.id ||
-            reference.workItemId !== item.id || reference.approvalId !== approvalId ||
-            reference.executionTaskId !== task || reference.role !== run.role || reference.stage !== run.stage ||
-            reference.kind !== kind || reference.qa !== qa)))
+      if (
+        !root ||
+        root.baselineCommit !== run.baselineCommit ||
+        root.stage !== run.stage ||
+        (reference &&
+          (root.attempt >= run.attempt ||
+            reference.runId !== run.id ||
+            reference.workItemId !== item.id ||
+            reference.approvalId !== approvalId ||
+            reference.executionTaskId !== task ||
+            reference.role !== run.role ||
+            reference.stage !== run.stage ||
+            reference.kind !== kind ||
+            reference.qa !== qa))
+      )
         throw new TypeError("foreign or noncausal historical binding reference");
       const rootRef = capture(root.id, "instructions/binding.json");
       if (!rootRef || (reference && canonicalJson(reference.binding) !== canonicalJson(rootRef)))
         throw new TypeError("required original root is missing or disputed");
       const binding = InstructionBindingSchema.parse(decode(root.id, rootRef));
-      if (binding.runId !== root.id || binding.workItemId !== item.id || binding.executionTaskId !== task ||
-          binding.approvalId !== approvalId || binding.baselineCommit !== run.baselineCommit ||
-          (binding.origin === "NEW_STAGE") !== (run.role === "STAGE") ||
-          binding.methods.some((method) => [method.prompt, ...method.skills].some(
-            (part) => sha256Text(part.markdown) !== part.sha256)))
+      if (
+        binding.runId !== root.id ||
+        binding.workItemId !== item.id ||
+        binding.executionTaskId !== task ||
+        binding.approvalId !== approvalId ||
+        binding.baselineCommit !== run.baselineCommit ||
+        (binding.origin === "NEW_STAGE") !== (run.role === "STAGE") ||
+        binding.methods.some((method) =>
+          [method.prompt, ...method.skills].some((part) => sha256Text(part.markdown) !== part.sha256),
+        )
+      )
         throw new TypeError("invalid historical root identity or method hash");
       if (binding.legacyPredecessorRunId !== null) {
         const prior = chain.find((candidate) => candidate.id === binding.legacyPredecessorRunId);
-        if (!prior || prior.attempt >= root.attempt || prior.stage !== root.stage ||
-            (binding.legacyTriggerEventId !== null && binding.legacyTriggerEventId !== prior.triggerEventId &&
-             !chainEvents.some((event) => event.runId === prior.id && event.id === binding.legacyTriggerEventId)))
+        if (
+          !prior ||
+          prior.attempt >= root.attempt ||
+          prior.stage !== root.stage ||
+          (binding.legacyTriggerEventId !== null &&
+            binding.legacyTriggerEventId !== prior.triggerEventId &&
+            !chainEvents.some((event) => event.runId === prior.id && event.id === binding.legacyTriggerEventId))
+        )
           throw new TypeError("historical binding has an unproved predecessor or trigger");
       } else if (binding.legacyTriggerEventId !== null || binding.origin === "LEGACY_FIRST_ADMISSION")
         throw new TypeError("historical binding is missing its claimed predecessor");
-      if (run.triggerEventId !== null && !chainEvents.some((event) => event.id === run.triggerEventId &&
-          chain.some((member) => member.id === event.runId && member.attempt < run.attempt)))
+      if (
+        run.triggerEventId !== null &&
+        !chainEvents.some(
+          (event) =>
+            event.id === run.triggerEventId &&
+            chain.some((member) => member.id === event.runId && member.attempt < run.attempt),
+        )
+      )
         throw new TypeError("historical Run has a foreign trigger");
-      const methods = binding.methods.filter((method) =>
-        method.kind === kind && method.stage === run.stage && method.role === run.role && method.qa === qa,
+      const methods = binding.methods.filter(
+        (method) => method.kind === kind && method.stage === run.stage && method.role === run.role && method.qa === qa,
       );
       if (methods.length !== 1) throw new TypeError("historical method membership is not unique");
       const method = methods[0]!;
@@ -929,14 +1014,27 @@ const historicalCarriers = (
       if (method.model && canonicalJson(method.model) !== canonicalJson(selected))
         throw new TypeError("binding and reference model conflict");
       const originalRoot = { runId: root.id, kind: "ROOT" as const, ref: rootRef };
-      result.push(HistoricalRunProvenanceV1Schema.parse({
-        kind: "HISTORICAL_NONPRODUCTIVE", version: 1,
-        runId: run.id, workItemId: item.id, projectId: item.projectId, repositoryRoot: item.repositoryRoot,
-        approvalId, executionTaskId: task, stage: run.stage, role: run.role, attempt: run.attempt,
-        baselineCommit: run.baselineCommit, triggerEventId: run.triggerEventId, rootRunId: root.id, originalRoot,
-        originalReference: link ? { runId: run.id, kind: "REFERENCE", ref: link } : null,
-        ...historicalProviderProof(run, events, originalRoot, selected, (ref) => read(run.id, ref)),
-      }));
+      result.push(
+        HistoricalRunProvenanceV1Schema.parse({
+          kind: "HISTORICAL_NONPRODUCTIVE",
+          version: 1,
+          runId: run.id,
+          workItemId: item.id,
+          projectId: item.projectId,
+          repositoryRoot: item.repositoryRoot,
+          approvalId,
+          executionTaskId: task,
+          stage: run.stage,
+          role: run.role,
+          attempt: run.attempt,
+          baselineCommit: run.baselineCommit,
+          triggerEventId: run.triggerEventId,
+          rootRunId: root.id,
+          originalRoot,
+          originalReference: link ? { runId: run.id, kind: "REFERENCE", ref: link } : null,
+          ...historicalProviderProof(run, events, originalRoot, selected, (ref) => read(run.id, ref)),
+        }),
+      );
     }
   }
   if (visited !== database.query("SELECT id FROM runs;").all().length) throw new TypeError("unowned historical Run");
@@ -988,7 +1086,11 @@ export const migrateDatabaseV5ToV6 = async (
       return anchors;
     });
   } catch (error) {
-    throw new TypeError("BLOCK_UNPROVABLE: cannot establish SQLite v6 Run provenance. Preserve the prior installation and restore original evidence. " + String(error), { cause: error });
+    throw new TypeError(
+      "BLOCK_UNPROVABLE: cannot establish SQLite v6 Run provenance. Preserve the prior installation and restore original evidence. " +
+        String(error),
+      { cause: error },
+    );
   }
 };
 

@@ -22,7 +22,13 @@ import {
 import { saveArtifactContent as writeArtifactContent, recoverArtifactSaveUnlocked } from "./artifact-commands.ts";
 import { stageSaveTargetPath } from "./stage-save.ts";
 import { signOffWorkItem as commitSignOffWorkItem } from "./approval-authority.ts";
-import { currentApprovalForWorkItem, currentLifecycleArtifacts, getArtifact, getWorkItem, staleAuthorityOwnerForFailure } from "./authority.ts";
+import {
+  currentApprovalForWorkItem,
+  currentLifecycleArtifacts,
+  getArtifact,
+  getWorkItem,
+  staleAuthorityOwnerForFailure,
+} from "./authority.ts";
 import { candidateReviewObservationBlocksAdmission } from "./candidate-proof.ts";
 import { continuationForRunningTask, executePostSignoffRun, startEligibleTask } from "./execution.ts";
 import { resumeWorkItemUnlocked } from "./execution-actions.ts";

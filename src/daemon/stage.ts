@@ -1240,7 +1240,10 @@ const prepareStageRunUnlocked = async (
     const contextState = await resolveStageContextState(runtime, workItem, targetStage, true, producingOutput);
     if (contextState.staleStage !== null || contextState.context.contextHash !== context.contextHash)
       throw new TypeError("stage authority changed during Start preparation");
-    if (retainedBinding === null && readAgentInstructionsState(runtime.stateRoot).sha256 !== binding.configurationSha256)
+    if (
+      retainedBinding === null &&
+      readAgentInstructionsState(runtime.stateRoot).sha256 !== binding.configurationSha256
+    )
       throw new TypeError("Project instructions changed during stage admission");
     if (hold !== null)
       withTransaction(runtime.database, () => {
@@ -1676,7 +1679,10 @@ const requireRetainedStageMethod = async (runtime: CoordinatorRuntime, workItem:
   if (run.workItemId !== workItem.id || run.stage !== workItem.stage || !isPreSignoffStage(run.stage))
     throw new TypeError("retained stage method requires its current WorkItem owner");
   const method = resolveBoundInstructionMethod(runtime, run, null, {
-    kind: workItemKindForSchema(workItem.schemaId), stage: run.stage, role: "STAGE", qa: false,
+    kind: workItemKindForSchema(workItem.schemaId),
+    stage: run.stage,
+    role: "STAGE",
+    qa: false,
   });
   await requireStageMethodAvailable(runtime, workItem, method);
 };
@@ -1723,9 +1729,13 @@ const submitRunInputUnlocked = async (
     );
     if (refusal !== null) throw new TypeError(refusal);
     const currentWorkItem = getWorkItem(runtime, currentRun.workItemId);
-    if (runtime.schedulerStopped || canonicalJson(run) !== canonicalJson(currentRun) ||
-        canonicalJson(workItem) !== canonicalJson(currentWorkItem) ||
-        currentWorkItem.stage !== currentRun.stage || currentWorkItem.status !== "ACTIVE") {
+    if (
+      runtime.schedulerStopped ||
+      canonicalJson(run) !== canonicalJson(currentRun) ||
+      canonicalJson(workItem) !== canonicalJson(currentWorkItem) ||
+      currentWorkItem.stage !== currentRun.stage ||
+      currentWorkItem.status !== "ACTIVE"
+    ) {
       throw new TypeError("WorkItem lifecycle changed before human input commit");
     }
     if (currentRun.status === "WAITING_FOR_INPUT") {
@@ -1812,8 +1822,7 @@ export const submitStageDecision = (
       throw new TypeError("retained continuation owns acceptance");
     const run = getRun(runtime, command.expectedRunId);
     if (run.workItemId !== owner.id) throw new TypeError("stage decision belongs to another WorkItem");
-    if (historicalAnchor(runtime, run) !== null)
-      historicalInspectionUnavailable("a converted Run is read-only");
+    if (historicalAnchor(runtime, run) !== null) historicalInspectionUnavailable("a converted Run is read-only");
     // Human consent is independent of live provider availability. The
     // conformance successor performs its own catalog check before admission.
     if (command.decision.tag === "ACCEPT") readInstructionBindingRoot(runtime, run, null);

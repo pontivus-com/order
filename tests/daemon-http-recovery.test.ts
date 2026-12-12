@@ -134,7 +134,7 @@ describe("daemon control plane", () => {
   it("reconciles orphan candidate evidence before charging interruption recovery", async () => {
     const repository = createRepository();
     const state = tempDir("order-daemon-orphan-candidate-");
-    const output = await runScenario<OrphanCandidateOutput>("orphan-candidate", [repository, state]);
+    const output = await runScenario<OrphanCandidateOutput>("orphan-candidate", [repository, state], providerEnvironment(createFakeOpenCode("fix"), state));
 
     expect(output).toEqual({
       status: "COMPLETED",
@@ -422,7 +422,7 @@ describe("daemon control plane", () => {
     // P6 §34.5: the exact canonical Project blocker is the HTTP code, not a
     // generic conflict inferred from the refusal message.
     expect(output.startACode).toBe("PROJECT_MODEL_UNAVAILABLE");
-    expect(output.startAMessage).toContain("PROJECT_MODEL_UNAVAILABLE");
+    expect(output.startAMessage).toBe("Select an available model in Project configuration");
     expect(output.startAUnchanged).toBe(true);
     expect(output.startAAfterStatus).toBe(201);
     expect(output.startBStatus).toBe(201);

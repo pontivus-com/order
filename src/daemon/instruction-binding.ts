@@ -489,7 +489,8 @@ export const assertProviderProjectModel = (
   if (
     canonicalJson(method.model) !== canonicalJson(selectedModel.model) ||
     projectOriginToInstructionOrigin(method.modelOrigin) !== selectedModel.origin
-  ) throw new TypeError("provider model is not the exact ordinary or QA selection for this Run");
+  )
+    throw new TypeError("provider model is not the exact ordinary or QA selection for this Run");
   return project;
 };
 

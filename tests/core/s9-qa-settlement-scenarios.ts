@@ -46,7 +46,7 @@ import {
   observeCandidateReviewEvents,
   runCoordinatorTick,
 } from "../../src/daemon/coordinator.ts";
-import { createExecutionRun } from "../../src/daemon/execution.ts";
+import { createExecutionRun, prepareExecutionBinding } from "../../src/daemon/execution.ts";
 import {
   settleCandidateVerification,
   type QaVerificationResumeCommand,
@@ -67,6 +67,7 @@ import {
 import {
   conformStage,
   openAuthenticatedDaemon,
+  ensureFixtureProjectSettings,
   prepareSignoffFixture,
   seedCandidateFixture,
   signOffFixture,
@@ -105,6 +106,7 @@ const openRuntime = (
   stateRoot: string,
 ): { database: Database; runtime: CoordinatorRuntime } => {
   process.env.PONTIVUS_ORDER_STATE_ROOT = stateRoot;
+  ensureFixtureProjectSettings(stateRoot, repositoryRoot);
   const database = openOrderDatabase(stateRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
     version: 5,
@@ -360,7 +362,7 @@ const legacySettlement = async (args: ScenarioArgs): Promise<void> => {
     "REVIEWER",
     seeded.candidateRecordedEventId,
     context.contextHash,
-    true,
+    await prepareExecutionBinding(runtime, workItem, running, approval, "REVIEWER", true),
   );
   legacy(4, { tag: "REVIEW_STARTED", submissionId: submission.id, runId: replay.id }, null);
   const evidence = writeRunEvidence(

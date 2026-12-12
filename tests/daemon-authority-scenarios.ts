@@ -112,7 +112,7 @@ import {
   submitRunInput,
 } from "../src/daemon/coordinator.ts";
 import { pendingStageEntry, stageEntryHistory } from "../src/daemon/run-history.ts";
-import { createExecutionRun } from "../src/daemon/execution.ts";
+import { createExecutionRun, prepareExecutionBinding } from "../src/daemon/execution.ts";
 import { executionPrompt } from "../src/daemon/execution-turn.ts";
 import {
   projectInstructionModelReadiness,
@@ -2201,6 +2201,7 @@ const producingAuthorityScenario = async (args: ScenarioArgs): Promise<void> => 
       title: "producing authority",
       concernIds: [],
     });
+    promoteIdeaToR1(database, created.id);
     const work = getWorkItem(runtime, created.id);
     const outputPath = workItemDocumentPath("docs/order/work-items", work.id, "R1");
     mkdirSync(dirname(join(repositoryRoot, outputPath)), { recursive: true });
@@ -2215,17 +2216,59 @@ const producingAuthorityScenario = async (args: ScenarioArgs): Promise<void> => 
     writeFileSync(join(dirname(binary), "binding-id"), artifact.id);
     const initial = await resolveStageContextState(runtime, work, "R1");
     const candidate = await resolveStageContextState(runtime, work, "R1", false, artifact);
-    const settle = async (expectedTerminalRunId?: Run["id"]) => {
-      // After a terminal predecessor, Start is only admitted through the exact
-      // linked recovery path; a second ordinary Start is no longer a fixture.
-      const run = expectedTerminalRunId === undefined
-        ? await startStageRun(runtime, work.id, "INTERACTIVE")
-        : await startStageRun(runtime, work.id, { mode: "INTERACTIVE", expectedTerminalRunId });
-      await Promise.all([...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)));
+    // Only a persisted adoption can offer a draft for productive completion.
+    const lines = readFileSync(join(repositoryRoot, outputPath), "utf8").trimEnd().split("\n");
+    const stamp = nowIsoDateTime();
+    const predecessor = insertRun(runtime, {
+      id: newRunId(),
+      workItemId: work.id,
+      executionTaskId: null,
+      stage: "R1",
+      mode: "INTERACTIVE",
+      role: "STAGE",
+      triggerEventId: null,
+      status: "RUNNING",
+      attempt: 1,
+      baselineCommit: await resolveHeadCommit(repositoryRoot),
+      contextHash: initial.context.contextHash,
+      providerSessionId: null,
+      terminalClassification: null,
+      startedAt: stamp,
+      endedAt: null,
+    });
+    appendRunEvent(runtime, predecessor.id, {
+      tag: "STAGE_STARTED",
+      stage: "R1",
+      mode: "INTERACTIVE",
+      contextHash: predecessor.contextHash,
+    });
+    const proposal = appendRunEvent(runtime, predecessor.id, {
+      tag: "ARTIFACT_PROPOSAL_CREATED",
+      targetPath: outputPath,
+      baseSha256: null,
+      role: "R1",
+      authorityLayer: null,
+      unifiedDiff: `--- /dev/null\n+++ b/${outputPath}\n@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => "+" + line).join("\n")}\n`,
+      rationale: "existing admitted output",
+    });
+    appendRunEvent(runtime, predecessor.id, {
+      tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
+      proposalEventId: proposal.id,
+    });
+    appendRunEvent(runtime, predecessor.id, {
+      tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
+      proposalEventId: proposal.id,
+      disposition: "ADOPTED",
+      adoptedArtifactRefId: artifact.id,
+    });
+    updateRun(runtime, predecessor.id, { status: "CANCELLED", endedAt: nowIsoDateTime() });
+    const settle = async (expectedTerminalRunId: Run["id"]) => {
+      const run = await startStageRun(runtime, work.id, { mode: "INTERACTIVE", expectedTerminalRunId });
+      await Promise.all([...runtime.stageTurnTasks.values()]);
       await waitForExecutionDrains(runtime);
       return { run: getRun(runtime, run.id), events: listRunEvents(runtime, run.id) };
     };
-    const first = await settle();
+    const first = await settle(predecessor.id);
     const second = await settle(first.run.id);
     const current = getWorkItem(runtime, work.id);
     const downstream = await resolveStageContextState(runtime, current, "R2", false);
@@ -2982,7 +3025,7 @@ const retainedLegacyRoleScenario = async (args: ScenarioArgs): Promise<void> => 
   const config = registerStrictFixtureState(stateRoot, repositoryRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, config);
   const { canonicalTasksForApproval } = await import("../src/daemon/approval-authority.ts");
-  const { createExecutionRun } = await import("../src/daemon/execution.ts");
+
   const { resolveTaskInstructionMethods } = await import("../src/core/agent-instructions.ts");
   const { readAgentInstructionsState } = await import("../src/shell/agent-instructions-config.ts");
   const { canonicalJson: canonical } = await import("../src/core/canonical.ts");
@@ -3108,20 +3151,29 @@ const retainedLegacyRoleScenario = async (args: ScenarioArgs): Promise<void> => 
       formatRepairAttempted: false,
       formatRepairSucceeded: null,
     };
-    const admit = (target: CoordinatorRuntime, role: ExecutionRole, triggerId: string | null = null) =>
-      withTransaction(database, () =>
-        createExecutionRun(target, owner, task, approval, role, triggerId, root.contextHash, false),
+    const admit = async (target: CoordinatorRuntime, role: ExecutionRole, triggerId: string | null = null) => {
+      const bind = await prepareExecutionBinding(target, owner, task, approval, role, false);
+      return withTransaction(database, () =>
+        createExecutionRun(target, owner, task, approval, role, triggerId, root.contextHash, bind),
       );
+    };
     const retire = (run: { id: string }, status: "CANCELLED" | "BLOCKED" = "CANCELLED") =>
       updateRun(runtime, run.id, { status, endedAt: nowIsoDateTime(), terminalClassification: null });
     retire(root);
     const withoutProofBefore = JSON.stringify(listRuns(runtime, work.id));
     const unprovedRefused = await refusesAsync(async () => {
-      admit(edited, "BUILDER");
+      await admit(edited, "BUILDER");
     });
     const rollbackUnchanged = withoutProofBefore === JSON.stringify(listRuns(runtime, work.id));
     recordProviderDiagnostics(runtime, root.id, diag, null);
-    const builder = admit(edited, "BUILDER");
+    // The retained assignment must also be available in the provider catalog.
+    const binary = requireArg(args, 2);
+    const provider = readFileSync(binary, "utf8");
+    const catalog = "data: [{ ...model, enabled: true }]";
+    if (!provider.includes(catalog)) throw new Error("missing fixture model catalog");
+    writeFileSync(binary, provider.replace(catalog,
+      `data: [{ ...model, enabled: true }, { ...model, id: ${JSON.stringify(originalModel.id)}, enabled: true }]`));
+    const builder = await admit(edited, "BUILDER");
     const builderSelection = resolveRetainedModelForRun(edited, builder, approval.id, key("BUILDER"));
     retire(builder);
     const patch = writeRunEvidence(runtime, builder.id, "candidate.patch", new Uint8Array(), "text/plain");
@@ -3130,10 +3182,10 @@ const retainedLegacyRoleScenario = async (args: ScenarioArgs): Promise<void> => 
       patch,
       changedPaths: [],
     });
-    const reviewer = admit(runtime, "REVIEWER", candidate.id);
+    const reviewer = await admit(runtime, "REVIEWER", candidate.id);
     const reviewerSelection = resolveRetainedModelForRun(runtime, reviewer, approval.id, key("REVIEWER"));
     retire(reviewer);
-    const retry = admit(edited, "REVIEWER", candidate.id);
+    const retry = await admit(edited, "REVIEWER", candidate.id);
     const retrySelection = resolveRetainedModelForRun(edited, retry, approval.id, key("REVIEWER"));
     const readiness = projectInstructionModelReadiness(edited, methodConfig.configuration, {
       projectId: owner.projectId,

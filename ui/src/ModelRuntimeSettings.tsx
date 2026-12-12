@@ -126,8 +126,12 @@ export const ModelRuntimeSettings = ({
       ? null
       : exactInstalledProject(configQuery.data.config, repositoriesQuery.data, projectId, repositoryRoot);
   const exactProject = installed?.status === "READY" ? installed : null;
-  const editable = exactProject !== null && config !== null && !stateQuery.isError &&
-    !repositoriesQuery.isError && !configQuery.isError;
+  const editable =
+    exactProject !== null &&
+    config !== null &&
+    !stateQuery.isError &&
+    !repositoriesQuery.isError &&
+    !configQuery.isError;
 
   const [selection, setSelection] = useState("");
   const [loadedSha, setLoadedSha] = useState<Sha256 | null>(null);

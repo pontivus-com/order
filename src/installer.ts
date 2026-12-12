@@ -492,8 +492,13 @@ const configureOrder = async (
       if (publication.instructions?.snapshot.original != null)
         setupModule.readInstalledInstructionsForInstall(locations.stateRoot);
       return {
-        converted: false, configConverted: false, legacyV2Config: null, roots: [],
-        legacyModel: null, legacyReferenceRoots: [], instructions: null,
+        converted: false,
+        configConverted: false,
+        legacyV2Config: null,
+        roots: [],
+        legacyModel: null,
+        legacyReferenceRoots: [],
+        instructions: null,
       };
     } catch {
       return (await converter()).convertLegacyStateForInstall({
@@ -505,12 +510,18 @@ const configureOrder = async (
     }
   };
   const conversion = await configure().catch((error: unknown) => {
-    throw new TypeError("BLOCK_UNPROVABLE: preserve original configuration and instructions. " + String(error), { cause: error });
+    throw new TypeError("BLOCK_UNPROVABLE: preserve original configuration and instructions. " + String(error), {
+      cause: error,
+    });
   });
   if (conversion.configConverted)
-    process.stdout.write(`Configuration preimage: ${publication.snapshot.recoveryPath} SHA-256 ${publication.snapshot.original?.sha256}\n`);
+    process.stdout.write(
+      `Configuration preimage: ${publication.snapshot.recoveryPath} SHA-256 ${publication.snapshot.original?.sha256}\n`,
+    );
   if (conversion.instructions !== null)
-    process.stdout.write(`Review original workflows and models at ${publication.instructions?.snapshot.recoveryPath} SHA-256 ${conversion.instructions.expectedSha256}\n`);
+    process.stdout.write(
+      `Review original workflows and models at ${publication.instructions?.snapshot.recoveryPath} SHA-256 ${conversion.instructions.expectedSha256}\n`,
+    );
   const databaseModule = (await import(
     pathToFileURL(join(locations.installRoot, "app", "src", "shell", "installer-database.ts")).href
   )) as typeof import("./shell/installer-database.ts");
@@ -522,13 +533,17 @@ const configureOrder = async (
     if (conversion.legacyV2Config !== null && databaseVersion !== 2 && databaseVersion !== null)
       throw new TypeError("WorkItem source configuration does not match the database version");
     if (databaseVersion === 5) {
-      const roots = conversion.configConverted ? conversion.roots :
-        publication.snapshot.original === null ? [] :
-          setupModule.readInstalledOrderConfigForInstall(locations.stateRoot).repositoryRoots;
+      const roots = conversion.configConverted
+        ? conversion.roots
+        : publication.snapshot.original === null
+          ? []
+          : setupModule.readInstalledOrderConfigForInstall(locations.stateRoot).repositoryRoots;
       await (await converter()).preflightDatabaseV5(locations.stateRoot, roots, onIncompleteDatabaseInspection);
     }
   } catch (error) {
-    throw new TypeError("BLOCK_UNPROVABLE: preserve original database and Run evidence. " + String(error), { cause: error });
+    throw new TypeError("BLOCK_UNPROVABLE: preserve original database and Run evidence. " + String(error), {
+      cause: error,
+    });
   }
   let selectedProject: import("./shell/project.ts").ConfiguredProject | undefined;
   const code = await setupModule.runInstallerGuidedSetup(
@@ -547,12 +562,22 @@ const configureOrder = async (
           instructions: conversion.instructions,
         }
       : null,
-    (project) => { selectedProject = project; },
+    (project) => {
+      selectedProject = project;
+    },
   );
   if (code !== 0) fail("Order guided configuration did not complete");
   const currentConfig = setupModule.readInstalledOrderConfigForInstall(locations.stateRoot);
   if (currentConfig.version !== 5) fail("installer requires the current v5 OrderConfig");
-  return { setupModule, converter, conversion, currentConfig, selectedProject, databaseModule, databaseVersion } as const;
+  return {
+    setupModule,
+    converter,
+    conversion,
+    currentConfig,
+    selectedProject,
+    databaseModule,
+    databaseVersion,
+  } as const;
 };
 
 // Invocation-local proof shared by installer-owned regular file effects.
@@ -1548,9 +1573,11 @@ export const runInstaller = async (
     databaseCandidates = sqliteUpgradeModule.observeInstallerDatabaseCandidates(databaseCustody, false);
     sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, true);
     const version = configuredSetup.databaseVersion;
-    if (version === null || version === 6
-      ? databaseArchive !== null
-      : !databaseArchive?.suffix.startsWith(`.legacy-v${version}.`))
+    if (
+      version === null || version === 6
+        ? databaseArchive !== null
+        : !databaseArchive?.suffix.startsWith(`.legacy-v${version}.`)
+    )
       throw new TypeError("BLOCK_UNPROVABLE: database version changed after installer preflight");
     if (databaseArchive !== null) {
       process.stdout.write(
@@ -1648,7 +1675,9 @@ export const runInstaller = async (
       databaseCandidateEffectsStarted = true;
       // The converter owns the one-way historical SHA anchor materialization.
       await (await configuredSetup.converter()).migrateDatabaseV5ToV6(
-        databaseArchive, databaseWriterBaseline, observeMigrationFile,
+        databaseArchive,
+        databaseWriterBaseline,
+        observeMigrationFile,
       );
       databaseCandidates = sqliteUpgradeModule.observeInstallerDatabaseCandidates(
         databaseCustody,
@@ -1697,16 +1726,18 @@ export const runInstaller = async (
       databaseWriterBaseline,
     );
     sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, false);
-    process.stdout.write(databaseArchive === null
-      ? "Order database: RETAIN_CURRENT\n"
-      : "Order database: CONVERT_PROVED\n");
+    process.stdout.write(
+      databaseArchive === null ? "Order database: RETAIN_CURRENT\n" : "Order database: CONVERT_PROVED\n",
+    );
     if (established) {
       await configuredSetup.setupModule.reportEstablishedInstallerReadiness(runtimeEnvironment(locations), (value) =>
         process.stdout.write(value),
       );
-    } else await configuredSetup.setupModule.requireFreshInstallerReadiness(
-      runtimeEnvironment(locations), configuredSetup.selectedProject,
-    );
+    } else
+      await configuredSetup.setupModule.requireFreshInstallerReadiness(
+        runtimeEnvironment(locations),
+        configuredSetup.selectedProject,
+      );
 
     // Readiness is an observation of the admitted deployment, not permission
     // to publish a marker into a replacement directory or changed unit/config.

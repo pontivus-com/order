@@ -1,4 +1,4 @@
-import { serveScenarios } from "./daemon-fixtures.ts";
+import { ensureFixtureProjectSettings, serveScenarios } from "./daemon-fixtures.ts";
 /**
  * Bun-only scenario child for the daemon HTTP recovery / control-plane proof.
  * Every value printed here is a canonical fact or id read back from production
@@ -19,7 +19,7 @@ import { saveArtifactContent as saveArtifactContentCommand } from "../src/daemon
 import { approvalContext, listExecutionTasks } from "../src/daemon/approval-authority.ts";
 import { currentFileArtifact, resolveStageContextState } from "../src/daemon/authority.ts";
 import { workspaceForRun } from "../src/daemon/execution-candidate.ts";
-import { createExecutionRun } from "../src/daemon/execution.ts";
+import { createExecutionRun, prepareExecutionBinding } from "../src/daemon/execution.ts";
 import { recordInstructionBinding } from "../src/daemon/instruction-binding.ts";
 import { settleCandidateVerification } from "../src/daemon/qa-settlement.ts";
 import { cancelRun } from "../src/daemon/run-control.ts";
@@ -27,7 +27,7 @@ import { writeRunEvidence } from "../src/daemon/run-evidence.ts";
 import { appendRunEvent, insertRun, stopActiveProvider, updateRun } from "../src/daemon/run.ts";
 import { createCoordinatorRuntime, createCoordinatorRuntimeOwner, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
 import { classifyHttpFailure, resolveDaemonBind, startDaemonServer } from "../src/daemon/server.ts";
-import { setProjectModel } from "../src/daemon/settings.ts";
+import { saveAgentInstructionsExpected } from "../src/daemon/settings.ts";
 import { projectProductiveBlockers } from "../src/daemon/settings-readiness.ts";
 import {
   createWorkItem,
@@ -82,7 +82,7 @@ import {
   FIXTURE_PROJECT_B_ID,
   providerEnvironment,
 } from "./daemon-support.ts";
-import { readAgentInstructionsState, writeAgentInstructionsExpected } from "../src/shell/agent-instructions-config.ts";
+import { readAgentInstructionsState } from "../src/shell/agent-instructions-config.ts";
 import { readOrderConfigState, writeOrderConfig } from "../src/shell/config.ts";
 
 // ---------------------------------------------------------------------------
@@ -340,38 +340,6 @@ const firstEvent = (runtime: CoordinatorRuntime, runId: RunId): unknown => {
 };
 
 const providerRef: OpenCodeModelRef = { providerID: "opencode", id: "glm-5.3-flash-free" };
-
-/** P6 §35.12: give the shared `fixture` Project one current v3 settings row
- * through the one expected-SHA writer. These scenarios predate the strict root
- * fence; without a proved row the pure selector and strict admission correctly
- * refuse, so the fixture — not the product — must be brought forward. */
-const ensureFixtureProjectSettings = (stateRoot: string, repositoryRoot: string): void => {
-  const current = readAgentInstructionsState(stateRoot);
-  const already = current.configuration.projectSettings.some(
-    (row) => row.projectId === "fixture" && row.repositoryRoot === repositoryRoot,
-  );
-  if (already) return;
-  const next = AgentInstructionsConfigV3Schema.parse({
-    ...current.configuration,
-    projectSettings: [
-      ...current.configuration.projectSettings.filter(
-        (row) => !(row.projectId === "fixture" && row.repositoryRoot === repositoryRoot),
-      ),
-      {
-        projectId: "fixture",
-        repositoryRoot,
-        defaultModel: providerRef,
-        assignmentOverrides: [],
-        assignmentModels: [],
-        promptOverrides: [],
-        skillOverrides: [],
-      },
-    ],
-  });
-  if (writeAgentInstructionsExpected(stateRoot, current.sha256, next) === null) {
-    throw new TypeError("fixture Project settings write was stale");
-  }
-};
 
 const openRuntime = (
   repositoryRoot: string,
@@ -759,7 +727,10 @@ const orphanCandidate = async (repository: string, state: string): Promise<void>
     setExecutionTaskState(database, task.id, "RUNNING");
     const runningTask = { ...task, state: "RUNNING" as const };
     const context = await approvalContext(runtime, approval, runningTask, "BUILDER");
-    const run = createExecutionRun(runtime, getWorkItem(runtime, work.id), runningTask, approval, "BUILDER", null, context.contextHash);
+    const run = createExecutionRun(
+      runtime, getWorkItem(runtime, work.id), runningTask, approval, "BUILDER", null, context.contextHash,
+      await prepareExecutionBinding(runtime, getWorkItem(runtime, work.id), runningTask, approval, "BUILDER", false),
+    );
     const workspace = workspaceForRun(runtime, run.id);
     await createFreshCheckout(repository, workspace, approval.baselineCommit);
     writeFileSync(join(workspace, "src", "target.ts"), "recovered candidate\n");
@@ -1749,14 +1720,22 @@ const settingsReadinessHttp = async (repositoryA: string, repositoryB: string, s
       // Deliberate exact-Project model configuration makes the same Research
       // operation admissible; B was never touched by A's failure or repair.
       const beforeSave = readAgentInstructionsState(stateRoot);
-      const saved = await setProjectModel(daemon.owner, {
-        projectId: FIXTURE_PROJECT_A_ID,
-        repositoryRoot: repositoryA,
-        expectedInstructionSha256: beforeSave.sha256,
-        defaultModel: providerRef,
-        assignmentModels: [
-          { kind: "CHANGE", stage: "R1", role: "STAGE", qa: false, model: providerRef },
-        ],
+      const saved = await saveAgentInstructionsExpected(daemon.owner, {
+        expectedSha256: beforeSave.sha256,
+        configuration: AgentInstructionsConfigV3Schema.parse({
+          ...beforeSave.configuration,
+          projectSettings: beforeSave.configuration.projectSettings.map((row) =>
+            row.projectId === FIXTURE_PROJECT_A_ID && row.repositoryRoot === repositoryA
+              ? {
+                  ...row,
+                  defaultModel: providerRef,
+                  assignmentModels: [
+                    { kind: "CHANGE", stage: "R1", role: "STAGE", qa: false, model: providerRef },
+                  ],
+                }
+              : row,
+          ),
+        }),
       });
       if (saved.sha256 === beforeSave.sha256) throw new TypeError("Project model configuration did not persist");
       const startAAfterResponse = await daemon.send("POST", `/api/work-items/${workA.id}/runs`, {

@@ -344,8 +344,11 @@ export const requireInstallerSnapshotCustody = (
 ): void => {
   requireInstallerConfigIdentity(snapshot.target, published ?? snapshot.original);
   if (snapshot.original !== null) {
-    if (!snapshot.recoveryPath || !snapshot.recoveryIdentity ||
-        snapshot.original.sha256 !== snapshot.recoveryIdentity.sha256)
+    if (
+      !snapshot.recoveryPath ||
+      !snapshot.recoveryIdentity ||
+      snapshot.original.sha256 !== snapshot.recoveryIdentity.sha256
+    )
       throw new TypeError("installer recovery copy lacks its original digest");
     requireInstallerConfigIdentity(snapshot.recoveryPath, snapshot.recoveryIdentity);
   }

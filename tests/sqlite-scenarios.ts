@@ -294,7 +294,7 @@ const v2Migrate = async (root: string): Promise<void> => {
   idb.migrateOrderDatabaseV2ToV3(root, paths, new Map([[work, true]]));
   idb.migrateOrderDatabaseV3ToV4(archive, idb.observeInstallerDatabaseCandidates(archive, true, undefined, true));
   idb.migrateOrderDatabaseV4ToV5(archive, idb.observeInstallerDatabaseCandidates(archive, true, undefined, true));
-  idb.migrateOrderDatabaseV5ToV6(archive, idb.observeInstallerDatabaseCandidates(archive, true, undefined, true), new Map());
+  idb.migrateOrderDatabaseV5ToV6(archive, idb.observeInstallerDatabaseCandidates(archive, true, undefined, true), () => new Map());
   const migrated = s.openOrderDatabase(root);
   const version = integer(asRow(migrated.query("PRAGMA user_version").get()), "user_version");
   const sourcePath = text(
@@ -367,7 +367,7 @@ const v3Candidate = async (root: string): Promise<void> => {
   const prepared = idb.observeInstallerDatabaseCandidates(archive, false);
   idb.migrateOrderDatabaseV3ToV4(archive, prepared);
   idb.migrateOrderDatabaseV4ToV5(archive, idb.observeInstallerDatabaseCandidates(archive, true, undefined, true));
-  idb.migrateOrderDatabaseV5ToV6(archive, idb.observeInstallerDatabaseCandidates(archive, true, undefined, true), new Map());
+  idb.migrateOrderDatabaseV5ToV6(archive, idb.observeInstallerDatabaseCandidates(archive, true, undefined, true), () => new Map());
   const migrated = s.openOrderDatabase(root);
   const preserved = JSON.stringify(migrated.query("SELECT * FROM workItems").all()) === JSON.stringify(prior);
   const events = integer(asRow(migrated.query("SELECT count(*) AS count FROM candidateReviewEvents").get()), "count");
@@ -522,7 +522,7 @@ const v4Mixed = async (root: string, fixtures: readonly string[]): Promise<void>
   const archive = idb.prepareOrderDatabaseForInstall(root);
   if (!archive || !archive.suffix.startsWith(".legacy-v4.")) throw Error("genuine v4 not archived");
   idb.migrateOrderDatabaseV4ToV5(archive, idb.observeInstallerDatabaseCandidates(archive, false));
-  idb.migrateOrderDatabaseV5ToV6(archive, idb.observeInstallerDatabaseCandidates(archive, true, undefined, true), new Map());
+  idb.migrateOrderDatabaseV5ToV6(archive, idb.observeInstallerDatabaseCandidates(archive, true, undefined, true), () => new Map());
   const migrated = s.openOrderDatabase(root);
   const rowsPreserved = canonical(before) === canonical(snapshot(migrated));
   const version = integer(asRow(migrated.query("PRAGMA user_version").get()), "user_version");

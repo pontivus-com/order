@@ -118,6 +118,7 @@ import {
 import {
   continuationForRunningTask,
   createExecutionRun,
+  prepareExecutionBinding,
   executePostSignoffRun,
   refillApprovalOrder,
   startEligibleTask,
@@ -1736,7 +1737,10 @@ const gateFenceScenario = async (args: ScenarioArgs): Promise<void> => {
     const running = (await canonicalTasksForApproval(runtime, approval))[0];
     if (running === undefined) throw new Error("running task missing");
     const builderContext = await approvalContext(runtime, approval, running, "BUILDER");
-    const builder = createExecutionRun(runtime, workItem, running, approval, "BUILDER", null, builderContext.contextHash);
+    const builder = createExecutionRun(
+      runtime, workItem, running, approval, "BUILDER", null, builderContext.contextHash,
+      await prepareExecutionBinding(runtime, workItem, running, approval, "BUILDER", false),
+    );
     const patch = writeRunEvidence(
       runtime, builder.id, "candidate/patch.diff", new TextEncoder().encode("fixed\n"), "text/x-diff",
     );
@@ -1745,7 +1749,10 @@ const gateFenceScenario = async (args: ScenarioArgs): Promise<void> => {
     });
     updateRun(runtime, builder.id, { status: "COMPLETED", endedAt: nowIsoDateTime() });
     const reviewerContext = await approvalContext(runtime, approval, running, "REVIEWER");
-    const run = createExecutionRun(runtime, workItem, running, approval, "REVIEWER", candidateState.id, reviewerContext.contextHash);
+    const run = createExecutionRun(
+      runtime, workItem, running, approval, "REVIEWER", candidateState.id, reviewerContext.contextHash,
+      await prepareExecutionBinding(runtime, workItem, running, approval, "REVIEWER", false),
+    );
     const workspace = workspaceForRun(runtime, run.id);
     await createFreshCheckout(repositoryRoot, workspace, approval.baselineCommit);
     const signed = (await signedManifestForClosure(

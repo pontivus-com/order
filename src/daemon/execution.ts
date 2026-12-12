@@ -107,15 +107,23 @@ export const prepareExecutionBinding = async (
   const kind = workItemKindForSchema(workItem.schemaId);
   const key = { kind, stage: "EXECUTION" as const, role, qa };
   const requireOwner = (run: Run) => {
-    if (runtime.schedulerStopped || run.workItemId !== workItem.id || run.executionTaskId !== task.id ||
-        run.baselineCommit !== approval.baselineCommit || run.role !== role ||
-        canonicalJson(runHistoryForTask(runtime, task.id).filter((value) => value.id !== run.id)) !== canonicalJson(history))
+    if (
+      runtime.schedulerStopped ||
+      run.workItemId !== workItem.id ||
+      run.executionTaskId !== task.id ||
+      run.baselineCommit !== approval.baselineCommit ||
+      run.role !== role ||
+      canonicalJson(runHistoryForTask(runtime, task.id).filter((value) => value.id !== run.id)) !==
+        canonicalJson(history)
+    )
       throw new TypeError("execution binding owner changed during admission");
   };
   if (root !== null) {
     const retained = readInstructionBindingRoot(runtime, root.root, approval.id);
-    const method = retained.methods.find((candidate) =>
-      candidate.kind === kind && candidate.stage === "EXECUTION" && candidate.role === role && candidate.qa === qa);
+    const method = retained.methods.find(
+      (candidate) =>
+        candidate.kind === kind && candidate.stage === "EXECUTION" && candidate.role === role && candidate.qa === qa,
+    );
     if (!method) throw new TypeError("retained root has no admitted Project-qualified role method");
     await requireAvailableProjectModel(runtime, method.model);
     return (run) => {
@@ -140,19 +148,26 @@ export const prepareExecutionBinding = async (
       throw new TypeError("historical execution recovery budget exhausted");
     // Ordinary Resume returns a resolved terminal block to TODO. QA and
     // continuation failures require their own explicit successor entitlement.
-    if (admission === "REFILL" && (
-      task.state !== "TODO" || role !== "BUILDER" || qa ||
-      !executionBlockerResolved({ taskId: task.id, history, materialFresh: true }) ||
-      latest.some((entry) => entry.event.tag === "EXECUTION_CONTINUATION_FAILED") ||
-      linkedSubmission(last, history, events, loadCandidateReviewEvents(runtime.database, approval.id)) !== null
-    ))
+    if (
+      admission === "REFILL" &&
+      (task.state !== "TODO" ||
+        role !== "BUILDER" ||
+        qa ||
+        !executionBlockerResolved({ taskId: task.id, history, materialFresh: true }) ||
+        latest.some((entry) => entry.event.tag === "EXECUTION_CONTINUATION_FAILED") ||
+        linkedSubmission(last, history, events, loadCandidateReviewEvents(runtime.database, approval.id)) !== null)
+    )
       throw new TypeError("historical predecessor does not admit ordinary refill");
   }
   const instructions = readAgentInstructionsState(runtime.stateRoot);
   const concernIds = task.concernIds ?? [];
   const methods = resolveTaskInstructionMethods({
-    config: instructions.configuration, kind, projectId: workItem.projectId,
-    repositoryRoot: workItem.repositoryRoot, concernIds, sha256Text,
+    config: instructions.configuration,
+    kind,
+    projectId: workItem.projectId,
+    repositoryRoot: workItem.repositoryRoot,
+    concernIds,
+    sha256Text,
   }).map((method) => toProjectMethod(method, workItem, concernIds));
   const selected = methods.find((method) => method.role === role && method.qa === qa);
   if (!selected) throw readinessFailure("PROJECT_MODEL_REQUIRED", "Select an execution model for this Project");
@@ -682,9 +697,8 @@ export const startEligibleTask = async (
     if (workItem.status !== "ACTIVE" || currentApprovalForWorkItem(runtime, workItem.id)?.id !== approval.id) continue;
     if (workItem.stage === "AWAITING_ACCEPTANCE") {
       const history = loadCandidateReviewEvents(runtime.database, approval.id);
-      const queuedEntry = history.findLast(
-        (value) => value.event.tag === "QA_REVIEW_REQUESTED" || value.event.tag === "SUBMIT",
-      ) ?? null;
+      const queuedEntry =
+        history.findLast((value) => value.event.tag === "QA_REVIEW_REQUESTED" || value.event.tag === "SUBMIT") ?? null;
       if (
         queuedEntry === null ||
         history.some((value) => value.event.tag === "REVIEW_COMPLETED" && value.event.submissionId === queuedEntry.id)
@@ -743,7 +757,12 @@ export const startEligibleTask = async (
         let bind: (run: Run) => void;
         try {
           bind = await prepareExecutionBinding(
-            runtime, workItem, task, approval, "REVIEWER", true,
+            runtime,
+            workItem,
+            task,
+            approval,
+            "REVIEWER",
+            true,
             queuedEntry.event.tag === "SUBMIT" && queuedEntry.actor !== null ? "SUBMIT" : "AUTOMATIC",
           );
           context = await prepareQueuedCandidateReviewContext(runtime, proof, queued);

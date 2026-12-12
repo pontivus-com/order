@@ -1,10 +1,4 @@
-import {
-  type EvidenceRef,
-  type Run,
-  type RunEvent,
-  type RunEventPayload,
-  type RunId,
-} from "../core/contracts.ts";
+import type { EvidenceRef, Run, RunEvent, RunEventPayload, RunId } from "../core/contracts.ts";
 import { productiveInvocationFailureClassification } from "../shell/opencode.ts";
 import { type ProviderTurnFailureDetail, providerFailureDetailText } from "../shell/opencode-turn.ts";
 import { nowIsoDateTime } from "../shell/runtime.ts";

@@ -1975,6 +1975,30 @@ const launch = (value: unknown) => {
   children.add(child);
   return { dir, child, scenario };
 };
+
+// V3 finishes before the reviewer provider starts. Cite only the gate
+// evidence actually offered to this Run, and require it in the prompt.
+const reviewerTurnWithGateEvidence = async (run: Run, scenario: z.infer<typeof driveScenarioSchema>) => {
+  const history = await events(run);
+  const validation = history.find(row => row.runId === run.id &&
+    row.event.tag === "VALIDATION_PASSED" && row.event.stage === "V3");
+  assert(validation?.event.tag === "VALIDATION_PASSED" && scenario.task !== null,
+    "reviewer has no V3 validation for the signed task");
+  const evidence = validation.event.evidence;
+  assert(evidence.length > 0 && evidence.length === scenario.task.gateIds.length &&
+    scenario.task.gateIds.every((gateId, index) => history.some(row =>
+      row.runId === run.id && row.sequence < validation.sequence &&
+      row.event.tag === "GATE_PASSED" && row.event.gateId === gateId &&
+      canonicalJson(row.event.evidence) === canonicalJson([evidence[index]]))),
+    "reviewer V3 evidence does not match the signed gates");
+  return driveScenarioSchema.parse({
+    ...scenario,
+    requiredContext: [...scenario.requiredContext, ...evidence.map(ref => ref.sha256)],
+    finalEvents: scenario.finalEvents.map(event =>
+      event.tag === "REVIEW_PASSED" ? { ...event, evidence } : event),
+  });
+};
+
 const launchRegistered = (value: unknown) => {
   const scenario = driveScenarioSchema.parse(value);
   const name = "case-" + crypto.randomUUID(),
@@ -2102,8 +2126,11 @@ const launchRegistered = (value: unknown) => {
     const registration = driveRegistrationSchema.parse({
       version: 1, scenarioRoot: dir, expectedModel: scenario.expectedModel, lineage, claim,
     });
+    const turn = run.role === "REVIEWER" && scenario.finalEvents.some(event => event.tag === "REVIEW_PASSED")
+      ? await reviewerTurnWithGateEvidence(run, scenario)
+      : scenario;
     writeFileSync(join(dir, "scenario.json"),
-      JSON.stringify({ ...scenario, expectedLineage: lineage, autoSettle: true }), { flag: "wx" });
+      JSON.stringify({ ...turn, expectedLineage: lineage, autoSettle: true }), { flag: "wx" });
     child = Bun.spawn(["bun", resolve("tests/opencode-drive-controller.ts")], {
       env: { ...process.env, PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT: driveRoot,
         ORDER_SD20_BACKEND_ENDPOINT: endpoints.backend, ORDER_DRIVE_SCENARIO_ROOT: dir,
@@ -3123,7 +3150,6 @@ try {
           });
           if (nextOwner !== null) {
             seenRuns.add(nextOwner.id);
-            operator = nextOwner;
             // The automatic successor changes the exact stage owner. Converge
             // the mounted view on that owner instead of retaining the accepted
             // predecessor as the selected observation.
@@ -3137,6 +3163,7 @@ try {
           stageResults.push({stage, next: work.stage, operator, decision, outcome, adopted, adoptionEvent,
             conformance, conformanceHistory, proposalTrace, conformanceTrace, history: proposalHistory,
             proposalHistory, feedback, rejected, marker});
+          if (nextOwner !== null) operator = nextOwner;
         }
         assert(work.stage === "AWAITING_SIGNOFF", "the singular forward journey did not stop at sign-off");
         assert(mutations.filter(value => value === "POST " + startPath).length === 1,
@@ -5582,8 +5609,9 @@ CREATE TABLE candidateReviewEvents (
       const converter: typeof import("../src/installer/legacy-conversion.ts") =
         await import(installed("src/installer/legacy-conversion.ts"));
       const v5 = migrationInstallerDb.observeInstallerDatabaseCandidates(archive, true, undefined, true);
-      const anchors = converter.readHistoricalProvenanceForInstall(archive);
-      converter.migrateDatabaseV5ToV6(archive, v5, anchors);
+      await converter.migrateDatabaseV5ToV6(archive, v5, (path, _created, expected) => {
+        assert(Buffer.from(readFileSync(path)).equals(expected), "historical carrier bytes changed");
+      });
       const v6 = migrationInstallerDb.observeInstallerDatabaseCandidates(archive, true, v5, true);
       migrationInstallerDb.requireInstallerDatabaseCandidates(archive, v6, false);
       assert(JSON.stringify(archiveBytes()) === JSON.stringify(archiveBefore), "v6 changed predecessor archive");
@@ -7459,11 +7487,18 @@ CREATE TABLE candidateReviewEvents (
           ),
           qa: canonicalJson(await qaHistory()),
         };
-        const copy = await json("POST", qaBase + "/qa/prepare-test-copy", {
-          ...qaExpected,
-          taskId: task.id,
-          candidateEventId: member.id,
-        });
+        // Observe the same active round during isolated inspection. Once
+        // VERIFIED commits, only the historical read remains available.
+        const [copy, activeHistory] = await Promise.all([
+          json("POST", qaBase + "/qa/prepare-test-copy", {
+            ...qaExpected,
+            taskId: task.id,
+            candidateEventId: member.id,
+          }),
+          json("GET", qaBase + "/qa-events?expectedReviewSequence=" + opened.sequence),
+        ]);
+        assert(canonicalJson(CandidateReviewEventSchema.array().parse(activeHistory)) === inspectionBefore.qa,
+          "active review observation differs from the inspected round");
         const inspectionAfter = {
           work: canonicalJson(WorkItemSchema.parse(await json("GET", workPath(work.id)))),
           approval: canonicalJson(
@@ -7559,19 +7594,17 @@ CREATE TABLE candidateReviewEvents (
           "human QA events were admitted into the current certification stream",
         );
         const finalQaSequence = finalQaHistory.at(-1)!.sequence;
-        const exactQaHistory = CandidateReviewEventSchema.array().parse(
-          await json(
-            "GET",
-            qaBase + "/qa-events?expectedReviewSequence=" + finalQaSequence,
-          ),
+        const completedObservation = await request(
+          "GET",
+          qaBase + "/qa-events?expectedReviewSequence=" + finalQaSequence,
         );
         const staleQaObservation = await request(
           "GET",
           qaBase + "/qa-events?expectedReviewSequence=" + (finalQaSequence - 1),
         );
         assert(
-          JSON.stringify(exactQaHistory) === JSON.stringify(finalQaHistory) &&
-            staleQaObservation.status >= 400,
+          canonicalJson(await qaHistory()) === canonicalJson(finalQaHistory) &&
+            completedObservation.status === 409 && staleQaObservation.status === 409,
           "QA observation identity not enforced",
         );
         // Every superseded human mutation is refused at its actual route with
@@ -7631,9 +7664,9 @@ CREATE TABLE candidateReviewEvents (
           duplicateAccept,
         ]) {
           assert(
-            guard.status === 400 &&
-              guard.code === "INVALID_REQUEST" &&
-              guard.message === "unknown QA command",
+            guard.status === 404 &&
+              guard.code === "NOT_FOUND" &&
+              guard.message === "API route not found",
             "retired human QA command was not refused: " +
               JSON.stringify(guard),
           );

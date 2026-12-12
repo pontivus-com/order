@@ -154,7 +154,15 @@ const prepareExecutionResume = async (
       (submissionId !== null && (entitlement.role === "BUILDER" || entitlement.triggerEventId === null))
     )
       throw new TypeError("execution Resume successor entitlement unavailable");
-    const bind = await prepareExecutionBinding(runtime, workItem, task, approval, entitlement.role, submissionId !== null, "RESUME");
+    const bind = await prepareExecutionBinding(
+      runtime,
+      workItem,
+      task,
+      approval,
+      entitlement.role,
+      submissionId !== null,
+      "RESUME",
+    );
     const context = await approvalContext(
       runtime,
       approval,

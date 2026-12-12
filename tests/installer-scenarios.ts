@@ -189,8 +189,6 @@ const guidedSetup = async (args: ScenarioArgs): Promise<void> => {
           configuration: currentInstructions.configuration,
           expectedSha256: currentInstructions.sha256,
         },
-        legacyModel: historical.model,
-        legacyReferenceRoots: historical.referenceRoots,
       };
     }
   }

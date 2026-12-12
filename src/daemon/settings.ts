@@ -207,7 +207,10 @@ const readReadyRoots = (config: OrderConfigV5) => readyRepositoryRoots(config);
  * plus the exact ProjectId its validated manifest declares. A ProjectId reused
  * from another root cannot match, and a disconnected/ATTENTION root is absent.
  */
-const readyProjectRegistry = async (config: OrderConfigV5, runtime?: CoordinatorRuntime): Promise<Map<ProjectId, string>> => {
+const readyProjectRegistry = async (
+  config: OrderConfigV5,
+  runtime?: CoordinatorRuntime,
+): Promise<Map<ProjectId, string>> => {
   const ready = new Map<ProjectId, string>();
   for (const state of await readConnectedStates(config, runtime)) {
     if (state.status === "READY" && state.projectId !== null && !ready.has(state.projectId)) {
@@ -246,11 +249,13 @@ export const validateInstructionSelectors = async (
   // Retention belongs to the same Project, root and assignment. Moving an
   // existing pair or triple to a different assignment is a new admission.
   const proposedSelectors = proposed.projectSettings.flatMap((row) => {
-    const prior = current.projectSettings.find((saved) =>
-      saved.projectId === row.projectId && saved.repositoryRoot === row.repositoryRoot);
+    const prior = current.projectSettings.find(
+      (saved) => saved.projectId === row.projectId && saved.repositoryRoot === row.repositoryRoot,
+    );
     return row.assignmentOverrides.flatMap((override) => {
-      const previous = prior?.assignmentOverrides.find((entry) =>
-        instructionAssignmentKey(entry) === instructionAssignmentKey(override));
+      const previous = prior?.assignmentOverrides.find(
+        (entry) => instructionAssignmentKey(entry) === instructionAssignmentKey(override),
+      );
       const retained = new Set(previous?.conditional.map(selectorKey));
       return override.conditional
         .filter((selector) => !retained.has(selectorKey(selector)))
@@ -293,12 +298,17 @@ const changedProjectRows = (
   current: AgentInstructionsConfigV3,
   proposed: AgentInstructionsConfigV3,
 ): readonly ProjectWorkflowSettings[] => {
-  if (JSON.stringify(current.prompts) !== JSON.stringify(proposed.prompts) ||
-      JSON.stringify(current.assignments) !== JSON.stringify(proposed.assignments))
+  if (
+    JSON.stringify(current.prompts) !== JSON.stringify(proposed.prompts) ||
+    JSON.stringify(current.assignments) !== JSON.stringify(proposed.assignments)
+  )
     throw new TypeError("Edit workflow templates through Project configuration");
   for (const saved of current.projectSettings) {
-    if (!proposed.projectSettings.some((row) =>
-        row.projectId === saved.projectId && row.repositoryRoot === saved.repositoryRoot))
+    if (
+      !proposed.projectSettings.some(
+        (row) => row.projectId === saved.projectId && row.repositoryRoot === saved.repositoryRoot,
+      )
+    )
       throw new TypeError("Saved Project settings cannot be discarded or rebound to another repository");
   }
   const prior = new Map(current.projectSettings.map((row) => [row.projectId, row]));
@@ -321,16 +331,20 @@ const changedModelSelections = (
 ): readonly OpenCodeModelRef[] => {
   const changed: OpenCodeModelRef[] = [];
   const collect = (model: OpenCodeModelRef | null, previous?: OpenCodeModelRef | null) => {
-    if (model !== null && (model.providerID !== previous?.providerID || model.id !== previous?.id))
-      changed.push(model);
+    if (model !== null && (model.providerID !== previous?.providerID || model.id !== previous?.id)) changed.push(model);
   };
   for (const row of rows) {
-    const prior = current.projectSettings.find((saved) =>
-      saved.projectId === row.projectId && saved.repositoryRoot === row.repositoryRoot);
+    const prior = current.projectSettings.find(
+      (saved) => saved.projectId === row.projectId && saved.repositoryRoot === row.repositoryRoot,
+    );
     collect(row.defaultModel, prior?.defaultModel);
     for (const assignment of row.assignmentModels)
-      collect(assignment.model, prior?.assignmentModels.find((entry) =>
-        instructionAssignmentKey(entry) === instructionAssignmentKey(assignment))?.model);
+      collect(
+        assignment.model,
+        prior?.assignmentModels.find(
+          (entry) => instructionAssignmentKey(entry) === instructionAssignmentKey(assignment),
+        )?.model,
+      );
   }
   return changed;
 };

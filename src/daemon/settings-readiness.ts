@@ -566,7 +566,8 @@ export const requireExecutionReadiness = async (
   }
   if (target === undefined) {
     const roots = await executionReadyRepositoryRoots(owner);
-    if (roots.length === 0) throw new TypeError("productive execution requires a ready repository and OpenCode account");
+    if (roots.length === 0)
+      throw new TypeError("productive execution requires a ready repository and OpenCode account");
     return roots;
   }
   const blockers = await affectedProductiveBlockers(owner, target.repositoryRoot, target.projectId, target.operation);

@@ -811,7 +811,9 @@ export const WorkflowsSettings = ({
 
   const content =
     state === null ? (
-      stateQuery.isPending ? <WorkbenchState kind="loading" title="Loading Project configuration…" /> : null
+      stateQuery.isPending ? (
+        <WorkbenchState kind="loading" title="Loading Project configuration…" />
+      ) : null
     ) : activeAssignment === null || promptId === null ? (
       <WorkbenchState kind="empty" title="Select a workflow assignment" />
     ) : (

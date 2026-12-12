@@ -727,9 +727,10 @@ export const App = () => {
     (row) => row.projectId === applicationRoute.projectId,
   );
   const queueTarget = readinessQuery.data?.projects.find((row) => row.projectId === queueProjectId) ?? null;
-  const queueBlockers = queueTarget === null
-    ? (readinessQuery.data?.blockers ?? [])
-    : projectReadinessBlockers(readinessQuery.data, queueTarget);
+  const queueBlockers =
+    queueTarget === null
+      ? (readinessQuery.data?.blockers ?? [])
+      : projectReadinessBlockers(readinessQuery.data, queueTarget);
 
   const selectedWorkItemPending =
     settingsSection === null &&
@@ -758,7 +759,11 @@ export const App = () => {
                 : `${savedProject.defaultModel.providerID}/${savedProject.defaultModel.id}`}
             </p>
           ) : savedInstructionsQuery.isError ? (
-            <WorkbenchNotice tone="danger" title="Saved instructions unavailable" description={errorText(savedInstructionsQuery.error)} />
+            <WorkbenchNotice
+              tone="danger"
+              title="Saved instructions unavailable"
+              description={errorText(savedInstructionsQuery.error)}
+            />
           ) : savedInstructionsQuery.isSuccess ? (
             <p>No saved Project settings.</p>
           ) : null}
@@ -767,14 +772,21 @@ export const App = () => {
           ) : (
             <WorkbenchErrorState
               title="Repository registration unavailable"
-              description={projectRepositoriesQuery.isError
-                ? errorText(projectRepositoriesQuery.error)
-                : "Check this Project’s registration in Settings → Repositories."}
-              action={<WorkbenchAction label="Retry" onClick={() => {
-                void projectRepositoriesQuery.refetch();
-                void savedInstructionsQuery.refetch();
-                void projectConfigQuery.refetch();
-              }} />}
+              description={
+                projectRepositoriesQuery.isError
+                  ? errorText(projectRepositoriesQuery.error)
+                  : "Check this Project’s registration in Settings → Repositories."
+              }
+              action={
+                <WorkbenchAction
+                  label="Retry"
+                  onClick={() => {
+                    void projectRepositoriesQuery.refetch();
+                    void savedInstructionsQuery.refetch();
+                    void projectConfigQuery.refetch();
+                  }}
+                />
+              }
             />
           )}
         </section>
@@ -813,8 +825,10 @@ export const App = () => {
           workItem={selectedWorkItem}
           onReadinessRecovery={(destination) => {
             if (destination.owner === "INSTALLATION") return navigateSettings(destination.section);
-            if (destination.project.projectId === selectedWorkItem.projectId &&
-                destination.project.repositoryRoot === selectedWorkItem.repositoryRoot)
+            if (
+              destination.project.projectId === selectedWorkItem.projectId &&
+              destination.project.repositoryRoot === selectedWorkItem.repositoryRoot
+            )
               requestDestination(projectConfigurationDestination(destination.section, destination.project.projectId));
           }}
           schemas={schemasQuery.data ?? []}
@@ -873,10 +887,14 @@ export const App = () => {
                   return (
                     <div className="order-app-readiness-item" key={blocker}>
                       <strong>{installationReadinessBlockerText(blocker)}</strong>
-                      <Link href={destinationHref(target)} isStandalone onClick={(event) => {
-                        event.preventDefault();
-                        requestDestination(target);
-                      }}>
+                      <Link
+                        href={destinationHref(target)}
+                        isStandalone
+                        onClick={(event) => {
+                          event.preventDefault();
+                          requestDestination(target);
+                        }}
+                      >
                         Open Project {projectConfigurationLabel(recovery.section)}
                       </Link>
                     </div>
@@ -911,19 +929,20 @@ export const App = () => {
       </div>
     );
 
-  const destination = workItemsQuery.isError && projectConfigurationSection === null && settingsSection === null ? (
-    <WorkbenchErrorState
-      title="Local browser session required"
-      description={
-        errorText(workItemsQuery.error).includes("browser session required")
-          ? "Run order open and open the one-time URL to establish the local session."
-          : errorText(workItemsQuery.error)
-      }
-      action={<WorkbenchAction label="Retry" onClick={() => void workItemsQuery.refetch()} />}
-    />
-  ) : (
-    main
-  );
+  const destination =
+    workItemsQuery.isError && projectConfigurationSection === null && settingsSection === null ? (
+      <WorkbenchErrorState
+        title="Local browser session required"
+        description={
+          errorText(workItemsQuery.error).includes("browser session required")
+            ? "Run order open and open the one-time URL to establish the local session."
+            : errorText(workItemsQuery.error)
+        }
+        action={<WorkbenchAction label="Retry" onClick={() => void workItemsQuery.refetch()} />}
+      />
+    ) : (
+      main
+    );
 
   return (
     <Theme theme={neutralTheme} mode={themePreference}>

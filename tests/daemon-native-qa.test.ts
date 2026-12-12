@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import { NestedQaEvidenceSchema, type NestedQaEvidenceOutput } from "./daemon-native-qa-contract.ts";
 import {
   createRepository,
+  createFakeOpenCode,
+  providerEnvironment,
   tempDir,
   registerDaemonCleanup,
 } from "./daemon-support.ts";
@@ -18,7 +20,7 @@ const scenarioModule = "tests/daemon-native-qa-scenarios.ts";
 const runScenario = (
   name: string,
   args: readonly string[],
-  environment: Record<string, string> = {},
+  environment: Record<string, string> = providerEnvironment(createFakeOpenCode("fix"), args[1]!),
 ): NestedQaEvidenceOutput => {
   const result = spawnSync("bun", [scenarioModule, name, ...args], {
     cwd: process.cwd(),

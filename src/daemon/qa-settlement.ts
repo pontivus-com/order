@@ -376,8 +376,7 @@ export const resumeQaVerification = (
     )
       throw new TypeError("QA Resume does not bind the exact unresolved hold and sequence");
     const requireDrained = (identity: typeof before): void => {
-      if (!acceptanceEffectsDrained(runtime, identity))
-        throw new TypeError("QA Resume requires drained effects");
+      if (!acceptanceEffectsDrained(runtime, identity)) throw new TypeError("QA Resume requires drained effects");
     };
     requireDrained(before);
     const beforeEvents = before.runs.flatMap((run) => listRunEvents(runtime, run.id));

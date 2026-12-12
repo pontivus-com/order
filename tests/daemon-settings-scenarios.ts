@@ -53,7 +53,6 @@ import {
   migrateWorkItemDocumentRoot,
   orderConfigState,
   saveAgentInstructionsExpected,
-  setProjectModel,
   setProjectReferenceRoots,
   validateInstructionSelectors,
 } from "../src/daemon/settings.ts";
@@ -713,11 +712,15 @@ const modelPreflightScenario = async (args: ScenarioArgs): Promise<void> => {
     const before = readOrderConfigState(stateRoot);
     const instructionBefore = readAgentInstructionsState(stateRoot);
     const failure = await outcome(async () => {
-      await setProjectModel(owner, {
-        projectId: "model-preflight-project",
-        repositoryRoot,
-        expectedInstructionSha256: instructionBefore.sha256,
-        defaultModel: { providerID: "opencode", id: "not-available" },
+      await saveAgentInstructionsExpected(owner, {
+        expectedSha256: instructionBefore.sha256,
+        configuration: AgentInstructionsConfigV3Schema.parse({
+          ...instructionBefore.configuration,
+          projectSettings: [
+            ...instructionBefore.configuration.projectSettings,
+            projectRow("model-preflight-project", repositoryRoot, { providerID: "opencode", id: "not-available" }),
+          ],
+        }),
       });
     });
     const output = ModelPreflightSchema.parse({
@@ -1210,11 +1213,15 @@ const modelSelectionScenario = async (args: ScenarioArgs): Promise<void> => {
         model: AVAILABLE_MODEL,
       },
     ];
-    const saved = await setProjectModel(owner, {
-      projectId: "model-selection-project",
-      repositoryRoot,
-      expectedInstructionSha256: before.sha256,
-      assignmentModels,
+    const saved = await saveAgentInstructionsExpected(owner, {
+      expectedSha256: before.sha256,
+      configuration: AgentInstructionsConfigV3Schema.parse({
+        ...before.configuration,
+        projectSettings: [
+          ...before.configuration.projectSettings,
+          { ...projectRow("model-selection-project", repositoryRoot), defaultModel: null, assignmentModels },
+        ],
+      }),
     });
     const afterSave = readAgentInstructionsState(stateRoot);
     const stale = writeAgentInstructionsExpected(stateRoot, before.sha256, afterSave.configuration);
@@ -1295,7 +1302,14 @@ const conditionalSelectorsScenario = async (args: ScenarioArgs): Promise<void> =
     projectSettings: [projectRow("registered-alpha", repositoryRoot)],
   };
   const withSelection = (assignments: typeof shipped.assignments) =>
-    AgentInstructionsConfigV3Schema.parse({ ...base, assignments });
+    AgentInstructionsConfigV3Schema.parse({
+      ...base,
+      projectSettings: base.projectSettings.map((row) => ({
+        ...row,
+        projectId: assignments[0]?.conditional.at(-1)?.projectId ?? row.projectId,
+        assignmentOverrides: assignments,
+      })),
+    });
   const selector = (projectId: string, concernId: string) => ({
     skillId: firstSkillId,
     projectId,
@@ -1318,7 +1332,11 @@ const conditionalSelectorsScenario = async (args: ScenarioArgs): Promise<void> =
     prior: ReturnType<typeof withSelection> | typeof base = base,
   ) =>
     outcome(async () => {
-      await validateInstructionSelectors(config, prior, proposed);
+      const projects = await loadConfiguredProjects(config.repositoryRoots);
+      await validateInstructionSelectors(
+        new Map(projects.map(({ manifest, repositoryRoot }) => [manifest.projectId, repositoryRoot])),
+        prior, proposed,
+      );
     });
   const output = ConditionalSelectorsSchema.parse({
     modelOnlyEdit: await validate(connected, withSelection(shipped.assignments)),

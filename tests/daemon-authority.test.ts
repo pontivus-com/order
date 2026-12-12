@@ -826,6 +826,17 @@ describe("daemon control plane", () => {
     writeFileSync(manifestPath, manifest);
     runGit(repository, "add", ".");
     runGit(repository, "commit", "--amend", "--no-edit");
+    // The output remains identical while a newly declared input changes after
+    // admission. A retry must resolve the changed bytes before promotion.
+    const provider = readFileSync(binary, "utf8");
+    const anchor = 'const bindingPath = join(own, "binding-id");';
+    if (!provider.includes(anchor)) throw new Error("missing R1 provider binding");
+    writeFileSync(binary, provider.replace(anchor, `
+        const dependency = ${JSON.stringify(join(repository, "docs/dependency.md"))};
+        if (readFileSync(dependency, "utf8") === "# dependency\\n") {
+          writeFileSync(dependency, "# updated dependency\\n");
+        }
+        ${anchor}`));
     const output = await runScenario<{
       initial: string[]; producing: string[]; firstStatus: string; secondStatus: string;
       firstFailed: boolean; secondConformed: boolean; stage: string;

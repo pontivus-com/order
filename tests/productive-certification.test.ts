@@ -4031,9 +4031,9 @@ describe(mandatoryTitle, () => {
       proof.duplicateAccept,
       guards.retestGuard,
     ]) {
-      expect(guard.status).toBe(400);
-      expect(guard.code).toBe("INVALID_REQUEST");
-      expect(guard.message).toBe("unknown QA command");
+      expect(guard.status).toBe(404);
+      expect(guard.code).toBe("NOT_FOUND");
+      expect(guard.message).toBe("API route not found");
     }
     expect(proof.manualStart).toEqual({
       status: 404,

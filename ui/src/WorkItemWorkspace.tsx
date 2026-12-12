@@ -1445,7 +1445,8 @@ export const WorkItemWorkspace = ({
                             status: "error" as const,
                             title: "Could not start current workflow step",
                             prerequisite,
-                            description: prerequisite?.description ??
+                            description:
+                              prerequisite?.description ??
                               (start.error instanceof Error ? start.error.message : String(start.error)),
                           }
                         : resumeCurrent.error
@@ -1453,8 +1454,11 @@ export const WorkItemWorkspace = ({
                               status: "error" as const,
                               title: "Could not resume current workflow owner",
                               prerequisite,
-                              description: prerequisite?.description ??
-                                (resumeCurrent.error instanceof Error ? resumeCurrent.error.message : String(resumeCurrent.error)),
+                              description:
+                                prerequisite?.description ??
+                                (resumeCurrent.error instanceof Error
+                                  ? resumeCurrent.error.message
+                                  : String(resumeCurrent.error)),
                             }
                           : reconcileAuthority.error
                             ? {
@@ -1527,12 +1531,13 @@ export const WorkItemWorkspace = ({
   const inspectedHistorical =
     !currentStepSelected || (materialIdentity !== canonicalCurrentMaterialIdentity && !inspectingCurrentPackage);
 
-  const recoveryAction = summaryBlocker !== null && "prerequisite" in summaryBlocker && prerequisite !== null ? (
-    <WorkbenchAction
-      label={prerequisite.destination.owner === "PROJECT" ? "Open Project configuration" : "Open Settings"}
-      onClick={() => onReadinessRecovery(prerequisite.destination)}
-    />
-  ) : null;
+  const recoveryAction =
+    summaryBlocker !== null && "prerequisite" in summaryBlocker && prerequisite !== null ? (
+      <WorkbenchAction
+        label={prerequisite.destination.owner === "PROJECT" ? "Open Project configuration" : "Open Settings"}
+        onClick={() => onReadinessRecovery(prerequisite.destination)}
+      />
+    ) : null;
 
   const currentOwnerAction =
     authorityObservationFailed && !canReconcile ? (
@@ -1545,7 +1550,9 @@ export const WorkItemWorkspace = ({
           void authorityCurrentnessQuery.refetch();
         }}
       />
-    ) : recoveryAction !== null ? recoveryAction : independentAttemptAdmitted && retryCommand !== null && "continueFromRunId" in retryCommand ? (
+    ) : recoveryAction !== null ? (
+      recoveryAction
+    ) : independentAttemptAdmitted && retryCommand !== null && "continueFromRunId" in retryCommand ? (
       // Explicit confirmation of an alternate admitted Start stays with the
       // material. The rail owns the single direct command; no duplicate dispatch.
       <WorkbenchAction

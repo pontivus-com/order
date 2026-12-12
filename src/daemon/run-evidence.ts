@@ -420,7 +420,10 @@ const verifyOriginalEvidence = (
   original: Readonly<HistoricalRunProvenanceV1["originalRoot"]>,
 ): void => {
   const { ref } = providerCaptureAtPath(
-    runtime, getRun(runtime, original.runId), listRunEvents(runtime, original.runId), original.ref.relativePath,
+    runtime,
+    getRun(runtime, original.runId),
+    listRunEvents(runtime, original.runId),
+    original.ref.relativePath,
   );
   if (canonicalJson(ref) !== canonicalJson(original.ref)) {
     historicalInspectionUnavailable(`original ${original.kind} EvidenceRef is not persisted by its producing Run`);
@@ -485,14 +488,22 @@ export const readHistoricalRunProvenance = (runtime: CoordinatorRuntime, run: Ru
   const root = runs.find((candidate) => candidate.id === value.rootRunId);
   const reference = value.originalReference;
   if (
-    !root || root.executionTaskId !== run.executionTaskId || root.stage !== run.stage ||
-    root.baselineCommit !== run.baselineCommit || value.originalRoot.runId !== root.id ||
-    value.originalRoot.kind !== "ROOT" || value.originalRoot.ref.relativePath !== "instructions/binding.json" ||
+    !root ||
+    root.executionTaskId !== run.executionTaskId ||
+    root.stage !== run.stage ||
+    root.baselineCommit !== run.baselineCommit ||
+    value.originalRoot.runId !== root.id ||
+    value.originalRoot.kind !== "ROOT" ||
+    value.originalRoot.ref.relativePath !== "instructions/binding.json" ||
     (reference === null
       ? root.id !== run.id
-      : root.attempt >= run.attempt || reference.kind !== "REFERENCE" || reference.runId !== run.id ||
-        reference.ref.relativePath !== "instructions/binding-reference.json" || historicalAnchor(runtime, root) === null)
-  ) historicalInspectionUnavailable("historical provenance lacks a unique causal root");
+      : root.attempt >= run.attempt ||
+        reference.kind !== "REFERENCE" ||
+        reference.runId !== run.id ||
+        reference.ref.relativePath !== "instructions/binding-reference.json" ||
+        historicalAnchor(runtime, root) === null)
+  )
+    historicalInspectionUnavailable("historical provenance lacks a unique causal root");
   if (reference !== null && root !== undefined) {
     const source = readHistoricalRunProvenance(runtime, root);
     if (source.originalReference !== null || canonicalJson(source.originalRoot) !== canonicalJson(value.originalRoot))
@@ -502,22 +513,46 @@ export const readHistoricalRunProvenance = (runtime: CoordinatorRuntime, run: Ru
     historicalInspectionUnavailable("historical trigger identity changed");
   if (value.triggerEventId !== null) {
     const trigger = getRunEvent(runtime, value.triggerEventId);
-    if (!runs.some((candidate) => candidate.id === trigger.runId &&
-        candidate.executionTaskId === run.executionTaskId && candidate.attempt < run.attempt))
+    if (
+      !runs.some(
+        (candidate) =>
+          candidate.id === trigger.runId &&
+          candidate.executionTaskId === run.executionTaskId &&
+          candidate.attempt < run.attempt,
+      )
+    )
       historicalInspectionUnavailable("historical trigger belongs to another task chain");
   }
-  if (value.providerEvidence.some((original) => original.runId !== run.id ||
-      !original.ref.relativePath.startsWith("provider/") || original.kind === "ROOT" || original.kind === "REFERENCE"))
+  if (
+    value.providerEvidence.some(
+      (original) =>
+        original.runId !== run.id ||
+        !original.ref.relativePath.startsWith("provider/") ||
+        original.kind === "ROOT" ||
+        original.kind === "REFERENCE",
+    )
+  )
     historicalInspectionUnavailable("foreign historical provider evidence");
   if (value.modelProof.status === "PROVED") {
     const witnesses = value.modelProof.evidence;
-    const strongest = witnesses.some((item) => item.kind === "DIAGNOSTIC") ? "CONFIRMED_DIAGNOSTIC"
-      : witnesses.some((item) => item.kind === "SESSION") ? "CONFIRMED_SESSION" : "PREPARED";
-    if (strongest !== value.modelProof.source || witnesses.some((witness) =>
-        !value.providerEvidence.some((item) => canonicalJson(item) === canonicalJson(witness)) ||
-        !(witness.kind === "SESSION" ||
-          (witness.kind === "DIAGNOSTIC" && witness.ref.relativePath.endsWith("/diagnostic.json")) ||
-          ((witness.kind === "PREPARED" || witness.kind === "REPAIR") && witness.ref.relativePath.endsWith("/prepared.json")))))
+    const strongest = witnesses.some((item) => item.kind === "DIAGNOSTIC")
+      ? "CONFIRMED_DIAGNOSTIC"
+      : witnesses.some((item) => item.kind === "SESSION")
+        ? "CONFIRMED_SESSION"
+        : "PREPARED";
+    if (
+      strongest !== value.modelProof.source ||
+      witnesses.some(
+        (witness) =>
+          !value.providerEvidence.some((item) => canonicalJson(item) === canonicalJson(witness)) ||
+          !(
+            witness.kind === "SESSION" ||
+            (witness.kind === "DIAGNOSTIC" && witness.ref.relativePath.endsWith("/diagnostic.json")) ||
+            ((witness.kind === "PREPARED" || witness.kind === "REPAIR") &&
+              witness.ref.relativePath.endsWith("/prepared.json"))
+          ),
+      )
+    )
       historicalInspectionUnavailable("historical model witnesses are inconsistent");
   }
 

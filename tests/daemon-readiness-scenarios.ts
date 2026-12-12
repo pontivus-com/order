@@ -1,3 +1,4 @@
+import { loadValidatedProjectManifest } from "../src/shell/project.ts";
 import { serveScenarios } from "./daemon-fixtures.ts";
 /**
  * Bun-only scenario child for the daemon installer-readiness and signed-closure
@@ -210,6 +211,10 @@ export type ReadinessHttpOutput = z.infer<typeof ReadinessHttpOutputSchema>;
 const readinessHttp = async (args: readonly string[]): Promise<void> => {
   const state = requireArg(args, 0);
   const token = loadOrCreateDaemonToken(state);
+  const repositoryRoot = requireArg(args, 1);
+  const manifest = await loadValidatedProjectManifest(repositoryRoot);
+  const selected = { repositoryRoot, manifest };
+  const projects = [{ projectId: manifest.projectId, repositoryRoot, ready: true, blockers: [] }];
   let body: { ready: boolean; blockers: string[]; secret?: string } = { ready: true, blockers: [] };
   let status = 200;
   let redirected = false;
@@ -225,7 +230,7 @@ const readinessHttp = async (args: readonly string[]): Promise<void> => {
       if (redirected) {
         return Response.redirect(`http://127.0.0.1:${server.port}/unexpected`);
       }
-      return Response.json(body, { status });
+      return Response.json({ ...body, projects }, { status });
     },
   });
   const env: NodeJS.ProcessEnv = {
@@ -236,14 +241,14 @@ const readinessHttp = async (args: readonly string[]): Promise<void> => {
   const failures: (string | null)[] = [];
   const reject = async (environment: NodeJS.ProcessEnv = env): Promise<void> => {
     try {
-      await requireFreshInstallerReadiness(environment);
+      await requireFreshInstallerReadiness(environment, selected);
       failures.push(null);
     } catch (error) {
       failures.push(String(error));
     }
   };
   try {
-    await requireFreshInstallerReadiness(env);
+    await requireFreshInstallerReadiness(env, selected);
     body = { ready: false, blockers: ["OPENCODE_ACCOUNT_REQUIRED"] };
     await reject();
     body = { ready: true, blockers: ["MODEL_INVALID"] };

@@ -27,7 +27,11 @@ import { loadArtifact, loadWorkItem, withTransaction } from "../shell/sqlite.ts"
 import { activeRunStatuses, appendRunEvent, getRun, stopActiveProvider, updateRun } from "./run.ts";
 import { recordStageEntry, stageEntryHistory } from "./run-history.ts";
 import { type CoordinatorRuntime, pendingStageSave } from "./runtime.ts";
-import { prepareAnchorlessStageSuccessor, requireStageMethodAvailable, resolveAnchorlessStageBinding } from "./stage.ts";
+import {
+  prepareAnchorlessStageSuccessor,
+  requireStageMethodAvailable,
+  resolveAnchorlessStageBinding,
+} from "./stage.ts";
 import type { AnchorlessStageSaveCause } from "./stage.ts";
 import { requireSelectedRepositorySourcePaths } from "./source-observation.ts";
 

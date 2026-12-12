@@ -140,10 +140,10 @@ export const resolveEffectiveInstructionModel = (
   project: ProjectWorkflowSettings,
 ): EffectiveInstructionModel => {
   const selection = selectedInstructionModel(key, project);
-  if (selection === null) throw Object.assign(
-    new TypeError(`Select a Project model for ${assignmentKey(key)}`),
-    { orderCode: "PROJECT_MODEL_REQUIRED" as const },
-  );
+  if (selection === null)
+    throw Object.assign(new TypeError(`Select a Project model for ${assignmentKey(key)}`), {
+      orderCode: "PROJECT_MODEL_REQUIRED" as const,
+    });
   return selection;
 };
 
@@ -265,7 +265,8 @@ export const selectProjectEffectiveMethod = (input: ProjectEffectiveMethodInput)
   // deterministic set of conditional matches that also selected it.
   for (const id of new Set([...required, ...[...matches.keys()].sort()])) {
     const admitted = [...(matches.get(id) ?? [])].sort((a, b) =>
-      a === b ? 0 : a === null ? -1 : b === null ? 1 : a < b ? -1 : 1);
+      a === b ? 0 : a === null ? -1 : b === null ? 1 : a < b ? -1 : 1,
+    );
     selected.push({
       ...skillText(id),
       selection: required.has(id) ? "REQUIRED" : "CONDITIONAL",
@@ -403,18 +404,26 @@ export const requireBindingMethods = (
   stage: WorkStage,
   sha256Text: (text: string) => Sha256,
 ): void => {
-  const variants = binding.origin === "NEW_TASK"
-    ? TASK_INSTRUCTION_VARIANTS
-    : [{ stage, role: "STAGE", qa: false } as const];
+  const variants =
+    binding.origin === "NEW_TASK" ? TASK_INSTRUCTION_VARIANTS : [{ stage, role: "STAGE", qa: false } as const];
   if (
     (binding.origin === "NEW_TASK") !== (stage === "EXECUTION") ||
     binding.methods.length !== variants.length ||
-    variants.some((variant) => !binding.methods.some((method) =>
-      method.kind === kind && method.stage === variant.stage && method.role === variant.role &&
-      method.qa === variant.qa)) ||
-    binding.methods.some((method) => [method.prompt, ...method.skills].some(
-      (part) => sha256Text(part.markdown) !== part.sha256))
-  ) throw new TypeError("incomplete or corrupt Project instruction binding");
+    variants.some(
+      (variant) =>
+        !binding.methods.some(
+          (method) =>
+            method.kind === kind &&
+            method.stage === variant.stage &&
+            method.role === variant.role &&
+            method.qa === variant.qa,
+        ),
+    ) ||
+    binding.methods.some((method) =>
+      [method.prompt, ...method.skills].some((part) => sha256Text(part.markdown) !== part.sha256),
+    )
+  )
+    throw new TypeError("incomplete or corrupt Project instruction binding");
 };
 
 /** Resolve the complete immutable method set for a task's first admitted Run. */

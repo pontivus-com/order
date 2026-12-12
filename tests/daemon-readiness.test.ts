@@ -50,7 +50,7 @@ describe("daemon control plane", () => {
   });
   it("admits only authenticated canonical loopback readiness in the installed setup owner", async () => {
     const state = tempDir("order-installer-readiness-");
-    const result = await runScenario<ReadinessHttpOutput>("readiness-http", [state]);
+    const result = await runScenario<ReadinessHttpOutput>("readiness-http", [state, createRepository()]);
     expect(result.authenticated).toBe(true);
     expect(result.failures).toHaveLength(7);
     expect(result.failures.every((failure) => failure !== null)).toBe(true);

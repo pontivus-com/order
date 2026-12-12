@@ -392,19 +392,26 @@ export const inspectDatabaseForInstall = (
 ): number | null => {
   const originals = captureInstallerDatabaseOriginals(stateRoot, onIncompleteRestore);
   if (originals[0]?.identity === null) return null;
-  return probeInstallerDatabase(stateRoot, originals, (database) => {
-    const version = userVersion(database);
-    if (![1, 2, 3, 4, 5, 6].includes(version))
-      throw new TypeError("unsupported SQLite version " + version);
-    if (version === 1 && database.query("SELECT name FROM sqlite_master WHERE type='table' AND name='runs'").get() &&
-        database.query("SELECT 1 FROM runs LIMIT 1").get())
-      throw new TypeError("archive-only SQLite v1 contains Runs without a supported conversion");
-    if (version === 5 && inspectV5) {
-      requireV5ArtifactSchema(database);
-      inspectV5(database);
-    }
-    return version;
-  }, onIncompleteRestore);
+  return probeInstallerDatabase(
+    stateRoot,
+    originals,
+    (database) => {
+      const version = userVersion(database);
+      if (![1, 2, 3, 4, 5, 6].includes(version)) throw new TypeError("unsupported SQLite version " + version);
+      if (
+        version === 1 &&
+        database.query("SELECT name FROM sqlite_master WHERE type='table' AND name='runs'").get() &&
+        database.query("SELECT 1 FROM runs LIMIT 1").get()
+      )
+        throw new TypeError("archive-only SQLite v1 contains Runs without a supported conversion");
+      if (version === 5 && inspectV5) {
+        requireV5ArtifactSchema(database);
+        inspectV5(database);
+      }
+      return version;
+    },
+    onIncompleteRestore,
+  );
 };
 
 export const prepareOrderDatabaseForInstall = (
@@ -1119,7 +1126,9 @@ export const migrateOrderDatabaseV5ToV6 = (
       requireV6ProvenanceSchema(database);
       // Prepare only after the column exists: a genuine v5 database has no
       // historicalProvenanceSha256 column at the time this statement is bound.
-      const update = database.query("UPDATE runs SET historicalProvenanceSha256=?2 WHERE id=?1 AND historicalProvenanceSha256 IS NULL;");
+      const update = database.query(
+        "UPDATE runs SET historicalProvenanceSha256=?2 WHERE id=?1 AND historicalProvenanceSha256 IS NULL;",
+      );
       for (const [runId, provenanceSha] of provenance) {
         const id = RunIdSchema.parse(runId);
         const sha = Sha256Schema.parse(provenanceSha);

@@ -25,6 +25,7 @@ import {
   CandidateReviewEventSchema,
   type EvidenceRef,
   EvidenceRefSchema,
+  AgentInstructionsConfigV3Schema,
   type ExecutionTask,
   type ExecutionTaskId,
   type ExecutionTaskState,
@@ -60,7 +61,7 @@ import {
 import { approvalContext, computeSignoffPackage, listExecutionTasks, signOffWorkItem } from "../src/daemon/approval-authority.ts";
 import { currentFileArtifact, getWorkItem, resolveStageContextState } from "../src/daemon/authority.ts";
 import { candidateMembershipCanonicalJson } from "../src/core/candidate-verification.ts";
-import { createExecutionRun } from "../src/daemon/execution.ts";
+import { createExecutionRun, prepareExecutionBinding } from "../src/daemon/execution.ts";
 import { appendRunEvent, insertRun, nextAttempt, updateRun } from "../src/daemon/run.ts";
 import { recordProviderDiagnostics, writeRunEvidence } from "../src/daemon/run-evidence.ts";
 import { type CoordinatorRuntime, createCoordinatorRuntimeOwner } from "../src/daemon/runtime.ts";
@@ -141,6 +142,32 @@ const stageMarkdownFor = (schemaId: WorkItemSchemaId, stage: PreSignoffStage, pl
   const template = stageTemplateForSchema(schemaId, stage);
   if (template === null) throw new TypeError(`missing stage template for ${schemaId}/${stage}`);
   return template;
+};
+
+export const ensureFixtureProjectSettings = (stateRoot: string, repositoryRoot: string): void => {
+  const current = readAgentInstructionsState(stateRoot);
+  const already = current.configuration.projectSettings.some(
+    (row) => row.projectId === FIXTURE_PROJECT_ID && row.repositoryRoot === repositoryRoot,
+  );
+  if (already) return;
+  const next = AgentInstructionsConfigV3Schema.parse({
+    ...current.configuration,
+    projectSettings: [
+      ...current.configuration.projectSettings,
+      {
+        projectId: FIXTURE_PROJECT_ID,
+        repositoryRoot,
+        defaultModel: { providerID: "opencode", id: "glm-5.3-flash-free" },
+        assignmentOverrides: [],
+        assignmentModels: [],
+        promptOverrides: [],
+        skillOverrides: [],
+      },
+    ],
+  });
+  if (writeAgentInstructionsExpected(stateRoot, current.sha256, next) === null) {
+    throw new TypeError("fixture Project settings write was stale");
+  }
 };
 
 /** Reproduce seedSignoffScript's source artifacts, Git baseline and stored
@@ -334,7 +361,10 @@ export async function seedCandidateFixture(
   ];
 
   const ordinary = await approvalContext(runtime, approval, running, "BUILDER");
-  const builder = createExecutionRun(runtime, currentWorkItem, running, approval, "BUILDER", null, ordinary.contextHash);
+  const builder = createExecutionRun(
+    runtime, currentWorkItem, running, approval, "BUILDER", null, ordinary.contextHash,
+    await prepareExecutionBinding(runtime, currentWorkItem, running, approval, "BUILDER", false),
+  );
   // P6 §35.12: a later retained REVIEWER/QA binding needs an independently
   // persisted, SHA-checked successful diagnostic proving the root's model.
   // The previous harness supplied it implicitly; write it explicitly here.
@@ -386,6 +416,7 @@ export async function seedCandidateFixture(
     "REVIEWER",
     candidateState.id,
     ordinaryReview.contextHash,
+    await prepareExecutionBinding(runtime, currentWorkItem, running, approval, "REVIEWER", false),
   );
 
   let criterionEvidence: readonly EvidenceRef[] = [];
@@ -458,7 +489,10 @@ export async function seedCandidateFixture(
     setExecutionTaskState(runtime.database, noOpTask.id, "RUNNING");
     const noOpRunning: ExecutionTask = { ...noOpTask, state: "RUNNING" };
     const context = await approvalContext(runtime, approval, noOpRunning, "BUILDER");
-    const noOpRun = createExecutionRun(runtime, currentWorkItem, noOpRunning, approval, "BUILDER", null, context.contextHash);
+    const noOpRun = createExecutionRun(
+      runtime, currentWorkItem, noOpRunning, approval, "BUILDER", null, context.contextHash,
+      await prepareExecutionBinding(runtime, currentWorkItem, noOpRunning, approval, "BUILDER", false),
+    );
     const noOp = appendRunEvent(runtime, noOpRun.id, {
       tag: "TASK_ALREADY_SATISFIED",
       summary: "fixture baseline already satisfies the second signed task",

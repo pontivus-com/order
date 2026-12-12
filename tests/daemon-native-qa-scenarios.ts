@@ -26,7 +26,7 @@ import {
   getWorkItem,
   listExecutionTasks,
 } from "../src/daemon/coordinator.ts";
-import { createExecutionRun } from "../src/daemon/execution.ts";
+import { createExecutionRun, prepareExecutionBinding } from "../src/daemon/execution.ts";
 import { listRunEvents } from "../src/daemon/run.ts";
 import {
   persistProviderEvents,
@@ -44,6 +44,7 @@ import {
 } from "../src/shell/sqlite.ts";
 import {
   conformStage,
+  ensureFixtureProjectSettings,
   prepareSignoffFixture,
   signOffFixture,
 } from "./daemon-fixtures.ts";
@@ -94,6 +95,7 @@ const nestedReviewEvidenceScenario = async (args: ScenarioArgs): Promise<void> =
   const repositoryRoot = requireArg(args, 0);
   const stateRoot = requireArg(args, 1);
   process.env.PONTIVUS_ORDER_STATE_ROOT = stateRoot;
+  ensureFixtureProjectSettings(stateRoot, repositoryRoot);
   const database = openOrderDatabase(stateRoot);
   try {
     const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
@@ -128,6 +130,7 @@ const nestedReviewEvidenceScenario = async (args: ScenarioArgs): Promise<void> =
       "BUILDER",
       null,
       context.contextHash,
+      await prepareExecutionBinding(runtime, getWorkItem(runtime, prepared.id), running, approval, "BUILDER", false),
     );
 
     const findingId = CandidateReviewEventIdSchema.parse(

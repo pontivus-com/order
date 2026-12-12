@@ -19,6 +19,8 @@ import {
   registerDaemonCleanup,
   tempDir,
   createRepository,
+  createFakeOpenCode,
+  providerEnvironment,
 } from "../daemon-support.ts";
 
 registerDaemonCleanup();
@@ -31,7 +33,7 @@ const scenarioModule = "tests/core/s9-qa-settlement-scenarios.ts";
 const runScenario = <T>(
   name: string,
   args: readonly string[],
-  environment: Record<string, string> = {},
+  environment: Record<string, string> = providerEnvironment(createFakeOpenCode("fix"), args[1]!),
 ): T => {
   const result = spawnSync("bun", [scenarioModule, name, ...args], {
     cwd: process.cwd(),

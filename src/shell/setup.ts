@@ -339,7 +339,12 @@ const runGuidedSetupInternal = async (
             );
             if (consent.trim().toLowerCase() !== "yes") throw error;
             creatingManifest = true;
-            const created = await prepareProjectRootForInstall(exact, projectManifestCreated, manifestEffects, proposal.sha256);
+            const created = await prepareProjectRootForInstall(
+              exact,
+              projectManifestCreated,
+              manifestEffects,
+              proposal.sha256,
+            );
             if (!created || created[1] === null) throw new TypeError("Project bootstrap identity changed");
             await loadConfiguredProjects([exact]);
             creatingManifest = false;
@@ -467,11 +472,14 @@ const runGuidedSetupInternal = async (
       const configured = await loadConfiguredProjects(retained.repositoryRoots);
       const byId = new Map(configured.map((project) => [project.manifest.projectId, project] as const));
       const instructions = observeSavedInstructionsForSetup(stateRoot);
-      let incomplete = configured.length === 0 || configured.some((project) =>
-        !instructions.configuration.projectSettings.some(
-          (row) => row.projectId === project.manifest.projectId && row.repositoryRoot === project.repositoryRoot,
-        ),
-      );
+      let incomplete =
+        configured.length === 0 ||
+        configured.some(
+          (project) =>
+            !instructions.configuration.projectSettings.some(
+              (row) => row.projectId === project.manifest.projectId && row.repositoryRoot === project.repositoryRoot,
+            ),
+        );
       for (const settings of instructions.configuration.projectSettings) {
         const project = byId.get(settings.projectId);
         if (
@@ -607,7 +615,9 @@ const runGuidedSetupInternal = async (
       if (JSON.stringify(exact) !== JSON.stringify(config))
         throw new TypeError("configured root identity changed during setup");
       const observed = await loadConfiguredProjects(config.repositoryRoots);
-      if (!observed.some((row) => row.manifest.projectId === projectId && row.repositoryRoot === project.repositoryRoot))
+      if (
+        !observed.some((row) => row.manifest.projectId === projectId && row.repositoryRoot === project.repositoryRoot)
+      )
         throw new TypeError("selected Project registration changed during setup");
       if (instructionWrite !== null) {
         const written = writeAgentInstructionsExpected(
@@ -702,12 +712,19 @@ export const requireFreshInstallerReadiness = async (
   const readiness = await observeInstalledReadiness(environment);
   const rows = readiness.projects.filter((row) => row.projectId === selected.manifest.projectId);
   const row = rows[0];
-  if (!readiness.ready || readiness.blockers.length !== 0 || rows.length !== 1 ||
-      !row || row.repositoryRoot !== selected.repositoryRoot || !row.ready || row.blockers.length !== 0) {
+  if (
+    !readiness.ready ||
+    readiness.blockers.length !== 0 ||
+    rows.length !== 1 ||
+    !row ||
+    row.repositoryRoot !== selected.repositoryRoot ||
+    !row.ready ||
+    row.blockers.length !== 0
+  ) {
     const blockers = [...readiness.blockers, ...(row?.blockers ?? [])];
     throw new TypeError(
       `Fresh installation requires the selected Project ${selected.manifest.projectId} at ${selected.repositoryRoot}. ` +
-      (blockers.join(", ") || "Verify Project registration and readiness."),
+        (blockers.join(", ") || "Verify Project registration and readiness."),
     );
   }
 };
