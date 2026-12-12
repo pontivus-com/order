@@ -73,7 +73,7 @@ const requireInstallerDatabaseRoot = (archive: InstallerDatabaseCustody): void =
 };
 
 // Invocation-local filesystem custody is independent of rollback-archive
-// policy. A current v4 or absent database has no archive to restore.
+// policy. A current v6 or absent database has no archive to restore.
 export type InstallerDatabaseCustody = Readonly<{
   stateRoot: string;
   rootIdentity: InstallerDatabaseRootIdentity;
@@ -382,6 +382,29 @@ const captureInstallerDatabaseOriginals = (
     onIncompleteRestore();
     throw error;
   }
+};
+
+/** Preflight the exact isolated copy before guided setup publishes configuration. */
+export const inspectDatabaseForInstall = (
+  stateRoot: string,
+  onIncompleteRestore: () => void,
+  inspectV5?: (database: Database) => void,
+): number | null => {
+  const originals = captureInstallerDatabaseOriginals(stateRoot, onIncompleteRestore);
+  if (originals[0]?.identity === null) return null;
+  return probeInstallerDatabase(stateRoot, originals, (database) => {
+    const version = userVersion(database);
+    if (![1, 2, 3, 4, 5, 6].includes(version))
+      throw new TypeError("unsupported SQLite version " + version);
+    if (version === 1 && database.query("SELECT name FROM sqlite_master WHERE type='table' AND name='runs'").get() &&
+        database.query("SELECT 1 FROM runs LIMIT 1").get())
+      throw new TypeError("archive-only SQLite v1 contains Runs without a supported conversion");
+    if (version === 5 && inspectV5) {
+      requireV5ArtifactSchema(database);
+      inspectV5(database);
+    }
+    return version;
+  }, onIncompleteRestore);
 };
 
 export const prepareOrderDatabaseForInstall = (

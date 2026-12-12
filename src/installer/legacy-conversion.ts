@@ -42,6 +42,7 @@ import {
   ProviderPreparedRequestSchema,
   ProviderSubmissionSchema,
   ProviderDiagnosticRecordSchema,
+  StageProviderBatchAdmissionDiagnosticSchema,
   type Sha256,
   Sha256Schema,
   type WorkItemId,
@@ -70,10 +71,12 @@ import { type InstallerConfigPublication, type InstallerConfigSnapshot, readOrde
 import { loadConfiguredProjects, readProjectManifestSnapshot } from "../shell/project.ts";
 import { createWorkingTreeFileExclusive, proveRepositoryRoot, readWorkingTreeFile } from "../shell/repository.ts";
 import { formatRepairPromptId, openCodePromptId } from "../shell/opencode-turn.ts";
-import { ensureSupportedStateRoot, observeRunEvidenceBytes, sha256, sha256Text, statePaths, writeRunEvidenceBytes } from "../shell/runtime.ts";
+import { createRegularFileExclusive } from "../shell/file-write.ts";
+import { ensureSupportedStateRoot, observeRunEvidenceBytes, sha256, sha256Text, statePaths } from "../shell/runtime.ts";
 import {
   type InstallerDatabaseCustody,
   type LegacyDatabaseArchive,
+  inspectDatabaseForInstall,
   migrateOrderDatabaseV5ToV6,
   readOrderV2MigrationStateForInstall,
 } from "../shell/installer-database.ts";
@@ -418,6 +421,7 @@ const byteEqual = (left: Uint8Array, right: Uint8Array): boolean => {
 export const migrateRepositoryNativeV2StateForInstall = async (
   stateRoot: string,
   legacyConfig: LegacyOrderConfigV2,
+  observeCopy: (path: string, created: boolean, expected: Uint8Array) => void,
 ): Promise<void> => {
   const currentConfig: OrderConfigV5 = readOrderConfig(stateRoot);
   const projects = await loadConfiguredProjects(currentConfig.repositoryRoots);
@@ -515,7 +519,9 @@ export const migrateRepositoryNativeV2StateForInstall = async (
 
   for (const copy of planned.values()) {
     const target = join(copy.repositoryRoot, copy.repositoryPath);
-    if (!existsSync(target)) createWorkingTreeFileExclusive(copy.repositoryRoot, copy.repositoryPath, copy.bytes);
+    const created = !existsSync(target);
+    if (created) createWorkingTreeFileExclusive(copy.repositoryRoot, copy.repositoryPath, copy.bytes);
+    observeCopy(target, created, copy.bytes);
     if (!byteEqual(readWorkingTreeFile(copy.repositoryRoot, copy.repositoryPath), copy.bytes)) {
       throw new TypeError(`v2→v3 repository copy failed read-back verification: ${copy.repositoryPath}`);
     }
@@ -781,7 +787,7 @@ const historicalProviderProof = (
     if (originals.some((item) => item.ref.relativePath === path)) continue;
     if (triggers.some((event) => path === `provider/${event.id}/order-stage-batch-admission.json` &&
         event.sequence < capture.sequence)) {
-      read(capture.ref);
+      StageProviderBatchAdmissionDiagnosticSchema.parse(decode(capture.ref));
       qualify(capture.ref, "DIAGNOSTIC");
     } else throw new TypeError("unproved or unsupported provider evidence: " + path);
   }
@@ -937,10 +943,26 @@ const historicalCarriers = (
   return result;
 };
 
+export const preflightDatabaseV5 = async (
+  stateRoot: string,
+  roots: readonly string[],
+  onIncompleteRestore: () => void,
+): Promise<void> => {
+  const projects = await loadConfiguredProjects(roots);
+  const version = inspectDatabaseForInstall(stateRoot, onIncompleteRestore, (database) => {
+    for (const carrier of historicalCarriers(database, stateRoot, projects)) {
+      const prior = observeRunEvidenceBytes(stateRoot, carrier.runId, HISTORICAL_PROVENANCE_PATH);
+      if (prior !== null && !byteEqual(prior, new TextEncoder().encode(canonicalJson(carrier) + "\n")))
+        throw new TypeError("historical carrier already exists with different bytes");
+    }
+  });
+  if (version !== 5) throw new TypeError("database version changed during provenance preflight");
+};
+
 export const migrateDatabaseV5ToV6 = async (
   archive: LegacyDatabaseArchive,
   candidates: Parameters<typeof migrateOrderDatabaseV5ToV6>[1],
-  observeCarrier: (path: string, created: boolean) => void,
+  observeCarrier: (path: string, created: boolean, expected: Uint8Array) => void,
 ): Promise<void> => {
   const { stateRoot } = archive;
   try {
@@ -952,9 +974,12 @@ export const migrateDatabaseV5ToV6 = async (
         const id = carrier.runId;
         const path = HISTORICAL_PROVENANCE_PATH;
         const bytes = new TextEncoder().encode(canonicalJson(carrier) + "\n");
-        const created = observeRunEvidenceBytes(stateRoot, id, path) === null;
-        const digest = writeRunEvidenceBytes(stateRoot, id, path, bytes);
-        observeCarrier(join(statePaths(stateRoot).evidence, id, path), created);
+        // The proved original binding or reference already owns this directory.
+        // An existing carrier is never claimed as an invocation-created file.
+        const prior = observeRunEvidenceBytes(stateRoot, id, path);
+        const target = join(statePaths(stateRoot).evidence, id, path);
+        const digest = prior === null ? createRegularFileExclusive(target, bytes) : sha256(prior);
+        observeCarrier(target, prior === null, bytes);
         const persisted = observeRunEvidenceBytes(stateRoot, id, path);
         if (persisted === null || sha256(persisted) !== digest || digest !== sha256(bytes))
           throw new TypeError("historical evidence readback failed");
