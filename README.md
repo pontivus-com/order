@@ -224,11 +224,10 @@ The root project manifest owns the canonical verification gates:
 - `architecture`
 - `test`
 - `build`
-- `browser`
 
 The exact commands are defined in `pontivus-order.toml`.
 
-Browser/e2e certification requires the Playwright-owned Chromium build and a dedicated absolute `PONTIVUS_ORDER_TEST_STATE_ROOT`; development verification must never point browser tests at the operator daemon state root.
+Installed-product browser certification requires the Playwright-owned Chromium build and a dedicated absolute `PONTIVUS_ORDER_TEST_STATE_ROOT`; development verification must never point browser tests at the operator daemon state root.
 
 ## Contributing
 

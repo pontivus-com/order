@@ -1,0 +1,196 @@
+// Standalone §9 daemon proof: the real operator stage-decision command at its
+// owner, and the exact internal conformance turn that a committed ACCEPT owes.
+// Cases are intentionally narrow; they do not repeat the legacy five-stage
+// scenario or implement a second admission policy. The Bun child owns the
+// scenario operations and prints canonical facts; this file keeps the
+// Node-hosted assertions and case identities.
+import { spawnSync } from "node:child_process";
+import { describe, expect, it } from "vitest";
+
+import {
+  createRepository,
+  providerEnvironment,
+  registerDaemonCleanup,
+  tempDir,
+} from "../daemon-support.ts";
+import { createFakeOpenCode } from "../ready-provider.ts";
+import type {
+  ApiT03ScenarioOutput,
+  DecisionScenarioOutput,
+  HumanLedR1Refusal,
+  ReturnScenarioOutput,
+} from "./s9-daemon-decision-scenarios.ts";
+
+registerDaemonCleanup();
+
+const scenarioModule = "tests/core/s9-daemon-decision-scenarios.ts";
+type ScenarioName = "accept-linked" | "reject-negative-r1" | "return" | "api-t03";
+
+const runScenario = <T>(
+  name: ScenarioName,
+  args: readonly string[],
+  environment: Record<string, string> = {},
+): T => {
+  const result = spawnSync("bun", [scenarioModule, name, ...args], {
+    cwd: process.cwd(),
+    encoding: "utf8",
+    env: { ...process.env, ...environment },
+  });
+  if (result.status !== 0) {
+    throw new Error(result.stderr || result.stdout);
+  }
+  const value: unknown = JSON.parse(result.stdout.trim());
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TypeError("daemon scenario did not return a canonical fact object");
+  }
+  return value as T;
+};
+
+describe("§9 operator stage decision at the daemon owner", () => {
+  it("records one exact ACCEPT and admits the linked internal conformance turn", () => {
+    const repository = createRepository();
+    const state = tempDir("order-s9-decision-");
+    const binary = createFakeOpenCode();
+    const output = runScenario<DecisionScenarioOutput>(
+      "accept-linked",
+      [repository, state, binary],
+      providerEnvironment(binary, state),
+    );
+    expect(output.linkedDraftAccepted).toBe(true);
+    expect(output.recorded.tag).toBe("STAGE_DECISION_RECORDED");
+    expect(output.recorded.owningStage).toBe("R1");
+    expect(output.recorded.outcomeEventId).toMatch(/^event_/);
+    expect(output.recorded.proposalEventId).toMatch(/^event_/);
+    expect(output.sequence).toBe(output.expectedSequence);
+    expect(output.draftQuestionCoexist).toBe(true);
+    expect(output.questionAnswered).toBe(true);
+    expect(output.conformance.continuedFromRunId).toMatch(/^run_/);
+    expect(output.conformance.acceptedDecisionEventId).toMatch(/^event_/);
+    expect(output.acceptedDecisionId).toBe(output.conformance.acceptedDecisionEventId);
+    expect(output.acceptedOutcomeId).toBe(output.recorded.outcomeEventId);
+    expect(output.predecessorRetired).toBe(true);
+    expect(output.adopted).toBe(true);
+    expect(output.stage).toBe("R1");
+    expect(output.bytes).toBe("# R1 accepted\n");
+    expect(output.duplicateConformance).toBe(true);
+    for (const refusal of Object.values(output.refusals)) {
+      expect(refusal).not.toBeNull();
+      expect(refusal).toMatchObject({ unchanged: true });
+      expect(refusal?.message).toBeTruthy();
+    }
+  });
+});
+
+describe("§9 restored human-led Research admission", () => {
+  it.each([
+    ["change-v1", "DISPROVEN"],
+    ["change-v2", "DUPLICATE"],
+    ["change-v2", "ALREADY_SATISFIED"],
+    ["defect-v1", "ALREADY_SATISFIED"],
+    ["defect-v2", "DISPROVEN"],
+    ["defect-v2", "DUPLICATE"],
+  ] as const)("refuses new %s %s dismissal despite the retained historical schema", (schemaId, outcome) => {
+    const repository = createRepository();
+    const state = tempDir("order-human-led-r1-");
+    const binary = createFakeOpenCode();
+    const output = runScenario<HumanLedR1Refusal>(
+      "reject-negative-r1",
+      [repository, state, binary, schemaId, outcome],
+      providerEnvironment(binary, state),
+    );
+    expect(output).toMatchObject({
+      schemaId,
+      attemptedOutcome: outcome,
+      historicAllowed: true,
+      currentAllowed: ["CONFIRMED"],
+      refusal: { unchanged: true, message: expect.stringContaining("not admitted") },
+      stage: "R1",
+      outcome: null,
+      decisionEvents: 0,
+      sourceUnchanged: true,
+    });
+  });
+});
+
+describe("§9 explicit reached-owner return", () => {
+  it("settles the unaccepted draft and returns from sign-off to an earlier reached owner", () => {
+    const repository = createRepository();
+    const state = tempDir("order-s9-return-");
+    const binary = createFakeOpenCode();
+    const output = runScenario<ReturnScenarioOutput>(
+      "return",
+      [repository, state, binary],
+      providerEnvironment(binary, state),
+    );
+    expect(output.recorded.tag).toBe("STAGE_DECISION_RECORDED");
+    expect(output.recorded.owningStage).toBe("AWAITING_SIGNOFF");
+    expect(output.recorded.decision).toEqual({
+      tag: "RETURN",
+      returnTo: "R2",
+      reason: "reanalyze before sign-off",
+    });
+    expect(output.rejected).toBe("REJECTED");
+    expect(output.rejectedProposal).toBe(true);
+    expect(output.adoptedRef).toBe(null);
+    expect(output.terminalUnchanged).toBe(true);
+    expect({ stage: output.stage, status: output.status }).toEqual({ stage: "R2", status: "ACTIVE" });
+    expect(output.successorCount).toBe(1);
+    expect(output.entryBindsDecision).toBe(true);
+    expect(output.draftUnpublished).toBe(true);
+  });
+
+  // API-T03 reuses the committed signed fixture. One scenario drives two real
+  // sign-off Returns (R2 then R1 with identical bytes), a crash with a
+  // committed-but-unadmitted entry, and its restart tick; it reports only
+  // canonical persisted ids/bindings for the thin assertions below.
+  it("API-T03 derives exactly one successor across promotion return and restart", () => {
+    const repository = createRepository();
+    const state = tempDir("order-api-t03-");
+    const binary = createFakeOpenCode();
+    const output = runScenario<ApiT03ScenarioOutput>(
+      "api-t03",
+      [repository, state, binary],
+      providerEnvironment(binary, state),
+    );
+    const variations = [
+      { label: "return to R2", to: "R2", fact: output.returns[0] },
+      { label: "return to older R1 with identical bytes", to: "R1", fact: output.returns[1] },
+    ];
+    for (const { label, to, fact } of variations) {
+      expect(fact.cause, label).toBe("RETURN");
+      expect(fact.from, label).toBe("AWAITING_SIGNOFF");
+      expect(fact.to, label).toBe(to);
+      expect(fact.causeDecisionId, label).toBe(fact.decisionId);
+      expect(fact.successors.length, label).toBe(1);
+      expect(fact.successors[0].entryEventId, label).toBe(fact.entryId);
+      expect(fact.successors[0].initialEntry, label).toBe(true);
+      expect(fact.terminalStatus, label).toBe("COMPLETED");
+      expect(fact.draftRejected, label).toBe(true);
+    }
+    const [first, second] = output.returns;
+    expect(second.previousEntryEventId).toBe(first.entryId);
+    expect(second.entryId).not.toBe(first.entryId);
+    expect(second.successors[0].runId).not.toBe(first.successors[0].runId);
+    expect(second.successors[0].runId).not.toBe(output.olderR1Id);
+    expect(output.bytes[0]).toBe(output.bytes[1]);
+
+    expect(output.crash.previousEntryEventId).toBe(second.entryId);
+    expect(output.crash.pendingBefore).toBe(output.crash.entryId);
+    expect(output.crash.wakeRunId).toBe(output.crash.successors[0].runId);
+    expect(output.crash.successors.length).toBe(1);
+    expect(output.crash.successors[0].initialEntry).toBe(true);
+    expect(output.crash.repeatRunId).toBeNull();
+    expect(output.restart.entryId).not.toBe(output.crash.entryId);
+    expect(output.restart.successors.length).toBe(1);
+    expect(output.restart.runsAfter).toBe(output.restart.runsBefore + 1);
+
+    expect(output.chain.headId).toBe(output.restart.entryId);
+    expect(output.chain.consumed).toEqual([true, true, true, true]);
+    expect(new Set(output.chain.entryIds).size).toBe(output.chain.entryIds.length);
+    expect(output.chain.previousEntryEventIds.slice(1)).toEqual(output.chain.entryIds.slice(0, -1));
+    expect(output.chain.previousEntryEventIds[0]).toBeNull();
+    expect(output.chain.decisionCount).toBe(4);
+    expect(output.chain.adoptedCount).toBe(0);
+    expect(output.chain.syntheticInputCount).toBe(0);
+  });
+});

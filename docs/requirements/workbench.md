@@ -33,6 +33,7 @@ Work request
   -> Readiness review
   -> Approval
   -> Implementation
+  -> QA / Verification (candidate-producing delivery only)
   -> Complete
 ~~~
 
@@ -52,6 +53,7 @@ Ordinary operator-facing copy and product documentation use these workflow names
 - Readiness review;
 - Approval;
 - Implementation;
+- Acceptance;
 - Complete.
 
 Internal lifecycle codes remain valid in contracts, state models, schema/template identifiers, diagnostics and technical traceability, but they are not the ordinary labels used to explain workflow tasks or expected outputs to operators.
@@ -115,7 +117,7 @@ Current attention answers:
 Examples include:
 
 - required Run input;
-- pending proposal decision;
+- exact stage acceptance or separate governance consent;
 - document conflict;
 - current blocker;
 - retryable current failure;
@@ -144,7 +146,7 @@ The Workbench uses one derived material-maturity vocabulary where the distinctio
 | **Current** | the material is current conformed authority for its owning workflow step |
 | **Stale** | upstream authority changed and this material can no longer authorize progression |
 | **Historical** | prior reached/superseded material retained for inspection |
-| **Signed & locked** | material belongs to the exact signed execution package and is inspection-only in Implementation/Complete |
+| **Signed & locked** | material belongs to the exact signed execution package and is inspection-only in Implementation/Acceptance/Complete |
 
 **Proposed change** and **Applying change** are interaction states around a material mutation, not document-maturity values.
 
@@ -161,12 +163,13 @@ The observable workflow language is closed. Every Workbench workflow condition i
 | lifecycle position | canonical `WorkStage / WorkStatus / WorkOutcome` | current owning lifecycle position and terminal outcome |
 | reach state, per stage | `CURRENT | REACHED_HISTORICAL | UNREACHED` | whether a lifecycle stage is current, was actually reached, or has not been reached |
 | STAGE interaction | `PROCESSING | OPEN | REQUIRED_INPUT(Q) | CLOSED` | whether the current interactive Run is processing, accepts free continuation, requires one exact answer, or accepts no further input |
-| proposal decision | `NONE | PENDING(P) | ADOPTION_IN_PROGRESS(P)` | whether one current lifecycle proposal needs disposition or has durable adoption intent awaiting exact completion/reconciliation |
+| proposal decision | `NONE | PENDING(P) | ADOPTION_IN_PROGRESS(P)` | whether a current unaccepted proposal head exists or has durable adoption intent awaiting exact settlement; PENDING alone does not require a decision or exclude dialogue |
 | material currentness | `CURRENT | STALE(owner)` | whether currently judged lifecycle/approval/execution authority is still current relative to its canonical dependencies; the human-readable cause comes from the owning canonical diagnostic/classification |
 | execution owner | `NONE | CURRENT_TASK(task) | BLOCKED_TASK(task)` | exact task that currently owns Implementation progress/attention |
 | validation boundary | `NONE | PASSED_THROUGH(Vn) | FAILED_AT(Vn, classification) | COMPLETE` | latest durable post-signoff validation boundary for the current task/candidate |
 | recovery route | `NONE | RETRY_CURRENT_STAGE | RESUME_CURRENT_OWNER | RECONCILE_AUTHORITY` | the single operator-facing recovery route, if any, for the current condition; automatic execution remediation/replacement remains execution policy and appears as ordinary processing/Run state |
 | observation coherence | `COHERENT | CONVERGING` | whether the browser has one self-consistent canonical observation or is waiting for dependent canonical facts to catch up |
+| QA decision | derived from exact current Approval/candidate members and ordered review events | automatic processing, exact held recovery, stale return or historical inspection; no persisted status |
 | current attention | the closed categories in §21.9 | the one current workflow condition/action that must dominate presentation |
 
 These values are a functional language, not a persistence model. They may be derived from fewer durable facts, but a downstream layer may not add a new semantic state, recovery category or precedence rule merely because the implementation needs a convenient label.
@@ -175,7 +178,7 @@ These values are a functional language, not a persistence model. They may be der
 
 The workflow rail is the persistent orientation projection of this state language. It is not another state machine and never owns mutation eligibility.
 
-For each of the nine lifecycle stages it presents:
+For each of the ten lifecycle stages it presents:
 
 - the exact stage identity;
 - reach state: CURRENT, REACHED/HISTORICAL or UNREACHED;
@@ -190,7 +193,7 @@ For each of the nine lifecycle stages it presents:
 
 The rail summary never replaces the detailed owning material. It gives continuous lifecycle orientation while the current-attention surface explains the exact cause and action.
 
-Historical and unreached cells do not acquire pseudo-current blocker/processing markers from old Runs or artifacts.
+Historical and unreached cells do not acquire pseudo-current blocker/processing markers from old Runs or artifacts. When a direct stage command is canonically admitted it is a **separate control** whose eligibility and dispatch come from the existing command owner, not from the read-only rail projection. Selecting a stage for inspection is observational and never executes that command.
 
 ## 4. Global workflow invariants
 
@@ -210,7 +213,7 @@ Opening or refreshing any of the following is non-mutating:
 - execution task;
 - evidence;
 - terminal result;
-- Context or Technical details.
+- explicit technical inspection (WorkItem Context for selected-work scope; Settings diagnostics for configuration scope).
 
 A read may report that reconciliation is required. It must not secretly perform a lifecycle transition and then report the read as failed.
 
@@ -391,34 +394,13 @@ A Run must not use proposal adoption to skip lifecycle stages or rewrite an unre
 
 Non-lifecycle/project-authority proposal capability, where permitted by other canonical concerns, remains governed by that authority and must not be represented as a lifecycle-role shortcut.
 
-### 6.2 Adoption does not confer progression
+### 6.2 Exact human stage acceptance
 
-Adopting a lifecycle proposal changes the proposed authority bytes through the canonical mutation path.
-
-It does not by itself:
-
-- prove conformance;
-- complete the stage;
-- advance the lifecycle;
-- authorize implementation.
-
-Normal stage conformance remains required.
+The current stage presents working draft and dialogue together. The operator may refine through conversation, review the exact proposed typed outcome, Accept the exact output, or Return to a reached earlier stage. Accept authorizes publication of reviewed draft or confirmation of unchanged bytes; conformance and successor admission are internal under GW-DOC-CANONICAL-CONTRACTS §§10–12/18. Publication alone is not conformance or execution authority. Permanent-governance adoption retains distinct consent.
 
 ### 6.3 Proposal decision and active Run
 
-Proposal review is Review-class material inside the owning workflow step.
-
-The operator can inspect the full proposal while preserving the Run context. If the Run remains conversationally open, the proposal review does not create a second competing lifecycle context.
-
-Adopt/Reject is serialized with other canonical mutations.
-
-While a lifecycle proposal is pending, proposal disposition owns the current mutation action. The free-form continuation composer is unavailable until that proposal is adopted or rejected; the Run may remain canonically OPEN, but the Workbench does not present proposal disposition and free-form continuation as competing current actions.
-
-Cancel is also unavailable while a lifecycle proposal is pending. To abandon both the proposal and the owning attempt, the operator first Rejects the proposal; only after proposal disposition may ordinary cancellation become available again.
-
-While proposal adoption/reconciliation is in progress, Reject, Cancel, free continuation and competing authority edits are unavailable. The exact accepted proposal remains the mutation owner until application/reconciliation completes or an explicit governed failure/recovery owns attention.
-
-A Run must not close/cancel while leaving a pending proposal with no valid Adopt/Reject owner.
+The unaccepted draft remains accessible alongside transcript/composer; revisions supersede only the current head. No mandatory Review replacement or Adopt/Reject gate blocks conversation. A required question binds the exact answer even with a draft. One current decision region presents Accept/Revise/Return, deliberate discard where applicable and separate authority consent. Actual accepted publication/conformance fences competing mutation, preserving read-only context until settled. Cancel settles the exact unaccepted draft; durable intent cannot be abandoned. Keep transcript/composer mounted across polling and linked continuation, preserve unsent text/focus and never submit it to a changed identity. Historical revisions are inspection only.
 
 ## 7. Direct document editing contract
 
@@ -430,9 +412,7 @@ A canonical Save is a workflow mutation.
 
 ### 7.2 Active-Run exclusion
 
-Order must not canonically save source or lifecycle authority while a Run for that WorkItem is actively processing or waiting for operator input.
-
-The Workbench may allow local drafting, but Save must be unavailable with a specific explanation until the Run is closed/cancelled or canonical policy otherwise releases the mutation boundary.
+Order must not save source/lifecycle authority while a productive turn, unresolved question or durable effect owns mutation. At an admitted settled authoring turn, the operator may explicitly confirm exact source or editable-artifact Save under P6 §18, including the exact unaccepted draft discard if necessary. Show the source wording, hash-conflict and invalidation consequences in the existing editor/dialogue; refuse when identity is unproved. No other active-Run edit exception.
 
 This prevents a later-stage Run from remaining active against authority that has just been moved upstream.
 
@@ -446,7 +426,7 @@ After Save, the Workbench must orient to the resulting canonical owner and prese
 
 ### 7.4 Signed/execution boundary
 
-Once the WorkItem is in Implementation or Complete, signed lifecycle authority remains inspection-only in that state.
+Once the WorkItem is in Implementation, Acceptance or Complete, signed lifecycle authority remains inspection-only in that state.
 
 Changing it requires the governed upstream return path, not an in-place historical edit.
 
@@ -530,16 +510,29 @@ The Workbench is a dense productivity surface, not a dashboard and not a stack o
 The visual grammar is:
 
 ~~~text
-application toolbar
-work-item identity row
-workflow rail
-primary task surface
-optional on-demand context
+application toolbar: global orientation + selected WorkItem identity/actions when present
+workflow rail: ten stage inspection targets + separately admitted direct commands (WorkItem only)
+primary task surface: one selected interaction and its own editing/decision controls
+optional on-demand Context: WorkItem technical inspection
 ~~~
 
-No other persistent outer navigation layer is permitted.
+The selected WorkItem adds **no separate identity row** beneath the application toolbar. Queue, Installation Settings and Project configuration do not render the workflow rail. The app shell remains one persistent outer topology; each destination composes only its own authorized regions.
 
-The reviewed wide-layout visual references derived from this owner and the 0.5.0 Phase 2A WorkItem are stored at `docs/references/workbench-ui/README.md`. They are implementation/reference material only: they illustrate this document's required hierarchy and look/feel but do not create a second semantic owner.
+Queue, WorkItem, Installation Settings and Project configuration are exclusive destinations in this one shell. Project configuration is a Form/configuration screen, not a WorkItem lifecycle rail or Context. No second persistent outer navigation layer is permitted.
+
+Rendered comparison material is **derived evidence only**. It may demonstrate this owner's current requirements but may not constrain, supplement or override them. A comparison artifact is current only when it records the exact current authority versions it projects; superseded visual packs are historical evidence and must not remain an implementation or acceptance oracle.
+
+#### Application toolbar contract
+
+The application toolbar is the one application-global orientation and utility row. It presents only:
+
+- Order product identity and the current destination meaning;
+- current Project context, its **Configure Project** action for a registered Project even if it is the only Project, and a compact Project-switch affordance when more than one Project is available;
+- the active OpenCode account entry;
+- Settings navigation; and
+- the application-global System / Light / Dark choice.
+
+These controls remain compact and non-wrapping and create no other persistent navigation axis. Switching Project in Project configuration retains its selected configuration sub-area after the ordinary dirty/pending guard; switching while a WorkItem is selected cannot retarget that WorkItem. Configuration links are navigation, not mutation controls, and do not expose raw repository roots in the toolbar. Order has no separate Team/Workspace domain in current product authority; the toolbar must not invent one.
 
 ### 11.1 Stable geometry invariant
 
@@ -556,50 +549,39 @@ The following are prohibited:
 
 A layout region may change only when the operator intentionally opens/closes a secondary surface or when the viewport crosses a responsive layout class.
 
-### 11.2 WorkItem identity row
+### 11.2 Functional placement in the merged Workbench
 
-The identity row is one compact stable-height row.
+The **two persistent upper regions** above a selected WorkItem's primary task are one combined application/WorkItem toolbar and the ten-stage workflow rail. Removing the former identity row changes placement, not functional ownership, availability, admission, confirmation or history. The WorkItem's title and editor remain WorkItem-owned; its errors remain legible in that interaction without creating a second persistent header.
 
-It contains only:
+| Function | Single visible/on-demand location | Required preservation |
+|---|---|---|
+| Product identity, queue/back navigation and current destination | Existing application toolbar orientation/current-destination region | Back returns to the same Project queue; no WorkItem retargeting. |
+| Registered Project identity, switch and **Configure Project** | Toolbar Project context | Available even with one Project; guarded switch, without a second editor Project picker. |
+| WorkItem title, kind/concise orientation, title Edit/Save/Cancel | **Same toolbar current-destination region**, with inline editor replacing the title | One title/editor owner; retain source-SHA conflict, draft, pending, feedback and focus; no extra identity band. |
+| WorkItem **Context** open/close, **Archive/Restore** | Toolbar WorkItem utility group adjacent to title | Preserve confirmation, archived/run/dirty restrictions and accessible Context close. |
+| OpenCode account/readiness, Installation Settings and System/Light/Dark | Toolbar's existing global utility group | Available from all destinations, using constrained-width overflow rather than another row. |
+| Queue search, filter, archived visibility, WorkItem list, New WorkItem | Queue primary content | Create or linked-remediation inputs, Cancel/Submit remain in the existing bounded TaskPanel; no lifecycle rail in Queue. |
+| Ten stages, reach/currentness and historical selection | WorkItem workflow rail | **Inspect [stage]** is observational; markers come from canonical lifecycle facts only. |
+| Admitted stage-level **Start Research / Retry / Resume / Reconcile** | Separate visibly labeled command **inside its exact stage rail cell**, next to independent Inspect | One admitted command and one dispatch owner; never an implicit stage-selection action or a duplicate Start/ready banner. |
+| Work request Markdown Edit/Save/Cancel, Git review/commit, source feedback | Work request Document/Markdown editor, its adjacent editor/Git controls and material feedback | Source Save and Git commit remain separate guarded effects; no permanent duplicate Git-status strip or loss of persisted Markdown. |
+| Research/R2/DESIGN/PLAN dialogue, prompt reply, Send/Cancel, attempts and Activity | Selected primary Dialogue with in-flow footer, subordinate Activity timeline/resources | Keep questions, current processing/proposal/blocker, historical access and transcript continuity; no second Conversation heading. |
+| Proposal document changes, inspect and human accept/revise/return | Proposal Review and owned decision region | Never move proposal adoption, evidence-dependent acceptance or consent into the rail. |
+| Readiness verdict/findings, Approval package/approver/sign-off | Each stage's primary Review and decision region | Keep package currentness, consent, signed controls and exact recovery with the Review owner. |
+| Implementation task selection, attempt, task actions/cancellation, validation/events/evidence | Implementation master/detail and selected task/evidence interaction | No task queue or manual QA commands in the lifecycle rail. |
+| Automatic QA/Acceptance result, hold/recovery, historical proof | Acceptance Review, selected hold interaction and Evidence | No synthetic manual Accept/Retest; only a separately admitted direct stage recovery may appear in rail. |
+| Complete outcome, resulting material and permitted follow-up | Complete terminal-result composition | No duplicated terminal status or invented rail command. |
+| IDs, hashes, raw paths, provider/Run diagnostics, inspected bytes | Intentionally opened WorkItem Context/Evidence or Installation Settings diagnostics | Human-facing blocker/action remains with the primary task rather than technical inspection. |
+| Shared installation capabilities vs productive Project-specific model/method/skill/reference edits | Installation Settings vs selected Project configuration Form | Existing navigation/Save owners, without WorkItem rail, global productive model or local Project selector. |
 
-- Back to queue;
-- WorkItem title/identity;
-- concise overall status where necessary;
-- true WorkItem-level utilities.
-
-It does not contain:
-
-- workflow-step navigation;
-- task-local Start/Retry/Resume;
-- document controls;
-- hashes;
-- paths;
-- project/schema dumps;
-- Run technical details.
-
-Long titles truncate rather than change row height.
+Commands remain with **the effect they own**: the rail contains only already-admitted direct stage commands; Document, Dialogue, Review, task/QA, confirmation and configuration effects remain at their current primary owners. No additional command eligibility or execution channel is created.
 
 ### 11.3 Workflow rail
 
-The workflow rail is the single persistent lifecycle navigation control.
+The rail is the one ten-stage lifecycle orientation and inspection region. Each stage cell has an explicitly named **Inspect [stage]** control. Mouse/keyboard activation selects the stage or its governed material and never dispatches a mutation. An eligible direct stage-level Start/Retry/Resume/Reconcile command appears **only as a separately labeled sibling target** in that stage's cell when the existing canonical admission policy permits it. Neither the marker nor inspection label triggers the command; nested buttons, hidden action-on-select, menu-only Start and detached duplicate Start banners are prohibited.
 
-On wide workbench layouts it uses stable step cells across the available rail. The current/reached/unreached visual state must not change cell width.
+Readiness/reach/currentness are canonical read-only projections and never determine mutation eligibility. Required-input replies, proposal/Approval decisions, source/Git edits, task-specific commands, QA settlement and technical inspection retain their §11.2 owners. The current blocker/evidence-dependent human decision stays visible and reachable while historical material is inspected. No historical stage acquires mutation from selection.
 
-The rail shows ordinary-language stages:
-
-- Work request;
-- Research;
-- Requirements;
-- Solution design;
-- Implementation plan;
-- Readiness review;
-- Approval;
-- Implementation;
-- Complete.
-
-Step selection is non-mutating inspection.
-
-On constrained widths the same rail may become horizontally scrollable or compact, but individual step geometry remains predictable and the rail does not become a wrapping multi-row navigation block.
+Wide rail cells remain equal in geometry even when direct command visibility changes; at constrained widths the rail scrolls horizontally and does not wrap. Inspect and command are independently focusable/keyboard-operable with distinct verb/object accessible names and ordinary readable control typography. The rail is neither Stepper nor SegmentedControl.
 
 ### 11.4 No conditional pre-signoff side rail
 
@@ -609,9 +591,47 @@ Attempt history and material selection use one compact step-local selector/contr
 
 Supporting Work request/upstream documents are secondary context. They do not precede the current blocker, required input, proposal decision, active dialogue or current governed document in the primary reading order.
 
+On a Document-class surface, the governed Markdown/document canvas follows document identity/currentness/actions immediately and remains the dominant reading target. Work type, Project, Concerns, repository/document location and comparable source/document orientation facts are subordinate: where the operator may need them during the same document task they are grouped in one specifically named document-details disclosure, closed by default and placed after the primary document content. They may not form an always-open metadata slab ahead of the document. Exact technical identity remains Context-owned, and an individual supporting fact may be promoted only when the current blocker, decision or mutation requires that exact value.
+
 Provider/runtime mechanics such as OpenCode session identity/status are technical detail unless a provider failure is itself the current blocker; the ordinary primary surface uses user-facing workflow state such as Processing, Waiting for you, Failed or Blocked rather than provider-plumbing headings.
 
 This is a binding stability and information-hierarchy requirement.
+
+### 11.4A Information visibility, ownership and progressive disclosure
+
+Every datum/action available to a Workbench surface has exactly one **semantic presentation class**. Classification is determined by the operator task and canonical meaning; it is not inferred from current JSX, storage shape, transport convenience or whether a value happens to be easy to render.
+
+The class does **not** authorize a generic container. Progressive disclosure is an interaction rule for subordinate information, not permission to accumulate collapsed bars around primary work.
+
+| Class | Meaning | Default presentation |
+|---|---|---|
+| **Primary task information** | required to understand or perform the current operator task | visible in the owning primary interaction surface and allowed to dominate |
+| **Supporting operator information** | useful to judge or orient the current task but not itself the task | visible subordinately or reachable through the owning interaction-specific resource/timeline/action treatment; a selector is used only when peer selection is itself part of that interaction |
+| **Operational detail** | low-frequency operator-facing history, resource or status detail | subordinate and selected/inspected through the owning history/material/resource interaction when persistent display would compete with primary work |
+| **Technical detail** | exact implementation/audit identity such as UUIDs, hashes, commit/baseline identity, raw repository paths where a semantic label suffices, provider/session identity, schema/internal-role identity and comparable mechanics | absent from the productive task flow by default; available only through the explicit technical-inspection destination for the current scope |
+| **Diagnostic/console detail** | raw diagnostic codes, raw event tags/payloads, parser/provider mechanics and other implementation-facing failure evidence | absent from ordinary product presentation; available only through intentional technical/evidence inspection when legitimate operator inspection requires it |
+
+A normally subordinate technical condition may become the current blocker without promoting its raw representation. The primary surface promotes only the **human-readable meaning, consequence and valid action**. Raw code/hash/session/payload detail remains in its inspection owner. A raw path may become ordinary Supporting or decision-primary information only when the path itself is required to identify the object or consent to the exact mutation; that exception is surface-specific authority, not a general path rule.
+
+The ordinary ownership model is closed:
+
+- **material/history access** — attempts, upstream/current governed material and other operator-facing workflow history use the owning interaction-specific resource, timeline, action or explicitly justified peer selector. There is no generic workflow-material selector and no second generic **Supporting material/history** strip;
+- **technical inspection** — each application scope has at most one explicit technical-inspection destination. For a selected WorkItem/material this is **Context**. Technical identity is grouped there by the selected object/material rather than repeated as local **Technical details** bars throughout productive surfaces;
+- **Evidence** — exact evidence/resource identity and bytes become primary only after intentional Evidence inspection;
+- **Safety/confirmation** — exact facts required to consent safely to the pending mutation may become decision-primary only for the life of that confirmation.
+
+A productive surface therefore must not create a local generic **Technical details** accordion merely because technical fields exist. Nor may a feature create another persistent technical rail, diagnostics dashboard, metadata card stack or local disclosure system. Application/configuration diagnostics that are not WorkItem-scoped must have one explicit Settings/diagnostics inspection owner rather than per-section technical accordions.
+
+The following composition invariants are binding:
+
+1. **one semantic owner** — the same supporting/history information has one interaction-specific access owner and is not duplicated through a selector/navigation owner plus another disclosure/resource lane;
+2. **no disclosure accumulation** — adjacent or nested generic collapsed containers whose purpose is only “technical”, “supporting”, “history”, “details” or equivalent are prohibited;
+3. **primary adjacency** — controls that directly operate on primary content remain adjacent to that content. Unrelated technical/supporting inspection cannot be inserted between an editor toolbar and its canvas, between a task form body and its governed action region, or otherwise interrupt the active task relationship;
+4. **inspection is intentional** — technical/diagnostic content never auto-opens, never becomes persistent because viewport geometry changes and never becomes the only owner of a current blocker/action;
+5. **container count is not information architecture** — adding more collapsed containers cannot satisfy progressive disclosure. If information lacks an interaction-specific resource/timeline/action/inspection owner, the design returns upstream rather than inventing another accordion or generic selector;
+6. **decision exceptions are bounded** — Evidence and Safety/confirmation may temporarily elevate exact technical facts only because the operator intentionally selected the evidence or must consent to the exact mutation.
+
+Primary information may never be available **only** through Context, Evidence or technical inspection. Conversely, Technical/Diagnostic information may not occupy ordinary productive space merely because it is hidden inside a collapsed control.
 
 ### 11.5 Master/detail is reserved for real master/detail work
 
@@ -655,7 +675,7 @@ The Workbench does not use:
 - persistent elevation/shadow to create hierarchy that should be expressed structurally;
 - badges/chips as a substitute for ordinary readable labels.
 
-Persistent surfaces are separated primarily by spacing, 1px boundaries and information hierarchy. Elevation is reserved for temporary overlays.
+Semantic grouping is expressed primarily by spacing, typography and the bounded anatomy of the owning component. A horizontal rule is **not** a generic section/grouping primitive. A 1px line is permitted only where the canonical composition owns a real structural boundary (for example shell-region separation, table/resource-row separation, an input/control boundary or an overlay boundary). Repeated full-width `border-bottom`/`<hr>` treatment between ordinary semantic sections is prohibited. Elevation is reserved for temporary overlays.
 
 ### 11.8 Semantic color behavior
 
@@ -674,17 +694,13 @@ Feature/service code does not invent another semantic color or use raw palette v
 
 ### 11.9 Typography and density
 
-The Workbench uses one sans-serif application type system and one monospace technical/code type system.
+The Workbench has one application sans-serif and one technical monospace type system. **Typography expresses semantic hierarchy, not container count**: one screen or WorkItem identity/title at its owning destination; a compact section/material heading only when a distinct content/decision group needs one; body, field values, controls, conversation and required decisions at ordinary readable size; subordinate help and row metadata; technical/code identifiers only within their explicit inspection owner. A selected resource in a Form may have a local identity heading but not another page title. Stage labels, common status, generic current/ready messages, counts and duplicate document titles do not acquire heading prominence merely because they exist.
 
-Typography expresses role rather than decoration:
+Density is achieved first by removing repeated headings, redundant state copy, duplicated container insets and unused bands, **not by making substantive text smaller**. Ordinary body/control/editable text and action/error copy must remain foundation-readable. Meaningful labels and section headings must remain readily distinguishable from metadata by role, weight and spacing. The Order technical-extra-small font role is restricted to optional exact code/hash/diagnostic inspection: it may not style productive controls, stage labels, event summaries, form values, navigation, blockers, required input or decisions. Do not introduce feature font scales, override shared component descendants or enlarge ordinary supporting headings to screen-title size.
 
-- application/work-item title;
-- section/material heading;
-- normal body/control text;
-- secondary/caption text;
-- technical/code identity.
+At wide width the application toolbar is one row, the ten-step rail remains scanable, and the primary document/editor/conversation follows without a second identity/current-status row. Ordinary rows should not become multi-line through restated labels or redundant help; when genuinely necessary text wraps, it remains complete, scrollable and accessible. Only identity values with an accessible full-text retrieval may truncate. Never satisfy density budgets by forced nowrap, hiding meaningful overflow, suppressing error/decision copy or shrinking focus/interaction targets.
 
-The default productive UI is compact. Normal labels, controls, rows and supporting text do not grow independently by feature. Long identity values truncate or wrap within their designated technical region rather than forcing structural expansion.
+The theme owner maps roles to public Astryx typography/spacing tokens; the component architecture owns semantic component presentation. Acceptance checks computed font size, line-height and weight, actual text wrapping and vertical rectangles in Queue, Installation Settings, Project Models/Workflows/References, Document, Review, Dialogue/Activity, Implementation, Context and overlays at supported widths, zoom and Light/Dark/System. A shorter screen that loses content, focus, label meaning or text hierarchy is a failure.
 
 ### 11.10 Controls, forms and operational scanning
 
@@ -700,7 +716,7 @@ Equivalent interactions look and behave the same everywhere.
 - operational collections use one dense row/table grammar rather than card stacks;
 - chronological events use one timeline grammar;
 - transient task forms use one operator-opened task-panel grammar;
-- Settings uses one configuration layout and field grammar;
+- Installation Settings and Project configuration use one configuration layout and field grammar; their navigation contexts are never displayed together;
 - fixed peer-view choices may use one compact segmented/tab treatment but never create a second navigation hierarchy.
 
 A service-specific form, table, status badge, notice, timeline or drawer treatment is non-compliant when the same interaction already exists in the canonical UI language.
@@ -760,11 +776,11 @@ Every semantic role required to operate the Workbench must remain readable and d
 
 ## 12. Information hierarchy
 
-Every visible item belongs to one of three levels.
+The semantic presentation classes are the five classes in §11.4A. This section defines their **visual prominence bands**; it does not create a competing three-class taxonomy.
 
-### 12.1 Primary
+### 12.1 Primary prominence
 
-Primary information is necessary to understand or perform the current task.
+**Primary task information** is necessary to understand or perform the current task and dominates the owning interaction.
 
 Examples:
 
@@ -776,21 +792,22 @@ Examples:
 - current execution task and blocker;
 - terminal result.
 
-### 12.2 Secondary
+### 12.2 Secondary prominence
 
-Secondary information supports the current task without dominating it.
+**Supporting operator information** and **Operational detail** remain subordinate to the primary task. They use their semantic selector, resource, timeline or bounded supporting owner rather than generic container accumulation.
 
 Examples:
 
-- attempt selection;
+- attempt/material selection;
 - supporting upstream document;
-- evidence/resource links;
+- evidence/resource links before Evidence is explicitly opened;
 - compact source status;
-- current document Git state.
+- current document Git state;
+- bounded agent/workflow activity.
 
-### 12.3 Technical
+### 12.3 Inspection-only prominence
 
-Technical information is exact implementation/audit identity that ordinary operation does not require.
+**Technical detail** and **Diagnostic/console detail** are not ordinary productive hierarchy. They are absent by default and appear only after intentional entry into the authorized technical-inspection or Evidence surface, except for the exact bounded decision exceptions in §11.4A.
 
 Examples:
 
@@ -802,7 +819,7 @@ Examples:
 - raw RunEvent tags/payloads;
 - raw paths where ordinary labels suffice.
 
-Technical information is available on demand and does not occupy persistent premium space.
+Technical/Diagnostic information does not gain legitimacy merely by being placed in a collapsed bar inside the primary surface.
 
 ## 13. Interaction-space classes
 
@@ -811,10 +828,10 @@ Order uses a small closed set of interaction classes.
 | Class | Primary use | Functional geometry |
 |---|---|---|
 | Operational scan | queue, task master | dense table/list |
-| Form / configuration | Create WorkItem, Settings and bounded configuration tasks | explicit field hierarchy + action region; no card dashboard |
+| Form / configuration | Create WorkItem, Installation Settings, Project configuration and bounded configuration tasks | explicit field hierarchy + action region; no card dashboard |
 | Document | Work request, Research, Requirements, Solution design and Implementation plan | wide primary authoring/reading surface |
 | Dialogue | active pre-signoff Run | remaining-height conversation with anchored composer |
-| Review | proposal, readiness, approval | wide comparison/judgment surface |
+| Review | proposal, readiness, approval, acceptance | wide comparison/judgment surface |
 | Operational master/detail | implementation | stable master + flexible detail |
 | Evidence | logs, patches, exact bytes | wide remaining-height raw viewer |
 | Terminal result | final outcome | concise classification + substantive result/evidence |
@@ -830,6 +847,14 @@ The set is closed for WorkItem Workbench screen construction:
 - **auxiliary interaction classes:** Compact context, Task panel and Safety/exception.
 
 Every rendered Order Workbench service has exactly one primary interaction class. A Task panel hosts exactly one bounded primary Form/configuration composition. Other auxiliary classes may appear only in support of the owning primary interaction and never become an independent persistent navigation/layout axis. A feature whose required behavior cannot be expressed by these classes returns to DESIGN and amends this canonical owner before implementation; implementation does not create a new geometry or interaction grammar by convenience.
+
+**Semantic-region ownership law.** A region that represents current attention is semantic, not a generic top-of-surface placement slot. A primary interaction class renders a current-attention region only where its class contract declares current attention as part of that composition. Operational scan, Review, Evidence and Terminal result must not manufacture an outer attention region merely to obtain heading/status/action placement. A heading, review currentness/verdict/decision, result classification or evidence identity is not current attention simply because it is visually prominent. Review owns one verdict/currentness presentation, ordered semantic sections and one decision region inside the single `WorkbenchReview` composition, with no arbitrary Review-body hierarchy; if the selected interaction truly becomes Dialogue or another primary class, that primary composition replaces Review rather than wrapping Review in a second Surface/Attention frame.
+
+**State-is-not-interface law.** Canonical stage, current-attention, Run-interaction and material-currentness values determine which interaction composition and human-facing message is rendered; they are not themselves a generic visible status tuple. The Workbench must not render a reusable stage-summary strip that concatenates stage identity, `Current`, Run/document status and stage purpose. Internal classifications such as `OPEN`, `REQUIRED_INPUT`, `PROCESSING`, `READY_FOR_SIGNOFF` or prose labels that merely restate those classifications are not ordinary operator copy unless an independent product-language requirement explicitly names that wording.
+
+Exactly one primary interaction composition may own the selected task/material at a time. Selecting Proposal Review or Evidence replaces the owning material composition for the duration of that explicit review/inspection; neither may be wrapped or nested inside another primary Workbench composition. Returning from the transient composition restores the recorded owning material and focus.
+
+For Complete, the terminal result itself is the current orientation. The final outcome classification, substantive result/evidence and permitted follow-up action are one Terminal-result composition; Complete does not add a separate current-attention band that repeats or re-labels the same terminal meaning.
 
 ## 14. Per-step screen contract
 
@@ -879,9 +904,9 @@ No Run-history rail exists here.
 
 **Primary when document selected and no more urgent current interaction owns attention:** Research document.
 
-Attempt/document selection is compact and does not alter canvas width.
+Attempt/history access is subordinate to the Dialogue/Document task and does not create a generic workflow-material selector or alter canvas width. A selector is permitted only when the specific interaction genuinely requires choosing among peer objects.
 
-Current required input, proposal or blocker remains visible even while historical Research material is inspected.
+Current required input, proposal or blocker remains visible even while historical Research material is inspected. Dialogue is continuous across reply → processing → another question/open continuation/proposal/block/completion; answering one required question does not visually imply closure of the Run or stage.
 
 ### 14.3 Requirements
 
@@ -921,11 +946,13 @@ If a legitimate required-input request exists, the current Run interaction tempo
 
 Readiness review material is read-only.
 
-Readiness does not default to a persistent master/navigation column. Package material, attempts and evidence use a compact subordinate selector unless the interaction is explicitly reclassified as genuine master/detail.
+The ordinary Readiness primary composition is one Review. Its verdict/currentness, findings, supporting package material and review actions remain inside that Review composition; Readiness does not receive a separate `WorkbenchSurface`/`WorkbenchAttention` wrapper merely because the workflow step is current. If an exact required-input interaction is promoted to another primary interaction class, that class replaces the selected primary composition for the duration of that interaction rather than nesting around or inside Review.
+
+Readiness does not default to a persistent master/navigation column and does not expose a generic `Readiness material` selector. Package material, attempts and evidence use Review-owned subordinate resources/actions/history treatment. A selector is used only when a specifically defined peer-selection interaction requires it; collection size or heterogeneous material availability is not sufficient justification.
 
 ### 14.7 Approval
 
-Approval is one coherent Review workspace.
+Approval is one coherent Review workspace. Its package currentness/readiness, task/material judgment and sign-off decision are owned inside that Review composition; Approval does not receive a separate `WorkbenchSurface`/`WorkbenchAttention` wrapper for generic workflow-step orientation.
 
 Primary hierarchy:
 
@@ -957,17 +984,46 @@ The selected detail shows:
 
 Current blocker ownership overrides stale selection for attention while still preserving historical inspection.
 
-The manual Implementation start action means exactly: **start the canonical current approved task for this WorkItem**.
+Normal implementation starts automatically after exact sign-off. The operator observes exact current task, processing, independent review/correction and genuine recovery. No ordinary Start task or global tick control.
 
-It does not mean “ask a global scheduler to run any eligible work.” If the operator is inspecting a historical or non-current task, that selection remains read-only and cannot retarget the current start action. Automatic/background scheduling may remain a separate system mechanism but is not represented by the task-local manual command.
+### 14.8A QA / Verification — automatic settlement
+
+AWAITING_ACCEPTANCE presents one direct Review composition: current verified candidate membership, signed acceptance criteria and exact evidence, actual independent correction or unresolved prerequisite, and the current settlement verdict. Supporting material includes separate task candidates, changed paths/patches, validation/evidence, prior rounds and relevant signed documents. Technical identities belong only in Context/Evidence. Never imply a combined workspace, partial-set pass or human decision.
+
+Normal QA is automatic. Show one coherent current processing or hold/recovery surface, not Report/Submit/Retest/Accept controls. During correction Implementation owns current attention and the previous QA round remains inspection-only. The genuine hold exposes exact resolved-prerequisite Resume and applicable upstream recovery; display actual diagnostic and preserve prior successful evidence. Exact VERIFIED yields Complete, not another confirmation. Currentness drift routes to the exact governing owner. Historical human reports, dispositions and acceptance remain inspectable with original provenance, never current mutation or synthetic resolution.
+
+#### 14.8A.1 Inspection and recovery
+
+Reuse the existing Review, Evidence, Document, confirmation and TaskPanel owners where appropriate. Group candidate resources and retained findings by signed task and review events by durable sequence. Each selected member, criterion, round and proof is bound to exact Approval and event identity; historical selection stays read-only with Return to current review/step or View final result. Preserve focus and selection on return from explicit evidence/document inspection. Offer the existing explicit isolated test-copy inspection as a subordinate selected-member action only when the current proof and admission in GW-DOC-CANONICAL-CONTRACTS §38.3 permit it; expose the returned local copy path and truthful refusal without advancing the workflow. It is neither a normal verification gate nor delivery authority.
+
+Resume only the exact current held round under P6 §18/38; show the actual prerequisite, not a generic retry. Bind the exact closed QA Resume command under P6 §18, keep errors at the action owner and never automatically resubmit changed identity. If proof is irrecoverable or a no-op/scope defect requires reanalysis, use the exact classified return; retain outstanding legacy obligations. Source drift and stale material retain distinct canonical recovery commands where operator recovery is needed. No normal QA mutation forms or additional primary composition.
+
+#### 14.8A.2 QA interaction statechart
+
+Apply §21.9 precedence and P6 §38 after coherence/current identity checks.
+
+| Current condition | Current attention / rail | Current action |
+|---|---|---|
+| Proved stale source/material | STALE_AUTHORITY / STALE | classified upstream return; exact recovery if required |
+| Actual durable unresolved hold | BLOCKER / BLOCKED | exact Resume only after prerequisite restored; classified return if irrecoverable |
+| Unheld current round, including queued exact QA request | PROCESSING / PROCESSING | automatic settlement/admission; inspect |
+| Correction admitted | EXECUTION owns attention | existing task/review/correction surface |
+| VERIFIED committed | COMPLETE / COMPLETE | final result; no QA mutation |
+| Historical round or retained ACCEPT | read-only selected material | inspection; actual current owner remains reachable |
+
+Pending/unmatched observations never grant proof; loading, incoherence and actual failure remain distinct. Read-only observation cannot settle a round. Reuse exact P6 events and pure lifecycle projection; a missing prerequisite is not a failed task or inferred stale authority. Preserve both themes and responsive layout without remount on ordinary polling.
 
 ### 14.9 Complete
 
-Complete presents the final governed outcome first.
+Complete presents one Terminal-result composition with the final governed outcome first.
+
+The outcome uses canonical product-facing language and is followed directly by the substantive governed result/evidence/resources applicable to that outcome. Architecture, governance and container-taxonomy phrases are not operator-facing headings merely because they appear in specifications; a renderer must not introduce labels such as generic "terminal outcome", "final governed outcome" or "governed result material" unless a canonical product-language owner explicitly requires that exact wording.
+
+Complete does not render a separate current-attention band for the terminal classification. The outcome label/explanation must not be duplicated in an attention region and again in the result body.
 
 Prior reached steps remain inspectable from the workflow rail.
 
-Investigation/audit remediation action appears only where canonically permitted and remains attached to the terminal result.
+Investigation/audit remediation action appears only where canonically permitted and remains attached to the terminal result. Show exact VERIFIED proof/membership for current candidate completion, original attributed ACCEPT for retained history, or original no-code/legacy result without inventing verification or acceptance. No QA mutation or delivery controls on the terminal result; later defects are separate governed work.
 
 ## 15. Current-attention/action precedence
 
@@ -977,7 +1033,7 @@ For a coherent observation, the Workbench resolves current attention using this 
 
 1. mutation conflict that prevents safe continuation;
 2. unresolved required human input;
-3. pending proposal decision required for progress;
+3. exact stage or separate authority decision, without suppressing lawful draft dialogue;
 4. proposal adoption/reconciliation already in progress;
 5. current canonical blocker;
 6. stale approval/readiness/material ownership, with exact `RECONCILE_AUTHORITY` recovery where applicable;
@@ -987,7 +1043,7 @@ For a coherent observation, the Workbench resolves current attention using this 
 10. ordinary current document/review/operational material;
 11. historical operator selection.
 
-Only the highest-precedence mutation action is presented as the current workflow action. In particular, a failed current-stage Run exposes its governed Retry/Resume/recovery action and suppresses the generic Start action; a pending lifecycle proposal exposes Adopt/Reject and suppresses free-form continuation; an adoption already in progress exposes no competing Reject/continuation action.
+Resolve one current mutation owner, with dialogue and unaccepted draft material orthogonal. Genuine failure exposes exact Retry/Resume/recovery; a settled draft keeps lawful conversation and decision region accessible. Unsettled accepted publication/conformance fences conflicting actions. Normal internal continuation is processing, not human Continue.
 
 Historical selection may remain displayed, but levels 1–8 must remain visible and directly reachable.
 
@@ -1042,8 +1098,7 @@ Responsive changes preserve the same semantic hierarchy.
 
 ### Wide
 
-- one-line application toolbar;
-- one-line identity;
+- one-line merged application/WorkItem toolbar with inline identity/actions;
 - one-line workflow rail;
 - full primary task width;
 - optional explicit Context;
@@ -1110,9 +1165,13 @@ The following are non-compliant:
 17. changing workflow-cell width because current/status styling changes;
 18. stacking equal-weight cards/panels for primary and secondary information;
 19. exposing hashes/ids/paths as dominant persistent content;
-20. placing the only blocker/recovery action inside Context or Technical details;
+20. placing the only blocker/recovery action inside technical inspection;
 21. auto-opening Context or another rail because state changed;
-22. allowing stale/historical task selection to hide the current execution blocker.
+22. allowing stale/historical task selection to hide the current execution blocker;
+23. using a semantic region or primitive slot as generic placement merely because an API requires it;
+24. nesting one primary interaction-space composition inside another instead of replacing the selected primary material;
+25. presenting architecture, governance, internal container taxonomy or specification wording as ordinary operator copy without explicit product-language authority;
+26. rendering a terminal outcome as both current attention and terminal result, thereby duplicating the same classification/explanation.
 
 ## 21. Functional state-transition model
 
@@ -1134,7 +1193,7 @@ current lifecycle position
 = one coherent operator-visible workflow condition
 ```
 
-The canonical cross-step lifecycle transition relation is owned by `GW-DOC-WORK-LIFECYCLE-V1 §2.1-§2.3`. This section owns the Workbench consequence inside and around those transitions.
+The canonical cross-step lifecycle transition relation is owned by `GW-DOC-WORK-LIFECYCLE §2.1-§2.3`. This section owns the Workbench consequence inside and around those transitions.
 
 ### 21.1 Pre-signoff step interaction statechart
 
@@ -1193,7 +1252,7 @@ Research, Requirements, Solution design and Implementation plan use the same int
 
 PROCESSING -- HUMAN_INPUT_REQUESTED --> REQUIRED HUMAN INPUT
 PROCESSING -- STAGE_BLOCKED ---------> BLOCKED / same lifecycle stage
-PROCESSING -- STAGE_COMPLETED -------> canonical cross-step transition
+PROCESSING -- accepted STAGE_COMPLETED + conformance --> canonical transition
 PROCESSING -- Cancel ----------------> CANCELLED Run / same stage
 OPEN       -- Cancel ----------------> CANCELLED Run / same stage
 REQUIRED   -- Cancel ----------------> CANCELLED Run / same stage
@@ -1210,25 +1269,14 @@ Each STAGE provider turn has exactly one controlling outcome.
 | open continuation | no required-input, block or completion control event | OPEN FOR CONTINUATION |
 | required input | exactly one `HUMAN_INPUT_REQUESTED` | REQUIRED HUMAN INPUT |
 | stage blocked | exactly one `STAGE_BLOCKED` | Run terminal BLOCKED; WorkItem remains at same stage / BLOCKED |
-| stage completed | exactly one `STAGE_COMPLETED` whose stage equals the Run stage | Run closes and the canonical cross-step lifecycle transition is applied |
+| outcome proposed | exact `STAGE_OUTCOME_PROPOSED` | OPEN; no promotion |
+| stage completed | accepted `STAGE_COMPLETED` and current conformance | Run closes; canonical transition and internal successor admission |
 | provider/invocation failure | coordinator-owned failure classification | Run terminal FAILED; same lifecycle stage unless the failure separately owns a canonical blocker/return |
 | provider result rejected by Order | provider turn completed but its combined requested workflow effects violate the closed turn/proposal grammar | none of the rejected result effects apply; Run terminal FAILED; WorkItem remains at the same lifecycle stage; governed Retry/recovery may be offered |
 
-The following combinations are invalid and must be rejected rather than resolved by priority:
+Apply the mutually exclusive controlling-outcome grammar in P6 §10. Reject the entire invalid batch rather than selecting an outcome by priority.
 
-- more than one `HUMAN_INPUT_REQUESTED` in one provider turn;
-- `HUMAN_INPUT_REQUESTED` together with `STAGE_BLOCKED`;
-- `HUMAN_INPUT_REQUESTED` together with `STAGE_COMPLETED`;
-- `STAGE_BLOCKED` together with `STAGE_COMPLETED`;
-- more than one `STAGE_COMPLETED`;
-- more than one `STAGE_BLOCKED`.
-
-A lifecycle `ARTIFACT_PROPOSAL_CREATED` is not itself a controlling outcome. To avoid competing attention/authority states:
-
-- a provider turn may create at most one lifecycle proposal;
-- a Run may have at most one unresolved lifecycle proposal at a time;
-- a turn that creates a lifecycle proposal must otherwise end OPEN FOR CONTINUATION;
-- lifecycle proposal creation cannot coexist in the same turn with required input, stage block or stage completion.
+A lifecycle proposal is material, not a controlling outcome. Apply P6 §§10–11: one current draft head, at most one replacement/creation per turn, permitted alongside a question or proposed outcome; terminal block/completion cannot share the batch. Keep the exact draft accessible during lawful continuation.
 
 Messages, evidence and observations may accompany a valid controlling outcome where their own contracts permit; they do not select workflow state.
 
@@ -1260,39 +1308,7 @@ There is exactly one unresolved required-input owner for a Run. Once its bound a
 
 ### 21.4 Proposal decision statechart
 
-Lifecycle proposal review is a subordinate attention state of an OPEN current-stage Run.
-
-```text
-OPEN FOR CONTINUATION
-        |
-        | one lifecycle proposal P
-        v
-OPEN + PROPOSAL PENDING(P)
-        |
-        +-- Cancel -----------------------> UNAVAILABLE / REJECT / unchanged
-        |
-        +-- Reject(P) --------------------> OPEN / authority unchanged
-        |
-        +-- Adopt(P)
-                |
-                | durable adoption intent recorded
-                v
-OPEN + ADOPTION IN PROGRESS(P)
-        |
-        +-- exact patch applied/reconciled
-        |   + disposition persisted ------> OPEN / canonical bytes changed
-        |                                  same lifecycle stage
-        |                                  downstream conformance invalidated
-        |                                  context must be re-resolved
-        |
-        +-- restart/interruption ----------> same ADOPTION IN PROGRESS(P)
-                                            until the exact durable intent is
-                                            reconciled or explicitly failed
-```
-
-While `ADOPTION_IN_PROGRESS(P)` exists, Reject and free-form continuation are unavailable. The operator sees that the exact accepted proposal is being applied/reconciled; Order does not fall back to PENDING or OPEN merely because the repository effect crossed a process boundary.
-
-Adopt/Reject is serialized with every other WorkItem mutation. A proposal from a historical/non-current stage cannot become a shortcut back into lifecycle authority.
+A current unaccepted draft coexists with OPEN or REQUIRED INPUT and stays visible while processing. Refine, answer or discard under P6 guards; supersession preserves history. Exact Accept is available only for the typed proposed outcome and current reviewed target with no unresolved question. Accepted publication/unchanged-byte proof and conformance are internal processing; no ordinary Continue or stage Start. Genuine failure retains exact intent. Cancel settles the unaccepted head, never unresolved durable intent. See §6 and GW-DOC-CANONICAL-CONTRACTS §§10–12/18.
 
 ### 21.5 Approval statechart
 
@@ -1328,7 +1344,7 @@ Implementation has one canonical current execution owner regardless of historica
 ```text
 EXECUTION / ACTIVE
       |
-      | manual action: start this WorkItem's canonical current approved task
+      | autonomous scheduling after sign-off
       | + create its required Run
       v
 CURRENT TASK RUNNING
@@ -1339,7 +1355,12 @@ CURRENT TASK RUNNING
       |       |
       |       +-- more eligible/incomplete tasks -------------> EXECUTION / ACTIVE
       |       |
-      |       +-- all approved tasks successful -------------> COMPLETE / COMPLETE
+      |       +-- all tasks no-op ---------------------------> COMPLETE / COMPLETE
+      |       +-- all tasks successful, candidate present ----> AWAITING_ACCEPTANCE / ACTIVE
+      |                +-- exact VERIFIED ----------------------> COMPLETE / COMPLETE
+      |                +-- unresolved prerequisite ------------> QA / BLOCKED
+      |                |      +-- exact hold Resume ------------> QA / ACTIVE
+      |                +-- admitted QA correction -------------> EXECUTION / ACTIVE
       |
       +-- operational/precondition/environment blocker ------> EXECUTION / BLOCKED
       |
@@ -1356,9 +1377,9 @@ EXECUTION / BLOCKED
                                                                blocked task becomes eligible
 ```
 
-The classified upstream-return mapping is owned by `GW-DOC-WORK-LIFECYCLE-V1 §2.2` together with `GW-DOC-VALIDATION-STANDARD-V1`. Historical task/Run selection never changes the current execution owner.
+The classified upstream-return mapping is owned by `GW-DOC-WORK-LIFECYCLE §2.2` together with `GW-DOC-VALIDATION-STANDARD-V1`. Historical task/Run selection never changes the current execution owner.
 
-Automatic/background scheduler selection, if used, is a separate system behavior. The task-local manual Workbench action must carry and honor the current WorkItem/task owner rather than invoking an unscoped global scheduler action.
+Automatic scheduling is the normal signed progression, including successor tasks, exact coordinator QA requests and aggregate settlement. No browser manual Start task or global tick command.
 
 ### 21.7 Read, selection and rejected-command law
 
@@ -1400,13 +1421,13 @@ Exactly one current-attention category is selected from this ordered set:
 1. **CONVERGING** — canonical dependent observations have not yet converged after a controlling transition; mutation actions are suppressed.
 2. **MUTATION_CONFLICT** — a current optimistic-concurrency/reconciliation conflict prevents safe continuation.
 3. **REQUIRED_INPUT** — one exact unresolved human-input request owns the next response.
-4. **PROPOSAL_DECISION** — one exact proposal awaits Adopt/Reject.
+4. **PROPOSAL_DECISION** — the current exact stage outcome/output awaits human Accept/Revise/Return, or a separate governance proposal requires consent; this attention category does not suppress lawful dialogue.
 5. **PROPOSAL_ADOPTION** — durable adoption intent exists and the exact proposal is being applied/reconciled.
 6. **BLOCKER** — a canonical current-stage/task blocker owns recovery.
-7. **STALE_AUTHORITY** — approval/material currentness is stale and progression is unavailable; its operator recovery route is `RECONCILE_AUTHORITY`.
+7. **STALE_AUTHORITY** — approval/material or signed source currentness is stale and progression is unavailable; the shared operator recovery presentation is `RECONCILE_AUTHORITY`. In Acceptance the pure decision in P4 §4.8 selects the source or material command; the recovery presentation does not select a command.
 8. **RECOVERY** — a retryable current failure or resumable current-owner condition owns the next action; stale-currentness reconciliation does not collapse into this category.
 9. **PROCESSING** — provider/automatic work is progressing and no higher category owns attention.
-10. **ACTIONABLE** — the current coherent owner exposes its ordinary Start/Continue/Sign-off/Resume-class action.
+10. **ACTIONABLE** — the coherent current owner exposes Start Research, exact sign-off or genuine recovery. Normal authoring continuation and signed QA settlement are internal; actual held proof projects BLOCKER, stale authority STALE_AUTHORITY.
 11. **ORDINARY** — current material is inspectable with no workflow action requiring emphasis.
 
 A lower category never exposes a competing primary mutation action while a higher category applies.
@@ -1418,7 +1439,7 @@ Recovery is likewise closed. A current failure/block/currentness condition resol
 - `RESUME_CURRENT_OWNER`;
 - `RECONCILE_AUTHORITY`;
 
-When material currentness is `STALE(owner)`, current attention is `STALE_AUTHORITY` and the recovery route is `RECONCILE_AUTHORITY`. The recovery route supplies the exact action; it does not reclassify stale currentness as generic `RECOVERY`.
+For QA actual stale authority takes precedence over unavailable proof. Material currentness STALE(owner) maps to STALE_AUTHORITY and exact RECONCILE_AUTHORITY recovery when operator action is required; the pure QA decision selects source versus material return under P6 §38.3. A genuine held proof prerequisite uses exact hold Resume, not generic retry or fabricated semantic return.
 
 Automatic post-signoff replacement/remediation is not a Workbench recovery route. It remains governed by the execution policy; while it is running the Workbench observes canonical processing/Run state. A classified upstream return changes the canonical lifecycle owner and therefore does not remain as a separate recovery disposition.
 
@@ -1462,6 +1483,7 @@ The current stage receives exactly one summary marker:
 WorkItem COMPLETE                           -> COMPLETE
 current attention STALE_AUTHORITY                  -> STALE
 current attention BLOCKER                          -> BLOCKED
+current attention ACTIONABLE at AWAITING_ACCEPTANCE -> ACTION_REQUIRED
 current attention REQUIRED_INPUT
   or PROPOSAL_DECISION
   or MUTATION_CONFLICT
@@ -1520,7 +1542,7 @@ The detailed current-attention/recovery value remains owned by the primary mater
 
 ### GW-FR-208-ACTIVE-RUN-AUTHORITY-EXCLUSION
 
-**Required behavior:** canonical source/lifecycle Save is unavailable while a WorkItem Run owns an active interaction.
+**Required behavior:** canonical source/lifecycle Save cannot move authority beneath a productive turn or durable effect; permit only the exact settled authoring Save under §7.2/P6.
 
 ### GW-FR-209-SOURCE-BLOCKER-ADMISSION
 
@@ -1556,11 +1578,15 @@ The detailed current-attention/recovery value remains owned by the primary mater
 
 ### GW-FR-217-PRIMARY-INFORMATION-ECONOMY
 
-**Required behavior:** primary task content dominates; secondary/technical information cannot create card/chrome accumulation.
+**Required behavior:** primary task content dominates; Supporting/Operational information uses one interaction-specific resource/timeline/action owner, with a selector only where peer selection is itself part of the task. A generic workflow-material selector is prohibited. Technical/Diagnostic information is removed from the productive task flow into the explicit inspection owner. Progressive disclosure cannot be satisfied by accumulating generic collapsed containers.
+
+**Acceptance:** required Primary information is visible without opening inspection; Technical/Diagnostic information is absent from the ordinary productive surface unless the active decision explicitly requires that exact value; no adjacent/nested generic technical/supporting/history disclosure bars exist; opening the authorized Context/technical-inspection or Evidence owner exposes only its owned information; closing/returning restores the ordinary hierarchy without losing current attention.
 
 ### GW-FR-218-SPACE-CLASS-CONSISTENCY
 
-**Required behavior:** equivalent Document, Dialogue, Review, Operational, Evidence and Result interactions use the same functional geometry.
+**Required behavior:** equivalent Document, Dialogue, Review, Operational, Evidence and Result interactions use the same functional geometry. Task Dialogs use a stable header/body/footer anatomy; Markdown authoring preserves editor-control→canvas adjacency; supporting/technical inspection cannot insert another structural band into those relationships.
+
+**Acceptance:** equivalent interaction classes preserve the same region order and action ownership across services; a feature cannot add a local disclosure row, action row or metadata band that changes the canonical task anatomy.
 
 ### GW-FR-219-EXPLICIT-CONTEXT
 
@@ -1584,7 +1610,9 @@ The detailed current-attention/recovery value remains owned by the primary mater
 
 ### GW-FR-224-TERMINAL-RESULT-PRIMACY
 
-**Required behavior:** Complete presents the governed final outcome first with prior reached history available through the workflow rail.
+**Required behavior:** Complete presents one Terminal-result composition with the governed final outcome first, substantive result/evidence directly subordinate to that outcome, permitted follow-up attached to the result, and prior reached history available through the workflow rail.
+
+**Acceptance:** Complete does not manufacture a separate current-attention region for a terminal outcome, does not repeat the same outcome label/explanation in multiple primary regions, and does not expose architecture/governance container terminology as product copy without explicit product-language authority.
 
 ### GW-FR-225-RESPONSIVE-SEMANTIC-CONTINUITY
 
@@ -1600,27 +1628,27 @@ The detailed current-attention/recovery value remains owned by the primary mater
 
 ### GW-FR-228-FUNCTIONAL-STATE-TRANSITION-CLOSURE
 
-**Required behavior:** every accepted workflow event maps one valid functional state to exactly one admitted resulting state under §21 and `GW-DOC-WORK-LIFECYCLE-V1 §2.1-§2.3`; events not admitted by those models are rejected without an implicit lifecycle transition.
+**Required behavior:** every accepted workflow event maps one valid functional state to exactly one admitted resulting state under §21 and `GW-DOC-WORK-LIFECYCLE §2.1-§2.3`; events not admitted by those models are rejected without an implicit lifecycle transition.
 
 **Acceptance:** P4/P6 can enumerate the complete transition relation without inventing a state, priority rule or recovery route not present in P3.
 
 ### GW-FR-229-PROVIDER-TURN-CONTROL-EXCLUSIVITY
 
-**Required behavior:** one STAGE provider turn has exactly one controlling outcome under §21.2, with exact single-owner required input and no contradictory completion/block/input/proposal combination.
+**Required behavior:** each STAGE turn obeys the closed §21.2 grammar with exact single-owner required input, one current draft and human-accepted outcome before successful completion.
 
-**Acceptance:** contradictory provider control events are rejected before they can produce Run/WorkItem state, and a lifecycle proposal can exist only as the single pending proposal of an OPEN current-stage Run.
+**Acceptance:** reject contradictory provider events before effects; a required question and current draft coexist, replacement supersedes only its exact head, and provider-only completion does not advance.
 
 ### GW-FR-230-CLOSED-WORKBENCH-INTERACTION-GRAMMAR
 
-**Required behavior:** every rendered Order Workbench service is classified under exactly one primary interaction-space class from §13; subordinate selection, context, task-panel and safety/exception behavior use only the declared auxiliary classes and cannot create another persistent layout/navigation grammar.
+**Required behavior:** every rendered Order Workbench service is classified under exactly one primary interaction-space class from §13; subordinate selection, explicit technical inspection, task-panel and safety/exception behavior use only the declared auxiliary classes and cannot create another persistent layout/navigation/disclosure grammar. Semantic regions are used only for their declared meaning: current-attention content cannot be substituted with a generic heading/status block merely to satisfy a component API.
 
-**Acceptance:** adding a new feature, material type, Run/document/task count, configuration service or technical detail does not create a new screen geometry by implementation convenience. If none of the §13 classes can express the required user interaction, the change returns to DESIGN before implementation.
+**Acceptance:** adding a new feature, material type, Run/document/task count, configuration service or technical detail does not create a new screen geometry, generic workflow-summary/material selector or generic disclosure lane by implementation convenience. Supporting/history information retains one interaction-specific resource/timeline/action owner; technical information retains one explicit inspection owner. One selected task/material produces exactly one primary interaction composition: a primary interaction composition may not be wrapped or nested inside another primary composition, and transient Proposal Review/Evidence replace the owning material composition for the duration of explicit review/inspection. Operational scan, Review, Evidence and Terminal result do not fabricate an outer current-attention region when their class contract does not own one; Review verdict/currentness, ordered semantic sections and decisions remain inside `WorkbenchReview`, with no arbitrary Review body hierarchy. Canonical state classifications are not emitted as a generic status tuple or internal enum copy. If none of the §13 classes can express the required interaction, the change returns to DESIGN before implementation.
 
 ### GW-FR-231-CANONICAL-WORKBENCH-VISUAL-LANGUAGE
 
 **Required behavior:** every rendered Workbench service uses the single visual language in §11 for hierarchy, semantic color, typography, density, controls/forms, operational scanning, feedback, themes, focus and responsive continuity.
 
-**Acceptance:** equivalent UI meaning is rendered equivalently across queue, creation, Settings and every WorkItem workflow surface; no feature/service owns a competing palette, typography scale, form/control grammar, status treatment, notice treatment, table/list density, timeline grammar or overlay style.
+**Acceptance:** equivalent UI meaning is rendered equivalently across queue, creation, Settings and every WorkItem workflow surface; no feature/service owns a competing palette, typography scale, form/control grammar, status treatment, notice treatment, table/list density, timeline grammar, disclosure grammar or overlay style. Modal header/body/footer anatomy and editor control/canvas composition remain visually and structurally consistent wherever those interaction classes apply.
 
 ### GW-FR-232-CLOSED-WORKFLOW-STATE-LANGUAGE
 
@@ -1630,7 +1658,7 @@ The detailed current-attention/recovery value remains owned by the primary mater
 
 ### GW-FR-233-CANONICAL-WORKFLOW-RAIL-PROJECTION
 
-**Required behavior:** the nine-stage workflow rail is the one persistent lifecycle summary projection defined in §3.8/§21.11, derived from canonical stage/reach/current-attention state and never used as lifecycle or command-admission authority.
+**Required behavior:** the ten-stage workflow rail is the one persistent lifecycle summary projection defined in §3.8/§21.11, derived from canonical stage/reach/current-attention state and never used as lifecycle or command-admission authority.
 
 **Acceptance:** the same canonical workflow facts always produce the same reach/current marker for every rail cell; historical selection cannot create a false current marker, and no feature supplies an independent rail status.
 
@@ -1638,7 +1666,7 @@ The detailed current-attention/recovery value remains owned by the primary mater
 
 **Required behavior:** equivalent semantic UI roles use the same component presentation language everywhere in the application under §11.12.
 
-**Acceptance:** representative primary/secondary/destructive actions, fields, statuses, notices, operational rows, headings, disclosures and overlays are recognizably the same component family across Queue, Create, Settings and WorkItem workflow services; feature-local visual variants cannot redefine an already-owned role.
+**Acceptance:** representative primary/secondary/destructive actions, fields, statuses, notices, operational rows, headings, explicit inspection surfaces and overlays are recognizably the same component family across Queue, Create, Settings and WorkItem workflow services; feature-local visual variants cannot redefine an already-owned role. A generic local Technical-details or Supporting-material/history accordion is not an equivalent component role and fails this requirement.
 
 ### GW-FR-235-GLOBAL-THEME-PARITY
 
@@ -1660,15 +1688,15 @@ The detailed current-attention/recovery value remains owned by the primary mater
 
 ### GW-FR-238-PROPOSAL-CANCEL-CLOSURE
 
-**Required behavior:** a pending or applying lifecycle proposal remains the sole mutation owner until explicit disposition/reconciliation; Cancel cannot orphan an unresolved proposal.
+**Required behavior:** an unaccepted draft permits lawful dialogue; Cancel settles that head and cannot abandon durable accepted intent.
 
-**Acceptance:** no admitted cancellation path can produce a closed/cancelled Run with a still-pending proposal that lacks a valid Adopt/Reject owner.
+**Acceptance:** cancellation preserves history, leaves no orphaned current draft and refuses unsettled accepted publication.
 
 ### GW-FR-239-TASK-SCOPED-MANUAL-IMPLEMENTATION
 
-**Required behavior:** the manual Implementation start action is scoped to the canonical current approved task of the selected WorkItem.
+**Required behavior:** signed task admission occurs automatically under exact current Approval and task eligibility; no manual Start task action.
 
-**Acceptance:** with multiple runnable WorkItems/tasks, invoking the visible current-task action cannot start another globally eligible task.
+**Acceptance:** with multiple runnable WorkItems/tasks, automatic admission preserves exact signed eligibility and capacity; historical selection and retired Start cannot admit work.
 
 ### GW-FR-240-REJECTED-PROVIDER-RESULT-FAILURE
 
@@ -1700,7 +1728,7 @@ At minimum, downstream implementation must prove these scenarios end to end:
 6. Implementation returns to Design/Plan; Approval and prior Implementation remain reached/historical.
 7. Stale Approval package inspection performs no hidden transition.
 8. Source diagnostic blocks Start before the operator invokes it.
-9. Editing upstream authority while a Run is active cannot be canonically saved.
+9. Editing upstream authority during an in-flight turn or unresolved effect cannot be saved; a settled exact authoring Save invalidates affected authority and follows its owner.
 10. A lifecycle proposal from R1 cannot target PLAN/R3 and adoption cannot skip stage conformance.
 11. A blocked execution task is visible even when an older completed task was previously selected.
 12. Final Run completion/failure/conformance events remain visible after terminalization.
@@ -1712,7 +1740,7 @@ At minimum, downstream implementation must prove these scenarios end to end:
 18. Mutation error after a separately observed canonical transition reconciles to the new state rather than presenting stale controls.
 19. Saving/refining an unprogressed Work request remains at IDEA; only explicit Start Research enters R1.
 20. A provider turn containing contradictory controlling events applies none of those returned workflow effects, fails the Run, leaves the WorkItem at the same workflow step and exposes governed Retry/recovery where eligible.
-21. A required-input request cannot coexist with a lifecycle proposal in the same provider turn and cannot be answered twice.
+21. One required question may coexist with the current draft, binds its exact answer and cannot be answered twice.
 22. Returning from R3 or Implementation preserves every previously reached downstream step as historical.
 23. Approval package read can expose stale currentness but cannot itself execute the upstream return.
 24. Rejected/stale commands and historical navigation are proven state-preserving across every workflow step.
@@ -1728,15 +1756,17 @@ At minimum, downstream implementation must prove these scenarios end to end:
 34. System/Light/Dark switching updates the complete application—including overlays, Markdown, code/evidence and source editor—without reload or loss of selected WorkItem/material, dirty buffer, focusable task context or workflow state.
 35. Light and dark render every neutral/current/selected/info/success/warning/danger/focus semantic role distinctly using the same meaning; no feature or specialist renderer exposes a conflicting local palette.
 36. System preference follows effective browser/OS color scheme when no explicit Light/Dark preference exists; explicit Light/Dark remains stable until changed, and preference-storage failure does not affect live theme behavior.
-37. While any Run is active, Work request/title and editable lifecycle-document Save remain unavailable in the browser and rejected by the daemon.
-38. A pending proposal makes Cancel unavailable; rejection restores ordinary open continuation and only then may Cancel become available.
-39. With two runnable WorkItems/tasks, the manual Implementation current-task action starts exactly the displayed canonical current task and cannot advance the other WorkItem.
+37. In-flight/question/accepted-effect Save is unavailable/refused; exact settled source-body or editable lifecycle Save uses the existing hash guard and reviewed discard/return; title remains subject to its independent active-Run exclusion.
+38. An unaccepted draft permits lawful continuation; Cancel settles it and refuses unresolved accepted intent.
+39. With multiple runnable WorkItems/tasks automatic admission uses exact signed eligibility and capacity; a retired manual Start or historical selection admits no task.
 40. A deterministic repository lifecycle draft with no historical Run remains visible as Draft without fabricated reach/completion/conformance/readiness/approval state.
 41. Change/Defect/Investigation/Audit task fixtures render the correct kind-specific Work request/Research information, and shared Change/Defect delivery steps preserve their distinct upstream obligations.
 42. Processing can display bounded activity without exposing raw provider/session/tool payloads; optional activity telemetry loss does not alter canonical workflow state.
 43. Every free-form continuation fixture shows the preceding substantive agent message and prior accepted operator/agent turns in the same Dialogue surface; removing that conversational anchor makes the composer unavailable.
 44. Every required-input fixture shows the exact agent question inline with the selected attempt transcript and binds the composer to that question while preserving any additional agent explanation from the same turn.
 45. Agent/user messages remain visually distinguishable from workflow events, operational activity, evidence and technical diagnostics even when all are present for the same attempt.
+46. Every governed surface proves its §11.4A visibility contract in both directions: Primary information is visible by default; Technical/Diagnostic information is absent by default; the authorized WorkItem Context/Settings-diagnostics/Evidence/confirmation owner exposes the exact value only after explicit entry; a technical blocker promotes human-readable meaning/action without leaking raw diagnostic identity.
+47. Candidate-producing work enters automatic QA after full technical proof. Show exact membership/criteria/evidence, independent correction, hold/Resume or classified return, and VERIFIED completion; no routine manual task Start/report/submit/retest/accept. Prove no-code and historical provenance, actor/sequence/round identity, restart, duplicate/stale refusal, independent multi-task membership, legacy obligations, terminal proof and no delivery. Reuse existing Review/Evidence/hold presentation and theme/responsive coverage.
 
 ## 24. Downstream technical-design obligations
 
@@ -1744,7 +1774,7 @@ GW-DOC-TECHNICAL-ARCHITECTURE and GW-DOC-CANONICAL-CONTRACTS must be re-evaluate
 
 The technical investigation must determine, without changing the behavior above:
 
-- the technical representation that realizes the complete P3 transition relation in §21 and `GW-DOC-WORK-LIFECYCLE-V1 §2.1-§2.3`;
+- the technical representation that realizes the complete P3 transition relation in §21 and `GW-DOC-WORK-LIFECYCLE §2.1-§2.3`;
 - the single authoritative transition function(s);
 - how WorkItem lifecycle, Run lifecycle, turn occupancy, proposal adoption, currentness, recovery, observation coherence, current attention, execution ownership/validation boundary and reach history are represented or derived through one closed state language;
 - how the workflow rail is derived as a one-way summary projection from that language without becoming a state/admission owner;
@@ -1765,7 +1795,7 @@ The technical investigation must determine, without changing the behavior above:
 - how component parity and specialist-renderer theme coverage are proven across System/Light/Dark;
 - how permanent state-transition, visual-language, theming and geometry fitness tests are expressed.
 
-The binding P4/P6 realization must include a transition-coverage proof mapping every functional transition in §21 and `GW-DOC-WORK-LIFECYCLE-V1 §2.1-§2.3` to one pure policy decision and one authorized imperative-shell mutation path. `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2` owns that realization. No implementation task may invent those semantics locally.
+The binding P4/P6 realization must include a transition-coverage proof mapping every functional transition in §21 and `GW-DOC-WORK-LIFECYCLE §2.1-§2.3` to one pure policy decision and one authorized imperative-shell mutation path. `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2` owns that realization. No implementation task may invent those semantics locally.
 
 
 ## 25. Non-goals

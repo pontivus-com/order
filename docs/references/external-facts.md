@@ -2,11 +2,14 @@
 
 **Status:** Binding factual reference  
 **Canonical concern ID:** `GW-DOC-EXTERNAL-FACTS`  
-**Versioned concern ID:** `GW-DOC-EXTERNAL-FACTS-V1-2026-11-16`  
-**Verified:** 2026-11-16  
+**Versioned concern ID:** `GW-DOC-EXTERNAL-FACTS-V1-2026-12-04`
+**Verified:** 2026-12-10 (OpenCode version-family policy); 2026-12-04 for host custody and the 2.4.4 baseline audit.
+Host custody facts §§4.7/7.0 were verified on 2026-12-04; other dated facts retain their original verification dates.
+**2026-12-10 OpenCode version-family policy:** OpenCode releases weekly, so exact-version admission is replaced by a capability-proved family policy. Order admits an OpenCode `2.x` release at or above the audited baseline `2.4.4`, proved from the actual binary (`--version`) and the authenticated server `info.version`, with the observed version recorded in readiness and certification evidence. The relied-upon V2 session identity, permission/resource boundary and instruction-ingress behavior are re-proved at runtime; a version number alone never admits an unproven release. The direct `@opencode/client` dependency uses the compatible `^2.4.4` range resolved by the lockfile, and the installer requests the same compatible CLI range. The 2.4.4 paragraphs below remain the audited baseline and historical source evidence, not an exact-version admission rule. A new major version, a regression in a relied-upon capability, or a changed upstream contract returns to P4/P6 and requires a fresh external-fact audit and certification.
+**2026-12-04 OpenCode contract refresh:** the live Order pin is now OpenCode `v2.4.4` with matching `@opencode/client@2.4.4`, based on immutable upstream tag `anomalyco/opencode@v2.4.4` at commit `5b84793faccfc258d866080ae3d9bdc3586c6ae9`. The current source was re-audited for the V2 session identity, authenticated server-info readiness, permission/resource boundary, foreground server and instruction-ingress surfaces used by Order. The earlier 2.2.6 paragraphs remain retained historical evidence for their versioned audits; they are not the current 0.6.0 runtime contract. Current 2.4.4 behavior remains subject to the exact productive certification before release promotion. Sources: https://github.com/anomalyco/opencode/tree/v2.4.4, https://www.npmjs.com/package/@opencode/client.
 **2026-11-16 Astryx chat-leaf closure:** verified against immutable `meta/astryx@v0.7.13` source that `packages/core/src/Chat/index.ts` publicly exports `ChatLayout`, `ChatMessage`, `ChatMessageMetadata`, `ChatComposer` and `ChatToolCalls`. Order's Phase 2B Workbench design relies only on `ChatLayout`, `ChatMessage`, `ChatMessageMetadata` and `ChatComposer` as leaves inside the Order-owned `WorkbenchDialogue` composition. `ChatToolCalls` is intentionally not used to expose provider-native tool records; Order persists/renders only its own bounded/redacted activity projection. No dependency pin changes. Source: immutable `meta/astryx@v0.7.13/packages/core/src/Chat/index.ts` plus the corresponding component sources.  
 **2026-11-15 Astryx Workbench best-practice audit:** re-audited Order's exact pinned `meta/astryx@v0.7.13` component/theme documentation and compared it with the current Astryx authoring/layout/theme/migration guidance. The pinned component contracts support the following relied-upon integration facts: `AppShell` is the outer application shell and `Layout` is for named sub-page regions while Stack/HStack/VStack/Grid-style primitives are preferred for simple stacking; `Button` reserves primary emphasis for one dominant command, keeps loading/disabled controls focusable, requires specific labels, and recommends `IconButton` for icon-only commands; `Link` is the styled navigation primitive and supports safe internal/external navigation semantics, so pure navigation need not be represented as a Button; `TextInput`, `TextArea`, `Selector` and the other styled Astryx form controls own their label/description/status field shell, while `Field` is the low-level wrapper for native/custom/third-party controls that lack one; `Selector` supports a secondary trigger variant plus `presentation="adaptive"`, which deterministically uses its anchored selection surface outside compact touch contexts and its built-in bottom-sheet presentation on compact touch contexts; `SegmentedControl` is for 2-5 mutually exclusive modes, not page navigation; `Stepper` explicitly recommends another pattern above seven steps, so Order's canonical nine-stage lifecycle rail must not be forced into Stepper; `Drawer` is an overlay inspector/detail surface with caller-owned open state, visible close action and focus return, not a docked reflow panel; `Dialog` is for one bounded task/form and `AlertDialog` only for destructive/irreversible confirmation, holding the dialog open while an asynchronous action settles; `Table` is for uniform row/column data and should enable only needed plugins; `List` is for meaningful collections and avoids nested interactive targets; `StatusDot` requires an accessible label and should be paired with visible text/non-color meaning rather than encoding many states in a dot; `Badge` is intentionally attention-expensive and should not decorate ordinary metadata or every healthy row; `Banner` is persistent page/section feedback, does not create a live region merely from status, and async status changes use the shared announcement mechanism without duplicate announcement. The pinned `@astryxdesign/theme-neutral@0.7.13` package explicitly exports `./built`, so Order's root may consume `@astryxdesign/theme-neutral/built` without introducing the Astryx CLI. Astryx's general authoring guidance also requires component props, layout primitives and public design tokens before custom CSS/internal selectors, container-owned padding, token spacing, consistent row control size, deliberate density, and responsive recomposition rather than universal shrinking. Theme guidance prefers built/static themes for known production themes and prohibits private `--_` token overrides; Order does not add the Astryx CLI merely for this remediation because its already-installed built Neutral theme plus public-token bridge can realize the fixed Order visual roles without another direct tool dependency. If a future required visual behavior cannot be expressed by the pinned public component/theme surface, it returns to P4/external-fact review rather than targeting Astryx internals. Upstream has since released fixed-group `0.7.15`; Order remains deliberately pinned to audited `0.7.13`, and this audit does not authorize an upgrade. Sources: immutable `meta/astryx@v0.7.13` component docs for Theme, AppShell, Layout, Button, IconButton, Link, Field, TextInput, TextArea, Selector, SegmentedControl, Stepper, Drawer, Dialog, AlertDialog, Table, List, StatusDot, Badge and Banner plus `packages/themes/neutral/package.json`; current https://astryx.atmeta.com/docs/is-my-code-good, /docs/layout, /docs/authoring, /docs/theme and /docs/migration; https://github.com/meta/astryx/releases.  
-**2026-11-13 OpenCode instruction-ingress refresh:** re-audited immutable `anomalyco/opencode@v2.2.6` and the newly released upstream `v2.3.0`. In 2.2.6 the model request context can combine Code Mode guidance, MCP instructions, references, skills, `InstructionDiscovery`, built-ins and API-managed session instruction entries; read-triggered nested `AGENTS.md` is an additional synthetic-message path. The authenticated internal OpenCode Console plugin can add connected-workspace Library instruction bytes directly to `InstructionDiscovery`. Its integration configuration schema does not expose those Library bytes through ordinary `/api/config`, and the public session protocol exposes only API-managed instruction entries, not a complete pre-inference effective-instruction manifest. `integration.use` withholding is evaluated from managed-policy lockdown rather than ordinary user/project config. OpenCode `v2.3.0` (released 2026-11-13) still downloads connected-workspace instructions into `InstructionDiscovery` and still exposes only API-managed instruction-entry routes, so a 2.3.0 pin bump alone does not supply the isolation/introspection capability required by `GW-DOC-OPENCODE-INTEGRATION-V1`. The current latest upstream release is therefore **2.3.0**, while Order remains pinned to **2.2.6** pending a governed integration decision. Sources: immutable `anomalyco/opencode` tags `v2.2.6` and `v2.3.0`, especially `packages/core/src/session/context.ts`, `packages/core/src/plugin/provider/opencode.ts`, `packages/core/src/config.ts`, `packages/core/src/config/plugin/instruction.ts`, and `packages/protocol/src/groups/session.ts`.
+**2026-11-13 OpenCode instruction-ingress refresh (historical):** re-audited immutable `anomalyco/opencode@v2.2.6` and the newly released upstream `v2.3.0`. In 2.2.6 the model request context can combine Code Mode guidance, MCP instructions, references, skills, `InstructionDiscovery`, built-ins and API-managed session instruction entries; read-triggered nested `AGENTS.md` is an additional synthetic-message path. The authenticated internal OpenCode Console plugin can add connected-workspace Library instruction bytes directly to `InstructionDiscovery`. Its integration configuration schema does not expose those Library bytes through ordinary `/api/config`, and the public session protocol exposes only API-managed instruction entries, not a complete pre-inference effective-instruction manifest. `integration.use` withholding is evaluated from managed-policy lockdown rather than ordinary user/project config. OpenCode `v2.3.0` (released 2026-11-13) still downloads connected-workspace instructions into `InstructionDiscovery` and still exposes only API-managed instruction-entry routes, so a 2.3.0 pin bump alone did not supply the isolation/introspection capability required by the then-current contract. This paragraph records the prior audit and is not the current runtime pin. Sources: immutable `anomalyco/opencode` tags `v2.2.6` and `v2.3.0`, especially `packages/core/src/session/context.ts`, `packages/core/src/plugin/provider/opencode.ts`, `packages/core/src/config.ts`, `packages/core/src/config/plugin/instruction.ts`, and `packages/protocol/src/groups/session.ts`.
 **2026-11-13 CodeMirror command/state dependency refresh:** verified `@codemirror/commands@6.11.1` and `@codemirror/state@6.7.6` as current published releases. Order selects both as exact direct pins because the formatting toolbar directly imports CodeMirror Undo/Redo commands and the source-editor owner directly imports `Compartment` for runtime editability reconfiguration. Sources: https://www.npmjs.com/package/@codemirror/commands, https://www.npmjs.com/package/@codemirror/state.  
 **2026-11-13 CodeMirror syntax-theme dependency refresh:** verified `@codemirror/language@6.13.1` as the current published CodeMirror language infrastructure package and `@lezer/highlight@1.2.5` as the current published Lezer highlighting package. Order selects both as exact direct pins because the owned CodeMirror syntax theme imports language highlighting composition and semantic highlight tags directly; they are not treated as undeclared transitives of `codemirror`. Sources: https://www.npmjs.com/package/@codemirror/language, https://www.npmjs.com/search?q=%40lezer%2Fhighlight.  
 **2026-11-13 CodeMirror toolbar/theme clarification:** CodeMirror does not provide a WYSIWYG Markdown formatting toolbar; Order therefore owns deterministic source-format commands and uses CodeMirror transactions/selection as the edit mechanism. CodeMirror documents `EditorView.theme(...)` as its editor chrome theming mechanism and separate syntax-highlighting extensions for token styling. The `codemirror@6.0.2` package directly depends on the CodeMirror view/language/search/commands packages and exports `EditorView` plus `basicSetup`; if Order imports any scoped CodeMirror package directly for custom syntax highlighting/theme composition, that scoped package must become an explicit pinned direct dependency in P7 rather than an undeclared transitive import. Sources: https://codemirror.net/examples/styling/, https://codemirror.net/examples/basic/, https://www.npmjs.com/package/codemirror.  \n**2026-11-13 CodeMirror Markdown-editor refresh:** verified CodeMirror 6 as an MIT-licensed exact-text editor substrate. The `codemirror` package current published version is `6.0.2` and provides the standard CodeMirror 6 basic setup; `@codemirror/lang-markdown` current published version is `6.5.2` and provides Markdown language support plus Markdown-specific Enter/Backspace key behavior. Order selects exact pins `codemirror@6.0.2` and `@codemirror/lang-markdown@6.5.2` for the governed exact-source Markdown editor. CodeMirror editor state remains browser-local presentation state; the relied-upon current source is the editor document text, not a Markdown AST/serialization. Sources: https://www.npmjs.com/package/codemirror, https://www.npmjs.com/package/@codemirror/lang-markdown.  
@@ -49,8 +52,8 @@ The following is the complete **designed direct dependency set** authorized for 
 
 | Integration | Order v1 pin | Upstream fact verified 2026-11-11 | Primary version evidence |
 |---|---:|---:|---|
-| OpenCode server | 2.2.6 | 2.2.7 current upstream release; 2.2.6 remains the audited Order pin | https://opencode.ai/changelog |
-| `@opencode/client` | 2.2.6 | 2.2.6 published package | https://www.npmjs.com/package/@opencode/client |
+| OpenCode server | 2.x >= 2.4.4 (capability-proved family) | 2.4.4 audited baseline; later 2.x admitted by runtime capability proof | https://github.com/anomalyco/opencode/tree/v2.4.4 |
+| `@opencode/client` | ^2.4.4 (lockfile-resolved) | 2.4.4 published package at baseline | https://www.npmjs.com/package/@opencode/client |
 | Bun runtime/package manager | 1.4.4 | 1.4.4 published/released | https://www.npmjs.com/package/bun |
 | TypeScript | 7.0.2 | 7.0.2 npm `latest`; 7.1 beta/dev exists | https://www.npmjs.com/package/typescript |
 | `@types/bun` | 1.4.4 | 1.4.4 published package | https://www.npmjs.com/package/@types/bun |
@@ -84,7 +87,7 @@ The materialized package groups are:
 dependencies
   @astryxdesign/core          0.7.13
   @astryxdesign/theme-neutral 0.7.13
-  @opencode/client            2.2.6
+  @opencode/client            2.4.4
   @stylexjs/stylex            0.19.1
   @tanstack/react-query       5.105.0
   react                       19.3.1
@@ -505,11 +508,13 @@ node node_modules/@playwright/test/cli.js test
 
 Its v1 automated browser compatibility baseline is the pinned Playwright Chromium **156.0.8078.4** build. Firefox/WebKit support is not claimed by v1 merely because Playwright can drive them.
 
-Playwright Test's `webServer` configuration launches a local server command before tests, waits for the configured URL to become available, and can terminate the launched process group after the suite. Order uses this only in its browser-test harness to start the real local daemon; it is not a production process supervisor.
+Playwright Test's `webServer` starts and waits for a suite-level server; it is not a production supervisor. The pinned test declarations also support per-test `TestDetails.annotation`, `TestInfo.annotations`, `test.extend` test/worker fixtures with independent scope/timeout and declaration-time `test.skip(title, details, body)`. These are source-verified API capabilities, not executed fixture-lifecycle qualification. The pinned runtime's `baseURL` option is test-scoped: packages/playwright/src/index.ts:290–367 combines it into context options, and :139–148 applies those options to both new browser and API request contexts. An overridden fixture can therefore bind both to the selected daemon without a global address.
 
-Source:
+Sources:
 
 - https://playwright.dev/docs/test-webserver
+- https://github.com/microsoft/playwright/blob/v1.64.1/packages/playwright/types/test.d.ts
+- https://github.com/microsoft/playwright/blob/v1.64.1/packages/playwright/src/index.ts
 
 ### 4.6 Productive installer delivery facts
 
@@ -517,7 +522,7 @@ The v1 one-command installer relies on these distribution mechanisms without add
 
 - Bun's official Linux installer accepts an explicit historical git tag; Order supplies `bun-v1.4.4` and an installation root beneath the Order-private application/runtime tree. Bun documents `unzip` as a Linux installer prerequisite.
 - Node publishes exact-version Linux `x64` and `arm64` `.tar.xz` archives plus `SHASUMS256.txt` under the v26.13.0 release directory. Order selects the archive from host architecture, verifies its SHA-256 against that release manifest, and uses the installed Node for the pinned Vite build entry point.
-- OpenCode v2 documents `bun install -g --trust @opencode/cli` as a supported CLI installation path. The exact `@opencode/cli@2.2.6` package is published and uses its trusted postinstall to select/materialize the native platform binary; Order copies the resulting runnable binary into the private runtime tree and still enforces the existing `opencode v2.2.6` runtime preflight.
+- OpenCode v2 documents `bun install -g --trust @opencode/cli` as a supported CLI installation path. The exact `@opencode/cli@2.4.4` package is published and uses its trusted postinstall to select/materialize the native platform binary; Order copies the resulting runnable binary into the private runtime tree and enforces the exact `opencode v2.4.4` runtime preflight.
 - Git, `curl`, `tar`, `unzip`, `xz`, `sha256sum` and ordinary POSIX shell/core file utilities are install-time host tools only. They are not Order runtime libraries and do not change the closed direct npm dependency set in §8.
 
 Primary sources:
@@ -535,7 +540,7 @@ The Linux productive bootstrap also relies on the host systemd user manager rath
 - `systemctl --user enable UNIT` enables the unit for the calling user; enablement and process start are distinct operations;
 - `systemctl --user restart UNIT` starts the service when it is not already running and otherwise replaces the running process, which is the required reinstall behavior after activating new application bytes;
 - changing user-unit files is made visible to the manager through the normal daemon reload semantics;
-- starting a service spawns the daemon process; this is host process supervision and does not introduce application workflow/scheduler semantics.
+- service supervision is process-level, not application scheduling. `KillMode=control-group` terminates remaining unit control-group members on stop; `SendSIGKILL=yes` permits final termination after the stop timeout, with `FinalKillSignal` defaulting to SIGKILL. Effective properties and actual old group membership/emptiness matter; inactive unit status alone does not prove drainage. `sd_id128_get_boot(3)` derives boot identity from `/proc/sys/kernel/random/boot_id`. These facts do not prove settlement of a particular Order invocation.
 
 Order must capability-probe `systemctl --user` during productive installation and fail clearly if a usable user manager is unavailable; it does not invoke `sudo`, create a system-wide unit, or install a supervisor package.
 
@@ -543,6 +548,8 @@ Primary sources:
 
 - https://www.freedesktop.org/software/systemd/man/latest/systemd.unit
 - https://www.freedesktop.org/software/systemd/man/latest/systemctl
+- https://man7.org/linux/man-pages/man5/systemd.kill.5.html
+- https://www.freedesktop.org/software/systemd/man/252/sd_id128_get_machine.html
 
 ## 5. Browser/UI dependency facts
 
@@ -667,7 +674,7 @@ These dependencies are not truthfully represented by an npm-style Order package 
 
 Order v1 productive daemon execution is supported on **Linux only**. This is a correctness boundary, not a claim about where Bun, Node, Git or browsers can generally run.
 
-The existing v1 execution contract depends on Linux/POSIX process-group signaling and Linux `statfs(2)` filesystem type identifiers. Windows and macOS require different process-tree/filesystem contracts and are therefore later P4/P6 integrations rather than P7 branches.
+The existing v1 execution contract depends on Linux/POSIX process-group signaling, open-description file locking and Linux `statfs(2)` filesystem type identifiers. Windows and macOS require different process-tree/filesystem contracts and are therefore later P4/P6 integrations rather than P7 branches.
 
 Grounded facts:
 
@@ -675,7 +682,9 @@ Grounded facts:
 - Node 26.13.0 publishes Linux x64 and Linux arm64 binaries;
 - Linux `kill(2)` sends a signal to a process group when the pid argument is less than `-1`;
 - Node 26 `process.kill()` delegates to the platform signal mechanism and explicitly notes that Windows rejects process-group pid usage;
-- Linux `statfs(2)` exposes `f_type` filesystem magic values.
+- Linux `statfs(2)` exposes `f_type` filesystem magic values;
+- Linux `flock(2)` supports nonblocking exclusive advisory locks attached to an open file description; duplicated descriptors share the lock, independently opened descriptions contend even inside one process, and the last close releases it. The util-linux `flock(1)` descriptor-number form acquires that lock on an inherited descriptor without a long-lived wrapper; `-x -n` selects nonblocking exclusive acquisition and `-E` sets the contention exit code. Supported state-root filesystem restrictions apply; unrelated writers can ignore advisory locks;
+- Bun 1.4.4's exact Linux source maps numeric `stdio[3]` to a POSIX dup2 action, retains the caller-owned fd (`ExtraPipe::UnownedFd`), and opens node:fs descriptors with `O_CLOEXEC`. Its upstream spawn test explicitly checks child fstat(3) and parent fstat after child exit and GC. This establishes source-level feasibility for an fd above standard streams passed only to the acquisition child; the stdio parser treats fd 0–2 specially. The actual installed pinned binary still requires the P06 contention/non-inheritance/drain probe. No inference from source tests to executed local qualification. Bun characterizes `bun:ffi` as experimental; do not use it.
 
 Sources:
 
@@ -684,8 +693,17 @@ Sources:
 - https://man7.org/linux/man-pages/man2/kill.2.html
 - https://nodejs.org/api/process.html#processkillpid-signal
 - https://man7.org/linux/man-pages/man2/statfs.2.html
+- https://man7.org/linux/man-pages/man2/flock.2.html
+- https://man7.org/linux/man-pages/man1/flock.1.html
+- https://bun.com/reference/bun/spawn
+- https://github.com/oven-sh/bun/blob/bun-v1.4.4/src/runtime/api/bun/spawn/stdio.rs#L441-L489
+- https://github.com/oven-sh/bun/blob/bun-v1.4.4/src/spawn_sys/spawn_process.rs#L941-L1010
+- https://github.com/oven-sh/bun/blob/bun-v1.4.4/src/runtime/node/node_fs.rs#L6071-L6082
+- https://github.com/oven-sh/bun/blob/bun-v1.4.4/src/sys/lib.rs#L1864-L1875
+- https://github.com/oven-sh/bun/blob/bun-v1.4.4/test/js/bun/spawn/spawn.test.ts#L1062-L1096
+- https://bun.com/docs/runtime/ffi
 
-Order startup requires `process.platform === "linux"`. A different host fails startup preflight with an explicit unsupported-host prerequisite error; it does not create a new domain classification or select alternate process-kill, filesystem or state-path behavior.
+Order startup requires `process.platform === "linux"` and the actual supported descriptor-lock capability. A different host or unproved capability fails startup preflight with an explicit prerequisite error; it does not create a new domain classification or select alternate process-kill, filesystem or state-path behavior. Productive installer preflights the host util-linux `flock` executable; no automatic host package installation. P4 §21 and SD07 own realization.
 
 
 ### 7.1 Git
@@ -806,9 +824,9 @@ Before productive use, Order/CI must prove the versions it actually executes.
 Required exact checks for pinned binary/runtime dependencies:
 
 ```text
-opencode --version                == opencode v2.2.6
-OpenCode authenticated /api/info version == 2.2.6
-@opencode/client package          == 2.2.6
+opencode --version                == opencode v2.4.4
+OpenCode authenticated /api/info version == 2.4.4
+@opencode/client package          == 2.4.4
 bun --version                     == 1.4.4
 node --version                    == v26.13.0
 tsc --version                     == 7.0.2
@@ -923,7 +941,7 @@ This matrix is a cross-reference only. It does not duplicate the semantic owners
 
 | Dependency/capability | Grounded facts/provenance | Order use/governance owner | Executable proof owner |
 |---|---|---|---|
-| OpenCode 2.2.6 + `@opencode/client@2.2.6` | §2 plus pinned-source audit in [GW-DOC-OPENCODE-INTEGRATION-V1](../architecture/opencode-integration.md) | [GW-DOC-OPENCODE-INTEGRATION-V1](../architecture/opencode-integration.md) | [GW-DOC-CANONICAL-CONTRACTS §29](../contracts/canonical-contracts.md) |
+| OpenCode 2.4.4 + `@opencode/client@2.4.4` | §2 plus pinned-source audit in [GW-DOC-OPENCODE-INTEGRATION-V1](../architecture/opencode-integration.md) | [GW-DOC-OPENCODE-INTEGRATION-V1](../architecture/opencode-integration.md) | [GW-DOC-CANONICAL-CONTRACTS §29](../contracts/canonical-contracts.md) |
 | Bun 1.4.4 runtime + `@types/bun@1.4.4` | §§2–3 | [GW-DOC-TECHNICAL-ARCHITECTURE §2](../architecture/technical-architecture.md) | [GW-DOC-CANONICAL-CONTRACTS §29](../contracts/canonical-contracts.md) |
 | `Bun.serve` | §3.2 | [GW-DOC-TECHNICAL-ARCHITECTURE §§2,17](../architecture/technical-architecture.md) | [GW-DOC-CANONICAL-CONTRACTS §§18,29](../contracts/canonical-contracts.md) |
 | Linux productive-host + `Bun.spawn`/process-group capability | §§3.3, 7.0 | [GW-DOC-TECHNICAL-ARCHITECTURE §§2,21](../architecture/technical-architecture.md) | [GW-DOC-CANONICAL-CONTRACTS §§15,21,29](../contracts/canonical-contracts.md) |
@@ -945,8 +963,9 @@ This matrix is a cross-reference only. It does not duplicate the semantic owners
 | Host browser HTTP/cookie semantics | §§5.5, 7.4 | [GW-DOC-TECHNICAL-ARCHITECTURE §17](../architecture/technical-architecture.md) and [GW-DOC-CANONICAL-CONTRACTS §24](../contracts/canonical-contracts.md) | [GW-DOC-CANONICAL-CONTRACTS §29](../contracts/canonical-contracts.md) |
 | Host Git CLI | §7.1 | [GW-DOC-TECHNICAL-ARCHITECTURE §§4,20–21,30](../architecture/technical-architecture.md) | [GW-DOC-CANONICAL-CONTRACTS §§29,32](../contracts/canonical-contracts.md) |
 | XDG/HOME state convention | §7.3 | [GW-DOC-CANONICAL-CONTRACTS §§15,22](../contracts/canonical-contracts.md) | [GW-DOC-CANONICAL-CONTRACTS §29](../contracts/canonical-contracts.md) |
-| OpenCode private auth/model listing + external-directory authorization | OpenCode 2.2.6 setup/model/external-directory facts | [GW-DOC-OPENCODE-INTEGRATION-V1 §§3,5–6](../architecture/opencode-integration.md) and [GW-DOC-TECHNICAL-ARCHITECTURE §§2,16](../architecture/technical-architecture.md) | [GW-DOC-CANONICAL-CONTRACTS §§22,26,29](../contracts/canonical-contracts.md) |
-| user-level systemd unit discovery/enable/start | §4.7 | [GW-DOC-TECHNICAL-ARCHITECTURE §§2,19](../architecture/technical-architecture.md) | [GW-DOC-CANONICAL-CONTRACTS §§22–23,29](../contracts/canonical-contracts.md) |
+| OpenCode private auth/model listing + external-directory authorization | OpenCode 2.4.4 setup/model/external-directory facts | [GW-DOC-OPENCODE-INTEGRATION-V1 §§3,5–6](../architecture/opencode-integration.md) and [GW-DOC-TECHNICAL-ARCHITECTURE §§2,16](../architecture/technical-architecture.md) | [GW-DOC-CANONICAL-CONTRACTS §§22,26,29](../contracts/canonical-contracts.md) |
+| user-level systemd unit discovery/enable/start and actual containment | §4.7 | [GW-DOC-TECHNICAL-ARCHITECTURE §§2,19,21](../architecture/technical-architecture.md) | [GW-DOC-CANONICAL-CONTRACTS §§21–23,29](../contracts/canonical-contracts.md) |
+| Linux open-description lock and util-linux descriptor acquisition | §7.0 | [GW-DOC-TECHNICAL-ARCHITECTURE §21](../architecture/technical-architecture.md) | [GW-DOC-CANONICAL-CONTRACTS §21](../contracts/canonical-contracts.md); PLAN P06 |
 | RFC3339/`Date.toISOString()` timestamp contract | §12.1 | [GW-DOC-CANONICAL-CONTRACTS §3](../contracts/canonical-contracts.md) | [GW-DOC-CANONICAL-CONTRACTS §29](../contracts/canonical-contracts.md) |
 | canonical JSON/`JSON.stringify` primitive escaping | §12.2 | [GW-DOC-CANONICAL-CONTRACTS §6](../contracts/canonical-contracts.md) | [GW-DOC-CANONICAL-CONTRACTS §29](../contracts/canonical-contracts.md) |
 | Bearer + browser Fetch/Origin/cookie protocol behavior | §§12.3–12.4 | [GW-DOC-CANONICAL-CONTRACTS §§18–20,24](../contracts/canonical-contracts.md) | [GW-DOC-CANONICAL-CONTRACTS §29](../contracts/canonical-contracts.md) |

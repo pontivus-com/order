@@ -21,13 +21,13 @@ The exact v1 OpenCode server/client pins and their provenance are owned exclusiv
 - network: loopback only;
 - server authentication: V2 `OPENCODE_PASSWORD`, username `opencode`.
 
-The server binary and client package must have the same exact version. Order checks the binary version and authenticated `GET /api/info` (`client.server.info()`) before using the provider and rejects a version mismatch. "Latest OpenCode" is never an admissible runtime configuration; the exact audited version is.
+The admissible server binary family and compatible client range are owned by `GW-DOC-EXTERNAL-FACTS`. Order checks the binary version and authenticated `GET /api/info` (`client.server.info()`) before using the provider, admits a supported family member at or above the audited baseline, and re-proves the relied-upon V2 session, permission and instruction-ingress capabilities at runtime. An unsupported major version or a capability regression is refused; the actually observed version is recorded in readiness and certification evidence. "Latest OpenCode" is never an admissible configuration merely because it is newest; a proven supported family member is.
 
 Order does not use the OpenCode shared/background service and does not depend on repeated `opencode run --session` process invocations for interaction.
 
 The plain foreground launch mode is material. In the OpenCode build bound by `GW-DOC-EXTERNAL-FACTS`, restart continuity is installed only when the server is started with a lifecycle hook; the CLI supplies that hook for `opencode serve --service`, not for plain foreground `opencode serve`. Order v1 therefore does not rely on OpenCode automatic suspended-session restart recovery. Switching Order to `--service` is a P4/P6 integration change, not an implementation detail.
 
-The behavioral contracts in §§7–8 are grounded in the pinned OpenCode `v2.2.6` sources: `specs/v2/session.md`, `packages/protocol/src/groups/session.ts`, `packages/schema/src/session.ts`, `packages/schema/src/session-message.ts`, `packages/core/src/session/session.ts`, `packages/core/src/session/projector.ts`, `packages/core/src/session/runner/llm.ts`, `packages/cli/src/server-process.ts`, `packages/server/src/process.ts` and `packages/protocol/src/groups/event.ts`.
+The behavioral contracts in §§7–8 are grounded in the pinned OpenCode `v2.4.4` sources: `specs/v2/session.md`, `packages/protocol/src/groups/session.ts`, `packages/schema/src/session.ts`, `packages/schema/src/session-message.ts`, `packages/core/src/session/session.ts`, `packages/core/src/session/projector.ts`, `packages/core/src/session/runner/llm.ts`, `packages/cli/src/server-process.ts`, `packages/server/src/process.ts` and `packages/protocol/src/groups/event.ts`.
 
 ## 3. Provider process isolation
 
@@ -87,11 +87,11 @@ Sessions never cross Order Runs, lifecycle stages, work items, or builder/review
 
 ## 5. Exact model binding
 
-Order never relies on OpenCode's default-model fallback.
+Order never relies on OpenCode's default-model fallback. Every productive invocation first proves the exact registered WorkItem Project and the effective per-Project/assignment model; missing Project selection or unavailable model is an actionable admission blocker, not a reason to choose an installation-wide model.
 
 For every new or replacement session Order creates the session for the exact workspace, calls V2 `switchModel` with the configured provider/model, reads session state back, proves the selected model exactly matches, installs permissions, and only then admits a prompt.
 
-There is one configured Order provider/model in v1. Its exact `providerID` and model `id` come from the canonical persisted Order configuration established by guided setup. `PONTIVUS_ORDER_OPENCODE_MODEL` is not a productive configuration source. Dynamic/per-stage routing is outside v1.
+The productive provider/model is resolved **for the Run's exact registered READY Project** from that Project's explicit default or exact assignment-specific selection, then frozen in the existing binding. The provider catalog and active saved account are installation-wide capabilities, **not** globally effective model choices. There is no internal Order Project, implicit default model, cross-Project fallback or dynamic model guess; a Project without a selected usable model blocks its new productive admission while other READY Projects continue. Legacy retained bindings use their recorded model and never current Settings. `PONTIVUS_ORDER_OPENCODE_MODEL` is not a productive configuration source.
 
 ## 6. Permission profiles
 
@@ -216,12 +216,12 @@ Order's OpenCode authentication concern is the **saved OpenCode account**, not t
 
 For an Order installation, all OpenCode accounts live in the same private OpenCode HOME/XDG/database namespace established by §3. OpenCode remains the credential owner. Order does not copy access tokens, refresh tokens or API keys into Order configuration/SQLite and does not create a parallel credential vault.
 
-The bound OpenCode `v2.2.6` account model supports multiple saved credentials for the OpenCode Console integration and one active credential. A successful OpenCode Console OAuth login stores a new credential and makes it active. Activating another stored credential changes the active account without deleting the other saved accounts.
+The bound OpenCode `v2.4.4` account model supports multiple saved credentials for the OpenCode Console integration and one active credential. A successful OpenCode Console OAuth login stores a new credential and makes it active. Activating another stored credential changes the active account without deleting the other saved accounts.
 
 For Order's configured OpenCode Go work, account switching therefore means:
 
 ```text
-configured model/provider remains unchanged
+every registered Project's saved model/provider selection remains unchanged
                 +
 active saved OpenCode Console account changes
                 ↓
@@ -270,7 +270,7 @@ At most one OpenCode account mutation/login attempt may be active at a time.
 
 A successful account switch affects only subsequent provider/session creation. Existing completed Run evidence is never relabeled as having used the new account.
 
-A productive Run continues to perform the existing exact configured model/authentication preflight. If the newly selected account cannot use the configured OpenCode Go model, the Run fails preflight with the normal provider-auth/model-availability failure rather than silently changing provider/model.
+A productive Run continues to perform the existing exact **Project-bound** model/authentication preflight. If a newly selected account cannot use the Run's retained model, the Run fails the existing provider preflight without changing the Project's model or substituting another Project's choice.
 
 ### 12.4 CLI compatibility
 
@@ -400,7 +400,7 @@ The implementation classification boundary is:
 | admitted productive turn transport/timeout/invalid provider output fails | PROVIDER_FAILURE | Yes |
 | coordinator/process interruption | COORDINATOR_INTERRUPTED | No |
 
-The exact RunEvent shape belongs in GW-DOC-CANONICAL-CONTRACTS. This P4 design requires semantic accuracy; it does not introduce a duplicate event contract.
+The exact RunEvent and interruption law belong in GW-DOC-CANONICAL-CONTRACTS §§10/21. The existing promptWithReconciliation boundary in shell/opencode-turn.ts requires successful awaited capture before transport under that law; daemon/provider-invocation.ts owns durable capture acknowledgment and exact trigger evidence. Reuse these owners for current STAGE/repair, with no shell dependency on persistence and no separate provider protocol or capture store.
 
 ### GW-TR-078-PRODUCTIVE-PROVIDER-WORKSPACE-FRESHNESS
 
@@ -424,7 +424,7 @@ Certification is layered:
 
 - pure/core tests for deterministic classification/reaction decisions;
 - shell tests for Git-visible material capture, workspace materialization, symlink/regular-file constraints and instruction enumeration;
-- OpenCode integration tests against the exact pinned 2.2.6 server/client behavior;
+- OpenCode integration tests against the exact pinned 2.4.4 server/client behavior;
 - daemon tests for persisted Run/RunEvent classification and bounded recovery;
 - browser tests for human-readable failure/retry presentation where the failure is user-visible;
 - architecture tests proving one shared productive admission owner and absence of alternate direct productive session paths.
@@ -433,7 +433,7 @@ Tests must exercise the actual production functions. Copying the intended algori
 
 #### Deterministic exact-pin simulation certification
 
-The permanent integration tier must distinguish a **real OpenCode process** from a simulated model. Exact-pin certification therefore launches the actual Order-supported OpenCode `2.2.6` CLI/server process through Order's production OpenCode shell boundary. Deterministic model responses may be supplied by the verification-only `opencode-drive@2.4.1` simulation provider/controller grounded in `GW-DOC-EXTERNAL-FACTS`, provided the simulation tooling is isolated from Order's product/runtime dependency graph.
+The permanent integration tier must distinguish a **real OpenCode process** from a simulated model. Exact-pin certification therefore launches the actual Order-supported OpenCode `2.4.4` CLI/server process through Order's production OpenCode shell boundary. Deterministic model responses may be supplied by the verification-only `opencode-drive@2.4.1` simulation provider/controller grounded in `GW-DOC-EXTERNAL-FACTS`, provided the simulation tooling is isolated from Order's product/runtime dependency graph.
 
 This tier proves the Order/OpenCode process and protocol boundary: exact server version/readiness, authenticated client/session creation, model binding, permission binding, prompt/turn transport, tool/event behavior, provider diagnostics, coordinator continuation and any scripted execution-checkpoint chronology that depends on those real OpenCode session transitions. A `fake-opencode` executable remains valid for fast unit/shell/daemon fixtures, but it **cannot** satisfy the exact-pinned OpenCode integration tier merely by emulating the expected API or version string.
 
@@ -647,3 +647,17 @@ The following cases are minimum certification, not examples to sample from.
 71. switching/removing/adding a Console account while a Run is active remains blocked and a later Run uses the newly selected integration identity;
 72. an ambient host/global OpenCode skill/instruction/config fixture outside Order's private namespace cannot influence the productive Run;
 73. exact OpenCode pin certification proves the supported `OPENCODE_CONFIG_CONTENT`, skill, reference, MCP and Console contribution behavior used by this design.
+
+### 14.5 Standalone required-case invocation
+
+Each required identity is directly executable through the existing required runner; there is no alternate certification path and no filter:
+
+- command form: `bun tests/run-required-verification.ts --case '<suite>' '<exact full name>'`
+- the exact command for every registered identity is carried on that identity's `invocation` field in `tests/required-case-inventory.ts`; the runner rejects missing, unknown, duplicate, ambiguous or extra arguments before creating any effect;
+- examples: `bun tests/run-required-verification.ts --case 'tests/productive-certification.test.ts' 'Order required certification OC-54'`, `bun tests/run-required-verification.ts --case 'tests/order-migration.test.ts' 'Order predecessor cutover boundary migrates, rolls back and retires the immediately preceding default footprint under Bun'`;
+- a required case proves its proposition by assertion or fails; there are no elapsed-time budgets;
+- stage evidence is case-scoped: `tests/required-case-inventory.ts` declares each identity's evidence scope and exact fields, and `tests/run-stage-certification.ts` emits and validates only that case's evidence set before cleaning up. Only identities whose proposition spans the whole lifecycle chain use the `full` scope; the unfiltered full-gate entry point is unchanged;
+- the Console fixture runs only the scenarios a case asserts: identities that do not assert the foreign-origin refusal execute the accounts scenario alone;
+- migration is an explicit required identity: `PV-MIGRATION` proves the productive installer custody and post-upgrade law, and the two `tests/order-migration.test.ts` predecessor-cutover identities bind the ordinary migration owner in the same fresh required report.
+
+Rendered Workbench verification is invocation-local and defect-scoped: `tests/workbench-browser.test.ts` builds the current application with Vite, serves it on a private loopback preview endpoint with its own temporary state directory, drives the pinned Chromium boundary and removes its state and project roots on every exit path. It does not use a separate Playwright configuration, fixture server or standalone browser suite; those mechanisms are retired. Concurrent invocations must use different state roots. A controlled HTTP fixture proves only the rendered presentation boundary it controls, never actual daemon or provider effects.

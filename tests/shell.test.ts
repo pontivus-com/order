@@ -17,7 +17,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   buildOrderConfig,
   readOrderConfig,
-  readOrderConfigForUpgrade,
   readOrderConfigState,
   writeOrderConfig,
   writeOrderConfigExpected,
@@ -61,9 +60,23 @@ const run = (
   return result;
 };
 
-const bunEval = (code: string, cwd: string): string => {
-  const result = run(["bun", "--eval", code], cwd);
-  return result.stdout.trim();
+const scenarioModule = join(process.cwd(), "tests", "shell-scenarios.ts");
+
+const runScenario = <T>(name: string, args: readonly string[] = []): T => {
+  const result = spawnSync("bun", [scenarioModule, name, ...args], {
+    cwd: process.cwd(),
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_TERMINAL_PROMPT: "0",
+    },
+  });
+  if (result.status !== 0) {
+    throw new Error(result.stderr || result.stdout);
+  }
+  return JSON.parse(result.stdout.trim()) as T;
 };
 
 const initGitRepo = (root: string): string => {
@@ -79,44 +92,112 @@ const initGitRepo = (root: string): string => {
   return run(["git", "rev-parse", "HEAD"], root).stdout.trim();
 };
 
+describe("direct repository-local Git identity", () => {
+  it("preserves direct values, rejects duplicate values and stale expected identity, and repairs missing values", () => {
+    const root = tempDir("order-git-identity-");
+    initGitRepo(root);
+    run(["git","config","--local","--unset","user.email"],root);
+    const output = runScenario<{
+      before: unknown;
+      after: unknown;
+      stale: boolean;
+      final: unknown;
+    }>("git-identity-repair", [root]);
+    expect(output.before).toEqual({authorNameValues:["Order Test"],authorEmailValues:[]});
+    expect(output.after).toEqual({authorNameValues:["Order Test"],authorEmailValues:["new@example.invalid"]});
+    expect(output.stale).toBe(true);
+    expect(output.final).toEqual(output.after);
+    run(["git","config","--local","--add","user.name","Duplicate"],root);
+    const duplicate = runScenario<{ before: { authorNameValues: string[] }; rejected: boolean; after: unknown }>(
+      "git-identity-duplicate",
+      [root],
+    );
+    expect(duplicate.before.authorNameValues).toEqual(["Order Test","Duplicate"]);
+    expect(duplicate.rejected).toBe(true);
+    expect(duplicate.after).toEqual(duplicate.before);
+  });
+  it("does not mistake included identity for direct values and preserves included bytes", () => {
+    const root=tempDir("order-git-include-");
+    initGitRepo(root);
+    const included=join(root,"identity.inc");
+    const original="[user]\n\tname = Included Name\n\temail = included@example.invalid\n";
+    writeFileSync(included,original);
+    run(["git","config","--local","--unset","user.name"],root);
+    run(["git","config","--local","--unset","user.email"],root);
+    run(["git","config","--local","include.path",included],root);
+    expect(run(["git","config","--includes","--get","user.name"],root).stdout.trim()).toBe("Included Name");
+    const result = runScenario<{ before: unknown; written: unknown; restored: unknown }>(
+      "git-identity-include",
+      [root],
+    );
+    expect(result.before).toEqual({authorNameValues:[],authorEmailValues:[]});
+    expect(result.written).toEqual({authorNameValues:["Direct Name"],authorEmailValues:["direct@example.invalid"]});
+    expect(result.restored).toEqual(result.before);
+    expect(readFileSync(included,"utf8")).toBe(original);
+  });
+
+  it("compensates a partial real Git failure and refuses to overwrite external identity drift", () => {
+    const root=tempDir("order-git-partial-");
+    initGitRepo(root);
+    const wrapper=tempDir("order-git-wrapper-");
+    const git=run(["which","git"],root).stdout.trim();
+    const writeWrapper=(drift:boolean)=>writeFileSync(join(wrapper,"git"),[
+      "#!/bin/sh",
+      'case "$*" in',
+      '  *"user.email repaired@example.invalid"*) exit 91;;',
+      '  *"user.name Repaired Name"*)',
+      '    '+JSON.stringify(git)+' "$@" || exit $?',
+      ...(drift?['    '+JSON.stringify(git)+' config --local user.name "External Writer"']:[]),
+      '    exit $?;;',
+      'esac',
+      'exec '+JSON.stringify(git)+' "$@"',
+      "",
+    ].join("\n"),{mode:0o755});
+    const exercise = () =>
+      runScenario<{ before: unknown; failure: string; after: unknown }>("git-identity-partial", [root, wrapper]);
+    writeWrapper(false);
+    const partial=exercise();
+    expect(partial.failure).toMatch(/91|failed/i);
+    expect(partial.after).toEqual(partial.before);
+    writeWrapper(true);
+    const drift=exercise();
+    expect(drift.failure).toContain("recovery incomplete");
+    expect(drift.after).toEqual({authorNameValues:["External Writer"],authorEmailValues:["order@example.invalid"]});
+  });
+});
+
+describe("source-aware framework authority", () => {
+  it("T05 selects every actual pinned owner and retains exact source bytes without adopter copying", () => {
+    const stateRoot=tempDir("order-source-custody-");
+    const adopter=tempDir("order-source-adopter-");
+    const result = runScenario<{
+      refs: string[];
+      tamperRejected: boolean;
+      missingRejected: boolean;
+      adopterEmpty: boolean;
+    }>("source-authority", [stateRoot, adopter]);
+    expect(result.refs).toContain("GW-DOC-LIFECYCLE-CONTEXT-V1");
+    expect(result.refs).toContain("GW-DOC-CANONICAL-CONTRACTS-V3");
+    expect(result.refs).toContain("GW-P1-DOC-CANONICALITY");
+    expect(new Set(result.refs).size).toBe(result.refs.length);
+    expect(result).toMatchObject({tamperRejected:true,missingRejected:true,adopterEmpty:true});
+  });
+});
+
 describe("runtime shell", () => {
   it("retains current incomplete v4 exactly during installer update without prompting", () => {
     const home = tempDir("order-update-home-");
     const stateRoot = tempDir("order-update-state-");
-    const referenceRoot = tempDir("order-reference-root-");
-    const config = buildOrderConfig(null, [], [referenceRoot]);
+    const config = buildOrderConfig([], []);
     writeOrderConfig(stateRoot, config);
     const before = readOrderConfigState(stateRoot);
 
-    const output = JSON.parse(bunEval(`
-      const setup = await import("./src/shell/setup.ts");
-      const cfg = await import("./src/shell/config.ts");
-      const stdout = [];
-      let prompts = 0;
-      const code = await setup.runInstallerGuidedSetup(
-        {
-          ...process.env,
-          HOME: ${JSON.stringify(home)},
-          PONTIVUS_ORDER_STATE_ROOT: ${JSON.stringify(stateRoot)},
-        },
-        (value) => stdout.push(value),
-        async () => {
-          prompts += 1;
-          return "";
-        },
-      );
-      console.log(JSON.stringify({
-        code,
-        prompts,
-        state: cfg.readOrderConfigState(${JSON.stringify(stateRoot)}),
-        stdout: stdout.join(""),
-      }));
-    `, process.cwd())) as {
+    const output = runScenario<{
       code: number;
       prompts: number;
       state: unknown;
       stdout: string;
-    };
+    }>("setup-guided", [home, stateRoot]);
 
     expect(output.code).toBe(0);
     expect(output.prompts).toBe(0);
@@ -178,9 +259,8 @@ describe("runtime shell", () => {
     const repositories = tempDir("order-repositories-");
     const reference = tempDir("order-reference-");
     const config = buildOrderConfig(
-      { providerID: "opencode", id: "glm-5.3-flash-free" },
       [repositories, repositories],
-      [reference],
+      [{ projectId: "fixture", repositoryRoot: repositories, referenceRoots: [reference] }],
     );
     expect(writeOrderConfig(state, config)).toEqual(config);
     expect(readOrderConfig(state)).toEqual(config);
@@ -194,9 +274,8 @@ describe("runtime shell", () => {
     const state = tempDir("order-config-drift-");
     const repository = tempDir("order-config-drift-repository-");
     const config = buildOrderConfig(
-      { providerID: "opencode", id: "glm-5.3-flash-free" },
       [repository],
-      [],
+      [{ projectId: "fixture", repositoryRoot: repository, referenceRoots: [] }],
     );
     writeOrderConfig(state, config);
     rmSync(repository, { recursive: true, force: true });
@@ -206,12 +285,11 @@ describe("runtime shell", () => {
 
   it("supports valid incomplete v4 configuration and expected-hash replacement", () => {
     const state = tempDir("order-config-v4-incomplete-");
-    const incomplete = buildOrderConfig(null, [], []);
+    const incomplete = buildOrderConfig([], []);
     expect(incomplete).toEqual({
-      version: 4,
-      model: null,
+      version: 5,
       repositoryRoots: [],
-      referenceRoots: [],
+      projectReferences: [],
     });
     writeOrderConfig(state, incomplete);
     const current = readOrderConfigState(state);
@@ -226,9 +304,8 @@ describe("runtime shell", () => {
 
     const repository = tempDir("order-config-v4-repository-");
     const replacement = buildOrderConfig(
-      { providerID: "opencode", id: "glm-5.3-flash-free" },
       [repository],
-      [],
+      [{ projectId: "fixture", repositoryRoot: repository, referenceRoots: [] }],
     );
     const updated = writeOrderConfigExpected(state, current.sha256, replacement);
     expect(updated.tag).toBe("UPDATED");
@@ -237,51 +314,34 @@ describe("runtime shell", () => {
     expect(updated.state.sha256).not.toBe(current.sha256);
   });
 
-  it("reads v3 only through the upgrade boundary", () => {
-    const state = tempDir("order-config-v3-upgrade-");
-    const repository = tempDir("order-config-v3-repository-");
-    const path = statePaths(state).config;
-    writeFileSync(path, JSON.stringify({
-      version: 3,
-      model: { providerID: "opencode", id: "glm-5.3-flash-free" },
-      repositoryRoots: [repository],
-      referenceRoots: [],
-    }) + "\n", { mode: 0o600 });
-    chmodSync(path, 0o600);
-
-    expect(readOrderConfigForUpgrade(state)).toEqual({
-      version: 3,
-      model: { providerID: "opencode", id: "glm-5.3-flash-free" },
-      repositoryRoots: [repository],
-      referenceRoots: [],
-    });
-    expect(() => readOrderConfig(state)).toThrow();
-  });
+  // "reads v3 only through the upgrade boundary" is a converter-only scenario:
+  // a raw v1-v4 config is admitted by the stopped installer converter, never by
+  // the ordinary shell reader. It is owned and executed under the installer
+  // fixture owner (installer-scenarios.ts / installer.test.ts), which preserves
+  // its exact title and the negative proposition that the current strict reader
+  // refuses the old bytes. Ordinary shell cases above stay strictly v5/v3.
 
   it("rejects overlapping target, reference and state roots", () => {
     const target = tempDir("order-target-disjoint-");
     const reference = tempDir("order-reference-disjoint-");
 
     expect(() => buildOrderConfig(
-      { providerID: "opencode", id: "glm-5.3-flash-free" },
       [target],
-      [target],
+      [{ projectId: "fixture", repositoryRoot: target, referenceRoots: [target] }],
     )).toThrow(/path-disjoint/);
 
     const nestedReference = join(target, "reference");
     mkdirSync(nestedReference);
     expect(() => buildOrderConfig(
-      { providerID: "opencode", id: "glm-5.3-flash-free" },
       [target],
-      [nestedReference],
+      [{ projectId: "fixture", repositoryRoot: target, referenceRoots: [nestedReference] }],
     )).toThrow(/path-disjoint/);
 
     const stateInsideTarget = join(target, "state");
     mkdirSync(stateInsideTarget);
     const config = buildOrderConfig(
-      { providerID: "opencode", id: "glm-5.3-flash-free" },
       [target],
-      [reference],
+      [{ projectId: "fixture", repositoryRoot: target, referenceRoots: [reference] }],
     );
     expect(() => writeOrderConfig(stateInsideTarget, config)).toThrow(/path-disjoint/);
   });
@@ -297,14 +357,18 @@ describe("project manifest shell", () => {
     spawnSync("git", ["add", "AGENTS.md"], { cwd: root });
     spawnSync("git", ["commit", "-qm", "fixture"], { cwd: root });
 
-    const output = bunEval(`
-      const p = await import("./src/shell/project.ts");
-      const first = await p.prepareProjectRootForInstall(${JSON.stringify(root)});
-      const manifest = await p.loadValidatedProjectManifest(${JSON.stringify(root)});
-      const second = await p.prepareProjectRootForInstall(${JSON.stringify(root)});
-      console.log(JSON.stringify({ first, manifest, second }));
-    `, process.cwd());
-    const parsed = JSON.parse(output);
+    const parsed = runScenario<{
+      first: [string, string | null];
+      manifest: {
+        projectId: string;
+        authority: unknown;
+        refs: unknown;
+        concerns: unknown;
+        verification: unknown;
+        workItems: unknown;
+      };
+      second: [string, string | null];
+    }>("project-bootstrap", [root]);
     expect(parsed.first[0]).toBe(root);
     expect(parsed.first[1]).toBe(join(root, "pontivus-order.toml"));
     expect(parsed.manifest.projectId).toBe(basename(root).toLowerCase());
@@ -368,20 +432,16 @@ inheritEnv = ["PATH"]
 materialRefs = []
 `);
 
-    const output = bunEval(`
-      const p = await import("./src/shell/project.ts");
-      const m = await p.loadValidatedProjectManifest(${JSON.stringify(root)});
-      const authority = await p.resolveAuthoritySources(${JSON.stringify(root)}, m);
-      console.log(JSON.stringify({
-        ref: p.resolveAuthorityRef(m, "FR-1"),
-        p1: authority.p1,
-        concerns: p.resolveSurfaceConcernIds(m, ["src/x.ts"]),
-        gates: p.resolveConcernGateIds(m, ["core"]),
-        governanceGates: p.resolveGovernanceGateIds(m),
-        matches: p.repositoryPatternMatches("src/**", "src/x.ts"),
-      }));
-    `, process.cwd());
-    expect(JSON.parse(output)).toEqual({
+    expect(
+      runScenario<{
+        ref: string;
+        p1: string[];
+        concerns: string[];
+        gates: string[];
+        governanceGates: string[];
+        matches: boolean;
+      }>("project-manifest", [root]),
+    ).toEqual({
       ref: "docs/requirements.md",
       p1: ["AGENTS.md"],
       concerns: ["core"],
@@ -410,11 +470,7 @@ p6 = []
 [refs]
 FR-1 = "docs/other.md"
 `);
-    const result = run([
-      "bun",
-      "--eval",
-      `const p=await import("./src/shell/project.ts"); await p.loadValidatedProjectManifest(${JSON.stringify(root)});`,
-    ], process.cwd(), { allowFailure: true });
+    const result = run(["bun", scenarioModule, "project-invalid", root], process.cwd(), { allowFailure: true });
     expect(result.status).not.toBe(0);
   });
 });
@@ -426,31 +482,29 @@ describe("repository shell", () => {
     const workspace = join(tempDir("order-workspaces-"), "run-a");
     const replay = join(tempDir("order-replay-"), "run-b");
 
-    const first = bunEval(`
-      const r = await import("./src/shell/repository.ts");
-      const root = ${JSON.stringify(root)};
-      const workspace = ${JSON.stringify(workspace)};
-      const baseline = ${JSON.stringify(baseline)};
-      await r.proveRepositoryRoot(root);
-      const bytes = await r.readCommittedFile(root, baseline, "file.txt");
-      await r.createFreshCheckout(root, workspace, baseline);
-      await Bun.write(workspace + "/file.txt", "changed\\n");
-      await Bun.write(workspace + "/new.txt", "new\\n");
-      const agents = await r.enumerateAgentInstructions(workspace);
-      const capture = await r.captureCandidate(workspace);
-      await r.replayAndVerifyCandidate(root, ${JSON.stringify(replay)}, baseline, capture);
-      console.log(JSON.stringify({
-        text: new TextDecoder().decode(bytes),
-        agents,
-        changedPaths: capture.changedPaths,
-        patchSha256: capture.patchSha256,
-      }));
-    `, process.cwd());
-    const parsed = JSON.parse(first);
+    const parsed = runScenario<{
+      text: string;
+      agents: string[];
+      changedPaths: string[];
+      patchSha256: string;
+    }>("repository-candidate", [root, workspace, baseline, replay]);
     expect(parsed.text).toBe("baseline\n");
     expect(parsed.agents).toEqual(["AGENTS.md", "nested/AGENTS.md"]);
     expect(parsed.changedPaths).toEqual(["file.txt", "new.txt"]);
     expect(parsed.patchSha256).toMatch(/^sha256:[0-9a-f]{64}$/);
+  });
+
+  it("captures tracked deletions in the exact candidate patch", () => {
+    const root = tempDir("order-deletion-capture-");
+    initGitRepo(root);
+    rmSync(join(root, "nested", "AGENTS.md"));
+    writeFileSync(join(root, "file.txt"), "changed\n");
+
+    const result = runScenario<{ changedPaths: string[]; patch: string }>("capture-patch", [root]);
+
+    expect(result.changedPaths).toEqual(["file.txt", "nested/AGENTS.md"]);
+    expect(result.patch).toContain("deleted file mode 100644");
+    expect(result.patch).toContain("b/nested/AGENTS.md");
   });
 
   it("captures outer-repository files without traversing an untracked nested repository", () => {
@@ -466,14 +520,7 @@ describe("repository shell", () => {
     run(["git", "commit", "-qm", "nested baseline"], nested);
     writeFileSync(join(root, "visible.txt"), "outer repository material\n");
 
-    const result = JSON.parse(bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      const capture = await repo.captureCandidate(${JSON.stringify(root)});
-      console.log(JSON.stringify({
-        changedPaths: capture.changedPaths,
-        patch: new TextDecoder().decode(capture.patch),
-      }));
-    `, process.cwd())) as { changedPaths: string[]; patch: string };
+    const result = runScenario<{ changedPaths: string[]; patch: string }>("capture-patch", [root]);
 
     expect(result.changedPaths).toEqual(["visible.txt"]);
     expect(result.patch).toContain("b/visible.txt");
@@ -495,14 +542,7 @@ describe("repository shell", () => {
     run(["git", "commit", "-qm", "track nested gitlink"], root);
     writeFileSync(join(nested, "private.txt"), "nested dirty\n");
 
-    const result = JSON.parse(bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      const capture = await repo.captureCandidate(${JSON.stringify(root)});
-      console.log(JSON.stringify({
-        changedPaths: capture.changedPaths,
-        patch: new TextDecoder().decode(capture.patch),
-      }));
-    `, process.cwd())) as { changedPaths: string[]; patch: string };
+    const result = runScenario<{ changedPaths: string[]; patch: string }>("capture-patch", [root]);
 
     expect(result.changedPaths).toEqual([]);
     expect(result.patch).toBe("");
@@ -522,26 +562,13 @@ describe("repository shell", () => {
     writeFileSync(join(root, "ignored", "ambient.txt"), "must not materialize\n");
 
     const workspace = join(tempDir("order-stage-workspace-"), "run");
-    const result = JSON.parse(bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      const fs = await import("node:fs");
-      const root = ${JSON.stringify(root)};
-      const workspace = ${JSON.stringify(workspace)};
-      const patchSha256 = await repo.materializeStageInspectionWorkspace(
-        root,
-        workspace,
-        ${JSON.stringify(currentBaseline)},
-      );
-      repo.proveWorkspaceEscapeConstraints(workspace);
-      const capture = await repo.captureCandidate(workspace);
-      console.log(JSON.stringify({
-        patchSha256,
-        changedPaths: capture.changedPaths,
-        tracked: fs.readFileSync(workspace + "/file.txt", "utf8"),
-        visible: fs.readFileSync(workspace + "/visible-untracked.txt", "utf8"),
-        ignoredExists: fs.existsSync(workspace + "/ignored/ambient.txt"),
-      }));
-    `, process.cwd()));
+    const result = runScenario<{
+      patchSha256: string;
+      changedPaths: string[];
+      tracked: string;
+      visible: string;
+      ignoredExists: boolean;
+    }>("stage-workspace", [root, workspace, currentBaseline]);
 
     expect(result.patchSha256).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(result.changedPaths).toEqual(["file.txt", "visible-untracked.txt"]);
@@ -578,30 +605,12 @@ describe("repository shell", () => {
     writeFileSync(ambientAgents, "# arbitrary ignored physical instruction\n");
 
     const workspace = join(tempDir("order-stage-ignored-agents-workspace-"), "run");
-    const output = JSON.parse(bunEval(`
-      const fs = await import("node:fs");
-      const repo = await import("./src/shell/repository.ts");
-      const root = ${JSON.stringify(root)};
-      const workspace = ${JSON.stringify(workspace)};
-      await repo.materializeStageInspectionWorkspace(
-        root,
-        workspace,
-        ${JSON.stringify(baseline)},
-      );
-      console.log(JSON.stringify({
-        agents: await repo.enumerateAgentInstructions(workspace),
-        tracked: fs.readFileSync(workspace + "/node_modules/tracked.txt", "utf8"),
-        dependencyAgentsExists: fs.existsSync(
-          workspace + "/node_modules/.pnpm/recharts@3.3.0/node_modules/recharts/AGENTS.md",
-        ),
-        ambientAgentsExists: fs.existsSync(workspace + "/ambient/vendor/A/AGENTS.md"),
-      }));
-    `, process.cwd())) as {
+    const output = runScenario<{
       agents: string[];
       tracked: string;
       dependencyAgentsExists: boolean;
       ambientAgentsExists: boolean;
-    };
+    }>("stage-ignored-agents", [root, workspace, baseline]);
 
     expect(output.agents).toEqual(["AGENTS.md", "nested/AGENTS.md"]);
     expect(output.agents).not.toContain(
@@ -621,14 +630,9 @@ describe("repository shell", () => {
     run(["git", "commit", "-qm", "advance source"], root);
     const workspace = join(tempDir("order-stage-workspace-"), "run");
 
-    expect(() => bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      await repo.materializeStageInspectionWorkspace(
-        ${JSON.stringify(root)},
-        ${JSON.stringify(workspace)},
-        ${JSON.stringify(baseline)},
-      );
-    `, process.cwd())).toThrow(/source HEAD does not equal/);
+    expect(() => runScenario("stage-baseline-mismatch", [root, workspace, baseline])).toThrow(
+      /source HEAD does not equal/,
+    );
   });
 
   it("proves workspace symlink containment and rejects AGENTS.md or edit-path symlink redirects", () => {
@@ -640,36 +644,21 @@ describe("repository shell", () => {
     writeFileSync(join(outside, "outside.txt"), "outside\n");
 
     run(["ln", "-s", "target.txt", "inside-link"], join(root, "nested"));
-    expect(() => bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      repo.proveWorkspaceEscapeConstraints(${JSON.stringify(root)});
-    `, process.cwd())).not.toThrow();
+    expect(() => runScenario("escape-ok", [root])).not.toThrow();
 
     run(["ln", "-s", join(outside, "outside.txt"), "escape-link"], join(root, "nested"));
-    expect(() => bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      repo.proveWorkspaceEscapeConstraints(${JSON.stringify(root)});
-    `, process.cwd())).toThrow(/symlink escapes/);
+    expect(() => runScenario("escape-symlink", [root])).toThrow(/symlink escapes/);
     rmSync(join(root, "nested", "escape-link"));
 
     rmSync(join(root, "AGENTS.md"));
     run(["ln", "-s", "nested/target.txt", "AGENTS.md"], root);
-    expect(() => bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      repo.proveWorkspaceEscapeConstraints(${JSON.stringify(root)});
-    `, process.cwd())).toThrow(/AGENTS.md must be a regular/);
+    expect(() => runScenario("escape-agents-link", [root])).toThrow(/AGENTS.md must be a regular/);
     rmSync(join(root, "AGENTS.md"));
     writeFileSync(join(root, "AGENTS.md"), "# authority\n");
 
     mkdirSync(join(root, "editable"), { recursive: true });
     run(["ln", "-s", "../nested", "redirect"], join(root, "editable"));
-    expect(() => bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      repo.proveWorkspaceEscapeConstraints(
-        ${JSON.stringify(root)},
-        ["editable/redirect/target.txt"],
-      );
-    `, process.cwd())).toThrow(/edit path traverses a symlink/);
+    expect(() => runScenario("escape-edit-path", [root])).toThrow(/edit path traverses a symlink/);
   });
 
   it("reports and commits only exact governed documentation paths while preserving unrelated index state", () => {
@@ -685,36 +674,11 @@ describe("repository shell", () => {
     writeFileSync(join(root, "file.txt"), "unrelated staged\n");
     run(["git", "add", "file.txt"], root);
 
-    const first = JSON.parse(bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      const rt = await import("./src/shell/runtime.ts");
-      const root = ${JSON.stringify(root)};
-      const status = await repo.inspectDocumentationGit(
-        root,
-        ["docs/tracked.md", "docs/new.md"],
-      );
-      const expected = status.paths
-        .filter((path) => path.state === "MODIFIED" || path.state === "UNTRACKED")
-        .map((path) => ({
-          repositoryPath: path.repositoryPath,
-          sha256: path.workingTreeSha256,
-        }));
-      const commit = await repo.commitDocumentationPaths(
-        root,
-        status.headCommit,
-        expected,
-        "docs(order): save work_11111111-1111-4111-8111-111111111111 documentation",
-      );
-      const after = await repo.inspectDocumentationGit(
-        root,
-        ["docs/tracked.md", "docs/new.md"],
-      );
-      console.log(JSON.stringify({ status, commit, after }));
-    `, process.cwd())) as {
+    const first = runScenario<{
       status: { paths: Array<{ repositoryPath: string; state: string }> };
       commit: string;
       after: { paths: Array<{ repositoryPath: string; state: string }> };
-    };
+    }>("documentation-git-commit", [root]);
 
     expect(first.status.paths).toEqual([
       expect.objectContaining({ repositoryPath: "docs/new.md", state: "UNTRACKED" }),
@@ -728,22 +692,10 @@ describe("repository shell", () => {
     expect(run(["git", "show", "HEAD:file.txt"], root).stdout).toBe("baseline\n");
 
     rmSync(join(root, "docs", "tracked.md"));
-    const deletion = JSON.parse(bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      const root = ${JSON.stringify(root)};
-      const status = await repo.inspectDocumentationGit(root, ["docs/tracked.md"]);
-      const commit = await repo.commitDocumentationPaths(
-        root,
-        status.headCommit,
-        [{ repositoryPath: "docs/tracked.md", sha256: null }],
-        "docs(order): save work_11111111-1111-4111-8111-111111111111 documentation",
-      );
-      const after = await repo.inspectDocumentationGit(root, ["docs/tracked.md"]);
-      console.log(JSON.stringify({ status, commit, after }));
-    `, process.cwd())) as {
+    const deletion = runScenario<{
       status: { paths: Array<{ state: string }> };
       after: { paths: Array<{ state: string }> };
-    };
+    }>("documentation-git-deletion", [root]);
     expect(deletion.status.paths[0]?.state).toBe("DELETED");
     expect(deletion.after.paths[0]?.state).toBe("MISSING");
     expect(run(["git", "diff", "--cached", "--name-only"], root).stdout.trim()).toBe("file.txt");
@@ -761,32 +713,16 @@ describe("repository shell", () => {
       return root;
     };
 
-    const attemptCommit = (root: string): {
-      readonly status: {
-        readonly branch: string | null;
-        readonly authorName: string | null;
-        readonly authorEmail: string | null;
-        readonly operationActive: boolean;
-      };
-      readonly error: string | null;
-    } => JSON.parse(bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      const root = ${JSON.stringify(root)};
-      const status = await repo.inspectDocumentationGit(root, ["docs/tracked.md"]);
-      const path = status.paths[0];
-      let error = null;
-      try {
-        await repo.commitDocumentationPaths(
-          root,
-          status.headCommit,
-          [{ repositoryPath: path.repositoryPath, sha256: path.workingTreeSha256 }],
-          "docs(order): adversarial persistence proof",
-        );
-      } catch (cause) {
-        error = cause instanceof Error ? cause.message : String(cause);
-      }
-      console.log(JSON.stringify({ status, error }));
-    `, process.cwd()));
+    const attemptCommit = (root: string) =>
+      runScenario<{
+        status: {
+          branch: string | null;
+          authorName: string | null;
+          authorEmail: string | null;
+          operationActive: boolean;
+        };
+        error: string | null;
+      }>("documentation-git-attempt", [root]);
 
     const identityRoot = prepare("order-doc-git-identity-");
     run(["git", "config", "--local", "--unset", "user.name"], identityRoot);
@@ -815,6 +751,63 @@ describe("repository shell", () => {
     );
   });
 
+  it("rejects Git fuzzy offset relocation before adoption and preserves exact bytes", () => {
+    const root = tempDir("order-proposal-offset-");
+    initGitRepo(root);
+    const original = "one\nold\nthree\n";
+    writeFileSync(join(root, "proposal.md"), original);
+    const patch = "--- a/proposal.md\n+++ b/proposal.md\n@@ -1 +1 @@\n-old\n+new\n";
+    const result = JSON.stringify(runScenario<{ rejected: boolean; preserved: boolean }>(
+      "proposal-offset",
+      [root, original, patch],
+    ));
+    expect(JSON.parse(result)).toMatchObject({ rejected: true, preserved: true });
+  });
+
+  it("T03 matches actual Git patches and interrupted replay for exact Markdown bytes and modes", () => {
+    const fixtures = [
+      { path: "café space.md", before: "\ufeff# H\r\nold\r\nlast", after: "\ufeff# H\r\nnew\r\nlast\n", mode: 0o644, quote: "true" },
+      { path: "quoted \"path\".md", before: "# Title\n\n| A | B |\n|---|---|\n| old | 2 |\n\n```ts\nlet x = 1;\n```\n", after: "# Title\n\n| A | B |\n|---|---|\n| new | 2 |\n\n```ts\nlet x = 2;\n```\n", mode: 0o755, quote: "false" },
+      { path: "empty-existing.md", before: "", after: "new\n", mode: 0o644, quote: "true" },
+      { path: "delete-content.md", before: "remove\n", after: "", mode: 0o644, quote: "true" },
+      { path: "new empty.md", before: null, after: "", mode: 0o644, quote: "true" },
+      { path: "new café.md", before: null, after: "new without LF", mode: 0o644, quote: "false" },
+    ] as const;
+    for (const fixture of fixtures) {
+      const root = tempDir("order-proposal-git-parity-");
+      initGitRepo(root);
+      run(["git", "config", "core.quotePath", fixture.quote], root);
+      const target = join(root, fixture.path);
+      if (fixture.before !== null) {
+        writeFileSync(target, fixture.before, {mode: fixture.mode});
+        run(["git", "add", "--", fixture.path], root);
+        run(["git", "commit", "-qm", "exact base"], root);
+      }
+      writeFileSync(target, fixture.after, {mode: fixture.mode});
+      const diff = fixture.before === null
+        ? run(["git", "diff", "--no-index", "--binary", "--", "/dev/null", fixture.path], root, {allowFailure: true})
+        : run(["git", "diff", "--binary", "--no-ext-diff", "--no-textconv", "--", fixture.path], root);
+      expect(diff.status).toBe(fixture.before === null ? 1 : 0);
+      expect(diff.stdout.length).toBeGreaterThan(0);
+      if (fixture.before === null) rmSync(target);
+      else writeFileSync(target, fixture.before);
+      const result = runScenario<{ adopted: string; replayed: string; bytes: string; mode: number }>(
+        "proposal-parity",
+        [
+          root,
+          fixture.path,
+          fixture.before === null ? "0" : "1",
+          fixture.before ?? "",
+          fixture.after,
+          diff.stdout,
+        ],
+      );
+      expect(result.adopted).toBe(result.replayed);
+      expect(result.bytes).toBe(fixture.after);
+      expect(result.mode).toBe(fixture.mode & 0o111);
+    }
+  });
+
   it("adopts exactly one proposal target and rejects symlink targets", () => {
     const root = tempDir("order-adopt-");
     initGitRepo(root);
@@ -824,41 +817,19 @@ describe("repository shell", () => {
     }).stdout;
     rmSync(join(root, "proposal.md"));
 
-    const output = bunEval(`
-      const r = await import("./src/shell/repository.ts");
-      const result = await r.adoptProposalPatch(
-        ${JSON.stringify(root)},
-        "proposal.md",
-        null,
-        ${JSON.stringify(diff)}
-      );
-      console.log(JSON.stringify({ result }));
-    `, process.cwd());
-    const adoptedHash = JSON.parse(output).result as string;
+    const adoptedHash = runScenario<{ result: string }>("adopt-proposal", [root, diff]).result;
     expect(adoptedHash).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(readFileSync(join(root, "proposal.md"), "utf8")).toBe("hello\n");
 
-    const reconciled = bunEval(`
-      const r = await import("./src/shell/repository.ts");
-      const result = await r.adoptProposalPatch(
-        ${JSON.stringify(root)},
-        "proposal.md",
-        null,
-        ${JSON.stringify(diff)},
-        true
-      );
-      console.log(JSON.stringify({ result }));
-    `, process.cwd());
-    expect(JSON.parse(reconciled).result).toBe(adoptedHash);
+    const reconciled = runScenario<{ result: string }>("adopt-proposal-reconcile", [root, diff]);
+    expect(reconciled.result).toBe(adoptedHash);
     expect(readFileSync(join(root, "proposal.md"), "utf8")).toBe("hello\n");
 
     writeFileSync(join(root, "outside.md"), "outside\n");
     symlinkSync(join(root, "outside.md"), join(root, "link.md"));
-    const result = run([
-      "bun",
-      "--eval",
-      `const r=await import("./src/shell/repository.ts"); await r.adoptProposalPatch(${JSON.stringify(root)}, "link.md", null, "");`,
-    ], process.cwd(), { allowFailure: true });
+    const result = run(["bun", scenarioModule, "adopt-proposal-symlink", root], process.cwd(), {
+      allowFailure: true,
+    });
     expect(result.status).not.toBe(0);
   });
 });
@@ -870,37 +841,12 @@ describe("guarded Markdown and WorkItem source shell", () => {
     const target = join(root, "document.md");
     writeFileSync(target, "before\n", { mode: 0o640 });
 
-    const output = bunEval(`
-      const w = await import("./src/shell/file-write.ts");
-      const rt = await import("./src/shell/runtime.ts");
-      const fs = await import("node:fs");
-      const target = ${JSON.stringify(target)};
-      const oldHash = rt.sha256(new TextEncoder().encode("before\\n"));
-      const first = w.replaceRegularFileExpectedHash(
-        target,
-        oldHash,
-        new TextEncoder().encode("after\\n"),
-      );
-      const second = w.replaceRegularFileExpectedHash(
-        target,
-        oldHash,
-        new TextEncoder().encode("should-not-win\\n"),
-      );
-      console.log(JSON.stringify({
-        first,
-        second,
-        text: fs.readFileSync(target, "utf8"),
-        temporary: fs.readdirSync(${JSON.stringify(root)})
-          .filter((name) => name.startsWith(".order-write-")),
-      }));
-    `, process.cwd());
-
-    const parsed = JSON.parse(output) as {
+    const parsed = runScenario<{
       first: { tag: string; sha256: string };
       second: { tag: string; currentSha256: string };
       text: string;
       temporary: string[];
-    };
+    }>("file-write-replace", [target, root]);
     expect(parsed.first.tag).toBe("UPDATED");
     expect(parsed.second).toEqual({
       tag: "STALE",
@@ -916,25 +862,7 @@ describe("guarded Markdown and WorkItem source shell", () => {
     const target = join(root, "existing.md");
     writeFileSync(target, "existing\n");
 
-    const output = bunEval(`
-      const w = await import("./src/shell/file-write.ts");
-      const fs = await import("node:fs");
-      let rejected = false;
-      try {
-        w.createRegularFileExclusive(
-          ${JSON.stringify(target)},
-          new TextEncoder().encode("replacement\\n"),
-        );
-      } catch {
-        rejected = true;
-      }
-      console.log(JSON.stringify({
-        rejected,
-        text: fs.readFileSync(${JSON.stringify(target)}, "utf8"),
-      }));
-    `, process.cwd());
-
-    expect(JSON.parse(output)).toEqual({
+    expect(runScenario<{ rejected: boolean; text: string }>("file-create-exclusive", [target])).toEqual({
       rejected: true,
       text: "existing\n",
     });
@@ -946,29 +874,9 @@ describe("guarded Markdown and WorkItem source shell", () => {
     const target = join(root, "invalid.md");
     writeFileSync(target, "line one\r\nline two\r\n");
 
-    const output = bunEval(`
-      const repo = await import("./src/shell/repository.ts");
-      const rt = await import("./src/shell/runtime.ts");
-      const fs = await import("node:fs");
-      const before = new Uint8Array(fs.readFileSync(${JSON.stringify(target)}));
-      let rejected = false;
-      try {
-        repo.replaceWorkingTreeMarkdown(
-          ${JSON.stringify(root)},
-          "invalid.md",
-          rt.sha256(before),
-          "replacement\\n",
-        );
-      } catch {
-        rejected = true;
-      }
-      console.log(JSON.stringify({
-        rejected,
-        unchanged: Buffer.from(fs.readFileSync(${JSON.stringify(target)})).equals(Buffer.from(before)),
-      }));
-    `, process.cwd());
-
-    expect(JSON.parse(output)).toEqual({
+    expect(
+      runScenario<{ rejected: boolean; unchanged: boolean }>("markdown-invalid", [root, target]),
+    ).toEqual({
       rejected: true,
       unchanged: true,
     });
@@ -981,40 +889,11 @@ describe("guarded Markdown and WorkItem source shell", () => {
     symlinkSync(join(outside, "outside.md"), join(root, "linked.md"));
     writeFileSync(join(root, ".order-write-fixture.tmp"), "temporary\n");
 
-    const output = bunEval(`
-      const core = await import("./src/core/work-item-source.ts");
-      const shell = await import("./src/shell/work-item-source.ts");
-      const id = "work_11111111-1111-4111-8111-111111111111";
-      const markdown = core.renderWorkItemSourceMarkdown({
-        formatVersion: 1,
-        id,
-        projectId: "fixture",
-        concernIds: ["core"],
-        schemaId: "change-v1",
-      }, "Portable source");
-      const created = shell.createWorkItemSourceFile(
-        ${JSON.stringify(root)},
-        "docs/order/work-items",
-        id,
-        markdown,
-      );
-      const scanned = shell.scanWorkItemSources(
-        ${JSON.stringify(root)},
-        "fixture",
-        "docs/order/work-items",
-      );
-      console.log(JSON.stringify({
-        created,
-        paths: scanned.sources.map((source) => source.path),
-        diagnostics: scanned.diagnostics,
-      }));
-    `, process.cwd());
-
-    const parsed = JSON.parse(output) as {
+    const parsed = runScenario<{
       created: { path: string; sha256: string };
       paths: string[];
       diagnostics: unknown[];
-    };
+    }>("source-create-scan", [root]);
     expect(parsed.created.path).toBe(
       "docs/order/work-items/work_11111111-1111-4111-8111-111111111111/work-request.md",
     );
@@ -1028,20 +907,12 @@ describe("guarded Markdown and WorkItem source shell", () => {
     const id = "work_11111111-1111-4111-8111-111111111111";
     mkdirSync(join(root, "docs", "order", "work-items", id), { recursive: true });
 
-    const output = bunEval(
-      'const shell = await import("./src/shell/work-item-source.ts");' +
-      'const root = ' + JSON.stringify(root) + ';' +
-      'const id = ' + JSON.stringify(id) + ';' +
-      'const before = shell.readWorkItemArchived(root, "docs/order/work-items", id);' +
-      'shell.setWorkItemArchivedFile(root, "docs/order/work-items", id, true);' +
-      'const afterArchive = shell.readWorkItemArchived(root, "docs/order/work-items", id);' +
-      'shell.setWorkItemArchivedFile(root, "docs/order/work-items", id, false);' +
-      'const afterRestore = shell.readWorkItemArchived(root, "docs/order/work-items", id);' +
-      'console.log(JSON.stringify({ before, afterArchive, afterRestore }));',
-      process.cwd(),
-    );
-
-    expect(JSON.parse(output)).toEqual({
+    expect(
+      runScenario<{ before: boolean; afterArchive: boolean; afterRestore: boolean }>("archive-marker", [
+        root,
+        id,
+      ]),
+    ).toEqual({
       before: false,
       afterArchive: true,
       afterRestore: false,
@@ -1049,12 +920,7 @@ describe("guarded Markdown and WorkItem source shell", () => {
 
     const marker = join(root, "docs", "order", "work-items", id, ".order-archived");
     writeFileSync(marker, "wrong\n");
-    expect(() => bunEval(
-      'const shell = await import("./src/shell/work-item-source.ts");' +
-      'shell.readWorkItemArchived(' + JSON.stringify(root) + ', "docs/order/work-items", ' + JSON.stringify(id) + ');' +
-      'console.log("never");',
-      process.cwd(),
-    )).toThrow();
+    expect(() => runScenario("archive-marker-invalid", [root, id])).toThrow();
   });
 
   it("classifies an unknown source schema with the canonical UNSUPPORTED_SCHEMA diagnostic", () => {
@@ -1079,23 +945,10 @@ describe("guarded Markdown and WorkItem source shell", () => {
       ].join("\n"),
     );
 
-    const output = bunEval(`
-      const shell = await import("./src/shell/work-item-source.ts");
-      const scanned = shell.scanWorkItemSources(
-        ${JSON.stringify(root)},
-        "fixture",
-        "docs/order/work-items",
-      );
-      console.log(JSON.stringify({
-        sources: scanned.sources.length,
-        diagnostics: scanned.diagnostics,
-      }));
-    `, process.cwd());
-
-    const parsed = JSON.parse(output) as {
+    const parsed = runScenario<{
       sources: number;
       diagnostics: { code: string; path: string | null }[];
-    };
+    }>("source-unsupported-schema", [root]);
     expect(parsed.sources).toBe(0);
     expect(parsed.diagnostics).toEqual([
       expect.objectContaining({
@@ -1113,25 +966,7 @@ describe("guarded Markdown and WorkItem source shell", () => {
     symlinkSync(join(outside, "outside.md"), join(root, "link.md"));
     mkdirSync(join(root, "directory.md"));
 
-    const output = bunEval(`
-      const shell = await import("./src/shell/work-item-source.ts");
-      const attempts = {};
-      for (const [key, path] of [
-        ["escape", "../outside.md"],
-        ["symlink", "link.md"],
-        ["directory", "directory.md"],
-      ]) {
-        try {
-          shell.readWorkItemSource(${JSON.stringify(root)}, path);
-          attempts[key] = false;
-        } catch {
-          attempts[key] = true;
-        }
-      }
-      console.log(JSON.stringify(attempts));
-    `, process.cwd());
-
-    expect(JSON.parse(output)).toEqual({
+    expect(runScenario<Record<string, boolean>>("source-boundary", [root])).toEqual({
       escape: true,
       symlink: true,
       directory: true,

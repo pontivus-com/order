@@ -1,10 +1,17 @@
 import {
+  artifactSemanticIdentityKey,
+  canonicalJson,
+  compareArtifactSemanticIdentity,
+  currentArtifactIdentity,
+} from "./canonical.ts";
+import {
   type ArtifactRef,
   type ArtifactRefId,
   type AuthorityRef,
   type ConcernId,
-  defaultRuleIds,
   type DefaultRuleId,
+  defaultRuleIds,
+  GateIdSchema,
   type GateId,
   type GovernanceRule,
   type ProjectManifest,
@@ -14,22 +21,13 @@ import {
   type WorkItemId,
   type WorkStage,
 } from "./contracts.ts";
-import {
-  artifactSemanticIdentityKey,
-  canonicalJson,
-  compareArtifactSemanticIdentity,
-  projectArtifactIdentity,
-  type ArtifactIdentityProjection,
-} from "./canonical.ts";
 
 export type PreSignoffStage = Extract<WorkStage, "R1" | "R2" | "DESIGN" | "PLAN" | "R3">;
 
 export const projectAuthorityLayers = ["p1", "p2", "p3", "p4", "p5", "p6"] as const;
 export type ManifestAuthorityLayer = (typeof projectAuthorityLayers)[number];
 
-export const authorityLayersByStage: Readonly<
-  Record<PreSignoffStage, readonly ManifestAuthorityLayer[]>
-> = {
+export const authorityLayersByStage: Readonly<Record<PreSignoffStage, readonly ManifestAuthorityLayer[]>> = {
   R1: ["p1", "p2"],
   R2: ["p1", "p2", "p3"],
   DESIGN: ["p1", "p2", "p3", "p4", "p5", "p6"],
@@ -76,23 +74,16 @@ export const authorityLayerByManifestLayer: Readonly<
 };
 
 export const isPreSignoffStage = (stage: WorkStage): stage is PreSignoffStage =>
-  stage === "R1" ||
-  stage === "R2" ||
-  stage === "DESIGN" ||
-  stage === "PLAN" ||
-  stage === "R3";
+  stage === "R1" || stage === "R2" || stage === "DESIGN" || stage === "PLAN" || stage === "R3";
 
-export const authorityLayersForStage = (
-  stage: PreSignoffStage,
-): readonly ManifestAuthorityLayer[] => authorityLayersByStage[stage];
+export const authorityLayersForStage = (stage: PreSignoffStage): readonly ManifestAuthorityLayer[] =>
+  authorityLayersByStage[stage];
 
 export const authorityLayerForManifestLayer = (
   layer: ManifestAuthorityLayer,
 ): NonNullable<ArtifactRef["authorityLayer"]> => authorityLayerByManifestLayer[layer];
 
-export type ExpandedAuthoritySources = Readonly<
-  Record<ManifestAuthorityLayer, readonly RepositoryPath[]>
->;
+export type ExpandedAuthoritySources = Readonly<Record<ManifestAuthorityLayer, readonly RepositoryPath[]>>;
 
 export type ResolvedAuthorityLayer = Readonly<{
   layer: ManifestAuthorityLayer;
@@ -105,17 +96,12 @@ export type ResolvedProjectAuthority = Readonly<{
   inheritedDefaultRuleIds: readonly DefaultRuleId[];
   overrides: readonly GovernanceRule[];
   extensions: readonly GovernanceRule[];
-  fitnessGateIdsByDefaultRuleId: readonly (
-    readonly [DefaultRuleId, readonly GateId[]]
-  )[];
+  fitnessGateIdsByDefaultRuleId: readonly (readonly [DefaultRuleId, readonly GateId[]])[];
   fitnessGateIds: readonly GateId[];
   authorityRefs: readonly (readonly [AuthorityRef, RepositoryPath])[];
 }>;
 
-const compareGovernanceRules = (
-  left: GovernanceRule,
-  right: GovernanceRule,
-): number =>
+const compareGovernanceRules = (left: GovernanceRule, right: GovernanceRule): number =>
   left.defaultRuleId.localeCompare(right.defaultRuleId) ||
   left.authorityRef.localeCompare(right.authorityRef) ||
   left.source.localeCompare(right.source);
@@ -126,14 +112,10 @@ const requireResolvedGovernanceRule = (
   rule: GovernanceRule,
 ): void => {
   if (!p1Sources.has(rule.source)) {
-    throw new TypeError(
-      `governance source is not selected by resolved authority.p1: ${rule.source}`,
-    );
+    throw new TypeError(`governance source is not selected by resolved authority.p1: ${rule.source}`);
   }
   if (manifest.refs[rule.authorityRef] !== rule.source) {
-    throw new TypeError(
-      `governance authorityRef ${rule.authorityRef} does not resolve to ${rule.source}`,
-    );
+    throw new TypeError(`governance authorityRef ${rule.authorityRef} does not resolve to ${rule.source}`);
   }
   for (const gateId of rule.gates) {
     if (manifest.verification[gateId] === undefined) {
@@ -142,9 +124,105 @@ const requireResolvedGovernanceRule = (
   }
 };
 
+// Ref closure selects exact identities only; layer/precedence order remains owned by the resolver.
+export const resolveAuthorityRefClosure = (
+  authority: Pick<ResolvedProjectAuthority, "authorityRefs">,
+  dependencies: ProjectManifest["refDependencies"],
+  seeds: readonly AuthorityRef[],
+  admittedOrderRefs: readonly AuthorityRef[] = [],
+): readonly AuthorityRef[] => {
+  const reachable = new Set([...authority.authorityRefs.map(([ref]) => ref), ...admittedOrderRefs]);
+  const visited = new Set<AuthorityRef>();
+  const pending = [...seeds];
+  while (pending.length > 0) {
+    const ref = pending.pop();
+    if (ref === undefined || visited.has(ref)) continue;
+    if (!reachable.has(ref)) throw new TypeError(`unresolved AuthorityRef: ${ref}`);
+    visited.add(ref);
+    if (Object.hasOwn(dependencies, ref)) {
+      for (const dependency of dependencies[ref] ?? []) pending.push(dependency);
+    }
+  }
+  return [...visited].sort();
+};
+
+// Explicit references use an exact project binding when declared. Only its
+// absence permits an admitted Order binding. Mandatory Order selection is
+// deliberately separate; the same spelling may independently select both.
+export const explicitAuthorityOrigin = (
+  ref: AuthorityRef,
+  projectPath: RepositoryPath | undefined,
+  admittedOrderRefs: readonly AuthorityRef[],
+): "PROJECT" | "ORDER" => {
+  if (projectPath !== undefined) return "PROJECT";
+  if (admittedOrderRefs.includes(ref)) return "ORDER";
+  throw new TypeError(`unresolved explicit AuthorityRef: ${ref}`);
+};
+
+// Signed selection consumes only the signed manifest and original member
+// set. The caller supplies the exact project layers admitted by that
+// manifest's repository-pattern law; no current source lookup is permitted.
+export const selectSignedAuthorityMember = (
+  ref: AuthorityRef,
+  projectPath: RepositoryPath | undefined,
+  projectLayers: readonly NonNullable<ArtifactRef["authorityLayer"]>[],
+  signed: readonly ArtifactRef[],
+): ArtifactRef => {
+  const governance = signed.filter((member) => member.role === "GOVERNANCE" && member.authorityLayer !== null);
+  const orderRefs = governance.flatMap((member) => (member.orderSource === undefined ? [] : [member.orderSource.ref]));
+  const origin = explicitAuthorityOrigin(ref, projectPath, orderRefs);
+  const matches = governance.filter((member) =>
+    origin === "PROJECT"
+      ? member.orderSource === undefined &&
+        member.repositoryPath === projectPath &&
+        member.authorityLayer !== null &&
+        projectLayers.includes(member.authorityLayer)
+      : member.orderSource?.ref === ref,
+  );
+  if (matches.length !== 1)
+    throw new TypeError(`signed reference does not resolve to an exact authority ArtifactRef: ${ref}`);
+  return matches[0]!;
+};
+
+// Resolve by declared selection purpose before deduplicating any ref spelling.
+export const resolveSourceAwareAuthorityRefs = (
+  authority: Pick<ResolvedProjectAuthority, "authorityRefs">,
+  catalogRefs: readonly AuthorityRef[],
+  dependencies: ProjectManifest["refDependencies"],
+  mandatoryOrder: readonly AuthorityRef[],
+  explicit: readonly AuthorityRef[],
+  projectOnly: readonly AuthorityRef[],
+): Readonly<{ projectRefs: readonly AuthorityRef[]; orderRefs: readonly AuthorityRef[] }> => {
+  const project = new Map(authority.authorityRefs);
+  const order = new Set(catalogRefs);
+  const projectRefs = new Set<AuthorityRef>();
+  const orderRefs = new Set<AuthorityRef>();
+  for (const ref of mandatoryOrder) {
+    if (!order.has(ref)) throw new TypeError(`mandatory Order authority is unavailable: ${ref}`);
+    orderRefs.add(ref);
+  }
+  for (const ref of projectOnly) {
+    if (!project.has(ref)) throw new TypeError(`project-owned AuthorityRef is unavailable: ${ref}`);
+    projectRefs.add(ref);
+  }
+  const mandatoryDependencies = mandatoryOrder.flatMap((ref) => dependencies[ref] ?? []);
+  const closure = resolveAuthorityRefClosure(
+    authority,
+    dependencies,
+    [...explicit, ...projectOnly, ...mandatoryDependencies],
+    catalogRefs,
+  );
+  for (const ref of closure) {
+    if (explicitAuthorityOrigin(ref, project.get(ref), catalogRefs) === "PROJECT") projectRefs.add(ref);
+    else orderRefs.add(ref);
+  }
+  return { projectRefs: [...projectRefs].sort(), orderRefs: [...orderRefs].sort() };
+};
+
 export const resolveProjectAuthority = (
   manifest: ProjectManifest,
   expandedSources: ExpandedAuthoritySources,
+  admittedOrderRefs: readonly AuthorityRef[] = [],
 ): ResolvedProjectAuthority => {
   const layers: ResolvedAuthorityLayer[] = projectAuthorityLayers.map((layer) => {
     const supplied = expandedSources[layer];
@@ -156,19 +234,14 @@ export const resolveProjectAuthority = (
     const precedence = [...(manifest.precedence[layer] ?? [])];
     for (const path of precedence) {
       if (!selectedSet.has(path)) {
-        throw new TypeError(
-          `precedence.${layer} path is not selected by resolved authority.${layer}: ${path}`,
-        );
+        throw new TypeError(`precedence.${layer} path is not selected by resolved authority.${layer}: ${path}`);
       }
     }
     const precedenceSet = new Set(precedence);
     return {
       layer,
       precedence,
-      sources: [
-        ...precedence,
-        ...selected.filter((path) => !precedenceSet.has(path)),
-      ],
+      sources: [...precedence, ...selected.filter((path) => !precedenceSet.has(path))],
     };
   });
 
@@ -178,25 +251,30 @@ export const resolveProjectAuthority = (
     const path = manifest.refs[authorityRef];
     if (path === undefined) continue;
     if (!allSources.has(path)) {
-      throw new TypeError(
-        `AuthorityRef ${authorityRef} source is not selected by resolved authority: ${path}`,
-      );
+      throw new TypeError(`AuthorityRef ${authorityRef} source is not selected by resolved authority: ${path}`);
     }
     authorityRefs.push([authorityRef, path]);
   }
 
-  const p1Sources = new Set(
-    layers.find((layer) => layer.layer === "p1")?.sources ?? [],
+  // Validate all declared edges and stage refs, including currently unused ones.
+  resolveAuthorityRefClosure(
+    { authorityRefs },
+    manifest.refDependencies,
+    [
+      ...Object.keys(manifest.refDependencies),
+      ...Object.values(manifest.stageAuthorityRefs).flatMap((refs) => refs ?? []),
+    ],
+    admittedOrderRefs,
   );
+
+  const p1Sources = new Set(layers.find((layer) => layer.layer === "p1")?.sources ?? []);
   const overrides = [...manifest.governance.overrides].sort(compareGovernanceRules);
   const extensions = [...manifest.governance.extensions].sort(compareGovernanceRules);
   const overrideIds = new Set<DefaultRuleId>();
   for (const rule of overrides) {
     requireResolvedGovernanceRule(manifest, p1Sources, rule);
     if (overrideIds.has(rule.defaultRuleId)) {
-      throw new TypeError(
-        `duplicate governance override defaultRuleId: ${rule.defaultRuleId}`,
-      );
+      throw new TypeError(`duplicate governance override defaultRuleId: ${rule.defaultRuleId}`);
     }
     overrideIds.add(rule.defaultRuleId);
   }
@@ -207,12 +285,8 @@ export const resolveProjectAuthority = (
   const fitnessGateIdsByDefaultRuleId = defaultRuleIds.map((defaultRuleId) => {
     const gates = uniqueSorted([
       ...(manifest.governance.fitness[defaultRuleId] ?? []),
-      ...overrides
-        .filter((rule) => rule.defaultRuleId === defaultRuleId)
-        .flatMap((rule) => rule.gates),
-      ...extensions
-        .filter((rule) => rule.defaultRuleId === defaultRuleId)
-        .flatMap((rule) => rule.gates),
+      ...overrides.filter((rule) => rule.defaultRuleId === defaultRuleId).flatMap((rule) => rule.gates),
+      ...extensions.filter((rule) => rule.defaultRuleId === defaultRuleId).flatMap((rule) => rule.gates),
     ]);
     for (const gateId of gates) {
       if (manifest.verification[gateId] === undefined) {
@@ -224,15 +298,11 @@ export const resolveProjectAuthority = (
 
   return {
     layers,
-    inheritedDefaultRuleIds: defaultRuleIds.filter(
-      (defaultRuleId) => !overrideIds.has(defaultRuleId),
-    ),
+    inheritedDefaultRuleIds: defaultRuleIds.filter((defaultRuleId) => !overrideIds.has(defaultRuleId)),
     overrides,
     extensions,
     fitnessGateIdsByDefaultRuleId,
-    fitnessGateIds: uniqueSorted(
-      fitnessGateIdsByDefaultRuleId.flatMap(([, gateIds]) => gateIds),
-    ),
+    fitnessGateIds: uniqueSorted(fitnessGateIdsByDefaultRuleId.flatMap(([, gateIds]) => gateIds)),
     authorityRefs,
   };
 };
@@ -242,63 +312,83 @@ export const projectAuthorityForLayers = (
   layers: readonly ManifestAuthorityLayer[],
 ): ResolvedProjectAuthority => {
   const included = new Set(layers);
-  const resolvedLayers = authority.layers.filter((entry) =>
-    included.has(entry.layer)
-  );
-  const sourcePaths = new Set(
-    resolvedLayers.flatMap((entry) => entry.sources),
-  );
+  const resolvedLayers = authority.layers.filter((entry) => included.has(entry.layer));
+  const sourcePaths = new Set(resolvedLayers.flatMap((entry) => entry.sources));
   const includesP1 = included.has("p1");
   return {
     layers: resolvedLayers,
-    inheritedDefaultRuleIds:
-      includesP1 ? authority.inheritedDefaultRuleIds : [],
+    inheritedDefaultRuleIds: includesP1 ? authority.inheritedDefaultRuleIds : [],
     overrides: includesP1 ? authority.overrides : [],
     extensions: includesP1 ? authority.extensions : [],
-    fitnessGateIdsByDefaultRuleId:
-      includesP1 ? authority.fitnessGateIdsByDefaultRuleId : [],
+    fitnessGateIdsByDefaultRuleId: includesP1 ? authority.fitnessGateIdsByDefaultRuleId : [],
     fitnessGateIds: includesP1 ? authority.fitnessGateIds : [],
-    authorityRefs: authority.authorityRefs.filter(([, path]) =>
-      sourcePaths.has(path)
-    ),
+    authorityRefs: authority.authorityRefs.filter(([, path]) => sourcePaths.has(path)),
+  };
+};
+
+export const projectAuthorityForSources = (
+  authority: ResolvedProjectAuthority,
+  sources: readonly RepositoryPath[],
+): ResolvedProjectAuthority => {
+  const included = new Set(sources);
+  const layers = authority.layers.map((entry) => ({
+    layer: entry.layer,
+    sources: entry.sources.filter((path) => included.has(path)),
+    precedence: entry.precedence.filter((path) => included.has(path)),
+  }));
+  const sourcePaths = new Set(layers.flatMap((entry) => entry.sources));
+  for (const rule of [...authority.overrides, ...authority.extensions]) {
+    if (!sourcePaths.has(rule.source)) {
+      throw new TypeError(`material authority projection omitted applicable governance source: ${rule.source}`);
+    }
+  }
+  return {
+    layers,
+    inheritedDefaultRuleIds: authority.inheritedDefaultRuleIds,
+    overrides: authority.overrides,
+    extensions: authority.extensions,
+    fitnessGateIdsByDefaultRuleId: authority.fitnessGateIdsByDefaultRuleId,
+    fitnessGateIds: authority.fitnessGateIds,
+    authorityRefs: authority.authorityRefs.filter(([, path]) => sourcePaths.has(path)),
   };
 };
 
 export const resolvedAuthoritySourcePaths = (
   authority: ResolvedProjectAuthority,
   layer: ManifestAuthorityLayer,
-): readonly RepositoryPath[] =>
-  authority.layers.find((entry) => entry.layer === layer)?.sources ?? [];
+): readonly RepositoryPath[] => authority.layers.find((entry) => entry.layer === layer)?.sources ?? [];
 
 const manifestLayerForAuthorityLayer = (
   authorityLayer: ArtifactRef["authorityLayer"],
 ): ManifestAuthorityLayer | null => {
   switch (authorityLayer) {
-    case "P1": return "p1";
-    case "P2": return "p2";
-    case "P3": return "p3";
-    case "P4": return "p4";
-    case "P5": return "p5";
-    case "P6": return "p6";
-    default: return null;
+    case "P1":
+      return "p1";
+    case "P2":
+      return "p2";
+    case "P3":
+      return "p3";
+    case "P4":
+      return "p4";
+    case "P5":
+      return "p5";
+    case "P6":
+      return "p6";
+    default:
+      return null;
   }
 };
 
 export const permanentAuthorityProposalLayerIsAdmitted = (
   stage: PreSignoffStage,
-  proposal: Pick<
-    Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>,
-    "role" | "authorityLayer"
-  >,
+  proposal: Pick<Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>, "role" | "authorityLayer">,
 ): boolean => {
   if (proposal.role !== "GOVERNANCE") return false;
   if (stage === "R2") {
     return proposal.authorityLayer === "P2" || proposal.authorityLayer === "P3";
   }
   if (stage === "DESIGN") {
-    return proposal.authorityLayer === "P4" ||
-      proposal.authorityLayer === "P5" ||
-      proposal.authorityLayer === "P6";
+    return proposal.authorityLayer === "P4" || proposal.authorityLayer === "P5" || proposal.authorityLayer === "P6";
   }
   return false;
 };
@@ -313,13 +403,10 @@ export const permanentAuthorityProposalIsAdmitted = (
 ): boolean => {
   if (!permanentAuthorityProposalLayerIsAdmitted(stage, proposal)) return false;
   const layer = manifestLayerForAuthorityLayer(proposal.authorityLayer);
-  return layer !== null &&
-    resolvedAuthoritySourcePaths(authority, layer).includes(proposal.targetPath);
+  return layer !== null && resolvedAuthoritySourcePaths(authority, layer).includes(proposal.targetPath);
 };
 
-export const artifactRoleForStage = (
-  stage: PreSignoffStage,
-): ArtifactRef["role"] => artifactRoleByStage[stage];
+export const artifactRoleForStage = (stage: PreSignoffStage): ArtifactRef["role"] => artifactRoleByStage[stage];
 
 export type StageConformanceEvaluation =
   | Readonly<{ tag: "PASS"; output: ArtifactRef }>
@@ -334,9 +421,7 @@ export const evaluateStageConformance = (
   if (outputs.length !== 1) {
     return {
       tag: "FAIL",
-      summary:
-        "stage completion requires exactly one current output ArtifactRef; received " +
-        outputs.length,
+      summary: `stage completion requires exactly one current output ArtifactRef; received ${outputs.length}`,
     };
   }
   const output = outputs[0];
@@ -346,51 +431,35 @@ export const evaluateStageConformance = (
   if (output.role !== artifactRoleForStage(stage)) {
     return {
       tag: "FAIL",
-      summary: "stage output role " + output.role + " does not match " + stage,
+      summary: `stage output role ${output.role} does not match ${stage}`,
     };
   }
   if (output.repositoryPath !== expectedRepositoryPath) {
     return {
       tag: "FAIL",
-      summary:
-        "stage output path " + output.repositoryPath +
-        " is not the canonical path " + expectedRepositoryPath,
+      summary: `stage output path ${output.repositoryPath} is not the canonical path ${expectedRepositoryPath}`,
     };
   }
   return { tag: "PASS", output };
 };
 
-const preSignoffStageSequence: readonly PreSignoffStage[] = [
-  "R1",
-  "R2",
-  "DESIGN",
-  "PLAN",
-  "R3",
-];
+const preSignoffStageSequence: readonly PreSignoffStage[] = ["R1", "R2", "DESIGN", "PLAN", "R3"];
 
-export const priorStagesForStage = (
-  stage: PreSignoffStage,
-): readonly PreSignoffStage[] => {
+export const priorStagesForStage = (stage: PreSignoffStage): readonly PreSignoffStage[] => {
   const index = preSignoffStageSequence.indexOf(stage);
   if (index < 0) throw new TypeError(`unknown pre-signoff stage: ${stage}`);
   return preSignoffStageSequence.slice(0, index);
 };
 
-export const stageContextIncludesArtifact = (
-  stage: PreSignoffStage,
-  artifact: Pick<ArtifactRef, "role">,
-): boolean =>
-  artifactRoleRank[artifact.role] > 0 &&
-  artifactRoleRank[artifact.role] <= outputRankByStage[stage];
+export const stageContextIncludesArtifact = (stage: PreSignoffStage, artifact: Pick<ArtifactRef, "role">): boolean =>
+  artifactRoleRank[artifact.role] > 0 && artifactRoleRank[artifact.role] <= outputRankByStage[stage];
 
-export const deduplicateArtifacts = (
-  artifacts: readonly ArtifactRef[],
-): readonly ArtifactRef[] => {
+export const deduplicateArtifacts = (artifacts: readonly ArtifactRef[]): readonly ArtifactRef[] => {
   const byIdentity = new Map<string, ArtifactRef>();
   for (const artifact of artifacts) {
     const key = artifactSemanticIdentityKey(artifact);
     const current = byIdentity.get(key);
-    if (current !== undefined && current.sha256 !== artifact.sha256) {
+    if (current !== undefined && materialIdentity(current) !== materialIdentity(artifact)) {
       throw new TypeError("resolved context contains contradictory semantic artifact identity");
     }
     byIdentity.set(key, artifact);
@@ -398,19 +467,15 @@ export const deduplicateArtifacts = (
   return [...byIdentity.values()].sort(compareArtifactSemanticIdentity);
 };
 
-export const deduplicateArtifactsPreservingOrder = (
-  artifacts: readonly ArtifactRef[],
-): readonly ArtifactRef[] => {
+export const deduplicateArtifactsPreservingOrder = (artifacts: readonly ArtifactRef[]): readonly ArtifactRef[] => {
   const byIdentity = new Map<string, ArtifactRef>();
   const result: ArtifactRef[] = [];
   for (const artifact of artifacts) {
     const key = artifactSemanticIdentityKey(artifact);
     const current = byIdentity.get(key);
     if (current !== undefined) {
-      if (current.sha256 !== artifact.sha256) {
-        throw new TypeError(
-          "resolved context contains contradictory semantic artifact identity",
-        );
+      if (materialIdentity(current) !== materialIdentity(artifact)) {
+        throw new TypeError("resolved context contains contradictory semantic artifact identity");
       }
       continue;
     }
@@ -420,20 +485,13 @@ export const deduplicateArtifactsPreservingOrder = (
   return result;
 };
 
-export const uniqueSorted = <T extends string>(values: readonly T[]): readonly T[] =>
-  [...new Set(values)].sort();
+export const uniqueSorted = <T extends string>(values: readonly T[]): readonly T[] => [...new Set(values)].sort();
 
-export const canonicalAbsolutePathIsWithinRoot = (
-  path: string,
-  root: string,
-): boolean =>
-  path === root ||
-  (root === "/" ? path.startsWith("/") : path.startsWith(`${root}/`));
+export const canonicalAbsolutePathIsWithinRoot = (path: string, root: string): boolean =>
+  path === root || (root === "/" ? path.startsWith("/") : path.startsWith(`${root}/`));
 
-export const repositoryRootIsAllowed = (
-  repositoryRoot: string,
-  configuredRoots: readonly string[],
-): boolean => configuredRoots.includes(repositoryRoot);
+export const repositoryRootIsAllowed = (repositoryRoot: string, configuredRoots: readonly string[]): boolean =>
+  configuredRoots.includes(repositoryRoot);
 
 export const resolveConcernIds = (
   workItemConcernIds: readonly ConcernId[],
@@ -441,12 +499,7 @@ export const resolveConcernIds = (
   surfaceConcernIds: readonly ConcernId[],
   taskConcernIds: readonly ConcernId[],
 ): readonly ConcernId[] =>
-  uniqueSorted([
-    ...workItemConcernIds,
-    ...upstreamConcernIds,
-    ...surfaceConcernIds,
-    ...taskConcernIds,
-  ]);
+  uniqueSorted([...workItemConcernIds, ...upstreamConcernIds, ...surfaceConcernIds, ...taskConcernIds]);
 
 export const resolveApplicableArtifactIds = (
   mandatoryArtifactIds: readonly ArtifactRefId[],
@@ -462,15 +515,16 @@ export const resolveApplicableArtifactIds = (
   ]);
 
 export const materialIdentity = (
-  value: Pick<ArtifactRef, "repositoryPath" | "role" | "authorityLayer" | "sha256">,
-): string => canonicalJson(projectArtifactIdentity(value));
+  value: Pick<ArtifactRef, "repositoryPath" | "role" | "authorityLayer" | "sha256" | "orderSource">,
+): string => canonicalJson(currentArtifactIdentity(value));
 
-export const approvalMaterialIsFresh = (
-  signed: readonly ArtifactRef[],
-  current: readonly ArtifactRef[],
-): boolean => {
-  const signedByIdentity = new Map(signed.map((artifact) => [artifactSemanticIdentityKey(artifact), materialIdentity(artifact)]));
-  const currentByIdentity = new Map(current.map((artifact) => [artifactSemanticIdentityKey(artifact), materialIdentity(artifact)]));
+export const approvalMaterialIsFresh = (signed: readonly ArtifactRef[], current: readonly ArtifactRef[]): boolean => {
+  const signedByIdentity = new Map(
+    signed.map((artifact) => [artifactSemanticIdentityKey(artifact), materialIdentity(artifact)]),
+  );
+  const currentByIdentity = new Map(
+    current.map((artifact) => [artifactSemanticIdentityKey(artifact), materialIdentity(artifact)]),
+  );
 
   if (signedByIdentity.size !== signed.length || currentByIdentity.size !== current.length) {
     return false;
@@ -485,8 +539,8 @@ export const approvalMaterialIsFresh = (
 
 export const sortedMaterialProjection = (
   artifacts: readonly ArtifactRef[],
-): readonly ArtifactIdentityProjection[] =>
-  [...artifacts].sort(compareArtifactSemanticIdentity).map(projectArtifactIdentity);
+): readonly ReturnType<typeof currentArtifactIdentity>[] =>
+  [...artifacts].sort(compareArtifactSemanticIdentity).map(currentArtifactIdentity);
 
 export type ArtifactDependencyEdge = readonly [ArtifactRefId, ArtifactRefId];
 
@@ -515,10 +569,19 @@ export const currentRunRequiresProviderReplacement = (
   nextContextHash: Run["contextHash"],
 ): boolean => priorContextHash !== nextContextHash;
 
-export const conformanceEventMatchesRun = (
-  run: Run,
-  payload: RunEventPayload,
-): boolean =>
-  payload.tag === "CONFORMANCE_PASSED" &&
-  payload.stage === run.stage &&
-  payload.contextHash === run.contextHash;
+export const conformanceEventMatchesRun = (run: Run, payload: RunEventPayload): boolean =>
+  payload.tag === "CONFORMANCE_PASSED" && payload.stage === run.stage && payload.contextHash === run.contextHash;
+
+/** Pure canonical verification-gate resolution (P6 §18): one owner for the
+ * manifest gate identity, consumed by the shell process boundary. */
+export const resolveVerificationGate = (
+  manifest: ProjectManifest,
+  gateId: GateId,
+): ProjectManifest["verification"][string] => {
+  const canonicalGateId = GateIdSchema.parse(gateId);
+  const verification = manifest.verification[canonicalGateId];
+  if (verification === undefined) {
+    throw new TypeError(`unresolved GateId: ${canonicalGateId}`);
+  }
+  return verification;
+};

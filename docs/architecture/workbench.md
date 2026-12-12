@@ -18,7 +18,7 @@ The implementation remains a functional-core / imperative-shell system. This des
 The realization conforms to:
 
 - `GW-DOC-WORKBENCH-UX-V2`, including its functional state-transition model and §22 binding functional requirements;
-- `GW-DOC-WORK-LIFECYCLE-V1 §2.1-§2.3` for the canonical cross-step lifecycle relation;
+- `GW-DOC-WORK-LIFECYCLE §2.1-§2.3` for the canonical cross-step lifecycle relation;
 - `GW-DOC-LIFECYCLE-CONTEXT` for stage decision/context/conformance boundaries;
 - `GW-DOC-VALIDATION-STANDARD-V1` for post-signoff failure classification;
 - `GW-DOC-TECHNICAL-ARCHITECTURE` for FCIS/SoC topology and module/dependency ownership;
@@ -122,24 +122,7 @@ The UI and daemon use this same pure function. `Run.status === "RUNNING"` is nev
 
 A pure core function validates the complete provider-result array before any event from that array is persisted.
 
-It enforces `GW-DOC-WORKBENCH-UX-V2 §21.2`:
-
-- provider-result array is non-empty;
-- at most one controlling event exists;
-- at most one `HUMAN_INPUT_REQUESTED`;
-- at most one `STAGE_BLOCKED`;
-- at most one `STAGE_COMPLETED`;
-- required-input/block/completion combinations are mutually exclusive;
-- at most one lifecycle proposal is emitted in a turn;
-- a lifecycle proposal exists only in an OPEN-result turn and cannot coexist with required input, block or completion;
-- no new lifecycle proposal is accepted while an earlier lifecycle proposal on that Run is unresolved;
-- a lifecycle proposal role equals the owning STAGE Run stage;
-- `STAGE_COMPLETED.completion.stage` equals the owning Run stage;
-- at most one `AGENT_MESSAGE_FINAL` exists in one STAGE provider-result batch;
-- every turn with no controlling event contains exactly one non-blank `AGENT_MESSAGE_FINAL`; this includes proposal-producing OPEN turns;
-- a required-input question is itself the reply anchor, so a controlling `HUMAN_INPUT_REQUESTED` turn does not require `AGENT_MESSAGE_FINAL`;
-- block/completion turns do not create a reply surface and therefore do not require `AGENT_MESSAGE_FINAL`;
-- `OBSERVATION_RECORDED` and coordinator-owned operational activity never satisfy the conversational-anchor rule.
+Consume the single P6 §§10–11/25 provider and decision grammar. Validate the complete batch against the exact linked draft head, question, offered material and accepted outcome/turn entitlement. Unaccepted draft coexists with question/dialogue. Provider-only completion, invalid supersession, foreign/stale decision or contradictory control fails before effects.
 
 The shell renders this complete grammar through the single STAGE branch of `providerOutputContract`; `stagePrompt` does not maintain a second partial output grammar. General provider-role/tag admission remains owned by the existing provider-event admission policy. This Workbench rule adds the STAGE turn grammar; it does not create a second event union.
 
@@ -173,16 +156,17 @@ The accepted `HUMAN_INPUT_RECEIVED` event resolves the required request before t
 
 Reached history is derived, not separately persisted.
 
-A browser-safe pure function in `src/core/lifecycle.ts` consumes canonical `WorkItem`, `Run[]`, relevant `RunEvent[]` and `ExecutionTask[]` and returns the reached `WorkStage` set.
+A browser-safe pure function in `src/core/lifecycle.ts` consumes canonical `WorkItem`, `Run[]`, relevant `RunEvent[]`, admitted `Approval[]`, `ExecutionTask[]` and admitted review events, and returns the reached `WorkStage` set.
 
 The derivation uses evidence of actual entry:
 
 - IDEA is always reached;
 - current non-terminal stage is reached;
 - every STAGE/EXECUTION Run proves its Run stage was reached;
-- each accepted `STAGE_COMPLETED` proves its owning stage and destination were reached;
+- each accepted `STAGE_COMPLETED` proves its owning stage and destination were reached; each admitted P6 §10 STAGE_ENTRY_RECORDED proves its exact destination, even before a successor Run exists;
 - R3 `READY_FOR_SIGNOFF` proves AWAITING_SIGNOFF was reached;
-- materialized signed execution tasks or an EXECUTION Run prove AWAITING_SIGNOFF and EXECUTION were reached;
+- admitted same-WorkItem Approval history, materialized signed execution tasks or an EXECUTION Run prove AWAITING_SIGNOFF and EXECUTION were reached (P6 §17 atomic sign-off); unavailable historical task bytes do not erase that entry evidence or establish current task membership;
+- current AWAITING_ACCEPTANCE and durable admitted QA OPENED events belonging to an exact admitted same-WorkItem Approval prove Acceptance reach; historical pre-feature COMPLETE never proves Acceptance reach;
 - current COMPLETE proves COMPLETE, while prior-stage reach remains evidence-derived so an R1-terminal investigation/audit does not falsely appear to have traversed R2..EXECUTION.
 
 A lifecycle `ArtifactRef` **does not prove stage entry**. Repository-native deterministic lifecycle Markdown may exist as a rediscovered draft before its owner stage is reached. Treating that material fact as reach evidence would fabricate lifecycle history.
@@ -221,21 +205,30 @@ The daemon is authoritative for mutation admission. The browser uses the same pu
 | Action | Required current condition | State effect |
 |---|---|---|
 | Start Research | IDEA / ACTIVE; source valid/current enough; no active Run; observation coherent | explicit IDEA -> R1 + new STAGE Run / PROCESSING |
-| Start current pre-signoff stage | current R1/R2/DESIGN/PLAN/R3 / ACTIVE; no prior unresolved failed/blocking recovery owner; no active Run; no reconciliation/context blocker | new same-stage STAGE Run / PROCESSING |
-| Retry failed current-stage Run | current stage / ACTIVE; latest current-owner Run is retryable failure; no active Run | new same-stage STAGE Run / PROCESSING; generic Start suppressed |
-| Send free-form continuation | current STAGE Run interaction OPEN; no pending required input; request id null | append input, same stage / PROCESSING |
-| Answer required input | current interaction REQUIRED_INPUT(Q); exact Q; unanswered | append bound input, same stage / PROCESSING |
-| Cancel STAGE Run | current Run active in PROCESSING/OPEN/REQUIRED_INPUT **and proposal decision is NONE** | terminal CANCELLED Run; same WorkItem stage |
-| Adopt lifecycle proposal | current stage Run OPEN; exactly one pending proposal; role/path match current stage | persist exact adoption intent -> ADOPTION_IN_PROGRESS; only exact effect/reconciliation + disposition returns proposal state to NONE/OPEN; same WorkItem stage; free-form continuation and Reject suppressed while adopting |
-| Reject lifecycle proposal | same current/pending/open ownership as adoption; no adoption request persisted | same WorkItem/Run interaction, proposal closed; free-form continuation becomes eligible again |
-| Save Work request/source | pre-signoff/AWAITING_SIGNOFF; no active Run; expected hash current | IDEA stays IDEA; progressed work returns R1 |
-| Save lifecycle document | editable already-reached owner; no active Run; expected hash current | return/remain at artifact owner |
-| Resume pre-signoff blocker | same stage / BLOCKED; blocker proven resolved; no active Run | same stage / ACTIVE |
+| Internal next stage | exact committed predecessor under P6 §§11–12/18 | automatic initial STAGE turn; no routine Start |
+| Retry failed current-stage Run | Exact linked Retry under P6 §18 | linked same-stage Run / PROCESSING; retain predecessor evidence; show actual refusal without substitution |
+| Start new attempt after terminal recovery | Exact independent terminal-attempt Start under P6 §18 | One deliberately selected and confirmed new-attempt command at the recovery owner; preserve history |
+| Internal continuation | exact linked admission under P6 §18 | automatic linked Run; retain draft/question/unsent input; explicit recovery only on genuine failure |
+| Send free-form continuation | P6 §§10/18 OPEN, including unaccepted draft | append input, same stage / PROCESSING; exact recovery if refused |
+| Answer required input | P6 §§10/18 exact unanswered question, including draft | append bound input; stale question remains evidence |
+| Cancel STAGE Run | P6 §11 exact current Run, no unsettled durable intent | settle unaccepted draft, terminal CANCELLED; same stage |
+| Accept stage | P6 §11.1 exact reviewed output/outcome/current identity | durable decision, internal publication/conformance/successor; fence conflicting effects |
+| Return to reached owner | P6 §11.1 exact current owner/target | preserve history, invalidate affected proof, internal admission |
+| Discard draft | P6 §11 exact unaccepted head, no durable intent | close draft; retain dialogue/owner |
+| Save Work request/source | pre-signoff/AWAITING_SIGNOFF; exact hash and P6 §18 no-active or settled authoring fence | IDEA stays IDEA; progressed work returns R1, internally admits owner |
+| Save lifecycle document | reached editable owner; exact hash and P6 §18 no-active or settled authoring fence | return/remain at artifact owner; internally admit owner |
+| Resume pre-signoff blocker | same stage / BLOCKED; shared P6 §§10/18/21 hold or ordinary-blocker admission, including exact eligible predecessor | same stage / ACTIVE; internal entitled continuation or sign-off inspection |
 | Sign off | AWAITING_SIGNOFF / ACTIVE; exact displayed package still current; no competing mutation | EXECUTION / ACTIVE + Approval/tasks |
-| Reconcile stale approval authority | AWAITING_SIGNOFF / ACTIVE; package inspection reports exact STALE(owner); submitted expected owner still matches; no competing mutation | return lifecycle ownership to that exact upstream owner / ACTIVE; no repository bytes are changed |
-| Resume execution | EXECUTION / BLOCKED; exactly current blocked task; approval current; blocker resolved | EXECUTION / ACTIVE; blocked task becomes eligible |
-| Start current implementation task | EXECUTION / ACTIVE; submitted WorkItem/task identifies the exact derived `ExecutionOwner.CURRENT_TASK`; task TODO/eligible; approval current; no running task/coordinator execution | exact task RUNNING + exact BUILDER Run; existing coordinator continues that task asynchronously |
-| Archive/restore | existing archive policy; no active Run; no competing mutation | archive projection only; lifecycle unchanged |
+| Reconcile stale material authority | exact current pre-signoff, signoff, idle execution or Acceptance authority observation and identity under GW-DOC-CANONICAL-CONTRACTS §18 | invoke the matching explicit return; reobserve the exact earlier owner, no repository-byte mutation |
+| Reconcile stale Acceptance source | current Acceptance / ACTIVE; pure source recovery decision and exact Approval/sequence, semantic source drift rechecked; no competing mutation | existing source reconciliation command under P6 §38.3; R1 / ACTIVE, no invalid source adoption or other WorkItem mutation |
+| Resume execution | exact current selected task and positive GW-DOC-CANONICAL-CONTRACTS §18 RESUME observation | invoke task-local Resume; reobserve current task and aggregate |
+| Return to planning after exhaustion | exact current selected task and positive GW-DOC-CANONICAL-CONTRACTS §18 RETURN_EXHAUSTED observation | invoke the distinct exhausted-budget return; reobserve PLAN and retained historical Approval |
+| Automatic signed task admission | P6 §17/23 exact current Approval, task eligibility/dependencies and capacity | exact task RUNNING + BUILDER Run; no browser Start |
+| Archive/restore | exact admission under GW-DOC-CANONICAL-CONTRACTS §34.3 | archive projection only; lifecycle unchanged |
+| Automatic QA settlement | P6 §38 exact current unheld round and signed proof | VERIFIED + COMPLETE atomically, or exact hold/correction/return |
+| QA Resume | exact current held Approval/round/hold/sequence, proved resolved prerequisite | VERIFICATION_RESUMED + ACTIVE; automatic settlement |
+| Reanalysis | exact classified current no-op/irrecoverable proof or upstream defect | existing governed return, preserve obligations/history |
+| Prepare test copy | exact permitted candidate inspection under P6 §38 | isolated replay copy; no state change |
 
 A selected historical material item never satisfies a current-action precondition merely because it contains an old control. Action ownership always resolves from the current canonical WorkItem/Run/task/proposal/input facts.
 
@@ -297,6 +290,7 @@ type ValidationBoundary =
 type RecoveryDisposition =
   | { readonly tag: "NONE" }
   | { readonly tag: "RETRY_CURRENT_STAGE" }
+  | { readonly tag: "START_NEW_STAGE_ATTEMPT" }
   | { readonly tag: "RESUME_CURRENT_OWNER" }
   | { readonly tag: "RECONCILE_AUTHORITY" };
 
@@ -326,11 +320,31 @@ type RailMarker =
 
 The concrete unions may carry canonical ids needed to identify their owner, but they may not add another semantic variant. Human-readable/currentness reasons come from the existing typed canonical diagnostic/classification that caused the decision; the derived union does not duplicate that reason as an untyped string.
 
-No `WorkflowState` aggregate is introduced. Callers obtain the particular pure decisions they need from canonical values. `MaterialPresentationState` is likewise a pure display decision over current ArtifactRef/conformance/reach/Approval facts; it is not a persisted document-status model or HTTP DTO. Proposal Pending/Applying remains interaction state and Git state remains orthogonal. A convenience input parameter object inside one pure function is not a semantic state owner and must not be persisted/transported/exported as a parallel domain model.
+No `WorkflowState` aggregate is introduced. Callers obtain the particular pure decisions they need from canonical values. `MaterialPresentationState` is likewise a pure display decision over current ArtifactRef/conformance/reach/Approval facts; it is not a persisted document-status model or HTTP DTO. The proposal head/intent remains an orthogonal material/effect projection; Git state remains orthogonal. A convenience input parameter object inside one pure function is not a semantic state owner and must not be persisted/transported/exported as a parallel domain model.
 
 Malformed or contradictory canonical histories do not produce a guessed variant. The deriving function throws/rejects or returns the existing typed canonical-state error at the owning boundary; command admission fails closed.
 
-`ObservationCoherence` is also closed: it is `CONVERGING` only when already-loaded canonical facts expose a controlling reaction not yet reflected by its dependent owner (for example STAGE completion before the selected WorkItem stage changes, STAGE block before WorkItem status changes, or execution Run terminalization before task/WorkItem reaction is visible). Otherwise those canonical facts are `COHERENT`. Browser query-pending/refetch state may additionally suppress controls as transport behavior, but it does not create another workflow semantic state and never authorizes the UI to synthesize the missing transition.
+`ObservationCoherence` is also closed: it is `CONVERGING` only when already-loaded canonical facts expose a controlling reaction not yet reflected by its dependent owner (for example, the independently read STAGE Run status and unresolved input request disagree, STAGE completion or block has not yet settled in the Run/WorkItem observation, or execution Run terminalization precedes the task/WorkItem reaction). Otherwise those canonical facts are `COHERENT`. The browser checks coherence before deriving STAGE interaction or proposal decisions. Query-pending/refetch state or an actual invalid-history observation error suppresses mutations without synthesizing a semantic state or relaxing strict command-side derivation; report the actual observation error in its owning workspace.
+
+QA-specific decisions derive in the existing pure lifecycle owner from canonical review events, Approval/task/Run and current member/round proof. No exported WorkflowState aggregate or browser-owned status. Apply P3 §14.8A/21.9: automatic pending/queued -> PROCESSING; held proof -> BLOCKER; stale authority -> STALE_AUTHORITY; correction uses ExecutionOwner. Coherence covers OPENED/REVIEW_STARTED/REVIEW_COMPLETED/VERIFICATION_HELD/VERIFICATION_RESUMED/VERIFIED and retained ACCEPT versus dependent WorkItem/task/Run facts.
+
+#### QA action decision
+
+Reuse the existing pure AcceptanceDecision owner; replace obsolete current manual finding/acceptance variants:
+
+```ts
+type AcceptanceDecision =
+  | { readonly tag: "NONE" }
+  | { readonly tag: "RECONCILE_AUTHORITY"; readonly owner: UpstreamReturnStage }
+  | { readonly tag: "RECONCILE_SOURCE" }
+  | { readonly tag: "REANALYSE_PROOF_UNAVAILABLE" }
+  | { readonly tag: "REANALYSE_NO_OP"; readonly findingIds: readonly CandidateReviewEventId[] }
+  | { readonly tag: "PROCESSING" }
+  | { readonly tag: "QUEUED"; readonly submissionId: CandidateReviewEventId }
+  | { readonly tag: "HELD"; readonly roundEventId: CandidateReviewEventId; readonly holdEventId: CandidateReviewEventId };
+```
+
+Derive only from coherent current owner, stream and typed proof; stale source/material precedes proof hold. HELD derives from exact unresolved VERIFICATION_HELD, consumed only by its exact VERIFICATION_RESUMED; bind command to Approval/round/hold/sequence and actual resolved prerequisite. A typed unavailable proof observation before hold settlement is not proof of a recorded hold or a task failure; suppress unsafe actions until convergence. The historical reanalysis variants represent actual governed return only, not a normal acceptance path. NONE for noncurrent owner; historical selection cannot exercise current action. The UI consumes the existing pure decision, never derives admission from strings or labels. No additional persisted/transport state.
 
 ### 4.9 Closed lifecycle transition-cause language
 
@@ -340,6 +354,7 @@ Every mutation of `WorkItem.stage/status/outcome` is attributable to exactly one
 type WorkItemTransitionCause =
   | { readonly tag: "START_RESEARCH" }
   | { readonly tag: "STAGE_COMPLETED"; readonly completion: StageCompletion }
+  | { readonly tag: "STAGE_RETURN"; readonly owner: UpstreamReturnStage }
   | { readonly tag: "SOURCE_AUTHORITY_CHANGED" }
   | {
       readonly tag: "LIFECYCLE_ARTIFACT_CHANGED";
@@ -356,32 +371,28 @@ type WorkItemTransitionCause =
       readonly tag: "EXECUTION_RETURN";
       readonly owner: UpstreamReturnStage;
     }
-  | {
-      readonly tag: "EXECUTION_COMPLETED";
-      readonly outcome: "CANDIDATE_DONE" | "ALREADY_SATISFIED";
-    };
+  | { readonly tag: "EXECUTION_COMPLETED"; readonly outcome: "CANDIDATE_DONE" | "ALREADY_SATISFIED" }
+  | { readonly tag: "QA_REVIEW_STARTED" }
+  | { readonly tag: "CANDIDATE_VERIFIED" }
+  | { readonly tag: "QA_VERIFICATION_HELD" }
+  | { readonly tag: "QA_VERIFICATION_RESUMED" };
 ```
 
 This is an internal pure decision union, not a persisted event stream. Existing canonical RunEvents/commands remain the durable causes/evidence. Shell/daemon code maps an admitted canonical command/event/classification into one cause, then `lifecycle.ts` returns the next lifecycle tuple. An unlisted cause cannot mutate lifecycle state.
 
 Existing specialized transition helpers may remain where they are the minimum clear implementation, but every one is exhaustively traceable to one variant above and no daemon module assigns an alternate lifecycle tuple.
 
-`RECONCILE_AUTHORITY(owner)` is the explicit pre-signoff stale-authority return used only from `AWAITING_SIGNOFF / ACTIVE` after observational package inspection has produced that exact owner. It changes only the canonical lifecycle tuple to `owner / ACTIVE / null`; it does not rewrite repository bytes, fabricate conformance or replace source reconciliation. Source-boundary conflicts continue to use the existing source reconciliation path.
+`STAGE_RETURN(owner)` implements P6 §11.1's exact explicit human return to a reached earlier owner; the pure transition returns owner/ACTIVE/null without inventing artifact changes. `RECONCILE_AUTHORITY(owner)` implements the admitted pre-signoff, signoff and Acceptance stale-material return in GW-DOC-CANONICAL-CONTRACTS §18; idle EXECUTION uses EXECUTION_RETURN under its existing Approval retirement fence. It changes only the canonical lifecycle tuple to `owner / ACTIVE / null`; it does not rewrite repository bytes, fabricate conformance or replace source reconciliation. Source-boundary conflicts continue to use the existing source reconciliation path. SOURCE_AUTHORITY_CHANGED owns the R1 tuple for the explicitly admitted P6 §38.3 source return, including invalid-source lifecycle-only invalidation; the daemon source owner does not assign an alternate tuple.
+
+`EXECUTION_COMPLETED(CANDIDATE_DONE)` derives AWAITING_ACCEPTANCE/ACTIVE/null with atomic OPENED or REVIEW_COMPLETED; ALREADY_SATISFIED derives COMPLETE only for exact all-no-op proof. `QA_REVIEW_STARTED` derives EXECUTION/ACTIVE/null only with admitted exact queued request and task Run. `CANDIDATE_VERIFIED` derives COMPLETE/COMPLETE/CANDIDATE_DONE only with admitted VERIFIED; retained ACCEPT is historical decoding, not current transition admission. `QA_VERIFICATION_HELD` and `QA_VERIFICATION_RESUMED` derive QA/BLOCKED and QA/ACTIVE respectively only from their exact P6 §38 events. EXECUTION_RETURN admits exact classified return from EXECUTION or QA (including unavailable proof, no-op challenge and exhausted entitlement) under P6 with Approval retirement and effect drain. Changed source uses SOURCE_AUTHORITY_CHANGED; exact stale authority retains its owner. Reject unlisted tuples.
 
 ### 4.10 Proposal, recovery and execution derivation
 
-`deriveProposalDecision(events)` uses only one current STAGE Run's canonical events:
+`deriveProposalDecision` projects P6 §11 exact current head/phase from admitted linked stage events. Supersession/disposition remove old head; PENDING does not suppress lawful dialogue. Derive stage consent and unsettled effect entitlement from canonical events. ADOPTION_IN_PROGRESS fences competing mutations across restart.
 
-- no unresolved proposal -> NONE;
-- proposal without disposition/adoption request -> PENDING(P);
-- exact `ARTIFACT_PROPOSAL_ADOPTION_REQUESTED(P)` without disposition -> ADOPTION_IN_PROGRESS(P);
-- disposition -> NONE for current decision purposes.
+Operator-facing recovery derives from canonical failure/block/currentness history as `RETRY_CURRENT_STAGE | START_NEW_STAGE_ATTEMPT | RESUME_CURRENT_OWNER | RECONCILE_AUTHORITY | NONE`. Current-attention precedence treats `STALE(owner)` as `STALE_AUTHORITY` before generic `RECOVERY`; `RECONCILE_AUTHORITY` remains its action route. Retry, independent terminal-attempt Start and Resume project through `RECOVERY`. FAILED/BLOCKED initially presents linked Retry; CANCELLED presents Start new attempt. Both consume P6 §18 at the same recovery owner; after linked refusal show the actual reason and allow deliberate selection of independent Start, also available by explicit selection before Retry. Use the existing safety confirmation to disclose the exact predecessor and loss of ordinary linked dialogue; only confirmation submits the identity-bound command. Local choice is presentation only, cleared on identity change; no inferred provider readiness or automatic fallback. Internal linked continuation derives from current material/session and §18 admission; explicit recovery exists only for actual failed admission, not a second state. It does not copy the post-signoff automatic replacement/remediation policy owned by `src/core/execution.ts`. When that execution policy admits automatic work, its coherent current observation projects through PROCESSING; a persisted RUNNING fact alone does not prove live work. P6 §§18/21/23 local recovery or capacity refusal displays the actual prerequisite/waiting at the exact current owner without inventing a blocked state, Cancel/Resume eligibility or historical fallback; when policy performs an upstream return, the resulting WorkItem stage becomes the new lifecycle owner. A retry counter/entitlement field is not added.
 
-ADOPTION_IN_PROGRESS survives process restart because its owner is the durable adoption-request event. It suppresses Reject/free-form continuation until the exact P6 reconciliation/disposition path completes.
-
-Operator-facing recovery is derived from canonical failure/block/currentness history as `RETRY_CURRENT_STAGE | RESUME_CURRENT_OWNER | RECONCILE_AUTHORITY | NONE`. Current-attention precedence treats `STALE(owner)` as `STALE_AUTHORITY` before generic `RECOVERY`; `RECONCILE_AUTHORITY` remains the action route attached to that stale state rather than reclassifying it. Retry/resume recovery continues to project through `RECOVERY`. It does not copy the post-signoff automatic replacement/remediation policy owned by `src/core/execution.ts`. When that execution policy admits automatic work, its canonical Run/task facts project through PROCESSING; when it performs an upstream return, the resulting WorkItem stage becomes the new lifecycle owner. A retry counter/entitlement field is not added.
-
-`deriveExecutionOwner` and `deriveValidationBoundary` consume current Approval/tasks/Runs/RunEvents. They do not use selected UI task/run as authority. The validation boundary is candidate-current: stale pass/fail events from an earlier candidate/Run cannot advance the projection.
+`deriveExecutionOwner` and `deriveValidationBoundary` consume current Approval/tasks/Runs/RunEvents. Bind the task observation to that Approval via P6 §18; pending/error or changed identity cannot supply current mutation eligibility. Historical task inspection uses its independently selected Approval and local observation state, never the current query or a current-action input. The validation boundary is candidate-current: stale pass/fail events from an earlier candidate/Run cannot advance the projection.
 
 ### 4.11 Canonical workflow-rail projection
 
@@ -404,20 +415,20 @@ selected stage (presentation-local only)
 deriveWorkflowRail(...)
         |
         v
-nine ordered rail items:
+ten ordered rail items:
   stage
   reach = CURRENT | REACHED_HISTORICAL | UNREACHED
   selected
   marker = current-stage RailMarker | null
 ```
 
-The nine items always follow the canonical `stageOrder`. Exactly one item is CURRENT for a non-corrupt WorkItem. Only that item may carry a marker.
+The ten items always follow the canonical `stageOrder`. Exactly one item is CURRENT for a non-corrupt WorkItem. Only that item may carry a marker.
 
 Marker mapping is exactly the P3 §21.11 law. Historical/unreached cells carry `marker = null`; old Run failures/blockers do not become current markers.
 
 `WorkflowRail.tsx` may translate labels/icons/accessibility text but does not derive reach or marker semantics. `WorkbenchRail` remains domain-blind and receives the already-derived presentation values.
 
-The dependency is one-way: command admission and lifecycle policy never consume a rail item/marker.
+The rail marker remains a pure read-only projection. A direct command is selected separately by the existing canonical stage-command owner and passed to the entitled cell without deriving eligibility from marker, selection or `deriveWorkflowRail`. `WorkflowRail.tsx` adapts that admitted command and the observational inspect handler; `WorkItemWorkspace.tsx` uses its existing mutation factory and the daemon rechecks admission. Command admission and lifecycle policy never consume a rail item/marker.
 
 ## 5. Daemon command architecture
 
@@ -450,9 +461,9 @@ Inside that guard, SQLite transaction re-checks plus existing expected-hash/dura
 1. inspects source/context without reconciling/mutating;
 2. rejects with an actionable reconciliation-required conflict when the canonical repository source requires reconciliation;
 3. resolves context/provider prerequisites;
-4. inside the final transaction reloads the WorkItem, proves the same current stage/status and proves no active Run;
-5. applies IDEA -> R1 only for explicit Start Research;
-6. inserts the Run and `STAGE_STARTED` atomically;
+4. inside the final transaction reloads WorkItem and exact P6 §10 entry/consumption or recovery evidence, proves owner/status and no competing effect;
+5. applies IDEA -> R1 only for explicit Start Research; other initial admissions consume the committed entry;
+6. inserts Run and `STAGE_STARTED` atomically with that binding;
 7. commits;
 8. schedules the provider turn asynchronously.
 
@@ -507,35 +518,23 @@ Cancel interrupts/stops the active provider effect first, then enters a transact
 
 ### 5.6 Proposal disposition
 
-Lifecycle-proposal adoption rechecks:
-
-- proposal belongs to a current STAGE Run;
-- Run stage equals current WorkItem stage;
-- Run interaction is OPEN;
-- proposal is the single unresolved lifecycle proposal for that Run;
-- proposal lifecycle role equals Run stage;
-- deterministic target path matches that same stage;
-- proposal is not already dispositioned/adoption-requested.
-
-Adoption retains the existing durable-intent-before-filesystem-effect pattern.
-
-For lifecycle proposals, successful adoption keeps the WorkItem at the same current owning stage. It stores the new ArtifactRef, invalidates downstream conformance, dispositions the proposal and requires context re-resolution before the next turn. Adoption itself never performs stage progression.
-
-Non-lifecycle proposal capability remains governed by its existing canonical authority and cannot use a lifecycle role/return as a shortcut.
+Apply P6 §§10–12/18 exact draft, human decision, publication and linked continuation through existing pure admission and serialized stage effects. Acceptance binds exact output/outcome, existing publication or unchanged-byte proof and current conformance. Separate governance consent remains distinct. No parallel proposal state, publication owner or trigger; linked STAGE_STARTED carries accepted decision for fresh conformance. Publication is not promotion.
 
 ### 5.7 Direct Markdown/source mutations
 
 Source/title/body and lifecycle-artifact Save:
 
 - execute under the per-WorkItem operator-mutation guard;
-- are rejected while any Run for the WorkItem is active;
+- reject processing, unresolved questions and accepted/undrained effects; only P6 §18's settled authoring source/body or editable artifact Save exception may retire the exact active attempt;
 - use existing expected-hash compare/write semantics;
-- recheck active-Run/current-stage admission immediately before the filesystem effect;
+- use the P6 §10 request admission, sequence and target fence for progressed changed-byte Save, rechecking the exact current owner immediately before effect;
 - read back/hash the exact written bytes;
-- persist the projection plus the pure lifecycle transition;
-- on a post-effect persistence failure, synchronously attempt the existing explicit reconciliation path before returning; if reconciliation cannot complete, return an explicit reconciliation-required failure rather than a generic rejected-action message.
+- persist the projection plus the pure lifecycle transition and its P6 §10 entry/custody settlement;
+- on uncertain publication or failed post-effect persistence, apply P6 §34.5's exact settlement and typed recovery contract before returning.
 
 IDEA Work request Save remains IDEA. Progressed source mutation returns to R1. Lifecycle-artifact Save returns to the already-reached artifact owner.
+
+All direct source/document/marker mutations consume P6 §§32.3/34.5 at their existing command and feedback owners. A settlement-required response retains the submitted identity, exact target and editor/confirmation context, suppresses repeat mutation and exposes the applicable explicit recovery. Resolve an outstanding Save request from the existing canonical Run histories using shared pure admission/observation; bind its exact id to the §18 scoped settlement command even if its fenced predecessor remains active. No new browser workflow state or inferred request identity; unproved observation disables mutation. Refresh active/archived queue, diagnostics, relevant source/artifact/currentness/selected-WorkItem and readiness observations. Only coherent readback of the exact affected target and lifecycle settlement permits clearing the accepted draft or success navigation; otherwise retain the buffer and actual diagnostic, permit explicit discard/reload and only a newly admitted deliberate edit after recovery. Transport uncertainty is not a refusal; refresh/reconcile before a deliberate new creation or write. No read-side reconciliation or request-level idempotence claim.
 
 ### 5.8 Sign-off and resume
 
@@ -543,7 +542,7 @@ Sign-off is the only AWAITING_SIGNOFF -> EXECUTION command and executes under th
 
 The command computes the exact package read-only, compares the submitted expected hash, and immediately before storing Approval/tasks rechecks that the WorkItem is still AWAITING_SIGNOFF / ACTIVE and the exact package/currentness preconditions still hold.
 
-The distinct `reconcile-authority` command is valid only for `AWAITING_SIGNOFF / ACTIVE` when the observational package query has returned typed `STALE(owner)`. It runs under the same per-WorkItem operator-mutation guard, re-inspects the package/currentness before commit, requires the submitted expected owner to equal the still-current stale owner, then applies `RECONCILE_AUTHORITY(owner)`. It never performs source reconciliation and never changes repository bytes.
+The distinct `reconcile-authority` command consumes the exact current observation and identity for its matching GW-DOC-CANONICAL-CONTRACTS §§18/34.5/38.3 branch; the Workbench invokes the admitted branch, never infers its cause from text or historical selection. Source-specific Acceptance recovery invokes the existing source reconciliation owner. See the pure decision in §4.8.
 
 Resume never performs source reconciliation implicitly. If source/authority drift prevents safe resume, Resume rejects with the owning reconciliation/blocker reason and leaves canonical state unchanged.
 
@@ -568,14 +567,14 @@ inspect source
   -> current bytes/snapshot + diagnostic/reconciliation plan
   -> NO mutation
 
-explicit reconcile
-  -> reject if an affected WorkItem has an active Run or operator mutation
+explicit ordinary reconcile
+  -> reject if an affected WorkItem has an active Run, unresolved custody or operator mutation
   -> apply inspected plan
   -> update WorkItem projection/lifecycle
   -> materialize deterministic lifecycle drafts as needed
 ```
 
-Productive commands may perform the same inspection as a precondition but must reject when reconciliation is required; they do not silently apply the reconciliation and then report their own command as failed. Full/manual reconciliation is itself an authority mutation and cannot apply changes to a WorkItem while that WorkItem has an active Run.
+Productive commands may perform the same inspection as a precondition but must reject when reconciliation is required; they do not silently apply the reconciliation and then report their own command as failed. Full/manual reconciliation cannot apply changes beneath an active Run or unresolved custody. Exact admitted Save settlement is the separate scoped branch of the existing P6 §18 ingress, sharing §10/21 custody and guard decisions, not ordinary reconciliation; it does not reissue Save or admit another authority mutation. For Acceptance, apply the precise bulk/startup/targeted split in P6 §38.3: read-only diagnostics remain available; ordinary bulk/startup/configuration cannot apply the signed return; explicit selected source recovery uses SOURCE_AUTHORITY_CHANGED under exact identity and source-classification recheck.
 
 ### 6.3 Lifecycle artifact inspection
 
@@ -660,82 +659,95 @@ The UI displays a neutral updating/processing state during this short reconcilia
 
 ### 8.1 Structural shell and layout ownership
 
-The Workbench has one outer layout topology:
+A selected WorkItem has **exactly two persistent upper regions**:
 
 ```text
-application toolbar
-work-item identity row
-workflow rail
-primary task surface [ + explicit Context when opened ]
+WorkbenchAppShell / existing AppShell.topNav
+  one WorkbenchToolbar: global orientation, Project, WorkItem title/actions, account, Settings, theme
+WorkbenchWorkItemShell / one LayoutHeader
+  ten-stage WorkbenchRail: Inspect + separately admitted direct stage commands
+WorkbenchWorkItemShell / primary LayoutContent
+  one Document, Dialogue, Review, Implementation, Evidence or terminal-result composition
+WorkbenchWorkItemShell / optional Context
+  explicit bounded inspector, never an extra persistent header
 ```
 
-The first three rows are structurally stable. Their geometry is owned by the Workbench shell, not by the selected workflow material. The step summary/current-attention band also has a stable height within each responsive class: blocker/failure/input/proposal state changes replace content inside that band rather than inserting a new structural header row that shifts the primary surface.
+Queue, Installation Settings and Project configuration share `WorkbenchAppShell` without WorkItem title/rail. The WorkItem identity/action subtree renders **inside** the existing toolbar's current-destination slot; there is no `WorkbenchWorkItemShell.identity` prop, extra title row, generic current-status band or supplemental toolbar. Canonical currentness/attention changes content and enabled actions, not shell topology. Context is the only optional wide trailing region or constrained overlay.
 
-No step component may insert another persistent outer navigation column into that topology merely because its local collection grows.
+### 8.2 Toolbar identity/actions and WorkItem owner handoff
 
-### 8.2 WorkItem identity row
+`app.tsx` alone mounts `WorkbenchToolbar` and sets `workItemSlotActive` only for the selected WorkItem. W-01 exports `WORK_ITEM_TOOLBAR_SLOT_ID = "order-workitem-toolbar-slot"`; the toolbar renders one stable target **inside its existing current-destination item**, instead of the ordinary label, and no target for other destinations.
 
-Wide identity layout uses exactly three structural groups:
+`WorkItemWorkspace.tsx` retains title and inline Edit/Save/Cancel state, source-SHA/dirty/pending/conflict feedback, WorkItem kind, Context toggle, Archive/Restore and confirmation handlers. `WorkItemIdentityRow` remains a thin state-free adapter into `WorkbenchIdentity`; its identity/utilities children render in that toolbar target. W-02 portals the existing subtree after commit and clears it on route unmount. A missing target blocks integration rather than allowing a second row. Preserve title editor focus/draft through ordinary observation refresh. W-01 releases toolbar/shell interfaces to W-02, then transfers `app.tsx` to S-05/d.
+
+Desktop order is product/queue → Project/switch/Configure Project → WorkItem title/editor → Context/Archive → OpenCode → Installation Settings → theme. `WorkbenchIdentity` owns compact inline WorkItem identity/action *presentation*, not a second band or domain mutation. At constrained widths, lower-priority global utilities use the existing overflow composition; title editing, current entitled action and Context close remain accessible. No second AppShell, breakpoint, font scale or shadow title state.
+
+### 8.3 Workflow rail: inspection and direct commands
+
+`WorkbenchRail` is a domain-blind **ten-cell** ordered stage navigation/action primitive. Wide geometry:
 
 ```css
-grid-template-columns: auto minmax(0, 1fr) auto;
+grid-template-columns: repeat(10, minmax(0, 1fr));
 ```
 
-1. navigation controls such as Back;
-2. WorkItem identity/title plus concise overall status;
-3. true WorkItem-level utilities such as Context/archive.
+Each stage has an independent **Inspect [stage]** target; an optional separately admitted direct command uses a **sibling interactive target**, never a nested button or mutation on inspection/marker selection. The primitive owns stable item geometry, horizontal scrolling, focus/keyboard mechanics, accessible labels and distinction between marker, inspect and command. `WorkflowRail.tsx` maps stage labels/currentness and the selected admitted command; it never decides eligibility.
 
-There is no unused/future placeholder column and no content-sized middle utility column.
+`WorkItemWorkspace.tsx` consumes the existing canonical stage-admission decision and exact mutation factory. Dirty/pending/coherence/confirmation guards may only suppress an admitted command, not infer another. The handler dispatches one admitted effect and daemon admission rechecks authority. At IDEA **Start Research** appears in the Research cell while Work request remains CURRENT, with inspection observational. Retry/Resume/Reconcile belong to the exact current entitled stage. Proposal acceptance, required input, Approval sign-off, source/Git edits, task-specific commands and QA settlement stay with their primary interaction owners. When a direct stage command moves into the rail, its duplicate generic Start/ready banner disappears.
 
-The title is single-line/truncated at wide/medium widths. Adding/removing an action or changing action text does not change the structural column count or create a new row.
+The 44–56px baseline rail height must accommodate readable stage/command labels and two independently accessible sibling targets when present. Medium/narrow rails retain predictable width through horizontal overflow, not multiple rows; no hidden Inspect, technical-xs action text or CSS-based command suppression may manufacture density.
 
-At narrow width the same three semantic groups may recompose into a deterministic two-row layout; content length does not create an arbitrary third row.
+### 8.4 Interaction-class composition boundary
 
-### 8.3 Workflow rail
+There is **no generic workflow-step frame** in the target architecture.
 
-Wide:
+`WorkflowStepFrame`, `WorkflowStepSummary`, `WorkflowStepIndex` and the generic `PrimaryMaterialFrame` composition are superseded responsibilities and must be absent from production. They are not narrowed compatibility owners.
 
-```css
-grid-template-columns: repeat(9, minmax(0, 1fr));
-```
+Canonical workflow state first selects exactly one primary interaction class — Document, Dialogue, Review, Evidence, Implementation master/detail, Terminal result, or a specifically authorized empty/pending state — and the owning screen composes that class directly. A current-attention region exists only when that interaction class and canonical state have one genuine operator-attention owner.
 
-All nine stage cells occupy one stable rail. State/current markers render inside the cell and never change border/width metrics.
+The workflow rail already supplies lifecycle orientation. Stage name, lifecycle status, material status, purpose text and action availability therefore may not be serialized into a generic top band. Canonical state is input to composition selection and human-facing copy; it is not itself a UI layout.
 
-Medium/narrow layout keeps one horizontal rail with stable item geometry and horizontal overflow. It never wraps into multiple lifecycle-navigation rows.
-
-Responsive scrolling is confined to the workflow rail; the page itself must not require horizontal scrolling to identify the current step or primary action.
-
-### 8.4 Generic step frame boundary
-
-The generic `WorkflowStepFrame` owns only:
-
-- step summary/current-attention band;
-- one primary material region.
-
-It does **not** own an optional `start`/side-index slot, content-count-dependent rail, or generic master/detail behavior.
-
-This is the key layout boundary: interaction classes choose their own secondary-navigation treatment without allowing an object count to alter the outer frame.
+Historical inspection may coexist with one concise return-to-current-work affordance when another current task owns attention. That affordance communicates the human consequence/action (for example, “Approval needs your review” → “Return to Approval”), not a tuple of internal workflow labels/statuses.
 
 ### 8.5 Pre-signoff document/dialogue steps
 
-Research/Requirements/Design/Plan use no persistent step-local side rail.
+Research/Requirements/Design/Plan use no persistent step-local side rail and no generic workflow-material selector.
 
-Runs/documents/proposals/evidence are selected through one `WorkbenchSelector` inside the primary surface. Its exact substrate is Astryx `Selector` with the secondary variant and adaptive presentation; Astryx owns the anchored-pointer versus compact-touch bottom-sheet behavior. The same control occupies the same structural slot whether it contains one item or many, and feature code does not choose Drawer/Popover/BottomSheet alternatives.
+Each selected/current canonical state resolves directly to one primary composition:
 
-Adding a second attempt/document changes selector contents only. The primary surface x-position and width are invariant for the same viewport/Context state.
+- current governed material -> Document;
+- current or selected Run -> Dialogue;
+- pending draft -> current Dialogue with accessible draft/decision region;
+- explicit evidence inspection -> Evidence;
+- explicit supporting-document inspection -> the selected read-only Document with a bounded return affordance;
+- unreached/ready-without-material -> the specifically authorized State presentation.
 
-Supporting context is subordinate material, not another navigation rail and not the first row before current work. Access to source/upstream documents belongs in the compact material selector or an explicitly secondary disclosure after the current attention/material, so it cannot push a blocker/failure/dialogue down the page.
+Attempts, upstream documents and evidence remain subordinate to the owning interaction and are exposed only through the interaction-specific resource/timeline/action treatment defined by DESIGN. They are not flattened into one heterogeneous “workflow material” selector.
+
+Adding another attempt or upstream document may change subordinate content only. It may not insert another persistent top band, selector rail, generic disclosure lane or outer wrapper before the primary task.
+
+A current document is primary without a duplicate generic stage/document heading. Document status/action may be composed in the Document's own section/header treatment. Technical identity remains Context/Evidence-owned.
 
 ### 8.6 Readiness
 
-Readiness is Review-class first.
+Readiness is one direct Review-class primary composition.
 
-Its stable primary region contains verdict/currentness, findings/defective owner and the governed R3 review material. Attempts/package/evidence use the same compact subordinate selector pattern as secondary review material.
+Its stable primary hierarchy is:
 
-Readiness does not use the generic persistent side-index treatment.
+```text
+readiness verdict/currentness
+findings / exact return owner when applicable
+supporting package/evidence/history access
+```
 
-A real REQUIRED_INPUT state may temporarily own the current action/composer without changing the surrounding Review layout class.
+The typed R3 outcome drives the human verdict but the raw outcome enum is not ordinary UI copy.
 
+The complete R3 Markdown document is **not** embedded wholesale under a “Findings” region. Readiness maps the canonical verdict, findings/return-owner content and supporting package/history into their declared Review regions so headings/verdicts are not duplicated.
+
+Readiness has no generic material selector and is never wrapped by a generic workflow frame or outer attention surface.
+
+When an exact REQUIRED_INPUT interaction is current, Dialogue becomes the current primary interaction for that turn; it replaces Review for the interaction rather than being nested inside Review.
+
+### 8.7 Approval
 ### 8.7 Approval
 
 Approval is one coherent Review surface.
@@ -775,6 +787,18 @@ Before validation evidence exists, the detail shows a compact validation state s
 On medium/narrow widths the `WorkbenchMasterDetail` master is a temporary Astryx `Drawer` from the inline start edge with `hasScrim={false}`, caller-owned open state and a visible close action; the detail remains the primary canvas behind it. It never switches to an alternate stacked master/detail topology.
 
 Historical task/attempt selection never displaces the independently derived current-attention owner.
+
+### 8.8A QA / Verification
+
+`WorkItemWorkspace` maps current or selected AWAITING_ACCEPTANCE to one direct WorkbenchReview using existing ReviewVerdict, ReviewSection, Facts, ResourceList/Row and decision region. AcceptanceWorkspace owns only current/historical proof projection and exact hold/recovery binding. Remove normal report/submit/retest/accept forms; retain historical findings and evidence read-only. Existing pure lifecycle decisions govern current QA; pending or queued proof is processing, genuine held prerequisite exposes its exact Resume/recovery, correction returns attention to Execution. No nested Review, extra rail or new UI state authority. Evidence/Document replace the primary composition with explicit return. TerminalResult renders VERIFIED, retained ACCEPT or original no-code/legacy provenance without fabricated acceptance. P6 §38 and P3 §14.8A own the contract.
+
+#### 8.8A.1 Selection and component contract
+
+Use the existing closed WorkbenchReview title/description/verdict/sections/decisions API. Each named DESIGN section uses WorkbenchReviewSection id/title/content; ordered repeated items use WorkbenchResourceList over WorkbenchResourceRow id/label/detail/meta/action, with Status and WorkbenchAction in the authorized item slots. No new primitive prop, route-sized peer index or feature CSS topology. Select candidate task and finding by canonical identities in the owning content collection; use the existing workspace selected-material owner for exact Approval/round, Document/Evidence/Implementation navigation and return. Selected finding detail is a same-Review content substitution within its Findings section; do not instantiate another primary Review. Keep current owner action independently reachable; if selected material is historical, the only decision-region action is the P3 §14.8A.1 return navigation (current review, current step, or final result), not a hidden current-candidate mutation.
+
+Only an admitted explicit reanalysis decision uses the existing WorkbenchTaskPanel/Form for its reason and human identity. Exact hold Resume and stale/source recovery use the existing action and safety-confirmation owners when required. Preserve current identity, pending/refusal feedback, historical inspection and focus under the shared interaction law; reobserve after settlement. No routine human QA form, automatic retry or browser-owned QA decision.
+
+At every width the same ordered Review sections and decision region remain in one canvas. Narrow wraps fields/resources within primitive layout; no master/detail or feature-local responsive hook. Context is the existing dock/drawer only. Use the same semantic tokens in all themes; no new CSS state palette.
 
 ### 8.9 Context
 
@@ -817,49 +841,119 @@ Permanent architecture fitness treats duplicate base structural selectors and pr
 
 The Workbench vocabulary is closed for **Order-owned screen structure, recurring interaction mechanics and visual semantics**. Feature/service modules map canonical state and domain content into this vocabulary; they do not create competing shell, navigation, selection, form, dialogue, review, master/detail, Context, notice, timeline, overlay or confirmation mechanics directly from Astryx, raw HTML/CSS or feature-local styling.
 
-This closure is intentionally not a wrapper around every leaf widget. Complete coverage has two layers:
+This closure is intentionally not a wrapper around every leaf widget. Complete coverage has three layers:
 
-1. **Order Workbench primitives** own every recurring structure, interaction mechanic and semantic visual role that must remain consistent.
-2. **Approved foundation leaves / specialized renderers** may render content inside those primitive slots only under §8.19. They cannot establish another Workbench grammar.
+1. **Structural/interaction primitives** own application/work-item topology, interaction-class mechanics, responsive ownership, overlays and action/state behavior.
+2. **Semantic composition components** own recurring information anatomy inside those interaction classes: bounded sections, facts, review verdict/sections, document composition, resource collections and terminal-result composition. These components are deliberately smaller than a screen and deliberately more semantic than raw layout.
+3. **Approved foundation leaves / specialized renderers** render content inside those owned compositions only under §8.19. They cannot establish another Workbench grammar.
 
-The target Order-local primitive vocabulary under `ui/src/primitives/` is:
+A feature renderer may project domain data into these layers, but it may not invent a recurring information grouping, section anatomy, collection grammar, review hierarchy or responsive composition in feature-local JSX/CSS. A structural slot typed as arbitrary content is legal only at an explicitly leaf-level content boundary; it is not a license to delegate the component hierarchy back to the feature.
+
+The canonical Workbench primitive-responsibility vocabulary is:
+
+The table defines **canonical target responsibilities and semantic APIs**, independent of release/campaign migration state or current implementation bytes. A responsibility is instantiated as a production module only when an authorized current DESIGN has a consumer for it; no speculative component file is required merely because the responsibility is part of the closed vocabulary. Current implementation remains evidence only.
 
 | Primitive | Sole Order-owned responsibility | Deliberately absent flexibility |
 |---|---|---|
-| `WorkbenchLayout` | one application topology over one Astryx `AppShell`; toolbar + primary destination, with selected WorkItem mode additionally owning identity, workflow rail and optional Context; named internal regions use `Layout`/stack primitives rather than raw grid recreation | no SideNav merely because AppShell supports it; no arbitrary sidebar/column slots; no caller breakpoint/width values; no domain/query logic |
-| `WorkbenchToolbar` | application/local toolbar grouping, search and compact utilities | no workflow policy; no arbitrary structural row creation |
+| `WorkbenchAppShell` | the one application-global topology over one Astryx `AppShell`; mounted once at the application root and owns the global toolbar plus exactly one current destination slot | no WorkItem-specific identity/rail/context logic; no SideNav merely because AppShell supports it; no arbitrary caller shell geometry; no domain/query logic |
+| `WorkbenchWorkItemShell` | selected-WorkItem structural composition beneath the application toolbar: ten-stage rail, primary material and optional Context | no `identity` prop, second row/AppShell, feature sidebar, caller breakpoint/width or domain policy |
+| `WorkbenchToolbar` | global orientation/Project/utility composition plus one named WorkItem-only current-destination title/action target | no arbitrary slots, independent title state, second row, workflow policy or specialist editor/search |
 | `WorkbenchUtilityLink` | compact toolbar navigation affordance over Astryx `Link`, with primary label + optional secondary state for destinations such as Settings/account management | navigation only; no command mutation semantics; no feature-owned button chrome or popover/drawer geometry |
-| `WorkbenchIdentity` | stable three-group WorkItem identity row: navigation, identity/status, utilities | no fourth placeholder/action column; no content-driven topology |
-| `WorkbenchRail` | stable equal-cell workflow navigation with constrained-width scrolling | no content/status-derived widths; no wrapping/multi-row lifecycle navigation |
-| `WorkbenchSurface` | current-attention region + one primary material region + optional compact selector | no persistent side/master slot; no caller responsive topology choice |
-| `WorkbenchAttention` | stable current-attention presentation: title/purpose/status, one blocker/feedback region and one current action region | no lifecycle/current-attention derivation; no competing action owner |
-| `WorkbenchSectionHeader` | consistent material/subsection heading, description and local action alignment | no independent page/surface topology |
-| `WorkbenchSelector` | compact subordinate single-material selection over Astryx `Selector`; uses the `secondary` visual variant and `presentation="adaptive"` so the same control owns anchored-pointer versus compact-touch bottom-sheet presentation | item count never changes surrounding columns; no persistent rail mode; no feature-selected Drawer/Popover/BottomSheet substrate |
-| `WorkbenchDialogue` | transcript scrolling, anchored composer region, focus/keyboard continuity and empty/pending slots | no Run/RunEvent/query ownership; no input-admission policy |
-| `WorkbenchReview` | review hierarchy: currentness/verdict, substantive body, decision actions and subordinate technical detail | no generic persistent navigation column; no domain-specific package/task semantics |
+| `WorkbenchIdentity` | compact WorkItem title/kind, inline title editor/feedback and Context/Archive utility grouping inside toolbar target | no standalone identity band, separate navigation column, duplicate title or mutation policy |
+| `WorkbenchRail` | stable ten-cell stage inspection with optional direct-command sibling, focus/keyboard behavior and constrained-width scrolling | no eligibility/recovery decisions, nested buttons, action-on-inspection, status-derived width or wrapped extra row |
+| `WorkbenchSurface` | one primary material region plus an optional genuine current-attention region | no selector/material-navigation slot; no persistent side/master slot; no generic heading/top-content slot; no caller responsive topology choice |
+| `WorkbenchAttention` | one human-facing condition that presently requires operator awareness/action: headline, optional explanation/feedback, and at most one current action region | no `Current attention:` taxonomy prefix; no generic stage purpose; no workflow/material status tuple or badge stack; no lifecycle/current-attention derivation; no competing action owner |
+| `WorkbenchSectionHeader` | heading/description/local-action atom with explicit semantic heading level from owning screen (existing consumers retain their default) | no duplicate page title, guessed hierarchy, independent section boundary or feature-local type scale |
+| `WorkbenchSection` | one bounded semantic content section: optional heading/description/local action plus one leaf-content region, with canonical section spacing/boundary behavior | no arbitrary panel variants, caller geometry, nested section system or competing primary-action owner |
+| `WorkbenchFacts` | compact structured label/value facts whose visibility/classification has already been decided by P3/DESIGN; owns shared fact rhythm, wrapping and emphasis rules | no domain derivation, no technical-detail promotion, no arbitrary card chrome, no use as a substitute for Context/Evidence |
+| `WorkbenchDocument` | complete Document-class composition: document identity/currentness/action, exactly one governed document/editor content owner, and an optional specifically named same-task details disclosure after the primary content | no generic workflow summary/material selector; no always-open metadata/facts slab before content; no second outer document heading; no technical-inspection lane; no caller-defined side layout; editor controls remain owned by the specialist editor |
+| `WorkbenchResult` | complete Terminal-result composition: product-facing outcome/status, optional summary, ordered semantic sections/resources and permitted result action | no synthetic attention wrapper, generic container-taxonomy headings, internal enum/event identity or caller-defined result topology |
+| `WorkbenchSelector` | bounded subordinate single-selection only where the owning interaction DESIGN explicitly requires peer selection; uses Astryx `Selector` with the declared secondary/adaptive treatment | no generic workflow-material/history role; no Review currentness/navigation role; no stage-orientation role; no speculative consumer; item count never changes surrounding topology; every production consumer is allowlisted by the renderer matrix |
+| `WorkbenchDialogue` | transcript scrolling, one bounded supporting-activity region, anchored composer region, focus/keyboard continuity and empty/pending slots | no generic header/technical-detail slots; no Run/RunEvent/query ownership; no input-admission policy |
+| `WorkbenchReview` | Review-class outer composition over one `WorkbenchReviewVerdict`, optional concise summary, an ordered set of `WorkbenchReviewSection` children and one decision region | no arbitrary `body` escape slot; no selector/material-navigation slot; no attention slot; no technical-details slot; no generic persistent navigation column |
+| `WorkbenchReviewVerdict` | dominant human review verdict/currentness presentation with one semantic tone, label and optional explanation/currentness detail | no raw lifecycle/result enum rendering, no document body, no package/history collection and no decision action |
+| `WorkbenchReviewSection` | one named Review-body responsibility such as findings, rationale, governed proposal content, supporting package or evidence access; owns section hierarchy and spacing | no whole-review topology, no duplicate verdict/summary, no generic technical-inspection content, no feature-local card grammar |
 | `WorkbenchMasterDetail` | the one legal operational master/detail topology: fixed docked master on wide; medium/narrow master uses Astryx `Drawer side="start" hasScrim={false}` with visible close/focus return while detail remains primary | no caller master width/presentation choice; no collection-count activation; no stacked alternative |
-| `WorkbenchContextPanel` | secondary metadata/diagnostic body + explicit close; wide mode is a docked `LayoutPanel`-class region, constrained mode is an Astryx `Drawer` with caller-owned open state/focus return | no current-action/blocker ownership; no Drawer when content is meant to reflow wide layout; no independent responsive/sidebar behavior |
-| `WorkbenchTaskPanel` | one bounded operator Form/configuration task over Astryx `Dialog` with fixed `purpose="form"`; caller owns open state/content, foundation owns focus/dismissal mechanics | no Drawer fallback in the current grammar; no caller-selected Dialog purpose; no persistent navigation; no arbitrary width/breakpoint; no use as Context substitute; no nested modal stack; a future full-height side task requires DESIGN rather than a hidden variant |
-| `WorkbenchSettingsLayout` | Settings-only navigation/content composition with primitive-owned wide/constrained geometry | no generic application sidebar primitive; no domain/query ownership |
-| `WorkbenchForm` | consistent field stack, form spacing, submission/error region and action alignment | no validation/admission policy |
+| `WorkbenchContextPanel` | the one selected-WorkItem technical-inspection/secondary-context region: selected document/Run/proposal/approval/task/execution identity is projected here with explicit close; wide mode is a docked `LayoutPanel`-class region, constrained mode is an Astryx `Drawer` with caller-owned open state/focus return | no current-action/blocker ownership; no auto-open; no feature-local technical accordion substitute; no Drawer when content is meant to reflow wide layout; no independent responsive/sidebar behavior |
+| `WorkbenchTaskPanel` | one bounded operator Form/configuration task over Astryx `Dialog` with fixed `purpose="form"` and mandatory **header → scrollable body → footer** anatomy. Header owns title/purpose/dismissal, body owns fields/supporting task content/feedback, footer owns Cancel + the one primary task command. Foundation owns focus/dismissal/elevation mechanics | no Drawer fallback; no caller-selected Dialog purpose; no action buttons rendered as arbitrary body children; no generic Technical-details disclosure in the body; no persistent navigation/arbitrary width/breakpoint/Context substitution/nested modal stack; a future full-height side task requires DESIGN |
+| `WorkbenchSettingsLayout` | one configuration navigation/content primitive used by either Installation Settings or Project configuration, never both at once; retains primitive-owned wide/constrained geometry, boundedContent scrolling/padding | no second sidebar, Project/domain/query ownership or caller-defined layout geometry |
+| `WorkbenchForm` | consistent non-modal field stack, form spacing, feedback and action alignment; for the explicitly DESIGN-admitted configuration peer editor, owns one bounded local resource-selection region and primary editor/field stack, their responsive composition, repeated editable field-row geometry and one action/feedback region; when composed inside `WorkbenchTaskPanel`, fields/feedback are supplied to the body and TaskPanel remains the sole modal footer/action-region owner | no caller-defined grid/sidebar/breakpoint/scroll geometry, arbitrary structural peer JSX or category/skill/assignment semantics; no validation/admission policy; no second modal action row; no technical-inspection ownership |
 | `WorkbenchField` | low-level field shell only for native/custom/third-party controls that do not already own Astryx field semantics; delegates label/description/status wiring to Astryx `Field` | no wrapping of Astryx `TextInput`/`TextArea`/`Selector`/`Typeahead` or another field-owning Astryx control; no domain validation; no arbitrary feature control styling |
 | `WorkbenchStatus` | semantic neutral/info/success/warning/danger state using readable text first, optional Astryx `StatusDot`, and `Badge` only for exceptional/actionable states where added emphasis is justified | no badge for ordinary healthy/common state or metadata; no clickable badge; no domain-state derivation; no raw color selection |
 | `WorkbenchNotice` | persistent inline/page/section feedback over Astryx `Banner`; status text remains explicit and async announcement is owned exactly once by the transition/notice boundary | no stacked duplicate banners; no auto-dismissing workflow-critical feedback; no color/icon-only meaning; no duplicate live announcement; no arbitrary color |
 | `WorkbenchState` family | empty/loading/error/pending whole-region presentation inside an owning composition | no lifecycle-state derivation; no persistent layout ownership |
 | `WorkbenchTable` | Astryx `Table`-backed uniform row/column grammar with compact/balanced density selected by the owning interaction, dividers, stable row identity, selection/focus and overflow behavior; only required table capabilities/plugins are enabled | no heterogeneous content forced into columns; no plugin accumulation; no domain columns; no dashboard/card substitution |
-| `WorkbenchTimeline` | chronological event-list rhythm, event heading/meta/action alignment and evidence attachment region | no RunEvent meaning/derivation |
-| `WorkbenchDisclosure` | consistent collapsed/on-demand technical/supporting-detail mechanic | no primary action ownership; no nested navigation axis |
-| `WorkbenchConfirmation` | Astryx `AlertDialog` only for destructive/irreversible confirmation: specific action label, consequence description, least-destructive initial focus, loading state retained until the mutation settles, then explicit close | no AlertDialog for ordinary/non-destructive decisions; no early close while confirm mutation is pending; no mutation/admission policy; no domain-specific decision semantics |
+| `WorkbenchTimeline` | one flat compact chronological List/ListItem grammar, persistent named identity and selection-control header, in-flow group labels, event heading/meta/body/action alignment and bounded inspection access; no card collection, nested resource stack or competing action owner | no RunEvent meaning/derivation or local filter policy; no caller-authored header/row layout |
+| `WorkbenchDisclosure` | bounded semantic expansion of the **same operator task** when the expanded content has a specific product meaning (for example a complete validation matrix) and persistent display would compete with that task | not a Technical-details, Supporting-material/history or generic metadata owner; no primary action ownership; no nested/adjacent disclosure stack; no substitute for Context, material selection or Evidence |
+| `WorkbenchConfirmation` | the one modal Safety/exception confirmation owner. `kind="destructive"` uses Astryx `AlertDialog` for destructive/irreversible consent; `kind="safety"` uses Astryx `Dialog` for an explicitly DESIGN-authorized non-destructive mutation that requires exact facts for informed consent. Both own specific action/consequence copy, pending-state containment and explicit close | caller cannot choose Dialog versus AlertDialog or an arbitrary action variant; `kind` comes only from the P3/DESIGN interaction classification; no ordinary decision modal, early close while pending, mutation/admission policy or domain-specific decision semantics |
 | `WorkbenchAction` | **command-only** semantic wrapper over Astryx `Button`; `IconButton` is used for dedicated icon-only commands; one primary command per view, specific action labels, foundation loading/disabled/focus behavior | no pure navigation; no multiple primary commands in one view; no destructive irreversible action without Confirmation; no authorization/admission/current-action policy |
-| `WorkbenchResourceRow` | scan-efficient resource identity/detail/open-action row; repeated heterogeneous-but-related resources use Astryx `List`/`ListItem` semantics where they fit, without nested interactive targets | no resource query/mutation ownership; no interactive child inside an interactive row; no single-item pseudo-list or nested card system |
+| `WorkbenchResourceRow` | one scan-efficient resource item with identity, optional detail/meta and at most one explicit resource action; it is the item primitive consumed by `WorkbenchResourceList` | no collection heading/layout ownership; no resource query/mutation ownership; no interactive child inside an interactive row; no caller-selected card/button chrome |
+| `WorkbenchResourceList` | one repeated related-resource collection over Astryx `List`/`ListItem` semantics, including collection label/empty treatment and consistent item/action affordance | no single-item pseudo-list, no heterogeneous workflow-material selector, no query/mutation ownership, no nested card system |
 | `WorkbenchIcon` | canonical icon mapping, size and decorative/accessibility handling | no action/domain semantics |
 
-The vocabulary is complete at the level that must be shared to prevent UI drift. Cohesive content owners such as `MarkdownEditor`, `MarkdownSourceEditor`, Markdown/CodeBlock rendering, proposal diff content and domain-specific data projection remain feature/content mechanisms only. They are still fully governed by the primitive composition and visual language below.
+Semantic heading, body, supporting and technical typography is owned by GW-DOC-WORKBENCH-THEME-V1 §7, while component anatomy and responsive grouping remain owned here. `WorkbenchSectionHeader`, `WorkbenchForm` peer identity, Review verdict/section, toolbar/rail, Dialogue, Timeline, tables and reusable Astryx field-owning controls must render their admitted semantic text role without feature-local heading font scales or double inset. A screen renderer may remove redundant *presentation* headings at its existing owner, but may not restyle a primitive descendant or replace content with small metadata to obtain density. W-04 alone owns the shared theme.css corrections after UI consumers settle; renderer agents own only permitted semantic JSX/props. Any necessary off-grant component or incorrect primitive API is a coordinator-blocked owner handoff, not silent CSS or source scope expansion.
+
+The vocabulary is complete only when the structural/interaction primitives and the semantic composition components above are both present. This intermediate composition layer is mandatory: a screen may not replace `WorkbenchSection`, `WorkbenchFacts`, Review verdict/section anatomy, `WorkbenchResourceList`, `WorkbenchDocument` or `WorkbenchResult` with feature-local recurring JSX/CSS. Cohesive content owners such as `MarkdownEditor`, `MarkdownSourceEditor`, Markdown/CodeBlock rendering, the approved document-change specialist and domain-specific data projection remain content mechanisms only. They are fully governed by the composition and visual language below.
 
 The exact filenames may be combined only when two rows remain one independently testable responsibility. Their semantic APIs/invariants may not be collapsed into a generic "panel/layout/slots" mega-primitive.
 
 Adding a new Order-owned Workbench primitive is an architecture change. It requires an upstream DESIGN amendment proving that the mechanic is not already expressible by this vocabulary and that it represents a reusable interaction responsibility rather than feature convenience.
 
+### 8.12A Information-visibility, inspection and composition ownership
+
+This section technically realizes `GW-DOC-WORKBENCH-UX-V2 §11.4A/§12`. It does not create another semantic classification.
+
+| P3 class / decision | Canonical technical owner | Technical constraint |
+|---|---|---|
+| Primary task information | owning primary interaction composition: `WorkbenchSurface`, `WorkbenchDialogue`, `WorkbenchReview`, `WorkbenchMasterDetail`, `WorkbenchSettingsLayout`, `WorkbenchTaskPanel`, Evidence or Terminal result as applicable | reachable without technical inspection; no inspector is the only owner of a current blocker/action |
+| Supporting operator information | `WorkbenchFacts`, `WorkbenchResourceList`, `WorkbenchTimeline`, `WorkbenchReviewSection` or another specifically named bounded supporting region inside the owning primary composition | one semantic owner only; attempts/upstream material do not also produce a generic Supporting-material/history bar; repeated resources use the collection owner rather than screen-local row stacks |
+| Operational detail | same semantic supporting owners, selected/expanded only when persistent display would compete with the task | may use `WorkbenchDisclosure` only for a specifically named expansion of the same task; never as generic technical/supporting storage |
+| WorkItem-scoped Technical detail | the explicitly opened `WorkbenchContextPanel` populated by selection-aware `WorkItemContext` | absent from productive screen composition; grouped by the currently selected document/Run/proposal/approval/task/execution object; no local Technical-details accordion |
+| Application/Settings Technical detail | one explicit Settings diagnostics/technical-inspection section under `WorkbenchSettingsLayout` | no per-Settings-section Technical-details accordions; exact values are Primary only while an explicit configuration task requires them |
+| Diagnostic/console detail | Context/Settings diagnostics or Evidence only when intentional inspection requires the raw value | raw diagnostic/event/provider payloads remain absent from ordinary UI even when the human-readable condition blocks progress |
+| Exact evidence identity/bytes | Evidence composition after intentional selection | becomes primary only while Evidence is the selected task |
+| Mutation-consent exact facts | `WorkbenchConfirmation` only when exact facts are necessary for informed consent | bounded to the confirmation lifetime; not a general technical-inspection escape hatch |
+
+When a technical/diagnostic condition owns attention, domain/presentation policy supplies a human-readable blocker/recovery description to `WorkbenchAttention`, `WorkbenchNotice` or the owning primary state. The primitive layer does not derive that meaning from raw codes.
+
+**Composition law:**
+
+- technical/supporting classification never creates a UI band by itself;
+- adjacent/nested generic “Technical details”, “Supporting material”, “History”, “Details” or equivalent disclosure bars are structurally nonconforming;
+- material/history selection has one selector/resource owner;
+- WorkItem technical identity has one Context owner;
+- editor controls remain adjacent to the source/preview canvas they control;
+- repeated semantic facts/resources/Review sections use their canonical composition owner rather than feature-local section/list/card systems;
+- `WorkbenchTaskPanel` actions live in its footer, not in arbitrary body flow;
+- responsive recomposition may move Context or selectors, but cannot change classification, auto-open technical inspection or insert new disclosure bands.
+
+`WorkbenchDisclosure` is therefore a narrow semantic-expansion primitive, not an inspection lane. `WorkbenchContextPanel` is the WorkItem technical-inspection boundary. Evidence owns exact evidence inspection. These responsibilities are not interchangeable by feature preference.
+
+### 8.12A Closed design-bearing APIs and anti-compatibility law
+
+Design-bearing Workbench primitives are intentionally **closed and non-backward-compatible** when their superseded API permits an invalid composition.
+
+For a destructive replacement or required-absent owner:
+
+- no deprecated prop alias, old-to-new prop translation, compatibility wrapper, temporary adapter, hidden legacy DOM, always-false legacy branch, feature flag, dual structural path or CSS override may preserve the superseded responsibility;
+- no removed JSX/CSS/API is copied into the replacement as an implementation template;
+- compile/type failures in old consumers after removal are a desired compliance signal and must be resolved by rewriting the consumer to its canonical interaction class;
+- a consuming screen may not widen a primitive API merely to restore its previous layout;
+- a new recurring semantic slot/consumer requires DESIGN/P4 authority before implementation;
+- if no current authorized consumer remains for a primitive after migration, the primitive is deleted rather than retained speculatively.
+
+A design-bearing owner is dispositioned by current DESIGN/P7 evidence, never by file age or LOC:
+
+- `CONFORMING_NO_EDIT` when responsibility, API, topology and physical cohesion already conform;
+- `BOUNDED_RESIDUAL` only when the owner/API/topology already conform and the remaining defect is strictly local (for example accessibility wiring or a bounded token/geometry defect);
+- `DECOMPOSE_REFACTOR` when the semantic responsibility remains valid but multiple independently testable presentation responsibilities have accumulated in one production owner and must be split into the canonical same-layer components without preserving a catch-all API;
+- `DESTRUCTIVE_REPLACEMENT` when ownership, topology, interaction grammar, semantic slots or public API freedom materially contradict this authority; the old implementation is purged before fresh authorship;
+- `REQUIRED_NEW` for a canonical responsibility with an authorized current consumer and no conforming production owner;
+- `REQUIRED_ABSENT` when a responsibility/API is forbidden or has no authorized current consumer.
+
+A refactor/decomposition may reuse conforming leaf logic, but may not preserve a superseded structural API through aliases, wrappers or compatibility props.
+
+Permanent architecture fitness must enforce both primitive API shape and the allowed production-consumer set. Unauthorized imports/usages are architecture failures.
 ### 8.12.1 Astryx foundation-conformance law
 
 Order's semantic primitive boundary does not authorize rebuilding behavior that the pinned foundation already owns. For every §8.12 primitive, P7 first resolves the exact `@astryxdesign/core@0.7.13` component documentation recorded by `GW-DOC-EXTERNAL-FACTS`, then applies this precedence:
@@ -882,7 +976,7 @@ Pinned Astryx guidance is incorporated as follows:
 
 | Order concern | Pinned Astryx realization / best-practice consequence |
 |---|---|
-| application shell | `WorkbenchLayout` composes one outer `AppShell`; it does not recreate the viewport shell/skip-to-content/responsive app-frame mechanics in raw containers |
+| application shell | `WorkbenchAppShell` composes one outer `AppShell`/toolbar with WorkItem identity hosted in its named target; `WorkbenchWorkItemShell` composes rail/primary/Context without recreating app-frame mechanics |
 | named sub-page regions | use `Layout` for genuine named header/start/content/end/footer regions; use HStack/VStack/Grid-style layout primitives for simple stacking rather than a five-slot layout |
 | action | `WorkbenchAction` delegates to `Button` or `IconButton`; one primary action per view, explicit verb/object labels, loading state for asynchronous actions, accessible label/tooltip for icon-only actions |
 | navigation | pure navigation uses Astryx `Link`/native link semantics in the owning Toolbar/Identity/content slot; application history interception may preserve SPA behavior, but the rendered affordance is not a command Button |
@@ -893,7 +987,8 @@ Pinned Astryx guidance is incorporated as follows:
 | meaningful resource collection | prefer `List`/`ListItem` semantics to a button styled as a card/row; never place interactive descendants inside an interactive row |
 | contextual overlay detail | constrained Context uses `Drawer`, with caller-owned `isOpen`, visible close action and focus return; a wide Context that must consume layout width is docked, not Drawer |
 | bounded task/form | `WorkbenchTaskPanel` always uses `Dialog purpose="form"`; backdrop dismissal therefore cannot discard task input; do not nest Dialogs; Drawer is not a generic form container |
-| destructive confirmation | `AlertDialog` only; specific consequence/action copy, Cancel remains least-destructive focus target, and pending confirm remains open/loading until the effect settles |
+| non-destructive safety confirmation | `WorkbenchConfirmation kind="safety"` owns an Astryx `Dialog`; use only when P3/DESIGN explicitly requires exact facts for informed consent to the pending non-destructive mutation; confirm is the one primary command and Cancel remains secondary |
+| destructive confirmation | `WorkbenchConfirmation kind="destructive"` owns Astryx `AlertDialog`; specific consequence/action copy, Cancel remains least-destructive focus target, and pending confirm remains open/loading until the effect settles |
 | persistent feedback | `Banner` semantics under `WorkbenchNotice`; combine related same-status feedback, keep actionable errors present, and do not infer a live region from visual status |
 | status emphasis | ordinary/common state is readable text/StatusDot; `Badge` is sparse emphasis for exceptional/actionable status, not metadata or every healthy row |
 | spacing/layout | container owns padding; child margins do not recreate the inset; token spacing is used inside regions; one control size per row; density matches use frequency |
@@ -904,7 +999,7 @@ Pinned Astryx guidance is incorporated as follows:
 Astryx is the interaction foundation, not product authority. Generic library advice is rejected where it would violate the higher-level Order contract:
 
 - **No AppShell SideNav.** The Workbench P3 contract has one workflow rail and no second persistent outer navigation axis. AppShell is used without adding navigation merely because the slot exists.
-- **No Astryx Stepper for the lifecycle rail.** Pinned Stepper guidance says to use another pattern above seven steps; Order has nine immutable lifecycle stages and grouping them would change canonical workflow meaning. `WorkbenchRail` therefore remains a custom semantic primitive with its own ordered, accessible navigation behavior.
+- **No Astryx Stepper for the lifecycle rail.** Pinned Stepper guidance says to use another pattern above seven steps; Order has ten lifecycle stages and grouping them would change canonical workflow meaning. `WorkbenchRail` therefore remains a custom semantic primitive with its own ordered, accessible navigation behavior.
 - **No SegmentedControl for lifecycle navigation.** Astryx defines it as a small mutually-exclusive mode/value input, not page/workflow navigation.
 - **No Drawer for wide docked Context/master-detail.** Pinned Drawer guidance explicitly distinguishes floating detail from content that should reflow the page; wide docked surfaces use the owning layout composition instead.
 - **No Badge saturation.** Order's dense professional language and Astryx guidance agree that common/default states and metadata remain ordinary text.
@@ -913,81 +1008,177 @@ A library recommendation cannot silently change P3 information hierarchy, lifecy
 
 ### 8.13 Target primitive API shapes
 
-The primitive APIs are intentionally narrow. P7 may adjust React typing syntax without adding another structural or interaction degree of freedom.
+The primitive APIs are intentionally narrow. These shapes define semantic slots and structural degrees of freedom; implementation may adjust React typing syntax only where that does not add, remove or reinterpret a semantic slot. A vocabulary responsibility with no authorized consumer need not have a production module.
 
 ```ts
-WorkbenchLayout({
-  toolbar,
+WorkbenchAppShell({ toolbar, destination })
+WorkbenchWorkItemShell({
+  workflowRail,
   primary,
-  workItemChrome: {
-    identity,
-    workflowRail,
-    context: { open, onOpenChange, content } | null,
-  } | null,
+  context: { open, onOpenChange, content } | null,
 })
 ```
 
-Queue and Settings are application destinations in `primary`; selected WorkItem mode additionally enables the named WorkItem chrome. There is no generic `children` shell, `start`, `left`, `sidebar` or caller-defined grid.
+`WorkbenchAppShell` is mounted exactly once by `app.tsx`; Queue, Installation Settings, Project configuration and selected WorkItem workspace are exclusive destinations inside that one application frame. `WorkbenchWorkItemShell` is mounted only for a selected WorkItem and owns the recurring WorkItem chrome beneath the application shell. Neither API exposes generic `children`, `start`, `left`, `sidebar`, caller-defined columns, width or breakpoint configuration.
 
 ```ts
-WorkbenchToolbar({ start, end })
+WorkbenchToolbar({
+  orientation: { productLabel, destinationLabel },
+  workItemSlotActive: boolean,
+  projectContext?: {
+    value: string,
+    options: readonly string[],
+    href: string,
+    onNavigate: () => void,
+    onChange?: (projectId: string) => void,
+    configure?: { href: string, onNavigate: () => void },
+  },
+  account?: {
+    label: string,
+    readiness?: { label: string, tone: "neutral" | "success" | "warning" | "danger" },
+    href: string,
+    onNavigate?,
+  },
+  navigation: { label: "Settings" | "Work queue", href: string, onNavigate? },
+  theme: { value: "system" | "light" | "dark", onChange },
+})
 WorkbenchUtilityLink({ label, detail?, icon?, href, onNavigate? })
-WorkbenchIdentity({ navigation, identity, utilities })
+WorkbenchIdentity({ identity, utilities })
 WorkbenchRail({ items })
+WorkbenchSectionHeader({ title, description?, action?, level?: 1 | 2 | 3 })
 ```
 
-Toolbar/identity/rail geometry is primitive-owned. `WorkbenchUtilityLink` is navigation-only and renders link semantics; it never converts Settings/account navigation into a command button. `WorkbenchRail.items` carries only generic id/label/state/selected/onSelect presentation; callers cannot set cell width.
+The closed presentation-only rail item shape is:
 
 ```ts
-WorkbenchSurface({ attention, selector?, material })
-WorkbenchAttention({ title, purpose?, status?, blocker?, action? })
+type WorkbenchRailItem = Readonly<{
+  id: string;
+  label: string;
+  state: "current" | "reached" | "unreached";
+  selected: boolean;
+  statusLabel?: string;
+  statusTone?: WorkbenchStatusTone;
+  markerSymbol?: string;
+  onInspect: () => void;
+  command?: Readonly<{ label: string; onInvoke: () => void; disabled?: boolean; pending?: boolean }>;
+}>;
+```
+
+`WorkbenchRail` supplies **Inspect [label]** and the optional direct command as independently accessible sibling controls, not arbitrary ReactNode slots. The adapter supplies generic inputs from existing core command admission and the existing WorkItem mutation owner; `disabled`/`pending` express only current local safety suppression. `WorkbenchSectionHeader.level` selects semantic heading markup in the owning renderer (default unchanged for existing consumers), and the theme alone controls typography. The Queue's primary page heading is level 1; section headings remain subordinate. No persisted rail state, DTO, new rail-policy function or action-slot framework is created.
+
+Toolbar/identity/rail geometry is primitive-owned. `WorkbenchToolbar` receives only the P3-authorized orientation, optional Project context and exact global utilities; it exposes no generic content slots through which a caller can rebuild another header. `projectContext.value/options` are opaque presentation strings whose caller-supplied values must be exact canonical `ProjectId` values from the configured Project catalog; the primitive imports no Project/domain contract; when `options.length > 1` and `onChange` is present the primitive owns the compact Project selector, otherwise it renders orientation-only Project context without inventing another choice. The Project-context `configure` affordance is navigation-only and remains available with a single registered Project. The application route/dirty guard owns contextual Project switching, retaining the selected configuration sub-area. A selected WorkItem may have no `onChange`, so it cannot be retargeted across Projects. `account.readiness` is already-humanized status presentation only. `navigation` is the single global utility: `Settings` outside Installation Settings and `Work queue` inside Installation Settings. Project configuration retains access to global Settings and has one separate Project-context Configure action. `WorkbenchUtilityLink` is navigation-only and renders link semantics; it never converts Settings/account navigation into a command button. `WorkbenchToolbar` is application-global only. The Markdown source editor's compact editor-control region is specialist content owned by `GW-DOC-MARKDOWN-WORKBENCH`; it may compose approved atomic actions/formatting controls but must not consume `WorkbenchToolbar` or emulate application orientation/Project/account/theme utilities. `WorkbenchRail.items` carries only the closed generic state/Inspect/optional-command presentation above. Callers cannot set width or derive admission from markers. WorkItem identity/actions are portaled into the one toolbar target, not a second identity row.
+
+```ts
+WorkbenchSurface({ attention?, material })
+WorkbenchAttention({ title, description?, feedback?, action? })
 WorkbenchSectionHeader({ title, description?, action? })
+WorkbenchSection({ title?, description?, action?, content })
+WorkbenchFacts({
+  label?,
+  items: [{ id, label, value, emphasis?: "normal" | "strong" }],
+})
+WorkbenchDocument({
+  title,
+  description?,
+  status?,
+  action?,
+  content,
+  details?: { label, content },
+})
+WorkbenchResult({
+  title,
+  status,
+  summary?,
+  sections?,
+  resources?,
+  action?,
+})
 WorkbenchSelector({
   label,
   groups: [{ label?, items: [{ id, label, detail?, selected, onSelect }] }],
 })
 ```
 
-`WorkbenchSurface` exposes no persistent start/aside/master/columns/breakpoint props. `WorkbenchSelector` is single-selection presentation: exactly one item may be selected when a current selection exists, item `onSelect` is the only selection action, groups are labeling/organization only, and item count never selects topology.
+`WorkbenchSurface` exposes no selector/start/aside/master/columns/breakpoint props. Its `attention` slot is optional and semantic: when present it contains the one owning `WorkbenchAttention` composition for an interaction class that explicitly owns genuine current attention. It is not a generic heading/top-content/status slot, and absent attention creates no wrapper or geometry. `WorkbenchAttention` receives already-humanized attention meaning; it cannot serialize stage/status/material tuples. `WorkbenchSectionHeader`, document status/action, result headers/status and Evidence identity belong to the owning material composition. `WorkbenchSelector` is only a bounded peer-selection primitive for consumers explicitly allowlisted by P4; it is never generic workflow-material navigation.
 
 ```ts
-WorkbenchDialogue({ transcript, composer?, state? })
+WorkbenchDialogue({ transcript, activity?, relatedMaterial?, composer?, state? })
+WorkbenchReviewVerdict({ label, description?, tone, currentness? })
+WorkbenchReviewSection({ title, description?, content })
 WorkbenchReview({
-  currentness,
-  summary,
-  body,
+  title,
+  description?,
+  verdict,
+  sections,
   decisions,
-  technicalDetails?,
-  selector?,
 })
-WorkbenchMasterDetail({ master, detail, masterLabel })
+WorkbenchMasterDetail({
+  master: {
+    label,
+    items: [{ id, label, detail?, state?, selected, onSelect }],
+  },
+  detail,
+})
 ```
 
-Dialogue owns transcript/composer mechanics but not send eligibility. Review technical detail uses the shared disclosure behavior. Master/detail exposes no master width/collapse/count configuration.
+Dialogue owns transcript/supporting-activity/composer mechanics but not send eligibility. Its narrow API has no generic header, workflow-state summary or technical-detail slot. OPEN/REQUIRED_INPUT/PROCESSING are interaction classifications used to select transcript/composer/state behavior, not ordinary taxonomy labels to print as primary copy. Raw technical identity routes to explicit WorkItem Context/Evidence. Review owns the outer hierarchy and accepts only its named verdict/section/decision responsibilities; it has no arbitrary `body` slot, selector, attention or technical-detail escape. A Review section may contain approved leaf content or a canonical supporting composition such as `WorkbenchFacts`/`WorkbenchResourceList`, but cannot create another Review hierarchy. Master/detail exposes no arbitrary master-content slot and no master width/collapse/count configuration. The master is a scan-efficient item list only; task objective/state and subordinate attempt selection are allowed there, while task contract, blocker/action, validation, chronology, evidence and resources remain detail-owned.
 
 ```ts
-WorkbenchContextPanel({ title, onClose, children })
-WorkbenchTaskPanel({ open, title, onOpenChange, content })
-WorkbenchSettingsLayout({ navigation, content })
+WorkbenchContextPanel({ title, onClose, sections })
+WorkbenchTaskPanel({ open, title, description?, onOpenChange, body, feedback?, footer, onSubmit? })
+WorkbenchSettingsLayout({ navigation, content, boundedContent? })
 ```
 
-Context and Task panel are different primitives: Context is secondary WorkItem information; Task panel is a transient operator task. Settings is the only persistent settings-navigation composition.
+Context and Task panel remain distinct: Context is secondary WorkItem information; Task panel is transient. Installation Settings and Project configuration are alternative uses of the same `WorkbenchSettingsLayout`, never simultaneous navigation compositions.
 
 ```ts
-WorkbenchForm({ content, actions, feedback? })
+WorkbenchForm({ content, actions, feedback?, onSubmit?, peerSelection?, fieldGroups? })
 WorkbenchField({ label, description?, control, error? })
 WorkbenchStatus({ tone, label, icon? })
 WorkbenchNotice({ tone, title, description?, action? })
 WorkbenchState({ kind, title, description?, action? })
 ```
 
-`WorkbenchForm.content` contains Astryx field-owning controls directly plus `WorkbenchField` only for controls without their own field shell. Features derive semantic meaning and pass the resulting generic tone/kind; they do not choose raw color or feature-specific status chrome.
+WorkbenchForm retains the existing ordinary field-stack API. The D05.5 configuration peer-editor extension uses the following closed presentation inputs (readonly properties/collections; names below denote component-local types, not domain contracts):
+
+```ts
+type WorkbenchChoice = Readonly<{ id: string; label: string; detail?: string; disabled?: boolean }>;
+type WorkbenchControlledChoice = Readonly<{
+  label: string; value: string | null; items: readonly WorkbenchChoice[];
+  onChange: (id: string) => void; disabled?: boolean;
+}>;
+type WorkbenchCommand = Readonly<{
+  id: string; label: string; onInvoke: () => void; disabled?: boolean;
+  icon?: WorkbenchIconName; iconOnly?: boolean; testId?: string;
+}>;
+type WorkbenchPeerSelection = WorkbenchControlledChoice & Readonly<{
+  identity: Readonly<{ id: string; title: string; description?: string }> | null;
+  category?: WorkbenchControlledChoice;
+  search?: Readonly<{ label: string; value: string; onChange: (value: string) => void; disabled?: boolean }>;
+  commands?: readonly WorkbenchCommand[];
+}>;
+type WorkbenchFormField = Readonly<{ id: string; control: ReactNode }>;
+type WorkbenchFormRow = Readonly<{
+  id: string; label?: string; detail?: string;
+  fields: readonly WorkbenchFormField[]; commands?: readonly WorkbenchCommand[];
+}>;
+type WorkbenchFormGroup = Readonly<{
+  id: string; title: string; description?: string; placement: "before" | "after";
+  fields?: readonly WorkbenchFormField[]; rows?: readonly WorkbenchFormRow[];
+  addFields?: readonly WorkbenchFormField[]; commands?: readonly WorkbenchCommand[];
+}>;
+```
+
+`peerSelection?: WorkbenchPeerSelection` and `fieldGroups?: readonly WorkbenchFormGroup[]` extend the existing Form props. `identity` is the selected subject heading, not another selection state: its ID equals `value`, or both are null. The controlled value may remain selected when search hides its item; the primitive never selects a fallback. Category and peer options retain supplied order; the feature guards changes. Fields are individual labeled leaf controls (including read-only leaf information), never row/group/layout trees; use Astryx field-owning leaves directly and WorkbenchField only for controls without a field shell. Rows and groups retain stable supplied identities and order; Form renders group fields, rows, addFields and group commands in that order, and row label/detail, fields and row commands in one owned row. Group placement is relative to the single primary editor `content` leaf. Selected identity and group headings use WorkbenchSectionHeader; Form renders the supplied commands through WorkbenchAction as non-submit controls. The existing `actions`, `feedback` and `onSubmit` remain the sole form-level action, feedback and submit regions. Ordinary field-stack consumers retain their existing content composition. WorkbenchForm alone composes these using pinned public Astryx List/ListItem, Selector, TextInput, supported layout/spacing primitives, WorkbenchSectionHeader and WorkbenchAction as appropriate. Its peer-selection region is local to the form, not WorkbenchMasterDetail, a second persistent navigation system or a generic columns/slots escape hatch. It owns wide selection/editor columns, constrained selector-before-editor reflow, repeated row alignment, peer commands outside list scrolling, a bounded non-scrolling body for a primary editor without additional after-content fields, otherwise one form-body scroll owner, and actions outside that body. Use existing Workbench responsive/theme roles, not a feature viewport hook; keep ordinary Form and TaskPanel consumers unchanged. Features supply labels/identities, controlled values, leaf field/editor content and callbacks; no schema/query/domain semantics, raw layout, interactive row reconstruction or visual variants in the primitive's API. Features derive semantic meaning and pass the resulting generic tone/kind; they do not choose raw color or feature-specific status chrome.
 
 ```ts
 WorkbenchTable({ label, columns, rows, selection? })
-WorkbenchTimeline({ label, items })
+WorkbenchTimeline({ label, items, identity?, selectionControls?, empty?, liveEdge? })
+WorkbenchResourceRow({ id, label, detail?, meta?, action? })
+WorkbenchResourceList({ label?, items, empty? })
 WorkbenchDisclosure({ label, content })
 WorkbenchConfirmation({
+  kind,
   open,
   title,
   description,
@@ -998,9 +1189,22 @@ WorkbenchConfirmation({
 })
 ```
 
-Table/timeline data remains feature-owned; the primitives own visual rhythm and interaction mechanics. Confirmation owns modal accessibility, not the decision to open or mutation executed.
+The timeline's named inputs replace arbitrary header and row ReactNode slots:
 
-The existing `WorkbenchAction`, `WorkbenchResourceRow`, `WorkbenchIcon` and toolbar groups remain narrow atoms under these contracts.
+```ts
+type WorkbenchTimelineIdentity = Readonly<{ id: string; title: string; detail?: string }>;
+type WorkbenchTimelineItem = Readonly<{
+  id: string; group?: string; heading: string;
+  icon?: WorkbenchIconName; tone?: WorkbenchStatusTone;
+  timestamp: Readonly<{ iso: string; label: string; detail: string }>;
+  subject?: string; summary?: string;
+  actions?: readonly WorkbenchCommand[];
+}>;
+```
+
+`identity?: WorkbenchTimelineIdentity`, `selectionControls?: readonly WorkbenchControlledChoice[]` and `items: readonly WorkbenchTimelineItem[]` are controlled presentation inputs; the feature supplies exact identity, ordered options, guarded handlers, row meaning, timestamp labels and exact inspection callbacks. `empty?: Readonly<{ label: string; action?: WorkbenchCommand }>` replaces arbitrary empty-state JSX; `label` and existing `liveEdge` retain their meanings. Timeline renders the heading, identity, full-width labeled Selector fields, date groups, one compact ListItem per supplied event and its own semantic icon/status, time element, subject, bounded summary and ghost inspection commands. It owns stable row keys, scroll/anchor mechanics and empty-state action presentation. Optional semantic tone defaults to neutral; no repeated status label or mandatory status dot. Commands retain supplied identity/order and accessible labels; icon-only rendering requires a supplied icon and retains its label. No arbitrary header, body, evidence or action JSX. Table/timeline data remains feature-owned; the primitives own visual rhythm and interaction mechanics. Confirmation owns modal accessibility and the fixed substrate/action role implied by the P3/DESIGN `kind`, not the decision to open or mutation executed. `kind="safety"` is primary-action Dialog consent; `kind="destructive"` is destructive-action AlertDialog consent. Callers never pass an arbitrary visual action tone.
+
+`WorkbenchAction`, `WorkbenchResourceRow`, `WorkbenchIcon`, `WorkbenchSectionHeader` and toolbar groups remain narrow atoms under these contracts. `WorkbenchResourceRow` is not a feature-level collection owner: repeated resources are supplied through `WorkbenchResourceList`.
 
 ### 8.14 Primitive API laws
 
@@ -1022,6 +1226,8 @@ All Order-owned Workbench primitives obey the applicable laws:
 14. **Foundation-leaf containment:** approved leaves from §8.19 may render only inside the primitive slot that gives them context; they cannot create outer topology or a parallel visual grammar.
 15. **Specialized renderer containment:** CodeMirror/Markdown/raw evidence renderers own content mechanics only and consume the same design tokens/theme.
 16. **Closed extension:** a new reusable primitive, visual role or semantic tone requires DESIGN authority and permanent fitness coverage.
+17. **No structural escape hatch:** generic `ReactNode`/children content is permitted only at explicitly leaf-level content boundaries. A component that owns a hierarchy may not expose an unconstrained slot that lets a feature recreate that hierarchy, section system, collection grammar or responsive topology locally.
+18. **Physical cohesion:** when one production renderer owns multiple independently testable semantic presentation responsibilities, P7 decomposes it into the minimum same-layer component modules authorized by this P4 vocabulary instead of preserving a route-sized catch-all.
 
 ### 8.15 Canonical screen-construction grammar
 
@@ -1030,9 +1236,10 @@ The functional interaction classes in `GW-DOC-WORKBENCH-UX-V2 §13` map exactly:
 ```text
 Operational scan
   -> WorkbenchSurface
-     + WorkbenchSectionHeader as needed
-     + WorkbenchTable
-     + WorkbenchStatus / WorkbenchNotice / WorkbenchAction
+     attention = absent
+     material = WorkbenchSectionHeader as needed
+              + WorkbenchTable
+              + WorkbenchStatus / WorkbenchNotice / WorkbenchAction
 
 Form / configuration
   -> WorkbenchForm
@@ -1041,42 +1248,55 @@ Form / configuration
      + WorkbenchNotice / WorkbenchStatus / WorkbenchAction
 
 Document
-  -> WorkbenchSurface
-     attention = WorkbenchAttention
-     selector = optional WorkbenchSelector
-     material = specialized document/editor renderer
-     secondary detail = optional WorkbenchDisclosure
+  -> WorkbenchDocument as the one primary material
+     + document identity/currentness/action owned by WorkbenchDocument
+     + DESIGN-authorized supporting facts use WorkbenchFacts
+     + specialized document/editor renderer is the one content leaf
+     + optional genuine WorkbenchAttention only when the exact Document interaction owns current human attention
+     + repeated subordinate resources use WorkbenchResourceList; a single resource uses an explicit Action/link treatment rather than a one-item pseudo-list
+     + exact technical identity routes to WorkItem Context / Evidence
+     + no generic WorkbenchSelector / WorkbenchDisclosure / outer workflow wrapper
 
 Dialogue
-  -> WorkbenchSurface
-     attention = WorkbenchAttention
-     selector = optional WorkbenchSelector
-     material = WorkbenchDialogue(transcript, composer, state)
+  -> WorkbenchDialogue(transcript, activity?, relatedMaterial?, composer?, state?)
+     + no outer WorkbenchSurface / WorkbenchAttention wrapper
+     + current human input, processing/open continuation and bounded activity remain Dialogue-owned
+     + historical current-owner return is an explicit surrounding action treatment only when required by the exact historical-inspection contract
 
 Review
   -> WorkbenchReview
-     + optional WorkbenchSelector
-     + WorkbenchStatus / WorkbenchNotice
-     + WorkbenchDisclosure for technical detail
+     outer WorkbenchSurface / WorkbenchAttention = absent
+     + one WorkbenchReviewVerdict
+     + ordered WorkbenchReviewSection children for the DESIGN-declared review responsibilities
+     + WorkbenchFacts / WorkbenchResourceList / approved specialist leaves only inside the section that owns them
+     + WorkbenchStatus / WorkbenchNotice as semantic content inside the declared Review regions
      + WorkbenchAction for already-derived decisions
+     + exact technical identity routes to WorkItem Context / Evidence
+     + no arbitrary review-body hierarchy, selector/material-navigation or generic WorkbenchDisclosure slot
 
 Operational master/detail
   -> WorkbenchMasterDetail
      master = WorkbenchTable or compact scan
-     detail = WorkbenchSurface + WorkbenchAttention + selected material
+     detail = WorkbenchSurface
+              attention = WorkbenchAttention for the current task
+              material = selected task/attempt material
 
 Evidence
   -> WorkbenchSurface
-     + WorkbenchSectionHeader / WorkbenchAttention
-     + approved CodeBlock/raw-content leaf
+     attention = absent
+     material = WorkbenchSectionHeader + approved CodeBlock/raw-content leaf
 
 Terminal result
   -> WorkbenchSurface
-     + WorkbenchStatus
-     + result content/evidence/resources
+     attention = absent
+     material = WorkbenchResult
+                + product-facing result status/outcome
+                + ordered WorkbenchSection content
+                + WorkbenchResourceList where repeated resources exist
+                + permitted result action
 
 Compact context
-  -> WorkbenchContextPanel hosted only by WorkbenchLayout
+  -> WorkbenchContextPanel hosted only by WorkbenchWorkItemShell
 
 Task panel
   -> WorkbenchTaskPanel
@@ -1091,19 +1311,20 @@ Canonical application services resolve as:
 
 | Service/material | Required primitive composition |
 |---|---|
-| Work queue | `WorkbenchLayout -> WorkbenchSurface -> WorkbenchTable`; readiness/source diagnostics use `WorkbenchNotice` |
-| Create WorkItem/remediation | `WorkbenchTaskPanel -> WorkbenchForm` + Astryx field-owning controls; `WorkbenchField` only for a control without its own field shell |
-| Settings | `WorkbenchLayout -> WorkbenchSettingsLayout -> WorkbenchForm` + Astryx field-owning controls / `WorkbenchField` fallback + Status/Notice/Confirmation |
-| WorkItem shell | `WorkbenchLayout -> WorkbenchIdentity + WorkbenchRail + one primary composition + optional WorkbenchContextPanel` |
-| Work request/lifecycle document | `WorkbenchSurface -> WorkbenchAttention + optional WorkbenchSelector + document renderer` |
-| Active/historical STAGE Run | `WorkbenchSurface -> WorkbenchAttention + optional WorkbenchSelector + WorkbenchDialogue` |
-| Proposal / Readiness / Approval | `WorkbenchReview` (+ selector/disclosure/field where explicitly required) |
+| Work queue | `WorkbenchAppShell -> WorkbenchSurface(attention absent, material WorkbenchSectionHeader(level 1) + WorkbenchTable)`; readiness/source diagnostics use `WorkbenchNotice`; no WorkItem title/rail |
+| Create WorkItem/remediation | `WorkbenchAppShell` hosts the current destination and `WorkbenchTaskPanel -> WorkbenchForm` contains the transient creation/configuration task; Astryx field-owning controls are leaves and `WorkbenchField` is only for a control without its own field shell |
+| Installation Settings | `WorkbenchAppShell -> WorkbenchSettingsLayout -> WorkbenchForm` + field-owning controls / Field fallback + Status/Notice/Confirmation; repositories, accounts, shared skills |
+| Project configuration | `WorkbenchAppShell -> WorkbenchSettingsLayout -> WorkbenchForm` with one routed Project identity; Models, Workflows and References are exclusive Form/configuration screens, never WorkItem lifecycle screens |
+| WorkItem shell | `WorkbenchAppShell -> WorkbenchToolbar(WorkItem target hosting WorkbenchIdentity) + WorkbenchWorkItemShell(WorkbenchRail + one primary composition + optional WorkbenchContextPanel)` |
+| Work request/lifecycle document | direct `WorkbenchDocument` composition with DESIGN-authorized `WorkbenchFacts` and one specialized document/editor content leaf; where the selected/current Document interaction has genuine human attention, the Document owner may compose the one optional `WorkbenchAttention` region defined by its exact interaction contract; no generic `WorkbenchSelector` or outer workflow wrapper |
+| Active/historical STAGE Run | direct `WorkbenchDialogue`; current human-action feedback/composer/state remains Dialogue-owned, while historical current-owner return uses the one explicitly authorized attention/action treatment outside the transcript only when that return is genuinely current |
+| Proposal / Readiness / Approval / Acceptance | one direct `WorkbenchReview` primary composition built from one `WorkbenchReviewVerdict` plus DESIGN-declared `WorkbenchReviewSection` children; structured facts use `WorkbenchFacts`, repeated package/history/evidence access uses `WorkbenchResourceList`, Proposal mutation content uses the approved document-change specialist, exact technical identity routes to WorkItem Context/Evidence, and REQUIRED_INPUT in Readiness replaces Review with Dialogue for that turn; no arbitrary body hierarchy, selector/disclosure/outer `WorkbenchSurface`/`WorkbenchAttention` wrapper |
 | Implementation | `WorkbenchMasterDetail(master scan, detail WorkbenchSurface)` |
-| Run chronology | `WorkbenchTimeline` |
-| Evidence/raw material | `WorkbenchSurface` + approved raw-content leaf |
-| Complete/result | `WorkbenchSurface + WorkbenchStatus + result content` |
-| Context | `WorkbenchContextPanel` only through `WorkbenchLayout` |
-| Dirty/destructive confirmation | `WorkbenchConfirmation` |
+| Run chronology | `WorkbenchTimeline` owns named identity, controlled local selection fields, row slots, date labels, chronology scrolling and live anchor; features supply canonical event content and exact actions, not header or row hierarchy |
+| Evidence/raw material | one `WorkbenchSurface` with attention absent and `WorkbenchSectionHeader + approved raw-content leaf` in material; it replaces rather than nests inside the owning primary composition |
+| Complete/result | one `WorkbenchSurface` with attention absent and one `WorkbenchResult` in material; repeated resources use `WorkbenchResourceList` and semantic subsections use `WorkbenchSection` |
+| Context | `WorkbenchContextPanel` only through `WorkbenchWorkItemShell` |
+| Safety/confirmation | `WorkbenchConfirmation` with P3/DESIGN-derived `kind="safety" | "destructive"` |
 
 A feature/service therefore classifies its interaction under P3, chooses the fixed composition above, maps canonical state into generic primitive values, then supplies domain content. It does not design a new UI grammar.
 
@@ -1127,50 +1348,54 @@ DOM/CSS
 
 Examples:
 
-- `app.tsx` supplies application destination state to `WorkbenchLayout`, creation to `WorkbenchTaskPanel`, dirty navigation to `WorkbenchConfirmation` and toolbar utility state to `WorkbenchUtilityLink`; it does not import Drawer/AlertDialog directly.
+- `app.tsx` mounts the one `WorkbenchAppShell`, supplies its global toolbar and current application destination, routes creation to `WorkbenchTaskPanel`, dirty navigation to `WorkbenchConfirmation` and toolbar utility state to `WorkbenchUtilityLink`; no destination mounts another AppShell or application toolbar.
 - `WorkItemIdentityRow.tsx` maps identity/status/utilities to `WorkbenchIdentity`.
 - `WorkflowRail.tsx` maps reached/current presentation into `WorkbenchRail`.
-- `WorkflowStepFrame.tsx` maps already-derived attention into `WorkbenchAttention + WorkbenchSurface`.
-- `WorkflowMaterialSelector.tsx` maps Run/document/proposal/evidence choices into `WorkbenchSelector`.
+- `WorkflowStepFrame.tsx`, `WorkflowStepSummary`, `WorkflowStepIndex`, `PrimaryMaterialFrame` and `WorkflowMaterialSelector.tsx` are absent. Screen owners select and compose the canonical interaction class directly; no generic workflow-state/material adapter survives.
 - `ActivityWorkspace.tsx` / `ActivityComposer.tsx` map transcript/composer content into `WorkbenchDialogue`.
 - `RunEventTimeline.tsx` maps canonical event presentation into `WorkbenchTimeline`.
 - `ProposalReview.tsx`, `ReadinessWorkspace.tsx`, `SignoffReview.tsx` map review content into `WorkbenchReview`.
-- `ExecutionWorkspace.tsx` maps task/attempt scan into `WorkbenchMasterDetail`, detail into `WorkbenchSurface`, validation scan into `WorkbenchTable`, chronology into `WorkbenchTimeline`.
+- `ExecutionWorkspace.tsx` maps task/attempt scan into `WorkbenchMasterDetail`, current-task detail into one `WorkbenchSurface` with genuine current attention, validation scan into `WorkbenchTable`, and chronology into `WorkbenchTimeline`; explicit Evidence selection replaces the detail primary composition instead of nesting another surface.
 - `WorkItemContext.tsx` supplies content to `WorkbenchContextPanel`.
 - `CreateWorkItem.tsx`, `SettingsWorkspace.tsx` and `OpenCodeAccountSettings.tsx` map form/configuration semantics into `WorkbenchForm`; they render Astryx field-owning controls directly and use `WorkbenchField` only for a native/custom/third-party control without its own field shell.
-- technical/supporting detail uses `WorkbenchDisclosure`; semantic feedback uses `WorkbenchNotice`; semantic state uses `WorkbenchStatus`.
+- specifically named same-task expansion may use `WorkbenchDisclosure`; WorkItem technical inspection routes through `WorkItemContext` → `WorkbenchContextPanel`; Settings technical diagnostics route through one Settings inspection section; semantic feedback uses `WorkbenchNotice`; semantic state uses `WorkbenchStatus`.
 
 No feature/service adapter owns CSS establishing a primitive-owned layout/mechanic or chooses visual values outside `GW-DOC-WORKBENCH-THEME-V1`.
 
 ### 8.17 Complete production-renderer coverage audit
 
-The following matrix is exhaustive for the production TSX renderers present on the PR #59 design baseline. `main.tsx` is bootstrap only and is not a renderer contract. `http.ts`, `query-keys.ts`, `workbench-presentation.ts` and `markdown-source-formatting.ts` are non-rendering modules.
+The following matrix covers the PR #59 production TSX renderers plus the two explicitly planned S-05 Project-configuration adapters; those two entries are obligations, not claims that their files already exist. `main.tsx` is bootstrap only and is not a renderer contract. `http.ts`, `query-keys.ts`, `workbench-presentation.ts`, `markdown-source-formatting.ts` and the bounded `OpenCodeAccountControl.tsx` account query/presentation adapter are non-rendering modules.
 
 | Production renderer | Target UI-language coverage | Current mechanism specifically superseded where applicable |
 |---|---|---|
-| `app.tsx` | Layout, Toolbar, UtilityLink, TaskPanel, Confirmation, Notice/State + approved theme choice leaf | direct Drawer/AlertDialog and bespoke theme/account utility chrome |
-| `OpenCodeAccountControl.tsx` | UtilityLink + Status | native feature-styled button |
-| `SettingsWorkspace.tsx` | SettingsLayout + Form + Astryx field-owning controls / Field fallback + SectionHeader + Status/Notice + Confirmation + Action | bespoke settings sidebar/buttons/cards/form controls |
+| `app.tsx` | Layout, Toolbar with WorkItem-only title target and Project Configure link, UtilityLink, TaskPanel, Confirmation, Notice/State + theme choice leaf | second WorkItem header, direct Drawer/AlertDialog or bespoke utility chrome |
+| `SettingsWorkspace.tsx` | Installation Settings only: SettingsLayout + Form + field-owning controls / Field fallback + SectionHeader + Status/Notice + Confirmation + Action | bespoke settings sidebar/buttons/cards/form controls |
+| `ProjectConfigurationWorkspace.tsx` (S-05 new) | selected READY Project/root from application route, single Models/Workflows/References navigation with existing SettingsLayout, no editor-local Project picker | duplicate installation Settings editor or new Project registry |
+| `ProjectReferenceSettings.tsx` (S-05 new) | Project-only STAGE external-reference grant Form using existing OrderConfig expected-SHA mutation | global reference-root editor in RepositorySettings or separate writer |
+| `AgentInstructionsSettings.tsx` | shared Form/embedded MarkdownEditor editing behavior consumed separately by installation Skill library and Project Workflows; category/role peers and fieldGroups under D05.3/5, same whole-document expected-SHA custody | feature-owned selection/editor columns, repeat-row mechanics, operational MasterDetail in Settings, competing persistent navigation, nested sections, facts-first detail, fractional/clipped editor, duplicate form/Save and shadow instruction store |
 | `OpenCodeAccountSettings.tsx` | Form + Astryx field-owning controls / Field fallback + SectionHeader + Status/Notice + Confirmation + Action/ResourceRow | bespoke account rows/input styling and direct AlertDialog |
-| `CreateWorkItem.tsx` | Form + Astryx field-owning controls / Field fallback + Status/Notice + Action inside TaskPanel | raw feature-styled select/input/form spacing |
-| `WorkItemQueue.tsx` | Surface + Table + Status + Action | direct table grammar plus feature-owned responsive row styling |
-| `WorkItemWorkspace.tsx` | Identity + Rail + Confirmation + canonical primary composition | native workflow buttons, identity grid and direct AlertDialog |
-| `WorkflowStepFrame.tsx` | Attention + Surface only | generic side-index Layout/Drawer |
-| `PreSignoffStageWorkspace.tsx` | Selector + canonical Document/Dialogue/Review/Evidence composition | count-selected side index and bespoke supporting-context disclosure |
-| `ActivityWorkspace.tsx` | Dialogue + Status/Notice + Disclosure + Timeline + Action | bespoke dialogue heading/composer geometry and technical details |
+| `CreateWorkItem.tsx` | TaskPanel header/body/footer + Astryx field-owning controls / Field fallback + Status/Notice | raw feature-styled select/input/form spacing; Form actions inside Dialog body; local Technical-details disclosure |
+| `WorkItemQueue.tsx` | Surface + WorkbenchSectionHeader(level 1) + Table + Status + Action, with a single page heading | orphan screen-level `h3`, direct table grammar or feature-owned responsive row styling |
+| `WorkItemWorkspace.tsx` | WorkItem-owned title/editor/Context/Archive subtree portaled to Toolbar target + Rail/Confirmation + canonical primary material | duplicate identity row, generic current-owner Start banner, independently inferred rail command or native workflow buttons |
+| `WorkItemIdentityRow.tsx` | thin identity adapter -> `WorkbenchIdentity` inside the toolbar target | no standalone identity header, mutation or duplicated WorkItem title |
+| `WorkflowRail.tsx` | thin stage-label/marker/admitted-command adapter -> `WorkbenchRail` with independent Inspect/command controls | no eligibility decision, hidden mutation-on-select or own rail geometry |
+| `PreSignoffStageWorkspace.tsx` | direct canonical Document/Dialogue/Review/Evidence/State selection and composition; subordinate attempts/upstream/evidence use interaction-specific resources/actions only | generic workflow-step frame/summary; heterogeneous workflow-material selector; count-selected side index; duplicate Supporting-material/history disclosure |
+| `ActivityWorkspace.tsx` | Dialogue + Status/Notice + Timeline + Action; selected technical identity routes to Context | bespoke dialogue heading/composer geometry; local Technical-details disclosure |
 | `ActivityComposer.tsx` | Dialogue composer slot + approved Chat leaf + Notice/State | feature-level composer layout |
-| `RunEventTimeline.tsx` | Timeline + Status + Disclosure + ResourceRow/Action | bespoke ordered-list/event layout |
-| `DocumentWorkspace.tsx` | Surface + SectionHeader + Notice/State + Disclosure + Confirmation + MarkdownEditor | direct AlertDialog and bespoke technical state layout |
-| `MarkdownEditor.tsx` | specialized renderer inside Document composition; SectionHeader + Toolbar/Action + Disclosure + Status/Notice; approved Markdown/segmented leaves | bespoke toolbar/technical-details/dirty-state visual grammar |
+| `RunEventTimeline.tsx` | Timeline's named identity/selectionControls and event content slots + canonical status/icon and subordinate Action; exact event/proposal/evidence identity routes to existing Review/Context/Evidence | feature-authored header/row geometry, bespoke ordered-list/event card layout, crowded segmented controls, repeated status/action slabs; Timeline technical-details disclosure |
+| `DocumentWorkspace.tsx` | WorkbenchDocument + Facts + Notice/State + Confirmation + MarkdownEditor; technical identity routes to Context; no feature-local document-facts/aside composition | direct AlertDialog; bespoke local technical disclosure/state layout; screen-local fact/aside grammar |
+| `MarkdownEditor.tsx` | specialized renderer inside WorkbenchDocument content or D05.5 Settings Form as a content leaf (embedded mode delegates to the one form submit owner, no nested form); one compact editor-control region + Status/Notice + approved Markdown/segmented leaves; overflow-before-wrap formatting composition and direct control→canvas adjacency | bespoke multi-row toolbar; local Technical-details strip; unrelated band between editor controls and canvas |
 | `MarkdownSourceEditor.tsx` | specialized CodeMirror renderer consuming canonical tokens | editor-local colors/geometry outside token contract prohibited |
-| `ProposalReview.tsx` | Review + Status/Notice + Action + approved CodeBlock leaf | bespoke review headings/state blocks |
-| `ReadinessWorkspace.tsx` | Review + optional Selector + Status/Notice | generic WorkflowStepFrame composition |
-| `SignoffReview.tsx` | Review + Astryx field-owning approver control / Field fallback only if required + Status/Notice + Disclosure + Action + approved MetadataList leaf | generic side index and bespoke approval action/form layout |
-| `ExecutionWorkspace.tsx` | MasterDetail + Surface/Attention + Table + Timeline + Status/Notice + Disclosure + ResourceRow/Action | generic side index, bespoke validation matrix/task detail layout |
+| `ProposalReview.tsx` | Review + ReviewVerdict + ReviewSection + approved DocumentChangeView + Facts/Status/Notice + Action; raw unified diff is not the primary human review surface | bespoke review headings/state blocks; raw CodeBlock diff as the Review body |
+| `DocumentChangeView.tsx` | approved Proposal Review specialist: governed proposed-document content with visibly marked changed regions and secondary exact-diff inspection only | raw unified-diff primary body; independent Review shell; persistent proposal state/model |
+| `ReadinessWorkspace.tsx` | direct Review + ReviewVerdict + ReviewSection + Facts/ResourceList/Status/Notice; REQUIRED_INPUT replaces Review with Dialogue for that turn | generic WorkflowStepFrame composition; generic Readiness material selector; screen-local readiness section/grid grammar |
+| `AcceptanceWorkspace.tsx` | direct Review + ReviewVerdict + ReviewSection + Facts/ResourceList; current exact hold/recovery and read-only historical proof | nested Review, generic selector, manual QA acceptance, local state authority, synthetic validation or delivery |
+| `SignoffReview.tsx` | direct Review + ReviewVerdict + ReviewSection + Facts/ResourceList + approver control + Status/Notice + Action; technical identity routes to Context | generic side index; local/package/task Technical-details disclosures; bespoke approval section/card/action layout |
+| `ExecutionWorkspace.tsx` | MasterDetail + Surface/Attention + Table + Timeline + Status/Notice + ResourceList/Action; same-task validation expansion may use Disclosure; technical identity routes to Context/Evidence | generic side index; generic Technical-details disclosure; bespoke validation matrix/task detail layout |
 | `EvidenceViewer.tsx` | Surface + SectionHeader + State + approved CodeBlock leaf | bespoke section heading |
-| `TerminalResult.tsx` | Surface + Status + SectionHeader + ResourceRow + approved Markdown/CodeBlock/peer-view leaves | bespoke result status/heading grammar |
-| `WorkItemContext.tsx` | ContextPanel + Status/Notice + Disclosure + approved MetadataList leaf | bespoke context panel/technical disclosure |
-| existing `ui/src/primitives/*.tsx` | migrate/expand to exactly the closed §8.12 contracts | current primitive set is incomplete and WorkbenchLayout exports feature-visible responsive policy |
+| `TerminalResult.tsx` | Surface + WorkbenchResult + Section + ResourceList + Status + approved Markdown/CodeBlock/peer-view leaves | bespoke result status/heading/section/resource grammar |
+| `WorkItemContext.tsx` | ContextPanel + Section + Facts + Status/Notice + approved MetadataList leaf; selection-aware technical projection for document/Run/proposal/approval/task/execution identities | nested WorkItem Technical-details disclosure; feature-local technical inspector outside Context |
+| existing `ui/src/primitives/*.tsx` | implementation evidence only. The §8.12 responsibility vocabulary and closed APIs are authority; production modules exist only for responsibilities with authorized current consumers. | current primitive implementation may reveal useful capability or defects but may not define topology, geometry, responsive behavior, component API shape or preservation targets |
 
 Every production renderer added later must be added to this matrix (or its canonical successor) in the same DESIGN/P7 authority that introduces it. An unclassified production renderer is an architecture failure.
 
@@ -1197,15 +1422,17 @@ The closed primitive system does not require pointless one-line wrappers. The fo
 | Astryx `Theme` | root theme substrate only | mounted once at application root; feature modules do not create theme islands |
 | Astryx `Link` | pure application/document/external navigation inside the owning Toolbar/Identity/content slot | use link semantics for navigation rather than `WorkbenchAction`/Button; external-link safety/accessible labeling remain foundation-owned |
 | Astryx `SegmentedControl` / `TabList` | SegmentedControl for 2-5 peer modes such as theme or Edit/Preview/Split; TabList only where true tab/page navigation semantics are required | SegmentedControl is never workflow navigation; neither may alter outer topology |
-| Astryx `Selector` | exact substrate of `WorkbenchSelector` for subordinate single-material selection | owned only by `WorkbenchSelector` for this mechanic; `presentation="adaptive"` is fixed and feature code cannot substitute another overlay |
-| Astryx field-owning controls (`TextInput`, `TextArea`, `Selector`, `Typeahead`, `RadioList`, `MultiSelector`, etc.) | ordinary Form/configuration fields inside `WorkbenchForm` | use their native label/description/status contract; do **not** wrap them in `WorkbenchField`/`Field` |
+| Astryx `Selector` | exact substrate of `WorkbenchSelector` for subordinate single-material selection; also the controlled local peer/group field inside WorkbenchForm and Activity view/order fields inside WorkbenchTimeline | WorkbenchSelector alone owns single-material selection; the Form/Timeline owners compose their DESIGN-admitted local selectors using the public adaptive surface, not feature-authored overlay/selection mechanics |
+| Astryx `TextInput` | ordinary Form/configuration text fields inside `WorkbenchForm`; additionally, a DESIGN-declared text search/filter leaf inside an Operational-scan composition such as `SURF-QUEUE-001` | use native label/description/status semantics; operational search remains a leaf and cannot create toolbar/application chrome or filtering policy |
+| other Astryx field-owning controls (`TextArea`, `Selector`, `Typeahead`, `RadioList`, `MultiSelector`, etc.) | ordinary Form/configuration fields inside `WorkbenchForm` | use their native label/description/status contract; do **not** wrap them in `WorkbenchField`/`Field` |
 | Astryx `Field` via `WorkbenchField` | label/help/status shell around a native/custom/third-party control that has no field shell | exact label/description/status accessibility wiring remains foundation-owned |
 | native control where no suitable Astryx control exists | control slot inside `WorkbenchField` only | use only when native semantics are required or the catalog has no fit; no feature-owned styling |
 | Astryx `Markdown` | document/result rendering | readable measure/theme inherited from content owner |
-| Astryx `CodeBlock` | evidence/diff/raw code | bounded scrolling/theme inherited |
+| Astryx `CodeBlock` | evidence/raw code and optional secondary exact-diff inspection | bounded scrolling/theme inherited; raw diff is not the primary Proposal Review information design |
 | Astryx `MetadataList` | secondary/technical structured metadata | not primary workflow hierarchy |
 | Astryx `ChatLayout`, `ChatMessage`, `ChatMessageMetadata` and `ChatComposer` leaves | only inside `WorkbenchDialogue` | dialogue geometry/input policy remain Workbench-owned; provider-native/raw tool records are not rendered as Chat tool-call content |
 | CodeMirror via `MarkdownSourceEditor` | exact Markdown source editing | consumes canonical editor/color/type/focus tokens; no independent palette |
+| `DocumentChangeView` specialist | Proposal Review mutation content: render the proposed governed document in document context with changed regions visibly marked and enough unchanged context to understand the mutation; may expose the exact unified diff only as secondary inspection | consumes canonical Markdown/content tokens; derives no proposal authority/acceptance policy; does not create another Review shell or persistent document model |
 | semantic HTML (`section`, `p`, `dl`, `code`, lists, `a`) | content semantics and true external/document links inside primitive slots | no independent layout/color/type system; links use accent/link token + underline/focus grammar |
 
 Direct feature/service use of Astryx `Button/IconButton`, reusable status `Badge/Banner`, structural `AppShell/Layout/Drawer/Dialog`, material-selection `Selector`, or `AlertDialog` is not approved when the corresponding mechanic is owned by a Workbench primitive. Those Astryx components are the preferred **substrates inside the owning primitive**, not an alternate feature-level UI language. Field-owning controls and other §8.19 leaves remain direct leaves only within their authorized composition.
@@ -1232,14 +1459,14 @@ For the current step:
 
 1. mutation conflict/reconciliation requirement;
 2. required human input;
-3. pending proposal;
+3. exact stage decision or accepted publication settlement under P3 §21.9;
 4. current blocker/failure;
 5. active PROCESSING;
 6. OPEN continuation;
 7. current document;
 8. historical explicit selection.
 
-Historical selection can remain visible, but a compact current-attention surface remains visible and navigates directly to its owner. Only the highest-precedence current mutation action is rendered: failed/recovery ownership suppresses generic Start, and pending proposal disposition suppresses free-form continuation.
+Historical selection remains inspectable with exact current attention reachable. Unaccepted draft stays within current stage Dialogue; only accepted settlement, processing, stale authority or genuine recovery fences conflicting actions. Normal linked continuation projects processing, not human Continue.
 
 Run/provider plumbing is not a parallel primary information block. The Dialogue surface partitions the same ordered RunEvent chronology into three presentation planes:
 
@@ -1247,7 +1474,7 @@ Run/provider plumbing is not a parallel primary information block. The Dialogue 
 2. **Agent activity** — coordinator-owned bounded `AGENT_ACTIVITY_RECORDED` observations, rendered as supporting activity rather than chat;
 3. **Workflow/system** — proposals, conformance, completion/block/failure, evidence and other canonical workflow events.
 
-`WorkbenchDialogue` owns that composition. On wide layouts it keeps a stable conversation region plus a bounded supporting-activity region and an anchored composer. Medium/narrow layouts recompose activity subordinately without creating another navigation rail or hiding the conversation/composer. Provider session id, baseline/context hash and ordinary provider-process status remain inside Technical details. A provider admission/failure appears in primary only as the canonical human-facing blocker/failure.
+`WorkbenchDialogue` owns that composition. On wide layouts it keeps a stable conversation region plus a bounded supporting-activity region and an anchored composer. The supporting region accepts chronology through `activity` and optional related-resource content through `relatedMaterial`; Dialogue owns their bounded layout and the related-material heading. Medium/narrow layouts recompose activity subordinately without creating another navigation rail or hiding the conversation/composer. Provider session id, baseline/context hash and ordinary provider-process status remain inside the selected WorkItem's explicit Context inspection. A provider admission/failure appears in primary only as the canonical human-facing blocker/failure.
 
 A free-form composer is rendered only for OPEN interaction backed by a visible substantive agent message from that turn. An exact required-input question is itself the reply anchor.
 
@@ -1261,9 +1488,9 @@ Only an actual REQUIRED_INPUT interaction temporarily owns the primary action.
 
 Historical task selection is presentation state only.
 
-The Workbench derives current execution attention independently and renders it above/adjacent to the detail. Resume is attached to the current blocked task, never merely to `WorkItem.status === BLOCKED`.
+The Workbench derives current execution attention independently and renders it above/adjacent to the detail. Resume is attached to the exact selected current blocked task under P6 §18, independently of aggregate attention/status.
 
-The manual action is **Start current task** and calls only the exact WorkItem/task-scoped start command. The browser does not use the global scheduler `/api/tick` as a task-local control. Automatic/background scheduling remains a separate system mechanism over the same canonical task/run machinery.
+The existing scheduler automatically admits signed tasks and QA requests. Workbench renders actual processing and exact task-local recovery, not a normal Start task or global tick control.
 
 ## 10. Workflow feedback ownership
 
@@ -1286,8 +1513,8 @@ This directly removes the current duplicated `Workflow action failed` rendering 
 3. STAGE turn-result arrays are validated as one non-empty closed batch before persistence.
 4. provider turn batch + coordinator reaction + Run/WorkItem transition are one SQLite transaction where no filesystem effect intervenes.
 5. required-input request identity/null semantics are exact.
-6. lifecycle proposal role/current-stage/pending/open-turn invariants are exact, including durable `ADOPTION_IN_PROGRESS(P)` derivation from proposal-adoption intent before repository effect/disposition.
-7. source/lifecycle Save is forbidden while a Run is active.
+6. P6 §§10–12 exact linked draft head, stage outcome decision and durable effect/continuation admission use one canonical projection.
+7. source/lifecycle Save uses P6 §18 exact settled authoring fence, otherwise active effects exclude mutation.
 8. Start/Input/Cancel/Proposal/Resume/Sign-off re-check DB-decidable admission at their final transaction boundary.
 9. bounded automatic operational/semantic recovery remains derived from the exact existing action-key/RunEvent history; no retry/recovery entitlement field is added.
 10. current execution owner and validation boundary are derivable only from the current Approval/task/Run/current-candidate event chain; historical UI selection and stale validation events cannot become authority.
@@ -1295,7 +1522,7 @@ This directly removes the current duplicated `Workflow action failed` rendering 
 12. sign-off package/source/lifecycle-artifact GET paths perform no lifecycle/projection mutation.
 13. no new persistence/transport field/table is introduced for reached history, turn interaction, proposal-decision phase, recovery route, execution owner, validation boundary, observation coherence, current attention or rail state.
 14. STAGE producer and consumer bind the same closed complete-array grammar, including at most one final agent message and exactly one non-blank final agent message for every non-controlling turn.
-15. STAGE Cancel is invalid while proposal decision is PENDING or ADOPTION_IN_PROGRESS.
+15. STAGE Cancel settles the unaccepted head and refuses unsettled accepted intent under P6 §11.
 16. `AGENT_ACTIVITY_RECORDED` is one bounded coordinator-owned observational RunEvent with closed category/summary/resource bounds and cannot affect workflow semantics.
 17. post-provider Order STAGE-batch rejection records bounded admission evidence identifying stable rejection code and event tags without raw provider output.
 18. the browser manual execution command identifies the exact current WorkItem/task and returns its canonical BUILDER Run; global `/api/tick` is not the browser task command.
@@ -1321,7 +1548,7 @@ Extend the existing browser-safe owner with the complete closed workflow languag
 - recovery-disposition derivation using existing bounded execution policy/history;
 - canonical-observation coherence detection over the loaded canonical facts;
 - closed current-attention derivation;
-- the sole nine-stage workflow-rail projection.
+- the sole ten-stage workflow-rail projection.
 
 These are pure functions over canonical types/facts. No Zod schema, transport/persistence model, browser store or generic aggregate `WorkflowState` is added for any derived decision.
 
@@ -1357,7 +1584,7 @@ Retain all provider-native V2 shapes. Extend the existing shell boundary with be
 
 ### `src/daemon/execution.ts` / `src/daemon/coordinator.ts`
 
-Factor exact current-task start from global task discovery while preserving the same post-signoff task/Run reaction loop. The manual WorkItem/task command creates exactly the submitted canonical current task Run and immediately hands that already-running task to the existing coordinator loop asynchronously. Global automatic scheduling continues to discover eligible tasks exactly as before. Resume uses explicit current blocker/currentness admission and does not reconcile source implicitly. Every lifecycle return remains routed through core lifecycle policy.
+Factor exact current-task start from global task discovery while preserving the same post-signoff task/Run reaction loop. The manual WorkItem/task command creates exactly the submitted canonical current task Run and immediately hands that already-running task to the existing coordinator loop asynchronously. Global automatic scheduling uses the current admission/refill law in GW-DOC-CANONICAL-CONTRACTS §23. Resume consumes P6 §18's exact current-owner admission; it does not reconcile source implicitly. Every lifecycle return remains routed through core lifecycle policy.
 
 ### `ui/src/ActivityWorkspace.tsx` / dialogue adapters
 
@@ -1404,7 +1631,7 @@ Workflow mutations use one shared WorkItem-observation invalidation/refetch func
 
 Explicit historical selection is presentation state only and is never used as the source of current blocker/action ownership.
 
-`ActivityWorkspace.tsx` / `ActivityComposer.tsx` use the shared interaction derivation; Send is admitted only for OPEN or exact REQUIRED_INPUT, is suppressed while a lifecycle proposal awaits disposition, proposal/input/control states cannot coexist contrary to the P3 turn grammar, and mutation error ownership is singular.
+`ActivityWorkspace.tsx` / `ActivityComposer.tsx` consume the shared canonical interaction/admission decision under GW-DOC-CANONICAL-CONTRACTS §§10–11.1/18 and GW-DOC-WORKBENCH-UX-V2 §6; render the current draft and admitted dialogue together, including exact question identity. No component-owned admission rule; mutation error ownership is singular.
 
 ### Required same-layer UI decomposition
 
@@ -1413,41 +1640,38 @@ Current implementation evidence shows that `WorkItemWorkspace.tsx` contains seve
 The target ownership is:
 
 - `WorkItemWorkspace.tsx` — selected WorkItem workflow composition, subordinate canonical queries, dirty-buffer selection guard and step dispatch;
-- `WorkItemIdentityRow.tsx` — pure WorkItem adapter over `WorkbenchIdentity`; title/status/utilities and mutations/state are supplied by the parent, while three-group geometry remains primitive-owned;
+- `WorkItemIdentityRow.tsx` — pure WorkItem adapter over `WorkbenchIdentity`; title/editor/Context/Archive state and mutation handlers remain in its parent and the primitive renders as a compact in-toolbar grouping, never a separate three-column band;
 - `WorkflowRail.tsx` — pure adapter from the canonical `deriveWorkflowRail(...)` projection into `WorkbenchRail`; it owns labels/accessibility wiring only and contains no reach/current-marker policy;
-- `WorkflowStepFrame.tsx` — thin workflow adapter over `WorkbenchAttention` + `WorkbenchSurface`, with no independent structural layout behavior;
-- `WorkflowMaterialSelector.tsx` — thin domain adapter over `WorkbenchSelector` for Run/document/proposal/evidence material;
-- `ActivityWorkspace.tsx` / `ActivityComposer.tsx` — dialogue content/policy adapters over `WorkbenchDialogue`; transcript/composer geometry remains primitive-owned;
+- `WorkflowStepFrame.tsx` / `WorkflowMaterialSelector.tsx` — required absent; their generic workflow-summary/material-selection responsibilities are superseded and may not be recreated under another name;
+- `ActivityWorkspace.tsx` / `ActivityComposer.tsx` — dialogue content/admitted-interaction adapters over `WorkbenchDialogue`; transcript/composer geometry remains primitive-owned;
 - `RunEventTimeline.tsx` — RunEvent presentation adapter over `WorkbenchTimeline`;
 - Queue/Settings/Create/Account renderers remain cohesive feature/service adapters, but all structure/forms/status/notices/tables/overlays resolve through the §8.12 primitives and §8.17 matrix.
 
-This is not a new UI framework or controller layer. These modules remain ordinary functional React composition over canonical typed data and callbacks. Any new production module is added to the architecture fitness dependency map in the same implementation change.
+This is not a new UI framework or controller layer. These modules remain ordinary functional React composition over canonical typed data and callbacks. Establish actual semantic ownership and acyclic compiler-resolved dependency direction for necessary new modules in the same change and independently review the affected closure; no source registration or topology sensor applies.
 
 ### UI structural components
 
 `WorkItemIdentityRow.tsx` becomes a thin adapter over `WorkbenchIdentity`; feature CSS no longer owns the identity grid.
 
-`WorkflowStepFrame.tsx` loses the optional generic side-index/drawer responsibility and becomes a thin adapter over `WorkbenchAttention` + `WorkbenchSurface`.
+`WorkflowStepFrame.tsx`, `WorkflowStepSummary`, `WorkflowStepIndex`, `PrimaryMaterialFrame` and `WorkflowMaterialSelector.tsx` are deleted and remain absent. There is no compatibility replacement. Pre-signoff screen owners select Document/Dialogue/Review/Evidence/State directly from canonical material/interaction state; supporting attempts/upstream material use only the specifically authorized subordinate resource/timeline/action treatment. Active/historical dialogue uses `WorkbenchDialogue`; feature code supplies transcript/composer content but does not own anchored-composer geometry or responsive dialogue mechanics.
 
-Pre-signoff/Readiness use `WorkflowMaterialSelector` -> `WorkbenchSelector`; item count cannot alter primary columns. Active/historical dialogue uses `WorkbenchDialogue`; feature code supplies transcript/composer content but does not own anchored-composer geometry or responsive dialogue mechanics.
-
-Proposal, Readiness and Approval map into `WorkbenchReview`; they do not reuse a generic side-index simply because documents/tasks exist. Secondary technical/supporting detail uses `WorkbenchDisclosure`.
+Proposal, Readiness and Approval map into `WorkbenchReview`; they do not reuse a generic side-index simply because documents/tasks exist. Supporting package/history access uses the Review interaction’s explicit `WorkbenchResourceList`/Action treatment; exact technical identity routes through selected WorkItem Context/Evidence. `WorkbenchDisclosure` remains limited to specifically named same-task semantic expansion and is not a Review material-navigation or technical-inspection owner.
 
 Implementation maps into `WorkbenchMasterDetail`; feature code does not create its own persistent grid columns.
 
-`WorkbenchLayout` owns responsive outer topology/Context hosting; `WorkbenchContextPanel` owns the Context body/close affordance. `App.tsx` owns only the open/close boolean and supplies a true toggle.
+`WorkbenchAppShell` owns application-global toolbar/topology, including the selected WorkItem's portal-hosted identity; `WorkbenchWorkItemShell` owns only the selected WorkItem's rail/primary/Context placement and consumes the single responsive-class owner. `WorkbenchContextPanel` owns only the Context body/close affordance. `WorkItemWorkspace.tsx` owns the Context open/close boolean and supplies a true toggle. No deleted `WorkbenchLayout` responsibility survives as a hidden compatibility owner.
 
 Dirty/destructive navigation confirmation uses `WorkbenchConfirmation`; the navigation guard owns the policy/state while the primitive owns modal interaction mechanics.
 
-Queue uses `WorkbenchTable` and `WorkbenchNotice`; Create WorkItem uses `WorkbenchTaskPanel -> WorkbenchForm` plus field-owning Astryx controls (or `WorkbenchField` only where required); Settings uses the same field rule inside `WorkbenchSettingsLayout`; account utility entry uses navigation-only `WorkbenchUtilityLink`.
+Queue uses `WorkbenchTable` and `WorkbenchNotice`; Create WorkItem uses `WorkbenchTaskPanel -> WorkbenchForm` plus field-owning Astryx controls (or `WorkbenchField` only where required); Installation Settings and Project configuration use the same field grammar inside `WorkbenchSettingsLayout`; account utility entry uses navigation-only `WorkbenchUtilityLink`.
 
 ### UI attention/presentation cleanup
 
-The current `Supporting context` disclosure is removed from the leading primary position in pre-signoff activity/document surfaces and is represented through the subordinate material selector/secondary access defined in §8.5.
+The current `Supporting context` disclosure is removed from the leading primary position in pre-signoff activity/document surfaces and is represented only through the interaction-specific subordinate resource/timeline/action access defined in §8.5; no generic material selector or disclosure lane is created.
 
-The current prominent `OpenCode session` block in `ActivityWorkspace` is removed from primary composition. Canonical workflow interaction state owns the visible status; provider diagnostics remain Technical details/evidence unless they are the active blocker.
+The current prominent `OpenCode session` block in `ActivityWorkspace` is removed from primary composition. Canonical workflow interaction state owns the visible status; provider diagnostics remain Context/Evidence-owned unless their human-readable condition is the active blocker.
 
-`WorkflowStepSummary` renders one current action owner only. A retryable failed Run must not simultaneously expose both generic Start and Retry controls for the same stage.
+The owning interaction renders at most one current mutation action at a time, using §4.10's recovery selection/confirmation when applicable. Suppress generic Start and inapplicable input at linked recovery; no deleted workflow-summary owner may be recreated to arbitrate actions.
 
 Implementation validation presentation is sparse/current-state-first as defined in §8.8; a full empty V0–V7 matrix is not rendered before validation begins.
 
@@ -1485,7 +1709,8 @@ A lower step must not compensate for a missing higher step.
 The following current mechanisms are superseded and must disappear from the compliant implementation:
 
 - content-count-driven `meaningfulObjectCount >= 2` selection of a persistent step rail;
-- the optional persistent `start`/side-index slot and associated drawer responsibility in the generic `WorkflowStepFrame`;
+- the complete generic `WorkflowStepFrame` / `WorkflowStepSummary` / `WorkflowStepIndex` / `PrimaryMaterialFrame` composition family;
+- the generic `WorkflowMaterialSelector` heterogeneous Run/document/proposal/evidence adapter;
 - use of the queue-list WorkItem snapshot as the selected WorkItem's current canonical observation;
 - ordinal `selectedStage < currentStage` reached-history logic;
 - `Run.status`-only human-input/continuation admission;
@@ -1514,7 +1739,9 @@ P7 must not solve these failures by:
 - adding `useEffect` synchronization between competing workflow-state derivations;
 - adding duplicate queries whose purpose is to reconcile disagreement between UI owners;
 - weakening or deleting browser assertions that expose geometry, action-ownership or state-convergence defects;
-- retaining two composition systems and selecting between them by stage/status/content count.
+- retaining two composition systems and selecting between them by stage/status/content count;
+- preserving a removed design-bearing API through deprecated props, translation adapters, compatibility wrappers, hidden DOM, feature flags, always-false branches or CSS shims;
+- widening a primitive API because a legacy consumer no longer compiles after the superseded responsibility is removed.
 
 If implementation discovers that the target ownership/topology in §§4–12 cannot be realized without changing canonical state meaning, public contracts or dependency direction, execution returns to DESIGN. It does not invent an implementation-layer workaround.
 
@@ -1635,9 +1862,9 @@ The UI remediation is structurally complete only when all of the following are t
 
 **Realizes:** `GW-FR-218-SPACE-CLASS-CONSISTENCY`, `GW-FR-220-PRESIGNOFF-CONTINUITY`, `GW-FR-221-READINESS-REVIEW-HIERARCHY`, `GW-FR-222-APPROVAL-REVIEW-HIERARCHY`, `GW-FR-223-IMPLEMENTATION-MASTER-DETAIL`, `GW-FR-225-RESPONSIVE-SEMANTIC-CONTINUITY`, `GW-FR-230-CLOSED-WORKBENCH-INTERACTION-GRAMMAR`.
 
-**Required behavior:** every rendered Order Workbench service is built from the complete closed primitive vocabulary in §8.12 according to §8.15. Feature/content owners may supply domain content and §8.19 leaves inside primitive slots, but reusable Workbench structure/interaction/visual semantics remain primitive-owned.
+**Required behavior:** every rendered Order Workbench service is built from the complete closed primitive vocabulary in §8.12 according to §8.15. Feature/content owners may supply domain content and §8.19 leaves inside primitive slots, but reusable Workbench structure/interaction/visual semantics remain primitive-owned. Semantic slots retain their declared meaning: `WorkbenchSurface.attention` is optional and may contain only the interaction class's genuine current-attention composition.
 
-**Acceptance:** architecture fitness rejects bypass of shell/toolbar/utility/identity/rail/surface/attention/form/selector/dialogue/review/master-detail/Context/task-panel/settings/status/notice/table/timeline/disclosure/confirmation mechanics, rejects undeclared screen grammars, and requires any new primitive to arrive with DESIGN authority plus permanent fitness coverage.
+**Acceptance:** architecture fitness rejects bypass of shell/toolbar/utility/identity/rail/surface/attention/form/selector/dialogue/review/master-detail/Context/task-panel/settings/status/notice/table/timeline/disclosure/confirmation mechanics, rejects undeclared screen grammars, rejects a primary interaction composition nested inside another primary composition, rejects use of the optional attention slot as a generic heading/top-content slot, and additionally rejects generic local Technical-details/Supporting-material-history disclosure owners, adjacent/nested disclosure stacks, TaskPanel implementations without header/body/footer action ownership, and Markdown editor compositions that insert unrelated bands between controls and canvas. Queue/Review/Evidence/Terminal-result renderers must remain free of an outer attention band unless P3 is explicitly amended to give that interaction class such ownership. Review verdict/currentness, ordered `WorkbenchReviewSection` content and decisions remain inside `WorkbenchReview`, with no arbitrary body hierarchy; Proposal Review, Readiness and Approval may not be wrapped in `WorkflowStepFrame -> WorkbenchSurface -> WorkbenchAttention`. Any new primitive requires DESIGN authority plus permanent fitness coverage.
 
 ### GW-TR-095-WORKBENCH-RENDERER-COVERAGE
 
@@ -1653,7 +1880,7 @@ The UI remediation is structurally complete only when all of the following are t
 
 **Required behavior:** every closed §8.12 primitive and §8.19 approved leaf/specialist consumes the canonical visual/theme language owned by `GW-DOC-WORKBENCH-THEME-V1`; feature/service adapters cannot recreate primitive styling or bypass the canonical theme owner.
 
-**Acceptance:** renderer coverage plus theme/component-parity fitness proves one visual language across all services and themes; a new component responsibility or visual role cannot be introduced in feature/P7 code without the owning P4 authority being amended.
+**Acceptance:** renderer coverage plus theme/component-parity fitness proves one visual language across all services and themes; technical inspection resolves through the singular Context/Settings-diagnostics owners; modal anatomy and editor-toolbar composition are invariant across consumers; a new component responsibility, disclosure lane or visual role cannot be introduced in feature/P7 code without the owning P4 authority being amended.
 
 ### GW-TR-097-CLOSED-WORKFLOW-STATE-ALGEBRA
 
@@ -1667,7 +1894,7 @@ The UI remediation is structurally complete only when all of the following are t
 
 **Realizes:** `GW-FR-205-MONOTONIC-REACH-HISTORY`, `GW-FR-206-CURRENT-ATTENTION-PRECEDENCE`, `GW-FR-215-STABLE-WORKFLOW-RAIL`, `GW-FR-224-TERMINAL-RESULT-PRIMACY`, `GW-FR-233-CANONICAL-WORKFLOW-RAIL-PROJECTION`.
 
-**Required behavior:** one pure `deriveWorkflowRail` projection produces all nine ordered rail states from canonical reach/current-attention/recovery facts plus presentation-local selection. UI code may format but cannot reinterpret reach/current markers; rail output is never consumed by command admission.
+**Required behavior:** one pure `deriveWorkflowRail` projection produces all ten ordered rail states from canonical reach/current-attention/recovery facts plus presentation-local selection. UI code may format but cannot reinterpret reach/current markers; rail output is never consumed by command admission.
 
 **Acceptance:** fixtures covering forward progress, R3/execution return, required input, proposal decision/adoption, processing, block/recovery, stale authority and completion produce exactly one CURRENT item and exactly one current-stage marker; historical/unreached items never carry current operational markers.
 
@@ -1678,7 +1905,7 @@ The UI remediation is structurally complete only when all of the following are t
 
 **Required behavior:** every Order-owned primitive follows §8.12.1 against the exact pinned Astryx contract recorded in `GW-DOC-EXTERNAL-FACTS`: a suitable Astryx component owns its low-level interaction/accessibility/state/theme mechanics, Order owns the narrower product-semantic wrapper/composition, and supported props/public tokens are exhausted before custom CSS or raw mechanics.
 
-**Acceptance:** the primitive-to-foundation mapping is mechanically covered; architecture/browser tests reject feature bypass of the semantic owner, raw reimplementation of a suitable foundation mechanic, private/internal Astryx selector/token dependencies, Button-for-navigation misuse, nested/incorrect modal-drawer patterns, Field double-wrapping, multiple-primary-command views, badge saturation, and feature-selected overlay substitution for `WorkbenchSelector`, and misuse of SegmentedControl/Stepper for the nine-stage workflow rail. Intentional Order divergences in §8.12.1 remain explicit and tested.
+**Acceptance:** the primitive-to-foundation mapping is mechanically covered; architecture/browser tests reject feature bypass of the semantic owner, raw reimplementation of a suitable foundation mechanic, private/internal Astryx selector/token dependencies, Button-for-navigation misuse, nested/incorrect modal-drawer patterns, Field double-wrapping, multiple-primary-command views, badge saturation, and feature-selected overlay substitution for `WorkbenchSelector`, and misuse of SegmentedControl/Stepper for the ten-stage workflow rail. Intentional Order divergences in §8.12.1 remain explicit and tested.
 
 
 ## 14. Permanent verification
@@ -1687,7 +1914,7 @@ The UI remediation is structurally complete only when all of the following are t
 
 Table-driven core tests enumerate every row of:
 
-- `GW-DOC-WORK-LIFECYCLE-V1 §2.2`;
+- `GW-DOC-WORK-LIFECYCLE §2.2`;
 - `GW-DOC-WORKBENCH-UX-V2 §21.1-§21.8`.
 
 For each state/event pair the test proves either exactly one expected transition or explicit rejection.
@@ -1737,7 +1964,7 @@ Browser tests prove all `GW-DOC-WORKBENCH-UX-V2 §23` certification scenarios, i
 - stable Implementation master width;
 - Readiness/Approval review hierarchy without generic side-index dominance;
 - explicit open **and close** Context behavior;
-- wide identity-row three-group geometry;
+- merged toolbar with one WorkItem title/editor, Context/Archive and global utilities without a second identity row, and ten independently accessible stage Inspect/admitted-command targets;
 - Dialogue transcript/composer geometry remains stable across active/historical state and wide/medium/narrow recomposition; absence of an admissible composer does not create another screen topology;
 - dirty/destructive confirmation uses one accessible modal mechanic with focus return and leaves the underlying primary screen mounted;
 - every P3 primary interaction class and auxiliary class is exercised through its §8.15 canonical primitive composition;
@@ -1745,15 +1972,15 @@ Browser tests prove all `GW-DOC-WORKBENCH-UX-V2 §23` certification scenarios, i
 - Light/Dark/System certification follows `GW-DOC-WORKBENCH-THEME-V1` and verifies normal/current/selected/info/success/warning/danger/focus roles without state meaning changing;
 - form labels/help/errors, status/notices, operational tables, timeline rows, disclosure and task-panel/confirmation interaction are visually and keyboard consistent across representative services;
 - Astryx-backed primitives preserve the pinned foundation behavior: one primary action, focus-retaining loading/disabled actions, correct field ownership, visible Drawer close/focus return, Dialog form-dismissal safety, AlertDialog pending-action behavior, sparse Badge use and non-duplicated Banner announcements;
-- lifecycle rail certification proves it is neither SegmentedControl nor Stepper and still exposes all nine canonical stages accessibly;
-- typography/readable measures, compact control/row density and focus indicators remain within `GW-DOC-WORKBENCH-THEME-V1` token roles at wide/medium/narrow widths;
+- lifecycle rail certification proves it is neither SegmentedControl nor Stepper and still exposes all ten canonical stages accessibly;
+- one true page/WorkItem `h1` and subordinate headings through `WorkbenchSectionHeader` with an explicit semantic level, preserving typography/readable measures, density and focus indicators under `GW-DOC-WORKBENCH-THEME-V1` at wide/medium/narrow widths;
 - responsive continuity with no page-level horizontal overflow for current action/identity.
 
 ### 14.6 Architecture fitness
 
-For the Workbench V2 P7 transition, `tests/architecture.test.ts` is immutable `VERIFICATION_MATERIAL` because `pontivus-order.toml [verification.architecture].materialRefs` includes that exact path. The signed candidate must not modify it. The existing `architecture` gate continues to execute that baseline sensor unchanged. The required **new** Workbench-specific dependency-map registration, primitive/renderer completeness and forbidden-mechanic assertions below are implemented in the already-existing `tests/certification.test.ts` and exercised by the required `test` gate in the same cumulative implementation. This satisfies the architecture-preserving module-registration requirement of `GW-DOC-TECHNICAL-ARCHITECTURE` without treating a signed verification source as candidate change surface. Neither gate may be removed, waived or weakened; tests must reject omissions/bypasses rather than merely assert that new files exist.
+Workbench architecture fitness is established by compiler-resolved dependency review and independent semantic review against the functional pyramid. A physical source arrangement, module registration, import allowlist or source-location assertion is an implementation decision, not an architectural invariant, and no source-topology sensor applies. Verification material bound by an Approval is immutable under that Approval and may not be weakened merely to make a candidate pass. Verification must reject omissions or bypasses of genuinely required contracts rather than assert that a file or selector exists; a historical internal source inventory is not such a contract.
 
-Permanent sensors prove:
+Independent semantic review establishes:
 
 - no new DTO/view-model/domain-copy family;
 - no browser workflow store;
@@ -1764,7 +1991,7 @@ Permanent sensors prove:
 - rail reach/current-marker semantics are referenced only from the authorized `deriveWorkflowRail` projection; UI adapters do not recalculate them;
 - GET handlers cannot call known reconcile/materialization mutation functions;
 - ordinal reached-history comparison is absent from production Workbench code;
-- the generic step frame has no content-count-dependent persistent side-index slot;
+- the generic `WorkflowStepFrame` / `WorkflowStepSummary` / `WorkflowStepIndex` / `PrimaryMaterialFrame` and `WorkflowMaterialSelector` owners are absent, and permanent fitness rejects any renamed/aliased equivalent or persistent generic side-index/material-navigation responsibility;
 - one dedicated selected WorkItem query (not the queue list) owns current WorkItem observation; shared-query secondary consumers cannot become competing workflow-policy/current-attention owners;
 - Workbench responsive structural breakpoints are singular/consistent across JS and CSS;
 - Workbench feature/service renderers do not import foundation mechanics already owned by §8.12; the owning primitive is the only reusable bridge to `AppShell/Layout/Drawer/Dialog/AlertDialog/Button/IconButton/Banner/Badge/Table/List` mechanics, while explicitly approved field/content leaves remain allowed under §8.19;
@@ -1798,15 +2025,15 @@ This design does not authorize:
 The minimum implementation is to make the existing canonical state and event stream actually obey the P3 state machine and to make the Workbench derive from that state consistently.
 
 
-## 16. Authority-driven 0.6.0 Workbench closure
+## 16. Permanent Workbench closure constraints
 
-This section records the P4 consequences of the fresh 0.6.0 functional package without replacing the closed Workbench architecture above.
+This section records binding P4 consequences that remain invariant across releases. Release/campaign migration state, current-file dispositions and execution sequencing belong to the governed WorkItem DESIGN/PLAN/campaign artifacts and must not be projected into this canonical architecture owner.
 
 ### 16.1 Current attention survives historical/supporting selection
 
 The canonical current-attention owner remains the pure resolver defined by `GW-TR-089-CURRENT-ATTENTION-OWNERSHIP`. Explicit workflow/document/history selection affects inspected material only.
 
-When an explicit selection is not the current attention owner, the step summary must retain one compact current-attention block containing the exact current owner, human-facing reason/question/status and direct action to return to that owner. Selecting that action changes only inspection selection; it does not invent workflow state.
+When an explicit selection is not the current attention owner and current work genuinely requires human action, the selected interaction must preserve one concise visible signal containing the human-facing reason/question and a direct action to return to the exact current owner. Document may use its authorized optional `WorkbenchAttention`; Dialogue keeps current interaction state inside `WorkbenchDialogue` and uses only the explicitly authorized surrounding return treatment for historical inspection; Review remains a direct Review composition. No generic step-summary owner or status tuple is recreated. Selecting the return action changes only inspection selection; it does not invent workflow state.
 
 The browser must not clear legitimate explicit selection merely because polling discovers new attention. It must also never make the new attention unreachable.
 
@@ -1831,17 +2058,44 @@ A new exact required-input request receives one focus transition keyed by its `R
 
 - Create renders **Concerns**, not “Concern IDs”.
 - Linked remediation fixes Project to the parent project and does not render an editable cross-project selector.
-- App-level queue state owns archive inclusion, project and search filtering as one derivation before rows reach `WorkItemQueue`.
+- App-level queue state owns archive inclusion, project and search filtering as one derivation before rows reach `WorkItemQueue`. Show archived exposes the existing exact WorkItem route as well as the admitted Restore action. The marker governs queue inclusion, not lifecycle authority (P6 §34.1 and GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM §14.2); do not make otherwise lawful current actions unreachable because a valid marker was added externally. Restore remains subject to §34.3, including active-Run and signed-stage refusal.
 - Documentation Git confirmation lists the exact changed governed paths from the already-loaded canonical Git-status projection before operator confirmation.
 
 ### 16.5 Renderer and theme certification owner
 
 The canonical renderer-to-primitive matrix in §8 remains the sole renderer classification.
 
-Because `tests/architecture.test.ts` is itself the `architecture` gate's signed verification material, 0.6.0 does not authorize an implementation task to mutate that file. Permanent exhaustive renderer coverage is added to the ordinary `test` gate through `tests/certification.test.ts`: it enumerates production Workbench renderers and proves bidirectional coverage against the canonical matrix/successor, including `ActivityComposer.tsx`.
+Renderer and theme conformance is established against the canonical renderer-to-primitive matrix in §8 by semantic review and the current functional, presentation and integration verification boundaries. A historical physical source inventory — including a former exhaustive renderer-coverage source-certification suite — is not an architectural invariant and does not own this proof. Verification material bound by an Approval is immutable under that Approval and may not be weakened merely to make a candidate pass.
 
 Browser certification extends the existing scenario matrix rather than creating a second UX test system:
 - scenario 41 proves kind-specific Research information for CHANGE/DEFECT/INVESTIGATION/AUDIT and preserved Change-vs-Defect downstream obligations;
 - scenarios 26 and 33-36 exercise representative Queue/Create/Settings/document/dialogue/review/Execution/evidence/result/Context/overlay semantic roles under System, Light and Dark activation.
 
 No feature-local visual baseline or screenshot-as-authority mechanism is introduced.
+
+### 16.6 Canonical foundation ownership boundary
+
+The §8.12 responsibility vocabulary, §8.13 closed semantic APIs and the renderer matrix are canonical authority. Files under `ui/src/primitives/**`, shared stylesheet declarations and consuming JSX are implementation evidence only; they never become preservation targets by existence.
+
+The foundation has three invariant ownership classes:
+
+- **design-bearing composition responsibilities** — primitives whose APIs/markup choose topology, hierarchy, density, responsive form, recurring alignment, interaction mechanics or whole-region state. Their consumers are explicitly allowlisted and their semantic slots remain closed;
+- **narrow semantic adapters** — Action, Disclosure, Field, Icon, Notice and Status remain narrow adapters over the pinned foundation and may not acquire screen, workflow, technical-inspection or responsive ownership;
+- **specialized content leaves** — Markdown, code/evidence and other §8.19 leaves render content only inside the owning composition and cannot establish another Workbench grammar.
+
+No responsibility is instantiated speculatively. When no current authorized consumer exists, the corresponding production module may be absent. Reintroducing a module for a responsibility with no authorized consumer, adding a new semantic slot, or creating another recurring responsibility requires upstream DESIGN/P4 authority rather than a compatibility or convenience implementation.
+
+The application foundation has exactly one `WorkbenchAppShell`, one selected-WorkItem `WorkbenchWorkItemShell` and one structural responsive-class owner. Generic workflow frame/summary/index/material-selector responsibilities remain absent. A consuming screen composes directly into its authorized Document / Dialogue / Review / Evidence / State / MasterDetail / Terminal interaction class and may not recreate deleted generic ownership under another name.
+
+Conformance is permanent rather than migration-specific:
+
+1. architecture fitness proves the closed primitive API shape, required-absent generic responsibilities, exact production-consumer allowlists and singular shell/responsive/technical-inspection owners;
+2. compile/type failures caused by a removed invalid API are compliance signals and must be corrected in the consumer rather than hidden by aliases, wrappers, prop translators, hidden DOM, dual paths, feature flags or CSS shims;
+3. recurring primitive/token/shell/hierarchy/disclosure/theme/responsive defects are corrected at the canonical foundation owner rather than patched locally in one screen;
+4. browser/certification assertions encode authority-defined semantics and negative invariants, not historical implementation copy or source-string literals;
+5. rendered evidence is acceptance evidence only and never becomes screenshot-as-authority or a preservation baseline;
+6. typography/density fitness compares foundation role tokens, computed font size/line-height/weight and vertical region bounds across distinct services in Light/Dark/System; a conforming role cannot be visually redefined by a feature selector, and a clipped/hidden human decision is never proof of compactness.
+
+The application-global shell owns the globally visible active saved OpenCode-account status/quick-access affordance required by `GW-FR-073-OPENCODE-ACCOUNT-VISIBILITY`. That affordance routes management to the one Settings owner; it is not itself account-management UI. Repository/account/Skill-library management stays in Installation Settings; productive model/workflow/reference configuration belongs to the selected Project destination.
+
+`RunEventTimeline.tsx` is the one shared chronology presentation adapter over `WorkbenchTimeline`; consuming workflow surfaces do not create or claim a second chronology implementation owner.

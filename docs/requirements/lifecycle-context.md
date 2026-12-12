@@ -2,7 +2,7 @@
 
 **Status:** Binding design standard
 **Canonical concern ID:** `GW-DOC-LIFECYCLE-CONTEXT`  
-**Versioned concern ID:** `GW-DOC-LIFECYCLE-CONTEXT-V2`  
+**Versioned concern ID:** `GW-DOC-LIFECYCLE-CONTEXT-V4`  
 
 ## 1. Purpose
 
@@ -98,7 +98,7 @@ Before invoking an agent, Order resolves:
 
 Concern applicability is resolved before authority projection according to [GW-DOC-TECHNICAL-ARCHITECTURE](../architecture/technical-architecture.md). Concerns are project-defined applicability metadata and do not create separate workflows.
 
-Authority applicability is deterministic. Every explicit `AuthorityRef` is first resolved by exact lookup through the validated project `pontivus-order.toml [refs]` map owned by [GW-DOC-CANONICAL-CONTRACTS §14](../contracts/canonical-contracts.md). A missing mapping is incomplete context; agents never search prose or infer the source of an identifier.
+Authority applicability is deterministic. Mandatory Order kernel, inherited defaults, exact schema pins and current integration law resolve only against the admitted Order distribution catalog. Project concern sources, precedence, overrides/extensions and R2 REFERENCE/DELTA owners resolve only through the validated target manifest and repository. Explicit stage/task refs resolve through the exact project binding when declared, otherwise through an exact admitted and applicable Order catalog binding. Preserve selection purpose until source resolution; a project alias cannot satisfy a mandatory Order pin, and the same spelling from both origins must not collapse. An invalid project binding never falls back. Unresolved or ambiguous authority is incomplete context; agents never search prose or infer a source. The carrier and exact closure law are owned by `GW-DOC-CANONICAL-CONTRACTS`.
 
 The applicable source set is the union of:
 
@@ -137,17 +137,17 @@ A prompt cannot compensate for an invalid context package.
 
 ### Interactive stage runs
 
-R1, R2, DESIGN and PLAN may execute as bounded interactive Runs.
+R1, R2, DESIGN, PLAN and R3 may execute as bounded interactive Runs. Current authoring and progression are human-led. The human refines the draft through dialogue and explicitly accepts its exact output and proposed typed outcome before conformance/promotion; R3 proposes only its own output and recommendation. Internal linked continuation retains exact admitted feedback, draft and decision lineage; independent attempts do not inherit abandoned dialogue/proposals. GW-DOC-CANONICAL-CONTRACTS §§10–12/18 owns decision, publication and invocation law.
 
 Interactive conversation does not become canonical authority.
 
 When user input supplied through an interactive Run changes an authority artifact, Order must:
 
-1. represent the change as an explicit artifact proposal;
-2. require explicit adoption into the canonical repository artifact;
-3. record the resulting ArtifactRef;
+1. represent the change as the current working draft, without writing during refinement;
+2. require exact human stage acceptance for lifecycle output or distinct permanent-authority consent for governance;
+3. publish only accepted bytes and record the ArtifactRef, or prove unchanged accepted material without a write;
 4. invalidate affected downstream conformance;
-5. re-resolve stage context before the next productive agent turn.
+5. internally re-resolve stage context before the next entitled turn.
 
 The governed Markdown workbench adds one distinct **direct human-authoring ingress** for the exact Markdown surfaces owned by `GW-DOC-MARKDOWN-WORKBENCH-V1`. When the operator explicitly edits an authorized WorkItem/R1/R2/DESIGN/PLAN Markdown document and presses Save against its current expected hash, that Save is itself the explicit canonical human mutation action. It does not create a synthetic artifact-proposal RunEvent. The write does not confer conformance: while the WorkItem is still an unprogressed IDEA, a WorkItem-source save remains IDEA because only explicit Start Research may cross IDEA -> R1; once the WorkItem has progressed beyond IDEA, a material WorkItem-source save follows the canonical source-freshness return to R1. An R1/R2/DESIGN/PLAN artifact save returns the WorkItem to that artifact's already-reached owning stage. Such progressed-source/artifact edits invalidate affected downstream conformance/readiness and require normal stage re-resolution before progression. R3, signed/execution material, unrelated project authority, candidate code/evidence and runtime state remain outside this direct-edit ingress.
 
@@ -209,13 +209,14 @@ The canonical cross-step WorkItem transition relation remains owned by `GW-DOC-W
 - root cause/producing boundary;
 - affected execution path;
 - relevant authority;
-- whether the issue is confirmed, disproven, duplicate, already satisfied, blocked, or needs a decision.
+- whether evidence confirms, contradicts, duplicates or shows prior satisfaction of a claim, and which factual questions remain unresolved. These are **advisory factual findings**, not authority to dismiss a `CHANGE`/`DEFECT`, change its intended work, or choose a terminal lifecycle outcome.
 
 **Must not decide:**
 
 - new product behavior;
 - architecture;
-- implementation solution.
+- implementation solution;
+- whether a human-authored `CHANGE`/`DEFECT` WorkItem should stop, be archived, be skipped or jump to a terminal state. Those are operator decisions, never R1 agent outcomes.
 
 **Produces:**
 
@@ -223,15 +224,15 @@ The canonical cross-step WorkItem transition relation remains owned by `GW-DOC-W
 - evidence references;
 - authority references;
 - unresolved factual questions;
-- R1 verdict.
+- factual R1 assessment for human review, with no Change/Defect dismissal direction.
 
-**Promotion requirement:** factual claims are evidence-backed and do not contradict higher authority.
+**Promotion requirement:** factual claims are evidence-backed, do not contradict higher authority, and an exact current human ACCEPT governs any lawful completion. For Change/Defect the only new successful R1 progression outcome is `CONFIRMED`; other assessments remain evidence for revision, dialogue or explicit operator archive. An agent's words or completion event cannot settle the WorkItem.
 
 ### R2 — Product intent and functional requirements
 
 **Purpose:** close what outcome is required.
 
-R2 owns P3 functional requirements and may structure or clarify work-item P2 intent only when that intent is explicitly supplied by a human or authoritative project source. R2 must not originate missing product behavior. If required P2 intent is absent or materially ambiguous, the stage returns `NEEDS_DECISION` or `BLOCKED`.
+R2 owns P3 functional requirements and may structure or clarify work-item P2 intent only when that intent is explicitly supplied by a human or authoritative project source. R2 must not originate missing product behavior. When required intent is absent or materially ambiguous but the operator can clarify it, request the exact required human input under the current P6 interactive-turn contract rather than terminalizing the stage. Reserve `NEEDS_DECISION` or `BLOCKED` for a genuine unresolved prerequisite or authority conflict that cannot be resolved by the admitted clarification. Absence of permanent P2/P3 declarations alone is not such a prerequisite when explicit WorkItem intent supplies the required outcome and the requirement legitimately has LOCAL disposition under `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`.
 
 **Receives:**
 
@@ -262,7 +263,7 @@ R2 owns P3 functional requirements and may structure or clarify work-item P2 int
 - P3 functional requirements;
 - acceptance and exclusions.
 
-**Promotion requirement:** P3 output, and any P2 clarification, conforms to P0/P1 and does not contradict validated R1 facts or existing higher product authority. Missing required P2 authority is a block, not an invitation for model inference.
+**Promotion requirement:** P3 output, and any P2 clarification, conforms to P0/P1 and does not contradict validated R1 facts or existing higher product authority. Unresolved material intent prevents promotion; use the admitted clarification path above before declaring an actual block. Material clarification of originating intent follows the existing canonical source-durability rule in §5 and `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`; neither dialogue alone nor model inference authorizes new behavior.
 
 ### DESIGN — Technical architecture, decisions, and specification
 
@@ -322,7 +323,7 @@ Depending on the work, Design may create or amend applicable P4, P5, and P6 auth
 **May decide:**
 
 - task decomposition;
-- dependency order;
+- ordering-only dependencies among independently executable tasks;
 - exact expected change surface;
 - required deletions/additions/modifications;
 - task-specific verification sequence.
@@ -387,16 +388,18 @@ Depending on the work, Design may create or amend applicable P4, P5, and P6 auth
 - P6 canonical contracts/specification;
 - scope/exclusions;
 - repository baseline;
-- declared module/boundary responsibilities and applicable architecture fitness gates;
+- declared semantic responsibility and effect boundaries with applicable validation obligations;
 - expected change surface;
 - required validation.
 
 P2 context is included only where materially necessary to interpret the approved task.
 
+Execution context is selected from the verified signed Approval closure and immutable baseline manifest, never the live tree or current catalog. Retain signed lifecycle and other common material, exact inherited and mandatory Order authority, stage declarations and their transitive dependencies, applicable project governance, and the selected task's authority, concern and gate material. Prove complete baseline pattern membership and distinct source origins; omit only material attributable exclusively to other signed tasks. R3 remains the approval root, not a routine prompt member. Bind the ordered source-aware selected projection and immutable task (including exact QA trigger/event identity where applicable) into the context hash; render that same projection. The complete signed closure remains the protection and verification boundary. An exact signed V4 runtime pin selects this interpretation; retained prior pins preserve their original interpretation and cannot be silently upgraded.
+
 **May decide:**
 
 - local implementation mechanics within the signed design and semantic scope;
-- the minimal same-layer physical decomposition required to preserve an already-resolved responsibility/effect boundary, provided it preserves canonical semantic ownership, public contracts, state meaning, dependency direction and authorized behavior and updates the architecture fitness sensor for any new production module.
+- the minimal same-layer physical decomposition required to preserve an already-resolved responsibility/effect boundary, provided it preserves canonical semantic ownership, public contracts, state meaning, dependency direction and authorized behavior. No source registration, module-count target or source-topology sensor applies; correctness is established by dependency direction, canonical ownership and independent review.
 
 IMPLEMENT does not return upstream merely because that architecture-preserving decomposition adds or moves files. It returns to DESIGN/PLAN when implementation evidence requires a new or changed semantic owner, public contract, state model, effect boundary, dependency direction, external dependency, validation contract, or behavior outside the signed task. It must not preserve nominal file scope by accumulating a second responsibility in an existing module.
 
@@ -410,7 +413,7 @@ IMPLEMENT does not return upstream merely because that architecture-preserving d
 - scope;
 - validation requirements.
 
-During implementation, any P7-defined internal checkpoint runs the applicable mechanical architecture fitness gates before the worker proceeds to the next architecture-affecting step. A failing checkpoint permits correction within the already-resolved design, including the architecture-preserving physical decomposition above. If correction requires a P1-P6 semantic decision, execution returns upstream. Checkpoint results are feedback and do not replace coordinator-owned V3/V5/V7 evidence.
+During implementation, any P7-defined internal checkpoint runs the applicable mechanical compilation, dependency and contract checks before the worker proceeds to the next architecture-affecting step. A failing checkpoint permits correction within the already-resolved design, including the architecture-preserving physical decomposition above. If correction requires a P1-P6 semantic decision, execution returns upstream. Checkpoint results are feedback and do not replace coordinator-owned V3/V5/V7 evidence.
 
 **Produces:**
 
@@ -428,7 +431,7 @@ During implementation, any P7-defined internal checkpoint runs the applicable me
 Examples:
 
 - functional validation -> P3 acceptance + relevant P6 contract;
-- architecture fitness function -> P1/P4/P5 rule plus the project manifest's resolved fitness-gate binding;
+- mechanical validation proposition -> P1/P4/P5 rule plus the applicable resolved verification binding;
 - contract/state validation -> P6;
 - task regression -> P7;
 - anti-bloat validation -> P1 minimum-change rule + P7 forecast + actual diff.
@@ -454,6 +457,10 @@ Builder reasoning is not authoritative input. Builder reports may be available o
 - FAIL_REPAIRABLE;
 - BLOCKED_SPEC_OR_DESIGN;
 - with findings and evidence.
+
+### QA — independent candidate verification
+
+QA (AWAITING_ACCEPTANCE) is automatic exact-package settlement, not a STAGE turn or another Approval. Independent verification owns signed criterion proof and any entitled bounded correction; the coordinator alone settles verified completion or an actual hold under GW-DOC-CANONICAL-CONTRACTS §38. Material upstream changes require fresh readiness/sign-off. Preserve historical human decisions; no routine final acceptance or delivery.
 
 ### AUDIT
 
@@ -510,15 +517,15 @@ A lower stage may become more specific. It may not silently weaken an obligation
 
 Continuous conformance does **not** require a fresh independent agent at every boundary. By default, independent semantic review is mandatory at R3 and post-implementation V4. Earlier stages use deterministic/mechanical checks plus their stage-owned conformance result unless explicit project governance requires an additional independent review.
 
-For R2/DESIGN/PLAN, the productive prompt makes the applicable stage conformance questions explicit before the stage may declare completion. For delivery-schema v2 R2 this includes canonical P3 ownership/disposition, absence of shadow specifications, closure of acceptance/failure/scope semantics and zero unresolved material product/authority decisions. DESIGN proves every material solution decision traces to accepted functional authority. PLAN proves every task traces upward and leaves no material P1-P6 decision to implementation. R3 independently re-evaluates the whole authority topology rather than trusting those earlier stage-owned conclusions.
+For R1/R2/DESIGN/PLAN/R3, the productive prompt makes the applicable stage conformance questions explicit before the stage may declare completion. The current stage owns resolution of each admitted material input and linked feedback item, with a stage-owned rationale and evidence of coverage. An authorized artifact write is required only for a material change; unchanged decisions close without a write under P6 §§12/37.3. R3 independently challenges the evidence of that coverage and does not rewrite upstream output. For delivery-schema v2 R2 this includes canonical P3 ownership/disposition, absence of shadow specifications, closure of acceptance/failure/scope semantics and zero unresolved material product/authority decisions. DESIGN proves every material solution decision traces to accepted functional authority. PLAN proves every task traces upward and leaves no material P1-P6 decision to implementation. R3 independently re-evaluates the whole authority topology rather than trusting those earlier stage-owned conclusions.
 
 ### GW-FR-097-STAGE-CONFORMANCE-OUTPUT-CLOSURE
 
-**Required behavior:** promotion from every promotable pre-signoff stage requires exactly one current ArtifactRef for that stage's deterministic WorkItem lifecycle-document path, bound to the exact current repository bytes and admitted by that stage's schema/template policy.
+**Required behavior:** promotion from every promotable pre-signoff stage requires exact human acceptance of its output and typed outcome, plus exactly one current ArtifactRef for that stage's deterministic WorkItem lifecycle-document path, bound to the exact current repository bytes and admitted by that stage's schema/template policy.
 
 **Acceptance criterion:** `STAGE_COMPLETED` cannot promote with zero outputs, multiple outputs, another WorkItem's artifact, the wrong role/path, stale bytes or a v2 stage document missing required template structure, or a v2 R2 `REFERENCE`/`DELTA` owner that cannot resolve through the current project authority map. PLAN additionally cannot promote unless its exact current bytes contain exactly one canonical `order-tasks` block that parses under the signed-task contract. The coordinator, not the model, owns final conformance admission and records `CONFORMANCE_PASSED` only after these checks and the stage-owned semantic conformance result are current.
 
-**Failure/negative behavior:** provider completion text, a structurally valid event, an earlier artifact hash, or an empty `artifactRefIds` array must not create lifecycle promotion or a successful conformance event.
+**Failure/negative behavior:** provider completion text, a structurally valid event, an earlier artifact hash, an empty `artifactRefIds` array or absent/stale human stage acceptance must not create lifecycle promotion or successful conformance.
 
 ## 8. Monotonic obligation propagation
 
@@ -587,6 +594,8 @@ Freshness rules depend on lifecycle position:
 - pre-sign-off work may be returned to the owning stage for revalidation;
 - signed execution work becomes APPROVAL_STALE when material signed authority changes;
 - current repository/runtime evidence used by R1, R3, implementation preflight, or audit must be refreshed according to the stage's evidence needs.
+
+Current material comparison uses the source-aware semantic identity and freshness law in `GW-DOC-CANONICAL-CONTRACTS` §5–6. Origin, selected ref, owner version, source path, full byte hash and applicable ranges participate in Order material freshness; unrelated Order commit changes alone do not. A material difference returns through the earliest actual dependent stage/conformance lineage, not merely the layer label of the changed source. Historical Approval and terminal provenance remain immutable.
 
 A stale context is never silently used because it is cheaper.
 

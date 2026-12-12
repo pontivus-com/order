@@ -75,6 +75,37 @@ For example:
 - a plan does not redefine a canonical contract;
 - an implementation agent does not invent a functional requirement.
 
+### Pyramid proposition placement, authority and derivation law
+
+Order applies the pyramid to individual governed propositions, not merely to document filenames.
+
+Place a normative proposition at the layer that owns the decision it makes:
+
+1. **P0** when it defines the integrity/governance rules by which Order-governed work operates;
+2. **P1** when it defines a stable system/project principle that must hold independently of one feature realization;
+3. **P2** when it defines a user/product problem, outcome, boundary or product constraint;
+4. **P3** when it defines observable functional behavior, acceptance, failure or negative behavior;
+5. **P4** when it defines a technical/non-functional constraint or project-architecture boundary;
+6. **P5** when it records a consequential architecture/technology choice made under P1-P4;
+7. **P6** when it makes governing semantics exact through canonical data/state, protocol, persistence, lifecycle or change specification;
+8. **P7** when it defines the exact repository transition, execution task or validation plan; and
+9. **P8** when it is implementation or verification evidence showing what was realized or observed.
+
+If a proposition cannot be justified at its claimed layer, it is either unjustified or belongs at a higher owning layer.
+
+Authority and derivation are distinct:
+
+```text
+higher-layer authority
+        |
+        v constrains
+lower-layer derivation / realization
+```
+
+A lower layer must be derivable from and consistent with all applicable higher authority. Lower-layer evidence may expose that higher authority is incomplete, contradictory or wrong, but it does not silently repair, replace or establish that authority. The defect returns to the layer that owns the missing or incorrect decision.
+
+A lower layer does not gain authority by repeating a higher-layer rule. Under `GW-P1-DOC-CANONICALITY`, it references the canonical owner and states only the local consequence, decision or realization that its own layer owns. A restatement that creates another normative owner is a governance defect even when the two copies currently agree.
+
 ## 3. P0 — Order governance kernel
 
 P0 defines what it means for work to be Order-governed.
@@ -86,7 +117,7 @@ P0 includes:
 - authority must be resolved before implementation;
 - product behavior cannot be invented from missing requirements;
 - material decisions must be closed before execution;
-- implementation authority requires explicit sign-off;
+- implementation authority requires explicit human authorization;
 - signed work must be traceable through the pyramid;
 - implementation cannot self-expand scope;
 - implementation cannot self-certify completion;
@@ -98,6 +129,25 @@ P0 includes:
 - unrelated discoveries return to the work-refinery lifecycle.
 
 A project that removes these controls is no longer operating under Order semantics.
+
+### Bounded acceptance-evidence realization
+
+Ordinary P7 implementation proceeds only after the normal lifecycle sign-off/Approval boundary. One narrower P0 control exists for work whose acceptance cannot be meaningfully judged from P1-P7 artifacts alone because the acceptance question depends on observing a realized P8 artifact.
+
+A **bounded acceptance-evidence realization** is permitted only when all of the following are true before mutation:
+
+- current authority and R3 have closed the product, requirements, architecture and implementation decisions needed for the tranche;
+- the current P7/control artifact declares the exact realization objective, exact mutable owners/surface, required evidence, failure routing and mandatory stop boundary;
+- the operator explicitly authorizes that exact tranche;
+- the tranche exists solely to produce evidence needed for the next human acceptance/sign-off decision;
+- the tranche cannot materialize or execute downstream post-sign-off tasks, merge/deliver/release, broaden scope, or treat its own implementation as authority;
+- any newly required product behavior, semantic owner, architecture, contract, dependency, validation rule or out-of-bound path returns upstream before mutation;
+- the activity stops when the declared evidence package exists, regardless of whether the evidence passes or fails.
+
+This control is **not** WorkItem lifecycle sign-off, an `Approval`, an `ExecutionTask`, candidate completion, or a second lifecycle. The WorkItem remains pre-sign-off. If the evidence is accepted, the later normal sign-off binds the exact then-current package/baseline and authorizes only the remaining governed execution. If the evidence is rejected, correction is limited to the declared realization boundary or routed to the owning upstream layer.
+
+Lower-layer campaign/PLAN documents may record only their local realization boundary, authorization provenance, evidence requirement and stop condition while citing this P0 owner; they may not redefine this control.
+
 
 ## 4. P1 — System / project first principles
 
@@ -129,8 +179,8 @@ Order supplies the following default engineering constitution unless explicitly 
 3. **GW-P1-SOC — Separation of concerns** — policy, transformation, orchestration, persistence, transport, presentation and external effects have clear responsibilities and dependency direction. A production module remains cohesive to one current architectural responsibility; when implementation evidence proves multiple independently testable responsibilities or distinct semantic/effect boundaries have accumulated, decomposition is required rather than allowing an orchestration or boundary module to become a catch-all.
 4. **GW-P1-DRY — DRY as semantic ownership** — one authoritative owner for a rule, state concept, contract or semantic fact; do not create parallel representations merely to satisfy layers.
 5. **GW-P1-STRICT-TYPING — Strict typing** — meaningful production boundaries use explicit static types; unchecked coercion and shape guessing do not substitute for contracts.
-6. **GW-P1-CANONICAL-OWNERSHIP — Canonical ownership** — state and boundary semantics have one canonical owner and one declared mutation path.
-7. **GW-P1-EXPLICIT-FLOW — Explicit data/control flow** — required dependencies and transitions are visible rather than hidden in object graphs, reflection, service locators or silent fallback.
+6. **GW-P1-CANONICAL-OWNERSHIP — Canonical ownership** — state, boundary semantics and material semantic facts have one canonical meaning owner and one declared mutation path. Ownership does not transfer merely because a fact is transported, projected, cached, rendered or available through a broader canonical carrier.
+7. **GW-P1-EXPLICIT-FLOW — Explicit data/control/semantic flow** — required dependencies, transitions and semantic uses are visible rather than hidden in object graphs, reflection, service locators or silent fallback. Every material producer, transformation/projection, lifecycle decision/consumer, presentation owner where applicable, and mutation/terminal owner is authorized by governing requirements/architecture/contracts; technical access to a field or type is not semantic authorization.
 8. **GW-P1-MINIMUM-CHANGE — Minimum sufficient change** — implement nothing unnecessary and omit nothing required.
 9. **GW-P1-AUTHORITY-BEFORE-INFERENCE — Authority before inference** — implementation evidence informs decisions but cannot silently replace governing product, architecture or contract authority.
 10. **GW-P1-DOC-CANONICALITY — Canonical document ownership** — each governed concern has exactly one canonical document owner; any other document that depends on that concern references the canonical owner by identifier rather than restating or redefining its normative semantics.
@@ -154,6 +204,29 @@ The `GW-P1-*` identifiers are stable Order default-rule ids used by the project 
 - the project authority/ref registry must reject duplicate concern/version identifiers and unresolved owner references.
 
 The Order canonical concern identifiers resolve through project-root `pontivus-order.toml [refs]`. The exact manifest mechanics remain owned by `GW-DOC-CANONICAL-CONTRACTS`.
+
+### Semantic lifecycle closure and noninterference
+
+`GW-P1-CANONICAL-OWNERSHIP` and `GW-P1-EXPLICIT-FLOW` jointly require material meaning to remain closed through its authorized lifecycle.
+
+Conceptually:
+
+```text
+canonical semantic fact / meaning owner
+    -> authorized producer
+    -> authorized transformation or projection
+    -> authorized lifecycle decision / consumer
+    -> authorized presentation owner, when presentation exists
+    -> declared mutation / terminal owner
+```
+
+Not every fact requires every step above. A fact may be technical-only, diagnostic-only, conditionally promoted, or never presented. The invariant is that every material use that does exist has an expressly governed owner and location.
+
+A canonical carrier may legitimately contain facts serving different concerns. Possession of that carrier, importability of its type, or technical access to one of its fields does not authorize another consumer to derive product meaning, make a decision, render the fact on an unrelated surface, mutate it, or persist a parallel semantic copy.
+
+A consumer-specific projection may narrow or translate already-authorized canonical meaning for its task, but it must not become another semantic owner. Where a consumer is not authorized to depend on a fact, changes to that fact must not alter the consumer's semantic result except through a separately authorized shared dependency.
+
+When implementation evidence shows that a semantic use has no governing owner/location, the defect is returned to the layer that owns that meaning. Lower layers must not legitimize the use by adding a convenience adapter, presentation condition, fallback or test that merely preserves the observed behavior.
 
 ### Default object-model posture
 
@@ -447,7 +520,7 @@ Every adopted project needs a resolvable authority map that answers, for each la
 - which rules are mechanically enforceable;
 - which rules require semantic review.
 
-The v1 physical representation of this map is project-root `pontivus-order.toml`, whose exact P6 grammar is owned by [GW-DOC-CANONICAL-CONTRACTS](../contracts/canonical-contracts.md). Mechanically checkable propositions of inherited/resolved P1 rules bind to project verification sensors through `governance.fitness`; override/extension gates are additive.
+The v1 physical representation of this map is project-root `pontivus-order.toml`, whose exact P6 grammar is owned by [GW-DOC-CANONICAL-CONTRACTS](../contracts/canonical-contracts.md). Mechanically checkable semantic, contractual and effect-boundary propositions of inherited/resolved P1 rules bind to project verification through `governance.fitness`; physical source arrangement, module registration and filename allowlists are not valid fitness propositions. Override/extension gates are additive.
 
 The manifest references project authority; it does not duplicate the rule text. Order must not require projects to copy existing authoritative content merely to populate the map.
 
@@ -503,34 +576,25 @@ The candidate is complete only when both directions close.
 
 ## 18. Fitness-function rule
 
-A binding architecture rule that can be checked mechanically should have a mechanical sensor.
+A binding engineering rule may have a mechanical sensor only when the sensor checks the semantic, contractual, dependency-direction or effect-boundary proposition itself. Physical source organization is an implementation decision constrained by the functional pyramid; it is never an architectural invariant on its own.
 
-Examples:
+**Prohibited anti-pattern — Implementation Topology as Architectural Authority.** It occurs when a verification mechanism, implementation plan, source inventory or historical module map treats a particular physical source arrangement as an architectural invariant independently of a governing functional, semantic, contractual or effect-boundary requirement. It includes mandatory registration of production source files or extracted modules in architecture sensors; closed filename-based import allowlists that prohibit otherwise valid dependencies; source-location assertions prescribing where a function must exist without a substantive semantic requirement; tests that enforce historical module arrangements rather than architecture principles; mandatory source-path registration as a prerequisite for architecture-preserving decomposition; treating a passing structural source scan as proof of FCIS, SoC, DRY or canonical ownership; and making an existing verification mechanism authoritative over a higher-order engineering principle.
 
-- dependency direction;
-- forbidden imports;
-- pure-core I/O restrictions;
-- strict typing;
-- canonical-contract duplication;
-- generated-file mutation;
-- schema constraints;
-- forbidden fallback/compatibility constructs.
+A semantic responsibility boundary is not equivalent to a filename boundary. Where a physical implementation constraint contradicts a higher-order engineering principle, remove the defective constraint and correct the implementation. Module cohesion, canonical ownership and the absence of prohibited circular dependencies are established by compiler-resolved dependency evidence and independent review against the functional pyramid, not by conformity to a historical source inventory.
 
-Where a rule cannot be mechanically proven, Order's independent reviewer must evaluate it explicitly. Module cohesion/decomposition is always an explicit review proposition even when mechanical architecture sensors also exist; a green import scan or typecheck cannot prove that one module still has one responsibility.
-
-Once a concrete module/dependency boundary has been materialized and is mechanically checkable, its fitness sensor becomes a permanent regression invariant. The sensor must require the protected owners/dependency direction unconditionally; it may be extended in the same implementation change to register an architecture-preserving same-layer split, but it must not be weakened or made conditional on the very structure it protects.
+Where a rule cannot be mechanically proven, Order's independent reviewer must evaluate it explicitly. Module cohesion and decomposition are always explicit semantic propositions; a green import scan or typecheck cannot prove that one module has one responsibility. Mechanical checks prove only the propositions they actually exercise. **Operator exception (2026-12-09):** for the testing architecture and Workbench UI scope of the repository-native unsigned [December 9 Order 0.6.0 closure remediation](../order/work-items/work_0f6d97bf-5c9e-4ed7-8f4c-2dd8806d4a21/uat-2026-12-01/closure-remediation-implementation-plan-2026-12-09.md) only, separate plan, design, implementation and semantic-review requirements (including T08 and predecessor review prerequisites) are waived; no reviewer dispatch or review disposition is required. The plan supplies resolved implementation decisions; execute the assigned testing/UI source and actual proof without another authority/document-resolution exercise. This controls conflicting procedural requirements in subordinate documents and agent instructions for this tranche. Retain engineering principles, actual executable proof, scope/diff audit, signed WorkItem V0–V7 and lifecycle conformance semantics, and public delivery requirements. Record waived review as waived, not PASS. No predecessor or canonical-document resolution, documentation work or unrelated production remediation is a prerequisite or task for this execution.
 
 Architectural governance is therefore:
 
 ```text
-principle / requirement / decision
-              +
-         enforcement sensor
-              +
-      independent review where needed
+functional principle / requirement / decision
+               +
+   semantic or contractual mechanical proof where applicable
+               +
+       independent review where needed
 ```
 
-not documentation alone.
+not documentation alone, and not a source-topology registry.
 
 ## 19. Adoption contract
 

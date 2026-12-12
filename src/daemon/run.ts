@@ -1,84 +1,88 @@
 import {
-  type AgentActivityCategory,
-  type ArtifactRef,
-  EvidencePathSchema,
-  type EvidenceRef,
+  type ApprovalId,
   type ExecutionTaskId,
-  ProviderDiagnosticRecordSchema,
-  type ProviderDiagnosticRecord,
-  StageProviderBatchAdmissionDiagnosticSchema,
-  type StageProviderBatchRejectionCode,
   type Run,
   type RunEvent,
   type RunEventId,
   type RunEventPayload,
-  RunEventPayloadSchema,
   RunEventSchema,
   type RunId,
   RunSchema,
-  type WorkItem,
   type WorkItemId,
   type WorkStage,
 } from "../core/contracts.ts";
-import { canonicalJson } from "../core/canonical.ts";
+import { stageSaveSettlementRequestId } from "../core/stage-admission.ts";
+import { stopOpenCodeServer } from "../shell/opencode.ts";
+import { newRunEventId, nowIsoDateTime } from "../shell/runtime.ts";
 import {
-  readCommittedFile,
-  readWorkingTreeFile,
-} from "../shell/repository.ts";
-import {
-  stopOpenCodeServer,
-} from "../shell/opencode.ts";
-import {
-  newRunEventId,
-  nowIsoDateTime,
-  readRunEvidenceBytes,
-  sha256,
-  writeRunEvidenceBytes,
-} from "../shell/runtime.ts";
-import {
+  loadCurrentApprovalForWorkItem,
   loadRun,
   loadRunEvent,
   loadRunEvents,
+  loadRunningExecutionTaskLinks,
+  loadRunsForExecutionTask,
   loadRunsForWorkItem,
+  loadWorkItem,
   nextRunAttempt,
   nextRunEventSequence,
   storeRun,
   storeRunEvent,
   updateStoredRun,
-  withTransaction,
 } from "../shell/sqlite.ts";
-import { type CoordinatorRuntime } from "./runtime.ts";
+import {
+  type CoordinatorRuntime,
+  latchRuntimeInfrastructureFault,
+  pendingStageSave,
+  requireRuntimeInfrastructureSound,
+} from "./runtime.ts";
 
 export const activeRunStatuses = new Set(["RUNNING", "WAITING_FOR_INPUT"]);
 
-export const getRun = (
-  runtime: CoordinatorRuntime,
-  runId: RunId,
-): Run => loadRun(runtime.database, runId);
+export const getRun = (runtime: CoordinatorRuntime, runId: RunId): Run => loadRun(runtime.database, runId);
 
-export const listRuns = (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-): readonly Run[] => loadRunsForWorkItem(runtime.database, workItemId);
+// One post-signoff owner predicate for effect and settlement admission.
+// The Approval is the admitted identity, not a replacement selected after await.
 
-export const listRunEvents = (
-  runtime: CoordinatorRuntime,
-  runId: RunId,
-  afterSequence = 0,
-): readonly RunEvent[] => loadRunEvents(runtime.database, runId, afterSequence);
+export const runAcceptsFinalization = (runtime: CoordinatorRuntime, runId: RunId, approvalId: ApprovalId): boolean => {
+  if (runtime.infrastructureFault !== null) return false;
+  const run = getRun(runtime, runId);
+  if (run.status !== "RUNNING" || run.executionTaskId === null || run.role === "STAGE") return false;
+  const workItem = loadWorkItem(runtime.database, run.workItemId);
+  if (workItem.stage !== "EXECUTION" || workItem.status !== "ACTIVE") return false;
+  const approval = loadCurrentApprovalForWorkItem(runtime.database, run.workItemId);
+  if (approval?.id !== approvalId || approval.baselineCommit !== run.baselineCommit) return false;
+  return (
+    loadRunningExecutionTaskLinks(runtime.database).some(
+      ([taskId, ownerApprovalId, workItemId]) =>
+        taskId === run.executionTaskId && ownerApprovalId === approvalId && workItemId === run.workItemId,
+    ) && loadRunsForExecutionTask(runtime.database, run.executionTaskId).at(-1)?.id === run.id
+  );
+};
 
-export const getRunEvent = (
-  runtime: CoordinatorRuntime,
-  eventId: RunEventId,
-): RunEvent => loadRunEvent(runtime.database, eventId);
+export const listRuns = (runtime: CoordinatorRuntime, workItemId: WorkItemId): readonly Run[] =>
+  loadRunsForWorkItem(runtime.database, workItemId);
+
+export const listRunEvents = (runtime: CoordinatorRuntime, runId: RunId, afterSequence = 0): readonly RunEvent[] =>
+  loadRunEvents(runtime.database, runId, afterSequence);
+
+export const getRunEvent = (runtime: CoordinatorRuntime, eventId: RunEventId): RunEvent =>
+  loadRunEvent(runtime.database, eventId);
 
 export const appendRunEvent = (
   runtime: CoordinatorRuntime,
   runId: RunId,
   event: RunEventPayload,
+  eventId: RunEventId = newRunEventId(),
 ): RunEvent => {
+  requireRuntimeInfrastructureSound(runtime);
+  const pending = pendingStageSave(runtime, getRun(runtime, runId).workItemId);
+  const settles = stageSaveSettlementRequestId(event);
+  if (pending !== null && (settles !== pending.id || runId !== pending.runId))
+    throw new TypeError("unresolved stage Save forbids Run event append");
+  if (settles !== null && pending?.id !== settles)
+    throw new TypeError("stage Save settlement requires exact unresolved request");
   const value = RunEventSchema.parse({
-    id: newRunEventId(),
+    id: eventId,
     runId,
     sequence: nextRunEventSequence(runtime.database, runId),
     occurredAt: nowIsoDateTime(),
@@ -99,103 +103,20 @@ export const updateRun = (
     contextHash?: Run["contextHash"];
   }>,
 ): Run => {
+  requireRuntimeInfrastructureSound(runtime);
   const current = getRun(runtime, runId);
+  if (pendingStageSave(runtime, current.workItemId) !== null)
+    throw new TypeError("unresolved stage Save forbids Run mutation");
   const next = RunSchema.parse({ ...current, ...update });
   updateStoredRun(runtime.database, next);
   return next;
 };
 
-export const writeRunEvidence = (
-  runtime: CoordinatorRuntime,
-  runId: RunId,
-  relativePath: string,
-  bytes: Uint8Array,
-  mediaType: string,
-): EvidenceRef => {
-  const path = EvidencePathSchema.parse(relativePath);
-  if (mediaType.length === 0) throw new TypeError("evidence mediaType must be non-empty");
-  const digest = writeRunEvidenceBytes(runtime.stateRoot, runId, path, bytes);
-  return { relativePath: path, sha256: digest, mediaType };
-};
-
-export const evidenceRefsInPayload = (event: RunEventPayload): readonly EvidenceRef[] => {
-  if ("evidence" in event && Array.isArray(event.evidence)) return event.evidence;
-  if (event.tag === "CANDIDATE_STATE_RECORDED") return [event.patch];
-  return [];
-};
-
-export const readEvidenceRef = (
-  runtime: CoordinatorRuntime,
-  runId: RunId,
-  ref: EvidenceRef,
-): Uint8Array => {
-  const bytes = readRunEvidenceBytes(
-    runtime.stateRoot,
-    runId,
-    EvidencePathSchema.parse(ref.relativePath),
-  );
-  if (sha256(bytes) !== ref.sha256) {
-    throw new TypeError("referenced evidence hash does not match persisted bytes");
-  }
-  return bytes;
-};
-
-export const validatePayloadEvidence = (
-  runtime: CoordinatorRuntime,
-  runId: RunId,
-  payload: RunEventPayload,
-): void => {
-  for (const ref of evidenceRefsInPayload(payload)) {
-    readEvidenceRef(runtime, runId, ref);
-  }
-};
-
-export const readReferencedEvidence = (
-  runtime: CoordinatorRuntime,
-  runId: RunId,
-  relativePath: string,
-): Uint8Array => {
-  const path = EvidencePathSchema.parse(relativePath);
-  const events = listRunEvents(runtime, runId);
-  const ref = events
-    .flatMap((event) => evidenceRefsInPayload(event.event))
-    .find((candidate) => candidate.relativePath === path);
-  if (ref === undefined) {
-    throw new TypeError("evidence path is not referenced by a persisted RunEvent");
-  }
-  return readEvidenceRef(runtime, runId, ref);
-};
-
-export const renderArtifacts = async (
-  workItem: WorkItem,
-  artifacts: readonly ArtifactRef[],
-): Promise<string> => {
-  const chunks: string[] = [];
-  for (const artifact of artifacts) {
-    const bytes = artifact.gitCommit === null
-      ? readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath)
-      : await readCommittedFile(
-          workItem.repositoryRoot,
-          artifact.gitCommit,
-          artifact.repositoryPath,
-        );
-    if (sha256(bytes) !== artifact.sha256) {
-      throw new TypeError(
-        `ArtifactRef bytes no longer match before prompt rendering: ${artifact.repositoryPath}`,
-      );
-    }
-    chunks.push(
-      `--- ${artifact.repositoryPath} [${artifact.role}/${artifact.authorityLayer ?? "none"}] ---\n${new TextDecoder("utf-8", { fatal: true }).decode(bytes)}`,
-    );
-  }
-  return chunks.join("\n\n");
-};
-
-export const insertRun = (
-  runtime: CoordinatorRuntime,
-  value: Run,
-): Run => {
+export const insertRun = (runtime: CoordinatorRuntime, value: Run): Run => {
+  requireRuntimeInfrastructureSound(runtime);
   const run = RunSchema.parse(value);
+  if (pendingStageSave(runtime, run.workItemId) !== null)
+    throw new TypeError("unresolved stage Save forbids Run admission");
   storeRun(runtime.database, run);
   return run;
 };
@@ -205,174 +126,26 @@ export const nextAttempt = (
   workItemId: WorkItemId,
   stage: WorkStage,
   executionTaskId: ExecutionTaskId | null,
-): number => nextRunAttempt(
-  runtime.database,
-  workItemId,
-  stage,
-  executionTaskId,
-);
+): number => nextRunAttempt(runtime.database, workItemId, stage, executionTaskId);
 
-export const persistProviderEvents = (
-  runtime: CoordinatorRuntime,
-  run: Run,
-  events: readonly RunEventPayload[],
-): readonly RunEvent[] => {
-  const persisted: RunEvent[] = [];
-  for (const payload of events) {
-    validatePayloadEvidence(runtime, run.id, payload);
-    persisted.push(appendRunEvent(runtime, run.id, payload));
-  }
-  return persisted;
-};
-
-type AgentActivityEvent = Extract<
-  RunEventPayload,
-  { tag: "AGENT_ACTIVITY_RECORDED" }
->;
-
-export const createAgentActivityRecorder = (
-  runtime: CoordinatorRuntime,
-  runId: RunId,
-): ((activity: AgentActivityEvent) => void) => {
-  let count = 0;
-  let lastKey: string | null = null;
-  return (activity) => {
-    if (count >= 32) return;
-    const payload = RunEventPayloadSchema.parse(activity);
-    if (payload.tag !== "AGENT_ACTIVITY_RECORDED") {
-      throw new TypeError("activity recorder accepts only AGENT_ACTIVITY_RECORDED");
-    }
-    const key = canonicalJson({
-      category: payload.category,
-      resource: payload.resource,
-      summary: payload.summary,
-    });
-    if (key === lastKey) return;
-    appendRunEvent(runtime, runId, payload);
-    lastKey = key;
-    count += 1;
-  };
-};
-
-export const recordStageProviderBatchAdmissionDiagnostic = (
-  runtime: CoordinatorRuntime,
-  runId: RunId,
-  triggeringRunEventId: RunEventId,
-  code: StageProviderBatchRejectionCode,
-  payloads: readonly RunEventPayload[],
-): readonly EvidenceRef[] => {
-  const tags = payloads.map((payload) => payload.tag);
-  const diagnostic = StageProviderBatchAdmissionDiagnosticSchema.parse({
-    phase: "ORDER_STAGE_BATCH_ADMISSION",
-    code,
-    eventTags: tags.slice(0, 32),
-    truncated: tags.length > 32,
-  });
-  const evidence = [writeRunEvidence(
-    runtime,
-    runId,
-    `provider/${triggeringRunEventId}/order-stage-batch-admission.json`,
-    new TextEncoder().encode(canonicalJson(diagnostic) + "\n"),
-    "application/json",
-  )];
-  appendRunEvent(runtime, runId, {
-    tag: "PROVIDER_DIAGNOSTICS_RECORDED",
-    evidence,
-  });
-  return evidence;
-};
-
-export const recordProviderDiagnostics = (
-  runtime: CoordinatorRuntime,
-  runId: RunId,
-  record: ProviderDiagnosticRecord,
-  stderr: Uint8Array | null,
-): readonly EvidenceRef[] => {
-  const diagnostic = ProviderDiagnosticRecordSchema.parse(record);
-  const root = `provider/${diagnostic.promptId}`;
-  const evidence: EvidenceRef[] = [
-    writeRunEvidence(
-      runtime,
-      runId,
-      `${root}/diagnostic.json`,
-      new TextEncoder().encode(canonicalJson(diagnostic) + "\n"),
-      "application/json",
-    ),
-  ];
-  if (stderr !== null && stderr.byteLength > 0) {
-    evidence.push(
-      writeRunEvidence(
-        runtime,
-        runId,
-        `${root}/stderr.txt`,
-        stderr,
-        "text/plain; charset=utf-8",
-      ),
-    );
-  }
-  appendRunEvent(runtime, runId, {
-    tag: "PROVIDER_DIAGNOSTICS_RECORDED",
-    evidence,
-  });
-  return evidence;
-};
-
-export const stopActiveProvider = async (
-  runtime: CoordinatorRuntime,
-  runId: RunId,
-): Promise<void> => {
+export const stopActiveProvider = async (runtime: CoordinatorRuntime, runId: RunId): Promise<void> => {
+  const draining = runtime.activeProviderDrains.get(runId);
+  if (draining !== undefined) return draining;
   const active = runtime.activeProviders.get(runId);
   if (active === undefined) return;
-  runtime.activeProviders.delete(runId);
-  await stopOpenCodeServer(active.server).catch(() => undefined);
-};
-
-export const failRunForProductiveInvocation = (
-  runtime: CoordinatorRuntime,
-  runId: RunId,
-  classification: Extract<
-    NonNullable<Run["terminalClassification"]>,
-    "PRECONDITION_FAILED" | "ENVIRONMENT_BLOCKED"
-  >,
-  error: unknown,
-  evidence: readonly EvidenceRef[] = [],
-): Run => {
-  const current = getRun(runtime, runId);
-  if (current.status === "CANCELLED") return current;
-  const detail = error instanceof Error ? error.message : String(error);
-  return withTransaction(runtime.database, () => {
-    appendRunEvent(runtime, runId, {
-      tag: "PRODUCTIVE_INVOCATION_FAILED",
-      classification,
-      detail: detail.length === 0 ? classification : detail,
-      evidence,
-    });
-    return updateRun(runtime, runId, {
-      status: "FAILED",
-      terminalClassification: classification,
-      endedAt: nowIsoDateTime(),
-    });
-  });
-};
-
-export const failRunForProvider = (
-  runtime: CoordinatorRuntime,
-  runId: RunId,
-  error: unknown,
-  evidence: readonly EvidenceRef[] = [],
-): Run => {
-  const current = getRun(runtime, runId);
-  if (current.status === "CANCELLED") return current;
-  return withTransaction(runtime.database, () => {
-    appendRunEvent(runtime, runId, {
-      tag: "PROVIDER_FAILED",
-      detail: error instanceof Error ? error.message : String(error),
-      evidence,
-    });
-    return updateRun(runtime, runId, {
-      status: "FAILED",
-      terminalClassification: "PROVIDER_FAILURE",
-      endedAt: nowIsoDateTime(),
-    });
-  });
+  active.cancellation.abort(new TypeError("provider owner retired"));
+  const drain = (async () => {
+    await stopOpenCodeServer(active.server);
+    if (runtime.activeProviders.get(runId) !== active) throw new TypeError("provider drain ownership changed");
+    runtime.activeProviders.delete(runId);
+  })();
+  runtime.activeProviderDrains.set(runId, drain);
+  try {
+    await drain;
+  } catch (error) {
+    throw latchRuntimeInfrastructureFault(runtime, error);
+  } finally {
+    // Failed drain retains the active provider and its ownership.
+    runtime.activeProviderDrains.delete(runId);
+  }
 };

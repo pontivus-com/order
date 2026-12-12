@@ -1,27 +1,29 @@
 import {
-  MarkdownTextSchema,
-  RepositoryPathSchema,
-  WorkItemSchemaCatalogEntrySchema,
-  WorkItemSchemaIdSchema,
-  WorkItemSourceMetadataSchema,
-  WorkItemSourcePathSchema,
-  WorkItemSourceSnapshotSchema,
-  WorkItemTitleSchema,
+  type AuthorityRef,
+  AuthorityRefSchema,
   type ConcernId,
+  MarkdownTextSchema,
   type ProjectId,
   type ProjectManifest,
   type RepositoryPath,
+  RepositoryPathSchema,
   type Sha256,
   type StageCompletion,
   type WorkItem,
   type WorkItemKind,
   type WorkItemSchemaCatalogEntry,
+  WorkItemSchemaCatalogEntrySchema,
   type WorkItemSchemaId,
+  WorkItemSchemaIdSchema,
   type WorkItemSourceDiagnosticCode,
   type WorkItemSourceMetadata,
+  WorkItemSourceMetadataSchema,
   type WorkItemSourcePath,
+  WorkItemSourcePathSchema,
   type WorkItemSourceSnapshot,
+  WorkItemSourceSnapshotSchema,
   type WorkItemTitle,
+  WorkItemTitleSchema,
   type WorkStage,
 } from "./contracts.ts";
 
@@ -30,9 +32,17 @@ export const workItemSchemaCatalog: readonly WorkItemSchemaCatalogEntry[] = Obje
   WorkItemSchemaCatalogEntrySchema.parse({ schemaId: "defect-v1", kind: "DEFECT", authoringDefault: false }),
   WorkItemSchemaCatalogEntrySchema.parse({ schemaId: "change-v2", kind: "CHANGE", authoringDefault: true }),
   WorkItemSchemaCatalogEntrySchema.parse({ schemaId: "defect-v2", kind: "DEFECT", authoringDefault: true }),
-  WorkItemSchemaCatalogEntrySchema.parse({ schemaId: "investigation-v1", kind: "INVESTIGATION", authoringDefault: false }),
+  WorkItemSchemaCatalogEntrySchema.parse({
+    schemaId: "investigation-v1",
+    kind: "INVESTIGATION",
+    authoringDefault: false,
+  }),
   WorkItemSchemaCatalogEntrySchema.parse({ schemaId: "audit-v1", kind: "AUDIT", authoringDefault: false }),
-  WorkItemSchemaCatalogEntrySchema.parse({ schemaId: "investigation-v2", kind: "INVESTIGATION", authoringDefault: true }),
+  WorkItemSchemaCatalogEntrySchema.parse({
+    schemaId: "investigation-v2",
+    kind: "INVESTIGATION",
+    authoringDefault: true,
+  }),
   WorkItemSchemaCatalogEntrySchema.parse({ schemaId: "audit-v2", kind: "AUDIT", authoringDefault: true }),
 ]);
 
@@ -42,9 +52,10 @@ const catalogBySchema = new Map<WorkItemSchemaId, WorkItemSchemaCatalogEntry>(
 
 const UNSUPPORTED_WORK_ITEM_SCHEMA = "UNSUPPORTED_SCHEMA" as const;
 
-type WorkItemSourceParseFailure = TypeError & Readonly<{
-  orderCode: typeof UNSUPPORTED_WORK_ITEM_SCHEMA;
-}>;
+type WorkItemSourceParseFailure = TypeError &
+  Readonly<{
+    orderCode: typeof UNSUPPORTED_WORK_ITEM_SCHEMA;
+  }>;
 
 const unsupportedSchemaFailureMarker: Readonly<{
   orderCode: typeof UNSUPPORTED_WORK_ITEM_SCHEMA;
@@ -55,38 +66,83 @@ const unsupportedSchemaFailureMarker: Readonly<{
 const unsupportedSchemaFailure = (detail: string): WorkItemSourceParseFailure =>
   Object.assign(new TypeError(detail), unsupportedSchemaFailureMarker);
 
-export const isUnsupportedWorkItemSchemaFailure = (
-  error: unknown,
-): error is WorkItemSourceParseFailure =>
+export const isUnsupportedWorkItemSchemaFailure = (error: unknown): error is WorkItemSourceParseFailure =>
   error instanceof TypeError &&
   "orderCode" in error &&
   (error as { orderCode?: unknown }).orderCode === UNSUPPORTED_WORK_ITEM_SCHEMA;
 
-const renderTemplate = (
-  templateId: string,
-  authorityRefs: readonly string[],
-  sections: readonly string[],
-): string => [
-  `<!-- Order template: ${templateId}; authority: ${authorityRefs.join(", ")} -->`,
-  "",
-  ...sections.flatMap((heading) => [`## ${heading}`, ""]),
-].join("\n");
+const renderTemplate = (templateId: string, authorityRefs: readonly string[], sections: readonly string[]): string =>
+  [
+    `<!-- Order template: ${templateId}; authority: ${authorityRefs.join(", ")} -->`,
+    "",
+    ...sections.flatMap((heading) => [`## ${heading}`, ""]),
+  ].join("\n");
 
 const renderR2AuthorityTemplate = (
   templateId: string,
   authorityRefs: readonly string[],
   sections: readonly string[],
-): string => renderTemplate(templateId, authorityRefs, sections).replace(
-  "## Functional authority disposition ledger\n",
+): string =>
+  renderTemplate(templateId, authorityRefs, sections).replace(
+    "## Functional authority disposition ledger\n",
+    [
+      "## Functional authority disposition ledger",
+      "",
+      "| Requirement | Disposition | Canonical owner |",
+      "|---|---|---|",
+      "|  |  |  |",
+      "",
+    ].join("\n"),
+  );
+
+// Authoring scaffold for the generated PLAN/R3 concurrency questions. It adds
+// no machine-readable ledger, dependency kind, schema or stage; it only gives
+// the author a Markdown table keyed by the existing signed planTaskId grammar.
+const renderConcurrencyAnswerTable = (
+  heading: string,
+  columns: readonly string[],
+  closingLines: readonly string[],
+): string =>
   [
-    "## Functional authority disposition ledger",
+    `## ${heading}`,
     "",
-    "| Requirement | Disposition | Canonical owner |",
-    "|---|---|---|",
-    "|  |  |  |",
+    `| ${columns.join(" | ")} |`,
+    `|${columns.map(() => "---").join("|")}|`,
+    `| ${columns.map(() => "").join(" | ")} |`,
     "",
-  ].join("\n"),
-);
+    ...closingLines,
+  ].join("\n");
+
+const withConcurrencyAnswerTable = (
+  template: string,
+  heading: string,
+  columns: readonly string[],
+  closingLines: readonly string[] = [],
+): string => template.replace(`## ${heading}\n`, renderConcurrencyAnswerTable(heading, columns, closingLines));
+
+const planTaskConcurrencyColumns: readonly string[] = [
+  "planTaskId",
+  "independent on Approval.baselineCommit",
+  "task-local refs/concern scope",
+  "ordering-only dependsOn + rationale",
+  "physical forecast + semantic owner/effect boundary",
+  "independent gateIds/validation + safe overlap",
+];
+
+const r3ConcurrencyColumns: readonly string[] = [
+  "planTaskId pair",
+  "shared mutation/contract/effect or verification coupling",
+  "safe-overlap evidence",
+];
+
+const r3ConcurrencyClosingLines: readonly string[] = [
+  "| planTaskId dependency | real prerequisite | no candidate-byte transfer? |",
+  "|---|---|---|",
+  "|  |  |  |",
+  "",
+  "No unsafe or artificially fragmented task; return to PLAN or DESIGN with the exact defective layer — R3 never repairs in place.",
+  "",
+];
 
 const authoringTemplates: Readonly<Record<WorkItemSchemaId, string>> = Object.freeze({
   "change-v1": renderTemplate(
@@ -241,31 +297,40 @@ const stageTemplates = Object.freeze({
       "Validation obligations",
     ],
   ),
-  "delivery-plan-v1": renderTemplate(
-    "delivery-plan-v1",
-    ["GW-DOC-LIFECYCLE-CONTEXT-V1", "GW-DOC-CANONICAL-CONTRACTS-V1"],
-    [
-      "Exact task units/dependencies",
-      "Requirement/design traceability",
-      "Expected change surface",
-      "Deletions/additions/modifications",
-      "Validation sequence",
-      "Canonical order-tasks block",
-    ],
+  "delivery-plan-v1": withConcurrencyAnswerTable(
+    renderTemplate(
+      "delivery-plan-v1",
+      ["GW-DOC-LIFECYCLE-CONTEXT-V1", "GW-DOC-CANONICAL-CONTRACTS-V1"],
+      [
+        "Exact task units/dependencies",
+        "Requirement/design traceability",
+        "Expected change surface",
+        "Deletions/additions/modifications",
+        "Validation sequence",
+        "Canonical order-tasks block",
+      ],
+    ),
+    "Exact task units/dependencies",
+    planTaskConcurrencyColumns,
   ),
-  "delivery-r3-v1": renderTemplate(
-    "delivery-r3-v1",
-    ["GW-DOC-LIFECYCLE-CONTEXT-V1", "GW-DOC-VALIDATION-STANDARD-V1"],
-    [
-      "Readiness verdict",
-      "Evidence",
-      "Adversarial findings",
-      "Exact defective layer/return stage when not ready",
-    ],
+  "delivery-r3-v1": withConcurrencyAnswerTable(
+    renderTemplate(
+      "delivery-r3-v1",
+      ["GW-DOC-LIFECYCLE-CONTEXT-V1", "GW-DOC-VALIDATION-STANDARD-V1"],
+      ["Readiness verdict", "Evidence", "Adversarial findings", "Exact defective layer/return stage when not ready"],
+    ),
+    "Adversarial findings",
+    r3ConcurrencyColumns,
+    r3ConcurrencyClosingLines,
   ),
   "change-r2-v2": renderR2AuthorityTemplate(
     "change-r2-v2",
-    ["GW-DOC-WORK-LIFECYCLE-V1", "GW-DOC-LIFECYCLE-CONTEXT-V2", "GW-DOC-SPECIFICATION-STANDARD-V2", "GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION"],
+    [
+      "GW-DOC-WORK-LIFECYCLE-V1",
+      "GW-DOC-LIFECYCLE-CONTEXT-V2",
+      "GW-DOC-SPECIFICATION-STANDARD-V2",
+      "GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION",
+    ],
     [
       "P2 intent and R1 factual basis",
       "Functional authority disposition ledger",
@@ -279,7 +344,12 @@ const stageTemplates = Object.freeze({
   ),
   "defect-r2-v2": renderR2AuthorityTemplate(
     "defect-r2-v2",
-    ["GW-DOC-WORK-LIFECYCLE-V1", "GW-DOC-LIFECYCLE-CONTEXT-V2", "GW-DOC-SPECIFICATION-STANDARD-V2", "GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION"],
+    [
+      "GW-DOC-WORK-LIFECYCLE-V1",
+      "GW-DOC-LIFECYCLE-CONTEXT-V2",
+      "GW-DOC-SPECIFICATION-STANDARD-V2",
+      "GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION",
+    ],
     [
       "Proven defect/root cause",
       "Functional authority disposition ledger",
@@ -321,49 +391,66 @@ const stageTemplates = Object.freeze({
       "Regression validation obligations",
     ],
   ),
-  "change-plan-v2": renderTemplate(
-    "change-plan-v2",
-    ["GW-DOC-LIFECYCLE-CONTEXT-V2", "GW-DOC-CANONICAL-CONTRACTS-V2", "GW-DOC-SPECIFICATION-STANDARD-V2"],
-    [
-      "Exact task units/dependencies/objectives",
-      "Requirement/design traceability",
-      "Module ownership/decomposition constraints and architecture-feedback checkpoints",
-      "Expected production and test/validation surface",
-      "Required deletions/replacements",
-      "Completion evidence",
-      "Minimum-change forecast",
-      "Verification contract",
-      "Canonical order-tasks block",
-    ],
+  "change-plan-v2": withConcurrencyAnswerTable(
+    renderTemplate(
+      "change-plan-v2",
+      ["GW-DOC-LIFECYCLE-CONTEXT-V2", "GW-DOC-CANONICAL-CONTRACTS-V2", "GW-DOC-SPECIFICATION-STANDARD-V2"],
+      [
+        "Exact task units/dependencies/objectives",
+        "Requirement/design traceability",
+        "Module ownership/decomposition constraints and architecture-feedback checkpoints",
+        "Expected production and test/validation surface",
+        "Required deletions/replacements",
+        "Completion evidence",
+        "Minimum-change forecast",
+        "Verification contract",
+        "Canonical order-tasks block",
+      ],
+    ),
+    "Exact task units/dependencies/objectives",
+    planTaskConcurrencyColumns,
   ),
-  "defect-plan-v2": renderTemplate(
-    "defect-plan-v2",
-    ["GW-DOC-LIFECYCLE-CONTEXT-V2", "GW-DOC-CANONICAL-CONTRACTS-V2", "GW-DOC-SPECIFICATION-STANDARD-V2"],
-    [
-      "Root-cause remediation tasks/dependencies/objectives",
-      "Requirement/design traceability",
-      "Module ownership/decomposition constraints and architecture-feedback checkpoints",
-      "Expected production and test/validation surface",
-      "Incorrect behavior to delete/replace",
-      "Completion evidence",
-      "Minimum-change forecast",
-      "Verification contract including reproduction/regression/preservation",
-      "Canonical order-tasks block",
-    ],
+  "defect-plan-v2": withConcurrencyAnswerTable(
+    renderTemplate(
+      "defect-plan-v2",
+      ["GW-DOC-LIFECYCLE-CONTEXT-V2", "GW-DOC-CANONICAL-CONTRACTS-V2", "GW-DOC-SPECIFICATION-STANDARD-V2"],
+      [
+        "Root-cause remediation tasks/dependencies/objectives",
+        "Requirement/design traceability",
+        "Module ownership/decomposition constraints and architecture-feedback checkpoints",
+        "Expected production and test/validation surface",
+        "Incorrect behavior to delete/replace",
+        "Completion evidence",
+        "Minimum-change forecast",
+        "Verification contract including reproduction/regression/preservation",
+        "Canonical order-tasks block",
+      ],
+    ),
+    "Root-cause remediation tasks/dependencies/objectives",
+    planTaskConcurrencyColumns,
   ),
-  "delivery-r3-v2": renderTemplate(
-    "delivery-r3-v2",
-    ["GW-DOC-LIFECYCLE-CONTEXT-V2", "GW-DOC-SPECIFICATION-STANDARD-V2", "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW"],
-    [
-      "Readiness verdict",
-      "Authority topology review",
-      "P1-P7 traceability review",
-      "Lifecycle package completeness",
-      "Open decision/conflict ledger",
-      "Evidence",
-      "Adversarial findings",
-      "Exact defective layer/return stage when not ready",
-    ],
+  "delivery-r3-v2": withConcurrencyAnswerTable(
+    renderTemplate(
+      "delivery-r3-v2",
+      [
+        "GW-DOC-LIFECYCLE-CONTEXT-V2",
+        "GW-DOC-SPECIFICATION-STANDARD-V2",
+        "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW",
+      ],
+      [
+        "Readiness verdict",
+        "Authority topology review",
+        "P1-P7 traceability review",
+        "Lifecycle package completeness",
+        "Open decision/conflict ledger",
+        "Evidence",
+        "Adversarial findings",
+        "Exact defective layer/return stage when not ready",
+      ],
+    ),
+    "Adversarial findings",
+    r3ConcurrencyColumns,
+    r3ConcurrencyClosingLines,
   ),
 });
 
@@ -383,10 +470,14 @@ const stageTemplateIdFor = (
         return "defect-r1-v1";
       case "defect-v2":
         return "defect-r1-v2";
-      case "investigation-v1": return "investigation-r1-v1";
-      case "audit-v1": return "audit-r1-v1";
-      case "investigation-v2": return "investigation-r1-v2";
-      case "audit-v2": return "audit-r1-v2";
+      case "investigation-v1":
+        return "investigation-r1-v1";
+      case "audit-v1":
+        return "audit-r1-v1";
+      case "investigation-v2":
+        return "investigation-r1-v2";
+      case "audit-v2":
+        return "audit-r1-v2";
     }
   }
   if (
@@ -394,28 +485,41 @@ const stageTemplateIdFor = (
     schemaId === "audit-v1" ||
     schemaId === "investigation-v2" ||
     schemaId === "audit-v2"
-  ) return null;
+  )
+    return null;
   if (schemaId === "change-v1" || schemaId === "defect-v1") {
     switch (stage) {
-      case "R2": return "delivery-r2-v1";
-      case "DESIGN": return "delivery-design-v1";
-      case "PLAN": return "delivery-plan-v1";
-      case "R3": return "delivery-r3-v1";
+      case "R2":
+        return "delivery-r2-v1";
+      case "DESIGN":
+        return "delivery-design-v1";
+      case "PLAN":
+        return "delivery-plan-v1";
+      case "R3":
+        return "delivery-r3-v1";
     }
   }
   if (schemaId === "change-v2") {
     switch (stage) {
-      case "R2": return "change-r2-v2";
-      case "DESIGN": return "change-design-v2";
-      case "PLAN": return "change-plan-v2";
-      case "R3": return "delivery-r3-v2";
+      case "R2":
+        return "change-r2-v2";
+      case "DESIGN":
+        return "change-design-v2";
+      case "PLAN":
+        return "change-plan-v2";
+      case "R3":
+        return "delivery-r3-v2";
     }
   }
   switch (stage) {
-    case "R2": return "defect-r2-v2";
-    case "DESIGN": return "defect-design-v2";
-    case "PLAN": return "defect-plan-v2";
-    case "R3": return "delivery-r3-v2";
+    case "R2":
+      return "defect-r2-v2";
+    case "DESIGN":
+      return "defect-design-v2";
+    case "PLAN":
+      return "defect-plan-v2";
+    case "R3":
+      return "delivery-r3-v2";
   }
 };
 
@@ -438,16 +542,22 @@ export const workItemKindForSchema = (schemaId: WorkItemSchemaId): WorkItemKind 
 };
 
 export const defaultSchemaForKind = (kind: WorkItemKind): WorkItemSchemaId => {
-  const entry = workItemSchemaCatalog.find(
-    (candidate) => candidate.kind === kind && candidate.authoringDefault,
-  );
+  const entry = workItemSchemaCatalog.find((candidate) => candidate.kind === kind && candidate.authoringDefault);
   if (!entry) throw new TypeError(`unsupported WorkItem kind: ${kind}`);
   return entry.schemaId;
 };
 
-export const allowedR1CompletionsForSchema = (
+export const allowedR1CompletionsForSchema = (schemaId: WorkItemSchemaId): readonly StageCompletion["outcome"][] =>
+  allowedR1[WorkItemSchemaIdSchema.parse(schemaId)];
+
+/** New R1 workflow admissions obey human-led delivery; the pinned allowedR1
+ * collection remains unchanged for exact historical replay and readback. */
+export const prospectiveR1CompletionsForSchema = (
   schemaId: WorkItemSchemaId,
-): readonly StageCompletion["outcome"][] => allowedR1[WorkItemSchemaIdSchema.parse(schemaId)];
+): readonly StageCompletion["outcome"][] => {
+  const kind = workItemKindForSchema(schemaId);
+  return kind === "CHANGE" || kind === "DEFECT" ? ["CONFIRMED"] : allowedR1CompletionsForSchema(schemaId);
+};
 
 export const r1CompletionIsAllowedForSchema = (
   schemaId: WorkItemSchemaId,
@@ -457,8 +567,7 @@ export const r1CompletionIsAllowedForSchema = (
 export const unresolvedConcernIdsForProject = (
   concernIds: readonly ConcernId[],
   project: ProjectManifest,
-): readonly ConcernId[] =>
-  concernIds.filter((concernId) => project.concerns[concernId] === undefined);
+): readonly ConcernId[] => concernIds.filter((concernId) => project.concerns[concernId] === undefined);
 
 export const linkedRemediationIsAllowed = (
   parent: Pick<WorkItem, "projectId" | "schemaId" | "stage" | "outcome">,
@@ -471,7 +580,7 @@ export const linkedRemediationIsAllowed = (
     parent.projectId === childProjectId &&
     parent.stage === "COMPLETE" &&
     (parentKind === "INVESTIGATION" || parentKind === "AUDIT") &&
-    (parent.outcome === "INVESTIGATION_COMPLETE" || parent.outcome === "AUDIT_COMPLETE") &&
+    allowedR1CompletionsForSchema(parent.schemaId).some((outcome) => outcome === parent.outcome) &&
     (childKind === "CHANGE" || childKind === "DEFECT")
   );
 };
@@ -516,8 +625,7 @@ export const classifyExistingWorkItemSource = (
   }
 
   const reclassified =
-    source.metadata.schemaId !== existing.schemaId ||
-    source.metadata.projectId !== existing.projectId;
+    source.metadata.schemaId !== existing.schemaId || source.metadata.projectId !== existing.projectId;
   if (reclassified && (existing.stage !== "IDEA" || hasStageRun)) {
     return {
       tag: "REJECT",
@@ -557,6 +665,64 @@ export const stageTemplateForSchema = (
   return id === null ? null : stageTemplates[id];
 };
 
+const readStageAuthorityHeader = (markdown: string, expectedTemplateId: string): readonly AuthorityRef[] => {
+  const firstLine = markdown.split("\n", 1)[0] ?? "";
+  const match = /^<!-- Order template: ([^;]+); authority: (.*) -->$/.exec(firstLine);
+  if (match === null || match[1] !== expectedTemplateId) {
+    throw new TypeError("stage document is missing its exact pinned template authority identity");
+  }
+  const refs = match[2].split(",").map((token) => {
+    const encoded = token.trim();
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(encoded);
+    } catch {
+      throw new TypeError("stage document contains malformed encoded AuthorityRef");
+    }
+    if (decoded.length === 0 || encodeURIComponent(decoded) !== encoded) {
+      throw new TypeError("stage document contains noncanonical encoded AuthorityRef");
+    }
+    return AuthorityRefSchema.parse(decoded);
+  });
+  if (new Set(refs).size !== refs.length) {
+    throw new TypeError("stage document contains duplicate AuthorityRef");
+  }
+  return refs;
+};
+
+// Installation must prove the complete authoring pin inventory even when
+// the current project/stage does not select one of these retained templates.
+export const pinnedOrderAuthoringRefs = (): readonly AuthorityRef[] =>
+  [
+    ...new Set([
+      ...Object.entries(authoringTemplates).flatMap(([schemaId, markdown]) =>
+        readStageAuthorityHeader(markdown, schemaId.replace(/-(v[12])$/, "-intake-$1")),
+      ),
+      ...Object.entries(stageTemplates).flatMap(([templateId, markdown]) =>
+        readStageAuthorityHeader(markdown, templateId),
+      ),
+    ]),
+  ].sort();
+
+export const stageDocumentAuthorityRefs = (
+  schemaId: WorkItemSchemaId,
+  stage: Extract<WorkStage, "R1" | "R2" | "DESIGN" | "PLAN" | "R3">,
+  markdown: string,
+): readonly AuthorityRef[] => {
+  const id = stageTemplateIdFor(WorkItemSchemaIdSchema.parse(schemaId), stage);
+  if (id === null) {
+    throw new TypeError(`schema ${schemaId} does not authorize stage ${stage}`);
+  }
+  const required = readStageAuthorityHeader(stageTemplates[id], id);
+  const declared = readStageAuthorityHeader(markdown, id);
+  for (const ref of required) {
+    if (!declared.includes(ref)) {
+      throw new TypeError(`stage document is missing pinned AuthorityRef: ${ref}`);
+    }
+  }
+  return declared;
+};
+
 const requiredTemplateSections = (template: string): readonly string[] =>
   template
     .split("\n")
@@ -570,31 +736,29 @@ type AuthorityDispositionRow = readonly [
   canonicalOwner: string,
 ];
 
-const authorityDispositionRows = (
-  markdown: string,
-): readonly AuthorityDispositionRow[] => {
+const authorityDispositionRows = (markdown: string): readonly AuthorityDispositionRow[] => {
   const lines = markdown.split("\n");
   const headingIndex = lines.indexOf("## Functional authority disposition ledger");
   if (headingIndex < 0) {
     throw new TypeError("stage document is missing functional authority disposition ledger");
   }
-  const sectionEnd = lines.findIndex(
-    (line, index) => index > headingIndex && line.startsWith("## "),
-  );
-  const section = lines.slice(
-    headingIndex + 1,
-    sectionEnd < 0 ? lines.length : sectionEnd,
-  );
+  const sectionEnd = lines.findIndex((line, index) => index > headingIndex && line.startsWith("## "));
+  const section = lines.slice(headingIndex + 1, sectionEnd < 0 ? lines.length : sectionEnd);
   const rows = section
     .filter((line) => line.trim().startsWith("|"))
     .map((line) =>
-      line.trim().slice(1, -1).split("|").map((cell) => cell.trim())
+      line
+        .trim()
+        .slice(1, -1)
+        .split("|")
+        .map((cell) => cell.trim()),
     )
-    .filter((cells) =>
-      cells.length >= 3 &&
-      cells.some((cell) => cell.length > 0) &&
-      cells[0] !== "Requirement" &&
-      !/^[-:]+$/.test(cells[0] ?? "")
+    .filter(
+      (cells) =>
+        cells.length >= 3 &&
+        cells.some((cell) => cell.length > 0) &&
+        cells[0] !== "Requirement" &&
+        !/^[-:]+$/.test(cells[0] ?? ""),
     );
   if (rows.length === 0) {
     throw new TypeError("functional authority disposition ledger requires at least one requirement row");
@@ -604,29 +768,14 @@ const authorityDispositionRows = (
     if (requirement.length === 0) {
       throw new TypeError("functional authority disposition ledger contains an empty requirement");
     }
-    if (
-      disposition !== "REFERENCE" &&
-      disposition !== "DELTA" &&
-      disposition !== "LOCAL"
-    ) {
-      throw new TypeError(
-        "functional authority disposition must be REFERENCE, DELTA or LOCAL",
-      );
+    if (disposition !== "REFERENCE" && disposition !== "DELTA" && disposition !== "LOCAL") {
+      throw new TypeError("functional authority disposition must be REFERENCE, DELTA or LOCAL");
     }
-    if (
-      (disposition === "REFERENCE" || disposition === "DELTA") &&
-      !owner.startsWith("GW-")
-    ) {
-      throw new TypeError(
-        disposition + " functional authority disposition requires a GW-* canonical owner",
-      );
+    if ((disposition === "REFERENCE" || disposition === "DELTA") && !owner.startsWith("GW-")) {
+      throw new TypeError(`${disposition} functional authority disposition requires a GW-* canonical owner`);
     }
   }
-  return rows.map((cells) => [
-    cells[0]!,
-    cells[1]! as AuthorityDisposition,
-    cells[2] ?? "",
-  ] as const);
+  return rows.map((cells) => [cells[0]!, cells[1]! as AuthorityDisposition, cells[2] ?? ""] as const);
 };
 
 const validateAuthorityDispositionLedger = (markdown: string): void => {
@@ -638,16 +787,11 @@ export const authorityDispositionOwnerRefs = (
   stage: Extract<WorkStage, "R1" | "R2" | "DESIGN" | "PLAN" | "R3">,
   markdown: string,
 ): readonly string[] => {
-  if (
-    stage !== "R2" ||
-    (schemaId !== "change-v2" && schemaId !== "defect-v2")
-  ) {
+  if (stage !== "R2" || (schemaId !== "change-v2" && schemaId !== "defect-v2")) {
     return [];
   }
   return authorityDispositionRows(markdown)
-    .filter(([, disposition]) =>
-      disposition === "REFERENCE" || disposition === "DELTA"
-    )
+    .filter(([, disposition]) => disposition === "REFERENCE" || disposition === "DELTA")
     .map(([, , owner]) => owner);
 };
 
@@ -657,22 +801,24 @@ export const validateStageDocumentStructure = (
   markdown: string,
 ): void => {
   const canonicalSchema = WorkItemSchemaIdSchema.parse(schemaId);
+  if (!canonicalSchema.endsWith("-v2")) return;
+  stageDocumentAuthorityRefs(canonicalSchema, stage, markdown);
   if (canonicalSchema !== "change-v2" && canonicalSchema !== "defect-v2") return;
   const template = stageTemplateForSchema(canonicalSchema, stage);
   if (template === null) {
-    throw new TypeError("schema " + canonicalSchema + " does not authorize stage " + stage);
+    throw new TypeError(`schema ${canonicalSchema} does not authorize stage ${stage}`);
   }
   const canonicalMarkdown = MarkdownTextSchema.parse(markdown);
   const lines = canonicalMarkdown.split("\n");
   let prior = -1;
   for (const section of requiredTemplateSections(template)) {
-    const marker = "## " + section;
-    const indices = lines.flatMap((line, index) => line === marker ? [index] : []);
+    const marker = `## ${section}`;
+    const indices = lines.flatMap((line, index) => (line === marker ? [index] : []));
     if (indices.length === 0 || indices[0] <= prior) {
-      throw new TypeError("stage document is missing ordered section: " + section);
+      throw new TypeError(`stage document is missing ordered section: ${section}`);
     }
     if (indices.length !== 1) {
-      throw new TypeError("stage document contains duplicate section: " + section);
+      throw new TypeError(`stage document contains duplicate section: ${section}`);
     }
     prior = indices[0];
   }
@@ -696,35 +842,27 @@ export const workItemDocumentPath = (
   workItemsRoot: RepositoryPath,
   id: WorkItemSourceMetadata["id"],
   role: WorkItemDocumentRole,
-): RepositoryPath =>
-  WorkItemSourcePathSchema.parse(
-    `${workItemsRoot}/${id}/${workItemDocumentFilename[role]}`,
-  );
+): RepositoryPath => WorkItemSourcePathSchema.parse(`${workItemsRoot}/${id}/${workItemDocumentFilename[role]}`);
 
 export const workItemSourcePathForId = (
   workItemsRoot: RepositoryPath,
   id: WorkItemSourceMetadata["id"],
-): WorkItemSourcePath =>
-  WorkItemSourcePathSchema.parse(workItemDocumentPath(workItemsRoot, id, "SOURCE"));
+): WorkItemSourcePath => WorkItemSourcePathSchema.parse(workItemDocumentPath(workItemsRoot, id, "SOURCE"));
 
 export const workItemArchiveMarkerPath = (
   workItemsRoot: RepositoryPath,
   id: WorkItemSourceMetadata["id"],
-): RepositoryPath =>
-  RepositoryPathSchema.parse(`${workItemsRoot}/${id}/.order-archived`);
+): RepositoryPath => RepositoryPathSchema.parse(`${workItemsRoot}/${id}/.order-archived`);
 
 const titleFromBody = (body: string): WorkItemTitle => {
   const first = body.split("\n").find((line) => line.trim().length > 0);
-  if (!first || !first.startsWith("# ") || first.startsWith("## ")) {
+  if (!first?.startsWith("# ") || first.startsWith("## ")) {
     throw new TypeError("WorkItem source body must begin with a level-1 title");
   }
   return WorkItemTitleSchema.parse(first.slice(2));
 };
 
-const validateRequiredIntakeSections = (
-  schemaId: WorkItemSchemaId,
-  body: string,
-): void => {
+const validateRequiredIntakeSections = (schemaId: WorkItemSchemaId, body: string): void => {
   const lines = body.split("\n");
   const requiredSections = authoringTemplates[schemaId]
     .split("\n")
@@ -733,7 +871,7 @@ const validateRequiredIntakeSections = (
   let prior = -1;
   for (const section of requiredSections) {
     const marker = `## ${section}`;
-    const indices = lines.flatMap((line, index) => line === marker ? [index] : []);
+    const indices = lines.flatMap((line, index) => (line === marker ? [index] : []));
     if (indices.length === 0 || indices[0]! <= prior) {
       throw new TypeError(`WorkItem source is missing ordered section: ${section}`);
     }
@@ -773,9 +911,7 @@ const workItemSourceParts = (markdown: string): WorkItemSourceParts => {
     "schemaId" in decoded &&
     !WorkItemSchemaIdSchema.safeParse((decoded as { schemaId?: unknown }).schemaId).success
   ) {
-    throw unsupportedSchemaFailure(
-      "WorkItem source schemaId is not in the canonical catalog",
-    );
+    throw unsupportedSchemaFailure("WorkItem source schemaId is not in the canonical catalog");
   }
 
   const metadata = WorkItemSourceMetadataSchema.parse(decoded);
@@ -801,16 +937,11 @@ export const validateWorkItemSourceBody = (
   return { bodyMarkdown: canonicalBody, title };
 };
 
-export const recomposeWorkItemSourceBody = (
-  currentMarkdown: string,
-  bodyMarkdown: string,
-): string => {
+export const recomposeWorkItemSourceBody = (currentMarkdown: string, bodyMarkdown: string): string => {
   const canonicalCurrent = MarkdownTextSchema.parse(currentMarkdown);
   const parts = workItemSourceParts(canonicalCurrent);
   const validated = validateWorkItemSourceBody(parts.metadata.schemaId, bodyMarkdown);
-  return MarkdownTextSchema.parse(
-    canonicalCurrent.slice(0, parts.bodyStart) + validated.bodyMarkdown,
-  );
+  return MarkdownTextSchema.parse(canonicalCurrent.slice(0, parts.bodyStart) + validated.bodyMarkdown);
 };
 
 export const parseWorkItemSourceMarkdown = (
@@ -833,30 +964,22 @@ export const parseWorkItemSourceMarkdown = (
   return { ...snapshot, title: validated.title };
 };
 
-export const rewriteWorkItemSourceTitle = (
-  markdown: string,
-  title: WorkItemTitle,
-): string => {
+export const rewriteWorkItemSourceTitle = (markdown: string, title: WorkItemTitle): string => {
   const canonicalMarkdown = MarkdownTextSchema.parse(markdown);
   const canonicalTitle = WorkItemTitleSchema.parse(title);
   const lines = canonicalMarkdown.split("\n");
   if (lines[0] !== "---") throw new TypeError("WorkItem source must begin with ---");
   const close = lines.indexOf("---", 1);
   if (close < 2) throw new TypeError("WorkItem source metadata terminator is missing");
-  const titleIndex = lines.findIndex(
-    (line, index) => index > close && line.trim().length > 0,
-  );
-  if (titleIndex < 0 || !lines[titleIndex]!.startsWith("# ") || lines[titleIndex]!.startsWith("## ")) {
+  const titleIndex = lines.findIndex((line, index) => index > close && line.trim().length > 0);
+  if (titleIndex < 0 || !lines[titleIndex]?.startsWith("# ") || lines[titleIndex]?.startsWith("## ")) {
     throw new TypeError("WorkItem source body must begin with a level-1 title");
   }
   lines[titleIndex] = `# ${canonicalTitle}`;
   return MarkdownTextSchema.parse(lines.join("\n"));
 };
 
-export const renderWorkItemSourceMarkdown = (
-  metadata: WorkItemSourceMetadata,
-  title: WorkItemTitle,
-): string => {
+export const renderWorkItemSourceMarkdown = (metadata: WorkItemSourceMetadata, title: WorkItemTitle): string => {
   const canonicalMetadata = WorkItemSourceMetadataSchema.parse({
     ...metadata,
     concernIds: [...metadata.concernIds].sort(),

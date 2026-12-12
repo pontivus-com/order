@@ -116,6 +116,27 @@ Order records exact command identity, environment, exit status, and bounded rele
 
 The implementation agent cannot replace a prescribed gate with another gate it finds easier to pass.
 
+### 6.1 Verification anti-patterns
+
+Verification establishes whether the implementation satisfies current functional-pyramid authority. Tests do not independently prescribe product behavior, implementation topology, internal module boundaries, private execution mechanisms or historical architectural decisions. Verification code complies with the same first principles as production implementation: FCIS, SoC, semantic DRY, strict typing, canonical ownership, explicit data and control flow, and minimum sufficient change. An ordinary import adjustment following an architecture-preserving decomposition is legitimate test maintenance.
+
+The following are prohibited. Where an anti-pattern is a case of `Implementation Topology as Architectural Authority`, `GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1` §18 is the owning provision and applies here without restatement.
+
+| Anti-pattern | Prohibited condition |
+|---|---|
+| Implementation-coupled verification | Incidental implementation arrangements are treated as verification obligations. |
+| Test-driven authority inversion | A historical test overrides current canonical authority. |
+| Regression fossilization | Deliberately superseded behavior remains mandatory through a historical test. |
+| Test-only production architecture | A production abstraction or compatibility path exists solely to accommodate tests. |
+| Duplicated semantic verification | Multiple tests establish equivalent propositions without materially distinct verification value. |
+| Shadow domain models | Test infrastructure duplicates canonical schemas, state models or business rules. |
+| Test oracle contamination | Expected outcomes are derived from the same decision logic being verified. |
+| Excessive internal mocking | Tests primarily validate their own assumptions about private production collaboration. |
+| Verification inflation | Test, assertion or coverage counts become independent quality targets. |
+| Permanent test quarantine | Invalid or obsolete tests remain disabled indefinitely instead of receiving a disposition. |
+
+These are review principles; no automated source restriction enforces them. They do not remove legitimate verification of current canonical contracts, functional behavior, security and integrity, isolation and permission boundaries, persistence and transaction requirements, external dependency compatibility, supported data migration, required installation and publication artifacts, evidence completeness and authenticity, or user-visible design and interaction requirements. A prescribed structure may be verified only where that structure is itself an explicit current external contract or integrity requirement; a historical internal source arrangement is not such a requirement.
+
 ## 7. V4 — Independent semantic review
 
 A fresh read-only reviewer receives:
@@ -214,6 +235,10 @@ Order classifies failures before deciding what may happen next.
 | `ALREADY_SATISFIED` | Required outcome already exists | No implementation needed |
 
 The model does not choose the failure class where deterministic evidence can decide it.
+
+### 11.1 Autonomous QA settlement and correction
+
+Retain the existing independent V0–V7 sequence. Before R3 readiness and exact sign-off, independently establish sufficient proof for each signed criterion from the task’s gates, independent review and actual baseline/candidate; integrated behavior requiring combined changes belongs to one cumulative task. Resolve human-only criteria as exact pre-signoff authority/evidence. An unverifiable package is not ready. At QA settlement reuse exact current V0–V7 and signed criterion evidence, not a redundant review. An unresolved retained signed finding with exact applicable evidence admits targeted read-only reviewer replay under P6 §38. Only that independent reviewer’s actual classified V4 failure authorizes bounded REMEDIATOR and fresh V0–V7; ordinary review failures are resolved before candidate success. No new defect-discovery phase follows successful independent verification. Existing repair and operational budgets remain cumulative. Missing/corrupt proof is a genuine hold, not an invented V4 failure; material defects beyond signed authority return upstream. P6 §38 owns exact membership, hold/Resume and VERIFIED; independently resolve retained legacy findings or carry them into reanalysis. No routine human acceptance or delivery.
 
 ## 12. Evidence law
 

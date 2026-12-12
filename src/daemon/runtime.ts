@@ -1,27 +1,41 @@
+import type { Database } from "bun:sqlite";
 import {
-  Database,
-} from "bun:sqlite";
-import {
+  type ExecutionTaskId,
   type OpenCodeAccountId,
   type OpenCodeAccountLabel,
   type OpenCodeAccountLoginAttempt,
   type OpenCodeAccountLoginAttemptId,
-  type OrderConfig,
+  type OrderConfigV5,
+  type RepositoryPath,
+  RepositoryPathSchema,
   type Run,
+  type RunEventId,
   type RunId,
   type Sha256,
   type WorkItemId,
 } from "../core/contracts.ts";
+import type { AdmittedDraftStage } from "../core/stage-admission";
+import { deriveProposalDecision, unresolvedStageSaveRequest } from "../core/stage-admission";
+import type { OpenCodeProviderProcess, OpenCodeServer } from "../shell/opencode.ts";
+import { processSettlementUnproved } from "../shell/process.ts";
 import {
-  type OpenCodeProviderProcess,
-  type OpenCodeServer,
-} from "../shell/opencode.ts";
+  loadArtifact,
+  loadRunEvents,
+  loadRunsForWorkItem,
+  loadWorkItems,
+  transactionRollbackProved,
+  transactionSettlementUnproved,
+} from "../shell/sqlite.ts";
+
+const isAdmittedDraftStage = (stage: string): stage is AdmittedDraftStage =>
+  stage === "R1" || stage === "R2" || stage === "DESIGN" || stage === "PLAN" || stage === "R3";
 
 export type ActiveProvider = Readonly<{
   server: OpenCodeServer;
   sessionId: string;
   trustedAccountId: OpenCodeAccountId;
   stageMaterialIdentity: Sha256 | null;
+  cancellation: AbortController;
 }>;
 
 export type OpenCodeAccountLoginControl = {
@@ -37,51 +51,329 @@ export type OpenCodeAccountLoginControl = {
 export type CoordinatorRuntime = {
   readonly database: Database;
   readonly stateRoot: string;
-  readonly config: OrderConfig;
+  readonly config: OrderConfigV5;
   readonly environment: NodeJS.ProcessEnv;
   readonly activeProviders: Map<RunId, ActiveProvider>;
+  readonly activeProviderDrains: Map<RunId, Promise<void>>;
+  readonly activeAccountControls: Set<OpenCodeProviderProcess>;
+  pendingAccountControlOperations: number;
+  unprovedProcessSettlement: Error | null;
   readonly stageTurnTasks: Map<RunId, Promise<Run>>;
+  // Transient duplicate-drive fence, capacity accounting and shutdown drain.
+  // Never persisted: RUNNING task links are the durable ownership record.
+  readonly executionDrives: Map<ExecutionTaskId, Promise<void>>;
+  readonly executionGateAborts: Map<RunId, AbortController>;
   readonly operatorMutations: Set<WorkItemId>;
+  // Exact transient path claims; "." is a repository-wide effect boundary.
+  // Durable unresolved proposal ownership is derived from RunEvents, never cached here.
+  readonly repositoryPathMutations: Map<string, Set<readonly RepositoryPath[]>>;
+  // Transient repository exclusion and unproved source convergence; the manifest remains sole root authority.
+  readonly repositorySourceEffects: Set<string>;
+  readonly repositorySourceAttention: Set<string>;
   openCodeAccountMutationActive: boolean;
   openCodeAccountLogin: OpenCodeAccountLoginControl | null;
   openCodeAccountLoginTerminal: OpenCodeAccountLoginAttempt | null;
   tickActive: boolean;
   schedulerTimer: ReturnType<typeof setTimeout> | null;
   schedulerStopped: boolean;
+  infrastructureFault: Error | null;
 };
 
 export const createCoordinatorRuntime = (
   database: Database,
   stateRoot: string,
   environment: NodeJS.ProcessEnv,
-  config: OrderConfig,
+  config: OrderConfigV5,
 ): CoordinatorRuntime => ({
   database,
   stateRoot,
   config,
   environment,
   activeProviders: new Map(),
+  activeProviderDrains: new Map(),
+  activeAccountControls: new Set(),
+  pendingAccountControlOperations: 0,
+  unprovedProcessSettlement: null,
   stageTurnTasks: new Map(),
+  executionDrives: new Map(),
+  executionGateAborts: new Map(),
   operatorMutations: new Set(),
+  repositoryPathMutations: new Map(),
+  repositorySourceEffects: new Set(),
+  repositorySourceAttention: new Set(),
   openCodeAccountMutationActive: false,
   openCodeAccountLogin: null,
   openCodeAccountLoginTerminal: null,
   tickActive: false,
   schedulerTimer: null,
   schedulerStopped: false,
+  infrastructureFault: null,
 });
 
+export type CoordinatorRuntimeOwner = {
+  current: CoordinatorRuntime;
+  settingsMutationActive: boolean;
+};
 
-export const workItemOperatorMutationIsActive = (
+export const createCoordinatorRuntimeOwner = (current: CoordinatorRuntime): CoordinatorRuntimeOwner => ({
+  current,
+  settingsMutationActive: false,
+});
+
+export const latchRuntimeInfrastructureFault = (runtime: CoordinatorRuntime, error: unknown): Error => {
+  const failure = error instanceof Error ? error : new Error("Coordinator infrastructure failure", { cause: error });
+  if (processSettlementUnproved(error)) runtime.unprovedProcessSettlement ??= failure;
+  if (runtime.infrastructureFault === null) {
+    runtime.infrastructureFault = failure;
+    console.error("Order coordinator infrastructure custody remains unproved", failure);
+  }
+  runtime.schedulerStopped = true;
+  if (runtime.schedulerTimer !== null) {
+    clearTimeout(runtime.schedulerTimer);
+    runtime.schedulerTimer = null;
+  }
+  for (const controller of runtime.executionGateAborts.values()) controller.abort();
+  for (const provider of runtime.activeProviders.values()) provider.cancellation.abort();
+  return runtime.infrastructureFault;
+};
+
+export const retainUnprovedProcessSettlement = (runtime: CoordinatorRuntime, error: unknown): void => {
+  if (processSettlementUnproved(error)) latchRuntimeInfrastructureFault(runtime, error);
+};
+
+// A database or physical-settlement exception cannot be converted into a
+// task-local provider/precondition failure or release its drive reservation.
+export const retainUnprovedInfrastructureFailure = (runtime: CoordinatorRuntime, error: unknown): Error | null => {
+  const seen = new Set<object>();
+  const databaseFailure = (value: unknown): boolean => {
+    if (typeof value !== "object" || value === null || seen.has(value)) return false;
+    seen.add(value);
+    if (transactionSettlementUnproved(value)) return true;
+    if (transactionRollbackProved(value)) {
+      // Rollback does not establish the integrity of an unreadable database.
+      if (
+        "code" in value &&
+        typeof value.code === "string" &&
+        /^SQLITE_(?:CORRUPT|NOTADB|IOERR|INTERNAL)(?:_|$)/.test(value.code)
+      )
+        return true;
+      // A wrapper may retain a genuinely unproved inner effect as its cause.
+      return (
+        (value instanceof AggregateError && value.errors.some(databaseFailure)) ||
+        ("cause" in value && databaseFailure(value.cause))
+      );
+    }
+    if (value instanceof Error && value.name === "SQLiteError") return true;
+    if ("code" in value && typeof value.code === "string" && value.code.startsWith("SQLITE_")) return true;
+    if (value instanceof AggregateError && value.errors.some(databaseFailure)) return true;
+    return "cause" in value && databaseFailure(value.cause);
+  };
+  return processSettlementUnproved(error) || databaseFailure(error)
+    ? latchRuntimeInfrastructureFault(runtime, error)
+    : null;
+};
+
+export const rethrowUnprovedInfrastructureFailure = (runtime: CoordinatorRuntime, error: unknown): void => {
+  const failure = retainUnprovedInfrastructureFailure(runtime, error);
+  if (failure !== null) throw failure;
+};
+
+export const requireRuntimeProcessSettlement = (runtime: CoordinatorRuntime): void => {
+  if (
+    runtime.unprovedProcessSettlement !== null ||
+    runtime.activeAccountControls.size !== 0 ||
+    runtime.pendingAccountControlOperations !== 0 ||
+    runtime.activeProviders.size !== 0 ||
+    runtime.activeProviderDrains.size !== 0 ||
+    runtime.executionGateAborts.size !== 0 ||
+    runtime.executionDrives.size !== 0 ||
+    runtime.stageTurnTasks.size !== 0
+  ) {
+    throw new Error("Coordinator process settlement remains unproved", { cause: runtime.unprovedProcessSettlement });
+  }
+};
+
+export const requireRuntimeInfrastructureSound = (runtime: CoordinatorRuntime): void => {
+  if (runtime.infrastructureFault !== null) {
+    throw new Error("Coordinator infrastructure custody remains unproved; restart is required", {
+      cause: runtime.infrastructureFault,
+    });
+  }
+};
+
+export const requireRepositorySourceAvailable = (runtime: CoordinatorRuntime, repositoryRoot: string): void => {
+  if (runtime.repositorySourceEffects.has(repositoryRoot) || runtime.repositorySourceAttention.has(repositoryRoot))
+    throw new TypeError("Repository source convergence is required before current work may proceed");
+};
+
+const repositoryPathsOverlap = (left: RepositoryPath, right: RepositoryPath): boolean =>
+  left === "." || right === "." || left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+
+export const overlappingDurableAdoption = (
+  runtime: CoordinatorRuntime,
+  repositoryRoot: string,
+  paths: readonly RepositoryPath[],
+  exactProposalEventId: RunEventId | null,
+): boolean => {
+  try {
+    for (const workItem of loadWorkItems(runtime.database)) {
+      if (workItem.repositoryRoot !== repositoryRoot) continue;
+      const allRuns = loadRunsForWorkItem(runtime.database, workItem.id);
+      const allEvents = allRuns.flatMap((value) => loadRunEvents(runtime.database, value.id));
+      for (const run of allRuns) {
+        if (run.role !== "STAGE" || !isAdmittedDraftStage(run.stage)) continue;
+        const events = allEvents.filter((event) => event.runId === run.id);
+        if (!events.some((event) => event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED")) continue;
+        const decision = deriveProposalDecision({
+          workItemId: workItem.id,
+          stage: run.stage,
+          runs: allRuns,
+          events: allEvents,
+        });
+        if (decision.tag !== "ADOPTION_IN_PROGRESS" || decision.proposalEventId === exactProposalEventId) continue;
+        const proposal = events.find((event) => event.id === decision.proposalEventId);
+        if (proposal?.event.tag !== "ARTIFACT_PROPOSAL_CREATED")
+          throw new TypeError("unresolved adoption has no exact proposal owner");
+        const target = proposal.event.targetPath;
+        if (paths.some((path) => repositoryPathsOverlap(path, target))) return true;
+      }
+    }
+    return false;
+  } catch (error) {
+    // A malformed or unreadable durable owner is shared custody uncertainty,
+    // not permission to publish or a task-local conflict.
+    throw latchRuntimeInfrastructureFault(runtime, error);
+  }
+};
+
+export const pendingStageSave = (runtime: CoordinatorRuntime, workItemId: WorkItemId) =>
+  unresolvedStageSaveRequest(
+    loadRunsForWorkItem(runtime.database, workItemId).flatMap((run) => loadRunEvents(runtime.database, run.id)),
+  );
+
+export const requireRepositoryMutationAvailable = (
+  runtime: CoordinatorRuntime,
+  repositoryRoot: string,
+  paths: readonly RepositoryPath[],
+  exactProposalEventId: RunEventId | null = null,
+  exactSaveRequestEventId: RunEventId | null = null,
+): readonly RepositoryPath[] => {
+  requireRuntimeInfrastructureSound(runtime);
+  if (!runtime.config.repositoryRoots.includes(repositoryRoot))
+    throw new TypeError("repository mutation root is not configured");
+  const requested = [...new Set(paths.map((path) => RepositoryPathSchema.parse(path)))].sort();
+  if (requested.length === 0) throw new TypeError("repository mutation requires an exact nonempty path set");
+  const current = runtime.repositoryPathMutations.get(repositoryRoot);
+  if (
+    current !== undefined &&
+    [...current].some((claim) => claim.some((held) => requested.some((path) => repositoryPathsOverlap(held, path))))
+  )
+    throw new TypeError("REPOSITORY_MUTATION_IN_PROGRESS");
+  if (overlappingDurableAdoption(runtime, repositoryRoot, requested, exactProposalEventId))
+    throw new TypeError("REPOSITORY_ADOPTION_INTENT_IN_PROGRESS");
+  for (const item of loadWorkItems(runtime.database)) {
+    if (item.repositoryRoot !== repositoryRoot) continue;
+    const request = pendingStageSave(runtime, item.id);
+    if (!request || request.id === exactSaveRequestEventId) continue;
+    const target =
+      request.event.target.tag === "SOURCE"
+        ? item.sourcePath
+        : loadArtifact(runtime.database, request.event.target.artifactRefId).repositoryPath;
+    if (requested.some((path) => repositoryPathsOverlap(path, target)))
+      throw new TypeError("REPOSITORY_SAVE_INTENT_IN_PROGRESS");
+  }
+  return requested;
+};
+
+const withRepositoryPathClaim = async <T>(
+  runtime: CoordinatorRuntime,
+  repositoryRoot: string,
+  paths: readonly RepositoryPath[],
+  operation: () => Promise<T> | T,
+  exactProposalEventId: RunEventId | null,
+  exactSaveRequestEventId: RunEventId | null = null,
+): Promise<T> => {
+  const requested = requireRepositoryMutationAvailable(
+    runtime,
+    repositoryRoot,
+    paths,
+    exactProposalEventId,
+    exactSaveRequestEventId,
+  );
+  // Check and acquire the whole path set before yielding. No partial claim,
+  // wait queue, provider-lifetime reservation or persisted shadow state.
+  const current = runtime.repositoryPathMutations.get(repositoryRoot);
+  const claims = current ?? new Set<readonly RepositoryPath[]>();
+  if (current === undefined) runtime.repositoryPathMutations.set(repositoryRoot, claims);
+  claims.add(requested);
+  try {
+    return await operation();
+  } finally {
+    claims.delete(requested);
+    if (claims.size === 0) runtime.repositoryPathMutations.delete(repositoryRoot);
+  }
+};
+
+export const withRepositoryMutation = async <T>(
+  runtime: CoordinatorRuntime,
+  repositoryRoot: string,
+  paths: readonly RepositoryPath[],
+  operation: () => Promise<T> | T,
+  exactProposalEventId: RunEventId | null = null,
+): Promise<T> => {
+  requireRepositorySourceAvailable(runtime, repositoryRoot);
+  return withRepositoryPathClaim(runtime, repositoryRoot, paths, operation, exactProposalEventId);
+};
+
+// Exact source reconciliation may recover a coherent but nonproductive root.
+// It still takes the same root-wide claim and admits no overlapping source
+// effect, path mutation or durable adoption.
+export const withRepositorySourceReconciliation = async <T>(
+  runtime: CoordinatorRuntime,
+  repositoryRoot: string,
+  operation: () => Promise<T> | T,
+): Promise<T> => {
+  if (runtime.repositorySourceEffects.has(repositoryRoot)) throw new TypeError("repository source operation is active");
+  return withRepositoryPathClaim(runtime, repositoryRoot, ["."], operation, null);
+};
+
+export const withRepositorySaveRecovery = <T>(
+  runtime: CoordinatorRuntime,
+  repositoryRoot: string,
+  path: RepositoryPath,
+  requestId: RunEventId,
+  operation: () => Promise<T> | T,
+): Promise<T> => {
+  if (runtime.repositorySourceEffects.has(repositoryRoot)) throw new TypeError("repository source operation is active");
+  return withRepositoryPathClaim(runtime, repositoryRoot, [path], operation, null, requestId);
+};
+
+const requireWorkItemMutationRoot = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
-): boolean => runtime.operatorMutations.has(workItemId);
+  ownedRoots?: ReadonlySet<string>,
+): void => {
+  requireRuntimeInfrastructureSound(runtime);
+  if (runtime.repositorySourceEffects.size === 0 && runtime.repositorySourceAttention.size === 0) return;
+  const workItem = loadWorkItems(runtime.database).find((item) => item.id === workItemId);
+  if (workItem !== undefined && !ownedRoots?.has(workItem.repositoryRoot))
+    requireRepositorySourceAvailable(runtime, workItem.repositoryRoot);
+};
+
+export const workItemOperatorMutationIsActive = (runtime: CoordinatorRuntime, workItemId: WorkItemId): boolean =>
+  runtime.operatorMutations.has(workItemId);
 
 export const withWorkItemOperatorMutation = async <T>(
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   operation: () => Promise<T> | T,
+  ownedRoots?: ReadonlySet<string>,
+  exactSaveRequestEventId: RunEventId | null = null,
 ): Promise<T> => {
+  if (runtime.schedulerStopped && ownedRoots === undefined) throw new TypeError("SCHEDULER_STOPPED");
+  requireWorkItemMutationRoot(runtime, workItemId, ownedRoots);
+  if ((pendingStageSave(runtime, workItemId)?.id ?? null) !== exactSaveRequestEventId)
+    throw new TypeError("WORKITEM_SAVE_INTENT_IN_PROGRESS");
   if (runtime.operatorMutations.has(workItemId)) {
     throw new TypeError("WORKITEM_MUTATION_IN_PROGRESS");
   }
@@ -93,12 +385,14 @@ export const withWorkItemOperatorMutation = async <T>(
   }
 };
 
-
 export const withWorkItemOperatorMutationSync = <T>(
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   operation: () => T,
 ): T => {
+  if (runtime.schedulerStopped) throw new TypeError("SCHEDULER_STOPPED");
+  requireWorkItemMutationRoot(runtime, workItemId);
+  if (pendingStageSave(runtime, workItemId) !== null) throw new TypeError("WORKITEM_SAVE_INTENT_IN_PROGRESS");
   if (runtime.operatorMutations.has(workItemId)) {
     throw new TypeError("WORKITEM_MUTATION_IN_PROGRESS");
   }

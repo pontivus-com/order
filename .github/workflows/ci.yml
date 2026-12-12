@@ -2,7 +2,7 @@ name: PR Verification
 
 on:
   pull_request:
-    branches: [master]
+    branches: [master, fix/0.6.0-post-squash-campaign-fitness, docs/0.6.0-workbench-implementation-contract, release/v0.6.0]
 permissions:
   contents: read
   pull-requests: read
@@ -15,13 +15,12 @@ jobs:
   verify:
     name: verify
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 180
     env:
       CI: "1"
-      PONTIVUS_ORDER_TEST_STATE_ROOT: /tmp/pontivus-order-browser-state
+      PONTIVUS_ORDER_TEST_STATE_ROOT: /tmp/pontivus-order-browser-state-${{ github.run_id }}-${{ github.run_attempt }}
       PONTIVUS_ORDER_OPENCODE_BIN: /tmp/pontivus-order-opencode/bin/opencode
       PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT: /tmp/pontivus-order-opencode-drive
-      PONTIVUS_ORDER_REQUIRE_OPENCODE_DRIVE: "1"
     steps:
       - name: Checkout exact PR merge candidate
         shell: bash
@@ -32,7 +31,15 @@ jobs:
           git fetch --no-tags origin \
             "+refs/heads/${{ github.event.pull_request.base.ref }}:refs/remotes/origin/${{ github.event.pull_request.base.ref }}" \
             "+refs/pull/${{ github.event.pull_request.number }}/merge:refs/remotes/origin/pr-merge"
+          # Stacked PR bases are not master; the existing campaign sensor
+          # also needs the actual shared default-branch history for its
+          # historical squash-integration proof. This ref is evidence only.
+          if [[ "${{ github.event.pull_request.base.ref }}" != "master" ]]; then
+            git fetch --no-tags origin "+refs/heads/master:refs/remotes/origin/master"
+          fi
           git checkout --detach refs/remotes/origin/pr-merge
+          test "$(git rev-parse HEAD^1)" = "${{ github.event.pull_request.base.sha }}"
+          test "$(git rev-parse HEAD^2)" = "${{ github.event.pull_request.head.sha }}"
 
       - name: Install exact Node and Bun
         shell: bash
@@ -65,8 +72,8 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf /tmp/pontivus-order-opencode
-          BUN_INSTALL=/tmp/pontivus-order-opencode bun install -g --trust @opencode/cli@2.2.6
-          test "$(/tmp/pontivus-order-opencode/bin/opencode --version)" = "opencode v2.2.6"
+          BUN_INSTALL=/tmp/pontivus-order-opencode bun install -g --trust @opencode/cli@2.4.4
+          test "$(/tmp/pontivus-order-opencode/bin/opencode --version)" = "opencode v2.4.4"
 
       - name: Install exact OpenCode Drive verification tooling
         shell: bash
@@ -86,17 +93,32 @@ jobs:
       - name: dependency-lock
         run: bun ci
 
-      - name: Install Playwright Chromium
-        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
+      - name: format:check
+        run: bun run format:check
+
+      - name: lint
+        run: bun run lint
 
       - name: typecheck
         run: bun run tsc --noEmit
 
-      - name: architecture
-        run: node node_modules/vitest/vitest.mjs run tests/architecture.test.ts
+      - name: Install Playwright Chromium
+        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
 
       - name: test
-        run: node node_modules/vitest/vitest.mjs run
+        id: required_verification
+        env:
+          ORDER_REQUIRED_CANDIDATE_SHA: ${{ github.sha }}
+        run: bun tests/run-required-gate.ts
+
+      - name: Upload required certification evidence
+        if: ${{ always() && (steps.required_verification.outputs.report_dir != '' || steps.required_verification.outputs.diagnostic_dir != '') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: required-certification
+          path: ${{ steps.required_verification.outputs.report_dir || steps.required_verification.outputs.diagnostic_dir }}
+          if-no-files-found: error
+          retention-days: 14
 
       - name: build
         run: node node_modules/vite/bin/vite.js build
@@ -111,6 +133,3 @@ jobs:
           (cd release && sha256sum -c pontivus-order.tar.gz.sha256)
           tar -xOf release/pontivus-order.tar.gz order/RELEASE.json > "${RUNNER_TEMP}/release.json"
           RELEASE_MANIFEST="${RUNNER_TEMP}/release.json" bun -e 'const v=JSON.parse(await Bun.file("package.json").text()).version; const r=JSON.parse(await Bun.file(process.env.RELEASE_MANIFEST).text()); if(r.version!==v) process.exit(1);'
-
-      - name: browser
-        run: node node_modules/@playwright/test/cli.js test

@@ -1,22 +1,11 @@
 import { createInterface } from "node:readline/promises";
+import { resolveDaemonBind, startOrderDaemon } from "./daemon/server.ts";
+import { loginOpenCodeProvider } from "./shell/opencode-account";
 
+import { processSettlementUnproved } from "./shell/process.ts";
+import { claimStateRootCustody, loadDaemonToken, resolveStateRoot, settleStateRootCustody } from "./shell/runtime.ts";
+import { runGuidedSetup, type SetupQuestion } from "./shell/setup.ts";
 import { orderVersion } from "./version.ts";
-
-import {
-  loadDaemonToken,
-  resolveStateRoot,
-} from "./shell/runtime.ts";
-import {
-  loginOpenCodeProvider,
-} from "./shell/opencode.ts";
-import {
-  runGuidedSetup,
-  type SetupQuestion,
-} from "./shell/setup.ts";
-import {
-  resolveDaemonBind,
-  startOrderDaemon,
-} from "./daemon/server.ts";
 
 const jsonHeaders = {
   "Content-Type": "application/json",
@@ -27,12 +16,7 @@ const requireSuccess = async (response: Response): Promise<Response> => {
   let detail = `HTTP ${response.status}`;
   try {
     const body: unknown = await response.json();
-    if (
-      typeof body === "object" &&
-      body !== null &&
-      "message" in body &&
-      typeof body.message === "string"
-    ) {
+    if (typeof body === "object" && body !== null && "message" in body && typeof body.message === "string") {
       detail = body.message;
     }
   } catch {
@@ -51,10 +35,12 @@ const daemonRequest = async (
   const bind = resolveDaemonBind(environment.PONTIVUS_ORDER_BIND);
   const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${token}`);
-  return requireSuccess(await fetch(`${bind.origin}${path}`, {
-    ...init,
-    headers,
-  }));
+  return requireSuccess(
+    await fetch(`${bind.origin}${path}`, {
+      ...init,
+      headers,
+    }),
+  );
 };
 
 const waitForSignal = (): Promise<"SIGINT" | "SIGTERM"> =>
@@ -76,6 +62,28 @@ const terminalQuestion: Question = async (prompt) => {
   }
 };
 
+const withDirectStateRootCustody = async <T>(
+  environment: NodeJS.ProcessEnv,
+  operation: () => Promise<T>,
+): Promise<T> => {
+  const stateRoot = resolveStateRoot(environment);
+  claimStateRootCustody(stateRoot);
+  let result: T;
+  try {
+    result = await operation();
+  } catch (error) {
+    if (processSettlementUnproved(error)) throw error;
+    try {
+      await settleStateRootCustody(stateRoot);
+    } catch (settlement) {
+      throw new AggregateError([error, settlement], "direct operation and custody settlement failed");
+    }
+    throw error;
+  }
+  await settleStateRootCustody(stateRoot);
+  return result;
+};
+
 const usage =
   "usage: order --version | daemon | setup [--reconfigure] | open | status | tick | provider login <provider>";
 
@@ -95,7 +103,9 @@ export const runCli = async (
     (argv.length === 1 && argv[0] === "setup") ||
     (argv.length === 2 && argv[0] === "setup" && argv[1] === "--reconfigure")
   ) {
-    return runGuidedSetup(argv.length === 2, environment, writeStdout, question);
+    return withDirectStateRootCustody(environment, () =>
+      runGuidedSetup(argv.length === 2, environment, writeStdout, question),
+    );
   }
 
   if (argv.length === 1 && argv[0] === "daemon") {
@@ -115,12 +125,7 @@ export const runCli = async (
       body: "{}",
     });
     const body: unknown = await response.json();
-    if (
-      typeof body !== "object" ||
-      body === null ||
-      !("token" in body) ||
-      typeof body.token !== "string"
-    ) {
+    if (typeof body !== "object" || body === null || !("token" in body) || typeof body.token !== "string") {
       throw new TypeError("daemon returned an invalid connect-token response");
     }
     const bind = resolveDaemonBind(environment.PONTIVUS_ORDER_BIND);
@@ -145,20 +150,12 @@ export const runCli = async (
     return 0;
   }
 
-  if (
-    argv.length === 3 &&
-    argv[0] === "provider" &&
-    argv[1] === "login" &&
-    argv[2] !== ""
-  ) {
-    const stateRoot = resolveStateRoot(environment);
-    const result = await loginOpenCodeProvider(
-      stateRoot,
-      process.cwd(),
-      argv[2]!,
-      environment,
-    );
-    return result.cancelled ? 130 : result.exitCode;
+  if (argv.length === 3 && argv[0] === "provider" && argv[1] === "login" && argv[2] !== "") {
+    return withDirectStateRootCustody(environment, async () => {
+      const stateRoot = resolveStateRoot(environment);
+      const result = await loginOpenCodeProvider(stateRoot, argv[2]!, environment);
+      return result.cancelled ? 130 : result.exitCode;
+    });
   }
 
   writeStderr(`${usage}\n`);
@@ -171,9 +168,7 @@ if (import.meta.main) {
       process.exitCode = code;
     },
     (error) => {
-      process.stderr.write(
-        `${error instanceof Error ? error.message : String(error)}\n`,
-      );
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
       process.exitCode = 1;
     },
   );

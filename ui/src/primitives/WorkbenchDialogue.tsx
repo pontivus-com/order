@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import {
   ChatLayout,
   ChatMessage,
@@ -6,6 +5,7 @@ import {
   ChatMessageList,
   ChatMessageMetadata,
 } from "@astryxdesign/core/Chat";
+import type { ReactNode } from "react";
 
 export const WorkbenchDialogueMessage = ({
   sender,
@@ -18,17 +18,15 @@ export const WorkbenchDialogueMessage = ({
   timestamp: string;
   name?: string;
 }>) => (
-  <ChatMessage sender={sender} name={name}>
-    <ChatMessageBubble variant={sender === "assistant" ? "ghost" : undefined}>
-      {children}
-    </ChatMessageBubble>
-    <ChatMessageMetadata timestamp={timestamp} />
-  </ChatMessage>
+  <div className="order-workbench-dialogue-message" data-sender={sender}>
+    <ChatMessage sender={sender} name={name}>
+      <ChatMessageBubble>{children}</ChatMessageBubble>
+      <ChatMessageMetadata timestamp={timestamp} />
+    </ChatMessage>
+  </div>
 );
 
-export const WorkbenchDialogueMessages = ({
-  children,
-}: Readonly<{ children: ReactNode }>) => (
+export const WorkbenchDialogueMessages = ({ children }: Readonly<{ children: ReactNode }>) => (
   <ChatMessageList density="compact" gap={2} align="top">
     {children}
   </ChatMessageList>
@@ -37,38 +35,56 @@ export const WorkbenchDialogueMessages = ({
 export const WorkbenchDialogue = ({
   transcript,
   activity,
+  relatedMaterial,
   composer,
   state,
-  header,
-  technical,
 }: Readonly<{
   transcript: ReactNode;
   activity?: ReactNode;
+  relatedMaterial?: ReactNode;
   composer?: ReactNode;
   state?: ReactNode;
-  header?: ReactNode;
-  technical?: ReactNode;
-}>) => (
-  <section className="order-workbench-dialogue">
-    <div className="order-workbench-dialogue-main">
-      {header ? <div className="order-workbench-dialogue-header">{header}</div> : null}
-      <ChatLayout
-        density="compact"
-        composer={composer ? <div className="order-workbench-dialogue-composer">{composer}</div> : null}
-        scrollButton={null}
-        emptyState={null}
-      >
-        {transcript}
-      </ChatLayout>
-      {state ? <div className="order-workbench-dialogue-state">{state}</div> : null}
-    </div>
-    {activity ? (
-      <aside className="order-workbench-dialogue-activity" aria-label="Agent activity">
-        {activity}
-      </aside>
-    ) : null}
-    {technical ? (
-      <div className="order-workbench-dialogue-technical">{technical}</div>
-    ) : null}
-  </section>
-);
+}>) => {
+  const className =
+    activity === undefined
+      ? "order-workbench-dialogue"
+      : "order-workbench-dialogue order-workbench-dialogue-has-activity";
+
+  return (
+    <section className={className}>
+      <div className="order-workbench-dialogue-conversation">
+        {/* ChatLayout owns the transcript scrollport and bottom-lock follow.
+            With no external scrollRef its dock stays in flow: the footer below
+            is a measured row after the scrollport, never an absolute overlay. */}
+        <ChatLayout
+          className="order-workbench-dialogue-chat"
+          data-testid="workbench-dialogue-transcript"
+          density="compact"
+          composer={
+            composer === undefined && state === undefined ? null : (
+              <footer className="order-workbench-dialogue-footer" data-testid="workbench-dialogue-footer">
+                {state === undefined ? null : <div className="order-workbench-dialogue-state">{state}</div>}
+                {composer}
+              </footer>
+            )
+          }
+          scrollButton={null}
+          emptyState={null}
+        >
+          {transcript}
+        </ChatLayout>
+      </div>
+      {activity === undefined ? null : (
+        <aside className="order-workbench-dialogue-activity" aria-label="Agent activity">
+          {activity}
+          {relatedMaterial === undefined ? null : (
+            <section className="order-workbench-dialogue-related" aria-label="Related material">
+              <h3>Related material</h3>
+              {relatedMaterial}
+            </section>
+          )}
+        </aside>
+      )}
+    </section>
+  );
+};
