@@ -4,6 +4,10 @@ on:
     branches: [release/v0.6.0]
     paths:
       - .github/workflows/residual-l05.yml
+      - src/core/stage-admission.ts
+      - src/core/workflow-observation.ts
+      - src/daemon/run-history.ts
+      - tests/core.test.ts
 permissions:
   contents: read
 jobs:

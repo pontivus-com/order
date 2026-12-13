@@ -153,7 +153,8 @@ export const deriveReachedStages = (
       run.role === "STAGE" &&
       (run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT") &&
       !events.some((event) => event.runId === run.id && event.event.tag === "STAGE_STARTED")
-    ) continue;
+    )
+      continue;
     reached.add(run.stage);
     if (run.stage === "EXECUTION") {
       reached.add("AWAITING_SIGNOFF");

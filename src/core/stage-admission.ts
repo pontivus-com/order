@@ -1160,7 +1160,7 @@ export const stageEntryHead = (
         history.find(
           (candidate) => candidate.id === id && candidate.runId === event.runId && candidate.sequence < event.sequence,
         );
-      const priorSave = (id: RunEventId | null): RunEvent | null => {
+      const priorSave = (id: RunEventId | null): StageSaveRequest | null => {
         if (id === null) return null;
         const request = prior(id);
         if (
@@ -1182,7 +1182,7 @@ export const stageEntryHead = (
           )
         )
           throw new TypeError("stage entry lacks its exact unsettled Save request");
-        return request;
+        return request as StageSaveRequest;
       };
       if (cause.tag === "CONFORMANCE") {
         const completion = prior(cause.completionEventId);
@@ -1278,7 +1278,9 @@ export const stageEntryHead = (
               (member) =>
                 member.runId === event.runId &&
                 member.event.tag === "STAGE_STARTED" &&
+                "initialEntry" in member.event &&
                 member.event.initialEntry &&
+                "entryEventId" in member.event &&
                 member.event.entryEventId === event.id &&
                 member.event.stage === payload.to,
             );
