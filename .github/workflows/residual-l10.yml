@@ -1,4 +1,4 @@
-name: Temporary L-11 productive execution and candidate inspection qualification
+name: Temporary L-12 source-context and exact permanent-authority diagnostics
 on:
   push:
     branches: [release/v0.6.0]
@@ -49,7 +49,5 @@ jobs:
           cd "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
           printf '{"private":true,"type":"module"}\n' > package.json
           bun add --exact opencode-drive@2.4.1 effect@4.0.1
-      - name: Install exact Chromium
-        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
-      - name: L-11 exact productive reviewer drive and candidate test-copy diagnosis
-        run: node node_modules/vitest/vitest.mjs run tests/productive-certification.test.ts -t 'PV-EXECUTION' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+      - name: L-12 exact producing-context and stale-base authority cases
+        run: node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t '(requires fresh producing context for new exact declarations and excludes prose-only authority|adopts (R2 P2|DESIGN P4) permanent authority with (ordinary|before-effect|after-effect) intent and rejects a stale base|U2-F02-INDEPENDENT)' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
