@@ -446,13 +446,7 @@ const owningStageRun = (input: StageDecisionInput): boolean => {
       !(input.workItem.stage === "AWAITING_SIGNOFF" && input.run.stage === "R3"))
   ) {
     const pending = unconsumedStageDecisionEntry(input);
-    return (
-      pending !== null &&
-      pending.runId === input.run.id &&
-      !input.runs.some(
-        (run) => run.workItemId === input.workItem.id && run.role === "STAGE" && run.stage === input.workItem.stage,
-      )
-    );
+    return pending !== null && pending.runId === input.run.id;
   }
   // At sign-off the controlling predecessor is the terminal R3 Run, not a
   // current interactive STAGE Run; it still owns a lawful RETURN decision.
@@ -634,14 +628,25 @@ export const stageReturnIsAdmitted = (
     );
   }
   const pending = unconsumedStageDecisionEntry(input);
-  if (pending !== null)
+  if (pending !== null) {
+    const hold = currentStageContinuationHold(input.workItem, input.runs, input.events);
     return (
-      input.workItem.status === "ACTIVE" && input.run.status !== "RUNNING" && input.run.status !== "WAITING_FOR_INPUT"
+      (input.workItem.status === "ACTIVE" ||
+        (input.workItem.status === "BLOCKED" &&
+          hold?.runId === input.run.id &&
+          hold.event.operation.tag === "ENTRY")) &&
+      input.run.status !== "RUNNING" &&
+      input.run.status !== "WAITING_FOR_INPUT"
     );
+  }
   const history = orderedEvents(input.run, runEventsOf(input.events, input.run.id));
   if (history.some((event) => event.event.tag === "STAGE_DECISION_RECORDED" && event.event.decision.tag === "ACCEPT"))
     return false;
-  if (input.workItem.status === "BLOCKED" && input.run.status === "BLOCKED") return true;
+  if (input.workItem.status === "BLOCKED") {
+    const hold = currentStageContinuationHold(input.workItem, input.runs, input.events);
+    if (hold?.runId === input.run.id) return hold.event.operation.tag !== "ACCEPT";
+    if (input.run.status === "BLOCKED") return true;
+  }
   if (input.run.status !== "RUNNING" && input.run.status !== "WAITING_FOR_INPUT") return false;
   const interaction = stageRunInteraction(input.run, input.events);
   return interaction.tag === "OPEN" || interaction.tag === "REQUIRED_INPUT";

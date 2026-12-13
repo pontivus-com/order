@@ -3463,6 +3463,20 @@ describe("closed Workbench workflow-state kernel", () => {
       ...final, event: { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Which requirement?" },
     });
     expect(stageReturnIsAdmitted(input(workItem, waiting, [started, request]), decision)).toBe(true);
+    const answer = RunEventSchema.parse({
+      id: "event_88888888-8888-4888-8888-888888888888", runId: run.id, sequence: 3,
+      occurredAt: "2026-11-11T03:30:02.000Z",
+      event: { tag: "HUMAN_INPUT_RECEIVED", requestEventId: null, text: "Continue after the settled reply" },
+    });
+    const hold = RunEventSchema.parse({
+      id: "event_99999999-9999-4999-8999-999999999999", runId: run.id, sequence: 4,
+      occurredAt: "2026-11-11T03:30:03.000Z",
+      event: { tag: "STAGE_CONTINUATION_HELD",
+        operation: { tag: "LINKED", predecessorRunId: run.id, predecessorEventId: answer.id },
+        classification: "PRECONDITION_FAILED", detail: "Continuation prerequisite unavailable", evidence: [] },
+    });
+    expect(stageReturnIsAdmitted(input({ ...workItem, status: "BLOCKED" }, run,
+      [started, final, answer, hold]), decision)).toBe(true);
     const blocked = stageRun("BLOCKED", "R2");
     expect(stageReturnIsAdmitted(input({ ...workItem, status: "BLOCKED" }, blocked, [started]), decision)).toBe(true);
     expect(stageReturnIsAdmitted(input(workItem, blocked, [started]), decision)).toBe(false);
@@ -3488,6 +3502,9 @@ describe("closed Workbench workflow-state kernel", () => {
     const r3Proof = [r3Start, r3Completion, r3Conformance];
     expect(stageReturnIsAdmitted(input(signoff, terminalR3, r3Proof), {
       tag: "RETURN", returnTo: "PLAN", reason: "Return to implementation planning",
+    })).toBe(true);
+    expect(stageReturnIsAdmitted(input(signoff, terminalR3, r3Proof), {
+      tag: "RETURN", returnTo: "R3", reason: "Revisit readiness",
     })).toBe(true);
     expect(stageReturnIsAdmitted(input(signoff, terminalR3, [r3Start]), {
       tag: "RETURN", returnTo: "PLAN", reason: "No completed R3 proof",
@@ -3519,9 +3536,35 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(stageReturnIsAdmitted({ ...pending, expectedRunEventSequence: 2 }, {
       tag: "RETURN", returnTo: "R2", reason: "Stale sequence",
     })).toBe(false);
-    expect(stageReturnIsAdmitted({ ...pending, runs: [predecessor, stageRun("RUNNING", "DESIGN")] }, {
+    const historicalDesign = RunSchema.parse({
+      ...stageRun("CANCELLED", "DESIGN"), id: "run_44444444-4444-4444-8444-444444444444",
+    });
+    expect(stageReturnIsAdmitted({ ...pending, runs: [predecessor, historicalDesign] }, {
+      tag: "RETURN", returnTo: "R2", reason: "Historical DESIGN attempt is not a new entry",
+    })).toBe(true);
+    const successor = RunSchema.parse({
+      ...stageRun("RUNNING", "DESIGN"), id: "run_55555555-5555-4555-8555-555555555555",
+    });
+    const consumedStart = RunEventSchema.parse({
+      id: "event_66666666-6666-4666-8666-666666666666", runId: successor.id, sequence: 1,
+      occurredAt: "2026-11-11T03:30:03.000Z",
+      event: { tag: "STAGE_STARTED", stage: "DESIGN", mode: "INTERACTIVE", contextHash: hashA,
+        entryEventId: entry.id, initialEntry: true },
+    });
+    expect(stageReturnIsAdmitted({ ...pending, runs: [predecessor, successor],
+      events: [...pending.events, consumedStart] }, {
       tag: "RETURN", returnTo: "R2", reason: "Successor already admitted",
     })).toBe(false);
+    const pendingHold = RunEventSchema.parse({
+      id: "event_77777777-7777-4777-8777-777777777777", runId: predecessor.id, sequence: 4,
+      occurredAt: "2026-11-11T03:30:04.000Z",
+      event: { tag: "STAGE_CONTINUATION_HELD", operation: { tag: "ENTRY", entryEventId: entry.id },
+        classification: "PRECONDITION_FAILED", detail: "Entry prerequisite unavailable", evidence: [] },
+    });
+    expect(stageReturnIsAdmitted({ ...pending, workItem: { ...pendingOwner, status: "BLOCKED" },
+      events: [...pending.events, pendingHold], expectedRunEventSequence: 4 }, {
+      tag: "RETURN", returnTo: "R2", reason: "Return during blocked entry admission",
+    })).toBe(true);
   });
 
   it("derives PROCESSING, OPEN, REQUIRED_INPUT and CLOSED from canonical Run history", () => {

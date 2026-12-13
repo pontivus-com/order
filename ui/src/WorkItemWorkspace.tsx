@@ -1575,7 +1575,7 @@ export const WorkItemWorkspace = ({
     currentStepSelected &&
     !inspectedHistorical &&
     !workItem.archived &&
-    workItem.status === "ACTIVE" &&
+    (workItem.status === "ACTIVE" || workItem.status === "BLOCKED") &&
     returnDecisionRun !== null &&
     runEventQueries.every((query) => query.isSuccess) ? (
       <Suspense fallback={null}>
@@ -1594,7 +1594,6 @@ export const WorkItemWorkspace = ({
           mutationsDisabled={workflowMutationsDisabled}
           onMutationRefresh={refreshWorkbenchMutation}
           onMutationError={reportMutationError}
-          onRevise={() => {}}
         />
       </Suspense>
     ) : null;
@@ -2035,7 +2034,14 @@ export const WorkItemWorkspace = ({
               material={material}
               materialState={selectedStageMaterialState}
               materialStateForArtifact={materialStateForArtifact}
-              documentAttention={currentInteractionAttention}
+              documentAttention={
+                returnOnlyRegion !== null && !inspectedHistorical && material.kind === "STAGE_DOCUMENT" ? (
+                  <>
+                    {currentInteractionAttention}
+                    {returnOnlyRegion}
+                  </>
+                ) : currentInteractionAttention
+              }
               historicalReturn={historicalReturn}
               stateNotice={inspectedHistorical ? undefined : currentReviewNotice}
               stateAction={

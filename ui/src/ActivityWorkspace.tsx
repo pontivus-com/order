@@ -89,7 +89,7 @@ const actionFailureDescription = (error: unknown): string =>
       : String(error);
 
 const DECISION_STAGES = ["R1", "R2", "DESIGN", "PLAN", "R3", "AWAITING_SIGNOFF"] as const;
-const RETURN_TARGETS = ["R1", "R2", "DESIGN", "PLAN"] as const;
+const RETURN_TARGETS = ["R1", "R2", "DESIGN", "PLAN", "R3"] as const;
 type StageDecisionTarget = Extract<StageDecision, { tag: "ACCEPT" }>["target"];
 
 // One stable current-stage decision region. It stays mounted beside the
@@ -131,7 +131,7 @@ export const StageDecisionRegion = ({
   mutationsDisabled?: boolean;
   onMutationRefresh: (acceptedEvent?: RunEvent) => Promise<void>;
   onMutationError?: (error: unknown) => void;
-  onRevise: () => void;
+  onRevise?: () => void;
   /** Already-owned compact sibling controls (Cancel/local state action) shown in the same action row. */
   footerActions?: ReactNode;
   returnOnly?: boolean;
@@ -385,7 +385,7 @@ export const StageDecisionRegion = ({
             }}
           />
         )}
-        {!returnOnly && isCurrent && !mutationsDisabled && !dispatch.isPending ? (
+        {!returnOnly && onRevise !== undefined && isCurrent && !mutationsDisabled && !dispatch.isPending ? (
           <WorkbenchAction
             label="Request revision"
             testId="stage-decision-revise"
