@@ -1,4 +1,4 @@
-name: Temporary L-02 classified return proof
+name: Temporary L-02 classified return and held identity proof
 on:
   push:
     branches: [release/v0.6.0]

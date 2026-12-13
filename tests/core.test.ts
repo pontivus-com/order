@@ -5089,8 +5089,11 @@ describe("native Acceptance preparation", () => {
     ) => admitCurrentAcceptanceIdentity(item, current, expected, sequence, entries, runs);
     expect(admit()).toEqual({approval, history});
     const heldItem = WorkItemSchema.parse({ ...workItem, status: "BLOCKED" });
-    const hold = reviewEvent(2, { tag: "VERIFICATION_HELD", roundEventId: opened.id, candidateHash: hashA,
-      cause: "CANDIDATE_PROOF_UNAVAILABLE", detail: "candidate patch unavailable" });
+    const hold = CandidateReviewEventSchema.parse({
+      id: identity("review", 2), approvalId: approval.id, sequence: 2, occurredAt: time, actor: null,
+      event: { tag: "VERIFICATION_HELD", roundEventId: opened.id, candidateHash: hashA,
+        cause: "CANDIDATE_PROOF_UNAVAILABLE", detail: "candidate patch unavailable" },
+    });
     expect(admitHeldAcceptanceIdentity(heldItem, approval, approval.id, 2, [opened, hold], baseRuns))
       .toEqual({ approval, history: [opened, hold], hold });
     expect(() => admitHeldAcceptanceIdentity(workItem, approval, approval.id, 2, [opened, hold], baseRuns))
