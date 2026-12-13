@@ -2415,6 +2415,14 @@ const governanceProposalScenario = async (args: ScenarioArgs): Promise<void> => 
       if (!preserved || intent || error === null)
         throw new TypeError("unsafe nonregular proposal admission");
       rejectArtifactProposal(runtime, invalid.id);
+      // A rejected draft ends this provider turn. The next draft is reached
+      // through a separately admitted open human input, not a second final
+      // message attached to the same provider-turn trigger.
+      appendRunEvent(runtime, run.id, {
+        tag: "HUMAN_INPUT_RECEIVED",
+        requestEventId: null,
+        text: "Revise the permanent authority proposal.",
+      });
       appendRunEvent(runtime, run.id, {
         tag: "AGENT_MESSAGE_FINAL",
         text: "Corrected permanent authority proposal",

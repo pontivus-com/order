@@ -1,9 +1,10 @@
-name: Temporary L-12 source-context and exact permanent-authority diagnostics
+name: Temporary L-12 canonical turn-separated governance proposal diagnostics
 on:
   push:
     branches: [release/v0.6.0]
     paths:
       - .github/workflows/residual-l10.yml
+      - tests/daemon-authority-scenarios.ts
       - ui/src/WorkItemWorkspace.tsx
 permissions:
   contents: read
