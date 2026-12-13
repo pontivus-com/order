@@ -40,12 +40,7 @@ jobs:
       - name: L-01 actual repeated Return and identical bytes
         run: node node_modules/vitest/vitest.mjs run tests/core/s9-daemon-decision.test.ts -t 'API-T03 derives exactly one successor across promotion return and restart' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
       - name: L-01 same-owner and upstream conformance proof
-        run: node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t 'U2-DEC06-READINESS-APPROVAL-(PLAN|R3)
-        run: |
-          node node_modules/typescript/bin/tsc --noEmit
-          bun run format:check
-          bun run lint
- --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+        run: node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t 'U2-DEC06-READINESS-APPROVAL-(PLAN|R3)$' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
       - name: Strict type and style
         run: |
           node node_modules/typescript/bin/tsc --noEmit
