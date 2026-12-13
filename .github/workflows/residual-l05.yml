@@ -1,4 +1,4 @@
-name: Temporary L-05/L-06 focused causal and recovery proof
+name: Temporary L-05/L-07 focused causal, recovery and attention proof
 on:
   push:
     branches: [release/v0.6.0]
@@ -8,6 +8,7 @@ on:
       - src/core/workflow-observation.ts
       - src/daemon/run-history.ts
       - tests/core.test.ts
+      - ui/src/ActivityWorkspace.tsx
       - ui/src/WorkItemWorkspace.tsx
       - ui/src/useWorkItemCommands.ts
 permissions:
@@ -54,6 +55,8 @@ jobs:
         run: node node_modules/vitest/vitest.mjs run tests/core.test.ts -t '(derives PROCESSING, OPEN, REQUIRED_INPUT and CLOSED from canonical Run history|rejects contradictory STAGE provider-result batches before persistence)' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
       - name: L-06 ordinary and recovery Start HTTP admission
         run: node node_modules/vitest/vitest.mjs run tests/daemon-http-recovery.test.ts -t 'API-T01 admits only initial Start and exact stage recovery over HTTP' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+      - name: L-07 exact current outcome, attention and rail
+        run: node node_modules/vitest/vitest.mjs run tests/core.test.ts -t '(projects every current-attention and rail-marker variant|projects coherence, attention, recovery and rail through one canonical owner)' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
       - name: L-05 causal Return restart integration
         run: node node_modules/vitest/vitest.mjs run tests/core/s9-daemon-decision.test.ts -t 'API-T03 derives exactly one successor across promotion return and restart' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
       - name: L-05 actual source Save entry integration
