@@ -4400,6 +4400,23 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(stageEntryHead(item, [owner], [completion, conformance, promotion])).toEqual(promotion);
     expect(deriveReachedStages(item, [owner], [completion, conformance, promotion], [], []).has("DESIGN"))
       .toBe(true);
+    expect(() => stageEntryHead(item, [{ ...owner, status: "RUNNING" }], [
+      completion, conformance, promotion,
+    ])).toThrow(/exact controlling completion and conformance/);
+    const unrelated = RunSchema.parse({ ...owner, id: `run_${uuidB}`, stage: "PLAN" });
+    const laterDecision = RunEventSchema.parse({
+      id: `event_${uuidA}`, runId: unrelated.id, sequence: 1, occurredAt: completion.occurredAt,
+      event: { tag: "STAGE_DECISION_RECORDED", owningStage: "PLAN",
+        decision: { tag: "RETURN", returnTo: "R1", reason: "Return to research" } },
+    });
+    const discontinuity = RunEventSchema.parse({
+      id: `event_${uuidB}`, runId: unrelated.id, sequence: 2, occurredAt: completion.occurredAt,
+      event: { tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: promotion.id,
+        from: "PLAN", to: "R1", cause: { tag: "RETURN", decisionEventId: laterDecision.id } },
+    });
+    expect(() => stageEntryHead(item, [owner, unrelated], [
+      completion, conformance, promotion, laterDecision, discontinuity,
+    ])).toThrow(/discontinuous pre-signoff stage entry/);
     expect(() => stageEntryHead(item, [owner], [completion, RunEventSchema.parse({
       ...conformance,
       event: { tag: "CONFORMANCE_PASSED", stage: "R2", contextHash: owner.contextHash,

@@ -1193,7 +1193,8 @@ export const stageEntryHead = (
           proof.event.contextHash !== run.contextHash ||
           completion.event.artifactRefIds.length !== 1 ||
           proof.event.outputArtifactRefIds.length !== 1 ||
-          completion.event.artifactRefIds[0] !== proof.event.outputArtifactRefIds[0]
+          completion.event.artifactRefIds[0] !== proof.event.outputArtifactRefIds[0] ||
+          admittedStageCompletion(workItem.id, run, history) === null
         )
           throw new TypeError("stage entry lacks its exact controlling completion and conformance");
         const expected = evaluateStageCompletion(
@@ -1309,6 +1310,19 @@ export const stageEntryHead = (
       entries.set(event.id, event);
       if (payload.previousEntryEventId === null) roots.push(event);
       else {
+        // Sign-off and signed execution/Acceptance do not record intermediate
+        // stage entries. Ordinary pre-signoff transitions must start at the
+        // previous admitted stage-entry destination.
+        const preceding = entries.get(payload.previousEntryEventId);
+        if (preceding !== undefined && ["R1", "R2", "DESIGN", "PLAN", "R3"].includes(payload.from)) {
+          const previousStage =
+            preceding.event.tag === "STAGE_ENTRY_RECORDED"
+              ? preceding.event.to
+              : preceding.event.tag === "STAGE_STARTED"
+                ? preceding.event.stage
+                : null;
+          if (previousStage !== payload.from) throw new TypeError("discontinuous pre-signoff stage entry");
+        }
         if (children.has(payload.previousEntryEventId)) throw new TypeError("forked stage entry chain");
         children.set(payload.previousEntryEventId, event.id);
       }
