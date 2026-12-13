@@ -217,8 +217,6 @@ export const persistStageCompletionBatch = async (
     );
   }
   const sourceCurrentBeforeSettlementBytes = readWorkingTreeFileIfPresent(workItem.repositoryRoot, workItem.sourcePath);
-  const sourceCurrentBeforeSettlement =
-    sha256(sourceCurrentBeforeSettlementBytes ?? new Uint8Array()) === workItem.sourceSha256;
   return withTransaction(runtime.database, () => {
     const currentRun = getRun(runtime, run.id);
     if (currentRun.status === "CANCELLED") {
@@ -244,7 +242,7 @@ export const persistStageCompletionBatch = async (
     const sourceCurrentAtSettlement =
       sha256(sourceCurrentAtSettlementBytes ?? new Uint8Array()) === currentWorkItem.sourceSha256;
     const settlementReturnTo = sourceCurrentAtSettlement ? staleReturnTo : null;
-    const sourceConflict = !sourceCurrentAtSettlement || !sourceCurrentBeforeSettlement;
+    const sourceConflict = !sourceCurrentAtSettlement;
     if (outputConformanceFailure === null && producingOutput !== null) {
       const currentBindings = currentStageCompletionArtifacts(runtime, currentWorkItem, completion.stage);
       const currentBinding = currentBindings.find((artifact) => artifact.id === producingOutput?.id);
@@ -278,7 +276,9 @@ export const persistStageCompletionBatch = async (
 
     if (sourceConflict || settlementReturnTo !== null) {
       const earlierOwner =
-        !sourceConflict && settlementReturnTo !== null && stageRank(settlementReturnTo) < stageRank(currentWorkItem.stage)
+        !sourceConflict &&
+        settlementReturnTo !== null &&
+        stageRank(settlementReturnTo) < stageRank(currentWorkItem.stage)
           ? settlementReturnTo
           : null;
       const evidence = writeStageEntryEvidence(runtime, currentRun, {

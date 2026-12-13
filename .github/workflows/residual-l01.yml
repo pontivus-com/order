@@ -37,10 +37,15 @@ jobs:
           test "$(node --version)" = "v26.13.0"
           test "$(bun --version)" = "1.4.4"
           bun ci
-      - name: L-01 pure lifecycle cause proof
-        run: node node_modules/vitest/vitest.mjs run tests/core.test.ts -t 'routes every lifecycle mutation through the closed transition-cause language' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
-      - name: L-01 HTTP owner and source integration proof
-        run: node node_modules/vitest/vitest.mjs run tests/daemon-http-recovery.test.ts -t 'API-T0(1 admits only initial Start and exact stage recovery over HTTP|4 settles exact source artifact authority and pre-signoff Resume commands)' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+      - name: L-01 actual repeated Return and identical bytes
+        run: node node_modules/vitest/vitest.mjs run tests/core/s9-daemon-decision.test.ts -t 'API-T03 derives exactly one successor across promotion return and restart' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+      - name: L-01 same-owner and upstream conformance proof
+        run: node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t 'U2-DEC06-READINESS-APPROVAL-(PLAN|R3)
+        run: |
+          node node_modules/typescript/bin/tsc --noEmit
+          bun run format:check
+          bun run lint
+ --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
       - name: Strict type and style
         run: |
           node node_modules/typescript/bin/tsc --noEmit
