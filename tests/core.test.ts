@@ -3686,7 +3686,7 @@ describe("closed Workbench workflow-state kernel", () => {
       ...independentInput, currentness: { tag: "STALE", owner: "R1" },
     })).toBeNull();
     expect(selectAdmittedStartCommand({
-      ...independentInput, runs: [failed, running],
+      ...independentInput, runs: [failed, RunSchema.parse({ ...running, id: `run_${uuidD}` })],
     })).toBeNull();
     expect(selectAdmittedStartCommand({
       ...independentInput, independentPredecessor: running.id,
