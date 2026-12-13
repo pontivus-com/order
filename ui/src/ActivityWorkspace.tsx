@@ -645,7 +645,7 @@ export const StageRunMaterial = ({
               label="Inspect exact change"
               testId="inspect-current-draft"
               tone="secondary"
-              onClick={() => onOpenProposalReview({ runId: selectedRun.id, eventId: draftEvent.id })}
+              onClick={() => onOpenProposalReview({ runId: draftEvent.runId, eventId: draftEvent.id })}
             />
           }
         />
@@ -821,7 +821,6 @@ export const StageRunMaterial = ({
           composer={
             selectedIsCurrent && interaction !== null ? (
               <ActivityComposer
-                key={selectedRun.id}
                 run={selectedRun}
                 pending={pending}
                 draft={activityDraft}

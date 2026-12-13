@@ -172,6 +172,7 @@ export type WorkItemTransitionCause =
   | Readonly<{ tag: "STAGE_COMPLETED"; completion: StageCompletion }>
   | Readonly<{ tag: "SOURCE_AUTHORITY_CHANGED" }>
   | Readonly<{ tag: "LIFECYCLE_ARTIFACT_CHANGED"; owner: UpstreamReturnStage }>
+  | Readonly<{ tag: "STAGE_RETURN"; owner: UpstreamReturnStage }>
   | Readonly<{ tag: "BLOCK_CURRENT_OWNER" }>
   | Readonly<{ tag: "RESUME_CURRENT_OWNER" }>
   | Readonly<{ tag: "SIGN_OFF" }>
@@ -223,8 +224,18 @@ export const transitionWorkItem = (
       return sourceChangeLifecycleState(workItem);
     case "LIFECYCLE_ARTIFACT_CHANGED":
       requireActiveOwner(workItem);
-      if (cause.owner === "R3" && stageRank(workItem.stage) < stageRank("R3")) {
+      if (workItem.stage === "IDEA" || stageRank(cause.owner) > stageRank(workItem.stage)) {
         throw new TypeError("lifecycle artifact owner has not been reached");
+      }
+      return lifecycleTuple(cause.owner, "ACTIVE", null);
+    case "STAGE_RETURN":
+      if (
+        (workItem.status !== "ACTIVE" && workItem.status !== "BLOCKED") ||
+        stageRank(workItem.stage) <= stageRank("IDEA") ||
+        stageRank(workItem.stage) > stageRank("AWAITING_SIGNOFF") ||
+        stageRank(cause.owner) >= stageRank(workItem.stage)
+      ) {
+        throw new TypeError("STAGE_RETURN requires an earlier reached pre-signoff owner");
       }
       return lifecycleTuple(cause.owner, "ACTIVE", null);
     case "BLOCK_CURRENT_OWNER":
@@ -239,7 +250,7 @@ export const transitionWorkItem = (
         !preSignoffResumeOwnerIsAdmitted(workItem) &&
         !(workItem.stage === "EXECUTION" && workItem.status === "BLOCKED")
       ) {
-        throw new TypeError("RESUME_CURRENT_OWNER requires a blocked pre-signoff or execution owner");
+        throw new TypeError("RESUME_CURRENT_OWNER requires BLOCKED pre-signoff or execution owner");
       }
       return lifecycleTuple(workItem.stage, "ACTIVE", null);
     case "SIGN_OFF":

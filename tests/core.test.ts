@@ -3264,6 +3264,17 @@ describe("closed Workbench workflow-state kernel", () => {
         owner: "R3",
       }),
     ).toThrow(/has not been reached/);
+    expect(() => transitionWorkItem(idea, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner: "R1" }))
+      .toThrow(/has not been reached/);
+    expect(transitionWorkItem(plan, { tag: "STAGE_RETURN", owner: "R2" }))
+      .toEqual({ stage: "R2", status: "ACTIVE", outcome: null });
+    expect(transitionWorkItem(WorkItemSchema.parse({ ...plan, status: "BLOCKED" }), {
+      tag: "STAGE_RETURN", owner: "DESIGN",
+    })).toEqual({ stage: "DESIGN", status: "ACTIVE", outcome: null });
+    expect(() => transitionWorkItem(plan, { tag: "STAGE_RETURN", owner: "PLAN" }))
+      .toThrow(/earlier reached/);
+    expect(() => transitionWorkItem(idea, { tag: "STAGE_RETURN", owner: "R1" }))
+      .toThrow(/earlier reached/);
 
     expect(transitionWorkItem(research, { tag: "BLOCK_CURRENT_OWNER" })).toEqual({
       stage: "R1",
@@ -3606,6 +3617,9 @@ describe("closed Workbench workflow-state kernel", () => {
     };
     expect(stageProviderBatchRejectionCode(run, prior, [message, proposal, outcome])).toBe(null);
     expect(() => validateStageProviderTurn(run, prior, [message, proposal, outcome])).not.toThrow();
+    expect(stageProviderBatchRejectionCode(run, prior, [outcome])).toBe("OPEN_REQUIRES_AGENT_MESSAGE");
+    expect(stageProviderBatchRejectionCode(run, prior, [{ ...message, text: " " }, outcome]))
+      .toBe("OPEN_REQUIRES_AGENT_MESSAGE");
     expect(stageProviderBatchRejectionCode(run, prior, [outcome, outcome]))
       .toBe("MULTIPLE_STAGE_OUTCOMES");
     expect(stageProviderBatchRejectionCode(run, prior, [request, outcome]))

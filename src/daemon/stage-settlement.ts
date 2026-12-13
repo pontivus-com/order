@@ -637,7 +637,7 @@ export const submitStageDecisionUnlocked = async (
     updateWorkItemLifecycle(
       runtime.database,
       workItemId,
-      transitionWorkItem(workItem, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner: target }),
+      transitionWorkItem(workItem, { tag: "STAGE_RETURN", owner: target }),
     );
     return recorded;
   });

@@ -437,6 +437,11 @@ export const ReadinessWorkspace = ({
               )
             }
             currentRunId={workItem.stage === "R3" ? currentRunId : null}
+            currentArtifactRefId={
+              currentDialogue && currentLifecycleArtifacts.filter((artifact) => artifact.role === "R3").length === 1
+                ? (currentLifecycleArtifacts.find((artifact) => artifact.role === "R3")?.id ?? null)
+                : null
+            }
             currentInteraction={workItem.stage === "R3" ? currentInteraction : null}
             currentCancellationAdmitted={workItem.stage === "R3" && currentCancellationAdmitted}
             currentAttention={currentAttention}

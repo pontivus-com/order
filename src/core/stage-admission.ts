@@ -134,6 +134,14 @@ export const stageRunInteraction = (run: Run, events: readonly RunEvent[]): Stag
   if (result.some((event) => event.event.tag === "STAGE_BLOCKED" || event.event.tag === "STAGE_COMPLETED")) {
     throw new TypeError("active STAGE Run contains terminal provider control");
   }
+  const finalMessages = result.filter((event) => event.event.tag === "AGENT_MESSAGE_FINAL");
+  if (
+    finalMessages.length !== 1 ||
+    finalMessages[0]?.event.tag !== "AGENT_MESSAGE_FINAL" ||
+    finalMessages[0].event.text.trim().length === 0
+  ) {
+    return { tag: "PROCESSING" };
+  }
   return { tag: "OPEN" };
 };
 export const stageInputIsAdmitted = (interaction: StageRunInteraction, requestEventId: RunEventId | null): boolean => {
@@ -838,7 +846,7 @@ export const stageProviderBatchRejectionCode = (
   }
 
   if (
-    controlling === 0 &&
+    (controlling === 0 || outcomes.length > 0) &&
     (messages.length !== 1 || messages[0]?.tag !== "AGENT_MESSAGE_FINAL" || messages[0].text.trim().length === 0)
   ) {
     return "OPEN_REQUIRES_AGENT_MESSAGE";
