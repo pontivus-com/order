@@ -1,9 +1,11 @@
-name: Temporary L-11 reviewer drive and isolated candidate qualification
+name: Temporary L-11 paused drive and isolated copy qualification
 on:
   push:
     branches: [release/v0.6.0]
     paths:
       - .github/workflows/residual-l11.yml
+      - tests/daemon-http-recovery-scenarios.ts
+      - tests/daemon-http-recovery.test.ts
       - ui/src/WorkItemWorkspace.tsx
 permissions:
   contents: read
@@ -51,5 +53,7 @@ jobs:
           bun add --exact opencode-drive@2.4.1 effect@4.0.1
       - name: Install exact Chromium
         run: node node_modules/@playwright/test/cli.js install chromium
+      - name: L-11 paused completing drive, exact candidate copy and refusal
+        run: node node_modules/vitest/vitest.mjs run tests/daemon-http-recovery.test.ts -t 'API-T05 enforces disjoint Resume and isolated candidate inspection over HTTP' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
       - name: L-11 exact productive reviewer drive and candidate test-copy diagnosis
         run: node node_modules/vitest/vitest.mjs run tests/productive-certification.test.ts -t 'PV-EXECUTION' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1

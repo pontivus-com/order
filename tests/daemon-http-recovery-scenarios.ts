@@ -149,6 +149,8 @@ export type ApiT05Output = {
   status: number;
   copyBytes: string | null;
   isolated: boolean;
+  joinedFinishingDrive: boolean;
+  releasedDrive: boolean;
   terminalRefused: number;
   terminalUnchanged: boolean;
 };
@@ -835,7 +837,39 @@ const apiT05 = async (repository: string, state: string): Promise<void> => {
         (await post("/resume", { executionTaskId: task.id, expectedApprovalId: approval.id, expectedRunId: fixture.reviewerRunId })).status,
       ];
       const refusalUnchanged = snapshot() === initial;
-      const prepared = await post(preparePath, command);
+      // The signed member is already durable, but its exact tracked drive
+      // has not released finalization custody. The HTTP command must join it
+      // without blocking the coordinator's drive finalizer on this guard.
+      let releaseDrive: () => void = () => {};
+      const finishingDrive = new Promise<void>((resolve) => {
+        releaseDrive = resolve;
+      }).then(() => {
+        runtime.executionDrives.delete(task.id);
+      });
+      runtime.executionDrives.set(task.id, finishingDrive);
+      let completedBeforeRelease = false;
+      let returned = false;
+      const pending = post(preparePath, command).then((response) => {
+        returned = true;
+        return response;
+      });
+      let entered = false;
+      try {
+        for (let n = 0; n < 100 && !returned; n++) {
+          if (runtime.operatorMutations.has(work.id)) {
+            entered = true;
+            break;
+          }
+          await Bun.sleep(5);
+        }
+        completedBeforeRelease = returned;
+      } finally {
+        releaseDrive();
+      }
+      const prepared = await pending;
+      await finishingDrive;
+      const joinedFinishingDrive = entered && !completedBeforeRelease;
+      const releasedDrive = !runtime.executionDrives.has(task.id);
       const copy: unknown = await prepared.json();
       if (prepared.status === 200 && typeof copy !== "string") throw new TypeError("prepare-test-copy did not return a workspace path");
       const copyPath = prepared.status === 200 && typeof copy === "string" ? copy : null;
@@ -851,6 +885,8 @@ const apiT05 = async (repository: string, state: string): Promise<void> => {
         status: prepared.status,
         copyBytes,
         isolated,
+        joinedFinishingDrive,
+        releasedDrive,
         terminalRefused,
         terminalUnchanged: snapshot() === terminal,
       };

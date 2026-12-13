@@ -156,7 +156,8 @@ describe("daemon control plane", () => {
     );
     expect(output).toEqual({
       refused:[409,409,409,400,409,409], refusalUnchanged:true,
-      status:200,copyBytes:"fixed\n",isolated:true,terminalRefused:409,terminalUnchanged:true,
+      status:200,copyBytes:"fixed\n",isolated:true,
+      joinedFinishingDrive:true,releasedDrive:true,terminalRefused:409,terminalUnchanged:true,
     });
   });
 
