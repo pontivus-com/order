@@ -1547,12 +1547,26 @@ export const authorityReturnIsAdmitted = (
   proposal: ProposalDecision,
   interaction: StageRunInteraction | null,
   sourceReconciliation: boolean,
-): boolean =>
-  proposal.tag === "NONE" &&
-  (!runs.some((run) => run.workItemId === workItem.id && activeLifecycleRun(run)) ||
-    (!sourceReconciliation &&
-      ["R1", "R2", "DESIGN", "PLAN", "R3"].includes(workItem.stage) &&
-      (interaction?.tag === "OPEN" || interaction?.tag === "REQUIRED_INPUT")));
+  draftInput: DraftHeadInput | null = null,
+): boolean => {
+  if (sourceReconciliation || proposal.tag === "ADOPTION_IN_PROGRESS") return false;
+  if (proposal.tag === "PENDING") {
+    if (draftInput === null || draftInput.workItemId !== workItem.id || draftInput.stage !== workItem.stage)
+      return false;
+    try {
+      const head = currentUnacceptedDraftHead(draftInput);
+      if (head?.proposal.id !== proposal.proposalEventId) return false;
+    } catch {
+      return false;
+    }
+  }
+  if (proposal.tag !== "NONE" && proposal.tag !== "PENDING") return false;
+  return (
+    !runs.some((run) => run.workItemId === workItem.id && activeLifecycleRun(run)) ||
+    (["R1", "R2", "DESIGN", "PLAN", "R3"].includes(workItem.stage) &&
+      (interaction?.tag === "OPEN" || interaction?.tag === "REQUIRED_INPUT"))
+  );
+};
 
 /** Pure browser-command selection: the one admitted Start command. Mirrors the
  * browser Start factory as a decision over already-admitted facts; the browser
@@ -1645,13 +1659,27 @@ export const selectAdmittedAuthorityReconciliation = (
     proposal: ProposalDecision;
     interaction: StageRunInteraction | null;
     sourceReconciliation: boolean;
+    draftInput?: DraftHeadInput | null;
+    unresolvedSave?: boolean;
   }>,
 ): ReconcileWorkItemAuthority | null => {
   if (
     input.observedStaleOwner !== null &&
+    !input.unresolvedSave &&
     input.recoveryReady &&
-    authorityReturnIsAdmitted(input.workItem, input.runs, input.proposal, input.interaction, input.sourceReconciliation)
+    authorityReturnIsAdmitted(
+      input.workItem,
+      input.runs,
+      input.proposal,
+      input.interaction,
+      input.sourceReconciliation,
+      input.draftInput ?? null,
+    )
   ) {
+    if (
+      ["R1", "R2", "DESIGN", "PLAN", "R3"].includes(input.workItem.stage) &&
+      stageRank(input.observedStaleOwner) >= stageRank(input.workItem.stage)
+    ) return null;
     if (input.workItem.stage === "EXECUTION" && input.currentApproval != null)
       return {
         expectedOwner: input.observedStaleOwner,

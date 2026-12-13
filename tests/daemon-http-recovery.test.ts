@@ -16,6 +16,7 @@ import type {
   ApiT01Output,
   ApiT02Output,
   ApiT04Output,
+  ApiT04AuthorityOutput,
   ApiT05Output,
   ApiT05HeldOutput,
   ApiT05StaleOutput,
@@ -331,6 +332,30 @@ describe("daemon control plane", () => {
     expect(output.attentionAfter).toBe(output.attentionBefore);
     expect(output.source).toContain("Changed research outcome.");
   });
+
+  it.each(["PENDING", "NONE", "ADOPTION", "UNSETTLED", "RESTORED"] as const)(
+    "API-T04 reconciles stale R2 authority with %s exact draft custody",
+    async (mode) => {
+      const repository = createRepository();
+      const state = tempDir("order-http-authority-return-");
+      ensureFixtureDist();
+      const output = await runScenario<ApiT04AuthorityOutput>(
+        "api-t04-authority", [repository, state, mode],
+        providerEnvironment(createFakeOpenCode("stage-invalid-batch"), state),
+      );
+      const admitted = mode === "PENDING" || mode === "NONE";
+      expect(output.mode).toBe(mode);
+      expect(output.initiallyStale).toBe("R1");
+      expect(output.status).toBe(admitted ? 200 : 409);
+      expect(output.refusedUnchanged).toBe(true);
+      expect(output.stage).toBe(admitted ? "R1" : "R2");
+      expect(output.runStatus).toBe(admitted ? "CANCELLED" : "RUNNING");
+      expect(output.rejectedCurrentHead).toBe(mode === "PENDING" ? 1 : 0);
+      expect(output.authorityEntries).toBe(admitted ? 1 : 0);
+      expect(output.duplicate).toBe(admitted ? 409 : null);
+      expect(output.duplicateUnchanged).toBe(true);
+    },
+  );
 
   it.each(["unoffered", "unoffered-question", "unoffered-block", "stage-missing-proof", "stage-corrupt-proof"])(
     "EV-T02/03/04/05/06: settles R1 %s evidence failures and allows a valid retry",

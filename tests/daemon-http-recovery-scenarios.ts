@@ -1502,6 +1502,84 @@ const apiT02 = async (repository: string, state: string, binary: string): Promis
   }
 };
 
+const apiT04Authority = async (
+  repository: string,
+  state: string,
+  mode: "PENDING" | "NONE" | "ADOPTION" | "UNSETTLED" | "RESTORED",
+): Promise<void> => {
+  const { database, runtime } = openRuntime(repository, state);
+  try {
+    const prepared = await prepareSignoffFixture(runtime, repository, "change-v1", null);
+    const research = loadArtifactsForWorkItem(database, prepared.id).find((artifact) => artifact.role === "R1");
+    if (research === undefined) throw new TypeError("exact R1 prerequisite artifact missing");
+    await conformStage(runtime, prepared.id, "R1", research);
+    updateWorkItemLifecycle(database, prepared.id, { stage: "R2", status: "ACTIVE", outcome: null });
+    const owner = getWorkItem(runtime, prepared.id);
+    const context = await resolveStageContextState(runtime, owner, "R2", false);
+    if (context.staleStage !== null) throw new TypeError("fixture R2 starts with stale upstream authority");
+    const run = insertRun(runtime, {
+      id: newRunId(), workItemId: prepared.id, executionTaskId: null, stage: "R2",
+      mode: "INTERACTIVE", role: "STAGE", triggerEventId: null,
+      status: "RUNNING", attempt: 1, baselineCommit: await resolveHeadCommit(repository),
+      contextHash: context.context.contextHash, providerSessionId: null,
+      terminalClassification: null, startedAt: nowIsoDateTime(), endedAt: null,
+    });
+    appendRunEvent(runtime, run.id, {
+      tag: "STAGE_STARTED", stage: "R2", mode: "INTERACTIVE", contextHash: run.contextHash,
+    });
+    let headId: string | null = null;
+    if (mode !== "NONE") {
+      const target = workItemDocumentPath("docs/order/work-items", owner.id, "R2");
+      const draft = appendRunEvent(runtime, run.id, {
+        tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: target, baseSha256: null,
+        role: "R2", authorityLayer: null, rationale: "Review updated requirements",
+        unifiedDiff: `--- a/${target}\n+++ b/${target}\n@@ -1 +1 @@\n-old\n+new\n`,
+        supersedesProposalEventId: null,
+      });
+      headId = draft.id;
+      if (mode === "ADOPTION") {
+        appendRunEvent(runtime, run.id, { tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: draft.id });
+      }
+    }
+    if (mode !== "UNSETTLED")
+      appendRunEvent(runtime, run.id, { tag: "AGENT_MESSAGE_FINAL", text: "Requirements are ready.", evidence: [] });
+    const researchPath = join(repository, research.repositoryPath);
+    const previousBytes = readFileSync(researchPath);
+    writeFileSync(researchPath, Buffer.concat([previousBytes, Buffer.from("\nStale R1 revision.\n")]));
+    const initiallyStale = (await resolveStageContextState(runtime, owner, "R2", false)).staleStage;
+    if (mode === "RESTORED") writeFileSync(researchPath, previousBytes);
+    const snapshot = (): string => JSON.stringify({
+      item: getWorkItem(runtime, owner.id), runs: listRuns(runtime, owner.id),
+      events: listRuns(runtime, owner.id).flatMap((member) => listRunEvents(runtime, member.id)),
+      bytes: readFileSync(researchPath).toString("base64"),
+    });
+    const before = snapshot();
+    const daemon = await openAuthenticatedDaemon(runtime);
+    try {
+      const command = { expectedOwner: "R1", expectedStage: "R2", expectedRunId: run.id };
+      const path = `/api/work-items/${owner.id}/reconcile-authority`;
+      const response = await daemon.send("POST", path, command);
+      const refusedUnchanged = response.status !== 200 ? snapshot() === before : true;
+      const events = listRunEvents(runtime, run.id);
+      const current = getWorkItem(runtime, owner.id);
+      const status = getRun(runtime, run.id).status;
+      const after = snapshot();
+      const duplicate = response.status === 200 ? (await daemon.send("POST", path, command)).status : null;
+      console.log(JSON.stringify({
+        mode, initiallyStale, status: response.status, refusedUnchanged,
+        stage: current.stage, runStatus: status,
+        rejectedCurrentHead: events.filter((event) =>
+          event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+          event.event.proposalEventId === headId && event.event.disposition === "REJECTED").length,
+        authorityEntries: events.filter((event) =>
+          event.event.tag === "STAGE_ENTRY_RECORDED" && event.event.cause.tag === "AUTHORITY_CHANGED" &&
+          event.event.to === "R1").length,
+        duplicate, duplicateUnchanged: duplicate === null || snapshot() === after,
+      } satisfies ApiT04AuthorityOutput));
+    } finally { await daemon.stop(); }
+  } finally { database.close(); }
+};
+
 const apiT04 = async (repository: string, state: string): Promise<void> => {
   const { database, runtime } = openRuntime(repository, state);
   try {
@@ -1998,6 +2076,19 @@ const settingsReadinessHttp = async (repositoryA: string, repositoryB: string, s
   }
 };
 
+export type ApiT04AuthorityOutput = {
+  mode: string;
+  initiallyStale: string | null;
+  status: number;
+  refusedUnchanged: boolean;
+  stage: string;
+  runStatus: string;
+  rejectedCurrentHead: number;
+  authorityEntries: number;
+  duplicate: number | null;
+  duplicateUnchanged: boolean;
+};
+
 export type ReadinessObservationOutput = {
   availableBlockers: readonly string[];
   unavailableBlockers: readonly string[];
@@ -2099,6 +2190,7 @@ type ScenarioName =
   | "api-t06"
   | "api-t02"
   | "api-t04"
+  | "api-t04-authority"
   | "stage-evidence"
   | "evidence-origin"
   | "invalid-stage-batch"
@@ -2137,6 +2229,12 @@ const main = async (): Promise<void> => {
       return apiT02(requireArg(args, 0), requireArg(args, 1), requireArg(args, 2));
     case "api-t04":
       return apiT04(requireArg(args, 0), requireArg(args, 1));
+    case "api-t04-authority": {
+      const mode = requireArg(args, 2);
+      if (mode !== "PENDING" && mode !== "NONE" && mode !== "ADOPTION" && mode !== "UNSETTLED" && mode !== "RESTORED")
+        throw new TypeError("unknown authority return fixture variant");
+      return apiT04Authority(requireArg(args, 0), requireArg(args, 1), mode);
+    }
     case "stage-evidence":
       return stageEvidence(requireArg(args, 0), requireArg(args, 1), requireArg(args, 2), requireArg(args, 3));
     case "evidence-origin": {

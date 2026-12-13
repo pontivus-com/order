@@ -2,16 +2,23 @@ import { latestCurrentStageRun } from "../core/canonical";
 import { canonicalJson } from "../core/canonical.ts";
 import type { ReconcileWorkItemAuthority, Run, RunId, Sha256, WorkItem, WorkItemId } from "../core/contracts.ts";
 import type { PreSignoffStage } from "../core/governance.ts";
-import { transitionWorkItem } from "../core/lifecycle.ts";
-import { authorityReturnIsAdmitted, deriveProposalDecision, stageRunInteraction } from "../core/stage-admission";
+import { stageRank, transitionWorkItem } from "../core/lifecycle.ts";
+import {
+  authorityReturnIsAdmitted,
+  currentUnacceptedDraftHead,
+  deriveProposalDecision,
+  type DraftHeadInput,
+  stageRunInteraction,
+  unresolvedStageSaveRequest,
+} from "../core/stage-admission";
 import { captureCandidate } from "../shell/candidate-workspace.ts";
 import { resolveHeadCommit } from "../shell/repository.ts";
 import { nowIsoDateTime, sha256Text } from "../shell/runtime.ts";
 import { updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
 import { getWorkItem, type ResolvedContext, resolveStageContextState, staleAuthorityFailure } from "./authority.ts";
-import { activeRunStatuses, listRunEvents, listRuns, stopActiveProvider, updateRun } from "./run.ts";
+import { activeRunStatuses, appendRunEvent, listRunEvents, listRuns, stopActiveProvider, updateRun } from "./run.ts";
 import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
-import { recordStageEntry, stageEntryAnchor, writeStageEntryEvidence } from "./run-history.ts";
+import { draftInputForStageRun, recordStageEntry, stageEntryAnchor, writeStageEntryEvidence } from "./run-history.ts";
 
 export const stageMaterialIdentity = (
   run: Pick<Run, "baselineCommit" | "contextHash">,
@@ -26,19 +33,21 @@ export const stageMaterialIdentity = (
   );
 export const stageContinuationFailure = (detail: string): TypeError =>
   Object.assign(new TypeError(detail), { orderCode: "STAGE_CONTINUATION_REQUIRED" as const });
+const draftInputForStage = (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  stage: PreSignoffStage,
+  run: Run | null = null,
+): DraftHeadInput => {
+  if (run !== null) return draftInputForStageRun(runtime, run);
+  const runs = listRuns(runtime, workItemId);
+  return { workItemId, stage, runs, events: runs.flatMap((member) => listRunEvents(runtime, member.id)) };
+};
 const draftDecisionForStage = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   stage: PreSignoffStage,
-): ReturnType<typeof deriveProposalDecision> => {
-  const runs = listRuns(runtime, workItemId);
-  return deriveProposalDecision({
-    workItemId,
-    stage,
-    runs,
-    events: runs.flatMap((run) => listRunEvents(runtime, run.id)),
-  });
-};
+): ReturnType<typeof deriveProposalDecision> => deriveProposalDecision(draftInputForStage(runtime, workItemId, stage));
 export const stageSessionMaterialIsCurrent = async (
   runtime: CoordinatorRuntime,
   workItem: WorkItem,
@@ -109,20 +118,47 @@ export const reconcileStageAuthority = (
   withWorkItemOperatorMutation(runtime, workItemId, async () => {
     const { expectedStage, expectedRunId, expectedOwner } = command;
     const before = stageAuthorityIdentity(runtime, workItemId, expectedStage, expectedRunId);
+    if (stageRank(expectedOwner) >= stageRank(before.workItem.stage))
+      throw new TypeError("stage authority return requires a genuinely earlier stale owner");
+    const priorDraftInput = draftInputForStage(runtime, workItemId, expectedStage, before.run);
+    const priorDraftDecision = deriveProposalDecision(priorDraftInput);
+    const priorDraftHead =
+      priorDraftDecision.tag === "PENDING" ? currentUnacceptedDraftHead(priorDraftInput) : null;
     const assertSettled = (): void => {
       const now = stageAuthorityIdentity(runtime, workItemId, expectedStage, expectedRunId);
       const runs = listRuns(runtime, workItemId);
+      const events = runs.flatMap((run) => listRunEvents(runtime, run.id));
+      const draftInput = draftInputForStage(runtime, workItemId, expectedStage, now.run);
+      const proposal = deriveProposalDecision(draftInput);
+      const head = proposal.tag === "PENDING" ? currentUnacceptedDraftHead(draftInput) : null;
+      const unfinishedAcceptedDecision =
+        now.run !== null &&
+        now.events.some((event) =>
+          event.event.tag === "STAGE_DECISION_RECORDED" && event.event.decision.tag === "ACCEPT",
+        ) &&
+        !now.events.some((event) => event.event.tag === "STAGE_COMPLETED");
       if (
         canonicalJson(now) !== canonicalJson(before) ||
+        canonicalJson(draftInput) !== canonicalJson(priorDraftInput) ||
+        canonicalJson(head) !== canonicalJson(priorDraftHead) ||
         !authorityReturnIsAdmitted(
           now.workItem,
           runs,
-          draftDecisionForStage(runtime, workItemId, expectedStage),
+          proposal,
           now.run === null ? null : stageRunInteraction(now.run, now.events),
           false,
+          draftInput,
         ) ||
-        runs.some((run) => activeRunStatuses.has(run.status) && run.id !== now.run?.id) ||
-        (now.run !== null && (runtime.stageTurnTasks.has(now.run.id) || runtime.activeProviderDrains.has(now.run.id)))
+        unresolvedStageSaveRequest(events) !== null ||
+        unfinishedAcceptedDecision ||
+        runtime.schedulerStopped ||
+        runtime.unprovedProcessSettlement !== null ||
+        runs.some((run) =>
+          (activeRunStatuses.has(run.status) && run.id !== now.run?.id) ||
+          runtime.stageTurnTasks.has(run.id) ||
+          runtime.activeProviderDrains.has(run.id) ||
+          (run.executionTaskId !== null && runtime.executionDrives.has(run.executionTaskId)),
+        )
       )
         throw new TypeError("stage authority return has competing or unresolved work");
     };
@@ -142,6 +178,14 @@ export const reconcileStageAuthority = (
     const evidence = writeStageEntryEvidence(runtime, anchor, { before, observations });
     const result = withTransaction(runtime.database, () => {
       assertSettled();
+      if (priorDraftHead !== null) {
+        appendRunEvent(runtime, priorDraftHead.run.id, {
+          tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
+          proposalEventId: priorDraftHead.proposal.id,
+          disposition: "REJECTED",
+          adoptedArtifactRefId: null,
+        });
+      }
       if (before.run !== null && activeRunStatuses.has(before.run.status))
         updateRun(runtime, before.run.id, {
           status: "CANCELLED",

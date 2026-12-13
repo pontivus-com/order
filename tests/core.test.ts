@@ -106,6 +106,7 @@ import {
   durableDecisionCompletionIsAdmitted,
   nonExecutionResumeIsAdmitted,
   ordinaryStageStartIsAdmitted,
+  selectAdmittedAuthorityReconciliation,
   selectAdmittedSourceReconciliation,
   proposalDecisionMatchesPhase,
   proposalEligibilityMatchesCreated,
@@ -4115,6 +4116,35 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(stageProposalDecisionIsCurrent(owner, run.id, run.id, { tag: "OPEN" }, pending, proposal.id)).toBe(true);
     expect(stageProposalDecisionIsCurrent(owner, run.id, null, { tag: "OPEN" }, pending, proposal.id)).toBe(false);
     expect(authorityReturnIsAdmitted(owner, [run], pending, { tag: "OPEN" }, false)).toBe(false);
+    const exactDraft = decisionInput([started, proposal]);
+    expect(authorityReturnIsAdmitted(owner, [run], pending, { tag: "OPEN" }, false, exactDraft)).toBe(true);
+    expect(authorityReturnIsAdmitted(owner, [run], pending, { tag: "OPEN" }, true, exactDraft)).toBe(false);
+    expect(authorityReturnIsAdmitted(owner, [run], pending, { tag: "PROCESSING" }, false, exactDraft)).toBe(false);
+    expect(authorityReturnIsAdmitted(owner, [run], pending, { tag: "REQUIRED_INPUT", requestEventId: started.id }, false, exactDraft)).toBe(true);
+    expect(authorityReturnIsAdmitted(owner, [run], pending, { tag: "OPEN" }, false,
+      { ...exactDraft, stage: "R2" })).toBe(false);
+    expect(authorityReturnIsAdmitted(owner, [run], pending, { tag: "OPEN" }, false,
+      { ...exactDraft, workItemId: `work_${uuidD}` as WorkItem["id"] })).toBe(false);
+    const r2Run = RunSchema.parse({ ...run, stage: "R2" });
+    const r2Started = RunEventSchema.parse({ ...started, event: { ...started.event, stage: "R2" } });
+    const r2Proposal = RunEventSchema.parse({ ...proposal, event: { ...proposal.event, role: "R2" } });
+    const r2Draft = { workItemId: r2Run.workItemId, stage: "R2" as const,
+      runs: [r2Run], events: [r2Started, r2Proposal] };
+    const r2Pending = deriveProposalDecision(r2Draft);
+    const staleOwner = WorkItemSchema.parse({ ...owner, stage: "R2" });
+    const selection = {
+      workItem: staleOwner, recoveryReady: true, observedStaleOwner: "R1" as const,
+      packageStaleOwner: null, currentApproval: null, currentStageRun: r2Run, runs: [r2Run],
+      proposal: r2Pending, interaction: { tag: "OPEN" as const }, sourceReconciliation: false,
+      draftInput: r2Draft,
+    };
+    expect(selectAdmittedAuthorityReconciliation(selection)).toEqual({
+      expectedOwner: "R1", expectedStage: "R2", expectedRunId: r2Run.id,
+    });
+    expect(selectAdmittedAuthorityReconciliation({ ...selection, unresolvedSave: true })).toBeNull();
+    expect(selectAdmittedAuthorityReconciliation({ ...selection, sourceReconciliation: true })).toBeNull();
+    expect(selectAdmittedAuthorityReconciliation({ ...selection, observedStaleOwner: "R2" })).toBeNull();
+    expect(selectAdmittedAuthorityReconciliation({ ...selection, draftInput: exactDraft })).toBeNull();
     expect(proposalEligibilityMatchesCreated(proposal, proposal)).toBe(true);
     expect(proposalEligibilityMatchesCreated(proposal, { ...proposal, sequence: proposal.sequence + 1 })).toBe(false);
     expect(proposalDecisionMatchesPhase(pending, proposal.id, "PENDING")).toBe(true);
@@ -4171,6 +4201,7 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(stageRunInputIsAdmitted(run, intentHistory, null)).toBe(false);
     expect(stageRunCancellationIsAdmitted(run, intentHistory)).toBe(false);
     expect(authorityReturnIsAdmitted(owner, [run], adopting, {tag:"OPEN"}, false)).toBe(false);
+    expect(authorityReturnIsAdmitted(owner, [run], adopting, {tag:"OPEN"}, false, decisionInput(intentHistory))).toBe(false);
 
     const disposition = RunEventSchema.parse({
       id: `event_${uuidC}`,

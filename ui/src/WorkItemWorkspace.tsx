@@ -1121,6 +1121,15 @@ export const WorkItemWorkspace = ({
     proposal: proposalDecision,
     interaction: currentStageInteraction,
     sourceReconciliation: sourceAuthorityRequiresReconciliation,
+    unresolvedSave: pendingSave !== null,
+    draftInput:
+      workItem.stage === "R1" ||
+      workItem.stage === "R2" ||
+      workItem.stage === "DESIGN" ||
+      workItem.stage === "PLAN" ||
+      workItem.stage === "R3"
+        ? { workItemId: workItem.id, stage: workItem.stage, runs, events: allRunEvents }
+        : null,
   });
   const sourceCommand = selectAdmittedSourceReconciliation(
     workItem.id,
