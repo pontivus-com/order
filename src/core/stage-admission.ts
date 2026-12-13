@@ -1552,9 +1552,7 @@ export const selectAdmittedStartCommand = (
   if (predecessor === null) return null;
   if (input.recovery.tag === "START_NEW_STAGE_ATTEMPT" || predecessor.status === "CANCELLED")
     return { mode: "INTERACTIVE", expectedTerminalRunId: predecessor.id };
-  if (
-    input.recovery.tag === "RETRY_CURRENT_STAGE"
-  ) {
+  if (input.recovery.tag === "RETRY_CURRENT_STAGE") {
     const adopted = input.events.findLast(
       (event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && event.event.disposition === "ADOPTED",
     );

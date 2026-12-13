@@ -2,7 +2,7 @@ name: Temporary L-01 focused proof
 on:
   push:
     branches: [release/v0.6.0]
-    paths: ['.github/workflows/residual-l01.yml', 'tests/core.test.ts']
+    paths: ['.github/workflows/residual-l01.yml', 'tests/core.test.ts', 'src/core/stage-admission.ts']
 permissions:
   contents: read
 jobs:
