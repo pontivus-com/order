@@ -215,6 +215,9 @@ export const transitionWorkItem = (
       }
       return lifecycleTuple("R1", "ACTIVE", null);
     case "STAGE_COMPLETED":
+      if (workItem.status !== "ACTIVE") {
+        throw new TypeError("STAGE_COMPLETED requires ACTIVE owner");
+      }
       return evaluateStageCompletion(workItem, cause.completion, allowedR1Completions);
     case "SOURCE_AUTHORITY_CHANGED":
       return sourceChangeLifecycleState(workItem);
@@ -226,8 +229,8 @@ export const transitionWorkItem = (
       return lifecycleTuple(cause.owner, "ACTIVE", null);
     case "BLOCK_CURRENT_OWNER":
       requireActiveOwner(workItem);
-      if (workItem.status !== "ACTIVE") {
-        throw new TypeError("BLOCK_CURRENT_OWNER requires ACTIVE owner");
+      if (workItem.stage === "IDEA" || workItem.status !== "ACTIVE") {
+        throw new TypeError("BLOCK_CURRENT_OWNER requires ACTIVE owner after IDEA");
       }
       return lifecycleTuple(workItem.stage, "BLOCKED", null);
     case "RESUME_CURRENT_OWNER":
@@ -268,8 +271,8 @@ export const transitionWorkItem = (
       }
       return lifecycleTuple(cause.owner, "ACTIVE", null);
     case "EXECUTION_COMPLETED":
-      if (workItem.stage !== "EXECUTION") {
-        throw new TypeError("EXECUTION_COMPLETED requires EXECUTION owner");
+      if (workItem.stage !== "EXECUTION" || workItem.status !== "ACTIVE") {
+        throw new TypeError("EXECUTION_COMPLETED requires EXECUTION owner / ACTIVE");
       }
       return cause.outcome === "CANDIDATE_DONE"
         ? lifecycleTuple("AWAITING_ACCEPTANCE", "ACTIVE", null)

@@ -3234,6 +3234,8 @@ describe("closed Workbench workflow-state kernel", () => {
       transitionWorkItem(baseWorkItem(), { tag: "START_RESEARCH" }),
     ).toThrow(/IDEA/);
 
+    expect(() => transitionWorkItem(idea, { tag: "BLOCK_CURRENT_OWNER" })).toThrow(/after IDEA/);
+
     const research = baseWorkItem();
     const plan = WorkItemSchema.parse({
       ...research,
@@ -3287,6 +3289,13 @@ describe("closed Workbench workflow-state kernel", () => {
       }, ["CONFIRMED"]),
     ).toEqual({ stage: "R2", status: "ACTIVE", outcome: null });
 
+    expect(() =>
+      transitionWorkItem(blocked, {
+        tag: "STAGE_COMPLETED",
+        completion: { stage: "R1", outcome: "CONFIRMED" },
+      }, ["CONFIRMED"]),
+    ).toThrow(/requires ACTIVE/);
+
     const awaiting = WorkItemSchema.parse({
       ...research,
       stage: "AWAITING_SIGNOFF",
@@ -3331,6 +3340,12 @@ describe("closed Workbench workflow-state kernel", () => {
       status: "ACTIVE",
       outcome: null,
     });
+    expect(() =>
+      transitionWorkItem(WorkItemSchema.parse({ ...execution, status: "BLOCKED" }), {
+        tag: "EXECUTION_COMPLETED",
+        outcome: "CANDIDATE_DONE",
+      }),
+    ).toThrow(/ACTIVE/);
     const acceptance = WorkItemSchema.parse({...execution,stage:"AWAITING_ACCEPTANCE"});
     expect(transitionWorkItem(acceptance,{tag:"CANDIDATE_VERIFIED"})).toEqual({
       stage:"COMPLETE",status:"COMPLETE",outcome:"CANDIDATE_DONE",
