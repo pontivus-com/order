@@ -48,11 +48,11 @@ W=/work-items/:workItemId, R=/runs/:runId, A=W/approvals/:approvalId, E=/run-eve
 | API-F01 | POST runs present :1262; IDEA-only ordinary start core :1443; API-T01 and L-06 not qualified. |
 | API-F02 | POST adopt/reject present :1355–1362; proposal-publication current decision; API-T02/L-08. |
 | API-F03 | isolated test-copy present :1149–1165, manual task Start retired; L-11 previous failure unclosed, API-T05. |
-| API-F04 | ordinary/recovery command selection separated in stage-admission :1435ff; stale core oracle and obsolete Continue L-06. |
+| API-F04 | ordinary/recovery command selection separated in stage-admission :1435ff; stale core oracle, typed-outcome final-message admission and independent selector :1523–1529 bypass common predicates; L-06. |
 | API-F05 | stage-settlement ACCEPT and proposal-publication exact intent owner present; API-T02/03 exact lineage remains unverified. |
 | API-F06 | stage.ts:587–599/1837–1838 wakes successors; INT-F09/10 earlier failures and INT-F02/16 remaining Return discrepancy; L-01/03/10. |
 | API-F07 | coordinator.ts:106–192 and stage-save/work-item-source exact Save custody; INT-F09/14; I1-02/03/07 and L-04/10. |
-| API-F08 | run-history entry/hold and stage.ts:1315/1586 recovery; INT-F15; API-T03/04 L-05. |
+| API-F08 | run-history entry/hold and stage.ts:1315/1586 recovery; INT-F15; validate actual cause producer/consumer proof before deriving reach; API-T03/04 L-05. |
 | API-F09 | generic Resume excludes QA; exact QA hold path retained; BLOCKED return mismatch INT-F03; L-02/API-T05. |
 | API-F10 | current PV-PROPOSAL reached R3 in prior run but failed; actual complete rendered path and obsolete command refusal unqualified; L-09/10/12 and V-UAT-06. |
 
