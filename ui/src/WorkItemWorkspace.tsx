@@ -1186,12 +1186,24 @@ export const WorkItemWorkspace = ({
           independentPredecessor: retryCommand.continueFromRunId,
         }) !== null
       : false;
+  const independentReady =
+    independentPredecessor !== null &&
+    stageStartReady &&
+    authorityReady &&
+    !dirty &&
+    startCommand !== null &&
+    "expectedTerminalRunId" in startCommand &&
+    startCommand.expectedTerminalRunId === independentPredecessor;
+  useEffect(() => {
+    if (independentPredecessor !== null && !independentReady) setIndependentPredecessor(null);
+  }, [independentPredecessor, independentReady]);
 
   const start = useMutation(
     createStartMutationConfig({
       queryClient,
       workItem,
       command: startCommand,
+      ready: stageStartReady && authorityReady,
       dirty,
       followCurrentMaterial,
       setIndependentPredecessor,
@@ -2425,7 +2437,8 @@ export const WorkItemWorkspace = ({
           if (!open) setIndependentPredecessor(null);
         }}
         onConfirm={() => {
-          if (independentPredecessor !== null) start.mutate(independentPredecessor);
+          if (independentReady && independentPredecessor !== null) start.mutate(independentPredecessor);
+          else setIndependentPredecessor(null);
         }}
       />
       <WorkbenchConfirmation

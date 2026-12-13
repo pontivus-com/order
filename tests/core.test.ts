@@ -106,6 +106,7 @@ import {
   durableDecisionCompletionIsAdmitted,
   nonExecutionResumeIsAdmitted,
   ordinaryStageStartIsAdmitted,
+  selectAdmittedStartCommand,
   selectAdmittedAuthorityReconciliation,
   selectAdmittedSourceReconciliation,
   proposalDecisionMatchesPhase,
@@ -3665,6 +3666,34 @@ describe("closed Workbench workflow-state kernel", () => {
       expect(stageRecoveryStartIsAdmitted(owner, [terminal], {tag:"CLOSED"}, {tag:"PENDING",proposalEventId:request.id}, recovery, {tag:"CURRENT"})).toBe(false);
     }
     expect(stagePredecessorInteractionIsAdmitted(running, {tag:"OPEN"}, false)).toBe(false);
+    const failed = stageRun("FAILED");
+    const independentInput = {
+      workItem: owner,
+      runs: [failed],
+      events: [] as RunEvent[],
+      recovery: { tag: "RETRY_CURRENT_STAGE" as const },
+      interaction: { tag: "CLOSED" as const },
+      proposal: { tag: "NONE" as const },
+      currentness: { tag: "CURRENT" as const },
+      independentPredecessor: failed.id,
+    };
+    expect(selectAdmittedStartCommand(independentInput))
+      .toEqual({ mode: "INTERACTIVE", expectedTerminalRunId: failed.id });
+    expect(selectAdmittedStartCommand({
+      ...independentInput, proposal: { tag: "PENDING", proposalEventId: request.id },
+    })).toBeNull();
+    expect(selectAdmittedStartCommand({
+      ...independentInput, currentness: { tag: "STALE", owner: "R1" },
+    })).toBeNull();
+    expect(selectAdmittedStartCommand({
+      ...independentInput, runs: [failed, running],
+    })).toBeNull();
+    expect(selectAdmittedStartCommand({
+      ...independentInput, independentPredecessor: running.id,
+    })).toBeNull();
+    expect(selectAdmittedStartCommand({
+      ...independentInput, workItem: { ...owner, status: "BLOCKED" },
+    })).toBeNull();
     expect(nonExecutionResumeIsAdmitted({...owner,status:"BLOCKED"}, [])).toBe(true);
     expect(nonExecutionResumeIsAdmitted({...owner,status:"BLOCKED"}, [running])).toBe(false);
     const answer = RunEventSchema.parse({

@@ -1760,7 +1760,15 @@ export const selectAdmittedStartCommand = (
   if (independent !== null) {
     if (
       input.recovery.tag === "RETRY_CURRENT_STAGE" &&
-      independent === latestCurrentStageRun(input.workItem, input.runs)?.id
+      independent === latestCurrentStageRun(input.workItem, input.runs)?.id &&
+      stageRecoveryStartIsAdmitted(
+        input.workItem,
+        input.runs,
+        input.interaction,
+        input.proposal,
+        input.recovery,
+        input.currentness,
+      )
     )
       return { mode: "INTERACTIVE", expectedTerminalRunId: independent };
     return null;

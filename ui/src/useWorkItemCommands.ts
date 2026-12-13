@@ -183,6 +183,7 @@ export const createStartMutationConfig = ({
   queryClient,
   workItem,
   command,
+  ready,
   dirty,
   followCurrentMaterial,
   setIndependentPredecessor,
@@ -192,6 +193,7 @@ export const createStartMutationConfig = ({
   queryClient: QueryClient;
   workItem: WorkItem;
   command: StartWorkItemRun | null;
+  ready: boolean;
   dirty: boolean;
   followCurrentMaterial: () => void;
   setIndependentPredecessor: (id: RunEvent["runId"] | null) => void;
@@ -199,7 +201,7 @@ export const createStartMutationConfig = ({
   reportMutationError: (error: unknown) => void;
 }>) => ({
   mutationFn: (independent: RunEvent["runId"] | null = null) => {
-    if (command === null || dirty) throw new TypeError("workflow observation is not ready for Start");
+    if (!ready || command === null || dirty) throw new TypeError("workflow observation is not ready for Start");
     if (
       independent !== null &&
       (!("expectedTerminalRunId" in command) || command.expectedTerminalRunId !== independent)
