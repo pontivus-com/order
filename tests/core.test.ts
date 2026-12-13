@@ -4338,7 +4338,7 @@ describe("closed Workbench workflow-state kernel", () => {
         from: "PLAN", to: "R1", cause });
     expect(() => stageEntryHead(workItem, [owner], [request, changed({
       tag: "SOURCE_CHANGED", priorSourceSha256: hashA, sourceSha256: hashA, saveRequestEventId: request.id,
-    })])).toThrow(/distinct changed source/);
+    })])).toThrow(/stage entry requires positive causal evidence/);
     expect(() => stageEntryHead(workItem, [owner], [request, changed({
       tag: "SOURCE_CHANGED", priorSourceSha256: hashB, sourceSha256: hashA, saveRequestEventId: request.id,
     })])).toThrow(/exact Save custody/);
@@ -4442,7 +4442,7 @@ describe("closed Workbench workflow-state kernel", () => {
           failureEventId: failure.id, evidence } },
     })])).toThrow(/upstream conformance failure/);
     const signedRun = RunSchema.parse({ ...baseRun(), stage: "EXECUTION", role: "REVIEWER",
-      status: "COMPLETED", endedAt: "2026-11-11T03:31:00.000Z" });
+      triggerEventId: `event_${uuidA}`, status: "COMPLETED", endedAt: "2026-11-11T03:31:00.000Z" });
     const signed = RunEventSchema.parse({
       id: human.id, runId: signedRun.id, sequence: 1, occurredAt: human.occurredAt,
       event: { tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null,
@@ -4530,14 +4530,19 @@ describe("closed Workbench workflow-state kernel", () => {
         tag: "CONFORMANCE_PASSED", stage: "R3", outputArtifactRefIds: [repositoryDraft.id],
         contextHash: hashB, evidence: [],
       } }],
-      [readinessCompleted, readinessConformed, { ...readinessCompleted, sequence: 3 }],
-      [readinessCompleted, readinessConformed, { ...readinessConformed, sequence: 3 }],
       [readinessCompleted, { ...readinessConformed, event: {
         tag: "CONFORMANCE_PASSED", stage: "R3",
         outputArtifactRefIds: [`artifact_${uuidD}`], contextHash: readinessRun.contextHash, evidence: [],
       } }],
     ]) {
       expect(deriveReachedStages(plan, [readinessRun], invalid as RunEvent[], [], []).has("AWAITING_SIGNOFF")).toBe(false);
+    }
+    for (const duplicate of [
+      [readinessCompleted, readinessConformed, { ...readinessCompleted, sequence: 3 }],
+      [readinessCompleted, readinessConformed, { ...readinessConformed, sequence: 3 }],
+    ]) {
+      expect(() => deriveReachedStages(plan, [readinessRun], duplicate, [], []))
+        .toThrow(/duplicate canonical RunEvent identity/);
     }
     const returnedUpstream = deriveReachedStages(
       plan,
