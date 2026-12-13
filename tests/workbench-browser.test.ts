@@ -994,6 +994,94 @@ describe("U2 reported Workbench browser regressions", () => {
     } finally { /* shared page released in afterAll */ }
   });
 
+  it("L-09 preserves an unsent draft across an exact linked stage Run replacement", async () => {
+    const { page, errors } = await openPage();
+    const workId = "work_11111111-1111-4111-8111-111111111111";
+    const stamp = "2026-12-07T00:00:00.000Z";
+    const work = WorkItemSchema.parse({
+      id: workId, projectId: "order", repositoryRoot: "/tmp/order", title: "Linked draft continuity",
+      origin: "test", schemaId: "change-v1", sourcePath: "docs/order/work-items/" + workId + ".md",
+      sourceSha256: sha, derivedFromWorkItemId: null, stage: "R1", status: "ACTIVE",
+      outcome: null, concernIds: ["ui"], archived: false, createdAt: stamp,
+    });
+    const source = WorkItemSourceSnapshotSchema.parse({
+      path: work.sourcePath, sha256: sha,
+      metadata: { formatVersion: 1, id: workId, projectId: "order", concernIds: ["ui"], schemaId: "change-v1" },
+      markdown: "# Linked draft continuity\n", bodyMarkdown: "# Linked draft continuity\n",
+    });
+    const first = RunSchema.parse({
+      id: "run_22222222-2222-4222-8222-222222222222", workItemId: workId,
+      executionTaskId: null, stage: "R1", mode: "INTERACTIVE", role: "STAGE",
+      triggerEventId: null, status: "RUNNING", attempt: 1, baselineCommit: "a".repeat(40),
+      contextHash: sha, providerSessionId: null, terminalClassification: null,
+      startedAt: stamp, endedAt: null,
+    });
+    const firstHistory = [
+      RunEventSchema.parse({
+        id: "event_33333333-3333-4333-8333-333333333333", runId: first.id,
+        sequence: 1, occurredAt: stamp,
+        event: { tag: "STAGE_STARTED", stage: "R1", mode: first.mode, contextHash: sha },
+      }),
+      RunEventSchema.parse({
+        id: "event_44444444-4444-4444-8444-444444444444", runId: first.id,
+        sequence: 2, occurredAt: stamp,
+        event: { tag: "AGENT_MESSAGE_FINAL", text: "Research is ready for feedback.", evidence: [] },
+      }),
+    ];
+    const next = RunSchema.parse({
+      ...first, id: "run_55555555-5555-4555-8555-555555555555", attempt: 2,
+      startedAt: "2026-12-07T00:01:00.000Z",
+    });
+    const linkedHistory = [
+      RunEventSchema.parse({
+        id: "event_66666666-6666-4666-8666-666666666666", runId: next.id,
+        sequence: 1, occurredAt: next.startedAt,
+        event: { tag: "STAGE_STARTED", stage: "R1", mode: next.mode, contextHash: sha,
+          continuedFromRunId: first.id, entryEventId: null, initialEntry: false },
+      }),
+      RunEventSchema.parse({
+        id: "event_77777777-7777-4777-8777-777777777777", runId: next.id,
+        sequence: 2, occurredAt: next.startedAt,
+        event: { tag: "AGENT_MESSAGE_FINAL", text: "Linked continuation is now ready.", evidence: [] },
+      }),
+    ];
+    let linked = false;
+    let submissions = 0;
+    const workPath = "/api/work-items/" + workId;
+    try {
+      await page.route("**/api/**", async route => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        let body: unknown = commonResponse(path, "order");
+        if (path === "/api/work-items") body = [work];
+        else if (path === workPath) body = work;
+        else if (path === workPath + "/source") body = source;
+        else if (path === workPath + "/runs") {
+          body = linked ? [{ ...first, status: "CANCELLED", endedAt: next.startedAt }, next] : [first];
+        } else if (path === "/api/runs/" + first.id + "/events") body = firstHistory;
+        else if (path === "/api/runs/" + next.id + "/events") body = linkedHistory;
+        else if (request.method() === "POST" && path.endsWith("/input")) {
+          submissions += 1;
+          throw new Error("Draft must never be automatically submitted");
+        } else if (request.method() !== "GET") throw new Error("Unexpected mutation " + path);
+        await route.fulfill({ json: body });
+      });
+      await page.goto(baseUrl + "/?project=order&workItem=" + workId);
+      const input = page.getByPlaceholder("Send a message");
+      await input.waitFor({ state: "visible", timeout: 10000 });
+      await input.fill("Keep this exact unsent draft");
+      await expect.poll(() => input.inputValue()).toBe("Keep this exact unsent draft");
+      linked = true;
+      await page.getByTestId("activity-unsent-draft").waitFor({ timeout: 10000 });
+      await expect(page.getByTestId("activity-unsent-draft")).toContainText("Keep this exact unsent draft");
+      await page.getByRole("button", { name: "Use draft for current input", exact: true }).click();
+      await expect.poll(() => page.getByPlaceholder("Send a message").inputValue(), { timeout: 10000 })
+        .toBe("Keep this exact unsent draft");
+      expect(submissions).toBe(0);
+      expect(errors).toEqual([]);
+    } finally { /* shared browser page is closed in afterAll */ }
+  });
+
   it("CL-T04 source clarification confirms exact body and retains draft on refusal", async () => {
     const { page, errors } = await openPage();
     const workId = "work_11111111-1111-4111-8111-111111111111";
