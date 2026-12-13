@@ -665,7 +665,7 @@ export const currentProposedStageDecision = (
     head.proposal.event.role === input.workItem.stage &&
     head.proposal.event.authorityLayer === null
       ? { tag: "PROPOSAL", proposalEventId: head.proposal.id }
-      : head === null && input.currentArtifactRefId !== null
+      : head === null && input.currentArtifactRefId != null
         ? { tag: "ARTIFACT", artifactRefId: input.currentArtifactRefId }
         : null;
   if (target === null) return null;

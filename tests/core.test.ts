@@ -5261,7 +5261,7 @@ describe("closed Workbench workflow-state kernel", () => {
     const currentArtifact = artifact(uuidB, "docs/research.md", "R1", null, hashB);
     const stageInput = stageDecisionInputForCurrent(
       active, running, [running], [started, proposed, final], [currentArtifact],
-      currentArtifact.id, new Set(["R1"] as WorkStage[]),
+      currentArtifact.id, new Set(["R1" as const]),
     );
     expect(stageInput).not.toBeNull();
     expect(currentProposedStageDecision(stageInput!)).toEqual({
