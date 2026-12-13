@@ -4372,7 +4372,9 @@ describe("closed Workbench workflow-state kernel", () => {
     ])).toThrow(/exact role, path, owner/);
     expect(() => stageEntryHead(workItem, [owner], [
       { ...artifactEntry, event: {
-        ...artifactEntry.event, cause: { ...artifactEntry.event.cause, saveRequestEventId: null },
+        tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null, from: "PLAN", to: "DESIGN",
+        cause: { tag: "ARTIFACT_CHANGED", priorArtifactRefId: `artifact_${uuidA}`,
+          artifactRefId: `artifact_${uuidB}`, saveRequestEventId: null },
       } },
     ], [beforeArtifact, afterArtifact])).toThrow(/atomic anchorless admission/);
     expect(() => run(artifactEntry.id, 2, {
@@ -4489,8 +4491,10 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(() => stageEntryHead(item, [signedRun], [signed], [], [], []))
       .toThrow(/missing Approval/);
     expect(() => stageEntryHead(item, [signedRun], [{
-      ...signed, event: { ...signed.event, cause: { ...signed.event.cause,
-        candidateReviewEventId: `review_${uuidB}` } },
+      ...signed, event: { tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null,
+        from: "EXECUTION", to: "PLAN", cause: { tag: "SIGNED_RETURN",
+          approvalId: `approval_${uuidA}`, reason: "SPEC_INVALID",
+          controllingRunEventId: null, candidateReviewEventId: `review_${uuidB}`, evidence } },
     }], [], [signedApproval], [])).toThrow(/controlling QA review event/);
     expect(() => stageEntryHead(item, [signedRun], [RunEventSchema.parse({
       ...signed, event: { tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null,
