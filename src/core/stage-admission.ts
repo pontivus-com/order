@@ -429,14 +429,26 @@ export type StageDecisionInput = Readonly<{
   reachedStages: ReadonlySet<WorkStage> | readonly WorkStage[];
 }>;
 
+const unconsumedStageDecisionEntry = (input: StageDecisionInput): RunEvent | null => {
+  const head = stageEntryHead(input.workItem, input.runs, input.events);
+  return head?.event.tag === "STAGE_ENTRY_RECORDED" &&
+    head.event.to === input.workItem.stage &&
+    !stageEntryIsConsumed(input.events, head.id)
+    ? head
+    : null;
+};
+
 const owningStageRun = (input: StageDecisionInput): boolean => {
   if (
     input.run.role !== "STAGE" ||
     input.run.workItemId !== input.workItem.id ||
     (input.run.stage !== input.workItem.stage &&
       !(input.workItem.stage === "AWAITING_SIGNOFF" && input.run.stage === "R3"))
-  )
-    return false;
+  ) {
+    const pending = unconsumedStageDecisionEntry(input);
+    return pending !== null && pending.runId === input.run.id &&
+      !input.runs.some((run) => run.workItemId === input.workItem.id && run.role === "STAGE" && run.stage === input.workItem.stage);
+  }
   // At sign-off the controlling predecessor is the terminal R3 Run, not a
   // current interactive STAGE Run; it still owns a lawful RETURN decision.
   if (input.workItem.stage === "AWAITING_SIGNOFF") {
@@ -446,6 +458,8 @@ const owningStageRun = (input: StageDecisionInput): boolean => {
       latestCurrentStageRun({ ...input.workItem, stage: "R3" }, input.runs)?.id === input.run.id
     );
   }
+  const pending = unconsumedStageDecisionEntry(input);
+  if (pending !== null) return pending.runId === input.run.id;
   return latestCurrentStageRun(input.workItem, input.runs)?.id === input.run.id;
 };
 
@@ -555,6 +569,7 @@ const decisionTargetIsCurrent = (
 /** Only the exact current owning stage and Run may decide. A required question
  * is discharged only by the exact non-null request identity. */
 export const stageDecisionIsAdmitted = (input: StageDecisionInput, decision: StageDecision): boolean => {
+  if (decision.tag === "RETURN") return stageReturnIsAdmitted(input, decision);
   if (!owningStageRun(input) || !exactLatestSequence(input)) return false;
   if (
     input.workItem.status !== "ACTIVE" ||
@@ -589,8 +604,6 @@ export const stageDecisionIsAdmitted = (input: StageDecisionInput, decision: Sta
       if (!decisionTargetIsCurrent(input, decision.target)) return false;
       return !competingAfterBoundary(input.events, outcome, input.run.id);
     }
-    case "RETURN":
-      return stageReturnIsAdmitted(input, decision);
   }
 };
 
@@ -605,9 +618,19 @@ export const stageReturnIsAdmitted = (
   if (stageRank(decision.returnTo) >= stageRank(input.workItem.stage)) return false;
   if (![...input.reachedStages].includes(decision.returnTo)) return false;
   if (decision.reason.trim().length === 0) return false;
-  if (input.workItem.stage !== "AWAITING_SIGNOFF" && stageRunInteraction(input.run, input.events).tag !== "OPEN")
+  if (unresolvedStageSaveRequest(input.events) !== null) return false;
+  if (deriveProposalDecision(input.draftInput).tag === "ADOPTION_IN_PROGRESS") return false;
+  if (input.workItem.stage === "AWAITING_SIGNOFF") return input.workItem.status === "ACTIVE" && input.run.status === "COMPLETED";
+  const pending = unconsumedStageDecisionEntry(input);
+  if (pending !== null) return input.workItem.status === "ACTIVE" &&
+    input.run.status !== "RUNNING" && input.run.status !== "WAITING_FOR_INPUT";
+  const history = orderedEvents(input.run, runEventsOf(input.events, input.run.id));
+  if (history.some((event) => event.event.tag === "STAGE_DECISION_RECORDED" && event.event.decision.tag === "ACCEPT"))
     return false;
-  return deriveProposalDecision(input.draftInput).tag !== "ADOPTION_IN_PROGRESS";
+  if (input.workItem.status === "BLOCKED" && input.run.status === "BLOCKED") return true;
+  if (input.run.status !== "RUNNING" && input.run.status !== "WAITING_FOR_INPUT") return false;
+  const interaction = stageRunInteraction(input.run, input.events);
+  return interaction.tag === "OPEN" || interaction.tag === "REQUIRED_INPUT";
 };
 
 /** Promotion requires proof of the exact still-current accepted outcome/target

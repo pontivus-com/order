@@ -20,6 +20,8 @@ import {
   ordinaryStageStartIsAdmitted,
   currentSettledStageWriteFence,
   currentStageContinuationHold,
+  stageEntryHead,
+  stageEntryIsConsumed,
   selectAdmittedAuthorityReconciliation,
   selectAdmittedSourceReconciliation,
   selectAdmittedResumeCommand,
@@ -110,6 +112,9 @@ const ProposalReview = lazy(() =>
   import("./ProposalReview.tsx").then((module) => ({ default: module.ProposalReview })),
 );
 const SignoffReview = lazy(() => import("./SignoffReview.tsx").then((module) => ({ default: module.SignoffReview })));
+const StageDecisionRegion = lazy(() =>
+  import("./ActivityWorkspace.tsx").then((module) => ({ default: module.StageDecisionRegion })),
+);
 const ExecutionWorkspace = lazy(() =>
   import("./ExecutionWorkspace.tsx").then((module) => ({ default: module.ExecutionWorkspace })),
 );
@@ -1539,6 +1544,58 @@ export const WorkItemWorkspace = ({
       />
     ) : null;
 
+  const unconsumedReturnEntry = (() => {
+    if (
+      workItem.stage !== "R1" &&
+      workItem.stage !== "R2" &&
+      workItem.stage !== "DESIGN" &&
+      workItem.stage !== "PLAN" &&
+      workItem.stage !== "R3"
+    ) return null;
+    if (runEventQueries.some((query) => query.data === undefined)) return null;
+    try {
+      const head = stageEntryHead(workItem, runs, allRunEvents);
+      return head?.event.tag === "STAGE_ENTRY_RECORDED" &&
+        head.event.to === workItem.stage &&
+        !stageEntryIsConsumed(allRunEvents, head.id) ? head : null;
+    } catch {
+      return null;
+    }
+  })();
+  const returnDecisionRun =
+    workItem.stage === "AWAITING_SIGNOFF"
+      ? latestCurrentStageRun({ ...workItem, stage: "R3" }, runs)
+      : unconsumedReturnEntry === null
+        ? null
+        : (runs.find((run) => run.id === unconsumedReturnEntry.runId) ?? null);
+  const returnOnlyRegion =
+    currentStepSelected &&
+    !inspectedHistorical &&
+    !workItem.archived &&
+    workItem.status === "ACTIVE" &&
+    returnDecisionRun !== null &&
+    runEventQueries.every((query) => query.isSuccess) ? (
+      <Suspense fallback={null}>
+        <StageDecisionRegion
+          returnOnly
+          workItem={workItem}
+          run={returnDecisionRun}
+          runs={runs}
+          events={allRunEvents.filter((event) => event.runId === returnDecisionRun.id)}
+          allEvents={allRunEvents}
+          artifacts={artifacts}
+          reachedStages={reachedStages}
+          currentRunId={returnDecisionRun.id}
+          currentInteraction={null}
+          currentAttention={currentAttention}
+          mutationsDisabled={workflowMutationsDisabled}
+          onMutationRefresh={refreshWorkbenchMutation}
+          onMutationError={reportMutationError}
+          onRevise={() => {}}
+        />
+      </Suspense>
+    ) : null;
+
   const currentOwnerAction =
     authorityObservationFailed && !canReconcile ? (
       <WorkbenchAction
@@ -1978,7 +2035,14 @@ export const WorkItemWorkspace = ({
               documentAttention={currentInteractionAttention}
               historicalReturn={historicalReturn}
               stateNotice={inspectedHistorical ? undefined : currentReviewNotice}
-              stateAction={inspectedHistorical ? undefined : (currentOwnerAction ?? undefined)}
+              stateAction={
+                inspectedHistorical ? undefined : returnOnlyRegion !== null && material.kind === "STEP_STATE" ? (
+                  <>
+                    {currentOwnerAction}
+                    {returnOnlyRegion}
+                  </>
+                ) : (currentOwnerAction ?? undefined)
+              }
               currentRunId={currentStageRun?.id ?? null}
               currentInteraction={currentStageInteraction}
               currentCancellationAdmitted={currentCancellationAdmitted}
@@ -2027,6 +2091,7 @@ export const WorkItemWorkspace = ({
               materialStateForArtifact={materialStateForArtifact}
               reviewNotice={currentReviewNotice}
               reviewAction={historicalReturn ?? currentMaterialAction}
+              returnAction={returnOnlyRegion}
               currentRunId={currentStageRun?.id ?? null}
               currentInteraction={currentStageInteraction}
               currentCancellationAdmitted={currentCancellationAdmitted}
@@ -2066,6 +2131,7 @@ export const WorkItemWorkspace = ({
               packageSuperseded={supersededProspective}
               reviewNotice={currentReviewNotice}
               reviewAction={historicalReturn ?? currentMaterialAction}
+              returnAction={returnOnlyRegion}
               packageValue={
                 supersededProspective
                   ? supersededPackage

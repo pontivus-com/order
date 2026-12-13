@@ -20,6 +20,8 @@ import { stageRank, transitionWorkItem } from "../core/lifecycle.ts";
 import {
   currentUnacceptedDraftHead,
   durableDecisionCompletionIsAdmitted,
+  type AdmittedDraftStage,
+  unresolvedStageSaveRequest,
   type StageDecisionInput,
   stageAcceptanceIsCurrent,
   stageDecisionIsAdmitted,
@@ -493,6 +495,23 @@ export const startAcceptedConformanceRunUnlocked = async (
   );
 };
 
+const stageReturnEffectsDrained = (
+  runtime: CoordinatorRuntime,
+  runs: readonly Run[],
+  events: readonly RunEvent[],
+  controllingRunId: Run["id"],
+): boolean =>
+  !runtime.schedulerStopped &&
+  runtime.unprovedProcessSettlement === null &&
+  unresolvedStageSaveRequest(events) === null &&
+  runs.every((run) =>
+    !runtime.stageTurnTasks.has(run.id) &&
+    !runtime.activeProviderDrains.has(run.id) &&
+    ((run.id === controllingRunId && (run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT")) ||
+      (!runtime.activeProviders.has(run.id) && run.status !== "RUNNING" && run.status !== "WAITING_FOR_INPUT")) &&
+    (run.executionTaskId === null || !runtime.executionDrives.has(run.executionTaskId)),
+  );
+
 export const submitStageDecisionUnlocked = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
@@ -503,14 +522,20 @@ export const submitStageDecisionUnlocked = async (
   if (run.workItemId !== workItemId || run.role !== "STAGE")
     throw new TypeError("stage decision requires the exact current STAGE Run");
   const workItem = getWorkItem(runtime, workItemId);
-  if (workItem.stage !== command.expectedStage || workItem.status !== "ACTIVE")
-    throw new TypeError("stage decision requires the exact current active owner");
+  const decision = command.decision;
+  if (
+    workItem.stage !== command.expectedStage ||
+    (decision.tag === "ACCEPT"
+      ? workItem.status !== "ACTIVE"
+      : workItem.status !== "ACTIVE" && workItem.status !== "BLOCKED")
+  )
+    throw new TypeError("stage decision requires the exact current active or return-eligible owner");
   const signoffOwner = command.expectedStage === "AWAITING_SIGNOFF";
   if (!signoffOwner && !isPreSignoffStage(workItem.stage))
     throw new TypeError("stage decision requires a pre-signoff owner");
   // P6 §11.1: before first admission and at sign-off the controlling
   // predecessor is the terminal R3 completion Run, never a fabricated Run.
-  if (signoffOwner && (run.stage !== "R3" || run.status !== "COMPLETED"))
+  if (signoffOwner && (workItem.status !== "ACTIVE" || run.stage !== "R3" || run.status !== "COMPLETED"))
     throw new TypeError("sign-off return requires the exact terminal R3 Run");
 
   const owningStage = workItem.stage as "R1" | "R2" | "DESIGN" | "PLAN" | "R3" | "AWAITING_SIGNOFF";
@@ -525,17 +550,24 @@ export const submitStageDecisionUnlocked = async (
   const preSignoff = !signoffOwner && isPreSignoffStage(workItem.stage);
   // The current draft folds the exact admitted linked STAGE history, never a
   // WorkItem-wide event scan or the operator-interaction Run in isolation.
-  const draftInput = draftInputForStageRun(runtime, run);
+  const draftInput =
+    run.stage === workItem.stage || signoffOwner
+      ? draftInputForStageRun(runtime, run)
+      : {
+          workItemId,
+          stage: workItem.stage as AdmittedDraftStage,
+          runs,
+          events: allEvents,
+        };
   // RETURN must carry actual reached-stage evidence from the canonical pure
   // derivation, including the terminal R3 sign-off owner.
   const reachedStages = deriveReachedStages(workItem, runs, allEvents, artifacts, []);
-  const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
+  const manifest = decision.tag === "ACCEPT" ? await loadValidatedProjectManifest(workItem.repositoryRoot) : null;
   const currentArtifactRefId =
-    preSignoff && command.decision.tag === "ACCEPT" && command.decision.target.tag === "ARTIFACT"
+    manifest !== null && preSignoff && decision.tag === "ACCEPT" && decision.target.tag === "ARTIFACT"
       ? ((await currentProducingStageArtifact(runtime, workItem, manifest, workItem.stage as PreSignoffStage))?.id ??
         null)
       : null;
-  const decision = command.decision;
   const acceptedTarget = decision.tag === "ACCEPT" ? decision.target : null;
   const outcomeEvent = events.findLast((event) => event.event.tag === "STAGE_OUTCOME_PROPOSED");
   if (decision.tag === "ACCEPT" && signoffOwner)
@@ -555,6 +587,8 @@ export const submitStageDecisionUnlocked = async (
   const admitted =
     decision.tag === "ACCEPT" ? stageDecisionIsAdmitted(input, decision) : stageReturnIsAdmitted(input, decision);
   if (!admitted) throw new TypeError("stage decision is not admitted by the current owner");
+  if (decision.tag === "RETURN" && !stageReturnEffectsDrained(runtime, runs, allEvents, run.id))
+    throw new TypeError("stage Return requires drained competing effects and settled Save");
 
   if (decision.tag === "ACCEPT" && acceptedTarget !== null) {
     const outcome = events.find((event) => event.id === decision.outcomeEventId);
@@ -601,9 +635,39 @@ export const submitStageDecisionUnlocked = async (
   if (decision.tag !== "RETURN") throw new TypeError("stage decision requires an ACCEPT or RETURN outcome");
   const target: "R1" | "R2" | "DESIGN" | "PLAN" | "R3" = decision.returnTo;
   return withTransaction(runtime.database, () => {
+    const currentWorkItem = getWorkItem(runtime, workItemId);
+    const currentRun = getRun(runtime, run.id);
+    const currentRuns = listRuns(runtime, workItemId);
+    const currentEvents = currentRuns.flatMap((value) => listRunEvents(runtime, value.id));
     const current = listRunEvents(runtime, run.id);
-    if ((current.at(-1)?.sequence ?? 0) !== command.expectedRunEventSequence)
-      throw new TypeError("stage decision owner changed before commit");
+    if (
+      (current.at(-1)?.sequence ?? 0) !== command.expectedRunEventSequence ||
+      canonicalJson(currentWorkItem) !== canonicalJson(workItem) ||
+      canonicalJson(currentRun) !== canonicalJson(run) ||
+      canonicalJson(currentRuns) !== canonicalJson(runs) ||
+      canonicalJson(currentEvents) !== canonicalJson(allEvents) ||
+      !stageReturnEffectsDrained(runtime, currentRuns, currentEvents, run.id)
+    )
+      throw new TypeError("stage Return owner, Run history or effect drain changed before commit");
+    const currentDraftInput =
+      currentRun.stage === currentWorkItem.stage || signoffOwner
+        ? draftInputForStageRun(runtime, currentRun)
+        : {
+            workItemId,
+            stage: currentWorkItem.stage as AdmittedDraftStage,
+            runs: currentRuns,
+            events: currentEvents,
+          };
+    if (!stageReturnIsAdmitted({
+      ...input,
+      workItem: currentWorkItem,
+      run: currentRun,
+      runs: currentRuns,
+      events: currentEvents,
+      draftInput: currentDraftInput,
+      reachedStages: deriveReachedStages(currentWorkItem, currentRuns, currentEvents, artifacts, []),
+    }, decision))
+      throw new TypeError("stage Return was superseded before commit");
     const recorded = appendRunEvent(runtime, run.id, {
       tag: "STAGE_DECISION_RECORDED",
       owningStage,
@@ -624,7 +688,7 @@ export const submitStageDecisionUnlocked = async (
     }
     // A sign-off return uses the already terminal R3 Run; it must not be
     // rewritten or fabricated as an active attempt.
-    if (!signoffOwner)
+    if (run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT")
       updateRun(runtime, run.id, {
         status: "CANCELLED",
         terminalClassification: null,

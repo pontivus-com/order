@@ -96,6 +96,7 @@ export const ReadinessWorkspace = ({
   materialStateForArtifact,
   reviewNotice,
   reviewAction,
+  returnAction,
   currentRunId,
   currentInteraction,
   currentCancellationAdmitted,
@@ -129,6 +130,7 @@ export const ReadinessWorkspace = ({
   materialStateForArtifact: (artifact: ArtifactRef) => MaterialPresentationState | null;
   reviewNotice?: ReactNode;
   reviewAction?: ReactNode;
+  returnAction?: ReactNode;
   currentRunId: Run["id"] | null;
   currentInteraction: StageRunInteraction | null;
   currentCancellationAdmitted: boolean;
@@ -697,7 +699,12 @@ export const ReadinessWorkspace = ({
               ),
           },
         ]}
-        decisions={reviewAction}
+        decisions={
+          <>
+            {reviewAction}
+            {returnAction}
+          </>
+        }
       />
     </div>
   );

@@ -115,6 +115,7 @@ export const StageDecisionRegion = ({
   onMutationError,
   onRevise,
   footerActions,
+  returnOnly = false,
 }: Readonly<{
   workItem: WorkItem;
   run: Run;
@@ -133,6 +134,7 @@ export const StageDecisionRegion = ({
   onRevise: () => void;
   /** Already-owned compact sibling controls (Cancel/local state action) shown in the same action row. */
   footerActions?: ReactNode;
+  returnOnly?: boolean;
 }>) => {
   const queryClient = useQueryClient();
   const [returnOpen, setReturnOpen] = useState(false);
@@ -151,7 +153,7 @@ export const StageDecisionRegion = ({
   // The canonical draft head is derived over the full admitted linked STAGE
   // lineage, not a bare event array or a browser-local latest-event scan.
   const admittedDraftStage: AdmittedDraftStage | null =
-    expectedStage !== null && expectedStage !== "AWAITING_SIGNOFF" ? expectedStage : null;
+    expectedStage === "AWAITING_SIGNOFF" ? "R3" : expectedStage;
   const orderedAllEvents = [...allEvents].sort(
     (left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id),
   );
@@ -202,6 +204,7 @@ export const StageDecisionRegion = ({
   const isCurrent = run.id === currentRunId && expectedStage !== null;
   const settled = currentInteraction?.tag === "OPEN";
   const canDecide =
+    !returnOnly &&
     isCurrent &&
     settled &&
     !mutationsDisabled &&
@@ -240,7 +243,12 @@ export const StageDecisionRegion = ({
       return false;
     }
   });
-  const canReturn = canDecide && returnOptions.length > 0;
+  const canReturn =
+    isCurrent &&
+    !mutationsDisabled &&
+    currentAttention !== "CONVERGING" &&
+    currentAttention !== "MUTATION_CONFLICT" &&
+    returnOptions.length > 0;
 
   const receiptKey = workbenchQueryKeys.stageDecision(workItem.id, workItem.stage, run.id, latestSequence);
   const receipt = queryClient.getQueryData<RunEvent>(receiptKey);
@@ -251,7 +259,11 @@ export const StageDecisionRegion = ({
 
   const dispatch = useMutation({
     mutationFn: async (decision: StageDecision) => {
-      if (!canDecide || expectedStage === null || stageDecisionInput === null)
+      if (
+        expectedStage === null ||
+        stageDecisionInput === null ||
+        (decision.tag === "ACCEPT" ? !canDecide : !canReturn)
+      )
         throw new TypeError("stage decision is not current");
       if (decision.tag === "ACCEPT" && (!canAccept || activeProposed === null || target === null))
         throw new TypeError("no current reviewed outcome and target");
@@ -337,7 +349,7 @@ export const StageDecisionRegion = ({
   // action. A proposed outcome remains visible while its eligibility settles;
   // with no admitted outcome there is no strip of disabled decision buttons.
   const status =
-    proposedLabel === null ? (
+    returnOnly ? null : proposedLabel === null ? (
       <span data-testid="stage-decision-pending">No outcome proposed yet.</span>
     ) : (
       <span data-testid="stage-decision-outcome">
@@ -357,11 +369,13 @@ export const StageDecisionRegion = ({
   return (
     <div className="order-stage-decision" data-testid="stage-decision-region">
       <div className="order-inline-actions" data-testid="stage-decision-actions">
-        <div className="order-stage-decision-status">
-          {status}
-          {receiptStatus}
-        </div>
-        {activeProposed === null || target === null ? null : (
+        {status === null && receiptStatus === null ? null : (
+          <div className="order-stage-decision-status">
+            {status}
+            {receiptStatus}
+          </div>
+        )}
+        {returnOnly || activeProposed === null || target === null ? null : (
           <WorkbenchAction
             label="Accept and continue"
             testId="stage-decision-accept"
@@ -373,7 +387,7 @@ export const StageDecisionRegion = ({
             }}
           />
         )}
-        {isCurrent && !mutationsDisabled && !dispatch.isPending ? (
+        {!returnOnly && isCurrent && !mutationsDisabled && !dispatch.isPending ? (
           <WorkbenchAction
             label="Request revision"
             testId="stage-decision-revise"

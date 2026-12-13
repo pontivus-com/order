@@ -120,6 +120,9 @@ import {
   stageRunInputIsAdmitted,
   stageRunInputRefusal,
   stageRunInteraction,
+  stageReturnIsAdmitted,
+  stageDecisionIsAdmitted,
+  type StageDecisionInput,
   validateStageProviderTurn,
 } from "../src/core/stage-admission.ts";
 import {
@@ -3431,6 +3434,78 @@ describe("closed Workbench workflow-state kernel", () => {
         owner: "R1",
       }),
     ).toThrow(/exact earlier stale owner/);
+  });
+
+  it("admits human Return only for exact settled, held, pending-entry and sign-off owners", () => {
+    const run = stageRun("RUNNING", "R2");
+    const workItem = WorkItemSchema.parse({ ...baseWorkItem(), id: run.workItemId, stage: "R2" });
+    const started = stageStarted(run);
+    const final = RunEventSchema.parse({
+      id: `event_${uuidB}`, runId: run.id, sequence: 2, occurredAt: "2026-11-11T03:30:01.000Z",
+      event: { tag: "AGENT_MESSAGE_FINAL", text: "R2 is ready for your direction.", evidence: [] },
+    });
+    const input = (owner: WorkItem, attempt: Run, history: readonly RunEvent[]): StageDecisionInput => ({
+      workItem: owner, run: attempt, runs: [attempt], events: history, artifacts: [], completion: null,
+      expectedRunEventSequence: history.at(-1)?.sequence ?? 0,
+      draftInput: { workItemId: attempt.workItemId, stage: owner.stage === "AWAITING_SIGNOFF" ? "R3" : "R2",
+        runs: [attempt], events: history },
+      reachedStages: new Set(["R1", "R2", "DESIGN", "PLAN", "R3"]),
+    });
+    const decision = { tag: "RETURN", returnTo: "R1", reason: "Reconsider Research" } as const;
+    expect(stageReturnIsAdmitted(input(workItem, run, [started, final]), decision)).toBe(true);
+    expect(stageDecisionIsAdmitted(input(workItem, run, [started, final]), decision)).toBe(true);
+    expect(stageReturnIsAdmitted(input(workItem, run, [started]), decision)).toBe(false);
+    expect(stageReturnIsAdmitted(input(workItem, run, [started, final]), {
+      ...decision, returnTo: "R2",
+    })).toBe(false);
+    const waiting = RunSchema.parse({ ...run, status: "WAITING_FOR_INPUT" });
+    const request = RunEventSchema.parse({
+      ...final, event: { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Which requirement?" },
+    });
+    expect(stageReturnIsAdmitted(input(workItem, waiting, [started, request]), decision)).toBe(true);
+    const blocked = stageRun("BLOCKED", "R2");
+    expect(stageReturnIsAdmitted(input({ ...workItem, status: "BLOCKED" }, blocked, [started]), decision)).toBe(true);
+    expect(stageReturnIsAdmitted(input(workItem, blocked, [started]), decision)).toBe(false);
+    const accepted = RunEventSchema.parse({
+      ...final, event: { tag: "STAGE_DECISION_RECORDED", owningStage: "R2",
+        decision: { tag: "RETURN", returnTo: "R1", reason: "Already returned" } },
+    });
+    expect(stageReturnIsAdmitted(input(workItem, run, [started, accepted]), decision)).toBe(false);
+    const terminalR3 = stageRun("COMPLETED", "R3");
+    const signoff = WorkItemSchema.parse({ ...workItem, stage: "AWAITING_SIGNOFF" });
+    expect(stageReturnIsAdmitted(input(signoff, terminalR3, [stageStarted(terminalR3)]), {
+      tag: "RETURN", returnTo: "PLAN", reason: "Return to implementation planning",
+    })).toBe(true);
+    expect(stageReturnIsAdmitted(input({ ...signoff, status: "BLOCKED" }, terminalR3,
+      [stageStarted(terminalR3)]), decision)).toBe(false);
+
+    const predecessor = stageRun("CANCELLED", "PLAN");
+    const predecessorStart = stageStarted(predecessor);
+    const priorDecision = RunEventSchema.parse({
+      id: `event_${uuidB}`, runId: predecessor.id, sequence: 2, occurredAt: "2026-11-11T03:30:01.000Z",
+      event: { tag: "STAGE_DECISION_RECORDED", owningStage: "PLAN",
+        decision: { tag: "RETURN", returnTo: "DESIGN", reason: "Correct design" } },
+    });
+    const entry = RunEventSchema.parse({
+      id: `event_${uuidC}`, runId: predecessor.id, sequence: 3, occurredAt: "2026-11-11T03:30:02.000Z",
+      event: { tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null,
+        from: "PLAN", to: "DESIGN", cause: { tag: "RETURN", decisionEventId: priorDecision.id } },
+    });
+    const pendingOwner = WorkItemSchema.parse({ ...workItem, stage: "DESIGN" });
+    const pending: StageDecisionInput = {
+      workItem: pendingOwner, run: predecessor, runs: [predecessor],
+      events: [predecessorStart, priorDecision, entry], artifacts: [], completion: null,
+      expectedRunEventSequence: 3, draftInput: { workItemId: predecessor.workItemId, stage: "DESIGN",
+        runs: [predecessor], events: [predecessorStart, priorDecision, entry] },
+      reachedStages: new Set(["R1", "R2", "DESIGN", "PLAN"]),
+    };
+    expect(stageReturnIsAdmitted(pending, { tag: "RETURN", returnTo: "R2", reason: "Correct requirements" })).toBe(true);
+    expect(stageReturnIsAdmitted({ ...pending, expectedRunEventSequence: 2 }, {
+      tag: "RETURN", returnTo: "R2", reason: "Stale sequence",
+    })).toBe(false);
+    expect(stageReturnIsAdmitted({ ...pending, runs: [predecessor, stageRun("RUNNING", "DESIGN")] }, {
+      tag: "RETURN", returnTo: "R2", reason: "Successor already admitted",
+    })).toBe(false);
   });
 
   it("derives PROCESSING, OPEN, REQUIRED_INPUT and CLOSED from canonical Run history", () => {

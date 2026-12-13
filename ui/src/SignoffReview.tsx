@@ -136,6 +136,7 @@ export const SignoffReview = ({
   mutationsDisabled = false,
   reviewNotice,
   reviewAction,
+  returnAction,
   onOpenArtifactEvidence,
   onContextDocumentChange,
   onMutationError,
@@ -161,6 +162,7 @@ export const SignoffReview = ({
   mutationsDisabled?: boolean;
   reviewNotice?: ReactNode;
   reviewAction?: ReactNode;
+  returnAction?: ReactNode;
   onOpenArtifactEvidence: (artifactId: ArtifactRef["id"]) => void;
   onContextDocumentChange: (path: string | null, sha256: Sha256 | null) => void;
   onMutationError?: (error: unknown) => void;
@@ -254,7 +256,7 @@ export const SignoffReview = ({
           kind="error"
           title="Inspected package is no longer current"
           description="The selected package has been superseded. Review the current work before authorizing another package."
-          action={reviewAction}
+          action={reviewAction ?? returnAction}
         />
       </div>
     );
@@ -270,6 +272,7 @@ export const SignoffReview = ({
         <WorkbenchState
           kind="loading"
           title={currentApproval ? "Resolving approval package…" : "Loading approval history…"}
+          action={returnAction}
         />
       </div>
     );
@@ -288,6 +291,7 @@ export const SignoffReview = ({
           title={currentApproval ? "Approval package unavailable" : "Approval history unavailable"}
           description={error instanceof Error ? error.message : String(error)}
         />
+        {returnAction}
       </div>
     );
   }
@@ -579,7 +583,10 @@ export const SignoffReview = ({
 
   const decisions =
     selectedTask === null ? (
-      (reviewAction ?? approvalDecision)
+      <>
+        {reviewAction ?? approvalDecision}
+        {returnAction}
+      </>
     ) : (
       <>
         <WorkbenchAction
@@ -589,6 +596,7 @@ export const SignoffReview = ({
           onClick={() => selectDetail()}
         />
         {currentApproval ? (reviewAction ?? approvalDecision) : reviewAction}
+        {returnAction}
       </>
     );
 
