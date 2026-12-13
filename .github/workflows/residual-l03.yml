@@ -37,9 +37,7 @@ jobs:
           test "$(node --version)" = "v26.13.0"
           test "$(bun --version)" = "1.4.4"
           bun ci
-      - name: Install Chromium for focused UI contract
-        run: node node_modules/playwright/cli.js install chromium
-      - name: TypeScript and rendered pending causal entry Return
-        run: |
-          node node_modules/typescript/bin/tsc --noEmit
-          node node_modules/vitest/vitest.mjs run tests/workbench-browser.test.ts -t 'WF-T03 pending causal entry Return remains actionable before successor admission' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+      - name: L-03 return, restart, and exact successor HTTP integration
+        run: node node_modules/vitest/vitest.mjs run tests/core/s9-daemon-decision.test.ts -t 'API-T03 derives exactly one successor across promotion return and restart' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+      - name: L-03 source/owner and exact HTTP command joins
+        run: node node_modules/vitest/vitest.mjs run tests/daemon-http-recovery.test.ts -t 'API-T0(1 admits only initial Start and exact stage recovery over HTTP|4 settles exact source artifact authority and pre-signoff Resume commands)' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
