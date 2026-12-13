@@ -4414,8 +4414,8 @@ describe("closed Workbench workflow-state kernel", () => {
       event: { tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: promotion.id,
         from: "PLAN", to: "R1", cause: { tag: "RETURN", decisionEventId: laterDecision.id } },
     });
-    expect(() => stageEntryHead(item, [owner, unrelated], [
-      completion, conformance, promotion, laterDecision, discontinuity,
+    expect(() => stageEntryHead(item, [unrelated, owner], [
+      laterDecision, discontinuity, completion, conformance, promotion,
     ])).toThrow(/discontinuous pre-signoff stage entry/);
     expect(() => stageEntryHead(item, [owner], [completion, RunEventSchema.parse({
       ...conformance,

@@ -1310,23 +1310,25 @@ export const stageEntryHead = (
       entries.set(event.id, event);
       if (payload.previousEntryEventId === null) roots.push(event);
       else {
-        // Sign-off and signed execution/Acceptance do not record intermediate
-        // stage entries. Ordinary pre-signoff transitions must start at the
-        // previous admitted stage-entry destination.
-        const preceding = entries.get(payload.previousEntryEventId);
-        if (preceding !== undefined && ["R1", "R2", "DESIGN", "PLAN", "R3"].includes(payload.from)) {
-          const previousStage =
-            preceding.event.tag === "STAGE_ENTRY_RECORDED"
-              ? preceding.event.to
-              : preceding.event.tag === "STAGE_STARTED"
-                ? preceding.event.stage
-                : null;
-          if (previousStage !== payload.from) throw new TypeError("discontinuous pre-signoff stage entry");
-        }
         if (children.has(payload.previousEntryEventId)) throw new TypeError("forked stage entry chain");
         children.set(payload.previousEntryEventId, event.id);
       }
     }
+  }
+  // Check links only after collecting all entries; Run enumeration order is
+  // not causal order. Signed return may bridge sign-off/execution/Acceptance,
+  // whereas pre-signoff transitions must follow the prior entry's stage.
+  for (const entry of entries.values()) {
+    if (entry.event.tag !== "STAGE_ENTRY_RECORDED" || entry.event.previousEntryEventId === null) continue;
+    const preceding = entries.get(entry.event.previousEntryEventId);
+    if (preceding === undefined || !["R1", "R2", "DESIGN", "PLAN", "R3"].includes(entry.event.from)) continue;
+    const previousStage =
+      preceding.event.tag === "STAGE_ENTRY_RECORDED"
+        ? preceding.event.to
+        : preceding.event.tag === "STAGE_STARTED"
+          ? preceding.event.stage
+          : null;
+    if (previousStage !== entry.event.from) throw new TypeError("discontinuous pre-signoff stage entry");
   }
   if (entries.size === 0) {
     if (
