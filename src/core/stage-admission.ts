@@ -1191,6 +1191,20 @@ export const admittedTerminalR1Artifact = (
   }
   return matches[0]!;
 };
+/** Run and event HTTP queries can be from adjacent committed snapshots.
+ * A conformance entry may become visible before the corresponding refreshed
+ * Run status. Defer the observational reach projection until both agree;
+ * the canonical stage-entry validator still rejects genuinely invalid data. */
+export const stageEntryProjectionReady = (runs: readonly Run[], events: readonly RunEvent[]): boolean => {
+  const byId = new Map(runs.map((run) => [run.id, run]));
+  return !events.some(
+    (event) =>
+      event.event.tag === "STAGE_ENTRY_RECORDED" &&
+      event.event.cause.tag === "CONFORMANCE" &&
+      (byId.get(event.runId)?.role !== "STAGE" || byId.get(event.runId)?.status !== "COMPLETED"),
+  );
+};
+
 /** P6 §10: stage entry identity is a causal chain, never a sort by Run time,
  * attempt, stage, or material hash. Legacy starts cannot consume an entry. */
 export const stageEntryHead = (

@@ -22,6 +22,7 @@ import {
   currentStageContinuationHold,
   stageEntryHead,
   stageEntryIsConsumed,
+  stageEntryProjectionReady,
   stageDecisionInputForCurrent,
   selectAdmittedAuthorityReconciliation,
   selectAdmittedSourceReconciliation,
@@ -480,7 +481,10 @@ export const WorkItemWorkspace = ({
           ? explicitMaterial.runId
           : null;
 
-  const reachedHistoryReady = runsQuery.isSuccess && runEventQueries.every((query) => query.isSuccess);
+  const reachedHistoryReady =
+    runsQuery.isSuccess &&
+    runEventQueries.every((query) => query.isSuccess) &&
+    stageEntryProjectionReady(runs, allRunEvents);
   const reachedStages = reachedHistoryReady
     ? deriveReachedStages(workItem, runs, allRunEvents, artifacts, qaApprovals, allReviewEvents)
     : new Set<WorkItem["stage"]>(["IDEA", workItem.stage]);
@@ -488,7 +492,7 @@ export const WorkItemWorkspace = ({
   const currentStageMaterial = artifacts.filter((artifact) => artifact.role === currentStageMaterialRole);
   const currentStageArtifactRefId = currentStageMaterial.length === 1 ? currentStageMaterial[0]!.id : null;
   const currentStageDecisionInput =
-    currentStageRun === null
+    currentStageRun === null || !reachedHistoryReady
       ? null
       : stageDecisionInputForCurrent(
           workItem,

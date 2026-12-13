@@ -127,6 +127,7 @@ import {
   stageReturnIsAdmitted,
   stageDecisionIsAdmitted,
   stageEntryHead,
+  stageEntryProjectionReady,
   type StageDecisionInput,
   validateStageProviderTurn,
 } from "../src/core/stage-admission.ts";
@@ -4444,6 +4445,10 @@ describe("closed Workbench workflow-state kernel", () => {
         conformanceEventId: conformance.id },
     });
     expect(stageEntryHead(item, [owner], [completion, conformance, promotion])).toEqual(promotion);
+    expect(stageEntryProjectionReady([owner], [completion, conformance, promotion])).toBe(true);
+    expect(stageEntryProjectionReady([{ ...owner, status: "RUNNING" }], [
+      completion, conformance, promotion,
+    ])).toBe(false);
     expect(deriveReachedStages(item, [owner], [completion, conformance, promotion], [], []).has("DESIGN"))
       .toBe(true);
     expect(() => stageEntryHead(item, [{ ...owner, status: "RUNNING" }], [
