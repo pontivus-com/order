@@ -446,8 +446,13 @@ const owningStageRun = (input: StageDecisionInput): boolean => {
       !(input.workItem.stage === "AWAITING_SIGNOFF" && input.run.stage === "R3"))
   ) {
     const pending = unconsumedStageDecisionEntry(input);
-    return pending !== null && pending.runId === input.run.id &&
-      !input.runs.some((run) => run.workItemId === input.workItem.id && run.role === "STAGE" && run.stage === input.workItem.stage);
+    return (
+      pending !== null &&
+      pending.runId === input.run.id &&
+      !input.runs.some(
+        (run) => run.workItemId === input.workItem.id && run.role === "STAGE" && run.stage === input.workItem.stage,
+      )
+    );
   }
   // At sign-off the controlling predecessor is the terminal R3 Run, not a
   // current interactive STAGE Run; it still owns a lawful RETURN decision.
@@ -620,10 +625,13 @@ export const stageReturnIsAdmitted = (
   if (decision.reason.trim().length === 0) return false;
   if (unresolvedStageSaveRequest(input.events) !== null) return false;
   if (deriveProposalDecision(input.draftInput).tag === "ADOPTION_IN_PROGRESS") return false;
-  if (input.workItem.stage === "AWAITING_SIGNOFF") return input.workItem.status === "ACTIVE" && input.run.status === "COMPLETED";
+  if (input.workItem.stage === "AWAITING_SIGNOFF")
+    return input.workItem.status === "ACTIVE" && input.run.status === "COMPLETED";
   const pending = unconsumedStageDecisionEntry(input);
-  if (pending !== null) return input.workItem.status === "ACTIVE" &&
-    input.run.status !== "RUNNING" && input.run.status !== "WAITING_FOR_INPUT";
+  if (pending !== null)
+    return (
+      input.workItem.status === "ACTIVE" && input.run.status !== "RUNNING" && input.run.status !== "WAITING_FOR_INPUT"
+    );
   const history = orderedEvents(input.run, runEventsOf(input.events, input.run.id));
   if (history.some((event) => event.event.tag === "STAGE_DECISION_RECORDED" && event.event.decision.tag === "ACCEPT"))
     return false;

@@ -1551,13 +1551,16 @@ export const WorkItemWorkspace = ({
       workItem.stage !== "DESIGN" &&
       workItem.stage !== "PLAN" &&
       workItem.stage !== "R3"
-    ) return null;
+    )
+      return null;
     if (runEventQueries.some((query) => query.data === undefined)) return null;
     try {
       const head = stageEntryHead(workItem, runs, allRunEvents);
       return head?.event.tag === "STAGE_ENTRY_RECORDED" &&
         head.event.to === workItem.stage &&
-        !stageEntryIsConsumed(allRunEvents, head.id) ? head : null;
+        !stageEntryIsConsumed(allRunEvents, head.id)
+        ? head
+        : null;
     } catch {
       return null;
     }
@@ -2041,7 +2044,9 @@ export const WorkItemWorkspace = ({
                     {currentOwnerAction}
                     {returnOnlyRegion}
                   </>
-                ) : (currentOwnerAction ?? undefined)
+                ) : (
+                  (currentOwnerAction ?? undefined)
+                )
               }
               currentRunId={currentStageRun?.id ?? null}
               currentInteraction={currentStageInteraction}

@@ -1,4 +1,4 @@
-name: Temporary L-03 focused stage Return proof
+name: Temporary L-03 focused exact stage Return qualification
 on:
   push:
     branches: [release/v0.6.0]

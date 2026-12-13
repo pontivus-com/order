@@ -504,12 +504,13 @@ const stageReturnEffectsDrained = (
   !runtime.schedulerStopped &&
   runtime.unprovedProcessSettlement === null &&
   unresolvedStageSaveRequest(events) === null &&
-  runs.every((run) =>
-    !runtime.stageTurnTasks.has(run.id) &&
-    !runtime.activeProviderDrains.has(run.id) &&
-    ((run.id === controllingRunId && (run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT")) ||
-      (!runtime.activeProviders.has(run.id) && run.status !== "RUNNING" && run.status !== "WAITING_FOR_INPUT")) &&
-    (run.executionTaskId === null || !runtime.executionDrives.has(run.executionTaskId)),
+  runs.every(
+    (run) =>
+      !runtime.stageTurnTasks.has(run.id) &&
+      !runtime.activeProviderDrains.has(run.id) &&
+      ((run.id === controllingRunId && (run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT")) ||
+        (!runtime.activeProviders.has(run.id) && run.status !== "RUNNING" && run.status !== "WAITING_FOR_INPUT")) &&
+      (run.executionTaskId === null || !runtime.executionDrives.has(run.executionTaskId)),
   );
 
 export const submitStageDecisionUnlocked = async (
@@ -658,15 +659,20 @@ export const submitStageDecisionUnlocked = async (
             runs: currentRuns,
             events: currentEvents,
           };
-    if (!stageReturnIsAdmitted({
-      ...input,
-      workItem: currentWorkItem,
-      run: currentRun,
-      runs: currentRuns,
-      events: currentEvents,
-      draftInput: currentDraftInput,
-      reachedStages: deriveReachedStages(currentWorkItem, currentRuns, currentEvents, artifacts, []),
-    }, decision))
+    if (
+      !stageReturnIsAdmitted(
+        {
+          ...input,
+          workItem: currentWorkItem,
+          run: currentRun,
+          runs: currentRuns,
+          events: currentEvents,
+          draftInput: currentDraftInput,
+          reachedStages: deriveReachedStages(currentWorkItem, currentRuns, currentEvents, artifacts, []),
+        },
+        decision,
+      )
+    )
       throw new TypeError("stage Return was superseded before commit");
     const recorded = appendRunEvent(runtime, run.id, {
       tag: "STAGE_DECISION_RECORDED",
