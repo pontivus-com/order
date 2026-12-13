@@ -480,10 +480,10 @@ export const WorkItemWorkspace = ({
           ? explicitMaterial.runId
           : null;
 
-  const reachedStages =
-    runsQuery.isSuccess && runEventQueries.every((query) => query.isSuccess)
-      ? deriveReachedStages(workItem, runs, allRunEvents, artifacts, qaApprovals, allReviewEvents)
-      : new Set<WorkItem["stage"]>(["IDEA", workItem.stage]);
+  const reachedHistoryReady = runsQuery.isSuccess && runEventQueries.every((query) => query.isSuccess);
+  const reachedStages = reachedHistoryReady
+    ? deriveReachedStages(workItem, runs, allRunEvents, artifacts, qaApprovals, allReviewEvents)
+    : new Set<WorkItem["stage"]>(["IDEA", workItem.stage]);
   const currentStageMaterialRole = workItem.stage === "AWAITING_SIGNOFF" ? "R3" : workItem.stage;
   const currentStageMaterial = artifacts.filter((artifact) => artifact.role === currentStageMaterialRole);
   const currentStageArtifactRefId = currentStageMaterial.length === 1 ? currentStageMaterial[0]!.id : null;
@@ -904,6 +904,7 @@ export const WorkItemWorkspace = ({
     const owner = artifact.role;
     if (owner !== "R1" && owner !== "R2" && owner !== "DESIGN" && owner !== "PLAN" && owner !== "R3") return null;
     if (
+      !reachedHistoryReady ||
       approvalMembershipUnresolved ||
       artifactsQuery.data === undefined ||
       runsQuery.data === undefined ||
