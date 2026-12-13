@@ -569,6 +569,105 @@ describe("U2 reported Workbench browser regressions", () => {
     } finally { releaseHistorical(); }
   });
 
+  it("WF-T03 current settled Return keeps the one typed decision and moves ownership upstream", async () => {
+    const { page, errors } = await openPage();
+    const workId = "work_11111111-1111-4111-8111-111111111111";
+    const stamp = "2026-12-07T00:00:00.000Z";
+    const work = WorkItemSchema.parse({
+      id: workId, projectId: "order", repositoryRoot: "/tmp/order", title: "Return admission",
+      origin: "test", schemaId: "change-v1", sourcePath: "docs/order/work-items/" + workId + ".md",
+      sourceSha256: sha, derivedFromWorkItemId: null, stage: "R2", status: "ACTIVE",
+      outcome: null, concernIds: ["ui"], archived: false, createdAt: stamp,
+    });
+    const source = WorkItemSourceSnapshotSchema.parse({
+      path: work.sourcePath, sha256: sha,
+      metadata: { formatVersion: 1, id: workId, projectId: "order", concernIds: ["ui"], schemaId: "change-v1" },
+      markdown: "# Return admission\n", bodyMarkdown: "# Return admission\n",
+    });
+    const run = RunSchema.parse({
+      id: "run_22222222-2222-4222-8222-222222222222", workItemId: workId, executionTaskId: null,
+      stage: "R2", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null,
+      status: "RUNNING", attempt: 1, baselineCommit: "a".repeat(40), contextHash: sha,
+      providerSessionId: null, terminalClassification: null, startedAt: stamp, endedAt: null,
+    });
+    const previous = RunSchema.parse({
+      ...run, id: "run_33333333-3333-4333-8333-333333333333", stage: "R1",
+      status: "COMPLETED", endedAt: stamp,
+    });
+    let current = work, currentRun = run, returns = 0;
+    const previousStart = RunEventSchema.parse({
+      id: "event_11111111-1111-4111-8111-111111111111", runId: previous.id,
+      sequence: 1, occurredAt: stamp,
+      event: { tag: "STAGE_STARTED", stage: "R1", mode: previous.mode, contextHash: sha },
+    });
+    const history: RunEvent[] = [
+      RunEventSchema.parse({
+        id: "event_22222222-2222-4222-8222-222222222222", runId: run.id,
+        sequence: 1, occurredAt: stamp,
+        event: { tag: "STAGE_STARTED", stage: "R2", mode: run.mode, contextHash: sha },
+      }),
+      RunEventSchema.parse({
+        id: "event_33333333-3333-4333-8333-333333333333", runId: run.id,
+        sequence: 2, occurredAt: stamp,
+        event: { tag: "AGENT_MESSAGE_FINAL", text: "Requirements are ready for review.", evidence: [] },
+      }),
+    ];
+    const itemPath = "/api/work-items/" + workId;
+    try {
+      await page.route("**/api/**", async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        const path = url.pathname;
+        let body: unknown = commonResponse(path, "order");
+        if (path === "/api/work-items") body = [current];
+        else if (path === itemPath) body = current;
+        else if (path === itemPath + "/source") body = source;
+        else if (path === itemPath + "/runs") body = [previous, currentRun];
+        else if (path === "/api/runs/" + previous.id + "/events") {
+          body = [previousStart].filter(e => e.sequence > Number(url.searchParams.get("afterSequence") ?? 0));
+        } else if (path === "/api/runs/" + run.id + "/events") {
+          body = history.filter(e => e.sequence > Number(url.searchParams.get("afterSequence") ?? 0));
+        } else if (path === itemPath + "/stage-decision" && request.method() === "POST") {
+          expect(request.postDataJSON()).toEqual({
+            expectedStage: "R2", expectedRunId: run.id, expectedRunEventSequence: 2,
+            decision: { tag: "RETURN", returnTo: "R1", reason: "Return for Research" },
+          });
+          returns += 1;
+          const recorded = RunEventSchema.parse({
+            id: "event_44444444-4444-4444-8444-444444444444", runId: run.id,
+            sequence: 3, occurredAt: stamp,
+            event: { tag: "STAGE_DECISION_RECORDED", owningStage: "R2", decision: request.postDataJSON().decision },
+          });
+          history.push(recorded);
+          history.push(RunEventSchema.parse({
+            id: "event_55555555-5555-4555-8555-555555555555", runId: run.id,
+            sequence: 4, occurredAt: stamp,
+            event: { tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null,
+              from: "R2", to: "R1", cause: { tag: "RETURN", decisionEventId: recorded.id } },
+          }));
+          currentRun = RunSchema.parse({ ...run, status: "CANCELLED", endedAt: stamp });
+          current = WorkItemSchema.parse({ ...work, stage: "R1" });
+          body = recorded;
+        } else if (request.method() !== "GET") {
+          throw new Error("Unexpected mutation " + path);
+        }
+        await route.fulfill({ json: body });
+      });
+      await page.goto(baseUrl + "/?project=order&workItem=" + workId);
+      const chooseReturn = page.getByTestId("stage-decision-return");
+      await chooseReturn.waitFor({ timeout: 10000 });
+      await expect.poll(() => chooseReturn.isEnabled(), { timeout: 10000 }).toBe(true);
+      await chooseReturn.click();
+      await page.getByRole("combobox", { name: "Return to" }).click();
+      await page.getByRole("option", { name: "Research", exact: true }).click();
+      await page.getByRole("textbox", { name: "Reason for return" }).fill("Return for Research");
+      await page.getByTestId("stage-decision-return-confirm").click();
+      await expect.poll(() => returns, { timeout: 10000 }).toBe(1);
+      expect(await page.getByTestId("stage-decision-accept").count()).toBe(0);
+      expect(errors).toEqual([]);
+    } finally { /* shared page released in afterAll */ }
+  });
+
   it("WF-T03 current proposal consent and continuation refuse stale draft identity", async () => {
     const { page, errors } = await openPage();
     const workId = "work_11111111-1111-4111-8111-111111111111";

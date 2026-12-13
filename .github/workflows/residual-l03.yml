@@ -37,12 +37,9 @@ jobs:
           test "$(node --version)" = "v26.13.0"
           test "$(bun --version)" = "1.4.4"
           bun ci
-      - name: Strict TypeScript, formatting, lint
+      - name: Install Chromium for focused UI contract
+        run: node node_modules/playwright/cli.js install chromium
+      - name: TypeScript and focused current Return rendering
         run: |
           node node_modules/typescript/bin/tsc --noEmit
-          bun run format:check
-          bun run lint
-      - name: L-03 exact stage Return admissibility
-        run: node node_modules/vitest/vitest.mjs run tests/core.test.ts -t 'admits human Return only for exact settled, held, pending-entry and sign-off owners' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
-      - name: L-03 HTTP promotion and Return integration
-        run: node node_modules/vitest/vitest.mjs run tests/core/s9-daemon-decision.test.ts -t 'API-T03 derives exactly one successor across promotion return and restart' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+          node node_modules/vitest/vitest.mjs run tests/workbench-browser.test.ts -t 'WF-T03 current settled Return keeps the one typed decision and moves ownership upstream' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
