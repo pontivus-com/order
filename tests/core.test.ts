@@ -4368,11 +4368,13 @@ describe("closed Workbench workflow-state kernel", () => {
         priorArtifactRefId: `artifact_${uuidA}`, artifactRefId: `artifact_${uuidA}`,
         saveRequestEventId: artifactRequest.id },
     })).toThrow(/stage entry requires positive causal evidence/);
-    expect(() => run(artifactEntry.id, 2, {
+    const futureTarget = run(artifactEntry.id, 2, {
       tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null, from: "PLAN", to: "R3",
       cause: { tag: "ARTIFACT_CHANGED", priorArtifactRefId: `artifact_${uuidA}`,
         artifactRefId: `artifact_${uuidB}`, saveRequestEventId: artifactRequest.id },
-    })).toThrow(/stage entry requires positive causal evidence/);
+    });
+    expect(() => stageEntryHead(workItem, [owner], [artifactRequest, futureTarget]))
+      .toThrow(/distinct editable identity/);
   });
 
   it("validates conformance, explicit Return and classified signed causal entries", () => {
