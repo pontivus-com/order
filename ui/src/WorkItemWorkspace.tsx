@@ -2040,7 +2040,9 @@ export const WorkItemWorkspace = ({
                     {currentInteractionAttention}
                     {returnOnlyRegion}
                   </>
-                ) : currentInteractionAttention
+                ) : (
+                  currentInteractionAttention
+                )
               }
               historicalReturn={historicalReturn}
               stateNotice={inspectedHistorical ? undefined : currentReviewNotice}

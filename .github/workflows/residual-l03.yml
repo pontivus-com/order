@@ -1,4 +1,4 @@
-name: Temporary L-03 focused exact stage Return qualification
+name: Temporary L-03 focused exact stage Return qualification (format corrected)
 on:
   push:
     branches: [release/v0.6.0]
