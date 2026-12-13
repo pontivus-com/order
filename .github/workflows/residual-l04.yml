@@ -1,4 +1,4 @@
-name: Temporary L-04 stale authority draft custody proof
+name: Temporary L-04 focused stale authority proof
 on:
   push:
     branches: [release/v0.6.0]

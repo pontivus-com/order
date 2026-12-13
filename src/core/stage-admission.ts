@@ -1679,7 +1679,8 @@ export const selectAdmittedAuthorityReconciliation = (
     if (
       ["R1", "R2", "DESIGN", "PLAN", "R3"].includes(input.workItem.stage) &&
       stageRank(input.observedStaleOwner) >= stageRank(input.workItem.stage)
-    ) return null;
+    )
+      return null;
     if (input.workItem.stage === "EXECUTION" && input.currentApproval != null)
       return {
         expectedOwner: input.observedStaleOwner,

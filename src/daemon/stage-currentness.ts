@@ -122,8 +122,7 @@ export const reconcileStageAuthority = (
       throw new TypeError("stage authority return requires a genuinely earlier stale owner");
     const priorDraftInput = draftInputForStage(runtime, workItemId, expectedStage, before.run);
     const priorDraftDecision = deriveProposalDecision(priorDraftInput);
-    const priorDraftHead =
-      priorDraftDecision.tag === "PENDING" ? currentUnacceptedDraftHead(priorDraftInput) : null;
+    const priorDraftHead = priorDraftDecision.tag === "PENDING" ? currentUnacceptedDraftHead(priorDraftInput) : null;
     const assertSettled = (): void => {
       const now = stageAuthorityIdentity(runtime, workItemId, expectedStage, expectedRunId);
       const runs = listRuns(runtime, workItemId);
@@ -133,8 +132,8 @@ export const reconcileStageAuthority = (
       const head = proposal.tag === "PENDING" ? currentUnacceptedDraftHead(draftInput) : null;
       const unfinishedAcceptedDecision =
         now.run !== null &&
-        now.events.some((event) =>
-          event.event.tag === "STAGE_DECISION_RECORDED" && event.event.decision.tag === "ACCEPT",
+        now.events.some(
+          (event) => event.event.tag === "STAGE_DECISION_RECORDED" && event.event.decision.tag === "ACCEPT",
         ) &&
         !now.events.some((event) => event.event.tag === "STAGE_COMPLETED");
       if (
@@ -153,11 +152,12 @@ export const reconcileStageAuthority = (
         unfinishedAcceptedDecision ||
         runtime.schedulerStopped ||
         runtime.unprovedProcessSettlement !== null ||
-        runs.some((run) =>
-          (activeRunStatuses.has(run.status) && run.id !== now.run?.id) ||
-          runtime.stageTurnTasks.has(run.id) ||
-          runtime.activeProviderDrains.has(run.id) ||
-          (run.executionTaskId !== null && runtime.executionDrives.has(run.executionTaskId)),
+        runs.some(
+          (run) =>
+            (activeRunStatuses.has(run.status) && run.id !== now.run?.id) ||
+            runtime.stageTurnTasks.has(run.id) ||
+            runtime.activeProviderDrains.has(run.id) ||
+            (run.executionTaskId !== null && runtime.executionDrives.has(run.executionTaskId)),
         )
       )
         throw new TypeError("stage authority return has competing or unresolved work");
