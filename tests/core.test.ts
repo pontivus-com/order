@@ -102,6 +102,8 @@ import {
 import {
   admittedTerminalR1Artifact,
   authorityReturnIsAdmitted,
+  currentProposedStageDecision,
+  stageDecisionInputForCurrent,
   deriveProposalDecision,
   durableDecisionCompletionIsAdmitted,
   nonExecutionResumeIsAdmitted,
@@ -5025,7 +5027,7 @@ describe("closed Workbench workflow-state kernel", () => {
         marker: "ACTION_REQUIRED" as const,
       },
       {
-        expected: "PROPOSAL_DECISION" as const,
+        expected: "ORDINARY" as const,
         input: {
           ...baseInput,
           proposal: {
@@ -5033,12 +5035,11 @@ describe("closed Workbench workflow-state kernel", () => {
             proposalEventId: requestEventId,
           },
         },
-        marker: "ACTION_REQUIRED" as const,
+        marker: "READY" as const,
       },
       {
-        // CL-SD02: a required question and a pending draft occupy different
-        // facts; the single attention/rail projection still names the draft.
-        expected: "PROPOSAL_DECISION" as const,
+        // A required question owns attention even when a draft remains pending.
+        expected: "REQUIRED_INPUT" as const,
         input: {
           ...baseInput,
           stageInteraction: {
@@ -5136,9 +5137,11 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(deriveCurrentAttention({...baseInput,workItem:{...active,status:"BLOCKED"},currentness:stale,recovery:reconcile})).toBe("BLOCKER");
     expect(deriveCurrentAttention({...baseInput,stageInteraction:{tag:"REQUIRED_INPUT",requestEventId},currentness:stale,recovery:reconcile})).toBe("STALE_AUTHORITY");
     expect(deriveCurrentAttention({ ...baseInput, currentness: stale, recovery: reconcile,
-      proposal: { tag: "PENDING", proposalEventId: requestEventId } })).toBe("PROPOSAL_DECISION");
+      proposal: { tag: "PENDING", proposalEventId: requestEventId } })).toBe("STALE_AUTHORITY");
     expect(deriveCurrentAttention({ ...baseInput, currentness: stale, recovery: reconcile,
-      proposal: { tag: "ADOPTION_IN_PROGRESS", proposalEventId: requestEventId } })).toBe("PROPOSAL_ADOPTION");
+      proposal: { tag: "ADOPTION_IN_PROGRESS", proposalEventId: requestEventId } })).toBe("STALE_AUTHORITY");
+    expect(deriveCurrentAttention({ ...baseInput, stageInteraction: { tag: "PROCESSING" },
+      proposal: { tag: "PENDING", proposalEventId: requestEventId } })).toBe("PROCESSING");
     expect(deriveCurrentAttention({ ...baseInput, stageInteraction: { tag: "REQUIRED_INPUT", requestEventId },
       recovery: { tag: "NONE" } })).toBe("REQUIRED_INPUT");
     const reached = deriveReachedStages(active, [], [], [], []);
@@ -5249,6 +5252,34 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(deriveObservationCoherence(active, [running], [proposed], []))
       .toBe("COHERENT");
     expect(stageAcceptanceIsCurrent([proposed], proposedOutcome)).toBe(false);
+    const started = stageStarted(running);
+    const final = RunEventSchema.parse({
+      id: "event_cccc0002-0000-4000-8000-000000000002", runId: running.id,
+      sequence: 3, occurredAt: proposed.occurredAt,
+      event: { tag: "AGENT_MESSAGE_FINAL", text: "Research confirmed.", evidence: [] },
+    });
+    const currentArtifact = artifact(uuidB, "docs/research.md", "R1", null, hashB);
+    const stageInput = stageDecisionInputForCurrent(
+      active, running, [running], [started, proposed, final], [currentArtifact],
+      currentArtifact.id, new Set(["R1"] as WorkStage[]),
+    );
+    expect(stageInput).not.toBeNull();
+    expect(currentProposedStageDecision(stageInput!)).toEqual({
+      tag: "ACCEPT", outcomeEventId: proposed.id,
+      target: { tag: "ARTIFACT", artifactRefId: currentArtifact.id },
+    });
+    expect(deriveCurrentAttention({
+      workItem: active, coherence: "COHERENT", mutationConflict: false,
+      stageInteraction: { tag: "OPEN" }, proposal: { tag: "NONE" },
+      stageDecisionInput: stageInput,
+      recovery: { tag: "NONE" }, currentness: { tag: "CURRENT" },
+      executionOwner: { tag: "NONE" }, automaticWorkActive: false,
+      ordinaryActionAvailable: false,
+    })).toBe("PROPOSAL_DECISION");
+    expect(currentProposedStageDecision({
+      ...stageInput!, events: [started, proposed],
+      expectedRunEventSequence: 2,
+    })).toBeNull();
 
     const completedR1 = stageRun("COMPLETED", "R1");
     const settledCompletion = RunEventSchema.parse({

@@ -25,11 +25,15 @@ import type {
 import { earliestStage, preSignoffResumeOwnerIsAdmitted, stageOrder, stageRank } from "./lifecycle.ts";
 import {
   admittedStageCompletion,
+  currentProposedStageDecision,
+  currentUnacceptedDraftHead,
   type MaterialCurrentness,
   type ProposalDecision,
   type RecoveryDisposition,
   type StageRunInteraction,
+  type StageDecisionInput,
   stageEntryHead,
+  stageProposalDecisionIsCurrent,
   unresolvedInputRequests,
 } from "./stage-admission.ts";
 
@@ -561,6 +565,7 @@ export const deriveCurrentAttention = (
     mutationConflict: boolean;
     stageInteraction: StageRunInteraction | null;
     proposal: ProposalDecision;
+    stageDecisionInput?: StageDecisionInput | null;
     recovery: RecoveryDisposition;
     currentness: MaterialCurrentness;
     executionOwner: ExecutionOwner;
@@ -571,21 +576,42 @@ export const deriveCurrentAttention = (
 ): CurrentAttentionTag => {
   if (input.coherence === "CONVERGING") return "CONVERGING";
   if (input.mutationConflict) return "MUTATION_CONFLICT";
-  if (input.workItem.stage !== "AWAITING_ACCEPTANCE") {
-    if (input.proposal.tag === "PENDING") return "PROPOSAL_DECISION";
-    if (input.proposal.tag === "ADOPTION_IN_PROGRESS") return "PROPOSAL_ADOPTION";
-    if (
-      input.stageInteraction?.tag === "REQUIRED_INPUT" &&
-      input.currentness.tag === "CURRENT" &&
-      input.recovery.tag === "NONE"
-    )
-      return "REQUIRED_INPUT";
-  }
-  // Acceptance's explicit stale-authority precedence is over candidate-proof
-  // unavailability. Outside Acceptance the ordered current blocker owns attention.
+  // Actual blocked and stale owners precede draft/decision attention. A
+  // required question precedes a pending draft; a processing turn with a
+  // retained draft remains PROCESSING until its exact final result settles.
   if (input.workItem.stage === "AWAITING_ACCEPTANCE" && input.currentness.tag === "STALE") return "STALE_AUTHORITY";
   if (input.workItem.status === "BLOCKED" || input.executionOwner.tag === "BLOCKED_TASK") return "BLOCKER";
   if (input.currentness.tag === "STALE") return "STALE_AUTHORITY";
+  if (input.workItem.stage !== "AWAITING_ACCEPTANCE") {
+    if (input.stageInteraction?.tag === "REQUIRED_INPUT" && input.recovery.tag === "NONE")
+      return "REQUIRED_INPUT";
+    if (input.proposal.tag === "ADOPTION_IN_PROGRESS") return "PROPOSAL_ADOPTION";
+    if (input.stageInteraction?.tag === "PROCESSING" && input.recovery.tag === "NONE")
+      return "PROCESSING";
+    if (input.stageDecisionInput !== null && input.stageDecisionInput !== undefined) {
+      try {
+        if (currentProposedStageDecision(input.stageDecisionInput) !== null) return "PROPOSAL_DECISION";
+        if (input.proposal.tag === "PENDING") {
+          const head = currentUnacceptedDraftHead(input.stageDecisionInput.draftInput);
+          if (
+            head?.proposal.id === input.proposal.proposalEventId &&
+            head.proposal.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
+            head.proposal.event.authorityLayer !== null &&
+            stageProposalDecisionIsCurrent(
+              input.workItem,
+              head.run.id,
+              input.stageDecisionInput.run.id,
+              input.stageInteraction,
+              input.proposal,
+              head.proposal.id,
+            )
+          ) return "PROPOSAL_DECISION";
+        }
+      } catch {
+        // Incoherent or incomplete draft/Run evidence never admits a decision.
+      }
+    }
+  }
   if (input.workItem.stage === "AWAITING_ACCEPTANCE") {
     switch (input.acceptanceDecision?.tag) {
       case "RECONCILE_AUTHORITY":

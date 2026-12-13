@@ -14,11 +14,9 @@ import type {
   WorkStage,
 } from "../../src/core/contracts.ts";
 import {
-  type AdmittedDraftStage,
   currentUnacceptedDraftHead,
-  type DraftHeadInput,
   proposalEligibilityMatchesCreated,
-  type StageDecisionInput,
+  stageDecisionInputForCurrent,
   type StageRunInteraction,
   stageAcceptanceIsCurrent,
   stageDecisionIsAdmitted,
@@ -152,19 +150,16 @@ export const StageDecisionRegion = ({
     proposed !== null && (recordedDecision === null || proposed.sequence > recordedDecision.sequence) ? proposed : null;
   // The canonical draft head is derived over the full admitted linked STAGE
   // lineage, not a bare event array or a browser-local latest-event scan.
-  const admittedDraftStage: AdmittedDraftStage | null = expectedStage === "AWAITING_SIGNOFF" ? "R3" : expectedStage;
-  const orderedAllEvents = [...allEvents].sort(
-    (left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id),
+  const stageDecisionInput = stageDecisionInputForCurrent(
+    workItem,
+    run,
+    runs,
+    allEvents,
+    artifacts,
+    currentArtifactRefId,
+    reachedStages,
   );
-  const draftInput: DraftHeadInput | null =
-    admittedDraftStage === null
-      ? null
-      : {
-          workItemId: workItem.id,
-          stage: admittedDraftStage,
-          runs,
-          events: orderedAllEvents,
-        };
+  const draftInput = stageDecisionInput?.draftInput ?? null;
   let currentProposalId: RunEventId | null = null;
   if (draftInput !== null) {
     try {
@@ -183,23 +178,8 @@ export const StageDecisionRegion = ({
     }
   }
 
-  // One canonical admission input per reviewed decision. The daemon rechecks
-  // the same predicate at its commit boundary; the browser only gates controls.
-  const stageDecisionInput: StageDecisionInput | null =
-    draftInput !== null
-      ? {
-          workItem,
-          run,
-          runs,
-          events: orderedAllEvents,
-          artifacts,
-          currentArtifactRefId,
-          completion: activeProposed?.event.tag === "STAGE_OUTCOME_PROPOSED" ? activeProposed.event.completion : null,
-          expectedRunEventSequence: latestSequence,
-          draftInput,
-          reachedStages: [...reachedStages],
-        }
-      : null;
+  // The same pure decision input governs current attention and this
+  // consent/Return surface; only the command owner performs effects.
   const isCurrent = run.id === currentRunId && expectedStage !== null;
   const settled = currentInteraction?.tag === "OPEN";
   const canDecide =

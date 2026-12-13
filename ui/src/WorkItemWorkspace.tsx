@@ -22,6 +22,7 @@ import {
   currentStageContinuationHold,
   stageEntryHead,
   stageEntryIsConsumed,
+  stageDecisionInputForCurrent,
   selectAdmittedAuthorityReconciliation,
   selectAdmittedSourceReconciliation,
   selectAdmittedResumeCommand,
@@ -483,6 +484,21 @@ export const WorkItemWorkspace = ({
     runsQuery.isSuccess && runEventQueries.every((query) => query.isSuccess)
       ? deriveReachedStages(workItem, runs, allRunEvents, artifacts, qaApprovals, allReviewEvents)
       : new Set<WorkItem["stage"]>(["IDEA", workItem.stage]);
+  const currentStageMaterialRole = workItem.stage === "AWAITING_SIGNOFF" ? "R3" : workItem.stage;
+  const currentStageMaterial = artifacts.filter((artifact) => artifact.role === currentStageMaterialRole);
+  const currentStageArtifactRefId = currentStageMaterial.length === 1 ? currentStageMaterial[0]!.id : null;
+  const currentStageDecisionInput =
+    currentStageRun === null
+      ? null
+      : stageDecisionInputForCurrent(
+          workItem,
+          currentStageRun,
+          runs,
+          allRunEvents,
+          artifacts,
+          currentStageArtifactRefId,
+          reachedStages,
+        );
 
   const selectedStepState = workflowStepState(workItem, reachedStages, selectedStep);
 
@@ -710,6 +726,7 @@ export const WorkItemWorkspace = ({
     mutationConflict,
     stageInteraction: currentStageInteraction,
     proposal: proposalDecision,
+    stageDecisionInput: currentStageDecisionInput,
     recovery,
     currentness,
     executionOwner,

@@ -436,6 +436,42 @@ export type StageDecisionInput = Readonly<{
   reachedStages: ReadonlySet<WorkStage> | readonly WorkStage[];
 }>;
 
+/** One canonical decision input across current Workbench consumers. The same
+ * current Run, event stream, artifact identity and reached set determine
+ * review, attention and command eligibility; no browser decision copy. */
+export const stageDecisionInputForCurrent = (
+  workItem: WorkItem,
+  run: Run,
+  runs: readonly Run[],
+  events: readonly RunEvent[],
+  artifacts: readonly ArtifactRef[],
+  currentArtifactRefId: ArtifactRefId | null,
+  reachedStages: ReadonlySet<WorkStage> | readonly WorkStage[],
+): StageDecisionInput | null => {
+  const stage = workItem.stage === "AWAITING_SIGNOFF" ? "R3" : workItem.stage;
+  if (stage !== "R1" && stage !== "R2" && stage !== "DESIGN" && stage !== "PLAN" && stage !== "R3")
+    return null;
+  const own = orderedEvents(run, events.filter((event) => event.runId === run.id));
+  const proposed = own.findLast((event) => event.event.tag === "STAGE_OUTCOME_PROPOSED");
+  const decision = own.findLast((event) => event.event.tag === "STAGE_DECISION_RECORDED");
+  return {
+    workItem,
+    run,
+    runs,
+    events,
+    artifacts,
+    currentArtifactRefId,
+    completion:
+      proposed?.event.tag === "STAGE_OUTCOME_PROPOSED" &&
+      (decision === undefined || proposed.sequence > decision.sequence)
+        ? proposed.event.completion
+        : null,
+    expectedRunEventSequence: own.at(-1)?.sequence ?? 0,
+    draftInput: { workItemId: workItem.id, stage, runs, events },
+    reachedStages,
+  };
+};
+
 const unconsumedStageDecisionEntry = (input: StageDecisionInput): RunEvent | null => {
   const head = stageEntryHead(input.workItem, input.runs, input.events);
   return head?.event.tag === "STAGE_ENTRY_RECORDED" &&
@@ -611,6 +647,30 @@ export const stageDecisionIsAdmitted = (input: StageDecisionInput, decision: Sta
       return !competingAfterBoundary(input.events, outcome, input.run.id);
     }
   }
+};
+
+/** One actionable stage outcome is the exact current, human-acceptable
+ * proposition plus its single current reviewed target—not a bare draft. */
+export const currentProposedStageDecision = (
+  input: StageDecisionInput,
+): Extract<StageDecision, { tag: "ACCEPT" }> | null => {
+  if (input.completion === null) return null;
+  const own = orderedEvents(input.run, input.events.filter((event) => event.runId === input.run.id));
+  const proposed = own.findLast((event) => event.event.tag === "STAGE_OUTCOME_PROPOSED");
+  if (proposed?.event.tag !== "STAGE_OUTCOME_PROPOSED") return null;
+  const head = currentUnacceptedDraftHead(input.draftInput);
+  const target: Extract<StageDecision, { tag: "ACCEPT" }>["target"] | null =
+    head !== null &&
+    head.proposal.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
+    head.proposal.event.role === input.workItem.stage &&
+    head.proposal.event.authorityLayer === null
+      ? { tag: "PROPOSAL", proposalEventId: head.proposal.id }
+      : head === null && input.currentArtifactRefId !== null
+        ? { tag: "ARTIFACT", artifactRefId: input.currentArtifactRefId }
+        : null;
+  if (target === null) return null;
+  const result = { tag: "ACCEPT" as const, outcomeEventId: proposed.id, target };
+  return stageDecisionIsAdmitted(input, result) ? result : null;
 };
 
 /** RETURN binds the actual reached pre-signoff owner, ordered by the canonical
