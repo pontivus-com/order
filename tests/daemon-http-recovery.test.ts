@@ -19,6 +19,7 @@ import type {
   ApiT05Output,
   ApiT05HeldOutput,
   ApiT05StaleOutput,
+  ApiT05SourceOutput,
   ApiT06Output,
   ClassifyHttpFailuresOutput,
   EvidenceOriginOutput,
@@ -183,6 +184,18 @@ describe("daemon control plane", () => {
     );
     expect(output).toEqual({ wrongOwner: 409, wrongOwnerUnchanged: true, accepted: 200,
       stage: "PLAN", status: "ACTIVE", retainedHold: true, signedReturn: true,
+      successfulTasksRetained: true, duplicate: 409, duplicateUnchanged: true });
+  });
+
+  it("API-T05 held Acceptance source invalidation returns to Research without losing historical QA", async () => {
+    const repository = createRepository();
+    const state = tempDir("order-http-qa-source-return-");
+    ensureFixtureDist();
+    const output = await runScenario<ApiT05SourceOutput>(
+      "api-t05-source", [repository, state], providerEnvironment(createFakeOpenCode("fix"), state),
+    );
+    expect(output).toEqual({ staleSequence: 409, staleUnchanged: true, accepted: 200,
+      stage: "R1", status: "ACTIVE", retainedHold: true, signedReturn: true,
       successfulTasksRetained: true, duplicate: 409, duplicateUnchanged: true });
   });
 
