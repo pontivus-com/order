@@ -3689,7 +3689,7 @@ describe("closed Workbench workflow-state kernel", () => {
       ...independentInput, runs: [failed, RunSchema.parse({ ...running, id: `run_${uuidD}` })],
     })).toBeNull();
     expect(selectAdmittedStartCommand({
-      ...independentInput, independentPredecessor: running.id,
+      ...independentInput, independentPredecessor: `run_${uuidD}`,
     })).toBeNull();
     expect(selectAdmittedStartCommand({
       ...independentInput, workItem: { ...owner, status: "BLOCKED" },
