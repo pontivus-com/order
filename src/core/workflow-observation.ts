@@ -134,8 +134,10 @@ export const deriveReachedStages = (
   approvals: readonly Approval[],
   reviewEvents: readonly CandidateReviewEvent[] = [],
 ): ReadonlySet<WorkStage> => {
-  // Validate the entire retained causal chain before projecting any historical reach.
-  stageEntryHead(workItem, runs, events);
+  // The chain and signed causes must be verified against retained canonical
+  // Approval/review identity; current artifact presentation may be a subset
+  // and is deliberately not treated as the complete historical artifact set.
+  stageEntryHead(workItem, runs, events, undefined, approvals, reviewEvents);
   const reached = new Set<WorkStage>(["IDEA", workItem.stage]);
   const owned = new Set(runs.filter((run) => run.workItemId === workItem.id).map((run) => run.id));
   for (const entry of events) {
@@ -145,6 +147,13 @@ export const deriveReachedStages = (
   }
   for (const run of runs) {
     if (run.workItemId !== workItem.id) continue;
+    // Current-format active STAGE admission must have its own STAGE_STARTED.
+    // Retained terminal Runs without the new event encoding remain historical.
+    if (
+      run.role === "STAGE" &&
+      (run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT") &&
+      !events.some((event) => event.runId === run.id && event.event.tag === "STAGE_STARTED")
+    ) continue;
     reached.add(run.stage);
     if (run.stage === "EXECUTION") {
       reached.add("AWAITING_SIGNOFF");

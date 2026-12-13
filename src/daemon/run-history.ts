@@ -16,7 +16,12 @@ import {
   unresolvedInputRequests,
   type AdmittedDraftStage,
 } from "../core/stage-admission";
-import { loadWorkItem } from "../shell/sqlite.ts";
+import {
+  loadApprovalsForWorkItem,
+  loadArtifactsForWorkItem,
+  loadCandidateReviewEvents,
+  loadWorkItem,
+} from "../shell/sqlite.ts";
 import { newRunEventId } from "../shell/runtime.ts";
 import { writeRunEvidence } from "./run-evidence.ts";
 import { appendRunEvent, getRun, getRunEvent, listRunEvents, listRuns } from "./run.ts";
@@ -25,7 +30,15 @@ import type { CoordinatorRuntime } from "./runtime.ts";
 export const stageEntryHistory = (runtime: CoordinatorRuntime, workItemId: WorkItemId) => {
   const runs = listRuns(runtime, workItemId);
   const events = runs.flatMap((run) => listRunEvents(runtime, run.id));
-  const head = stageEntryHead(loadWorkItem(runtime.database, workItemId), runs, events);
+  const approvals = loadApprovalsForWorkItem(runtime.database, workItemId);
+  const head = stageEntryHead(
+    loadWorkItem(runtime.database, workItemId),
+    runs,
+    events,
+    loadArtifactsForWorkItem(runtime.database, workItemId),
+    approvals,
+    approvals.flatMap((approval) => loadCandidateReviewEvents(runtime.database, approval.id)),
+  );
   return { runs, events, head };
 };
 

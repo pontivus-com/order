@@ -4362,6 +4362,19 @@ describe("closed Workbench workflow-state kernel", () => {
         artifactRefId: `artifact_${uuidB}`, saveRequestEventId: artifactRequest.id },
     });
     expect(stageEntryHead(workItem, [owner], [artifactRequest, artifactEntry])).toEqual(artifactEntry);
+    const beforeArtifact = artifact(uuidA, "docs/design.md", "DESIGN", "P4", hashA);
+    const afterArtifact = artifact(uuidB, "docs/design.md", "DESIGN", "P4", hashB);
+    expect(stageEntryHead(workItem, [owner], [artifactRequest, artifactEntry], [
+      beforeArtifact, afterArtifact,
+    ])).toEqual(artifactEntry);
+    expect(() => stageEntryHead(workItem, [owner], [artifactRequest, artifactEntry], [
+      beforeArtifact, { ...afterArtifact, repositoryPath: "docs/elsewhere.md" },
+    ])).toThrow(/exact role, path, owner/);
+    expect(() => stageEntryHead(workItem, [owner], [
+      { ...artifactEntry, event: {
+        ...artifactEntry.event, cause: { ...artifactEntry.event.cause, saveRequestEventId: null },
+      } },
+    ], [beforeArtifact, afterArtifact])).toThrow(/atomic anchorless admission/);
     expect(() => run(artifactEntry.id, 2, {
       tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null, from: "PLAN", to: "DESIGN",
       cause: { tag: "ARTIFACT_CHANGED",
@@ -4466,6 +4479,19 @@ describe("closed Workbench workflow-state kernel", () => {
           controllingRunEventId: null, candidateReviewEventId: null, evidence } },
     });
     expect(stageEntryHead(item, [signedRun], [signed])).toEqual(signed);
+    const signedApproval = ApprovalSchema.parse({
+      id: `approval_${uuidA}`, workItemId: item.id, baselineCommit: "a".repeat(40),
+      packageHash: hashA, planArtifactRefId: `artifact_${uuidA}`,
+      r3ArtifactRefId: `artifact_${uuidB}`, sourceSha256: item.sourceSha256,
+      approvedBy: "operator", approvedAt: signed.occurredAt,
+    });
+    expect(stageEntryHead(item, [signedRun], [signed], [], [signedApproval], [])).toEqual(signed);
+    expect(() => stageEntryHead(item, [signedRun], [signed], [], [], []))
+      .toThrow(/missing Approval/);
+    expect(() => stageEntryHead(item, [signedRun], [{
+      ...signed, event: { ...signed.event, cause: { ...signed.event.cause,
+        candidateReviewEventId: `review_${uuidB}` } },
+    }], [], [signedApproval], [])).toThrow(/controlling QA review event/);
     expect(() => stageEntryHead(item, [signedRun], [RunEventSchema.parse({
       ...signed, event: { tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null,
         from: "EXECUTION", to: "R2", cause: { tag: "SIGNED_RETURN",
@@ -4512,6 +4538,8 @@ describe("closed Workbench workflow-state kernel", () => {
     const readinessRun = stageRun("COMPLETED", "R3");
     const reached = deriveReachedStages(plan, [readinessRun], [], [], []);
     expect(reached.has("R3")).toBe(true);
+    const unauthenticatedActive = { ...readinessRun, status: "RUNNING" as const };
+    expect(deriveReachedStages(plan, [unauthenticatedActive], [], [], []).has("R3")).toBe(false);
     expect(reached.has("R2")).toBe(false);
 
     const readinessCompleted = RunEventSchema.parse({

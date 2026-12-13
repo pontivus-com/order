@@ -4,6 +4,7 @@ import {
   type Approval,
   type ArtifactRef,
   type ArtifactRefId,
+  type CandidateReviewEvent,
   artifactProposalMatchesAdmittedTuple,
   type ReconcileWorkItemAuthority,
   type ReconcileWorkItemSourcesCommand,
@@ -23,6 +24,7 @@ import {
   type WorkStage,
 } from "./contracts.ts";
 import {
+  artifactDirectEditIsAllowed,
   artifactReturnOwner,
   evaluateStageCompletion,
   preSignoffResumeOwnerIsAdmitted,
@@ -1130,6 +1132,9 @@ export const stageEntryHead = (
   workItem: Pick<WorkItem, "id" | "schemaId">,
   runs: readonly Run[],
   events: readonly RunEvent[],
+  artifacts?: readonly ArtifactRef[],
+  approvals?: readonly Approval[],
+  reviewEvents?: readonly CandidateReviewEvent[],
 ): RunEvent | null => {
   const owned = new Map(runs.filter((run) => run.workItemId === workItem.id).map((run) => [run.id, run]));
   const history = events.filter((event) => owned.has(event.runId));
@@ -1249,6 +1254,43 @@ export const stageEntryHead = (
               request.event.target.artifactRefId !== cause.priorArtifactRefId))
         )
           throw new TypeError("artifact entry lacks distinct editable identity and exact Save custody");
+        if (artifacts !== undefined) {
+          const priorArtifact = artifacts.find((artifact) => artifact.id === cause.priorArtifactRefId);
+          const updatedArtifact = artifacts.find((artifact) => artifact.id === cause.artifactRefId);
+          if (
+            priorArtifact === undefined ||
+            updatedArtifact === undefined ||
+            priorArtifact.workItemId !== workItem.id ||
+            updatedArtifact.workItemId !== workItem.id ||
+            priorArtifact.role !== updatedArtifact.role ||
+            priorArtifact.repositoryPath !== updatedArtifact.repositoryPath ||
+            priorArtifact.authorityLayer !== updatedArtifact.authorityLayer ||
+            priorArtifact.sha256 === updatedArtifact.sha256 ||
+            artifactReturnOwner(priorArtifact) !== payload.to ||
+            !artifactDirectEditIsAllowed({ stage: payload.from, status: "ACTIVE" }, priorArtifact) ||
+            (request !== null &&
+              (request.event.baseSha256 !== priorArtifact.sha256 ||
+                request.event.postimageSha256 !== updatedArtifact.sha256))
+          )
+            throw new TypeError("artifact entry lacks exact role, path, owner and distinct snapshot proof");
+          if (request === null) {
+            const anchorlessStart = history.some(
+              (member) =>
+                member.runId === event.runId &&
+                member.event.tag === "STAGE_STARTED" &&
+                member.event.initialEntry &&
+                member.event.entryEventId === event.id &&
+                member.event.stage === payload.to,
+            );
+            if (
+              payload.previousEntryEventId !== null ||
+              run.role !== "STAGE" ||
+              run.stage !== payload.to ||
+              !anchorlessStart
+            )
+              throw new TypeError("artifact entry without Save request requires atomic anchorless admission");
+          }
+        }
       } else if (cause.tag === "AUTHORITY_CHANGED") {
         if (cause.evidence.length === 0 || stageRank(payload.to) > stageRank(payload.from))
           throw new TypeError("authority entry requires immutable earlier or same-owner evidence");
@@ -1305,6 +1347,21 @@ export const stageEntryHead = (
           (controlling === null && cause.candidateReviewEventId === null && cause.evidence.length === 0)
         )
           throw new TypeError("signed entry lacks exact classified owner and controlling evidence");
+        if (
+          approvals !== undefined &&
+          !approvals.some((approval) => approval.id === cause.approvalId && approval.workItemId === workItem.id)
+        )
+          throw new TypeError("signed entry references a foreign or missing Approval");
+        if (reviewEvents !== undefined && cause.candidateReviewEventId !== null) {
+          const review = reviewEvents.find((member) => member.id === cause.candidateReviewEventId);
+          if (
+            review === undefined ||
+            review.approvalId !== cause.approvalId ||
+            review.event.tag !== "REANALYSIS_REQUESTED" ||
+            review.event.reason !== cause.reason
+          )
+            throw new TypeError("signed entry lacks the exact controlling QA review event");
+        }
       }
       if (entries.has(event.id)) throw new TypeError("duplicate stage entry identity");
       entries.set(event.id, event);
