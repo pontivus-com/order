@@ -1073,7 +1073,7 @@ describe("U2 reported Workbench browser regressions", () => {
       await expect.poll(() => input.inputValue()).toBe("Keep this exact unsent draft");
       linked = true;
       await page.getByTestId("activity-unsent-draft").waitFor({ timeout: 10000 });
-      await expect(page.getByTestId("activity-unsent-draft")).toContainText("Keep this exact unsent draft");
+      await expect.poll(() => page.getByTestId("activity-unsent-draft").textContent()).toContain("Keep this exact unsent draft");
       await page.getByRole("button", { name: "Use draft for current input", exact: true }).click();
       await expect.poll(() => page.getByPlaceholder("Send a message").inputValue(), { timeout: 10000 })
         .toBe("Keep this exact unsent draft");
