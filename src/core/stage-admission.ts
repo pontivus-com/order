@@ -22,7 +22,12 @@ import {
   type WorkItemId,
   type WorkStage,
 } from "./contracts.ts";
-import { artifactReturnOwner, evaluateStageCompletion, preSignoffResumeOwnerIsAdmitted, stageRank } from "./lifecycle.ts";
+import {
+  artifactReturnOwner,
+  evaluateStageCompletion,
+  preSignoffResumeOwnerIsAdmitted,
+  stageRank,
+} from "./lifecycle.ts";
 import { allowedR1CompletionsForSchema, prospectiveR1CompletionsForSchema } from "./work-item-source.ts";
 
 export type { UpstreamReturnStage } from "./contracts.ts";
@@ -1249,9 +1254,7 @@ export const stageEntryHead = (
         if (cause.dispositionEventId !== null) {
           const disposition = history.find((candidate) => candidate.id === cause.dispositionEventId);
           const proposalId =
-            disposition?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
-              ? disposition.event.proposalEventId
-              : null;
+            disposition?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" ? disposition.event.proposalEventId : null;
           const created =
             proposalId === null || disposition === undefined
               ? undefined
