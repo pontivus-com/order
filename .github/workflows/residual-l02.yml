@@ -37,6 +37,8 @@ jobs:
           test "$(node --version)" = "v26.13.0"
           test "$(bun --version)" = "1.4.4"
           bun ci
+      - name: L-02 held Acceptance stale authority reconciliation
+        run: node node_modules/vitest/vitest.mjs run tests/daemon-http-recovery.test.ts -t 'API-T05 held Acceptance stale authority reconciles its exact earlier owner' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
       - name: Strict type and style checks
         run: |
           node node_modules/typescript/bin/tsc --noEmit

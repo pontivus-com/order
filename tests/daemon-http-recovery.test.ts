@@ -18,6 +18,7 @@ import type {
   ApiT04Output,
   ApiT05Output,
   ApiT05HeldOutput,
+  ApiT05StaleOutput,
   ApiT06Output,
   ClassifyHttpFailuresOutput,
   EvidenceOriginOutput,
@@ -171,6 +172,18 @@ describe("daemon control plane", () => {
       retainedHold: true, returned: true, successfulTasksRetained: true,
       duplicate: 409, duplicateUnchanged: true,
     });
+  });
+
+  it("API-T05 held Acceptance stale authority reconciles its exact earlier owner", async () => {
+    const repository = createRepository();
+    const state = tempDir("order-http-qa-stale-return-");
+    ensureFixtureDist();
+    const output = await runScenario<ApiT05StaleOutput>(
+      "api-t05-stale", [repository, state], providerEnvironment(createFakeOpenCode("fix"), state),
+    );
+    expect(output).toEqual({ wrongOwner: 409, wrongOwnerUnchanged: true, accepted: 200,
+      stage: "PLAN", status: "ACTIVE", retainedHold: true, signedReturn: true,
+      successfulTasksRetained: true, duplicate: 409, duplicateUnchanged: true });
   });
 
   it("returns a stage Run before the OpenCode turn completes", async () => {

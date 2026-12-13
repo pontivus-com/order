@@ -168,6 +168,19 @@ export type ApiT05HeldOutput = {
   duplicateUnchanged: boolean;
 };
 
+export type ApiT05StaleOutput = {
+  wrongOwner: number;
+  wrongOwnerUnchanged: boolean;
+  accepted: number;
+  stage: string;
+  status: string;
+  retainedHold: boolean;
+  signedReturn: boolean;
+  successfulTasksRetained: boolean;
+  duplicate: number;
+  duplicateUnchanged: boolean;
+};
+
 export type StageStartVisibilityOutput = {
   rejectedStatuses: number[];
   rejectedWithoutRun: boolean;
@@ -880,6 +893,56 @@ const apiT05Held = async (repository: string, state: string): Promise<void> => {
         successfulTasksRetained: loadTaskStatesForApproval(database, approval.id).every(([, state]) =>
           state === "CANDIDATE_DONE" || state === "ALREADY_SATISFIED"),
         duplicate, duplicateUnchanged: snapshot() === after } satisfies ApiT05HeldOutput));
+    } finally {
+      await daemon.stop();
+    }
+  } finally {
+    database.close();
+  }
+};
+
+const apiT05Stale = async (repository: string, state: string): Promise<void> => {
+  const { database, runtime } = openRuntime(repository, state);
+  try {
+    const { work, approval } = await seedSignedFixture(runtime, repository);
+    const fixture = await seedCandidateFixture(runtime, work, approval, { realPatch: true, repositoryRoot: repository });
+    const hold = CandidateReviewEventSchema.parse({
+      id: newCandidateReviewEventId(), approvalId: approval.id, sequence: 2, occurredAt: nowIsoDateTime(),
+      actor: null, event: { tag: "VERIFICATION_HELD", roundEventId: fixture.openedEventId,
+        candidateHash: fixture.candidateHash, cause: "CANDIDATE_PROOF_UNAVAILABLE", detail: "prior proof hold" },
+    });
+    storeCandidateReviewEvent(database, hold);
+    updateWorkItemLifecycle(database, work.id, { stage: "AWAITING_ACCEPTANCE", status: "BLOCKED", outcome: null });
+    const plan = loadArtifactsForWorkItem(database, work.id).find((artifact) => artifact.role === "PLAN");
+    if (plan === undefined) throw new TypeError("fixture PLAN authority missing");
+    const planPath = join(repository, plan.repositoryPath);
+    writeFileSync(planPath, readFileSync(planPath, "utf8") + "\nExternal PLAN material change.\n");
+    const snapshot = (): string => JSON.stringify({
+      item: getWorkItem(runtime, work.id), history: loadCandidateReviewEvents(database, approval.id),
+      tasks: loadTaskStatesForApproval(database, approval.id), runs: listRuns(runtime, work.id),
+      events: listRuns(runtime, work.id).flatMap((run) => listRunEvents(runtime, run.id)),
+    });
+    const before = snapshot();
+    const daemon = await openAuthenticatedDaemon(runtime);
+    try {
+      const path = `/api/work-items/${work.id}/reconcile-authority`;
+      const command = { expectedOwner: "PLAN", expectedApprovalId: approval.id, expectedReviewSequence: 2 };
+      const wrongOwner = (await daemon.send("POST", path, { ...command, expectedOwner: "DESIGN" })).status;
+      const wrongOwnerUnchanged = snapshot() === before;
+      const accepted = (await daemon.send("POST", path, command)).status;
+      const current = getWorkItem(runtime, work.id);
+      const history = loadCandidateReviewEvents(database, approval.id);
+      const runs = listRuns(runtime, work.id);
+      const signedReturn = runs.flatMap((run) => listRunEvents(runtime, run.id)).some((event) =>
+        event.event.tag === "STAGE_ENTRY_RECORDED" && event.event.cause.tag === "SIGNED_RETURN" &&
+        event.event.cause.reason === "APPROVAL_STALE" && event.event.to === "PLAN");
+      const after = snapshot();
+      const duplicate = (await daemon.send("POST", path, command)).status;
+      console.log(JSON.stringify({ wrongOwner, wrongOwnerUnchanged, accepted, stage: current.stage,
+        status: current.status, retainedHold: history.some((event) => event.id === hold.id), signedReturn,
+        successfulTasksRetained: loadTaskStatesForApproval(database, approval.id).every(([, state]) =>
+          state === "CANDIDATE_DONE" || state === "ALREADY_SATISFIED"),
+        duplicate, duplicateUnchanged: snapshot() === after } satisfies ApiT05StaleOutput));
     } finally {
       await daemon.stop();
     }
@@ -1968,6 +2031,7 @@ type ScenarioName =
   | "orphan-candidate"
   | "api-t05"
   | "api-t05-held"
+  | "api-t05-stale"
   | "stage-start-visibility"
   | "api-t01"
   | "api-t06"
@@ -1997,6 +2061,8 @@ const main = async (): Promise<void> => {
       return apiT05(requireArg(args, 0), requireArg(args, 1));
     case "api-t05-held":
       return apiT05Held(requireArg(args, 0), requireArg(args, 1));
+    case "api-t05-stale":
+      return apiT05Stale(requireArg(args, 0), requireArg(args, 1));
     case "stage-start-visibility":
       return stageStartVisibility(requireArg(args, 0), requireArg(args, 1), requireArg(args, 2), requireArg(args, 3), requireArg(args, 4));
     case "api-t01":
