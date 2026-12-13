@@ -1,4 +1,4 @@
-name: Temporary L-10 productive proposal reach-consistency qualification
+name: Temporary L-11 productive execution and candidate inspection qualification
 on:
   push:
     branches: [release/v0.6.0]
@@ -51,5 +51,5 @@ jobs:
           bun add --exact opencode-drive@2.4.1 effect@4.0.1
       - name: Install exact Chromium
         run: node node_modules/@playwright/test/cli.js install --with-deps chromium
-      - name: L-10 exact productive proposal/model Save/attachment/receipt diagnosis
-        run: node node_modules/vitest/vitest.mjs run tests/productive-certification.test.ts -t 'PV-PROPOSAL' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+      - name: L-11 exact productive reviewer drive and candidate test-copy diagnosis
+        run: node node_modules/vitest/vitest.mjs run tests/productive-certification.test.ts -t 'PV-EXECUTION' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
