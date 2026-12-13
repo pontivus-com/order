@@ -1248,16 +1248,20 @@ export const stageEntryHead = (
           throw new TypeError("authority entry requires immutable earlier or same-owner evidence");
         if (cause.dispositionEventId !== null) {
           const disposition = history.find((candidate) => candidate.id === cause.dispositionEventId);
-          const created =
+          const proposalId =
             disposition?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
-              ? history.find(
+              ? disposition.event.proposalEventId
+              : null;
+          const created =
+            proposalId === null || disposition === undefined
+              ? undefined
+              : history.find(
                   (candidate) =>
-                    candidate.id === disposition.event.proposalEventId &&
+                    candidate.id === proposalId &&
                     candidate.runId === disposition.runId &&
                     candidate.sequence < disposition.sequence &&
                     candidate.event.tag === "ARTIFACT_PROPOSAL_CREATED",
-                )
-              : undefined;
+                );
           if (
             disposition?.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
             disposition.event.disposition !== "ADOPTED" ||

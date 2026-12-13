@@ -1,4 +1,4 @@
-name: Temporary L-05 causal-entry and historical reach proof
+name: Temporary L-05 causal-entry and historical reach proof (typed fixes)
 on:
   push:
     branches: [release/v0.6.0]
