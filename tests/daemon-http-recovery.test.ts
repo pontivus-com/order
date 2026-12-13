@@ -17,6 +17,7 @@ import type {
   ApiT02Output,
   ApiT04Output,
   ApiT05Output,
+  ApiT05HeldOutput,
   ApiT06Output,
   ClassifyHttpFailuresOutput,
   EvidenceOriginOutput,
@@ -147,10 +148,28 @@ describe("daemon control plane", () => {
     const repository = createRepository();
     const state = tempDir("order-http-candidate-inspection-");
     ensureFixtureDist();
-    const output = await runScenario<ApiT05Output>("api-t05", [repository, state]);
+    const output = await runScenario<ApiT05Output>(
+      "api-t05", [repository, state], providerEnvironment(createFakeOpenCode("fix"), state),
+    );
     expect(output).toEqual({
       refused:[409,409,409,400,409,409], refusalUnchanged:true,
       status:200,copyBytes:"fixed\n",isolated:true,terminalRefused:409,terminalUnchanged:true,
+    });
+  });
+
+  it("API-T05 held Acceptance reanalysis preserves history and rejects undrained or stale commands", async () => {
+    const repository = createRepository();
+    const state = tempDir("order-http-qa-held-return-");
+    ensureFixtureDist();
+    const output = await runScenario<ApiT05HeldOutput>(
+      "api-t05-held", [repository, state], providerEnvironment(createFakeOpenCode("fix"), state),
+    );
+    expect(output).toEqual({
+      drainRefusal: 409, drainUnchanged: true,
+      staleSequenceRefusal: 409, staleSequenceUnchanged: true,
+      accepted: 200, stage: "PLAN", status: "ACTIVE",
+      retainedHold: true, returned: true, successfulTasksRetained: true,
+      duplicate: 409, duplicateUnchanged: true,
     });
   });
 

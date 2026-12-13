@@ -8,11 +8,11 @@ import { ensureFixtureProjectSettings, serveScenarios } from "./daemon-fixtures.
  * typed daemon-fixtures.ts owner, never by a copied seed program. The
  * Node-hosted vitest parent owns every case identity and assertion.
  */
-import { existsSync, readFileSync, statSync, writeFileSync, mkdirSync, chmodSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync, mkdirSync, chmodSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Database } from "bun:sqlite";
 
-import { AgentInstructionsConfigV3Schema, OrderHttpErrorSchema, RunIdSchema, WorkItemSchema, WorkItemSourceReconciliationSchema } from "../src/core/contracts.ts";
+import { AgentInstructionsConfigV3Schema, CandidateReviewEventSchema, OrderHttpErrorSchema, RunIdSchema, WorkItemSchema, WorkItemSourceReconciliationSchema } from "../src/core/contracts.ts";
 import type { Approval, ArtifactRef, OpenCodeModelRef, Run, RunId, WorkItem, WorkItemId } from "../src/core/contracts.ts";
 import { parseWorkItemSourceMarkdown, workItemDocumentPath } from "../src/core/work-item-source.ts";
 import { saveArtifactContent as saveArtifactContentCommand } from "../src/daemon/artifact-commands.ts";
@@ -45,6 +45,7 @@ import { captureCandidate, discardCandidateTestCopy } from "../src/shell/candida
 import { createFreshCheckout, resolveHeadCommit } from "../src/shell/repository.ts";
 import {
   newArtifactRefId,
+  newCandidateReviewEventId,
   newRunId,
   nowIsoDateTime,
   readRunEvidenceBytes,
@@ -60,6 +61,7 @@ import {
   promoteIdeaToR1,
   setExecutionTaskState,
   storeArtifact,
+  storeCandidateReviewEvent,
   transactionSettlementUnproved,
   updateWorkItemLifecycle,
 } from "../src/shell/sqlite.ts";
@@ -149,6 +151,21 @@ export type ApiT05Output = {
   isolated: boolean;
   terminalRefused: number;
   terminalUnchanged: boolean;
+};
+
+export type ApiT05HeldOutput = {
+  drainRefusal: number;
+  drainUnchanged: boolean;
+  staleSequenceRefusal: number;
+  staleSequenceUnchanged: boolean;
+  accepted: number;
+  stage: string;
+  status: string;
+  retainedHold: boolean;
+  returned: boolean;
+  successfulTasksRetained: boolean;
+  duplicate: number;
+  duplicateUnchanged: boolean;
 };
 
 export type StageStartVisibilityOutput = {
@@ -812,6 +829,57 @@ const apiT05 = async (repository: string, state: string): Promise<void> => {
         terminalUnchanged: snapshot() === terminal,
       };
       console.log(JSON.stringify(output));
+    } finally {
+      await daemon.stop();
+    }
+  } finally {
+    database.close();
+  }
+};
+
+const apiT05Held = async (repository: string, state: string): Promise<void> => {
+  const { database, runtime } = openRuntime(repository, state);
+  try {
+    const { work, approval } = await seedSignedFixture(runtime, repository);
+    const fixture = await seedCandidateFixture(runtime, work, approval, { realPatch: true, repositoryRoot: repository });
+    const hold = CandidateReviewEventSchema.parse({
+      id: newCandidateReviewEventId(), approvalId: approval.id, sequence: 2, occurredAt: nowIsoDateTime(),
+      actor: null, event: { tag: "VERIFICATION_HELD", roundEventId: fixture.openedEventId,
+        candidateHash: fixture.candidateHash, cause: "CANDIDATE_PROOF_UNAVAILABLE", detail: "candidate patch lost" },
+    });
+    storeCandidateReviewEvent(database, hold);
+    updateWorkItemLifecycle(database, work.id, { stage: "AWAITING_ACCEPTANCE", status: "BLOCKED", outcome: null });
+    const snapshot = (): string => JSON.stringify({
+      item: getWorkItem(runtime, work.id), history: loadCandidateReviewEvents(database, approval.id),
+      tasks: loadTaskStatesForApproval(database, approval.id), runs: listRuns(runtime, work.id),
+      events: listRuns(runtime, work.id).flatMap((run) => listRunEvents(runtime, run.id)),
+    });
+    const before = snapshot();
+    const daemon = await openAuthenticatedDaemon(runtime);
+    try {
+      const path = `/api/work-items/${work.id}/approvals/${approval.id}/qa/reanalysis`;
+      const command = { expectedCandidateHash: null, expectedReviewSequence: 2, actor: "human",
+        reason: "CANDIDATE_PROOF_UNAVAILABLE", findingIds: [], owner: "PLAN", rationale: "Exact candidate patch unavailable" };
+      runtime.activeProviderDrains.set(fixture.reviewerRunId, Promise.resolve());
+      const drainRefusal = (await daemon.send("POST", path, command)).status;
+      const drainUnchanged = snapshot() === before;
+      runtime.activeProviderDrains.delete(fixture.reviewerRunId);
+      unlinkSync(fixture.patchPath);
+      const withoutPatch = snapshot();
+      const staleSequenceRefusal = (await daemon.send("POST", path, { ...command, expectedReviewSequence: 1 })).status;
+      const staleSequenceUnchanged = snapshot() === withoutPatch;
+      const accepted = (await daemon.send("POST", path, command)).status;
+      const history = loadCandidateReviewEvents(database, approval.id);
+      const current = getWorkItem(runtime, work.id);
+      const after = snapshot();
+      const duplicate = (await daemon.send("POST", path, command)).status;
+      console.log(JSON.stringify({ drainRefusal, drainUnchanged, staleSequenceRefusal, staleSequenceUnchanged,
+        accepted, stage: current.stage, status: current.status,
+        retainedHold: history.some((event) => event.id === hold.id && event.event.tag === "VERIFICATION_HELD"),
+        returned: history.some((event) => event.event.tag === "REANALYSIS_REQUESTED" && event.sequence === 3),
+        successfulTasksRetained: loadTaskStatesForApproval(database, approval.id).every(([, state]) =>
+          state === "CANDIDATE_DONE" || state === "ALREADY_SATISFIED"),
+        duplicate, duplicateUnchanged: snapshot() === after } satisfies ApiT05HeldOutput));
     } finally {
       await daemon.stop();
     }
@@ -1899,6 +1967,7 @@ type ScenarioName =
   | "source-conflict"
   | "orphan-candidate"
   | "api-t05"
+  | "api-t05-held"
   | "stage-start-visibility"
   | "api-t01"
   | "api-t06"
@@ -1926,6 +1995,8 @@ const main = async (): Promise<void> => {
       return orphanCandidate(requireArg(args, 0), requireArg(args, 1));
     case "api-t05":
       return apiT05(requireArg(args, 0), requireArg(args, 1));
+    case "api-t05-held":
+      return apiT05Held(requireArg(args, 0), requireArg(args, 1));
     case "stage-start-visibility":
       return stageStartVisibility(requireArg(args, 0), requireArg(args, 1), requireArg(args, 2), requireArg(args, 3), requireArg(args, 4));
     case "api-t01":
