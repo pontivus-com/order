@@ -1,4 +1,4 @@
-import { admitCurrentAcceptanceIdentity } from "../core/candidate-verification";
+import { admitCurrentAcceptanceIdentity, admitHeldAcceptanceIdentity } from "../core/candidate-verification";
 import { canonicalJson } from "../core/canonical.ts";
 import {
   type ApprovalId,
@@ -435,9 +435,12 @@ export const reconcileAcceptanceSource = (
   sequence: number,
 ): Promise<WorkItemSourceReconciliation> =>
   withWorkItemOperatorMutation(runtime, workItemId, async () => {
+    const status = loadWorkItem(runtime.database, workItemId).status;
+    if (status !== "ACTIVE" && status !== "BLOCKED") throw new TypeError("Acceptance source return owner is not active or held");
     const requireIdentity = () => {
       const workItem = loadWorkItem(runtime.database, workItemId);
-      const { approval, history } = admitCurrentAcceptanceIdentity(
+      const admission = status === "BLOCKED" ? admitHeldAcceptanceIdentity : admitCurrentAcceptanceIdentity;
+      const { approval, history } = admission(
         workItem,
         loadCurrentApprovalForWorkItem(runtime.database, workItemId),
         approvalId,

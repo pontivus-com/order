@@ -89,6 +89,7 @@ import {
 } from "../src/core/lifecycle.ts";
 import {
   admitCurrentAcceptanceIdentity,
+  admitHeldAcceptanceIdentity,
   candidateFindingDispositions,
   candidateFindingReviewStates,
   candidateMembershipCanonicalJson,
@@ -1469,6 +1470,16 @@ describe("functional lifecycle and execution policy", () => {
     expect(transitionWorkItem(held, { tag: "QA_VERIFICATION_RESUMED" })).toEqual({
       stage: "AWAITING_ACCEPTANCE", status: "ACTIVE", outcome: null,
     });
+    expect(transitionWorkItem(held, { tag: "EXECUTION_RETURN", owner: "PLAN" })).toEqual({
+      stage: "PLAN", status: "ACTIVE", outcome: null,
+    });
+    expect(transitionWorkItem(held, { tag: "RECONCILE_AUTHORITY", owner: "R2" })).toEqual({
+      stage: "R2", status: "ACTIVE", outcome: null,
+    });
+    expect(() => transitionWorkItem(held, { tag: "EXECUTION_RETURN", owner: "DESIGN" }))
+      .toThrow(/Acceptance PLAN return/);
+    expect(() => transitionWorkItem(acceptance, { tag: "EXECUTION_RETURN", owner: "PLAN" }))
+      .not.toThrow();
     expect(() => transitionWorkItem(held, { tag: "CANDIDATE_VERIFIED" }))
       .toThrow(/requires active Acceptance/);
     expect(() => transitionWorkItem(acceptance, { tag: "QA_VERIFICATION_RESUMED" }))
@@ -5077,6 +5088,15 @@ describe("native Acceptance preparation", () => {
       expected = approval.id,
     ) => admitCurrentAcceptanceIdentity(item, current, expected, sequence, entries, runs);
     expect(admit()).toEqual({approval, history});
+    const heldItem = WorkItemSchema.parse({ ...workItem, status: "BLOCKED" });
+    const hold = reviewEvent(2, { tag: "VERIFICATION_HELD", roundEventId: opened.id, candidateHash: hashA,
+      cause: "CANDIDATE_PROOF_UNAVAILABLE", detail: "candidate patch unavailable" });
+    expect(admitHeldAcceptanceIdentity(heldItem, approval, approval.id, 2, [opened, hold], baseRuns))
+      .toEqual({ approval, history: [opened, hold], hold });
+    expect(() => admitHeldAcceptanceIdentity(workItem, approval, approval.id, 2, [opened, hold], baseRuns))
+      .toThrow(/held Acceptance identity/);
+    expect(() => admitHeldAcceptanceIdentity(heldItem, approval, approval.id, 1, [opened, hold], baseRuns))
+      .toThrow(/review sequence/);
     expect(() => admit({...workItem, stage: "EXECUTION"})).toThrow(/identity/);
     expect(() => admit({...workItem, status: "BLOCKED"})).toThrow(/identity/);
     expect(() => admit(workItem, null)).toThrow(/identity/);

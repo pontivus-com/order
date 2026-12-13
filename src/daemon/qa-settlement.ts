@@ -31,6 +31,7 @@ import {
   acceptanceObservationCodeForFailure,
   observeCurrentCandidateReview,
   requireCurrentAcceptanceIdentity,
+  requireCurrentAcceptanceSignedMembership,
   requireHeldAcceptanceIdentity,
 } from "./candidate-proof.ts";
 import { listRunEvents } from "./run.ts";
@@ -61,8 +62,13 @@ export const requestAcceptanceReanalysis = (
   payload: AcceptanceReanalysis,
 ): Promise<CandidateReviewEvent> =>
   withWorkItemOperatorMutation(runtime, workItemId, async () => {
-    const status = getWorkItem(runtime, workItemId).status === "BLOCKED" ? "BLOCKED" : "ACTIVE";
+    const status = getWorkItem(runtime, workItemId).status;
+    if (status !== "ACTIVE" && status !== "BLOCKED") throw new TypeError("Acceptance reanalysis owner is not active or held");
     const identity = requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, expectedReviewSequence, status);
+    if (runtime.schedulerStopped || !acceptanceEffectsDrained(runtime, identity))
+      throw new TypeError("Acceptance reanalysis requires drained effects");
+    const beforeEvents = identity.runs.flatMap((run) => listRunEvents(runtime, run.id));
+    await requireCurrentAcceptanceSignedMembership(runtime, identity);
     if (payload.reason === "CANDIDATE_PROOF_UNAVAILABLE") {
       if (expectedCandidateHash !== null)
         throw new TypeError("proof-unavailable reanalysis requires null candidate hash");
@@ -114,8 +120,13 @@ export const requestAcceptanceReanalysis = (
     });
     return withTransaction(runtime.database, () => {
       const current = requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, expectedReviewSequence, status);
-      if (canonicalJson(current) !== canonicalJson(identity))
-        throw new TypeError("Acceptance identity changed before reanalysis");
+      if (
+        canonicalJson(current) !== canonicalJson(identity) ||
+        canonicalJson(current.runs.flatMap((run) => listRunEvents(runtime, run.id))) !== canonicalJson(beforeEvents) ||
+        runtime.schedulerStopped ||
+        !acceptanceEffectsDrained(runtime, current)
+      )
+        throw new TypeError("Acceptance reanalysis identity or effect drain changed before commit");
       storeCandidateReviewEvent(runtime.database, event);
       recordStageEntry(runtime, stageEntryAnchor(runtime, current.workItem), current.workItem.stage, "PLAN", {
         tag: "SIGNED_RETURN",

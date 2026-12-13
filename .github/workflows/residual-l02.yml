@@ -1,0 +1,48 @@
+name: Temporary L-02 classified return proof
+on:
+  push:
+    branches: [release/v0.6.0]
+    paths:
+      - .github/workflows/residual-l02.yml
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact commit
+        run: |
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin "${GITHUB_SHA}"
+          git checkout --detach FETCH_HEAD
+      - name: Install pinned Node and Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_root="${RUNNER_TEMP}/node"
+          mkdir -p "${node_root}"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${node_root}" --strip-components=1
+          echo "${node_root}/bin" >> "${GITHUB_PATH}"
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+      - name: Install locked dependencies
+        run: |
+          test "$(node --version)" = "v26.13.0"
+          test "$(bun --version)" = "1.4.4"
+          bun ci
+      - name: L-02 lifecycle and held identity proof
+        run: node node_modules/vitest/vitest.mjs run tests/core.test.ts -t '(routes every lifecycle mutation through the closed transition-cause language|admits only the shared exact current Acceptance identity)' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+      - name: L-02 isolated acceptance and Resume HTTP proof
+        run: node node_modules/vitest/vitest.mjs run tests/daemon-http-recovery.test.ts -t 'API-T05 enforces disjoint Resume and isolated candidate inspection over HTTP' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+      - name: Strict type and style checks
+        run: |
+          node node_modules/typescript/bin/tsc --noEmit
+          bun run format:check
+          bun run lint

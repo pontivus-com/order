@@ -86,7 +86,10 @@ export const requireCurrentAcceptanceIdentity = (
       history,
       runs,
     );
-    return { workItem, approval, history: held, runs, rows: taskRowsForApproval(runtime, approvalId) };
+    const rows = taskRowsForApproval(runtime, approvalId);
+    if (rows.length === 0 || rows.some((value) => value.state !== "CANDIDATE_DONE" && value.state !== "ALREADY_SATISFIED"))
+      throw new TypeError("held Acceptance signed task state is incoherent");
+    return { workItem, approval, history: held, runs, rows };
   }
   const { history: current } = admitCurrentAcceptanceIdentity(
     workItem,
@@ -111,6 +114,33 @@ export const requireHeldAcceptanceIdentity = (
   approvalId: Approval["id"],
   sequence: number,
 ) => requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, sequence, "BLOCKED");
+
+/** Independently reprove complete signed membership without requiring candidate evidence. */
+export const requireCurrentAcceptanceSignedMembership = async (
+  runtime: CoordinatorRuntime,
+  identity: ReturnType<typeof requireCurrentAcceptanceIdentity>,
+): Promise<void> => {
+  const tasks = await canonicalTasksForApproval(runtime, identity.approval);
+  const byId = new Map(identity.rows.map((row) => [row.id, row.state] as const));
+  if (
+    tasks.length === 0 ||
+    tasks.length !== identity.rows.length ||
+    tasks.some((task) => byId.get(task.id) !== task.state)
+  ) {
+    throw new TypeError("Acceptance materialized tasks do not match the complete signed membership");
+  }
+  const status = identity.workItem.status;
+  if (status !== "ACTIVE" && status !== "BLOCKED") throw new TypeError("Acceptance owner changed");
+  const current = requireCurrentAcceptanceIdentity(
+    runtime,
+    identity.workItem.id,
+    identity.approval.id,
+    identity.history.length,
+    status,
+  );
+  if (canonicalJson(current) !== canonicalJson(identity))
+    throw new TypeError("Acceptance signed task membership changed during proof");
+};
 // §38.1/§38.3: resolve actual signed criteria and verify current member proof
 // against the same admitted Approval and Run evidence used for observation,
 // settlement and recovery.
