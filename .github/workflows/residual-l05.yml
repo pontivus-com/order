@@ -1,4 +1,4 @@
-name: Temporary L-05 causal-entry and historical reach proof (future owner guard fixes)
+name: Temporary L-05 canonical causal closure proof (future owner guard fixes)
 on:
   push:
     branches: [release/v0.6.0]
