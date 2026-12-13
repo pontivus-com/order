@@ -16,7 +16,7 @@ import {
 } from "../core/contracts.ts";
 import { isDeterministicTaskBlockFailure, parseSignedTaskBlockFromPlan } from "../core/execution.ts";
 import { evaluateStageConformance, isPreSignoffStage, type PreSignoffStage } from "../core/governance.ts";
-import { transitionWorkItem } from "../core/lifecycle.ts";
+import { stageRank, transitionWorkItem } from "../core/lifecycle.ts";
 import {
   currentUnacceptedDraftHead,
   durableDecisionCompletionIsAdmitted,
@@ -219,7 +219,6 @@ export const persistStageCompletionBatch = async (
   const sourceCurrentBeforeSettlementBytes = readWorkingTreeFileIfPresent(workItem.repositoryRoot, workItem.sourcePath);
   const sourceCurrentBeforeSettlement =
     sha256(sourceCurrentBeforeSettlementBytes ?? new Uint8Array()) === workItem.sourceSha256;
-  const sourceReturnTo = sourceCurrentBeforeSettlement ? null : "R1";
   return withTransaction(runtime.database, () => {
     const currentRun = getRun(runtime, run.id);
     if (currentRun.status === "CANCELLED") {
@@ -244,7 +243,8 @@ export const persistStageCompletionBatch = async (
     );
     const sourceCurrentAtSettlement =
       sha256(sourceCurrentAtSettlementBytes ?? new Uint8Array()) === currentWorkItem.sourceSha256;
-    const settlementReturnTo = sourceCurrentAtSettlement ? (sourceReturnTo ?? staleReturnTo) : "R1";
+    const settlementReturnTo = sourceCurrentAtSettlement ? staleReturnTo : null;
+    const sourceConflict = !sourceCurrentAtSettlement || !sourceCurrentBeforeSettlement;
     if (outputConformanceFailure === null && producingOutput !== null) {
       const currentBindings = currentStageCompletionArtifacts(runtime, currentWorkItem, completion.stage);
       const currentBinding = currentBindings.find((artifact) => artifact.id === producingOutput?.id);
@@ -276,11 +276,11 @@ export const persistStageCompletionBatch = async (
       throw new TypeError("STAGE completion lacks rationale for the exact selected decision input");
     }
 
-    if (settlementReturnTo !== null) {
-      const transition = transitionWorkItem(currentWorkItem, {
-        tag: "LIFECYCLE_ARTIFACT_CHANGED",
-        owner: settlementReturnTo,
-      });
+    if (sourceConflict || settlementReturnTo !== null) {
+      const earlierOwner =
+        !sourceConflict && settlementReturnTo !== null && stageRank(settlementReturnTo) < stageRank(currentWorkItem.stage)
+          ? settlementReturnTo
+          : null;
       const evidence = writeStageEntryEvidence(runtime, currentRun, {
         staleStage: current.staleStage,
         returnTo: settlementReturnTo,
@@ -295,19 +295,25 @@ export const persistStageCompletionBatch = async (
         tag: "CONFORMANCE_FAILED",
         stage: run.stage,
         defectiveLayer: null,
-        summary:
-          current.staleStage === null
+        summary: sourceConflict
+          ? "stage source changed without an admitted source mutation"
+          : current.staleStage === null
             ? "stage context changed before promotion"
             : `upstream conformance is missing or stale: ${current.staleStage}`,
         evidence: [evidence],
       });
-      if (settlementReturnTo !== currentWorkItem.stage)
-        recordStageEntry(runtime, currentRun, currentWorkItem.stage, settlementReturnTo, {
+      if (earlierOwner !== null) {
+        recordStageEntry(runtime, currentRun, currentWorkItem.stage, earlierOwner, {
           tag: "CONFORMANCE_RETURN",
           failureEventId: failure.id,
           evidence: [evidence],
         });
-      updateWorkItemLifecycle(runtime.database, run.workItemId, transition);
+        updateWorkItemLifecycle(
+          runtime.database,
+          run.workItemId,
+          transitionWorkItem(currentWorkItem, { tag: "CONFORMANCE_RETURN", owner: earlierOwner }),
+        );
+      }
       return {
         persisted,
         run: updateRun(runtime, run.id, {
@@ -318,10 +324,10 @@ export const persistStageCompletionBatch = async (
     }
 
     if (conformanceOwnerFailure !== null) {
-      const transition = transitionWorkItem(currentWorkItem, {
-        tag: "LIFECYCLE_ARTIFACT_CHANGED",
-        owner: conformanceOwnerFailure.owner,
-      });
+      const earlierOwner =
+        stageRank(conformanceOwnerFailure.owner) < stageRank(currentWorkItem.stage)
+          ? conformanceOwnerFailure.owner
+          : null;
       const evidence = [
         ...completionEvidence,
         writeStageEntryEvidence(runtime, currentRun, {
@@ -337,13 +343,18 @@ export const persistStageCompletionBatch = async (
         summary: conformanceOwnerFailure.summary,
         evidence,
       });
-      if (conformanceOwnerFailure.owner !== currentWorkItem.stage)
-        recordStageEntry(runtime, currentRun, currentWorkItem.stage, conformanceOwnerFailure.owner, {
+      if (earlierOwner !== null) {
+        recordStageEntry(runtime, currentRun, currentWorkItem.stage, earlierOwner, {
           tag: "CONFORMANCE_RETURN",
           failureEventId: failure.id,
           evidence,
         });
-      updateWorkItemLifecycle(runtime.database, workItem.id, transition);
+        updateWorkItemLifecycle(
+          runtime.database,
+          workItem.id,
+          transitionWorkItem(currentWorkItem, { tag: "CONFORMANCE_RETURN", owner: earlierOwner }),
+        );
+      }
       return {
         persisted,
         run: updateRun(runtime, run.id, {
@@ -354,10 +365,6 @@ export const persistStageCompletionBatch = async (
     }
 
     if (outputConformanceFailure !== null) {
-      const transition = transitionWorkItem(currentWorkItem, {
-        tag: "LIFECYCLE_ARTIFACT_CHANGED",
-        owner: completion.stage,
-      });
       appendRunEvent(runtime, run.id, {
         tag: "CONFORMANCE_FAILED",
         stage: run.stage,
@@ -365,7 +372,6 @@ export const persistStageCompletionBatch = async (
         summary: outputConformanceFailure,
         evidence: [],
       });
-      updateWorkItemLifecycle(runtime.database, workItem.id, transition);
       return {
         persisted,
         run: updateRun(runtime, run.id, {
@@ -376,10 +382,6 @@ export const persistStageCompletionBatch = async (
     }
 
     if (invalidR1Outcome) {
-      const transition = transitionWorkItem(currentWorkItem, {
-        tag: "LIFECYCLE_ARTIFACT_CHANGED",
-        owner: "R1",
-      });
       appendRunEvent(runtime, run.id, {
         tag: "CONFORMANCE_FAILED",
         stage: "R1",
@@ -387,7 +389,6 @@ export const persistStageCompletionBatch = async (
         summary: `R1 outcome ${completion.outcome} is invalid for schema ${workItem.schemaId}`,
         evidence: [],
       });
-      updateWorkItemLifecycle(runtime.database, workItem.id, transition);
       return {
         persisted,
         run: updateRun(runtime, run.id, {

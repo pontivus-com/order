@@ -3275,6 +3275,22 @@ describe("closed Workbench workflow-state kernel", () => {
       .toThrow(/earlier reached/);
     expect(() => transitionWorkItem(idea, { tag: "STAGE_RETURN", owner: "R1" }))
       .toThrow(/earlier reached/);
+    expect(transitionWorkItem(plan, { tag: "CONFORMANCE_RETURN", owner: "R2" }))
+      .toEqual({ stage: "R2", status: "ACTIVE", outcome: null });
+    expect(transitionWorkItem(WorkItemSchema.parse({ ...plan, stage: "R3" }), {
+      tag: "CONFORMANCE_RETURN", owner: "PLAN",
+    })).toEqual({ stage: "PLAN", status: "ACTIVE", outcome: null });
+    expect(() => transitionWorkItem(plan, { tag: "CONFORMANCE_RETURN", owner: "PLAN" }))
+      .toThrow(/proved earlier upstream owner/);
+    expect(() => transitionWorkItem(research, { tag: "CONFORMANCE_RETURN", owner: "R1" }))
+      .toThrow(/proved earlier upstream owner/);
+    expect(() => transitionWorkItem(WorkItemSchema.parse({ ...plan, status: "BLOCKED" }), {
+      tag: "CONFORMANCE_RETURN", owner: "R2",
+    })).toThrow(/ACTIVE stage/);
+    expect(() => transitionWorkItem(plan, { tag: "CONFORMANCE_RETURN", owner: "R3" }))
+      .toThrow(/proved earlier upstream owner/);
+    expect(transitionWorkItem(plan, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner: "PLAN" }))
+      .toEqual({ stage: "PLAN", status: "ACTIVE", outcome: null });
 
     expect(transitionWorkItem(research, { tag: "BLOCK_CURRENT_OWNER" })).toEqual({
       stage: "R1",
@@ -3322,6 +3338,10 @@ describe("closed Workbench workflow-state kernel", () => {
       status: "ACTIVE",
       outcome: null,
     });
+    expect(transitionWorkItem(awaiting, { tag: "STAGE_RETURN", owner: "R3" }))
+      .toEqual({ stage: "R3", status: "ACTIVE", outcome: null });
+    expect(() => transitionWorkItem(awaiting, { tag: "CONFORMANCE_RETURN", owner: "PLAN" }))
+      .toThrow(/ACTIVE stage/);
     expect(
       transitionWorkItem(awaiting, {
         tag: "RECONCILE_AUTHORITY",
@@ -3380,6 +3400,17 @@ describe("closed Workbench workflow-state kernel", () => {
         outcome: "ALREADY_SATISFIED",
       }),
     ).toThrow(/EXECUTION owner/);
+    expect(() => transitionWorkItem(execution, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner: "PLAN" }))
+      .toThrow(/not editable/);
+    expect(() => transitionWorkItem(execution, { tag: "CONFORMANCE_RETURN", owner: "PLAN" }))
+      .toThrow(/ACTIVE stage/);
+    expect(() => transitionWorkItem(execution, { tag: "STAGE_RETURN", owner: "PLAN" }))
+      .toThrow(/earlier reached/);
+    const complete = WorkItemSchema.parse({ ...execution, stage: "COMPLETE", status: "COMPLETE", outcome: "CANDIDATE_DONE" });
+    expect(transitionWorkItem(complete, { tag: "SOURCE_AUTHORITY_CHANGED" }))
+      .toEqual({ stage: "COMPLETE", status: "COMPLETE", outcome: "CANDIDATE_DONE" });
+    expect(() => transitionWorkItem(complete, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner: "PLAN" }))
+      .toThrow(/no mutable lifecycle owner/);
     expect(() =>
       transitionWorkItem(research, { tag: "SIGN_OFF" }),
     ).toThrow(/AWAITING_SIGNOFF/);

@@ -173,6 +173,7 @@ export type WorkItemTransitionCause =
   | Readonly<{ tag: "SOURCE_AUTHORITY_CHANGED" }>
   | Readonly<{ tag: "LIFECYCLE_ARTIFACT_CHANGED"; owner: UpstreamReturnStage }>
   | Readonly<{ tag: "STAGE_RETURN"; owner: UpstreamReturnStage }>
+  | Readonly<{ tag: "CONFORMANCE_RETURN"; owner: UpstreamReturnStage }>
   | Readonly<{ tag: "BLOCK_CURRENT_OWNER" }>
   | Readonly<{ tag: "RESUME_CURRENT_OWNER" }>
   | Readonly<{ tag: "SIGN_OFF" }>
@@ -224,8 +225,13 @@ export const transitionWorkItem = (
       return sourceChangeLifecycleState(workItem);
     case "LIFECYCLE_ARTIFACT_CHANGED":
       requireActiveOwner(workItem);
-      if (workItem.stage === "IDEA" || stageRank(cause.owner) > stageRank(workItem.stage)) {
-        throw new TypeError("lifecycle artifact owner has not been reached");
+      if (
+        (workItem.status !== "ACTIVE" && workItem.status !== "BLOCKED") ||
+        stageRank(workItem.stage) < stageRank("R1") ||
+        stageRank(workItem.stage) > stageRank("AWAITING_SIGNOFF") ||
+        stageRank(cause.owner) > stageRank(workItem.stage)
+      ) {
+        throw new TypeError("lifecycle artifact owner has not been reached or is not editable");
       }
       return lifecycleTuple(cause.owner, "ACTIVE", null);
     case "STAGE_RETURN":
@@ -236,6 +242,16 @@ export const transitionWorkItem = (
         stageRank(cause.owner) >= stageRank(workItem.stage)
       ) {
         throw new TypeError("STAGE_RETURN requires an earlier reached pre-signoff owner");
+      }
+      return lifecycleTuple(cause.owner, "ACTIVE", null);
+    case "CONFORMANCE_RETURN":
+      if (
+        workItem.status !== "ACTIVE" ||
+        stageRank(workItem.stage) <= stageRank("R1") ||
+        stageRank(workItem.stage) > stageRank("R3") ||
+        stageRank(cause.owner) >= stageRank(workItem.stage)
+      ) {
+        throw new TypeError("CONFORMANCE_RETURN requires the proved earlier upstream owner and ACTIVE stage");
       }
       return lifecycleTuple(cause.owner, "ACTIVE", null);
     case "BLOCK_CURRENT_OWNER":
