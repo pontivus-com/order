@@ -4362,14 +4362,12 @@ describe("closed Workbench workflow-state kernel", () => {
         artifactRefId: `artifact_${uuidB}`, saveRequestEventId: artifactRequest.id },
     });
     expect(stageEntryHead(workItem, [owner], [artifactRequest, artifactEntry])).toEqual(artifactEntry);
-    const sameArtifact = run(artifactEntry.id, 2, {
+    expect(() => run(artifactEntry.id, 2, {
       tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null, from: "PLAN", to: "DESIGN",
       cause: { tag: "ARTIFACT_CHANGED",
         priorArtifactRefId: `artifact_${uuidA}`, artifactRefId: `artifact_${uuidA}`,
         saveRequestEventId: artifactRequest.id },
-    });
-    expect(() => stageEntryHead(workItem, [owner], [artifactRequest, sameArtifact]))
-      .toThrow(/distinct editable identity/);
+    })).toThrow(/stage entry requires positive causal evidence/);
     expect(() => run(artifactEntry.id, 2, {
       tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null, from: "PLAN", to: "R3",
       cause: { tag: "ARTIFACT_CHANGED", priorArtifactRefId: `artifact_${uuidA}`,
