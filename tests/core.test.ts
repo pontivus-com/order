@@ -4370,13 +4370,11 @@ describe("closed Workbench workflow-state kernel", () => {
     });
     expect(() => stageEntryHead(workItem, [owner], [artifactRequest, sameArtifact]))
       .toThrow(/distinct editable identity/);
-    const unknownTarget = run(artifactEntry.id, 2, {
+    expect(() => run(artifactEntry.id, 2, {
       tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null, from: "PLAN", to: "R3",
       cause: { tag: "ARTIFACT_CHANGED", priorArtifactRefId: `artifact_${uuidA}`,
         artifactRefId: `artifact_${uuidB}`, saveRequestEventId: artifactRequest.id },
-    });
-    expect(() => stageEntryHead(workItem, [owner], [artifactRequest, unknownTarget]))
-      .toThrow(/distinct editable identity/);
+    })).toThrow(/stage entry requires positive causal evidence/);
   });
 
   it("validates conformance, explicit Return and classified signed causal entries", () => {
@@ -4457,12 +4455,12 @@ describe("closed Workbench workflow-state kernel", () => {
           approvalId: `approval_${uuidA}`, reason: "SPEC_INVALID",
           controllingRunEventId: null, candidateReviewEventId: null, evidence } },
     })])).toThrow(/classified owner/);
-    expect(() => stageEntryHead(item, [signedRun], [RunEventSchema.parse({
+    expect(() => RunEventSchema.parse({
       ...signed, event: { tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null,
         from: "EXECUTION", to: "PLAN", cause: { tag: "SIGNED_RETURN",
           approvalId: `approval_${uuidA}`, reason: "SPEC_INVALID",
           controllingRunEventId: null, candidateReviewEventId: null, evidence: [] } },
-    })])).toThrow(/controlling evidence/);
+    })).toThrow(/stage entry requires positive causal evidence/);
   });
 
   it("derives reached history only from actual canonical evidence", () => {

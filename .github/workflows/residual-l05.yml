@@ -1,4 +1,4 @@
-name: Temporary L-05 causal-entry and historical reach proof (canonical fixture fixes)
+name: Temporary L-05 causal-entry and historical reach proof (codec fixture fixes)
 on:
   push:
     branches: [release/v0.6.0]
