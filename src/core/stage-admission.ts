@@ -22,7 +22,7 @@ import {
   type WorkItemId,
   type WorkStage,
 } from "./contracts.ts";
-import { evaluateStageCompletion, preSignoffResumeOwnerIsAdmitted, stageRank } from "./lifecycle.ts";
+import { artifactReturnOwner, evaluateStageCompletion, preSignoffResumeOwnerIsAdmitted, stageRank } from "./lifecycle.ts";
 import { allowedR1CompletionsForSchema, prospectiveR1CompletionsForSchema } from "./work-item-source.ts";
 
 export type { UpstreamReturnStage } from "./contracts.ts";
@@ -1128,6 +1128,8 @@ export const stageEntryHead = (
 ): RunEvent | null => {
   const owned = new Map(runs.filter((run) => run.workItemId === workItem.id).map((run) => [run.id, run]));
   const history = events.filter((event) => owned.has(event.runId));
+  if (new Set(history.map((event) => event.id)).size !== history.length)
+    throw new TypeError("duplicate canonical RunEvent identity in stage entry history");
   const entries = new Map<RunEventId, RunEvent>();
   const children = new Map<RunEventId, RunEventId>();
   const roots: RunEvent[] = [];
@@ -1148,6 +1150,30 @@ export const stageEntryHead = (
         history.find(
           (candidate) => candidate.id === id && candidate.runId === event.runId && candidate.sequence < event.sequence,
         );
+      const priorSave = (id: RunEventId | null): RunEvent | null => {
+        if (id === null) return null;
+        const request = prior(id);
+        if (
+          request?.event.tag !== "STAGE_SAVE_REQUESTED" ||
+          request.event.entryEventId !== payload.previousEntryEventId ||
+          request.event.owningStage !== payload.from ||
+          request.event.baseSha256 === request.event.postimageSha256 ||
+          history.some(
+            (candidate) =>
+              candidate.runId === event.runId &&
+              candidate.sequence > request.sequence &&
+              candidate.sequence < event.sequence &&
+              (candidate.event.tag === "STAGE_SAVE_ABORTED"
+                ? candidate.event.requestEventId === id
+                : candidate.event.tag === "STAGE_ENTRY_RECORDED" &&
+                  (candidate.event.cause.tag === "SOURCE_CHANGED" ||
+                    candidate.event.cause.tag === "ARTIFACT_CHANGED") &&
+                  candidate.event.cause.saveRequestEventId === id),
+          )
+        )
+          throw new TypeError("stage entry lacks its exact unsettled Save request");
+        return request;
+      };
       if (cause.tag === "CONFORMANCE") {
         const completion = prior(cause.completionEventId);
         const proof = prior(cause.conformanceEventId);
@@ -1158,9 +1184,13 @@ export const stageEntryHead = (
           run.stage !== payload.from ||
           completion.event.completion.stage !== payload.from ||
           proof.event.stage !== payload.from ||
-          proof.sequence <= completion.sequence
+          proof.sequence <= completion.sequence ||
+          proof.event.contextHash !== run.contextHash ||
+          completion.event.artifactRefIds.length !== 1 ||
+          proof.event.outputArtifactRefIds.length !== 1 ||
+          completion.event.artifactRefIds[0] !== proof.event.outputArtifactRefIds[0]
         )
-          throw new TypeError("stage entry lacks its controlling completion and conformance");
+          throw new TypeError("stage entry lacks its exact controlling completion and conformance");
         const expected = evaluateStageCompletion(
           { stage: payload.from, schemaId: workItem.schemaId },
           completion.event.completion,
@@ -1176,7 +1206,10 @@ export const stageEntryHead = (
           run.role !== "STAGE" ||
           run.stage !== payload.from ||
           cause.evidence.length === 0 ||
-          payload.from === payload.to ||
+          stageRank(payload.to) >= stageRank(payload.from) ||
+          (failure.event.defectiveLayer !== null &&
+            artifactReturnOwner({ role: "VERIFICATION_MATERIAL", authorityLayer: failure.event.defectiveLayer }) !==
+              payload.to) ||
           !cause.evidence.every(
             (ref) =>
               failure.event.tag === "CONFORMANCE_FAILED" &&
@@ -1186,16 +1219,52 @@ export const stageEntryHead = (
           )
         )
           throw new TypeError("stage entry lacks its controlling upstream conformance failure");
+      } else if (cause.tag === "SOURCE_CHANGED") {
+        const request = priorSave(cause.saveRequestEventId);
+        if (
+          payload.to !== "R1" ||
+          cause.priorSourceSha256 === cause.sourceSha256 ||
+          (request !== null &&
+            (request.event.tag !== "STAGE_SAVE_REQUESTED" ||
+              request.event.target.tag !== "SOURCE" ||
+              request.event.baseSha256 !== cause.priorSourceSha256 ||
+              request.event.postimageSha256 !== cause.sourceSha256))
+        )
+          throw new TypeError("source entry lacks distinct changed source and exact Save custody");
+      } else if (cause.tag === "ARTIFACT_CHANGED") {
+        const request = priorSave(cause.saveRequestEventId);
+        if (
+          payload.to === "R3" ||
+          stageRank(payload.to) > stageRank(payload.from) ||
+          cause.priorArtifactRefId === cause.artifactRefId ||
+          (request !== null &&
+            (request.event.tag !== "STAGE_SAVE_REQUESTED" ||
+              request.event.target.tag !== "ARTIFACT" ||
+              request.event.target.artifactRefId !== cause.priorArtifactRefId))
+        )
+          throw new TypeError("artifact entry lacks distinct editable identity and exact Save custody");
       } else if (cause.tag === "AUTHORITY_CHANGED") {
-        if (cause.evidence.length === 0) throw new TypeError("authority entry requires immutable evidence");
+        if (cause.evidence.length === 0 || stageRank(payload.to) > stageRank(payload.from))
+          throw new TypeError("authority entry requires immutable earlier or same-owner evidence");
         if (cause.dispositionEventId !== null) {
           const disposition = history.find((candidate) => candidate.id === cause.dispositionEventId);
+          const created =
+            disposition?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
+              ? history.find(
+                  (candidate) =>
+                    candidate.id === disposition.event.proposalEventId &&
+                    candidate.runId === disposition.runId &&
+                    candidate.sequence < disposition.sequence &&
+                    candidate.event.tag === "ARTIFACT_PROPOSAL_CREATED",
+                )
+              : undefined;
           if (
             disposition?.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
             disposition.event.disposition !== "ADOPTED" ||
-            disposition.event.adoptedArtifactRefId === null
+            disposition.event.adoptedArtifactRefId === null ||
+            created === undefined
           )
-            throw new TypeError("authority entry requires exact adoption disposition");
+            throw new TypeError("authority entry requires exact same-WorkItem adoption disposition");
         }
       } else if (cause.tag === "RETURN") {
         const decision = prior(cause.decisionEventId);
@@ -1203,9 +1272,31 @@ export const stageEntryHead = (
           decision?.event.tag !== "STAGE_DECISION_RECORDED" ||
           decision.event.decision.tag !== "RETURN" ||
           decision.event.owningStage !== payload.from ||
-          decision.event.decision.returnTo !== payload.to
+          decision.event.decision.returnTo !== payload.to ||
+          stageRank(payload.to) >= stageRank(payload.from)
         )
-          throw new TypeError("stage entry does not bind the exact human Return");
+          throw new TypeError("stage entry does not bind the exact earlier human Return");
+      } else if (cause.tag === "SIGNED_RETURN") {
+        const planReason =
+          cause.reason === "SPEC_INVALID" ||
+          cause.reason === "SCOPE_BREACH" ||
+          cause.reason === "EXHAUSTED_ENTITLEMENT" ||
+          cause.reason === "CANDIDATE_PROOF_UNAVAILABLE" ||
+          cause.reason === "NO_OP_CHALLENGE";
+        const controlling =
+          cause.controllingRunEventId === null
+            ? null
+            : history.find((candidate) => candidate.id === cause.controllingRunEventId);
+        if (
+          (payload.from !== "EXECUTION" && payload.from !== "AWAITING_ACCEPTANCE") ||
+          stageRank(payload.to) >= stageRank("AWAITING_SIGNOFF") ||
+          (planReason && payload.to !== "PLAN") ||
+          (cause.reason === "GOVERNANCE_BREACH" && payload.to !== "DESIGN") ||
+          (cause.reason === "SOURCE_AUTHORITY_CHANGED" && payload.to !== "R1") ||
+          (cause.controllingRunEventId !== null && controlling === undefined) ||
+          (controlling === null && cause.candidateReviewEventId === null && cause.evidence.length === 0)
+        )
+          throw new TypeError("signed entry lacks exact classified owner and controlling evidence");
       }
       if (entries.has(event.id)) throw new TypeError("duplicate stage entry identity");
       entries.set(event.id, event);

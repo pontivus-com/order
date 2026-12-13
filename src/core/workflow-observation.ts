@@ -29,6 +29,7 @@ import {
   type ProposalDecision,
   type RecoveryDisposition,
   type StageRunInteraction,
+  stageEntryHead,
   unresolvedInputRequests,
 } from "./stage-admission.ts";
 
@@ -133,7 +134,15 @@ export const deriveReachedStages = (
   approvals: readonly Approval[],
   reviewEvents: readonly CandidateReviewEvent[] = [],
 ): ReadonlySet<WorkStage> => {
+  // Validate the entire retained causal chain before projecting any historical reach.
+  stageEntryHead(workItem, runs, events);
   const reached = new Set<WorkStage>(["IDEA", workItem.stage]);
+  const owned = new Set(runs.filter((run) => run.workItemId === workItem.id).map((run) => run.id));
+  for (const entry of events) {
+    if (!owned.has(entry.runId) || entry.event.tag !== "STAGE_ENTRY_RECORDED") continue;
+    reached.add(entry.event.from);
+    reached.add(entry.event.to);
+  }
   for (const run of runs) {
     if (run.workItemId !== workItem.id) continue;
     reached.add(run.stage);

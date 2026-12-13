@@ -479,7 +479,10 @@ export const WorkItemWorkspace = ({
           ? explicitMaterial.runId
           : null;
 
-  const reachedStages = deriveReachedStages(workItem, runs, allRunEvents, artifacts, qaApprovals, allReviewEvents);
+  const reachedStages =
+    runsQuery.isSuccess && runEventQueries.every((query) => query.isSuccess)
+      ? deriveReachedStages(workItem, runs, allRunEvents, artifacts, qaApprovals, allReviewEvents)
+      : new Set<WorkItem["stage"]>(["IDEA", workItem.stage]);
 
   const selectedStepState = workflowStepState(workItem, reachedStages, selectedStep);
 

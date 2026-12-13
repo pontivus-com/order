@@ -123,6 +123,7 @@ import {
   stageRunInteraction,
   stageReturnIsAdmitted,
   stageDecisionIsAdmitted,
+  stageEntryHead,
   type StageDecisionInput,
   validateStageProviderTurn,
 } from "../src/core/stage-admission.ts";
@@ -4307,6 +4308,144 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(artifactHasCurrentStageConformance(current, [], paired)).toBe(false);
     expect(artifactHasCurrentStageConformance(current, [{ ...run, status: "FAILED" }], paired)).toBe(false);
     expect(artifactHasCurrentStageConformance(current, [{ ...run, workItemId: `work_${uuidB}` }], paired)).toBe(false);
+  });
+
+  it("validates exact causal Save custody and distinct historical entry material", () => {
+    const workItem = WorkItemSchema.parse({ ...baseWorkItem(), stage: "R1" });
+    const owner = stageRun("COMPLETED", "PLAN");
+    const run = (id: string, sequence: number, payload: RunEvent["event"]): RunEvent =>
+      RunEventSchema.parse({
+        id, runId: owner.id, sequence, occurredAt: "2026-11-11T03:30:00.000Z", event: payload,
+      });
+    const request = run("event_11111111-1111-4111-8111-111111111111", 1, {
+      tag: "STAGE_SAVE_REQUESTED", entryEventId: null, owningStage: "PLAN",
+      target: { tag: "SOURCE" }, baseSha256: hashA, postimageSha256: hashB,
+      expectedRunId: owner.id, expectedRunEventSequence: 0, discardProposalEventId: null,
+    });
+    const source = run("event_22222222-2222-4222-8222-222222222222", 2, {
+      tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null, from: "PLAN", to: "R1",
+      cause: { tag: "SOURCE_CHANGED", priorSourceSha256: hashA, sourceSha256: hashB,
+        saveRequestEventId: request.id },
+    });
+    expect(stageEntryHead(workItem, [owner], [request, source])).toEqual(source);
+    const reach = deriveReachedStages(workItem, [owner], [request, source], [], []);
+    expect(reach.has("PLAN")).toBe(true);
+    expect(reach.has("R1")).toBe(true);
+    expect(() => stageEntryHead(workItem, [owner], [request, source, source]))
+      .toThrow(/duplicate canonical RunEvent identity/);
+    const changed = (cause: Extract<RunEvent["event"], { tag: "STAGE_ENTRY_RECORDED" }>["cause"]) =>
+      run(source.id, 2, { ...source.event, cause });
+    expect(() => stageEntryHead(workItem, [owner], [request, changed({
+      tag: "SOURCE_CHANGED", priorSourceSha256: hashA, sourceSha256: hashA, saveRequestEventId: request.id,
+    })])).toThrow(/distinct changed source/);
+    expect(() => stageEntryHead(workItem, [owner], [request, changed({
+      tag: "SOURCE_CHANGED", priorSourceSha256: hashB, sourceSha256: hashA, saveRequestEventId: request.id,
+    })])).toThrow(/exact Save custody/);
+    const mismatchedRequest = run(request.id, 1, {
+      ...request.event, target: { tag: "ARTIFACT", artifactRefId: `artifact_${uuidA}` },
+    });
+    expect(() => stageEntryHead(workItem, [owner], [mismatchedRequest, source]))
+      .toThrow(/exact Save custody/);
+    const aborted = run("event_33333333-3333-4333-8333-333333333333", 2, {
+      tag: "STAGE_SAVE_ABORTED", requestEventId: request.id,
+    });
+    expect(() => stageEntryHead(workItem, [owner], [request, aborted, { ...source, sequence: 3 }]))
+      .toThrow(/exact unsettled Save request/);
+    const artifactRequest = run(request.id, 1, {
+      ...request.event, target: { tag: "ARTIFACT", artifactRefId: `artifact_${uuidA}` },
+    });
+    const artifactEntry = run(source.id, 2, {
+      tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null, from: "PLAN", to: "DESIGN",
+      cause: { tag: "ARTIFACT_CHANGED", priorArtifactRefId: `artifact_${uuidA}`,
+        artifactRefId: `artifact_${uuidB}`, saveRequestEventId: artifactRequest.id },
+    });
+    expect(stageEntryHead(workItem, [owner], [artifactRequest, artifactEntry])).toEqual(artifactEntry);
+    const sameArtifact = run(artifactEntry.id, 2, {
+      ...artifactEntry.event, cause: { tag: "ARTIFACT_CHANGED",
+        priorArtifactRefId: `artifact_${uuidA}`, artifactRefId: `artifact_${uuidA}`,
+        saveRequestEventId: artifactRequest.id },
+    });
+    expect(() => stageEntryHead(workItem, [owner], [artifactRequest, sameArtifact]))
+      .toThrow(/distinct editable identity/);
+    const unknownTarget = run(artifactEntry.id, 2, {
+      ...artifactEntry.event, to: "R3",
+    });
+    expect(() => stageEntryHead(workItem, [owner], [artifactRequest, unknownTarget]))
+      .toThrow(/distinct editable identity/);
+  });
+
+  it("validates conformance, explicit Return and classified signed causal entries", () => {
+    const item = WorkItemSchema.parse({ ...baseWorkItem(), stage: "R2" });
+    const owner = stageRun("COMPLETED", "R2");
+    const entry = (id: string, sequence: number, payload: RunEvent["event"]): RunEvent =>
+      RunEventSchema.parse({
+        id, runId: owner.id, sequence, occurredAt: "2026-11-11T03:30:00.000Z", event: payload,
+      });
+    const completion = entry("event_11111111-1111-4111-8111-111111111111", 1, {
+      tag: "STAGE_COMPLETED", completion: { stage: "R2", outcome: "ACCEPTED" },
+      artifactRefIds: [`artifact_${uuidA}`],
+    });
+    const conformance = entry("event_22222222-2222-4222-8222-222222222222", 2, {
+      tag: "CONFORMANCE_PASSED", stage: "R2", contextHash: owner.contextHash,
+      outputArtifactRefIds: [`artifact_${uuidA}`], evidence: [],
+    });
+    const promotion = entry("event_33333333-3333-4333-8333-333333333333", 3, {
+      tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null, from: "R2", to: "DESIGN",
+      cause: { tag: "CONFORMANCE", completionEventId: completion.id,
+        conformanceEventId: conformance.id },
+    });
+    expect(stageEntryHead(item, [owner], [completion, conformance, promotion])).toEqual(promotion);
+    expect(deriveReachedStages(item, [owner], [completion, conformance, promotion], [], []).has("DESIGN"))
+      .toBe(true);
+    expect(() => stageEntryHead(item, [owner], [completion, { ...conformance,
+      event: { ...conformance.event, outputArtifactRefIds: [`artifact_${uuidB}`] } }, promotion]))
+      .toThrow(/exact controlling completion and conformance/);
+    const decision = entry(completion.id, 1, {
+      tag: "STAGE_DECISION_RECORDED", owningStage: "R2",
+      decision: { tag: "RETURN", returnTo: "R1", reason: "Earlier Research evidence" },
+    });
+    const human = entry(promotion.id, 2, {
+      tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null, from: "R2", to: "R1",
+      cause: { tag: "RETURN", decisionEventId: decision.id },
+    });
+    expect(stageEntryHead(item, [owner], [decision, human])).toEqual(human);
+    expect(() => stageEntryHead(item, [owner], [decision, {
+      ...human, event: { ...human.event, to: "PLAN" },
+    }])).toThrow(/exact earlier human Return/);
+    const evidence = [{ relativePath: "stage-entry/stale-proof.json", sha256: hashA,
+      mediaType: "application/json" as const }];
+    const failingRun = stageRun("BLOCKED", "R3");
+    const failure = RunEventSchema.parse({
+      id: decision.id, runId: failingRun.id, sequence: 1, occurredAt: decision.occurredAt,
+      event: { tag: "CONFORMANCE_FAILED", stage: "R3", defectiveLayer: "P7",
+        summary: "Proved upstream PLAN defect", evidence },
+    });
+    const upstream = RunEventSchema.parse({
+      id: human.id, runId: failingRun.id, sequence: 2, occurredAt: human.occurredAt,
+      event: { tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null,
+        from: "R3", to: "PLAN", cause: { tag: "CONFORMANCE_RETURN",
+          failureEventId: failure.id, evidence } },
+    });
+    expect(stageEntryHead(item, [failingRun], [failure, upstream])).toEqual(upstream);
+    expect(() => stageEntryHead(item, [failingRun], [failure, {
+      ...upstream, event: { ...upstream.event, to: "R2" },
+    }])).toThrow(/upstream conformance failure/);
+    const signedRun = RunSchema.parse({ ...baseRun(), stage: "EXECUTION", role: "REVIEWER",
+      status: "COMPLETED", endedAt: "2026-11-11T03:31:00.000Z" });
+    const signed = RunEventSchema.parse({
+      id: human.id, runId: signedRun.id, sequence: 1, occurredAt: human.occurredAt,
+      event: { tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null,
+        from: "EXECUTION", to: "PLAN", cause: { tag: "SIGNED_RETURN",
+          approvalId: `approval_${uuidA}`, reason: "SPEC_INVALID",
+          controllingRunEventId: null, candidateReviewEventId: null, evidence } },
+    });
+    expect(stageEntryHead(item, [signedRun], [signed])).toEqual(signed);
+    expect(() => stageEntryHead(item, [signedRun], [{ ...signed,
+      event: { ...signed.event, to: "R2" },
+    }])).toThrow(/classified owner/);
+    expect(() => stageEntryHead(item, [signedRun], [{ ...signed,
+      event: { ...signed.event, cause: { ...signed.event.cause, evidence: [] } },
+    }])).toThrow(/controlling evidence/);
   });
 
   it("derives reached history only from actual canonical evidence", () => {
