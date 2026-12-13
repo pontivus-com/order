@@ -44,6 +44,14 @@ jobs:
 
       - name: Install locked dependencies
         run: bun ci
-      - name: Focused lifecycle and provider grammar proof
-        run: node node_modules/vitest/vitest.mjs run tests/core.test.ts -t '(routes every lifecycle mutation through the closed transition-cause language|derives PROCESSING, OPEN, REQUIRED_INPUT and CLOSED from canonical Run history|rejects contradictory STAGE provider-result batches before persistence)
- --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+      - name: Focused lifecycle proof
+        run: node node_modules/vitest/vitest.mjs run tests/core.test.ts -t 'routes every lifecycle mutation through the closed transition-cause language' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+      - name: Focused stage interaction proof
+        run: node node_modules/vitest/vitest.mjs run tests/core.test.ts -t 'derives PROCESSING, OPEN, REQUIRED_INPUT and CLOSED from canonical Run history' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+      - name: Focused provider grammar proof
+        run: node node_modules/vitest/vitest.mjs run tests/core.test.ts -t 'rejects contradictory STAGE provider-result batches before persistence' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+      - name: Type and style checks
+        run: |
+          node node_modules/typescript/bin/tsc --noEmit
+          bun run format:check
+          bun run lint
