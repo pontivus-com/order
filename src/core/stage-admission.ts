@@ -449,9 +449,11 @@ export const stageDecisionInputForCurrent = (
   reachedStages: ReadonlySet<WorkStage> | readonly WorkStage[],
 ): StageDecisionInput | null => {
   const stage = workItem.stage === "AWAITING_SIGNOFF" ? "R3" : workItem.stage;
-  if (stage !== "R1" && stage !== "R2" && stage !== "DESIGN" && stage !== "PLAN" && stage !== "R3")
-    return null;
-  const own = orderedEvents(run, events.filter((event) => event.runId === run.id));
+  if (stage !== "R1" && stage !== "R2" && stage !== "DESIGN" && stage !== "PLAN" && stage !== "R3") return null;
+  const own = orderedEvents(
+    run,
+    events.filter((event) => event.runId === run.id),
+  );
   const proposed = own.findLast((event) => event.event.tag === "STAGE_OUTCOME_PROPOSED");
   const decision = own.findLast((event) => event.event.tag === "STAGE_DECISION_RECORDED");
   return {
@@ -655,7 +657,10 @@ export const currentProposedStageDecision = (
   input: StageDecisionInput,
 ): Extract<StageDecision, { tag: "ACCEPT" }> | null => {
   if (input.completion === null) return null;
-  const own = orderedEvents(input.run, input.events.filter((event) => event.runId === input.run.id));
+  const own = orderedEvents(
+    input.run,
+    input.events.filter((event) => event.runId === input.run.id),
+  );
   const proposed = own.findLast((event) => event.event.tag === "STAGE_OUTCOME_PROPOSED");
   if (proposed?.event.tag !== "STAGE_OUTCOME_PROPOSED") return null;
   const head = currentUnacceptedDraftHead(input.draftInput);

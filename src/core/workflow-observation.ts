@@ -583,11 +583,9 @@ export const deriveCurrentAttention = (
   if (input.workItem.status === "BLOCKED" || input.executionOwner.tag === "BLOCKED_TASK") return "BLOCKER";
   if (input.currentness.tag === "STALE") return "STALE_AUTHORITY";
   if (input.workItem.stage !== "AWAITING_ACCEPTANCE") {
-    if (input.stageInteraction?.tag === "REQUIRED_INPUT" && input.recovery.tag === "NONE")
-      return "REQUIRED_INPUT";
+    if (input.stageInteraction?.tag === "REQUIRED_INPUT" && input.recovery.tag === "NONE") return "REQUIRED_INPUT";
     if (input.proposal.tag === "ADOPTION_IN_PROGRESS") return "PROPOSAL_ADOPTION";
-    if (input.stageInteraction?.tag === "PROCESSING" && input.recovery.tag === "NONE")
-      return "PROCESSING";
+    if (input.stageInteraction?.tag === "PROCESSING" && input.recovery.tag === "NONE") return "PROCESSING";
     if (input.stageDecisionInput !== null && input.stageDecisionInput !== undefined) {
       try {
         if (currentProposedStageDecision(input.stageDecisionInput) !== null) return "PROPOSAL_DECISION";
@@ -605,7 +603,8 @@ export const deriveCurrentAttention = (
               input.proposal,
               head.proposal.id,
             )
-          ) return "PROPOSAL_DECISION";
+          )
+            return "PROPOSAL_DECISION";
         }
       } catch {
         // Incoherent or incomplete draft/Run evidence never admits a decision.
