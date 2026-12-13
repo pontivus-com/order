@@ -1,9 +1,10 @@
-name: Temporary L-10 productive proposal first-divergence diagnostic
+name: Temporary L-10 productive proposal reach-consistency qualification
 on:
   push:
     branches: [release/v0.6.0]
     paths:
       - .github/workflows/residual-l10.yml
+      - ui/src/WorkItemWorkspace.tsx
 permissions:
   contents: read
 jobs:
