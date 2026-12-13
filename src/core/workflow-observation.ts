@@ -460,13 +460,11 @@ export const deriveRecoveryDisposition = (
   workItem: WorkItem,
   runs: readonly Run[],
   currentness: MaterialCurrentness,
-  continuationRequired = false,
 ): RecoveryDisposition => {
   if (currentness.tag === "STALE") return { tag: "RECONCILE_AUTHORITY" };
   if (workItem.stage === "AWAITING_ACCEPTANCE") return { tag: "NONE" };
   if (preSignoffResumeOwnerIsAdmitted(workItem) || (workItem.stage === "EXECUTION" && workItem.status === "BLOCKED"))
     return { tag: "RESUME_CURRENT_OWNER" };
-  if (continuationRequired) return { tag: "CONTINUE_CURRENT_STAGE" };
   const latest = latestCurrentStageRun(workItem, runs);
   if (latest !== null && workItem.status === "ACTIVE" && (latest.status === "FAILED" || latest.status === "BLOCKED")) {
     return { tag: "RETRY_CURRENT_STAGE" };
@@ -605,7 +603,6 @@ const railMarkerForCurrent = (
     attention === "MUTATION_CONFLICT" ||
     recovery.tag === "RETRY_CURRENT_STAGE" ||
     recovery.tag === "START_NEW_STAGE_ATTEMPT" ||
-    recovery.tag === "CONTINUE_CURRENT_STAGE" ||
     recovery.tag === "RESUME_CURRENT_OWNER" ||
     recovery.tag === "RECONCILE_AUTHORITY"
   )

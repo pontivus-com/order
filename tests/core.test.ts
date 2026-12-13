@@ -3431,6 +3431,11 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(() => stageRunInteraction(running, [message, started]))
       .toThrow(/strictly ordered/);
     expect(stageRunInteraction(running, [started, message])).toEqual({ tag: "OPEN" });
+    const noFinalOutcome = RunEventSchema.parse({
+      ...message,
+      event: { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } },
+    });
+    expect(stageRunInteraction(running, [started, noFinalOutcome])).toEqual({ tag: "PROCESSING" });
     expect(stageRunInputIsAdmitted(running, [started], null)).toBe(false);
     expect(stageRunInputIsAdmitted(running, [started, message], null)).toBe(true);
     expect(stageRunInputIsAdmitted(running, [started, message], started.id)).toBe(false);
@@ -3461,12 +3466,14 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(stageRunInputIsAdmitted(waiting, [started, request], request.id)).toBe(true);
     expect(stageRunInputIsAdmitted(waiting, [started, request], null)).toBe(false);
     const owner = WorkItemSchema.parse({ ...baseWorkItem(), id: running.workItemId, stage: "R1" });
-    expect(ordinaryStageStartIsAdmitted(owner, [])).toBe(true);
+    expect(ordinaryStageStartIsAdmitted(owner, [])).toBe(false);
+    expect(ordinaryStageStartIsAdmitted({ ...owner, stage: "IDEA" }, [])).toBe(true);
     expect(ordinaryStageStartIsAdmitted(owner, [running])).toBe(false);
     expect(stageRecoveryStartIsAdmitted(owner, [waiting], { tag: "REQUIRED_INPUT", requestEventId: request.id },
-      { tag: "NONE" }, { tag: "CONTINUE_CURRENT_STAGE" }, { tag: "CURRENT" })).toBe(true);
+      { tag: "NONE" }, { tag: "NONE" }, { tag: "CURRENT" })).toBe(false);
+    expect(stagePredecessorInteractionIsAdmitted(waiting, { tag: "REQUIRED_INPUT", requestEventId: request.id }, true)).toBe(true);
     expect(stageRecoveryStartIsAdmitted(owner, [waiting], { tag: "REQUIRED_INPUT", requestEventId: request.id },
-      { tag: "NONE" }, { tag: "CONTINUE_CURRENT_STAGE" }, { tag: "STALE", owner: "R1" })).toBe(false);
+      { tag: "NONE" }, { tag: "NONE" }, { tag: "STALE", owner: "R1" })).toBe(false);
     const required = stageRunInteraction(waiting, [started, request]);
     expect(authorityReturnIsAdmitted(owner, [waiting], {tag:"NONE"}, required, false)).toBe(true);
     expect(authorityReturnIsAdmitted(owner, [waiting], {tag:"NONE"}, required, true)).toBe(false);
@@ -4688,7 +4695,7 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(deriveCurrentAttention({ ...baseInput, currentness: stale, recovery: reconcile,
       proposal: { tag: "ADOPTION_IN_PROGRESS", proposalEventId: requestEventId } })).toBe("PROPOSAL_ADOPTION");
     expect(deriveCurrentAttention({ ...baseInput, stageInteraction: { tag: "REQUIRED_INPUT", requestEventId },
-      recovery: { tag: "CONTINUE_CURRENT_STAGE" } })).toBe("RECOVERY");
+      recovery: { tag: "NONE" } })).toBe("REQUIRED_INPUT");
     const reached = deriveReachedStages(active, [], [], [], []);
     for (const item of cases) {
       const attention = deriveCurrentAttention(item.input);

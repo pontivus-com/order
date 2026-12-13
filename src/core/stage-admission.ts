@@ -42,7 +42,6 @@ export type RecoveryDisposition =
   | Readonly<{ tag: "NONE" }>
   | Readonly<{ tag: "RETRY_CURRENT_STAGE" }>
   | Readonly<{ tag: "START_NEW_STAGE_ATTEMPT" }>
-  | Readonly<{ tag: "CONTINUE_CURRENT_STAGE" }>
   | Readonly<{ tag: "RESUME_CURRENT_OWNER" }>
   | Readonly<{ tag: "RECONCILE_AUTHORITY" }>;
 
@@ -1490,7 +1489,7 @@ export const stageRecoveryStartIsAdmitted = (
     return false;
   if (recovery.tag === "START_NEW_STAGE_ATTEMPT")
     return stagePredecessorInteractionIsAdmitted(predecessor, interaction, false);
-  if (recovery.tag === "RETRY_CURRENT_STAGE" || recovery.tag === "CONTINUE_CURRENT_STAGE")
+  if (recovery.tag === "RETRY_CURRENT_STAGE")
     return stagePredecessorInteractionIsAdmitted(predecessor, interaction, true);
   return false;
 };
@@ -1554,9 +1553,7 @@ export const selectAdmittedStartCommand = (
   if (input.recovery.tag === "START_NEW_STAGE_ATTEMPT" || predecessor.status === "CANCELLED")
     return { mode: "INTERACTIVE", expectedTerminalRunId: predecessor.id };
   if (
-    input.recovery.tag === "RETRY_CURRENT_STAGE" ||
-    input.recovery.tag === "CONTINUE_CURRENT_STAGE" ||
-    activeLifecycleRun(predecessor)
+    input.recovery.tag === "RETRY_CURRENT_STAGE"
   ) {
     const adopted = input.events.findLast(
       (event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && event.event.disposition === "ADOPTED",
