@@ -625,8 +625,14 @@ export const stageReturnIsAdmitted = (
   if (decision.reason.trim().length === 0) return false;
   if (unresolvedStageSaveRequest(input.events) !== null) return false;
   if (deriveProposalDecision(input.draftInput).tag === "ADOPTION_IN_PROGRESS") return false;
-  if (input.workItem.stage === "AWAITING_SIGNOFF")
-    return input.workItem.status === "ACTIVE" && input.run.status === "COMPLETED";
+  if (input.workItem.stage === "AWAITING_SIGNOFF") {
+    const completion = admittedStageCompletion(input.workItem.id, input.run, input.events);
+    return (
+      input.workItem.status === "ACTIVE" &&
+      completion?.completion.stage === "R3" &&
+      completion.completion.outcome === "READY_FOR_SIGNOFF"
+    );
+  }
   const pending = unconsumedStageDecisionEntry(input);
   if (pending !== null)
     return (

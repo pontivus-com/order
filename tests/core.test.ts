@@ -3473,11 +3473,27 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(stageReturnIsAdmitted(input(workItem, run, [started, accepted]), decision)).toBe(false);
     const terminalR3 = stageRun("COMPLETED", "R3");
     const signoff = WorkItemSchema.parse({ ...workItem, stage: "AWAITING_SIGNOFF" });
-    expect(stageReturnIsAdmitted(input(signoff, terminalR3, [stageStarted(terminalR3)]), {
+    const r3Start = stageStarted(terminalR3);
+    const artifactRefId = `artifact_${uuidA}` as ArtifactRef["id"];
+    const r3Completion = RunEventSchema.parse({
+      id: `event_${uuidB}`, runId: terminalR3.id, sequence: 2, occurredAt: "2026-11-11T03:30:01.000Z",
+      event: { tag: "STAGE_COMPLETED", completion: { stage: "R3", outcome: "READY_FOR_SIGNOFF" },
+        artifactRefIds: [artifactRefId] },
+    });
+    const r3Conformance = RunEventSchema.parse({
+      id: `event_${uuidC}`, runId: terminalR3.id, sequence: 3, occurredAt: "2026-11-11T03:30:02.000Z",
+      event: { tag: "CONFORMANCE_PASSED", stage: "R3", outputArtifactRefIds: [artifactRefId],
+        contextHash: terminalR3.contextHash, evidence: [] },
+    });
+    const r3Proof = [r3Start, r3Completion, r3Conformance];
+    expect(stageReturnIsAdmitted(input(signoff, terminalR3, r3Proof), {
       tag: "RETURN", returnTo: "PLAN", reason: "Return to implementation planning",
     })).toBe(true);
+    expect(stageReturnIsAdmitted(input(signoff, terminalR3, [r3Start]), {
+      tag: "RETURN", returnTo: "PLAN", reason: "No completed R3 proof",
+    })).toBe(false);
     expect(stageReturnIsAdmitted(input({ ...signoff, status: "BLOCKED" }, terminalR3,
-      [stageStarted(terminalR3)]), decision)).toBe(false);
+      r3Proof), decision)).toBe(false);
 
     const predecessor = stageRun("CANCELLED", "PLAN");
     const predecessorStart = stageStarted(predecessor);

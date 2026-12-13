@@ -39,7 +39,11 @@ jobs:
           bun ci
       - name: Install Chromium for focused UI contract
         run: node node_modules/playwright/cli.js install chromium
-      - name: TypeScript and focused current Return rendering
+      - name: Exact R3 signoff completion and admission proof
         run: |
           node node_modules/typescript/bin/tsc --noEmit
-          node node_modules/vitest/vitest.mjs run tests/workbench-browser.test.ts -t 'WF-T03 current settled Return keeps the one typed decision and moves ownership upstream' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+          bun run format:check
+          bun run lint
+          node node_modules/vitest/vitest.mjs run tests/core.test.ts -t 'admits human Return only for exact settled, held, pending-entry and sign-off owners' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+      - name: Rendered signoff Return
+        run: node node_modules/vitest/vitest.mjs run tests/workbench-browser.test.ts -t 'WF-T03 signoff Return binds exact terminal R3 completion and preserves signoff' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
