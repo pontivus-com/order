@@ -69,8 +69,15 @@ export const reconcileWorkItemAuthority = (
     if (acceptance === undefined) return reconcileWorkItemAuthorityUnlocked(runtime, workItemId, expectedOwner);
     const { expectedApprovalId, expectedReviewSequence } = acceptance;
     const status = getWorkItem(runtime, workItemId).status;
-    if (status !== "ACTIVE" && status !== "BLOCKED") throw new TypeError("Acceptance authority return owner is not active or held");
-    const before = requireCurrentAcceptanceIdentity(runtime, workItemId, expectedApprovalId, expectedReviewSequence, status);
+    if (status !== "ACTIVE" && status !== "BLOCKED")
+      throw new TypeError("Acceptance authority return owner is not active or held");
+    const before = requireCurrentAcceptanceIdentity(
+      runtime,
+      workItemId,
+      expectedApprovalId,
+      expectedReviewSequence,
+      status,
+    );
     if (runtime.schedulerStopped || !acceptanceEffectsDrained(runtime, before))
       throw new TypeError("Acceptance authority return requires drained effects");
     const beforeEvents = before.runs.flatMap((run) => listRunEvents(runtime, run.id));
@@ -89,7 +96,13 @@ export const reconcileWorkItemAuthority = (
       throw new TypeError("signed material authority is current");
     }
     return withTransaction(runtime.database, () => {
-      const current = requireCurrentAcceptanceIdentity(runtime, workItemId, expectedApprovalId, expectedReviewSequence, status);
+      const current = requireCurrentAcceptanceIdentity(
+        runtime,
+        workItemId,
+        expectedApprovalId,
+        expectedReviewSequence,
+        status,
+      );
       if (
         canonicalJson(current) !== canonicalJson(before) ||
         canonicalJson(current.runs.flatMap((run) => listRunEvents(runtime, run.id))) !== canonicalJson(beforeEvents) ||

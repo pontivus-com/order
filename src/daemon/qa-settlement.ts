@@ -63,7 +63,8 @@ export const requestAcceptanceReanalysis = (
 ): Promise<CandidateReviewEvent> =>
   withWorkItemOperatorMutation(runtime, workItemId, async () => {
     const status = getWorkItem(runtime, workItemId).status;
-    if (status !== "ACTIVE" && status !== "BLOCKED") throw new TypeError("Acceptance reanalysis owner is not active or held");
+    if (status !== "ACTIVE" && status !== "BLOCKED")
+      throw new TypeError("Acceptance reanalysis owner is not active or held");
     const identity = requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, expectedReviewSequence, status);
     if (runtime.schedulerStopped || !acceptanceEffectsDrained(runtime, identity))
       throw new TypeError("Acceptance reanalysis requires drained effects");

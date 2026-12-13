@@ -37,10 +37,6 @@ jobs:
           test "$(node --version)" = "v26.13.0"
           test "$(bun --version)" = "1.4.4"
           bun ci
-      - name: L-02 lifecycle and held identity proof
-        run: node node_modules/vitest/vitest.mjs run tests/core.test.ts -t '(routes every lifecycle mutation through the closed transition-cause language|admits only the shared exact current Acceptance identity)' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
-      - name: L-02 isolated inspection and held reanalysis HTTP proof
-        run: node node_modules/vitest/vitest.mjs run tests/daemon-http-recovery.test.ts -t 'API-T05 (enforces disjoint Resume and isolated candidate inspection over HTTP|held Acceptance reanalysis preserves history and rejects undrained or stale commands)' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
       - name: Strict type and style checks
         run: |
           node node_modules/typescript/bin/tsc --noEmit

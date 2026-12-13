@@ -286,16 +286,14 @@ export const transitionWorkItem = (
           stageRank(cause.owner) < stageRank(workItem.stage)
         : workItem.stage === "AWAITING_SIGNOFF"
           ? workItem.status === "ACTIVE"
-          : workItem.stage === "AWAITING_ACCEPTANCE" &&
-            (workItem.status === "ACTIVE" || workItem.status === "BLOCKED");
+          : workItem.stage === "AWAITING_ACCEPTANCE" && (workItem.status === "ACTIVE" || workItem.status === "BLOCKED");
       if (!allowed) throw new TypeError("RECONCILE_AUTHORITY requires the exact earlier stale owner");
       return lifecycleTuple(cause.owner, "ACTIVE", null);
     }
     case "EXECUTION_RETURN":
       if (
         (workItem.status !== "ACTIVE" && workItem.status !== "BLOCKED") ||
-        (workItem.stage !== "EXECUTION" &&
-          !(workItem.stage === "AWAITING_ACCEPTANCE" && cause.owner === "PLAN"))
+        (workItem.stage !== "EXECUTION" && !(workItem.stage === "AWAITING_ACCEPTANCE" && cause.owner === "PLAN"))
       ) {
         throw new TypeError("EXECUTION_RETURN requires active/blocked EXECUTION owner or Acceptance PLAN return");
       }

@@ -87,7 +87,10 @@ export const requireCurrentAcceptanceIdentity = (
       runs,
     );
     const rows = taskRowsForApproval(runtime, approvalId);
-    if (rows.length === 0 || rows.some((value) => value.state !== "CANDIDATE_DONE" && value.state !== "ALREADY_SATISFIED"))
+    if (
+      rows.length === 0 ||
+      rows.some((value) => value.state !== "CANDIDATE_DONE" && value.state !== "ALREADY_SATISFIED")
+    )
       throw new TypeError("held Acceptance signed task state is incoherent");
     return { workItem, approval, history: held, runs, rows };
   }

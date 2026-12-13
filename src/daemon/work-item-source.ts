@@ -436,7 +436,8 @@ export const reconcileAcceptanceSource = (
 ): Promise<WorkItemSourceReconciliation> =>
   withWorkItemOperatorMutation(runtime, workItemId, async () => {
     const status = loadWorkItem(runtime.database, workItemId).status;
-    if (status !== "ACTIVE" && status !== "BLOCKED") throw new TypeError("Acceptance source return owner is not active or held");
+    if (status !== "ACTIVE" && status !== "BLOCKED")
+      throw new TypeError("Acceptance source return owner is not active or held");
     const requireIdentity = () => {
       const workItem = loadWorkItem(runtime.database, workItemId);
       const admission = status === "BLOCKED" ? admitHeldAcceptanceIdentity : admitCurrentAcceptanceIdentity;
