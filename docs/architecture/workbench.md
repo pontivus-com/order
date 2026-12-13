@@ -156,7 +156,7 @@ The accepted `HUMAN_INPUT_RECEIVED` event resolves the required request before t
 
 Reached history is derived, not separately persisted.
 
-A browser-safe pure function in `src/core/lifecycle.ts` consumes canonical `WorkItem`, `Run[]`, relevant `RunEvent[]`, admitted `Approval[]`, `ExecutionTask[]` and admitted review events, and returns the reached `WorkStage` set.
+The existing browser-safe pure reached-history owner consumes canonical `WorkItem`, `Run[]`, relevant `RunEvent[]`, admitted `Approval[]`, signed execution entry evidence and admitted review events, and returns the reached `WorkStage` set.
 
 The derivation uses evidence of actual entry:
 
@@ -1584,7 +1584,7 @@ Retain all provider-native V2 shapes. Extend the existing shell boundary with be
 
 ### `src/daemon/execution.ts` / `src/daemon/coordinator.ts`
 
-Factor exact current-task start from global task discovery while preserving the same post-signoff task/Run reaction loop. The manual WorkItem/task command creates exactly the submitted canonical current task Run and immediately hands that already-running task to the existing coordinator loop asynchronously. Global automatic scheduling uses the current admission/refill law in GW-DOC-CANONICAL-CONTRACTS §23. Resume consumes P6 §18's exact current-owner admission; it does not reconcile source implicitly. Every lifecycle return remains routed through core lifecycle policy.
+Automatic current-task admission and refill use GW-DOC-CANONICAL-CONTRACTS §23 and the existing post-signoff task/Run reaction loop. No routine manual WorkItem/task Start command. Resume consumes P6 §18's exact current-owner admission; it does not reconcile source implicitly. Every lifecycle return remains routed through core lifecycle policy.
 
 ### `ui/src/ActivityWorkspace.tsx` / dialogue adapters
 

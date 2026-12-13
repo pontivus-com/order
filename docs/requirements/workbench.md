@@ -167,7 +167,7 @@ The observable workflow language is closed. Every Workbench workflow condition i
 | material currentness | `CURRENT | STALE(owner)` | whether currently judged lifecycle/approval/execution authority is still current relative to its canonical dependencies; the human-readable cause comes from the owning canonical diagnostic/classification |
 | execution owner | `NONE | CURRENT_TASK(task) | BLOCKED_TASK(task)` | exact task that currently owns Implementation progress/attention |
 | validation boundary | `NONE | PASSED_THROUGH(Vn) | FAILED_AT(Vn, classification) | COMPLETE` | latest durable post-signoff validation boundary for the current task/candidate |
-| recovery route | `NONE | RETRY_CURRENT_STAGE | RESUME_CURRENT_OWNER | RECONCILE_AUTHORITY` | the single operator-facing recovery route, if any, for the current condition; automatic execution remediation/replacement remains execution policy and appears as ordinary processing/Run state |
+| recovery route | `NONE | RETRY_CURRENT_STAGE | START_NEW_STAGE_ATTEMPT | RESUME_CURRENT_OWNER | RECONCILE_AUTHORITY` | the single operator-facing recovery route, if any, for the current condition; automatic execution remediation/replacement remains execution policy and appears as ordinary processing/Run state |
 | observation coherence | `COHERENT | CONVERGING` | whether the browser has one self-consistent canonical observation or is waiting for dependent canonical facts to catch up |
 | QA decision | derived from exact current Approval/candidate members and ordered review events | automatic processing, exact held recovery, stale return or historical inspection; no persisted status |
 | current attention | the closed categories in §21.9 | the one current workflow condition/action that must dominate presentation |
@@ -1197,68 +1197,27 @@ The canonical cross-step lifecycle transition relation is owned by `GW-DOC-WORK-
 
 ### 21.1 Pre-signoff step interaction statechart
 
-Research, Requirements, Solution design and Implementation plan use the same interaction statechart. Readiness uses the same Run interaction semantics when an actual Run/input interaction exists, while retaining its Review-class presentation hierarchy.
+Research, Requirements, Solution design and Implementation plan share this interaction statechart. Readiness shares its Run interaction semantics when dialogue is applicable, retaining independent Review presentation. GW-DOC-WORK-LIFECYCLE §2.2 owns destinations; P6 §§10–12/18/21 own entry, command and custody.
 
 ```text
-                         Start current stage Run
-        +--------------------------------------------------+
-        |                                                  v
-+------------------+                                 +-------------+
-| READY / NO       |                                 | PROCESSING  |
-| ACTIVE RUN       |                                 | provider    |
-+------------------+                                 | turn active |
-        ^                                             +------+------+ 
-        |                                                    |
-        |                                                    | turn settles with no
-        |                                                    | controlling event
-        |                                                    v
-        |                                             +-------------+
-        |                              free-form input | OPEN FOR    |
-        |                         +--------------------+ CONTINUATION|
-        |                         |                    +------+------+ 
-        |                         |                           |
-        |                         |                           | current proposal
-        |                         |                           | Adopt / Reject
-        |                         |                           v
-        |                         |                    +-------------+
-        |                         +--------------------| OPEN FOR    |
-        |                                              | CONTINUATION|
-        |                                              +-------------+
-        |
-        |                  exact answer
-        |              +------------------+
-        |              |                  v
-        |       +------+--------+      +-------------+
-        |       | REQUIRED      |      | PROCESSING  |
-        |       | HUMAN INPUT   |      +-------------+
-        |       +---------------+
-        |
-        | explicit Resume after blocker resolved
-        |
-+-------+----------+       provider/invocation failure       +-------------+
-| BLOCKED          |<----------------------------------------| PROCESSING  |
-| same stage       |   only when failure class is blocker    +-------------+
-+------------------+                                          |
-                                                              | provider failure
-                                                              v
-                                                        +-------------+
-                                                        | FAILED RUN  |
-                                                        | same stage  |
-                                                        +------+------+
-                                                               |
-                                                               | Start a new Run if
-                                                               | still eligible
-                                                               +-------------> PROCESSING
-
-PROCESSING -- HUMAN_INPUT_REQUESTED --> REQUIRED HUMAN INPUT
-PROCESSING -- STAGE_BLOCKED ---------> BLOCKED / same lifecycle stage
-PROCESSING -- accepted STAGE_COMPLETED + conformance --> canonical transition
-PROCESSING -- Cancel ----------------> CANCELLED Run / same stage
-OPEN       -- Cancel ----------------> CANCELLED Run / same stage
-REQUIRED   -- Cancel ----------------> CANCELLED Run / same stage
+IDEA / ACTIVE -- explicit Start Research --> R1 entry
+entitled stage entry -- internal admission --> PROCESSING
+PROCESSING -- substantive settled continuation --> OPEN
+PROCESSING -- exact question Q --> REQUIRED INPUT(Q)
+REQUIRED INPUT(Q) -- exact answer Q --> PROCESSING
+OPEN -- free-form input with substantive anchor --> PROCESSING
+OPEN -- exact typed outcome + human ACCEPT --> internal publication /
+       unchanged-byte proof / conformance --> canonical transition
+PROCESSING -- conformant accepted completion --> canonical transition
+settled pre-signoff owner -- admitted human Return --> reached earlier owner
+PROCESSING / OPEN / REQUIRED INPUT -- admitted Cancel --> CANCELLED Run
+PROCESSING -- STAGE_BLOCKED --> same owner / BLOCKED
+PROCESSING -- invocation/result failure --> FAILED Run / same owner
+actual failed admission or terminal attempt -- exact governed recovery --> PROCESSING
+actual resolved blocker -- exact Resume --> admitted continuation or owner review
 ```
 
-`FAILED` and `CANCELLED` above are terminal conditions of the prior Run, not new WorkItem lifecycle stages. If the WorkItem remains ACTIVE and the stage is still current, a retry is a new Run with normal admission and a fresh turn.
+A current draft is material alongside dialogue, not an extra interaction state or an Adopt/Reject gate (§§6/21.4). Ordinary linked replacement, accepted-output conformance and successor admission are internal. FAILED and CANCELLED are prior Run conditions, not lifecycle stages. Linked Retry or deliberate independent Start new attempt after actual failure/cancellation, and exact Resume after a resolved blocker, use §21.9 and P6 §18. Independent Start requires confirmation and exact terminal predecessor; it never substitutes for pending entry or unfinished durable acceptance.
 
 ### 21.2 Provider-turn closure law
 
@@ -1266,7 +1225,7 @@ Each STAGE provider turn has exactly one controlling outcome.
 
 | Controlling outcome | Required provider/coordinator fact | Resulting interaction condition |
 |---|---|---|
-| open continuation | no required-input, block or completion control event | OPEN FOR CONTINUATION |
+| open continuation | substantive settled agent message, with no required-input, block or completion control event | OPEN FOR CONTINUATION |
 | required input | exactly one `HUMAN_INPUT_REQUESTED` | REQUIRED HUMAN INPUT |
 | stage blocked | exactly one `STAGE_BLOCKED` | Run terminal BLOCKED; WorkItem remains at same stage / BLOCKED |
 | outcome proposed | exact `STAGE_OUTCOME_PROPOSED` | OPEN; no promotion |
@@ -1436,6 +1395,7 @@ Recovery is likewise closed. A current failure/block/currentness condition resol
 
 - `NONE`;
 - `RETRY_CURRENT_STAGE`;
+- `START_NEW_STAGE_ATTEMPT`;
 - `RESUME_CURRENT_OWNER`;
 - `RECONCILE_AUTHORITY`;
 
@@ -1443,7 +1403,7 @@ For QA actual stale authority takes precedence over unavailable proof. Material 
 
 Automatic post-signoff replacement/remediation is not a Workbench recovery route. It remains governed by the execution policy; while it is running the Workbench observes canonical processing/Run state. A classified upstream return changes the canonical lifecycle owner and therefore does not remain as a separate recovery disposition.
 
-A generic Resume/Retry button is not a substitute for deriving the exact recovery route.
+Linked Retry and deliberate independent Start new attempt bind the exact eligible predecessor under P6 §18. Ordinary linked material/session continuation is internal and does not project a recovery route. A generic Resume/Retry button is not a substitute for deriving the exact recovery route.
 
 ### 21.10 Execution-state projection
 
