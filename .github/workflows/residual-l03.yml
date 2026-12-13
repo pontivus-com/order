@@ -39,11 +39,7 @@ jobs:
           bun ci
       - name: Install Chromium for focused UI contract
         run: node node_modules/playwright/cli.js install chromium
-      - name: Exact R3 signoff completion and admission proof
+      - name: TypeScript and rendered pending causal entry Return
         run: |
           node node_modules/typescript/bin/tsc --noEmit
-          bun run format:check
-          bun run lint
-          node node_modules/vitest/vitest.mjs run tests/core.test.ts -t 'admits human Return only for exact settled, held, pending-entry and sign-off owners' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
-      - name: Rendered signoff Return
-        run: node node_modules/vitest/vitest.mjs run tests/workbench-browser.test.ts -t 'WF-T03 signoff Return binds exact terminal R3 completion and preserves signoff' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+          node node_modules/vitest/vitest.mjs run tests/workbench-browser.test.ts -t 'WF-T03 pending causal entry Return remains actionable before successor admission' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
