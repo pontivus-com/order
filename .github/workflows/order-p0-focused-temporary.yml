@@ -73,6 +73,8 @@ jobs:
       - name: Install pinned Playwright Chromium
         run: node node_modules/@playwright/test/cli.js install --with-deps chromium
       - name: Focused real HTTP and provider PV-PROPOSAL certification
+        env:
+          ORDER_REQUIRED_CANDIDATE_SHA: ${{ github.sha }}
         run: |
           bun tests/run-required-verification.ts --case \
             tests/productive-certification.test.ts \
