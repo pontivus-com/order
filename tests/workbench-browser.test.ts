@@ -937,7 +937,7 @@ describe("U2 reported Workbench browser regressions", () => {
     let admitted = false, startCount = 0, historyObserved = false, releaseHistory = false;
     let eligibilityMode: "failed" | "stale" | "current" = "failed";
     let accepts = 0, accepted: RunEvent | null = null;
-    let required: RunEvent | null = null, inputs = 0;
+    let inputs = 0;
     const itemPath = "/api/work-items/" + workId;
     try {
       await page.route("**/api/**", async route => {
@@ -977,10 +977,8 @@ describe("U2 reported Workbench browser regressions", () => {
           body = accepted;
         } else if (path === "/api/runs/" + run.id + "/input" && request.method() === "POST") {
           inputs += 1;
-          const submitted = request.postDataJSON();
-          expect(submitted.requestEventId).toBe(required?.id);
-          expect(submitted.text).toBe("Continuing after acceptance");
-          body = append({ tag: "HUMAN_INPUT_RECEIVED", requestEventId: submitted.requestEventId, text: submitted.text });
+          await refused();
+          return;
         } else if (request.method() !== "GET") throw new Error("Unexpected mutation " + path);
         await route.fulfill({ json: body });
       });
@@ -1019,16 +1017,16 @@ describe("U2 reported Workbench browser regressions", () => {
       // next-stage Start or a second disposition for the same draft identity.
       expect(await page.getByRole("button", { name: "Start Requirements", exact: true }).count()).toBe(0);
       expect(await page.getByRole("button", { name: "Adopt", exact: true }).count()).toBe(0);
-      // A linked required-input question restores the composer without a
-      // separate Continue command; the answer is bound to its exact request.
-      required = append({ tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Any final note?" });
-      liveRun = RunSchema.parse({ ...run, status: "WAITING_FOR_INPUT" });
-      const continued = page.getByPlaceholder("Answer and continue");
-      await continued.waitFor();
-      await expect.poll(() => continued.isEnabled(), { timeout: 10000 }).toBe(true);
-      await continued.fill("Continuing after acceptance");
-      await page.getByRole("button", { name: "Send", exact: true }).click();
-      await expect.poll(() => inputs, { timeout: 10000 }).toBe(1);
+      // ACCEPT is an already-consumed human decision, not permission for
+      // another ordinary input, Cancel or independent stage Start. The domain
+      // test covers the refused same-decision provider question directly.
+      await expect.poll(() => page.getByRole("button", { name: "Cancel current activity", exact: true }).count(), {
+        timeout: 10000,
+      }).toBe(0);
+      const send = page.getByRole("button", { name: "Send", exact: true });
+      expect((await send.count()) === 0 || !(await send.isEnabled())).toBe(true);
+      expect(inputs).toBe(0);
+      expect(accepts).toBe(1);
       expect(startCount).toBe(1);
       expect(errors).toEqual([]);
     } finally { /* shared page released in afterAll */ }
