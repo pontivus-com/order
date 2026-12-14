@@ -147,7 +147,14 @@ export const PreSignoffStageWorkspace = ({
   const items: RelatedMaterialItem[] = [
     ...stageRuns.map((run) => ({
       id: `run-${run.id}`,
-      label: `Attempt ${run.attempt}`,
+      label: runEvents.some(
+        (event) =>
+          event.runId === run.id &&
+          event.event.tag === "STAGE_STARTED" &&
+          event.event.acceptedDecisionEventId !== undefined,
+      )
+        ? `Accepted conformance · Run ${run.attempt}`
+        : `Attempt ${run.attempt}`,
       description: new Date(run.startedAt).toLocaleString(),
       statusLabel: runStatusLabel(run.status),
       selected: material.kind === "STAGE_RUN" && material.runId === run.id,

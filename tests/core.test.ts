@@ -130,6 +130,7 @@ import {
   stageEntryHead,
   stageEntryProjectionReady,
   type StageDecisionInput,
+  unfinishedAcceptedStageDecision,
   validateStageProviderTurn,
 } from "../src/core/stage-admission.ts";
 import {
@@ -3743,21 +3744,21 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(ordinaryStageStartIsAdmitted({ ...owner, stage: "IDEA" }, [])).toBe(true);
     expect(ordinaryStageStartIsAdmitted(owner, [running])).toBe(false);
     expect(stageRecoveryStartIsAdmitted(owner, [waiting], { tag: "REQUIRED_INPUT", requestEventId: request.id },
-      { tag: "NONE" }, { tag: "NONE" }, { tag: "CURRENT" })).toBe(false);
+      { tag: "NONE" }, { tag: "NONE" }, { tag: "CURRENT" }, [started, request])).toBe(false);
     expect(stagePredecessorInteractionIsAdmitted(waiting, { tag: "REQUIRED_INPUT", requestEventId: request.id }, true)).toBe(true);
     expect(stageRecoveryStartIsAdmitted(owner, [waiting], { tag: "REQUIRED_INPUT", requestEventId: request.id },
-      { tag: "NONE" }, { tag: "NONE" }, { tag: "STALE", owner: "R1" })).toBe(false);
+      { tag: "NONE" }, { tag: "NONE" }, { tag: "STALE", owner: "R1" }, [started, request])).toBe(false);
     const required = stageRunInteraction(waiting, [started, request]);
     expect(authorityReturnIsAdmitted(owner, [waiting], {tag:"NONE"}, required, false)).toBe(true);
     expect(authorityReturnIsAdmitted(owner, [waiting], {tag:"NONE"}, required, true)).toBe(false);
     for (const status of ["FAILED", "BLOCKED", "CANCELLED"] as const) {
       const terminal = stageRun(status);
-      const recovery = deriveRecoveryDisposition(owner, [terminal], {tag:"CURRENT"});
+      const recovery = deriveRecoveryDisposition(owner, [terminal], {tag:"CURRENT"}, []);
       expect(ordinaryStageStartIsAdmitted(owner, [terminal])).toBe(false);
       expect(stagePredecessorInteractionIsAdmitted(terminal, {tag:"CLOSED"}, false)).toBe(true);
       expect(stagePredecessorInteractionIsAdmitted(terminal, {tag:"CLOSED"}, true)).toBe(status !== "CANCELLED");
-      expect(stageRecoveryStartIsAdmitted(owner, [terminal], {tag:"CLOSED"}, {tag:"NONE"}, recovery, {tag:"CURRENT"})).toBe(true);
-      expect(stageRecoveryStartIsAdmitted(owner, [terminal], {tag:"CLOSED"}, {tag:"PENDING",proposalEventId:request.id}, recovery, {tag:"CURRENT"})).toBe(false);
+      expect(stageRecoveryStartIsAdmitted(owner, [terminal], {tag:"CLOSED"}, {tag:"NONE"}, recovery, {tag:"CURRENT"}, [])).toBe(true);
+      expect(stageRecoveryStartIsAdmitted(owner, [terminal], {tag:"CLOSED"}, {tag:"PENDING",proposalEventId:request.id}, recovery, {tag:"CURRENT"}, [])).toBe(false);
     }
     expect(stagePredecessorInteractionIsAdmitted(running, {tag:"OPEN"}, false)).toBe(false);
     const failed = stageRun("FAILED");
@@ -4341,6 +4342,107 @@ describe("closed Workbench workflow-state kernel", () => {
     });
     expect(stageRunCancellationIsAdmitted(run, [started, proposal, disposition])).toBe(true);
     expect(authorityReturnIsAdmitted(owner, [run], deriveProposalDecision(decisionInput([started, proposal, disposition])), { tag: "OPEN" }, false)).toBe(true);
+  });
+
+  it("P0 accepted conformance cannot be cancelled or replaced by independent Research", () => {
+    const owner = baseWorkItem();
+    const original = stageRun("CANCELLED");
+    const conformance = RunSchema.parse({
+      ...stageRun("RUNNING", "R1", 2),
+      id: `run_${uuidC}`,
+      startedAt: "2026-11-11T03:32:00.000Z",
+    });
+    const started = RunEventSchema.parse({
+      ...stageStarted(original),
+      event: {
+        tag: "STAGE_STARTED",
+        stage: "R1",
+        mode: "INTERACTIVE",
+        contextHash: original.contextHash,
+        entryEventId: `event_${uuidA}`,
+        initialEntry: true,
+      },
+    });
+    const outcome = RunEventSchema.parse({
+      id: `event_${uuidB}`,
+      runId: original.id,
+      sequence: 2,
+      occurredAt: "2026-11-11T03:30:20.000Z",
+      event: { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } },
+    });
+    const artifactId = `artifact_${uuidA}`;
+    const accepted = RunEventSchema.parse({
+      id: `event_${uuidC}`,
+      runId: original.id,
+      sequence: 3,
+      occurredAt: "2026-11-11T03:30:21.000Z",
+      event: {
+        tag: "STAGE_DECISION_RECORDED",
+        owningStage: "R1",
+        decision: { tag: "ACCEPT", outcomeEventId: outcome.id, target: { tag: "ARTIFACT", artifactRefId: artifactId } },
+      },
+    });
+    const conformanceStart = RunEventSchema.parse({
+      id: `event_${uuidD}`,
+      runId: conformance.id,
+      sequence: 1,
+      occurredAt: "2026-11-11T03:32:00.000Z",
+      event: {
+        tag: "STAGE_STARTED",
+        stage: "R1",
+        mode: "INTERACTIVE",
+        contextHash: conformance.contextHash,
+        entryEventId: started.id,
+        initialEntry: false,
+        continuedFromRunId: original.id,
+        acceptedDecisionEventId: accepted.id,
+      },
+    });
+    const history = [started, outcome, accepted, conformanceStart];
+    const input = { workItemId: owner.id, stage: "R1" as const, runs: [original, conformance], events: history };
+    expect(unfinishedAcceptedStageDecision(input)?.id).toBe(accepted.id);
+    expect(stageRunCancellationIsAdmitted(conformance, [conformanceStart], input)).toBe(false);
+    expect(stageRunInputRefusal(conformance, [conformanceStart], null, input)).toMatch(/accepted stage conformance/);
+
+    const cancelled = RunSchema.parse({ ...conformance, status: "CANCELLED",
+      endedAt: "2026-11-11T03:33:00.000Z" });
+    const cancelledRuns = [original, cancelled];
+    const cancelledInput = { ...input, runs: cancelledRuns };
+    expect(unfinishedAcceptedStageDecision(cancelledInput)?.id).toBe(accepted.id);
+    const recovery = deriveRecoveryDisposition(owner, cancelledRuns, { tag: "CURRENT" }, history);
+    expect(recovery).toEqual({ tag: "RETRY_CURRENT_STAGE" });
+    expect(stageRecoveryStartIsAdmitted(
+      owner, cancelledRuns, { tag: "CLOSED" }, { tag: "NONE" }, recovery, { tag: "CURRENT" }, history,
+    )).toBe(true);
+    const commandInput = {
+      workItem: owner, runs: cancelledRuns, events: history, recovery,
+      interaction: { tag: "CLOSED" as const }, proposal: { tag: "NONE" as const },
+      currentness: { tag: "CURRENT" as const }, independentPredecessor: null,
+    };
+    expect(selectAdmittedStartCommand(commandInput)).toEqual({
+      mode: "INTERACTIVE", continueFromRunId: cancelled.id, expectedAdoptedArtifactRefId: artifactId,
+    });
+    expect(selectAdmittedStartCommand({ ...commandInput, independentPredecessor: cancelled.id })).toBeNull();
+
+    const completed = RunSchema.parse({ ...cancelled, status: "COMPLETED" });
+    const completedEvents = [
+      ...history,
+      RunEventSchema.parse({
+        id: `event_55555555-5555-4555-8555-555555555555`,
+        runId: conformance.id, sequence: 2, occurredAt: "2026-11-11T03:32:30.000Z",
+        event: { tag: "STAGE_COMPLETED",
+          completion: { stage: "R1", outcome: "CONFIRMED" }, artifactRefIds: [artifactId] },
+      }),
+      RunEventSchema.parse({
+        id: `event_66666666-6666-4666-8666-666666666666`,
+        runId: conformance.id, sequence: 3, occurredAt: "2026-11-11T03:32:31.000Z",
+        event: { tag: "CONFORMANCE_PASSED", stage: "R1",
+          outputArtifactRefIds: [artifactId], contextHash: conformance.contextHash, evidence: [] },
+      }),
+    ];
+    expect(unfinishedAcceptedStageDecision({
+      ...input, runs: [original, completed], events: completedEvents,
+    })).toBeNull();
   });
 
   it("derives lifecycle material maturity only from canonical facts", () => {
@@ -5296,15 +5398,16 @@ describe("closed Workbench workflow-state kernel", () => {
         WorkItemSchema.parse({ ...active, status: "BLOCKED" }),
         [],
         current,
+        [],
       ),
     ).toEqual({ tag: "RESUME_CURRENT_OWNER" });
-    expect(deriveRecoveryDisposition(active, [], current)).toEqual({
+    expect(deriveRecoveryDisposition(active, [], current, [])).toEqual({
       tag: "NONE",
     });
-    expect(deriveRecoveryDisposition(active, [stageRun("BLOCKED")], current)).toEqual({
+    expect(deriveRecoveryDisposition(active, [stageRun("BLOCKED")], current, [])).toEqual({
       tag: "RETRY_CURRENT_STAGE",
     });
-    expect(deriveRecoveryDisposition(active, [stageRun("CANCELLED")], current)).toEqual({
+    expect(deriveRecoveryDisposition(active, [stageRun("CANCELLED")], current, [])).toEqual({
       tag: "START_NEW_STAGE_ATTEMPT",
     });
   });
@@ -5313,7 +5416,7 @@ describe("closed Workbench workflow-state kernel", () => {
     const active = baseWorkItem();
     const failed = stageRun("FAILED");
     const currentness = normalizeMaterialCurrentness(true, []);
-    const recovery = deriveRecoveryDisposition(active, [failed], currentness);
+    const recovery = deriveRecoveryDisposition(active, [failed], currentness, []);
     expect(recovery).toEqual({ tag: "RETRY_CURRENT_STAGE" });
 
     const attention = deriveCurrentAttention({
@@ -5518,7 +5621,7 @@ describe("closed Workbench workflow-state kernel", () => {
 
     const staleCurrentness = normalizeMaterialCurrentness(false, ["PLAN", "R2"]);
     expect(staleCurrentness).toEqual({ tag: "STALE", owner: "R2" });
-    const staleRecovery = deriveRecoveryDisposition(active, [], staleCurrentness);
+    const staleRecovery = deriveRecoveryDisposition(active, [], staleCurrentness, []);
     expect(staleRecovery).toEqual({ tag: "RECONCILE_AUTHORITY" });
     const staleAttention = deriveCurrentAttention({
       workItem: active,

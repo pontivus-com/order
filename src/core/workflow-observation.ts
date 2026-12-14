@@ -16,13 +16,12 @@ import type {
   RunEvent,
   RunEventPayload,
   RunId,
-  StageCompletion,
   UpstreamReturnStage,
   ValidationStage,
   WorkItem,
   WorkStage,
 } from "./contracts.ts";
-import { earliestStage, preSignoffResumeOwnerIsAdmitted, stageOrder, stageRank } from "./lifecycle.ts";
+import { earliestStage, preSignoffResumeOwnerIsAdmitted, stageCompletionDestination, stageOrder, stageRank } from "./lifecycle.ts";
 import {
   admittedStageCompletion,
   currentProposedStageDecision,
@@ -34,6 +33,7 @@ import {
   type StageDecisionInput,
   stageEntryHead,
   stageProposalDecisionIsCurrent,
+  unfinishedAcceptedDecisionForWorkItem,
   unresolvedInputRequests,
 } from "./stage-admission.ts";
 
@@ -97,31 +97,6 @@ export type ExecutionTaskStateObservation = Readonly<{
   latestRunId: RunId | null;
 }>;
 
-const completionDestination = (completion: StageCompletion): WorkStage => {
-  switch (completion.stage) {
-    case "R1":
-      return completion.outcome === "CONFIRMED" ? "R2" : "COMPLETE";
-    case "R2":
-      return "DESIGN";
-    case "DESIGN":
-      return "PLAN";
-    case "PLAN":
-      return "R3";
-    case "R3":
-      switch (completion.outcome) {
-        case "READY_FOR_SIGNOFF":
-          return "AWAITING_SIGNOFF";
-        case "RETURN_TO_RESEARCH":
-          return "R1";
-        case "RETURN_TO_REQUIREMENTS":
-          return "R2";
-        case "RETURN_TO_DESIGN":
-          return "DESIGN";
-        case "RETURN_TO_PLAN":
-          return "PLAN";
-      }
-  }
-};
 const artifactOwnerStage = (artifact: ArtifactRef): WorkStage | null =>
   artifact.role === "R1" ||
   artifact.role === "R2" ||
@@ -167,7 +142,7 @@ export const deriveReachedStages = (
   }
   for (const run of runs) {
     const completion = admittedStageCompletion(workItem.id, run, events);
-    if (completion !== null) reached.add(completionDestination(completion.completion));
+    if (completion !== null) reached.add(stageCompletionDestination(completion.completion));
   }
   const admittedApprovals = approvals.filter((approval) => approval.workItemId === workItem.id);
   if (admittedApprovals.length > 0) {
@@ -483,12 +458,29 @@ export const deriveRecoveryDisposition = (
   workItem: WorkItem,
   runs: readonly Run[],
   currentness: MaterialCurrentness,
+  events: readonly RunEvent[],
 ): RecoveryDisposition => {
   if (currentness.tag === "STALE") return { tag: "RECONCILE_AUTHORITY" };
   if (workItem.stage === "AWAITING_ACCEPTANCE") return { tag: "NONE" };
   if (preSignoffResumeOwnerIsAdmitted(workItem) || (workItem.stage === "EXECUTION" && workItem.status === "BLOCKED"))
     return { tag: "RESUME_CURRENT_OWNER" };
   const latest = latestCurrentStageRun(workItem, runs);
+  let accepted: RunEvent | null;
+  try {
+    accepted = unfinishedAcceptedDecisionForWorkItem(workItem, runs, events);
+  } catch {
+    // Ambiguous accepted history cannot authorize an independent attempt.
+    // The caller observes the exact coherence error separately.
+    return { tag: "NONE" };
+  }
+  if (
+    accepted !== null &&
+    latest !== null &&
+    workItem.status === "ACTIVE" &&
+    (latest.status === "FAILED" || latest.status === "BLOCKED" || latest.status === "CANCELLED")
+  ) {
+    return { tag: "RETRY_CURRENT_STAGE" };
+  }
   if (latest !== null && workItem.status === "ACTIVE" && (latest.status === "FAILED" || latest.status === "BLOCKED")) {
     return { tag: "RETRY_CURRENT_STAGE" };
   }

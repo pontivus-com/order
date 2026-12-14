@@ -36,6 +36,7 @@ import {
   stageRunInputRefusal,
   stageRunInteraction,
   stageStartOwnerIsAdmitted,
+  unfinishedAcceptedDecisionForWorkItem,
   validateStageProviderTurn,
 } from "../core/stage-admission";
 import { workItemKindForSchema } from "../core/work-item-source.ts";
@@ -672,7 +673,24 @@ const assertPredecessorInteraction = (
     stageTurnWasUninvoked(context.runtime, candidate, uninvoked)
   )
     return;
-  if (!stagePredecessorInteractionIsAdmitted(candidate, stageRunInteraction(candidate, events), context.linked))
+  const interaction = stageRunInteraction(candidate, events);
+  const owner = getWorkItem(context.runtime, context.workItemId);
+  const runs = listRuns(context.runtime, context.workItemId);
+  const accepted = unfinishedAcceptedDecisionForWorkItem(
+    owner,
+    runs,
+    runs.flatMap((run) => listRunEvents(context.runtime, run.id)),
+  );
+  const started = events.find((event) => event.event.tag === "STAGE_STARTED");
+  const acceptedCancelledPredecessor =
+    context.linked &&
+    candidate.status === "CANCELLED" &&
+    interaction.tag === "CLOSED" &&
+    accepted !== null &&
+    accepted.id === context.acceptedDecisionEventId &&
+    (candidate.id === accepted.runId ||
+      (started?.event.tag === "STAGE_STARTED" && started.event.acceptedDecisionEventId === accepted.id));
+  if (!acceptedCancelledPredecessor && !stagePredecessorInteractionIsAdmitted(candidate, interaction, context.linked))
     throw new TypeError(
       context.linked
         ? "stage Continue requires a settled OPEN or REQUIRED_INPUT predecessor"
@@ -1427,10 +1445,16 @@ const linkedContinuationCommand = (
 };
 
 const acceptedIdForRun = (runtime: CoordinatorRuntime, run: Run): RunEventId | null => {
+  const owner = getWorkItem(runtime, run.workItemId);
+  const runs = listRuns(runtime, owner.id);
+  const accepted = unfinishedAcceptedDecisionForWorkItem(
+    owner,
+    runs,
+    runs.flatMap((member) => listRunEvents(runtime, member.id)),
+  );
   const start = listRunEvents(runtime, run.id).find((event) => event.event.tag === "STAGE_STARTED");
-  return start?.event.tag === "STAGE_STARTED" && "acceptedDecisionEventId" in start.event
-    ? (start.event.acceptedDecisionEventId ?? null)
-    : null;
+  if (start?.event.tag !== "STAGE_STARTED" || accepted === null) return null;
+  return run.id === accepted.runId || start.event.acceptedDecisionEventId === accepted.id ? accepted.id : null;
 };
 
 export const resumeStageContinuation = (
@@ -1615,6 +1639,28 @@ export const recoverStageContinuation = (runtime: CoordinatorRuntime, workItemId
     ) {
       return continueAcceptedStageUnlocked(runtime, decision);
     }
+    // A previously cancelled accepted conformance is an unfinished durable
+    // decision, not permission to begin independent Research. Once physical
+    // effects are drained, re-enter the same exact accepted lineage.
+    const runs = listRuns(runtime, workItemId);
+    const accepted = unfinishedAcceptedDecisionForWorkItem(
+      owner,
+      runs,
+      runs.flatMap((member) => listRunEvents(runtime, member.id)),
+    );
+    if (run.status === "CANCELLED" && accepted !== null && acceptedIdForRun(runtime, run) === accepted.id) {
+      try {
+        return await startStageRunUnlocked(
+          runtime,
+          workItemId,
+          linkedContinuationCommand(runtime, run, accepted.id),
+          accepted.id,
+        );
+      } catch (error) {
+        recordContinuationHold(runtime, owner, accepted, { tag: "ACCEPT", decisionEventId: accepted.id }, error);
+        return null;
+      }
+    }
     const resumed = stageContinuationHold(runtime, owner, true);
     if (!activeRunStatuses.has(run.status) && resumed?.event.operation.tag !== "LINKED") return null;
     if (resumed !== null && resumed.runId !== run.id) throw new TypeError("resumed continuation predecessor changed");
@@ -1670,8 +1716,22 @@ export const startStageRun = (
       !ordinaryStageStartIsAdmitted(getWorkItem(runtime, workItemId), listRuns(runtime, workItemId))
     )
       throw new TypeError("ordinary Start requires stored IDEA without a prior STAGE Run");
-    const predecessor = "continueFromRunId" in start ? getRun(runtime, start.continueFromRunId) : null;
+    const predecessor =
+      "continueFromRunId" in start
+        ? getRun(runtime, start.continueFromRunId)
+        : "expectedTerminalRunId" in start
+          ? getRun(runtime, start.expectedTerminalRunId)
+          : null;
+    const runs = listRuns(runtime, workItemId);
+    const accepted = unfinishedAcceptedDecisionForWorkItem(
+      owner,
+      runs,
+      runs.flatMap((member) => listRunEvents(runtime, member.id)),
+    );
     const inherited = predecessor === null ? null : acceptedIdForRun(runtime, predecessor);
+    if (accepted !== null && (!("continueFromRunId" in start) || inherited !== accepted.id)) {
+      throw new TypeError("unfinished accepted conformance forbids an independent stage attempt");
+    }
     return startStageRunUnlocked(runtime, workItemId, start, inherited);
   });
 

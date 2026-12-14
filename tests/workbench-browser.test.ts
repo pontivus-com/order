@@ -371,19 +371,55 @@ describe("U2 reported Workbench browser regressions", () => {
     const started = RunEventSchema.parse({
       id: "event_33333333-3333-4333-8333-333333333333", runId: run.id,
       sequence: 1, occurredAt: stamp,
-      event: { tag: "STAGE_STARTED", stage: "R1", mode: run.mode, contextHash: run.contextHash },
+      event: { tag: "STAGE_STARTED", stage: "R1", mode: run.mode, contextHash: run.contextHash,
+        entryEventId: "event_33333333-3333-4333-8333-333333333333", initialEntry: true },
     });
     const history: RunEvent[] = [started];
     let liveRun = run;
     let currentWorkItem = research;
     // The accepted R1 outcome admits its successor internally. The browser
     // observes that Run; it never renders a routine next-stage Start control.
-    const successor = RunSchema.parse({ ...run, id: "run_44444444-4444-4444-8444-444444444444",
-      stage: "R2", status: "RUNNING", attempt: 2 });
-    const successorStarted = RunEventSchema.parse({ id: "event_bbbbbbbb-bbbb-4bbb-8bbb-" + "0".repeat(12),
-      runId: successor.id, sequence: 1, occurredAt: stamp,
+    const conformance = RunSchema.parse({ ...run, id: "run_44444444-4444-4444-8444-444444444444",
+      stage: "R1", status: "COMPLETED", attempt: 2, endedAt: stamp });
+    const successor = RunSchema.parse({ ...run, id: "run_55555555-5555-4555-8555-555555555555",
+      stage: "R2", status: "RUNNING", attempt: 1 });
+    const conformanceHistory = (acceptedId: RunEvent["id"]): RunEvent[] => {
+      const outputId = "artifact_77777777-7777-4777-8777-777777777777";
+      const completionId = "event_66666666-6666-4666-8666-666666666666";
+      const passId = "event_77777777-7777-4777-8777-777777777777";
+      return [
+        RunEventSchema.parse({
+          id: "event_55555555-5555-4555-8555-555555555555", runId: conformance.id,
+          sequence: 1, occurredAt: stamp,
+          event: { tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: sha,
+            continuedFromRunId: run.id, acceptedDecisionEventId: acceptedId,
+            entryEventId: "event_33333333-3333-4333-8333-333333333333", initialEntry: false },
+        }),
+        RunEventSchema.parse({
+          id: completionId, runId: conformance.id, sequence: 2, occurredAt: stamp,
+          event: { tag: "STAGE_COMPLETED", completion: { stage: "R1", outcome: "CONFIRMED" },
+            artifactRefIds: [outputId] },
+        }),
+        RunEventSchema.parse({
+          id: passId, runId: conformance.id, sequence: 3, occurredAt: stamp,
+          event: { tag: "CONFORMANCE_PASSED", stage: "R1",
+            outputArtifactRefIds: [outputId], contextHash: sha, evidence: [] },
+        }),
+        RunEventSchema.parse({
+          id: "event_88888888-8888-4888-8888-888888888888",
+          runId: conformance.id, sequence: 4, occurredAt: stamp,
+          event: { tag: "STAGE_ENTRY_RECORDED", from: "R1", to: "R2",
+            previousEntryEventId: "event_33333333-3333-4333-8333-333333333333",
+            cause: { tag: "CONFORMANCE", completionEventId: completionId, conformanceEventId: passId } },
+        }),
+      ];
+    };
+    const successorStarted = RunEventSchema.parse({
+      id: "event_99999999-9999-4999-8999-999999999999", runId: successor.id,
+      sequence: 1, occurredAt: stamp,
       event: { tag: "STAGE_STARTED", stage: "R2", mode: "INTERACTIVE", contextHash: sha,
-        continuedFromRunId: run.id } });
+        entryEventId: "event_88888888-8888-4888-8888-888888888888", initialEntry: true },
+    });
     let promoted = false;
     const targetPath = "docs/order/work-items/" + workId + "/research.md";
     const proposalPayload = {
@@ -430,10 +466,14 @@ describe("U2 reported Workbench browser regressions", () => {
         else if (path === itemPath + "/source") body = source;
         else if (path === itemPath + "/runs") {
           if (request.method() === "POST") { admitted = true; startCount += 1; body = run; }
-          else body = admitted ? (promoted ? [successor, liveRun] : [liveRun]) : [];
+          else body = admitted ? (promoted ? [successor, conformance, liveRun] : [liveRun]) : [];
         } else if (path === "/api/runs/" + successor.id + "/events") {
           const after = Number(new URL(request.url()).searchParams.get("afterSequence") ?? 0);
           body = [successorStarted].filter(event => event.sequence > after);
+        } else if (path === "/api/runs/" + conformance.id + "/events") {
+          const after = Number(new URL(request.url()).searchParams.get("afterSequence") ?? 0);
+          const decision = history.findLast(event => event.event.tag === "STAGE_DECISION_RECORDED");
+          body = decision === undefined ? [] : conformanceHistory(decision.id).filter(event => event.sequence > after);
         } else if (path === "/api/runs/" + run.id + "/events") {
           historyObserved = true;
           const after = Number(new URL(request.url()).searchParams.get("afterSequence") ?? 0);
@@ -540,14 +580,13 @@ describe("U2 reported Workbench browser regressions", () => {
       // The recorded ACCEPT owns publication, conformance and successor entry:
       // the input round did not promote, and the browser offers no routine
       // next-stage Start. Its own observation converges on the admitted Run.
-      append({tag:"STAGE_COMPLETED",completion:{stage:"R1",outcome:"CONFIRMED"},artifactRefIds:[]});
-      liveRun = RunSchema.parse({...run,status:"COMPLETED",endedAt:stamp});
+      liveRun = RunSchema.parse({...run,status:"CANCELLED",endedAt:stamp});
       currentWorkItem = WorkItemSchema.parse({...research,stage:"R2"});
       promoted = true;
       await page.goto(baseUrl + "/?project=order&workItem=" + workId);
       const next = page.getByRole("button", {name:"Start Requirements",exact:true});
       expect(await next.count()).toBe(0);
-      const successorActivity = page.getByText("Requirements · Attempt 2", {exact:false});
+      const successorActivity = page.getByText("Requirements · Attempt 1", {exact:false});
       await successorActivity.first().waitFor();
       const rail = page.getByTestId("workflow-rail");
       const current = rail.locator("button[aria-current=step]");

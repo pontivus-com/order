@@ -31,6 +31,7 @@ import {
   unresolvedStageSaveRequest,
   stageRunCancellationIsAdmitted,
   stageRunInteraction,
+  unfinishedAcceptedDecisionForWorkItem,
 } from "../../src/core/stage-admission";
 import {
   artifactHasCurrentStageConformance,
@@ -419,6 +420,9 @@ export const WorkItemWorkspace = ({
   try {
     semanticCoherence = deriveObservationCoherence(workItem, runs, allRunEvents, coherenceTasks);
     if (runEventQueries.every((query) => query.isSuccess)) {
+      // A broken accepted lineage is an explicit observation blocker, not a
+      // generic CANCELLED attempt eligible for ungoverned recovery.
+      unfinishedAcceptedDecisionForWorkItem(workItem, runs, allRunEvents);
       pendingSave = unresolvedStageSaveRequest(allRunEvents);
       continuationHold = currentStageContinuationHold(workItem, runs, allRunEvents);
       resumedContinuation = currentStageContinuationHold(workItem, runs, allRunEvents, true);
@@ -597,7 +601,7 @@ export const WorkItemWorkspace = ({
       validationObservationError = error instanceof Error ? error : new Error(String(error));
     }
   }
-  const recovery = deriveRecoveryDisposition(workItem, runs, currentness);
+  const recovery = deriveRecoveryDisposition(workItem, runs, currentness, allRunEvents);
   const currentStageEventsError =
     currentStageRun === null
       ? null
@@ -756,6 +760,16 @@ export const WorkItemWorkspace = ({
   const railItems = deriveWorkflowRail(workItem, reachedStages, currentAttention, recovery, selectedStep);
   const mutationsDisabled = currentAttention === "CONVERGING";
   const interactionMutationsDisabled = mutationsDisabled || currentAttention === "MUTATION_CONFLICT";
+  // The canonical accepted lineage remains protected even if the latest Run
+  // has been interrupted or cancelled; a Run status is not an authority reset.
+  let acceptedConformanceUnsettled = false;
+  try {
+    acceptedConformanceUnsettled =
+      !runEventQueries.every((query) => query.isSuccess) ||
+      unfinishedAcceptedDecisionForWorkItem(workItem, runs, allRunEvents) !== null;
+  } catch {
+    acceptedConformanceUnsettled = true;
+  }
   const activeRunOwnsAuthoring = runs.some(runIsActive);
   // CL-SD05: a settled current authoring turn may admit an explicitly reviewed
   // source write. Only a turn actually processing owns authoring; polling or
@@ -765,6 +779,7 @@ export const WorkItemWorkspace = ({
   );
   const settledAuthoringDisabled =
     interactionMutationsDisabled ||
+    acceptedConformanceUnsettled ||
     (activeRunOwnsAuthoring && settledWriteFence === null) ||
     approvalMembershipUnresolved ||
     sourceSettlement !== null ||
@@ -772,6 +787,7 @@ export const WorkItemWorkspace = ({
     continuationHold !== null;
   const documentMutationsDisabled =
     interactionMutationsDisabled ||
+    acceptedConformanceUnsettled ||
     activeRunOwnsAuthoring ||
     approvalMembershipUnresolved ||
     sourceSettlement !== null ||

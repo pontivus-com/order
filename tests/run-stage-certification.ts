@@ -2596,6 +2596,17 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
       }
       return null;
     });
+    // P0: ACCEPT custody must deny ordinary Cancel even though the accepted
+    // proposal has already been dispositioned. A rejected command changes no
+    // RunEvent; the same successor must remain entitled to complete conformance.
+    const beforeCancel = await events(successor);
+    const rejectedCancel = await request("POST", "/api/runs/" + successor.id + "/cancel", {});
+    assert(rejectedCancel.status === 409, "accepted conformance was cancellable after adoption");
+    assert(
+      canonicalJson(await events(successor)) === canonicalJson(beforeCancel) &&
+        (await currentRun(work, successor)).status !== "CANCELLED",
+      "rejected conformance Cancel mutated Run, history or acceptance custody",
+    );
     if ("register" in completeCase) await completeCase.register(successor);
     const completed = await waitRun(work, successor, "COMPLETED");
     const completionTrace = await settle(completeCase);

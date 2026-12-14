@@ -22,6 +22,7 @@ import {
   stageDecisionIsAdmitted,
   stageReturnIsAdmitted,
   stageRunInputIsAdmitted,
+  unfinishedAcceptedDecisionForWorkItem,
 } from "../../src/core/stage-admission";
 import type { CurrentAttentionTag } from "../../src/core/workflow-observation";
 import { ActivityComposer } from "./ActivityComposer.tsx";
@@ -321,7 +322,17 @@ export const StageDecisionRegion = ({
     acceptedOutcome?.event.tag === "STAGE_OUTCOME_PROPOSED"
       ? stageAcceptanceIsCurrent(events, acceptedOutcome.event.completion)
       : false;
-  const recordedLabel = acceptanceCurrent ? "Stage accepted · progressing internally" : null;
+  let acceptedConformancePending = false;
+  try {
+    acceptedConformancePending = unfinishedAcceptedDecisionForWorkItem(workItem, runs, allEvents) !== null;
+  } catch {
+    // An incoherent accepted lineage cannot become a browser-authorized action.
+  }
+  const recordedLabel = acceptedConformancePending
+    ? "Stage accepted · conformance pending"
+    : acceptanceCurrent
+      ? "Stage accepted · progressing internally"
+      : null;
 
   // One concise state/action row owns the current status, only the decision
   // controls that are admissible now, and the already-owned Cancel / local
@@ -713,10 +724,15 @@ export const StageRunMaterial = ({
   const actionError = inputError ?? cancel.error;
   // A single compact attempt identity inside the transcript, not a second
   // Conversation heading or a repeated status band above the messages.
+  const isAcceptedConformanceRun = events.some(
+    (event) =>
+      event.event.tag === "STAGE_STARTED" && event.event.acceptedDecisionEventId !== undefined,
+  );
   const transcriptIdentity = (
     <p className="order-activity-transcript-identity" data-testid="selected-run-header">
-      {workflowPresentation(stage).label} · Attempt {selectedRun.attempt} ·{" "}
-      {new Date(selectedRun.startedAt).toLocaleString()}
+      {workflowPresentation(stage).label} ·{" "}
+      {isAcceptedConformanceRun ? `Accepted conformance · Run ${selectedRun.attempt}` : `Attempt ${selectedRun.attempt}`}{" "}
+      · {new Date(selectedRun.startedAt).toLocaleString()}
     </p>
   );
 

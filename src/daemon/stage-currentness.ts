@@ -9,6 +9,7 @@ import {
   deriveProposalDecision,
   type DraftHeadInput,
   stageRunInteraction,
+  unfinishedAcceptedDecisionForWorkItem,
   unresolvedStageSaveRequest,
 } from "../core/stage-admission";
 import { captureCandidate } from "../shell/candidate-workspace.ts";
@@ -130,12 +131,7 @@ export const reconcileStageAuthority = (
       const draftInput = draftInputForStage(runtime, workItemId, expectedStage, now.run);
       const proposal = deriveProposalDecision(draftInput);
       const head = proposal.tag === "PENDING" ? currentUnacceptedDraftHead(draftInput) : null;
-      const unfinishedAcceptedDecision =
-        now.run !== null &&
-        now.events.some(
-          (event) => event.event.tag === "STAGE_DECISION_RECORDED" && event.event.decision.tag === "ACCEPT",
-        ) &&
-        !now.events.some((event) => event.event.tag === "STAGE_COMPLETED");
+      const unfinishedAcceptedDecision = unfinishedAcceptedDecisionForWorkItem(now.workItem, runs, events) !== null;
       if (
         canonicalJson(now) !== canonicalJson(before) ||
         canonicalJson(draftInput) !== canonicalJson(priorDraftInput) ||

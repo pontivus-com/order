@@ -42,7 +42,7 @@ const cancelRunUnlocked = async (runtime: CoordinatorRuntime, runId: RunId): Pro
     run.role === "STAGE" &&
     !stageRunCancellationIsAdmitted(run, listRunEvents(runtime, run.id), stageDraftInputForRun(runtime, run))
   ) {
-    throw new TypeError("STAGE Run is not cancellable while a proposal owns attention");
+    throw new TypeError("STAGE Run cancellation is not admitted by current lifecycle custody");
   }
   const approval = run.executionTaskId === null ? null : currentApprovalForWorkItem(runtime, run.workItemId);
   const plan = approval === null ? null : await signedPlanBytes(runtime, approval);
@@ -59,7 +59,7 @@ const cancelRunUnlocked = async (runtime: CoordinatorRuntime, runId: RunId): Pro
         stageDraftInputForRun(runtime, current),
       )
     ) {
-      throw new TypeError("STAGE Run proposal state changed before Cancel commit");
+      throw new TypeError("STAGE Run cancellation custody changed before commit");
     }
     if (current.executionTaskId !== null) {
       const owner = getWorkItem(runtime, current.workItemId);

@@ -91,6 +91,34 @@ export const earliestStage = (stages: readonly WorkStage[]): WorkStage | null =>
   return [...stages].sort((left, right) => stageRank(left) - stageRank(right))[0] ?? null;
 };
 
+/** The one semantic destination of a stage-completion outcome. */
+export const stageCompletionDestination = (completion: StageCompletion): WorkStage => {
+  switch (completion.stage) {
+    case "R1":
+      return completion.outcome === "CONFIRMED" ? "R2" : "COMPLETE";
+    case "R2":
+      return "DESIGN";
+    case "DESIGN":
+      return "PLAN";
+    case "PLAN":
+      return "R3";
+    case "R3":
+      switch (completion.outcome) {
+        case "READY_FOR_SIGNOFF":
+          return "AWAITING_SIGNOFF";
+        case "RETURN_TO_RESEARCH":
+          return "R1";
+        case "RETURN_TO_REQUIREMENTS":
+          return "R2";
+        case "RETURN_TO_DESIGN":
+          return "DESIGN";
+        case "RETURN_TO_PLAN":
+          return "PLAN";
+      }
+  }
+  throw new TypeError("unsupported stage completion");
+};
+
 export const evaluateStageCompletion = (
   workItem: Pick<WorkItem, "stage" | "schemaId">,
   completion: StageCompletion,
@@ -99,37 +127,18 @@ export const evaluateStageCompletion = (
   if (workItem.stage !== completion.stage) {
     throw new TypeError(`completion stage ${completion.stage} does not own work item stage ${workItem.stage}`);
   }
-
-  switch (completion.stage) {
-    case "R1":
-      if (allowedR1Completions === null || !allowedR1Completions.includes(completion.outcome)) {
-        throw new TypeError(`R1 outcome ${completion.outcome} is invalid for schema ${workItem.schemaId}`);
-      }
-      return completion.outcome === "CONFIRMED"
-        ? { stage: "R2", status: "ACTIVE", outcome: null }
-        : { stage: "COMPLETE", status: "COMPLETE", outcome: completion.outcome };
-    case "R2":
-      return { stage: "DESIGN", status: "ACTIVE", outcome: null };
-    case "DESIGN":
-      return { stage: "PLAN", status: "ACTIVE", outcome: null };
-    case "PLAN":
-      return { stage: "R3", status: "ACTIVE", outcome: null };
-    case "R3":
-      switch (completion.outcome) {
-        case "READY_FOR_SIGNOFF":
-          return { stage: "AWAITING_SIGNOFF", status: "ACTIVE", outcome: null };
-        case "RETURN_TO_RESEARCH":
-          return { stage: "R1", status: "ACTIVE", outcome: null };
-        case "RETURN_TO_REQUIREMENTS":
-          return { stage: "R2", status: "ACTIVE", outcome: null };
-        case "RETURN_TO_DESIGN":
-          return { stage: "DESIGN", status: "ACTIVE", outcome: null };
-        case "RETURN_TO_PLAN":
-          return { stage: "PLAN", status: "ACTIVE", outcome: null };
-      }
+  if (
+    completion.stage === "R1" &&
+    (allowedR1Completions === null || !allowedR1Completions.includes(completion.outcome))
+  ) {
+    throw new TypeError(`R1 outcome ${completion.outcome} is invalid for schema ${workItem.schemaId}`);
   }
-
-  throw new TypeError("unsupported stage completion");
+  const destination = stageCompletionDestination(completion);
+  return {
+    stage: destination,
+    status: destination === "COMPLETE" ? "COMPLETE" : "ACTIVE",
+    outcome: destination === "COMPLETE" ? completion.outcome : null,
+  };
 };
 
 const sourceChangeLifecycleState = (workItem: WorkItem): Readonly<Pick<WorkItem, "stage" | "status" | "outcome">> =>

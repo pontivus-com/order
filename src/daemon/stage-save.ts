@@ -18,6 +18,7 @@ import {
   currentStageContinuationHold,
   type SettledStageWriteFence,
   type StageSaveRequest,
+  unfinishedAcceptedDecisionForWorkItem,
 } from "../core/stage-admission.ts";
 import { type ResolvedContext, resolvedContext, resolveStageContextState, staleAuthorityFailure } from "./authority.ts";
 import { requireProposalTemporaryAbsent, settleStageSaveReadback } from "../shell/file-write.ts";
@@ -236,6 +237,8 @@ const assertSettled = (
   if (canonicalJson(loadWorkItem(runtime.database, item.id)) !== canonicalJson(item))
     throw new TypeError("stage Save owner changed");
   const { runs, events, head } = stageEntryHistory(runtime, item.id);
+  if (unfinishedAcceptedDecisionForWorkItem(item, runs, events) !== null)
+    throw new TypeError("unfinished accepted conformance forbids stage Save");
   if (
     currentStageContinuationHold(item, runs, events) !== null ||
     currentStageContinuationHold(item, runs, events, true) !== null

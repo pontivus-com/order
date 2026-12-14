@@ -32,6 +32,7 @@ import {
   stageAcceptanceIsCurrent,
   stageProposalDecisionIsCurrent,
   stageRunInteraction,
+  unfinishedAcceptedDecisionForWorkItem,
 } from "../core/stage-admission";
 import {
   draftInputForStageRun,
@@ -495,6 +496,15 @@ export const adoptArtifactProposalUnlocked = async (
   const workItem = getWorkItem(runtime, run.workItemId);
   if (!isPreSignoffStage(run.stage)) {
     throw new TypeError("artifact proposals are pre-signoff only");
+  }
+  if (proposal.event.role === "GOVERNANCE") {
+    const runs = listRuns(runtime, workItem.id);
+    if (unfinishedAcceptedDecisionForWorkItem(
+      workItem,
+      runs,
+      runs.flatMap((member) => listRunEvents(runtime, member.id)),
+    ) !== null)
+      throw new TypeError("unfinished accepted conformance forbids a competing authority publication");
   }
   const initialDecision = requireCurrentProposalDecision(runtime, proposal, run);
   const operatorRun = operatorStageRunFor(runtime, run);
