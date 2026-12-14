@@ -422,6 +422,9 @@ describe("U2 reported Workbench browser regressions", () => {
         entryEventId: "event_88888888-8888-4888-8888-888888888888", initialEntry: true },
     });
     let promoted = false;
+    let holdConformanceHistory = false, conformanceHistoryRequested = false, successorHistoryObserved = false;
+    let releaseConformanceHistory: () => void = () => {};
+    const conformanceHistoryPending = new Promise<void>(resolve => { releaseConformanceHistory = resolve; });
     const targetPath = "docs/order/work-items/" + workId + "/research.md";
     const proposalPayload = {
       tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null,
@@ -469,9 +472,14 @@ describe("U2 reported Workbench browser regressions", () => {
           if (request.method() === "POST") { admitted = true; startCount += 1; body = run; }
           else body = admitted ? (promoted ? [successor, conformance, liveRun] : [liveRun]) : [];
         } else if (path === "/api/runs/" + successor.id + "/events") {
+          successorHistoryObserved = true;
           const after = Number(new URL(request.url()).searchParams.get("afterSequence") ?? 0);
           body = [successorStarted].filter(event => event.sequence > after);
         } else if (path === "/api/runs/" + conformance.id + "/events") {
+          if (holdConformanceHistory) {
+            conformanceHistoryRequested = true;
+            await conformanceHistoryPending;
+          }
           const after = Number(new URL(request.url()).searchParams.get("afterSequence") ?? 0);
           const decision = history.findLast(event => event.event.tag === "STAGE_DECISION_RECORDED");
           body = decision === undefined ? [] : conformanceHistory(decision.id).filter(event => event.sequence > after);
@@ -583,8 +591,15 @@ describe("U2 reported Workbench browser regressions", () => {
       // next-stage Start. Its own observation converges on the admitted Run.
       liveRun = RunSchema.parse({...run,status:"CANCELLED",endedAt:stamp});
       currentWorkItem = WorkItemSchema.parse({...research,stage:"R2"});
+      holdConformanceHistory = true;
       promoted = true;
       await page.goto(baseUrl + "/?project=order&workItem=" + workId);
+      await expect.poll(() => successorHistoryObserved && conformanceHistoryRequested, {timeout:10000}).toBe(true);
+      // The current R2 Run has loaded, but the exact R1 accepted predecessor
+      // has not. No cancellation/input control may be inferred from this gap.
+      expect(await page.getByRole("button", {name:"Cancel current activity",exact:true}).count()).toBe(0);
+      expect(await page.getByPlaceholder("Send a message").count()).toBe(0);
+      releaseConformanceHistory();
       const next = page.getByRole("button", {name:"Start Requirements",exact:true});
       expect(await next.count()).toBe(0);
       const successorActivity = page.getByText("Requirements · Attempt 1", {exact:false});
@@ -606,7 +621,7 @@ describe("U2 reported Workbench browser regressions", () => {
       expect(await next.count()).toBe(0);
       expect(startCount).toBe(1);
       expect(errors).toEqual([]);
-    } finally { releaseHistorical(); }
+    } finally { releaseHistorical(); releaseConformanceHistory(); }
   });
 
   it("WF-T03 current settled Return keeps the one typed decision and moves ownership upstream", async () => {

@@ -401,6 +401,9 @@ export const WorkItemWorkspace = ({
   const currentStageEventsPending =
     currentStageRun !== null &&
     runs.some((run, index) => run.id === currentStageRun.id && runEventQueries[index]?.data === undefined);
+  // A current linked Run cannot be assessed against an incomplete predecessor
+  // event history: accepted custody may belong to that earlier Run.
+  const currentStageHistoryPending = currentStageRun !== null && runEventQueries.some((query) => !query.isSuccess);
   const executionEventsPending =
     workItem.stage === "EXECUTION" &&
     runs.some(
@@ -434,6 +437,7 @@ export const WorkItemWorkspace = ({
     if (
       currentStageRun !== null &&
       !currentStageEventsPending &&
+      !currentStageHistoryPending &&
       !mutationRefreshPending &&
       semanticCoherence === "COHERENT"
     ) {
@@ -472,6 +476,7 @@ export const WorkItemWorkspace = ({
   }
   const currentStageObservationPending =
     currentStageEventsPending ||
+    currentStageHistoryPending ||
     mutationRefreshPending ||
     (currentStageRun !== null && semanticCoherence !== "COHERENT") ||
     stageObservationError !== null;
