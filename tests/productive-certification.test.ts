@@ -4287,7 +4287,6 @@ describe(mandatoryTitle, () => {
       expect(row.completed.workItemId, row.stage + " conformance").toBe(result.approval.workItemId);
       expect(row.adopted.workItemId, row.stage + " material").toBe(result.approval.workItemId);
     }
-    expect(result.approval.workItemId).toBe(result.approval.workItemId);
     expect(result.tasks[0]?.approvalId).toBe(result.approval.id);
     expect(proof.executionHistory.every(row => row.run.workItemId === result.approval.workItemId &&
       row.run.executionTaskId === result.tasks[0]?.id &&
