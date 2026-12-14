@@ -76,7 +76,7 @@ jobs:
         id: focused
         shell: bash
         env:
-          TMPDIR: ${{ runner.temp }}/order-p0-focus-report
+          TMPDIR: /tmp/order-p0
         run: |
           set -uo pipefail
           mkdir -p "${TMPDIR}"
@@ -95,6 +95,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: order-p0-pv-proposal
-          path: ${{ runner.temp }}/order-p0-focus-report
+          path: /tmp/order-p0
           if-no-files-found: warn
           retention-days: 7
