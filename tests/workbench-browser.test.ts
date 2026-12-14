@@ -1503,17 +1503,20 @@ describe("U2 reported Workbench browser regressions", () => {
     }> = [];
     let currentWorkItem = work;
     let admitted = false;
-    // The CDP device-metrics override sets width, height and DPR in one call;
-    // Playwright's setViewportSize issues that same CDP method with DPR reset,
-    // so issuing both per combination was redundant. The DPR barrier is only
-    // needed when the zoom level actually changes, not on every viewport.
-    let appliedZoom: number | null = null;
+    // DPR alone does not exercise zoom reflow: the CSS viewport stays unchanged.
+    // Emulate the layout effect of browser zoom by scaling the CSS viewport and
+    // DPR together, then observe both before measuring each viewport.
     const applyViewport = async (width: number, height: number, zoom: number): Promise<void> => {
-      await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: zoom, mobile: false });
-      if (appliedZoom !== zoom) {
-        await page.waitForFunction((expected) => window.devicePixelRatio === expected, zoom);
-        appliedZoom = zoom;
-      }
+      const cssWidth = Math.round(width / zoom);
+      const cssHeight = Math.round(height / zoom);
+      await cdp.send("Emulation.setDeviceMetricsOverride", {
+        width: cssWidth, height: cssHeight, deviceScaleFactor: zoom, mobile: false,
+      });
+      await page.waitForFunction(
+        ({ cssWidth, cssHeight, zoom }) =>
+          window.innerWidth === cssWidth && window.innerHeight === cssHeight && window.devicePixelRatio === zoom,
+        { cssWidth, cssHeight, zoom },
+      );
     };
     const assertTypography = (
       geometry: Awaited<ReturnType<typeof collectGeometry>>, label: string,
