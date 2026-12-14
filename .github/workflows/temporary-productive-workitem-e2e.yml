@@ -57,4 +57,5 @@ jobs:
       - name: Install exact Chromium
         run: node node_modules/@playwright/test/cli.js install --with-deps chromium
       - name: Execute one real WorkItem through QA and terminal Workbench
-        run: node node_modules/vitest/vitest.mjs run tests/productive-certification.test.ts -t '^(Order required certification)(?: > | )PV-EXECUTION$' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+        run: |
+          node node_modules/vitest/vitest.mjs run tests/productive-certification.test.ts -t '^(Order required certification)(?: > | )PV-EXECUTION$' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
