@@ -3,11 +3,13 @@ import { executionTaskActionIsAdmitted } from "../core/execution.ts";
 import {
   type AdmittedDraftStage,
   type DraftHeadInput,
+  currentUnacceptedDraftHead,
   stageRunCancellationIsAdmitted,
 } from "../core/stage-admission.ts";
 import { nowIsoDateTime } from "../shell/runtime.ts";
 import { loadTaskStatesForApproval, withTransaction } from "../shell/sqlite.ts";
 import { signedPlanBytes } from "./approval-authority.ts";
+import { recordPendingProposalRejection } from "./proposal-publication.ts";
 import { currentApprovalForWorkItem, getWorkItem } from "./authority";
 import { latestRunForTask } from "./execution-history.ts";
 import { applyExecutionBlockDecision, markTaskState } from "./execution-settlement.ts";
@@ -78,6 +80,13 @@ const cancelRunUnlocked = async (runtime: CoordinatorRuntime, runId: RunId): Pro
       }
       markTaskState(runtime, current.executionTaskId, "BLOCKED");
       applyExecutionBlockDecision(runtime, approval, plan);
+    }
+    // A lawful Cancel discards the exact current unaccepted head in the same
+    // SQLite transaction as the terminal Run. Publication intent and unfinished
+    // accepted conformance have already been refused by the shared core guard.
+    if (current.role === "STAGE") {
+      const pending = currentUnacceptedDraftHead(stageDraftInputForRun(runtime, current));
+      if (pending !== null) recordPendingProposalRejection(runtime, pending.proposal);
     }
     return updateRun(runtime, current.id, {
       status: "CANCELLED",

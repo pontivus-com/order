@@ -738,6 +738,21 @@ export const settleInterruptedStageRun = (runtime: CoordinatorRuntime, runId: Ru
     providerSessionId: null,
   });
 };
+/** One disposition writer for human Reject and lawful Cancel, each admitted by
+ * its own existing command policy. The caller's current transaction owns the
+ * combined draft/Run settlement; no new proposal state is introduced. */
+export const recordPendingProposalRejection = (runtime: CoordinatorRuntime, proposal: RunEvent): RunEvent => {
+  if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
+      proposalDisposition(runtime, proposal) !== null ||
+      proposalAdoptionRequest(runtime, proposal) !== null)
+    throw new TypeError("unaccepted proposal is no longer available for rejection");
+  return appendRunEvent(runtime, proposal.runId, {
+    tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
+    proposalEventId: proposal.id,
+    disposition: "REJECTED",
+    adoptedArtifactRefId: null,
+  });
+};
 const rejectArtifactProposalUnlocked = (runtime: CoordinatorRuntime, proposalEventId: RunEventId): RunEvent => {
   const proposal = getRunEvent(runtime, proposalEventId);
   if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") {
@@ -762,12 +777,7 @@ const rejectArtifactProposalUnlocked = (runtime: CoordinatorRuntime, proposalEve
     }
     if (currentProposalAcceptance(runtime, proposal, currentRun) !== null)
       throw new TypeError("accepted lifecycle draft cannot be rejected");
-    return appendRunEvent(runtime, proposal.runId, {
-      tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
-      proposalEventId: proposal.id,
-      disposition: "REJECTED",
-      adoptedArtifactRefId: null,
-    });
+    return recordPendingProposalRejection(runtime, proposal);
   });
 };
 export const rejectArtifactProposal = (runtime: CoordinatorRuntime, proposalEventId: RunEventId): RunEvent => {
