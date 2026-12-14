@@ -4401,6 +4401,34 @@ describe("closed Workbench workflow-state kernel", () => {
     const history = [started, outcome, accepted, conformanceStart];
     const input = { workItemId: owner.id, stage: "R1" as const, runs: [original, conformance], events: history };
     expect(unfinishedAcceptedStageDecision(input)?.id).toBe(accepted.id);
+    const independent = RunSchema.parse({
+      ...conformance,
+      id: "run_99999999-9999-4999-8999-999999999999",
+      attempt: 3,
+      status: "CANCELLED",
+      endedAt: "2026-11-11T03:34:00.000Z",
+    });
+    const independentStart = RunEventSchema.parse({
+      id: "event_88888888-8888-4888-8888-888888888888",
+      runId: independent.id,
+      sequence: 1,
+      occurredAt: "2026-11-11T03:33:59.000Z",
+      event: {
+        tag: "STAGE_STARTED",
+        stage: "R1",
+        mode: "INTERACTIVE",
+        contextHash: independent.contextHash,
+        entryEventId: started.id,
+        initialEntry: false,
+      },
+    });
+    expect(() =>
+      unfinishedAcceptedStageDecision({
+        ...input,
+        runs: [original, conformance, independent],
+        events: [...history, independentStart],
+      }),
+    ).toThrow(/bypassed by an independent stage Run/);
     expect(stageRunCancellationIsAdmitted(conformance, [conformanceStart], input)).toBe(false);
     expect(stageRunInputRefusal(conformance, [conformanceStart], null, input)).toMatch(/accepted stage conformance/);
 

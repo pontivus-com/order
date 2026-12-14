@@ -2557,8 +2557,8 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
     const outcome = await waitEvent(work, proposing, "STAGE_OUTCOME_PROPOSED");
     assert(outcome.event.tag === "STAGE_OUTCOME_PROPOSED",
       "proposal run has no current outcome");
-    // ACCEPT publishes the draft and atomically admits its conformance
-    // successor; the producer's Drive turn must be launched before consent.
+    // Register the exact successor Drive after ACCEPT custody has been
+    // proven, so a fast provider cannot complete before the Cancel-refusal assertion.
     const completionScenario = {
       prompt: "Order lifecycle stage: " + stage,
       requiredContext,
@@ -2569,7 +2569,7 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
         (stage === "R1" && keys === undefined ? "Confirm export value 2. " : "") +
         "Each declared task is independent on the committed baseline.", evidence: [] }],
     };
-    const completeCase = keys === undefined ? launch(completionScenario) : launchRegistered(completionScenario);
+    const completeCase = launchRegistered(completionScenario);
     const decision = RunEventSchema.parse(
       await json("POST", workPath(work.id) + "/stage-decision", {
         expectedStage: stage,
@@ -2600,14 +2600,20 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
     // proposal has already been dispositioned. A rejected command changes no
     // RunEvent; the same successor must remain entitled to complete conformance.
     const beforeCancel = await events(successor);
+    assert((await currentRun(work, successor)).status === "RUNNING",
+      "accepted conformance was not held in a cancellable status for the refusal proof");
     const rejectedCancel = await request("POST", "/api/runs/" + successor.id + "/cancel", {});
-    assert(rejectedCancel.status === 409, "accepted conformance was cancellable after adoption");
+    const cancelError = z.object({ code: z.string(), message: z.string() }).parse(await rejectedCancel.json());
+    assert(rejectedCancel.status === 409 &&
+      cancelError.code === "CURRENT_STATE_CONFLICT" &&
+      cancelError.message === "STAGE Run cancellation is not admitted by current lifecycle custody",
+      "accepted conformance did not refuse Cancel at the canonical custody guard");
     assert(
       canonicalJson(await events(successor)) === canonicalJson(beforeCancel) &&
         (await currentRun(work, successor)).status !== "CANCELLED",
       "rejected conformance Cancel mutated Run, history or acceptance custody",
     );
-    if ("register" in completeCase) await completeCase.register(successor);
+    await completeCase.register(successor);
     const completed = await waitRun(work, successor, "COMPLETED");
     const completionTrace = await settle(completeCase);
     await waitForStageRunDrain(successor);

@@ -1742,8 +1742,15 @@ export const startStageRun = (
       runs.flatMap((member) => listRunEvents(runtime, member.id)),
     );
     const inherited = predecessor === null ? null : acceptedIdForRun(runtime, predecessor);
-    if (accepted !== null && (!("continueFromRunId" in start) || inherited !== accepted.id)) {
-      throw new TypeError("unfinished accepted conformance forbids an independent stage attempt");
+    // Public recovery cannot replace a still-processing accepted conformance
+    // operation. Internal replacement uses the existing coordinator owner.
+    const acceptedTerminalRecovery =
+      "continueFromRunId" in start &&
+      predecessor !== null &&
+      inherited === accepted?.id &&
+      (predecessor.status === "FAILED" || predecessor.status === "BLOCKED" || predecessor.status === "CANCELLED");
+    if (accepted !== null && !acceptedTerminalRecovery) {
+      throw new TypeError("unfinished accepted conformance permits only the exact terminal linked recovery");
     }
     return startStageRunUnlocked(runtime, workItemId, start, inherited);
   });

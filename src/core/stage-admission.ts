@@ -223,7 +223,17 @@ export const unfinishedAcceptedStageDecision = (input: DraftHeadInput): RunEvent
       }),
   );
   if (unfinished.length > 1) throw new TypeError("stage entry has multiple unfinished human ACCEPT decisions");
-  return unfinished[0] ?? null;
+  const decision = unfinished[0] ?? null;
+  if (decision !== null && latest.id !== decision.runId) {
+    const started = starts.get(latest.id);
+    if (
+      started?.event.tag !== "STAGE_STARTED" ||
+      !("acceptedDecisionEventId" in started.event) ||
+      started.event.acceptedDecisionEventId !== decision.id
+    )
+      throw new TypeError("unfinished accepted conformance was bypassed by an independent stage Run");
+  }
+  return decision;
 };
 
 /** Shared stage-local projection for admission, recovery and UI consumers. */
