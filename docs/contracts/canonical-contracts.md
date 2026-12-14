@@ -1431,7 +1431,7 @@ Host-edge environment remains deliberately narrow:
 - `PONTIVUS_ORDER_BIND`: default `127.0.0.1:7347`; non-loopback values are rejected;
 - `PONTIVUS_ORDER_STATE_ROOT`: source/development/install-time state-root selection;
 - `PONTIVUS_ORDER_OPENCODE_BIN`: source/development launcher override; productive installation fixes the exact private binary;
-- `PONTIVUS_ORDER_SSH_TARGET`: optional browser-workstation CLI-only SSH host alias or `user@host` for `order open` local forwarding; it is never a daemon bind, credential, installer or Project setting.
+
 
 OpenCode receives the existing explicit environment/private provider namespace. Provider secrets remain OpenCode-owned and are not fields of `OrderConfig`.
 
@@ -1460,15 +1460,22 @@ The productive user-level systemd unit defined by P4 supervises the daemon proce
 
 The daemon token file is the CLI trust root.
 
-`order open --no-tunnel` (also `order open` without a configured SSH target):
+`order open` runs on the installed VM by default and opens a foreground, temporary HTTPS UAT gateway on its non-loopback private IPv4 interface addresses, using the same TCP port as the existing loopback-only daemon. It requires OpenSSL for a one-day self-signed certificate with IP-address SANs and TLS 1.2 or newer; the certificate/key are invocation-local temporary files removed on gateway shutdown. On success:
 
-1. reads and validates the owner-only daemon token from §20;
-2. calls an authenticated daemon command to mint a fresh `secureTokenHex()` one-time connect token valid for 60 seconds;
-3. writes exactly one authenticated URL, `http://<PONTIVUS_ORDER_BIND>/connect?token=<one-time-token>`, to stdout;
-4. the user opens that URL in the browser on the same loopback origin;
-5. the daemon consumes the token once, creates the fresh §20 browser session id/cookie, and returns a `303` response with `Location: /`.
+1. all private-IP HTTPS listeners are bound before any connect token is minted;
+2. the CLI authenticates to the unchanged loopback daemon with its owner-only Bearer token to mint one `secureTokenHex()` connect token, valid for 60 seconds;
+3. the CLI prints an `https://<VM-private-IP>:<daemon-port>/connect?token=<one-time-token>` URL per bound interface and the certificate SHA-256 fingerprint;
+4. the remote browser opens one printed URL; the gateway forwards browser HTTP requests only to the fixed loopback daemon. It rejects unrecognized Host/Origin, CLI-only paths and browser mutations without an exact HTTPS Origin, strips incoming Authorization/forwarding metadata, and rewrites the admitted browser mutation Origin to the daemon's exact loopback origin;
+5. the one-time `/connect` response passes through the existing browser session cookie with the `Secure` attribute added for HTTPS. All other existing daemon authentication, session, CSRF and application semantics remain the authority. The gateway exists only while the foreground `order open` command is running, and closes on signal or failure.
 
-On a browser workstation running the CLI with `PONTIVUS_ORDER_SSH_TARGET=<ssh-host-alias-or-user@host>` explicitly set, bare `order open` instead invokes OpenSSH local forwarding of its IPv4 loopback port to the same loopback port on the VM and invokes the VM's `order open --no-tunnel` after SSH connection/forward establishment. SSH failure fails the command; the foreground SSH session remains alive until the operator exits. `--no-tunnel` bypasses SSH even with the variable set. The SSH target comes only from explicit workstation configuration: a CLI running inside the VM cannot establish a client-side SSH forward. No public bind, CORS, authentication, cookie or daemon-token transport change is authorized.
+The gateway must not bind a public interface or claim to configure VM, hypervisor, cloud or firewall port forwarding. An installation with no private IPv4 interface or without certificate generation fails explicitly instead of silently weakening transport. The browser must be able to reach a printed VM private address/port and explicitly verify the self-signed certificate fingerprint; Order does not silently trust a new certificate or change host trust stores.
+
+`order open --no-tunnel` suppresses the UAT gateway entirely and retains the original one-shot local-only bootstrap:
+
+1. read and validate the owner-only daemon token from §20;
+2. mint one authenticated 60-second connect token via the loopback daemon;
+3. write exactly one `http://<PONTIVUS_ORDER_BIND>/connect?token=<one-time-token>` URL to stdout;
+4. consume the token once in the same-machine browser; establish the unchanged §20 session and redirect to `/`.
 
 Core v1 does not shell out to `open`, `xdg-open`, `start`, or a browser-opener npm package. Automatic system-browser launching is outside the v1 correctness path and may be added only through a separately grounded packaging/integration decision.
 

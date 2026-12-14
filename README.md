@@ -144,7 +144,7 @@ order status
 order open
 ```
 
-`order open` prints a one-time local connect URL for the browser workbench. For UAT from a different machine, SSH forwarding must originate on the browser workstation. If the Order CLI is available on that workstation, set `PONTIVUS_ORDER_SSH_TARGET` to an SSH alias or `user@host` reaching the VM, then run `order open`: it opens the localhost SSH forward (default port 7347), invokes the VM's `order open --no-tunnel` after the tunnel exists, and keeps the SSH session open while you use the printed URL. Exit the remote shell to close the tunnel. `order open --no-tunnel` bypasses SSH and retains the local-only bootstrap; without a configured SSH target, `order open` is also local-only. A VM-side command cannot establish a browser-workstation SSH forward, and neither mode exposes the daemon's port to the network.
+`order open` runs on the VM and, by default, starts a temporary HTTPS UAT gateway on its private IPv4 interfaces (using the existing daemon port, normally 7347), then prints the remote browser URL and certificate SHA-256 fingerprint. Keep that terminal open while using the UI; press Ctrl+C to close remote access. The gateway requires OpenSSL for a short-lived self-signed certificate. Verify its printed fingerprint before accepting the browser trust warning. The VM IP and port must be reachable from your browser machine; firewall, hypervisor NAT and cloud port-forwarding rules remain host responsibilities. Order does not expose the daemon itself or require a CLI on the browser computer. Use `order open --no-tunnel` to turn off the temporary gateway and print only the original localhost URL.
 
 To deliberately change the selected model or filesystem roots later:
 

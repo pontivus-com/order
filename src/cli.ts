@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { resolveDaemonBind, startOrderDaemon } from "./daemon/server.ts";
 import { loginOpenCodeProvider } from "./shell/opencode-account";
@@ -6,6 +5,7 @@ import { loginOpenCodeProvider } from "./shell/opencode-account";
 import { processSettlementUnproved } from "./shell/process.ts";
 import { claimStateRootCustody, loadDaemonToken, resolveStateRoot, settleStateRootCustody } from "./shell/runtime.ts";
 import { runGuidedSetup, type SetupQuestion } from "./shell/setup.ts";
+import { startUatGateway, uatNetworkAddresses } from "./shell/uat-gateway.ts";
 import { orderVersion } from "./version.ts";
 
 const jsonHeaders = {
@@ -85,34 +85,6 @@ const withDirectStateRootCustody = async <T>(
   return result;
 };
 
-export const remoteOpenSshArgv = (environment: NodeJS.ProcessEnv): readonly string[] | null => {
-  const target = environment.PONTIVUS_ORDER_SSH_TARGET;
-  if (target === undefined) return null;
-  if (!/^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(target)) {
-    throw new TypeError("PONTIVUS_ORDER_SSH_TARGET must be an SSH host alias or user@host");
-  }
-  const bind = resolveDaemonBind(environment.PONTIVUS_ORDER_BIND);
-  if (bind.hostname !== "127.0.0.1") {
-    throw new TypeError("remote browser forwarding requires the IPv4 loopback Order bind");
-  }
-  return [
-    "-tt",
-    "-o",
-    "ExitOnForwardFailure=yes",
-    "-L",
-    "127.0.0.1:" + bind.port + ":127.0.0.1:" + bind.port,
-    target,
-    'if command -v order >/dev/null 2>&1; then order open --no-tunnel; else "$HOME/.local/bin/order" open --no-tunnel; fi && exec "${SHELL:-/bin/sh}" -l',
-  ];
-};
-
-const openRemoteSsh = (arguments_: readonly string[]): Promise<number> =>
-  new Promise((resolve, reject) => {
-    const child = spawn("ssh", [...arguments_], { stdio: "inherit" });
-    child.once("error", reject);
-    child.once("exit", (code) => resolve(code ?? 1));
-  });
-
 const usage =
   "usage: order --version | daemon | setup [--reconfigure] | open [--no-tunnel] | status | tick | provider login <provider>";
 
@@ -151,22 +123,32 @@ export const runCli = async (
     (argv.length === 1 && argv[0] === "open") ||
     (argv.length === 2 && argv[0] === "open" && argv[1] === "--no-tunnel")
   ) {
-    if (argv.length === 1) {
-      const sshArguments = remoteOpenSshArgv(environment);
-      if (sshArguments !== null) return openRemoteSsh(sshArguments);
-    }
-    const response = await daemonRequest(environment, "/api/auth/connect-token", {
-      method: "POST",
-      headers: jsonHeaders,
-      body: "{}",
-    });
-    const body: unknown = await response.json();
-    if (typeof body !== "object" || body === null || !("token" in body) || typeof body.token !== "string") {
-      throw new TypeError("daemon returned an invalid connect-token response");
-    }
     const bind = resolveDaemonBind(environment.PONTIVUS_ORDER_BIND);
-    writeStdout(`${bind.origin}/connect?token=${body.token}\n`);
-    return 0;
+    const gateway = argv.length === 1
+      ? startUatGateway(bind.origin, bind.port, uatNetworkAddresses())
+      : null;
+    try {
+      const response = await daemonRequest(environment, "/api/auth/connect-token", {
+        method: "POST",
+        headers: jsonHeaders,
+        body: "{}",
+      });
+      const body: unknown = await response.json();
+      if (typeof body !== "object" || body === null || !("token" in body) || typeof body.token !== "string") {
+        throw new TypeError("daemon returned an invalid connect-token response");
+      }
+      if (gateway === null) {
+        writeStdout(`${bind.origin}/connect?token=${body.token}\n`);
+        return 0;
+      }
+      for (const origin of gateway.origins) writeStdout(`${origin}/connect?token=${body.token}\n`);
+      writeStderr(`UAT TLS certificate SHA-256: ${gateway.fingerprint}\n`);
+      writeStderr("Remote UAT requires connectivity to the printed VM address and port. The certificate is short-lived and self-signed; verify its SHA-256 fingerprint before trusting it. Press Ctrl+C to close access.\n");
+      await waitForSignal();
+      return 0;
+    } finally {
+      if (gateway !== null) await gateway.stop();
+    }
   }
 
   if (argv.length === 1 && argv[0] === "status") {
