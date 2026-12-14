@@ -200,7 +200,12 @@ export const unfinishedAcceptedStageDecision = (input: DraftHeadInput): RunEvent
   const decisions = new Map(accepted.map((event) => [event.id, event] as const));
   for (const run of members) {
     const start = starts.get(run.id);
-    if (start?.event.tag !== "STAGE_STARTED" || !("acceptedDecisionEventId" in start.event)) continue;
+    if (
+      start?.event.tag !== "STAGE_STARTED" ||
+      !("acceptedDecisionEventId" in start.event) ||
+      typeof start.event.acceptedDecisionEventId !== "string"
+    )
+      continue;
     if (!decisions.has(start.event.acceptedDecisionEventId))
       throw new TypeError("accepted stage continuation lacks its exact decision");
   }
