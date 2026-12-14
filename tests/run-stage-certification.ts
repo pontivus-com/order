@@ -3221,9 +3221,13 @@ try {
             await page.goto(base + "/connect?token=" + encodeURIComponent(browserToken));
             await page.goto(base + "/?workItem=" + work.id);
             await page.getByTestId("work-item-workspace").waitFor({state: "visible"});
-            const resumed = await wait("real accepted conformance recovery after provider retirement", async () => {
+            // Consume the real rendered recovery affordance when the interrupted
+            // provider settled terminally. The test never synthesizes a retry
+            // command, decides a transition or changes a Run status.
+            const eligible = await wait("actual accepted conformance recovery or recovery action", async () => {
               const currentWork = WorkItemSchema.parse(await json("GET", workPath(work.id)));
-              if (currentWork.stage !== "R1" || currentWork.status !== "ACTIVE")
+              if (currentWork.stage !== "R1" ||
+                (currentWork.status !== "ACTIVE" && currentWork.status !== "BLOCKED"))
                 throw new Error("recovery lost the original accepted Research owner");
               for (const run of await runs(work)) {
                 if (run.role !== "STAGE" || run.stage !== "R1" || run.status !== "RUNNING" ||
@@ -3231,10 +3235,42 @@ try {
                 const history = await events(run);
                 if (history.some(event => event.event.tag === "STAGE_STARTED" &&
                   "acceptedDecisionEventId" in event.event &&
-                  event.event.acceptedDecisionEventId === decision.id)) return run;
+                  event.event.acceptedDecisionEventId === decision.id))
+                  return {tag: "ACTIVE" as const, run};
               }
+              const retry = page.getByRole("button", {name: "Retry Research", exact: true}).first();
+              if (await retry.count() === 1 && await retry.isEnabled()) return {tag: "RETRY" as const};
+              const resume = page.getByRole("button", {name: "Resume resolved blocker", exact: true}).first();
+              if (await resume.count() === 1 && await resume.isEnabled()) return {tag: "RESUME" as const};
               return null;
             }, 90_000);
+            if (eligible.tag === "RETRY") {
+              const retryRun = RunSchema.parse(await clickCommand(
+                page.getByRole("button", {name: "Retry Research", exact: true}).first(),
+                startPath, 201,
+              ));
+              assert(retryRun.role === "STAGE" && retryRun.stage === "R1" &&
+                retryRun.workItemId === work.id,
+                "rendered accepted recovery started an unrelated Run");
+            } else if (eligible.tag === "RESUME") {
+              const resumedOwner = WorkItemSchema.parse(await clickCommand(
+                page.getByRole("button", {name: "Resume resolved blocker", exact: true}).first(),
+                workPath(work.id) + "/resume", 200,
+              ));
+              assert(resumedOwner.id === work.id, "rendered Resume changed WorkItem ownership");
+            }
+            const resumed = eligible.tag === "ACTIVE" ? eligible.run :
+              await wait("productive recovered conformance after rendered action", async () => {
+                for (const run of await runs(work)) {
+                  if (run.role !== "STAGE" || run.stage !== "R1" || run.status !== "RUNNING" ||
+                    !daemon.coordinator.activeProviders.has(run.id)) continue;
+                  const history = await events(run);
+                  if (history.some(event => event.event.tag === "STAGE_STARTED" &&
+                    "acceptedDecisionEventId" in event.event &&
+                    event.event.acceptedDecisionEventId === decision.id)) return run;
+                }
+                return null;
+              }, 90_000);
             const researchRuns = (await runs(work)).filter(run => run.role === "STAGE" && run.stage === "R1");
             const researchHistories = (await Promise.all(researchRuns.map(run => events(run)))).flat();
             const accepts = researchHistories.filter(event => event.event.tag === "STAGE_DECISION_RECORDED" &&
