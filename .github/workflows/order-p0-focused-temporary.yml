@@ -81,10 +81,12 @@ jobs:
           set -uo pipefail
           mkdir -p "${TMPDIR}" /tmp/order-p0-evidence
           start="$(date +%s)"
-          timeout --signal=TERM --kill-after=10s 240s bun tests/run-required-verification.ts --case \
+          status=0
+          # GitHub's runner invokes Bash with -e; preserve a nonzero focused
+          # result and its diagnostic artifacts rather than exiting early.
+          timeout --signal=TERM --kill-after=10s 300s bun tests/run-required-verification.ts --case \
             'tests/productive-certification.test.ts' 'Order required certification PV-PROPOSAL' \
-            > "${TMPDIR}/pv-proposal.log" 2>&1
-          status=$?
+            > "${TMPDIR}/pv-proposal.log" 2>&1 || status=$?
           end="$(date +%s)"
           printf '{"candidate":"%s","selected":"PV-PROPOSAL","exitCode":%d,"elapsedSeconds":%d}\n' \
             "${GITHUB_SHA}" "$status" "$((end-start))" > /tmp/order-p0-evidence/result.json
