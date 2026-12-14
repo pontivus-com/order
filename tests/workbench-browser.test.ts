@@ -1640,6 +1640,22 @@ describe("U2 reported Workbench browser regressions", () => {
               assertTypography(geometry, label);
               expect(geometry.h1[0]!.text, label + " still one title").toBe(work.title);
               expect(geometry.footer, label + " has an in-flow footer").not.toBeNull();
+              if (geometry.footer!.height > 110) {
+                const parts = await page.locator('[data-testid="workbench-dialogue-footer"]').evaluate((footer) =>
+                  [footer, ...footer.querySelectorAll<HTMLElement>(
+                    ".order-workbench-dialogue-state, .order-activity-workflow-state, .order-activity-composer, " +
+                    ".order-activity-composer-context, .order-activity-message-form, .order-inline-actions, button, input",
+                  )].map((node) => {
+                    const bounds = node.getBoundingClientRect();
+                    return {
+                      tag: node.tagName, className: node.className,
+                      height: bounds.height, width: bounds.width,
+                      text: node.textContent?.trim().slice(0, 160) ?? "",
+                    };
+                  }),
+                );
+                console.info("W-UAT-05 measured footer overflow", JSON.stringify({ label, parts }));
+              }
               expect(geometry.footer!.height, label + " ordinary footer within 110px").toBeLessThanOrEqual(110);
               expect(geometry.activityHeader, label + " has one Activity header").not.toBeNull();
               expect(geometry.activityHeader!.height, label + " Activity header within 52px").toBeLessThanOrEqual(52);
