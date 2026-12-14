@@ -1686,13 +1686,13 @@ export const recoverStageContinuation = (runtime: CoordinatorRuntime, workItemId
       (resumed?.event.operation.tag === "LINKED" && controlling.id !== resumed.event.operation.predecessorEventId)
     )
       throw new TypeError("linked recovery lacks exact controlling event");
-    const accepted = acceptedIdForRun(runtime, run);
+    const acceptedDecisionId = acceptedIdForRun(runtime, run);
     try {
       return await startStageRunUnlocked(
         runtime,
         workItemId,
-        linkedContinuationCommand(runtime, run, accepted),
-        accepted,
+        linkedContinuationCommand(runtime, run, acceptedDecisionId),
+        acceptedDecisionId,
         null,
         uninvoked ? trigger.id : null,
       );
