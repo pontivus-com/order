@@ -1481,7 +1481,16 @@ const apiT02 = async (repository: string, state: string, binary: string): Promis
       const aUnchanged = snapA() === beforeA;
       const accept = await daemon.send("POST", `/api/work-items/${a.work}/stage-decision`, decision(seqA, runA.id, proposalA.id));
       const decisionBody = objectMap(await accept.json());
-      const eventsA = listRunEvents(runtime, runA.id).map((value) => value.event);
+      // The HTTP receipt is the committed human decision; publication is an
+      // independent admitted effect. Observe its persisted intent/disposition
+      // rather than assuming they are synchronous with the HTTP response.
+      let eventsA = listRunEvents(runtime, runA.id).map((value) => value.event);
+      for (let attempt = 0; attempt < 500; attempt++) {
+        if (eventsA.some((value) => value.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED") &&
+            eventsA.some((value) => value.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED")) break;
+        await Bun.sleep(20);
+        eventsA = listRunEvents(runtime, runA.id).map((value) => value.event);
+      }
       const intent = eventsA.find((value) => value.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED");
       const disposition = eventsA.find((value) => value.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED");
       const afterAccept = snapA();
