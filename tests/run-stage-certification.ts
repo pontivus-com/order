@@ -2596,23 +2596,39 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
       }
       return null;
     });
-    // P0: ACCEPT custody must deny ordinary Cancel even though the accepted
-    // proposal has already been dispositioned. A rejected command changes no
-    // RunEvent; the same successor must remain entitled to complete conformance.
-    const beforeCancel = await events(successor);
+    // All five stages exercise the real HTTP/daemon admission and persistence
+    // path. Provider simulation supplies outputs, never Run transitions.
+    const beforeRefusalWork = WorkItemSchema.parse(await json("GET", workPath(work.id)));
+    const beforeRefusalRunIds = (await runs(work)).map((run) => run.id);
+    const beforeRefusalOperatorEvents = await events(proposing);
+    const beforeRefusalConformanceEvents = await events(successor);
     assert((await currentRun(work, successor)).status === "RUNNING",
-      "accepted conformance was not held in a cancellable status for the refusal proof");
-    const rejectedCancel = await request("POST", "/api/runs/" + successor.id + "/cancel", {});
-    const cancelError = z.object({ code: z.string(), message: z.string() }).parse(await rejectedCancel.json());
-    assert(rejectedCancel.status === 409 &&
-      cancelError.code === "CURRENT_STATE_CONFLICT" &&
+      "accepted conformance was not active for actual HTTP custody proof");
+    const refusedCancel = await request("POST", "/api/runs/" + successor.id + "/cancel", {});
+    const cancelError = z.object({ code: z.string(), message: z.string() }).parse(await refusedCancel.json());
+    assert(refusedCancel.status === 409 && cancelError.code === "CURRENT_STATE_CONFLICT" &&
       cancelError.message === "STAGE Run cancellation is not admitted by current lifecycle custody",
-      "accepted conformance did not refuse Cancel at the canonical custody guard");
-    assert(
-      canonicalJson(await events(successor)) === canonicalJson(beforeCancel) &&
-        (await currentRun(work, successor)).status !== "CANCELLED",
-      "rejected conformance Cancel mutated Run, history or acceptance custody",
-    );
+      "unfinished ACCEPT did not refuse Cancel through production HTTP");
+    const refusedInput = await request("POST", "/api/runs/" + successor.id + "/input", {
+      text: "Unauthorized input during accepted conformance.", requestEventId: null,
+    });
+    const inputError = z.object({ code: z.string(), message: z.string() }).parse(await refusedInput.json());
+    assert(refusedInput.status === 409 && inputError.code === "CURRENT_STATE_CONFLICT" &&
+      inputError.message === "accepted stage conformance owns this interaction",
+      "unfinished ACCEPT did not refuse unrelated human input through production HTTP");
+    const refusedIndependent = await request("POST", workPath(work.id) + "/runs", {
+      mode: "INTERACTIVE", expectedTerminalRunId: successor.id,
+    });
+    const startError = z.object({ code: z.string(), message: z.string() }).parse(await refusedIndependent.json());
+    assert(refusedIndependent.status === 409 && startError.code === "CURRENT_STATE_CONFLICT" &&
+      startError.message === "unfinished accepted conformance permits only the exact terminal linked recovery",
+      "unfinished ACCEPT did not refuse independent Start through production HTTP");
+    assert(canonicalJson(await json("GET", workPath(work.id))) === canonicalJson(beforeRefusalWork) &&
+      canonicalJson((await runs(work)).map((run) => run.id)) === canonicalJson(beforeRefusalRunIds) &&
+      canonicalJson(await events(proposing)) === canonicalJson(beforeRefusalOperatorEvents) &&
+      canonicalJson(await events(successor)) === canonicalJson(beforeRefusalConformanceEvents) &&
+      (await currentRun(work, successor)).status === "RUNNING",
+      "refused commands changed the accepted WorkItem, Run or durable history");
     await completeCase.register(successor);
     const completed = await waitRun(work, successor, "COMPLETED");
     const completionTrace = await settle(completeCase);
