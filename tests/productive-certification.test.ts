@@ -1153,6 +1153,10 @@ const stageEvidenceSchema = z
       invalidProposalGuard: guardSchema,
       mutations: z.array(z.string()),
       recoveryMutation: z.string().nullable(),
+      providerFault: z.strictObject({
+        run: RunSchema, history: z.array(RunEventSchema),
+        trace: z.array(z.record(z.string(), z.unknown())),
+      }).nullable(),
     }).optional(),
     browserProof: z.object({
       observations: z
@@ -4192,6 +4196,19 @@ describe(mandatoryTitle, () => {
   it("PV-PROPOSAL", () => {
     const proof = stageEvidence().browserProposal!;
     expect(proof.work.stage).toBe("AWAITING_SIGNOFF");
+    expect(proof.providerFault).not.toBeNull();
+    const fault = proof.providerFault!;
+    expect(fault.run).toMatchObject({
+      role: "STAGE", stage: "R1", status: "FAILED", terminalClassification: "PROVIDER_FAILURE",
+      workItemId: proof.work.id,
+    });
+    expect(fault.history.filter(event => event.event.tag === "PROVIDER_FAILED")).toHaveLength(1);
+    expect(fault.history.some(event => event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED")).toBe(true);
+    expect(fault.history.some(event => event.event.tag === "STAGE_COMPLETED" ||
+      event.event.tag === "CONFORMANCE_PASSED")).toBe(false);
+    expect(fault.trace.filter(row => row.kind === "fault-request" && row.fault === "disconnect"))
+      .toHaveLength(1);
+    expect(proof.stageResults[0]?.conformance.id).not.toBe(fault.run.id);
     expect(proof.stageResults.map(row => [row.stage, row.next])).toEqual([
       ["R1", "R2"], ["R2", "DESIGN"], ["DESIGN", "PLAN"], ["PLAN", "R3"], ["R3", "AWAITING_SIGNOFF"],
     ]);

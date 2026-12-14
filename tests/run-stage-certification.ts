@@ -2151,7 +2151,7 @@ const launchRegistered = (value: unknown) => {
       ? await reviewerTurnWithGateEvidence(run, scenario)
       : scenario;
     writeFileSync(join(dir, "scenario.json"),
-      JSON.stringify({ ...turn, expectedLineage: lineage, autoSettle: true }), { flag: "wx" });
+      JSON.stringify({ ...turn, expectedLineage: lineage, autoSettle: scenario.fault === undefined }), { flag: "wx" });
     child = Bun.spawn(["bun", resolve("tests/opencode-drive-controller.ts")], {
       env: { ...process.env, PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT: driveRoot,
         ORDER_SD20_BACKEND_ENDPOINT: endpoints.backend, ORDER_DRIVE_SCENARIO_ROOT: dir,
@@ -2907,6 +2907,7 @@ try {
       const stageResults = [];
       const mutations: string[] = [];
       let recoveryMutation: string | null = null;
+      let providerFault: {run: Run; history: readonly RunEvent[]; trace: readonly Record<string, unknown>[]} | null = null;
       let invalidProposalGuard: {status: number; code: string; message: string} | undefined;
       try {
         // V-UAT-06: reproduce an upgraded Project with no selected model in
@@ -3152,7 +3153,13 @@ try {
             }]),
             completion: {completion, path, sha256: hash(markdown)},
           };
-          const conformanceDrive = launchRegistered(conformanceScenario);
+          // R1 injects a transport disconnect at the external provider,
+          // without pausing Order's production scheduler or retiring its owner.
+          // Only the recovered Run receives a successful completion response.
+          const conformanceDrive = launchRegistered(stage === "R1"
+            ? {prompt: "Order lifecycle stage: R1", requiredContext,
+                forbiddenContext: [dependencyMarker], steps: [], fault: "disconnect"}
+            : conformanceScenario);
           let productiveConformanceDrive = conformanceDrive;
           const accept = page.getByTestId("stage-decision-accept");
           await wait("current stage ACCEPT " + stage, async () => await accept.isEnabled() ? true : null);
@@ -3201,56 +3208,31 @@ try {
             canonicalJson(await events(operator)) === canonicalJson(beforeRefusalOperatorEvents) &&
             canonicalJson(await events(conformance)) === canonicalJson(beforeRefusalConformanceEvents),
             "refused Cancel or independent Start changed accepted lifecycle, Run or decision history");
-          // R1: retire an actual live accepted provider through the product's
-          // daemon shutdown, not a test-written Run status or simulated lifecycle
-          // event. On restart, only a Run linked to the original ACCEPT may
-          // continue; an independent Research attempt is a regression.
+          // The provider itself disconnects while the real daemon/scheduler
+          // retain ordinary custody. Neither Run status nor lifecycle events
+          // are inserted by the test. This differs from shutdown injection.
           if (stage === "R1") {
             const interruptedRun = conformance;
-            await wait("actual accepted provider before shutdown", async () => {
-              const current = await currentRun(work, interruptedRun);
-              if (current.status !== "RUNNING")
-                throw new Error("accepted provider ended before interruption");
-              return current.providerSessionId !== null &&
-                daemon.coordinator.activeProviders.has(interruptedRun.id) ? true : null;
-            }, 60_000);
-            // Observe one exact submitted provider request before triggering
-            // retirement. A disconnected provider that never received a model
-            // request would not reproduce the installed UAT failure.
-            await conformanceDrive.register(interruptedRun, null, true);
-            // Control only the external failure boundary. Order's actual
-            // provider retirement and stage-turn settlement must persist FAILED;
-            // the test never inserts a Run, decision, or conformance event.
-            const coordinatorControl: typeof import("../src/daemon/coordinator.ts") =
-              await import(installed("src/daemon/coordinator.ts"));
-            const providerControl: typeof import("../src/daemon/run.ts") =
-              await import(installed("src/daemon/run.ts"));
-            await wait("idle coordinator before accepted provider fault", async () =>
-              daemon.coordinator.tickActive ? null : true, 30_000);
-            coordinatorControl.pauseCoordinatorScheduler(daemon.coordinator);
-            await providerControl.stopActiveProvider(daemon.coordinator, interruptedRun.id);
-            const interrupted = await wait("actual accepted conformance provider interruption", async () => {
+            await conformanceDrive.register(interruptedRun);
+            const interrupted = await wait("actual accepted conformance transport failure", async () => {
               const current = await currentRun(work, interruptedRun);
               if (current.status === "FAILED") return current;
               if (current.status !== "RUNNING" && current.status !== "WAITING_FOR_INPUT")
-                throw new Error("unexpected terminal status after provider retirement: " + current.status);
+                throw new Error("unexpected terminal status after transport loss: " + current.status);
               return null;
-            }, 60_000);
+            }, 180_000);
+            const faultTrace = await settle(conformanceDrive);
             await waitForStageRunDrain(interruptedRun);
-            // The faulted external driver is intentionally abandoned after its
-            // held request loses its productive owner; a new registered Drive
-            // must serve the recovered Run's separate provider session.
-            const interruptedDrive = conformanceDrive.child;
-            if (interruptedDrive.exitCode === null) interruptedDrive.kill("SIGTERM");
-            await interruptedDrive.exited;
-            children.delete(interruptedDrive);
             const terminalHistory = await events(interruptedRun);
             assert(interrupted.terminalClassification === "PROVIDER_FAILURE" &&
               terminalHistory.some(event => event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED") &&
               terminalHistory.some(event => event.event.tag === "PROVIDER_FAILED") &&
               !terminalHistory.some(event => event.event.tag === "STAGE_COMPLETED" ||
-                event.event.tag === "CONFORMANCE_PASSED"),
-              "real provider retirement did not persist a failed, uncompleted accepted conformance");
+                event.event.tag === "CONFORMANCE_PASSED") &&
+              faultTrace.some(row => row.kind === "fault-request" && row.fault === "disconnect") &&
+              daemon.coordinator.schedulerStopped === false,
+              "live external disconnect did not produce a durable provider failure under active scheduling");
+            providerFault = {run: interrupted, history: terminalHistory, trace: faultTrace};
             // Mandatory defect probe against the actual HTTP admission after
             // the accepted Run is terminal. The original UAT regression admitted
             // independent Research here instead of preserving the same consent.
@@ -3431,7 +3413,7 @@ try {
         "proposal journey changed intake source or omitted the negative guard");
       stopAt("stage", {
         candidate, readiness, setupExit, ignoredStillExists: existsSync(join(target, ignored)),
-        browserProposal: {work, stageResults, currentDocuments, initialSource, finalSource, invalidProposalGuard, mutations, recoveryMutation},
+        browserProposal: {work, stageResults, currentDocuments, initialSource, finalSource, invalidProposalGuard, mutations, recoveryMutation, providerFault},
       });
     }
     // Matched comparisons change Settings before the first productive chain.
