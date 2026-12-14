@@ -1120,7 +1120,7 @@ if (mode === "--console-child") {
         const base = "http://" + bind;
         let location = "";
         assert(
-          (await cli.runCli(["open"], env, (text) => {
+          (await cli.runCli(["open", "--no-tunnel"], env, (text) => {
             location += text;
           })) === 0,
           "actual setup browser bootstrap failed",
@@ -1287,7 +1287,7 @@ if (mode === "--console-child") {
         const base = "http://" + bind;
         let location = "";
         assert(
-          (await cli.runCli(["open"], env, (text) => {
+          (await cli.runCli(["open", "--no-tunnel"], env, (text) => {
             location += text;
           })) === 0,
           "Console browser bootstrap failed",
@@ -2801,7 +2801,7 @@ try {
     );
     let openOutput = "";
     assert(
-      (await cli.runCli(["open"], env, (text) => {
+      (await cli.runCli(["open", "--no-tunnel"], env, (text) => {
         openOutput += text;
       })) === 0,
       "CLI open failed",
