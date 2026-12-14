@@ -1412,7 +1412,12 @@ export const WorkItemWorkspace = ({
     const ownerStep = ownerRun?.stage ?? selectedStep;
     const origin: WorkspaceSelection = {
       step: ownerStep,
-      material: { kind: "STAGE_RUN", runId: selection.runId },
+      // Returning from a current draft review must follow the canonical Run,
+      // including an ACCEPT-linked successor. Historical inspection remains pinned.
+      material:
+        selectedStep === workItem.stage && ownerStep === workItem.stage && ownerRun?.id === currentStageRun?.id
+          ? null
+          : { kind: "STAGE_RUN", runId: selection.runId },
     };
     requestSelection(
       {
