@@ -11,6 +11,7 @@ import { z } from "zod";
 
 import {
   AgentInstructionsConfigV3Schema,
+  RunSchema,
   ProjectIdSchema,
   ProjectWorkflowSettingsSchema,
   type Run,
@@ -27,7 +28,6 @@ import {
   createWorkItem,
   getWorkItem,
   runCoordinatorTick,
-  startCoordinatorScheduler,
   stopCoordinatorScheduler,
 } from "../../src/daemon/coordinator.ts";
 import { recordInstructionBinding } from "../../src/daemon/instruction-binding.ts";
@@ -59,8 +59,9 @@ import {
 } from "../../src/shell/agent-instructions-config.ts";
 import { buildOrderConfig, writeOrderConfig } from "../../src/shell/config.ts";
 import { resolveHeadCommit } from "../../src/shell/repository.ts";
-import { newRunId, nowIsoDateTime, sha256Text } from "../../src/shell/runtime.ts";
+import { claimStateRootCustody, newRunId, nowIsoDateTime, sha256Text } from "../../src/shell/runtime.ts";
 import {
+  closeOrderDatabase,
   openOrderDatabase,
   promoteIdeaToR1,
   updateWorkItemLifecycle,
@@ -284,7 +285,9 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
   const binary = requireArg(args, 2);
   const schemaId = z.enum(["change-v1", "change-v2", "defect-v1", "defect-v2"]).parse(args[3] ?? "change-v1");
   const outcome = z.enum(["CONFIRMED", "DISPROVEN", "DUPLICATE", "ALREADY_SATISFIED"]).parse(args[4] ?? "CONFIRMED");
+  if (args[5] === "shutdown") claimStateRootCustody(state);
   const { database, runtime } = openRuntime(repository, state, binary);
+  let databaseClosed = false;
   try {
     const created = await createWorkItem(runtime, {
       projectId: "fixture",
@@ -495,12 +498,45 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
       const afterStop = getRun(runtime, conformance.id);
       const drained = runtime.activeProviders.size === 0 &&
         runtime.activeProviderDrains.size === 0 && runtime.stageTurnTasks.size === 0;
-      // This is the real coordinator recovery path, not a test-side status
-      // update. Its initial tick owns the next lawful interruption reaction.
-      await startCoordinatorScheduler(runtime);
-      const afterWake = getRun(runtime, conformance.id);
-      await stopCoordinatorScheduler(runtime);
-      const history = listRuns(runtime, work.id).flatMap((member) => listRunEvents(runtime, member.id));
+      // A different Bun process reopens the durable SQLite/WAL and the
+      // production daemon, rather than rearming this in-memory runtime.
+      await closeOrderDatabase(state, database);
+      databaseClosed = true;
+      const output = join(dirname(binary), "cold-recovery-run.json");
+      const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("probe") });
+      const port = probe.port;
+      await probe.stop(true);
+      const childSource = [
+        'const fs=await import("node:fs");',
+        'const server=await import("./src/daemon/server.ts");',
+        'const store=await import("./src/daemon/run.ts");',
+        'const daemon=await server.startOrderDaemon(process.env);',
+        'try{fs.writeFileSync(' + JSON.stringify(output) +
+          ',JSON.stringify(store.getRun(daemon.coordinator,' + JSON.stringify(conformance.id) +
+          ')));}finally{await daemon.stop();}',
+      ].join("\n");
+      const child = Bun.spawn(["bun", "--eval", childSource], {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          PONTIVUS_ORDER_STATE_ROOT: state,
+          PONTIVUS_ORDER_OPENCODE_BIN: binary,
+          PONTIVUS_ORDER_BIND: "127.0.0.1:" + String(port),
+        },
+        stdout: "ignore",
+        stderr: "pipe",
+      });
+      const [exitCode, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+      if (exitCode !== 0) throw new TypeError("fresh daemon recovery failed: " + stderr.slice(-2000));
+      const afterWake = RunSchema.parse(JSON.parse(readFileSync(output, "utf8")));
+      const reopened = openOrderDatabase(state);
+      let history: readonly RunEvent[];
+      try {
+        const coldRuntime = createCoordinatorRuntime(reopened, state, process.env, runtime.config);
+        history = listRuns(coldRuntime, work.id).flatMap((member) => listRunEvents(coldRuntime, member.id));
+      } finally {
+        reopened.close();
+      }
       console.log(JSON.stringify(ShutdownAcceptedSchema.parse({
         acceptedDecisionId: recorded.id,
         linkedRunId: conformance.id,
@@ -589,7 +625,7 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
     });
     console.log(JSON.stringify(output));
   } finally {
-    database.close();
+    if (!databaseClosed) database.close();
   }
 };
 

@@ -83,7 +83,7 @@ describe("§9 operator stage decision at the daemon owner", () => {
 });
 
 describe("§9 accepted-conformance interruption and recovery", () => {
-  it("retains the exact ACCEPT when shutdown retires a live provider and classifies cold recovery", () => {
+  it("retains the exact ACCEPT across a fresh daemon process after provider retirement", () => {
     const repository = createRepository();
     const state = tempDir("order-s9-accepted-shutdown-");
     const binary = createFakeOpenCode("stage-delay");

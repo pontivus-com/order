@@ -1,0 +1,124 @@
+# Temporary, branch-only verification scaffolding under AGENTS.md.
+# Exact named certification remains in the existing standalone runner. Remove
+# this workflow after collecting the focused evidence; it is not a release gate.
+name: Order accepted-conformance cold restart and live UI convergence
+on:
+  push:
+    branches: [release/v0.6.0]
+    paths:
+      - .github/workflows/order-p0-focused-temporary.yml
+      - tests/run-stage-certification.ts
+      - tests/productive-certification.test.ts
+      - tests/opencode-drive-controller.ts
+      - tests/core/s9-daemon-decision-scenarios.ts
+      - tests/core/s9-daemon-decision.test.ts
+      - src/shell/opencode-turn.ts
+      - src/daemon/stage.ts
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: order-p0-focused-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  research-accept-recovery:
+    name: Accepted conformance shutdown plus real provider and Workbench
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      CI: "1"
+      PONTIVUS_ORDER_TEST_STATE_ROOT: /tmp/pontivus-order-browser-state-${{ github.run_id }}-${{ github.run_attempt }}
+      PONTIVUS_ORDER_OPENCODE_BIN: /tmp/pontivus-order-opencode/bin/opencode
+      PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT: /tmp/pontivus-order-opencode-drive
+      ORDER_REQUIRED_CANDIDATE_SHA: ${{ github.sha }}
+    steps:
+      - name: Exact branch commit checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin "+refs/heads/release/v0.6.0:refs/remotes/origin/release/v0.6.0"
+          git checkout --detach "${GITHUB_SHA}"
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+          test -z "$(git status --porcelain)"
+      - name: Pinned Node Bun and verification dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_root="${RUNNER_TEMP}/node"
+          mkdir -p "${node_root}"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${node_root}" --strip-components=1
+          echo "${node_root}/bin" >> "${GITHUB_PATH}"
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+      - name: Install pinned provider and test dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v26.13.0"
+          test "$(bun --version)" = "1.4.4"
+          BUN_INSTALL=/tmp/pontivus-order-opencode bun install -g --trust @opencode/cli@2.4.4
+          test "$(/tmp/pontivus-order-opencode/bin/opencode --version)" = "opencode v2.4.4"
+          mkdir -p "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
+          cd "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
+          printf '{"private":true,"type":"module"}\n' > package.json
+          bun add --exact opencode-drive@2.4.1 effect@4.0.1
+          cd "${GITHUB_WORKSPACE}"
+          bun ci
+          if ! command -v rg >/dev/null 2>&1; then sudo apt-get update -qq && sudo apt-get install -y ripgrep; fi
+          test -x "$(command -v rg)"
+      - name: Strict compile, format and lint
+        run: |
+          bun run tsc --noEmit
+          bun run format:check
+          bun run lint
+      - name: Actual separate-process cold-start accepted-conformance recovery
+        run: timeout --signal=TERM --kill-after=10s 120s node node_modules/vitest/vitest.mjs run tests/core/s9-daemon-decision.test.ts -t 'retains the exact ACCEPT across a fresh daemon process after provider retirement'
+      - name: Install pinned Chromium
+        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
+      - name: Final single-case PV-PROPOSAL real provider and mounted Workbench test
+        id: focused
+        shell: bash
+        env:
+          TMPDIR: /tmp/order-p0
+        run: |
+          set -uo pipefail
+          mkdir -p "${TMPDIR}" /tmp/order-p0-evidence
+          start="$(date +%s)"
+          status=0
+          # GitHub's runner invokes Bash with -e; preserve a nonzero focused
+          # result and its diagnostic artifacts rather than exiting early.
+          # One selected final proof against the current exact candidate:
+          # genuine provider interruption, accepted lineage and no-reload
+          # mounted Workbench progression. Preserve all original assertions.
+          timeout --signal=TERM --kill-after=10s 480s bun tests/run-required-verification.ts --case \
+            'tests/productive-certification.test.ts' 'Order required certification PV-PROPOSAL' \
+            > "${TMPDIR}/pv-proposal.log" 2>&1 || status=$?
+          end="$(date +%s)"
+          printf '{"candidate":"%s","selected":"PV-PROPOSAL","exitCode":%d,"elapsedSeconds":%d}\n' \
+            "${GITHUB_SHA}" "$status" "$((end-start))" > /tmp/order-p0-evidence/result.json
+          cp "${TMPDIR}/pv-proposal.log" /tmp/order-p0-evidence/pv-proposal.log
+          # On a killed/failed case retain only the causal SQLite WAL and
+          # provider request traces. Never upload the complete fixture,
+          # installed runtime, caches or 19,000+ node_modules files.
+          find "${TMPDIR}" -type f \
+            \( -name order.sqlite3 -o -name order.sqlite3-wal -o -name order.sqlite3-shm \
+               -o -name requests.jsonl -o -name request-observations.jsonl \) \
+            -exec cp --parents '{}' /tmp/order-p0-evidence/ \;
+          tail -n 150 "${TMPDIR}/pv-proposal.log"
+          exit "$status"
+      - name: Preserve bounded focused evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: order-p0-pv-proposal
+          path: /tmp/order-p0-evidence
+          if-no-files-found: warn
+          retention-days: 7

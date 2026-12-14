@@ -1057,6 +1057,7 @@ export const runOpenCodeTurn = async (
         safeFailureMessage === null || safeFailureMessage.length === 0
           ? "OpenCode provider turn failed"
           : safeFailureMessage,
+        { cause: failure?.providerCause },
       ),
       { providerFailureDetail: failureDetail },
     );

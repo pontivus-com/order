@@ -576,10 +576,12 @@ export const runStageTurn = async (
     }
     return reacted;
   } catch (error) {
-    // A stopped scheduler has already retired the live provider owner. This
-    // was an Order-owned shutdown, not evidence of a provider failure. Retain
-    // the admitted Run and its durable trigger for §21 recovery after restart.
-    const shutdownInterruption = runtime.schedulerStopped && active?.cancellation.signal.aborted === true;
+    // Only the exact shutdown-caused abort retains the current Run for
+    // recovery. A concurrent unrelated failure still owns its normal failure.
+    const signal = active?.cancellation.signal;
+    const shutdownInterruption =
+      runtime.schedulerStopped && signal?.aborted === true &&
+      error instanceof Error && error.cause === signal.reason;
     await stopActiveProvider(runtime, run.id);
     rethrowUnprovedInfrastructureFailure(runtime, error);
     if (shutdownInterruption) return getRun(runtime, run.id);

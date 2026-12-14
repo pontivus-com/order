@@ -3223,8 +3223,8 @@ try {
           assert((await currentRun(work, conformance)).status === "RUNNING",
             "accepted conformance was not active for HTTP custody refusal proof");
           if (stage === "R1") {
-            await page.reload();
-            await page.getByTestId("work-item-workspace").waitFor({state: "visible"});
+            // The mounted Workbench must observe ACCEPT through normal polling.
+            // Reload here would mask a missing query/selection convergence.
             const currentHeader = page.getByTestId("selected-run-header");
             await wait("real Workbench accepted-conformance header", async () =>
               (await currentHeader.count() === 1 &&
@@ -3383,8 +3383,8 @@ try {
               "provider restart neither retained nor lawfully replaced the exact conformance Run");
             conformance = resumed;
             seenRuns.add(conformance.id);
-            await page.reload();
-            await page.getByTestId("work-item-workspace").waitFor({state: "visible"});
+            // After reconnect the view is already mounted. Its Run identity
+            // must converge to the exact linked successor without another reload.
             const recoveredHeader = page.getByTestId("selected-run-header");
             await wait("real Workbench recovered accepted-conformance header", async () =>
               (await recoveredHeader.count() === 1 &&
@@ -3432,11 +3432,8 @@ try {
           });
           if (nextOwner !== null) {
             seenRuns.add(nextOwner.id);
-            // The automatic successor changes the exact stage owner. Converge
-            // the mounted view on that owner instead of retaining the accepted
-            // predecessor as the selected observation.
-            await page.reload();
-            await page.getByTestId("work-item-workspace").waitFor({state: "visible"});
+            // The automatic successor changes the stage owner; the mounted
+            // Workbench must observe that transition without a page reload.
           }
           const nextLabel = work.stage === "AWAITING_SIGNOFF" ? "Approval" : stageLabels[nextStages[stage] as keyof typeof stageLabels];
           await page.getByTestId("workflow-rail").getByRole("button", {name: "Inspect " + nextLabel, exact: true}).waitFor({state: "visible"});

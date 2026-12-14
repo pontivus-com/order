@@ -6,7 +6,7 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
-- Retain the current accepted-conformance Run when deliberate daemon shutdown retires its provider; leave classification to canonical interruption recovery rather than recording an invented provider failure. Verify the original ACCEPT, rendered processing and exact linked recovery across the real Workbench/HTTP provider journey. Release impact: patch; target: `release/v0.6.0`.
+- Preserve an accepted-conformance Run only for its exact daemon-owned shutdown abort, not an unrelated concurrent failure; verify cold recovery in a fresh process and mounted Workbench convergence without page reload across the existing provider/HTTP journey. Release impact: patch; target: `release/v0.6.0`.
 
 - Reject nonterminal provider output and ordinary human input during an unfinished human-accepted stage conformance; keep exact completion or lawful blocked recovery and never reinterpret matching required-input identity as new consent. Release impact: patch; target: `release/v0.6.0`.
 
