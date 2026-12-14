@@ -2597,7 +2597,11 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
       return null;
     });
     // All five stages exercise the real HTTP/daemon admission and persistence
-    // path. Provider simulation supplies outputs, never Run transitions.
+    // path. The ACCEPT receipt precedes its asynchronous continuation's
+    // operator-mutation release; the custody guard is tested after that
+    // transaction, never confused with a lawful concurrent-mutation refusal.
+    await wait("accepted decision operation drained " + stage, async () =>
+      daemon.coordinator.operatorMutations.has(work.id) ? null : true, 30_000);
     const beforeRefusalWork = WorkItemSchema.parse(await json("GET", workPath(work.id)));
     const beforeRefusalRunIds = (await runs(work)).map((run) => run.id);
     const beforeRefusalOperatorEvents = await events(proposing);
@@ -2608,7 +2612,8 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
     const cancelError = z.object({ code: z.string(), message: z.string() }).parse(await refusedCancel.json());
     assert(refusedCancel.status === 409 && cancelError.code === "CURRENT_STATE_CONFLICT" &&
       cancelError.message === "STAGE Run cancellation is not admitted by current lifecycle custody",
-      "unfinished ACCEPT did not refuse Cancel through production HTTP");
+      "unfinished ACCEPT did not refuse Cancel through production HTTP: " +
+        JSON.stringify({status: refusedCancel.status, ...cancelError}));
     const refusedInput = await request("POST", "/api/runs/" + successor.id + "/input", {
       text: "Unauthorized input during accepted conformance.", requestEventId: null,
     });
@@ -3183,9 +3188,12 @@ try {
             return null;
           });
           seenRuns.add(conformance.id);
-          // Prove the real HTTP admission guard, not an incidental provider lock:
-          // an unfinished ACCEPT forbids ordinary Cancel and independent Start,
-          // without altering the accepted Run, decision, artifact or WorkItem.
+          // The ACCEPT receipt precedes the asynchronous continuation's
+          // operator-mutation release. Observe that effect boundary before
+          // testing the distinct canonical custody refusal; do not synthesize
+          // any Run, event, or transition to make the assertion pass.
+          await wait("rendered ACCEPT operation drained " + stage, async () =>
+            daemon.coordinator.operatorMutations.has(work.id) ? null : true, 30_000);
           const beforeRefusalWork = WorkItemSchema.parse(await json("GET", workPath(work.id)));
           const beforeRefusalRuns = await runs(work);
           const beforeRefusalOperatorEvents = await events(operator);
@@ -3196,7 +3204,8 @@ try {
           const cancelRefusal = z.object({code: z.string(), message: z.string()}).parse(await refusedCancel.json());
           assert(refusedCancel.status === 409 && cancelRefusal.code === "CURRENT_STATE_CONFLICT" &&
             cancelRefusal.message === "STAGE Run cancellation is not admitted by current lifecycle custody",
-            "unfinished ACCEPT cancellation did not refuse at the canonical custody guard");
+            "unfinished ACCEPT cancellation did not refuse at the canonical custody guard: " +
+              JSON.stringify({status: refusedCancel.status, ...cancelRefusal}));
           const refusedIndependent = await request("POST", startPath,
             {mode: "INTERACTIVE", expectedTerminalRunId: conformance.id});
           const independentRefusal = z.object({code: z.string(), message: z.string()}).parse(await refusedIndependent.json());
