@@ -28,4 +28,3 @@ export const isSupportedOpenCodeVersion = (value: string): boolean => {
   }
   return true;
 };
-
