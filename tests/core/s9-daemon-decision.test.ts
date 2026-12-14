@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   createRepository,
+  ensureFixtureDist,
   providerEnvironment,
   registerDaemonCleanup,
   tempDir,
@@ -86,6 +87,7 @@ describe("§9 accepted-conformance interruption and recovery", () => {
   it("retains the exact ACCEPT across a fresh daemon process after provider retirement", () => {
     const repository = createRepository();
     const state = tempDir("order-s9-accepted-shutdown-");
+    ensureFixtureDist();
     const binary = createFakeOpenCode("stage-delay");
     const output = runScenario<ShutdownAcceptedOutput>(
       "accept-linked",
