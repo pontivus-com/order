@@ -42,8 +42,8 @@ jobs:
           cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
           chmod +x "${RUNNER_TEMP}/bun-bin/bun"
           echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
-          test "$(node --version)" = "v26.13.0"
-          test "$(bun --version)" = "1.4.4"
+          test "$("${node_root}/bin/node" --version)" = "v26.13.0"
+          test "$("${RUNNER_TEMP}/bun-bin/bun" --version)" = "1.4.4"
       - name: Install exact lock
         run: bun ci
       - name: Focused canonical accepted-conformance core test
