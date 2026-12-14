@@ -2441,7 +2441,9 @@ describe("Run instruction inspection", () => {
     expect(currentView.statusLabel).toBe("Current v3 Project-effective provenance");
     expect(currentView.projectId).toBe("order");
     expect(currentView.repositoryRoot).toBe("/repo");
-    expect(currentView.rootRunId).toBe(runId);
+    // Current provenance identifies only the selected Run. The separate root
+    // binding belongs to the retained provider evidence, not this projection.
+    expect(currentView.rootRunId).toBeNull();
     expect(currentView.promptId).toBe("change-r1");
     expect(currentView.skillIds).toEqual(["research"]);
     const historicalView = retainedRunPresentation(historical);
