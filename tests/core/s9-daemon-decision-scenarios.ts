@@ -32,7 +32,6 @@ import {
 } from "../../src/daemon/coordinator.ts";
 import { recordInstructionBinding } from "../../src/daemon/instruction-binding.ts";
 import { stageCompletionOutcomes } from "../../src/daemon/stage-prompt.ts";
-import { cancelRun } from "../../src/daemon/run-control.ts";
 import {
   acceptedStageConformanceDecision,
   pendingStageEntry,
@@ -399,6 +398,11 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
       contextHash: run.contextHash,
       continuedFromRunId: prior.id,
     });
+    append({
+      tag: "AGENT_MESSAGE_FINAL",
+      text: "The reviewed Research proposal and typed outcome are ready for exact human consent.",
+      evidence: [],
+    });
     const proposed = append({
       tag: "STAGE_OUTCOME_PROPOSED",
       completion: { stage: "R1", outcome },
@@ -548,7 +552,9 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
       }
     };
     const duplicateConformance = await duplicate();
-    await cancelRun(runtime, conformance.id);
+    // Teardown drains physical provider custody; it cannot issue an ordinary
+    // Cancel against the already-committed human ACCEPT.
+    await stopActiveProvider(runtime, conformance.id);
     const output = DecisionScenarioSchema.parse({
       recorded: {
         tag: payload.tag,
