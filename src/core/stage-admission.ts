@@ -914,7 +914,9 @@ export const stageRunCancellationIsAdmitted = (
   if (interaction.tag === "CLOSED") return false;
   // Accepted conformance remains protected after publication disposes its draft.
   const lineage = draftInput ?? draftInputForRun(run, orderedEvents(run, runEventsOf(events, run.id)));
-  return unfinishedAcceptedStageDecision(lineage) === null && deriveProposalDecision(lineage).tag !== "ADOPTION_IN_PROGRESS";
+  return (
+    unfinishedAcceptedStageDecision(lineage) === null && deriveProposalDecision(lineage).tag !== "ADOPTION_IN_PROGRESS"
+  );
 };
 export const stageProviderBatchRejectionCode = (
   run: Run,
