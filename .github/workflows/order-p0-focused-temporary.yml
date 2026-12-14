@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   research-accept-recovery:
-    name: PV-PROPOSAL real provider and HTTP
+    name: PV-EXECUTION exact IDEA-to-COMPLETE
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -72,7 +72,7 @@ jobs:
           test -x "$(command -v rg)"
       - name: Install pinned Chromium
         run: node node_modules/@playwright/test/cli.js install --with-deps chromium
-      - name: Exact focused PV-PROPOSAL producer test
+      - name: Exact focused PV-EXECUTION producer test
         id: focused
         shell: bash
         env:
@@ -84,16 +84,16 @@ jobs:
           status=0
           # GitHub's runner invokes Bash with -e; preserve a nonzero focused
           # result and its diagnostic artifacts rather than exiting early.
-          # The same frozen candidate has twice completed R1 recovery and
-          # R2/DESIGN/PLAN; the 360-second cutoff landed at R3 admission.
-          # Retain every assertion, stage, real provider retry and failure trace.
-          timeout --signal=TERM --kill-after=10s 480s bun tests/run-required-verification.ts --case \
-            'tests/productive-certification.test.ts' 'Order required certification PV-PROPOSAL' \
-            > "${TMPDIR}/pv-proposal.log" 2>&1 || status=$?
+          # Exact existing PV-EXECUTION case; verify complete IDEA-to-COMPLETE
+          # producer and QA workflow, with unchanged assertions and real
+          # daemon/HTTP/provider effects. Last qualified in 249 seconds.
+          timeout --signal=TERM --kill-after=10s 360s bun tests/run-required-verification.ts --case \
+            'tests/productive-certification.test.ts' 'Order required certification PV-EXECUTION' \
+            > "${TMPDIR}/pv-execution.log" 2>&1 || status=$?
           end="$(date +%s)"
-          printf '{"candidate":"%s","selected":"PV-PROPOSAL","exitCode":%d,"elapsedSeconds":%d}\n' \
+          printf '{"candidate":"%s","selected":"PV-EXECUTION","exitCode":%d,"elapsedSeconds":%d}\n' \
             "${GITHUB_SHA}" "$status" "$((end-start))" > /tmp/order-p0-evidence/result.json
-          cp "${TMPDIR}/pv-proposal.log" /tmp/order-p0-evidence/pv-proposal.log
+          cp "${TMPDIR}/pv-execution.log" /tmp/order-p0-evidence/pv-execution.log
           # On a killed/failed case retain only the causal SQLite WAL and
           # provider request traces. Never upload the complete fixture,
           # installed runtime, caches or 19,000+ node_modules files.
@@ -101,13 +101,13 @@ jobs:
             \( -name order.sqlite3 -o -name order.sqlite3-wal -o -name order.sqlite3-shm \
                -o -name requests.jsonl -o -name request-observations.jsonl \) \
             -exec cp --parents '{}' /tmp/order-p0-evidence/ \;
-          tail -n 150 "${TMPDIR}/pv-proposal.log"
+          tail -n 150 "${TMPDIR}/pv-execution.log"
           exit "$status"
       - name: Preserve bounded focused evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: order-p0-pv-proposal
+          name: order-p0-pv-execution
           path: /tmp/order-p0-evidence
           if-no-files-found: warn
           retention-days: 7
