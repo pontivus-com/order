@@ -17,7 +17,8 @@ export const useWorkItemCoreObservation = (workItem: WorkItem, selectedStep: Wor
     // Run. Continue observing its active pre-signoff owner until the successor
     // appears; a terminal-only snapshot must not freeze the mounted Workbench.
     refetchInterval: (query) =>
-      query.state.data?.some(runIsActive) === true || (workItem.status === "ACTIVE" && isPreSignoffStage(workItem.stage))
+      query.state.data?.some(runIsActive) === true ||
+      (workItem.status === "ACTIVE" && isPreSignoffStage(workItem.stage))
         ? 1000
         : false,
   });
