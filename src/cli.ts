@@ -124,9 +124,7 @@ export const runCli = async (
     (argv.length === 2 && argv[0] === "open" && argv[1] === "--no-tunnel")
   ) {
     const bind = resolveDaemonBind(environment.PONTIVUS_ORDER_BIND);
-    const gateway = argv.length === 1
-      ? startUatGateway(bind.origin, bind.port, uatNetworkAddresses())
-      : null;
+    const gateway = argv.length === 1 ? startUatGateway(bind.origin, bind.port, uatNetworkAddresses()) : null;
     try {
       const response = await daemonRequest(environment, "/api/auth/connect-token", {
         method: "POST",
@@ -143,7 +141,9 @@ export const runCli = async (
       }
       for (const origin of gateway.origins) writeStdout(`${origin}/connect?token=${body.token}\n`);
       writeStderr(`UAT TLS certificate SHA-256: ${gateway.fingerprint}\n`);
-      writeStderr("Remote UAT requires connectivity to the printed VM address and port. The certificate is short-lived and self-signed; verify its SHA-256 fingerprint before trusting it. Press Ctrl+C to close access.\n");
+      writeStderr(
+        "Remote UAT requires connectivity to the printed VM address and port. The certificate is short-lived and self-signed; verify its SHA-256 fingerprint before trusting it. Press Ctrl+C to close access.\n",
+      );
       await waitForSignal();
       return 0;
     } finally {

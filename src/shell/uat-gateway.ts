@@ -8,8 +8,12 @@ export const isPrivateUatAddress = (address: string): boolean => {
   const octets = address.split(".").map(Number);
   if (octets.length !== 4 || octets.some((value) => !Number.isInteger(value) || value < 0 || value > 255)) return false;
   const [first, second] = octets;
-  return first === 10 || (first === 172 && second! >= 16 && second! <= 31) ||
-    (first === 192 && second === 168) || (first === 169 && second === 254);
+  return (
+    first === 10 ||
+    (first === 172 && second! >= 16 && second! <= 31) ||
+    (first === 192 && second === 168) ||
+    (first === 169 && second === 254)
+  );
 };
 
 export const uatNetworkAddresses = (): readonly string[] => {
@@ -22,7 +26,12 @@ export const uatNetworkAddresses = (): readonly string[] => {
   return [...result].sort();
 };
 
-const proxyUatRequest = async (request: Request, address: string, port: number, daemonOrigin: string): Promise<Response> => {
+const proxyUatRequest = async (
+  request: Request,
+  address: string,
+  port: number,
+  daemonOrigin: string,
+): Promise<Response> => {
   const externalOrigin = "https://" + address + ":" + port;
   const incoming = new URL(request.url);
   if (incoming.origin !== externalOrigin) return new Response("Unknown UAT host", { status: 421 });
@@ -40,14 +49,29 @@ const proxyUatRequest = async (request: Request, address: string, port: number, 
     return new Response("UAT Origin required", { status: 403 });
   }
   const headers = new Headers(request.headers);
-  for (const name of ["host", "authorization", "origin", "referer", "connection",
-    "transfer-encoding", "content-length", "forwarded", "proxy-authorization",
-    "x-forwarded-host", "x-forwarded-for", "x-forwarded-proto"]) headers.delete(name);
+  for (const name of [
+    "host",
+    "authorization",
+    "origin",
+    "referer",
+    "connection",
+    "transfer-encoding",
+    "content-length",
+    "forwarded",
+    "proxy-authorization",
+    "x-forwarded-host",
+    "x-forwarded-for",
+    "x-forwarded-proto",
+  ])
+    headers.delete(name);
   if (!["GET", "HEAD"].includes(request.method)) headers.set("Origin", daemonOrigin);
   try {
     const body = ["GET", "HEAD"].includes(request.method) ? undefined : new Uint8Array(await request.arrayBuffer());
     const upstream = await fetch(daemonOrigin + incoming.pathname + incoming.search, {
-      method: request.method, headers, body, redirect: "manual",
+      method: request.method,
+      headers,
+      body,
+      redirect: "manual",
     });
     const outgoing = new Headers(upstream.headers);
     for (const name of ["connection", "transfer-encoding", "content-length", "content-encoding"]) outgoing.delete(name);
@@ -70,34 +94,59 @@ export const startUatGateway = (daemonOrigin: string, port: number, addresses: r
   const keyPath = join(temporaryRoot, "private-key.pem");
   const servers: Bun.Server<unknown>[] = [];
   try {
-    const generated = spawnSync("openssl", [
-      "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
-      "-nodes", "-sha256", "-days", "1", "-keyout", keyPath, "-out", certificatePath,
-      "-subj", "/CN=Order UAT",
-      "-addext", "subjectAltName=" + addresses.map((address) => "IP:" + address).join(","),
-    ], { encoding: "utf8", timeout: 15_000, stdio: ["ignore", "ignore", "pipe"] });
+    const generated = spawnSync(
+      "openssl",
+      [
+        "req",
+        "-x509",
+        "-newkey",
+        "ec",
+        "-pkeyopt",
+        "ec_paramgen_curve:P-256",
+        "-nodes",
+        "-sha256",
+        "-days",
+        "1",
+        "-keyout",
+        keyPath,
+        "-out",
+        certificatePath,
+        "-subj",
+        "/CN=Order UAT",
+        "-addext",
+        "subjectAltName=" + addresses.map((address) => "IP:" + address).join(","),
+      ],
+      { encoding: "utf8", timeout: 15_000, stdio: ["ignore", "ignore", "pipe"] },
+    );
     if (generated.error || generated.status !== 0) {
-      throw new TypeError("Order remote UAT requires OpenSSL certificate generation: " +
-        (generated.error?.message ?? generated.stderr.trim() ?? "failed"));
+      throw new TypeError(
+        "Order remote UAT requires OpenSSL certificate generation: " +
+          (generated.error?.message ?? generated.stderr.trim() ?? "failed"),
+      );
     }
     const certificate = readFileSync(certificatePath);
     const key = readFileSync(keyPath);
     const fingerprint = new X509Certificate(certificate).fingerprint256;
     for (const address of addresses) {
-      servers.push(Bun.serve({
-        hostname: address,
-        port,
-        development: false,
-        tls: { key, cert: certificate, minVersion: "TLSv1.2" },
-        fetch: (request) => proxyUatRequest(request, address, port, daemonOrigin),
-      }));
+      servers.push(
+        Bun.serve({
+          hostname: address,
+          port,
+          development: false,
+          tls: { key, cert: certificate, minVersion: "TLSv1.2" },
+          fetch: (request) => proxyUatRequest(request, address, port, daemonOrigin),
+        }),
+      );
     }
     return {
       origins: addresses.map((address) => "https://" + address + ":" + port),
       fingerprint,
       stop: async (): Promise<void> => {
-        try { await Promise.all(servers.map((server) => server.stop(true))); }
-        finally { rmSync(temporaryRoot, { recursive: true, force: true }); }
+        try {
+          await Promise.all(servers.map((server) => server.stop(true)));
+        } finally {
+          rmSync(temporaryRoot, { recursive: true, force: true });
+        }
       },
     };
   } catch (error) {
