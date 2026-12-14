@@ -212,7 +212,8 @@ export const unfinishedAcceptedStageDecision = (input: DraftHeadInput): RunEvent
           start?.event.tag !== "STAGE_STARTED" ||
           !("acceptedDecisionEventId" in start.event) ||
           start.event.acceptedDecisionEventId !== decision.id
-        ) return false;
+        )
+          return false;
         if (run.status !== "COMPLETED") return false;
         const own = input.events.filter((event) => event.runId === run.id);
         return (
