@@ -2535,6 +2535,16 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
       "ARTIFACT_PROPOSAL_CREATED",
     );
     const proposalTrace = await settle(proposalCase);
+    // An unregistered proposal Drive selects its provider through active-case.
+    // Remove only that settled selection before ACCEPT admits the linked
+    // conformance Run; otherwise the wrapper reuses the retired selector
+    // instead of publishing the new Run's registered process/cwd claim.
+    if (!("register" in proposalCase)) {
+      const selection = join(harness, "active-case");
+      assert(readFileSync(selection, "utf8") === proposalCase.dir.slice(harness.length + 1) + "\n",
+        "settled proposal does not own the legacy provider selector");
+      rmSync(selection);
+    }
     const current = await currentRun(work, proposing);
     assert(
       current.providerSessionId !== null &&
