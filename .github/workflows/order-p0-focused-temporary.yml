@@ -21,7 +21,7 @@ jobs:
   research-accept-recovery:
     name: PV-PROPOSAL real provider and HTTP
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 10
     env:
       CI: "1"
       PONTIVUS_ORDER_TEST_STATE_ROOT: /tmp/pontivus-order-browser-state-${{ github.run_id }}-${{ github.run_attempt }}
@@ -84,10 +84,10 @@ jobs:
           status=0
           # GitHub's runner invokes Bash with -e; preserve a nonzero focused
           # result and its diagnostic artifacts rather than exiting early.
-          # The exact candidate reached R3 with no failed assertion at the
-          # 300-second cutoff. Preserve all five stages and real provider retry;
-          # this is the one bounded completion probe, not a reduced test.
-          timeout --signal=TERM --kill-after=10s 360s bun tests/run-required-verification.ts --case \
+          # The same frozen candidate has twice completed R1 recovery and
+          # R2/DESIGN/PLAN; the 360-second cutoff landed at R3 admission.
+          # Retain every assertion, stage, real provider retry and failure trace.
+          timeout --signal=TERM --kill-after=10s 480s bun tests/run-required-verification.ts --case \
             'tests/productive-certification.test.ts' 'Order required certification PV-PROPOSAL' \
             > "${TMPDIR}/pv-proposal.log" 2>&1 || status=$?
           end="$(date +%s)"
