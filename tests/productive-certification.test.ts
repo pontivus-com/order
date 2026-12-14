@@ -1152,6 +1152,7 @@ const stageEvidenceSchema = z
       initialSource: WorkItemSourceSnapshotSchema, finalSource: WorkItemSourceSnapshotSchema,
       invalidProposalGuard: guardSchema,
       mutations: z.array(z.string()),
+      recoveryMutation: z.string().nullable(),
     }).optional(),
     browserProof: z.object({
       observations: z
@@ -4262,9 +4263,15 @@ describe(mandatoryTitle, () => {
         expect(row.proposalTrace.filter(event => event.kind === "normal")).toHaveLength(1);
       }
       expectedMutations.push(decisionPath);
+      if (row.stage === "R1" && proof.recoveryMutation !== null) {
+        expect([start, "POST /api/work-items/" + proof.work.id + "/resume"])
+          .toContain(proof.recoveryMutation);
+        expectedMutations.push(proof.recoveryMutation);
+      }
     }
     expect(proof.mutations).toEqual(expectedMutations);
-    expect(proof.mutations.filter(value => value === start)).toHaveLength(1);
+    expect(proof.mutations.filter(value => value === start))
+      .toHaveLength(proof.recoveryMutation === start ? 2 : 1);
     expect(proof.mutations.some(value => value.includes("/adopt"))).toBe(false);
     expect(proof.finalSource.sha256).toBe(proof.initialSource.sha256);
     expect(proof.invalidProposalGuard.status).toBe(409);

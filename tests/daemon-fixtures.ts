@@ -252,7 +252,9 @@ export async function prepareSignoffFixture(
   return seeded;
 }
 
-/** Real context resolution, Run admission and conformance proof for one stage. */
+/** Seed a conformed stage solely for downstream consumer tests.
+ * Directly inserted Run/conformance facts DO NOT certify productive ACCEPT,
+ * conformance admission, or lifecycle promotion. */
 export async function conformStage(
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
@@ -331,8 +333,9 @@ export type SeededCandidateFixture = Readonly<{
   taskStates: readonly Readonly<{ taskId: ExecutionTaskId; state: ExecutionTaskState }>[];
 }>;
 
-/** Reproduce seedCandidateScript's real BUILDER/REVIEWER runs, candidate
- * patch, validations and coordinator candidate-review event. */
+/** Seed a completed candidate for downstream QA/settlement tests.
+ * Directly inserted Builder/Reviewer, validation and review events DO NOT
+ * certify productive execution, review or V0–V7 verification. */
 export async function seedCandidateFixture(
   runtime: CoordinatorRuntime,
   workItem: WorkItem,

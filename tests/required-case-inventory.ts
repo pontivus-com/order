@@ -95,11 +95,11 @@ export const additionalCaseIds = [
   ...f06CaseIds,
 ] as const;
 
-// A case executes only the scenario steps causally necessary for its
-// proposition. The scope is declared once here and consumed by both the
-// productive certification suite and the stage scenario owner. "full" is used
-// only by propositions that genuinely span the complete lifecycle chain;
-// matched-control cases stop after their paired-arm evidence is emitted.
+// Productive case scopes define the evidence that an actual producer must
+// generate. Mocked browser and seeded downstream fixtures cannot satisfy
+// PV-PROPOSAL/PV-EXECUTION lifecycle claims, which run against the packaged
+// daemon over actual HTTP and controlled external-provider transport.
+// "full" spans necessary lifecycle steps; matched-control ends at paired evidence.
 export type RequiredCaseScope =
   | "auth"
   | "provider"

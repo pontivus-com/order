@@ -449,10 +449,10 @@ const startFixtureStageRun = async (
   return startRecoveredStageRun(runtime, work, stage);
 };
 
-/** Establish current-v2 upstream conformance through the real production
- * proposal, adoption, linked completion and conformance owners. The exact
- * signed current-stage output becomes the admitted completion, and the
- * captured provider turn becomes durable upstream feedback for R3. */
+/** Seed upstream prerequisites for isolated F02 consumer behavior.
+ * Outcome and human ACCEPT are inserted before actual publication and
+ * linked conformance. Their productive admission is NOT certified here;
+ * that belongs to PV-PROPOSAL/PV-EXECUTION. */
 const conformUpstreamStagesForV2 = async (
   runtime: CoordinatorRuntime,
   repositoryRoot: string,

@@ -15,8 +15,9 @@ import {
 
 type CdpSession = Awaited<ReturnType<ReturnType<Page["context"]>["newCDPSession"]>>;
 
-// Defect-local rendered tests. No provider, installed daemon, operator state,
-// or retired standalone browser fixture/certification inventory is involved.
+// Browser presentation/dispatch tests use simulated API routes and history.
+// They cannot certify actual lifecycle admission, persistence, conformance or
+// promotion; those producer obligations belong to PV-PROPOSAL/PV-EXECUTION.
 const sha = "sha256:" + "1".repeat(64);
 const configHash = (configuration: AgentInstructionsConfigV3): string =>
   "sha256:" + createHash("sha256").update(JSON.stringify(configuration)).digest("hex");

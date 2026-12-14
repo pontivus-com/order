@@ -2906,6 +2906,7 @@ try {
       const browser = await chromium.launch({ headless: true, executablePath: chromium.executablePath() });
       const stageResults = [];
       const mutations: string[] = [];
+      let recoveryMutation: string | null = null;
       let invalidProposalGuard: {status: number; code: string; message: string} | undefined;
       try {
         // V-UAT-06: reproduce an upgraded Project with no selected model in
@@ -3245,6 +3246,29 @@ try {
               return null;
             }, 90_000);
             if (eligible.tag === "RETRY") {
+              // Negative control at the original terminal accepted-Run boundary:
+              // independent Start must fail through actual HTTP without writes.
+              const terminal = (await runs(work)).filter(run => run.role === "STAGE" &&
+                run.stage === "R1").sort((left, right) => right.attempt - left.attempt)[0];
+              if (terminal === undefined ||
+                !["FAILED", "BLOCKED", "CANCELLED"].includes(terminal.status))
+                throw new Error("rendered Retry lacks a real terminal accepted predecessor");
+              const beforeIndependent = await runs(work);
+              const beforeIndependentHistory = await Promise.all(beforeIndependent.map(run => events(run)));
+              const beforeIndependentWork = WorkItemSchema.parse(await json("GET", workPath(work.id)));
+              const competing = await request("POST", startPath, {
+                mode: "INTERACTIVE", expectedTerminalRunId: terminal.id,
+              });
+              const refusal = z.object({code: z.string(), message: z.string()}).parse(await competing.json());
+              assert(competing.status === 409 && refusal.code === "CURRENT_STATE_CONFLICT" &&
+                refusal.message === "unfinished accepted conformance permits only the exact terminal linked recovery",
+                "terminal accepted conformance admitted an independent Research attempt");
+              assert(canonicalJson(await runs(work)) === canonicalJson(beforeIndependent) &&
+                canonicalJson(await Promise.all(beforeIndependent.map(run => events(run)))) ===
+                  canonicalJson(beforeIndependentHistory) &&
+                canonicalJson(await json("GET", workPath(work.id))) === canonicalJson(beforeIndependentWork),
+                "rejected competing terminal Start mutated persisted lifecycle or events");
+              recoveryMutation = "POST " + startPath;
               const retryRun = RunSchema.parse(await clickCommand(
                 page.getByRole("button", {name: "Retry Research", exact: true}).first(),
                 startPath, 201,
@@ -3253,6 +3277,7 @@ try {
                 retryRun.workItemId === work.id,
                 "rendered accepted recovery started an unrelated Run");
             } else if (eligible.tag === "RESUME") {
+              recoveryMutation = "POST " + workPath(work.id) + "/resume";
               const resumedOwner = WorkItemSchema.parse(await clickCommand(
                 page.getByRole("button", {name: "Resume resolved blocker", exact: true}).first(),
                 workPath(work.id) + "/resume", 200,
@@ -3340,8 +3365,9 @@ try {
           if (nextOwner !== null) operator = nextOwner;
         }
         assert(work.stage === "AWAITING_SIGNOFF", "the singular forward journey did not stop at sign-off");
-        assert(mutations.filter(value => value === "POST " + startPath).length === 1,
-          "productive progression used more than one explicit Start");
+        assert(mutations.filter(value => value === "POST " + startPath).length ===
+          (recoveryMutation === "POST " + startPath ? 2 : 1),
+          "productive progression used an unexplained Start rather than exact accepted recovery");
         assert(!mutations.some(value => value.includes("/adopt")), "direct lifecycle Adopt remained in productive progression");
         assert(!mutations.some(value => value.endsWith("/tasks/") || value.includes("/tasks/") && value.endsWith("/start")),
           "routine manual task Start remained in productive progression");
@@ -3367,7 +3393,7 @@ try {
         "proposal journey changed intake source or omitted the negative guard");
       stopAt("stage", {
         candidate, readiness, setupExit, ignoredStillExists: existsSync(join(target, ignored)),
-        browserProposal: {work, stageResults, currentDocuments, initialSource, finalSource, invalidProposalGuard, mutations},
+        browserProposal: {work, stageResults, currentDocuments, initialSource, finalSource, invalidProposalGuard, mutations, recoveryMutation},
       });
     }
     // Matched comparisons change Settings before the first productive chain.
