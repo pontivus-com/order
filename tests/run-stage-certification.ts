@@ -3162,7 +3162,7 @@ try {
             decision.event.decision.target.tag === "PROPOSAL" &&
             decision.event.decision.target.proposalEventId === proposed.id,
             "rendered ACCEPT did not bind the exact current outcome and draft");
-          const conformance = await wait("internal conformance successor " + stage, async () => {
+          let conformance = await wait("internal conformance successor " + stage, async () => {
             for (const candidate of await runs(work)) {
               if (seenRuns.has(candidate.id) || candidate.stage !== stage || candidate.role !== "STAGE") continue;
               const start = (await events(candidate)).find(event =>
@@ -3198,6 +3198,65 @@ try {
             canonicalJson(await events(operator)) === canonicalJson(beforeRefusalOperatorEvents) &&
             canonicalJson(await events(conformance)) === canonicalJson(beforeRefusalConformanceEvents),
             "refused Cancel or independent Start changed accepted lifecycle, Run or decision history");
+          // R1: retire an actual live accepted provider through the product's
+          // daemon shutdown, not a test-written Run status or simulated lifecycle
+          // event. On restart, only a Run linked to the original ACCEPT may
+          // continue; an independent Research attempt is a regression.
+          if (stage === "R1") {
+            const interruptedRun = conformance;
+            await wait("actual accepted provider before shutdown", async () => {
+              const current = await currentRun(work, interruptedRun);
+              if (current.status !== "RUNNING")
+                throw new Error("accepted provider ended before interruption");
+              return current.providerSessionId !== null &&
+                daemon.coordinator.activeProviders.has(interruptedRun.id) ? true : null;
+            }, 60_000);
+            await daemon.stop();
+            await restartAndConnect();
+            const browserReconnect = await request("POST", "/api/auth/connect-token", {}, {
+              Authorization: "Bearer " + runtime.loadDaemonToken(state),
+            });
+            assert(browserReconnect.status === 200, "restart browser token unavailable");
+            const browserToken = z.object({token: z.string()}).parse(await browserReconnect.json()).token;
+            await page.goto(base + "/connect?token=" + encodeURIComponent(browserToken));
+            await page.goto(base + "/?workItem=" + work.id);
+            await page.getByTestId("work-item-workspace").waitFor({state: "visible"});
+            const resumed = await wait("real accepted conformance recovery after provider retirement", async () => {
+              const currentWork = WorkItemSchema.parse(await json("GET", workPath(work.id)));
+              if (currentWork.stage !== "R1" || currentWork.status !== "ACTIVE")
+                throw new Error("recovery lost the original accepted Research owner");
+              for (const run of await runs(work)) {
+                if (run.role !== "STAGE" || run.stage !== "R1" || run.status !== "RUNNING" ||
+                  !daemon.coordinator.activeProviders.has(run.id)) continue;
+                const history = await events(run);
+                if (history.some(event => event.event.tag === "STAGE_STARTED" &&
+                  "acceptedDecisionEventId" in event.event &&
+                  event.event.acceptedDecisionEventId === decision.id)) return run;
+              }
+              return null;
+            }, 90_000);
+            const researchRuns = (await runs(work)).filter(run => run.role === "STAGE" && run.stage === "R1");
+            const researchHistories = (await Promise.all(researchRuns.map(run => events(run)))).flat();
+            const accepts = researchHistories.filter(event => event.event.tag === "STAGE_DECISION_RECORDED" &&
+              event.event.decision.tag === "ACCEPT");
+            const starts = researchHistories.filter(event => event.event.tag === "STAGE_STARTED");
+            assert(researchRuns.length >= 2 && researchRuns.length <= 3 &&
+              accepts.length === 1 && accepts[0]?.id === decision.id &&
+              starts.length === researchRuns.length &&
+              starts.filter(event => event.runId !== operator.id).every(event =>
+                event.event.tag === "STAGE_STARTED" &&
+                "acceptedDecisionEventId" in event.event &&
+                event.event.acceptedDecisionEventId === decision.id) &&
+              researchHistories.every(event => event.event.tag !== "STAGE_COMPLETED" &&
+                event.event.tag !== "CONFORMANCE_PASSED"),
+              "provider retirement lost ACCEPT, created independent Research or fabricated completion");
+            assert(resumed.id === interruptedRun.id ||
+              (researchRuns.some(run => run.id === interruptedRun.id && run.status !== "RUNNING") &&
+                researchRuns.some(run => run.id === resumed.id && run.attempt > interruptedRun.attempt)),
+              "provider restart neither retained nor lawfully replaced the exact conformance Run");
+            conformance = resumed;
+            seenRuns.add(conformance.id);
+          }
           await conformanceDrive.register(conformance);
           const conformanceHistory = await wait("conformance completion " + stage, async () => {
             const history = await events(conformance);
