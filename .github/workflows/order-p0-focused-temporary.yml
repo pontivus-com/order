@@ -79,7 +79,7 @@ jobs:
           TMPDIR: /tmp/order-p0
         run: |
           set -uo pipefail
-          mkdir -p "${TMPDIR}"
+          mkdir -p "${TMPDIR}" /tmp/order-p0-evidence
           start="$(date +%s)"
           timeout --signal=TERM --kill-after=10s 240s bun tests/run-required-verification.ts --case \
             'tests/productive-certification.test.ts' 'Order required certification PV-PROPOSAL' \
@@ -87,7 +87,15 @@ jobs:
           status=$?
           end="$(date +%s)"
           printf '{"candidate":"%s","selected":"PV-PROPOSAL","exitCode":%d,"elapsedSeconds":%d}\n' \
-            "${GITHUB_SHA}" "$status" "$((end-start))" > "${TMPDIR}/result.json"
+            "${GITHUB_SHA}" "$status" "$((end-start))" > /tmp/order-p0-evidence/result.json
+          cp "${TMPDIR}/pv-proposal.log" /tmp/order-p0-evidence/pv-proposal.log
+          # On a killed/failed case retain only the causal SQLite WAL and
+          # provider request traces. Never upload the complete fixture,
+          # installed runtime, caches or 19,000+ node_modules files.
+          find "${TMPDIR}" -type f \
+            \( -name order.sqlite3 -o -name order.sqlite3-wal -o -name order.sqlite3-shm \
+               -o -name requests.jsonl -o -name request-observations.jsonl \) \
+            -exec cp --parents '{}' /tmp/order-p0-evidence/ \;
           tail -n 150 "${TMPDIR}/pv-proposal.log"
           exit "$status"
       - name: Preserve bounded focused evidence
@@ -95,6 +103,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: order-p0-pv-proposal
-          path: /tmp/order-p0
+          path: /tmp/order-p0-evidence
           if-no-files-found: warn
           retention-days: 7

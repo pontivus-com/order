@@ -3281,8 +3281,10 @@ try {
                 (currentWork.status !== "ACTIVE" && currentWork.status !== "BLOCKED"))
                 throw new Error("recovery lost the original accepted Research owner");
               for (const run of await runs(work)) {
-                if (run.role !== "STAGE" || run.stage !== "R1" || run.status !== "RUNNING" ||
-                  !daemon.coordinator.activeProviders.has(run.id)) continue;
+                // Observe the persisted linked Run before its external Drive
+                // registers. Requiring activeProviders here deadlocks recovery:
+                // the test itself has not yet attached that provider.
+                if (run.role !== "STAGE" || run.stage !== "R1" || run.status !== "RUNNING") continue;
                 const history = await events(run);
                 if (history.some(event => event.event.tag === "STAGE_STARTED" &&
                   "acceptedDecisionEventId" in event.event &&
@@ -3315,8 +3317,7 @@ try {
             const resumed = eligible.tag === "ACTIVE" ? eligible.run :
               await wait("productive recovered conformance after rendered action", async () => {
                 for (const run of await runs(work)) {
-                  if (run.role !== "STAGE" || run.stage !== "R1" || run.status !== "RUNNING" ||
-                    !daemon.coordinator.activeProviders.has(run.id)) continue;
+                  if (run.role !== "STAGE" || run.stage !== "R1" || run.status !== "RUNNING") continue;
                   const history = await events(run);
                   if (history.some(event => event.event.tag === "STAGE_STARTED" &&
                     "acceptedDecisionEventId" in event.event &&
@@ -3346,8 +3347,13 @@ try {
             conformance = resumed;
             seenRuns.add(conformance.id);
             productiveConformanceDrive = launchRegistered(conformanceScenario);
+            // The Drive is a controlled external provider, not a lifecycle
+            // producer. Register immediately after observing the actual
+            // accepted-decision-linked Run, before further UI/history work.
+            await productiveConformanceDrive.register(conformance);
+          } else {
+            await productiveConformanceDrive.register(conformance);
           }
-          await productiveConformanceDrive.register(conformance);
           const conformanceHistory = await wait("conformance completion " + stage, async () => {
             const history = await events(conformance);
             return history.some(event => event.event.tag === "CONFORMANCE_PASSED") &&
