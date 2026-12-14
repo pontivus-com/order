@@ -7011,6 +7011,68 @@ p6 = []
       const authored = await authorStages(work);
       work = authored.work;
       const stageResults = authored.stageResults;
+      if (caseId === "PV-EXECUTION") {
+        // Observe actual persisted events on one WorkItem. Do not call a
+        // transition selector or fabricate a successor in the test.
+        const actualRuns = (await runs(work)).filter(run => run.role === "STAGE");
+        const boundIds = new Set(stageResults.flatMap(row => [row.proposing.id, row.completed.id]));
+        assert(actualRuns.length === 10 && boundIds.size === 10 &&
+          actualRuns.every(run => run.workItemId === work.id && boundIds.has(run.id)),
+          "PV-EXECUTION: actual Stage Run membership is not the single five-step WorkItem journey");
+        let predecessorEntryId: RunEvent["id"] | null = null;
+        for (const [index, step] of stageResults.entries()) {
+          const proposing = actualRuns.find(run => run.id === step.proposing.id);
+          const conformed = actualRuns.find(run => run.id === step.completed.id);
+          const proposalHistory = await events(step.proposing);
+          const conformanceHistory = await events(step.completed);
+          const started = proposalHistory.filter(event => event.event.tag === "STAGE_STARTED");
+          const outcomes = proposalHistory.filter(event => event.event.tag === "STAGE_OUTCOME_PROPOSED");
+          const decisions = proposalHistory.filter(event => event.event.tag === "STAGE_DECISION_RECORDED");
+          const conformanceStart = conformanceHistory.filter(event => event.event.tag === "STAGE_STARTED");
+          const completions = conformanceHistory.filter(event => event.event.tag === "STAGE_COMPLETED");
+          const passes = conformanceHistory.filter(event => event.event.tag === "CONFORMANCE_PASSED");
+          const entries = conformanceHistory.filter(event => event.event.tag === "STAGE_ENTRY_RECORDED");
+          const start = started[0], outcome = outcomes[0], decision = decisions[0];
+          const nextStart = conformanceStart[0], completion = completions[0], pass = passes[0];
+          const entryId = predecessorEntryId ?? start?.id;
+          assert(proposing?.status === "CANCELLED" && conformed?.status === "COMPLETED" &&
+            proposing.stage === step.stage && conformed.stage === step.stage &&
+            started.length === 1 && start?.event.tag === "STAGE_STARTED" && "entryEventId" in start.event &&
+            start.event.entryEventId === entryId && start.event.initialEntry === true &&
+            outcomes.length === 1 && outcome?.event.tag === "STAGE_OUTCOME_PROPOSED" &&
+            outcome.event.completion.stage === step.stage &&
+            decisions.length === 1 && decision?.event.tag === "STAGE_DECISION_RECORDED" &&
+            decision.event.decision.tag === "ACCEPT" &&
+            decision.event.decision.outcomeEventId === outcome.id &&
+            conformanceStart.length === 1 && nextStart?.event.tag === "STAGE_STARTED" &&
+            "acceptedDecisionEventId" in nextStart.event &&
+            nextStart.event.acceptedDecisionEventId === decision.id &&
+            completions.length === 1 && completion?.event.tag === "STAGE_COMPLETED" &&
+            completion.event.completion.stage === step.stage &&
+            canonicalJson(completion.event.artifactRefIds) === canonicalJson([step.adopted.id]) &&
+            passes.length === 1 && pass?.event.tag === "CONFORMANCE_PASSED" &&
+            pass.event.stage === step.stage && pass.event.contextHash === conformed.contextHash &&
+            canonicalJson(pass.event.outputArtifactRefIds) === canonicalJson([step.adopted.id]),
+            "PV-EXECUTION: actual Start/ACCEPT/conformance handoff invalid at " + step.stage);
+          if (index < stageResults.length - 1) {
+            const entry = entries[0];
+            assert(entries.length === 1 && entry?.event.tag === "STAGE_ENTRY_RECORDED" &&
+              entry.event.from === step.stage && entry.event.to === step.next &&
+              entry.event.previousEntryEventId === entryId &&
+              entry.event.cause.tag === "CONFORMANCE" &&
+              entry.event.cause.completionEventId === completion.id &&
+              entry.event.cause.conformanceEventId === pass.id &&
+              stageResults[index + 1]?.proposing.stage === step.next,
+              "PV-EXECUTION: actual causal successor entry invalid at " + step.stage + " to " + step.next);
+            predecessorEntryId = entry.id;
+          } else {
+            assert(entries.length === 0 && step.next === "AWAITING_SIGNOFF",
+              "PV-EXECUTION: R3 failed to reach sign-off without a fabricated stage successor");
+          }
+          console.error("PV-EXECUTION productive handoff proved " + step.stage + " → " + step.next +
+            " on WorkItem " + work.id);
+        }
+      }
       stopAt("stage", {
         candidate,
         readiness,
@@ -7888,6 +7950,70 @@ p6 = []
           copyValue: readFileSync(join(copy, "src/value.ts"), "utf8"),
           targetValue: readFileSync(join(target, "src/value.ts"), "utf8"),
         };
+        if (caseId === "PV-EXECUTION") {
+          // Black-box terminal verification: one real signed WorkItem across
+          // public HTTP, persisted Runs, QA, and the unmocked Workbench.
+          const observedWork = WorkItemSchema.parse(await json("GET", workPath(work.id)));
+          const observedApproval = ApprovalSchema.parse(await json("GET", workPath(work.id) + "/current-approval"));
+          const observedTasks = ExecutionTaskSchema.array().parse(await json("GET", workPath(work.id) + "/tasks"));
+          const observedQa = await qaHistory();
+          const observedRuns = await runs(work);
+          assert(observedWork.id === work.id && observedWork.stage === "COMPLETE" &&
+            observedWork.status === "COMPLETE" && observedWork.outcome === "CANDIDATE_DONE" &&
+            observedApproval.id === approval.id && observedApproval.workItemId === work.id &&
+            observedTasks.length === 1 && observedTasks[0]?.id === task.id &&
+            observedTasks[0]?.approvalId === approval.id &&
+            observedTasks[0]?.state === "CANDIDATE_DONE" &&
+            observedQa.length === 2 && observedQa[0]?.event.tag === "OPENED" &&
+            observedQa[1]?.event.tag === "VERIFIED" &&
+            observedQa.every(event => event.approvalId === approval.id) &&
+            allExecutionHistory.every(row => row.run.workItemId === work.id &&
+              row.run.executionTaskId === task.id && row.events.every(event => event.runId === row.run.id)),
+            "PV-EXECUTION: signed execution/QA did not settle the original WorkItem");
+          const deniedStart = await request("POST", workPath(work.id) + "/runs", {mode: "INTERACTIVE"});
+          assert(deniedStart.status >= 400 &&
+            canonicalJson(await runs(work)) === canonicalJson(observedRuns) &&
+            canonicalJson(await qaHistory()) === canonicalJson(observedQa),
+            "PV-EXECUTION: terminal WorkItem admitted another Start or duplicated QA evidence");
+          const browser = await chromium.launch({headless: true, executablePath: chromium.executablePath()});
+          try {
+            const page = await browser.newPage({viewport: {width: 1366, height: 768}});
+            const pageErrors: string[] = [];
+            const browserMutations: string[] = [];
+            page.on("pageerror", error => pageErrors.push(error.message));
+            page.on("request", request => {
+              if (new URL(request.url()).pathname.startsWith("/api/") && request.method() !== "GET")
+                browserMutations.push(request.method() + " " + new URL(request.url()).pathname);
+            });
+            const tokenResponse = await request("POST", "/api/auth/connect-token", {},
+              {Authorization: "Bearer " + token});
+            assert(tokenResponse.status === 200, "PV-EXECUTION: browser session unavailable");
+            const connectToken = z.object({token: z.string()}).parse(await tokenResponse.json()).token;
+            await page.goto(base + "/connect?token=" + encodeURIComponent(connectToken));
+            await page.goto(base + "/?workItem=" + work.id);
+            await page.getByTestId("work-item-workspace").waitFor({state: "visible"});
+            const rail = page.getByTestId("workflow-rail");
+            const terminal = rail.getByRole("button", {name: "Inspect Complete", exact: true});
+            await terminal.waitFor({state: "visible"});
+            assert(await terminal.getAttribute("aria-current") === "step",
+              "PV-EXECUTION: Workbench did not present the persisted terminal stage");
+            await rail.getByRole("button", {name: "Inspect Research", exact: true}).click();
+            assert(await terminal.getAttribute("aria-current") === "step",
+              "PV-EXECUTION: historical inspection changed the active terminal owner");
+            await page.reload();
+            await page.getByTestId("work-item-workspace").waitFor({state: "visible"});
+            assert(await page.getByTestId("workflow-rail").getByRole("button",
+              {name: "Inspect Complete", exact: true}).getAttribute("aria-current") === "step" &&
+              pageErrors.length === 0 && browserMutations.length === 0 &&
+              canonicalJson(await runs(work)) === canonicalJson(observedRuns) &&
+              canonicalJson(await qaHistory()) === canonicalJson(observedQa),
+              "PV-EXECUTION: real browser readback/reload mutated or lost final WorkItem evidence");
+          } finally {
+            await browser.close();
+          }
+          console.error("PV-EXECUTION productive E2E verified IDEA → R1 → R2 → DESIGN → PLAN → R3 → " +
+            "AWAITING_SIGNOFF → EXECUTION → AWAITING_ACCEPTANCE → COMPLETE on WorkItem " + work.id);
+        }
         stopAt("execution", {
           candidate,
           readiness,

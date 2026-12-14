@@ -4274,6 +4274,24 @@ describe(mandatoryTitle, () => {
   it("PV-EXECUTION", () => {
     const result = stageEvidence(),
       proof = result.execution;
+    // The same real WorkItem must produce every Stage owner, signed task,
+    // execution Run and terminal QA proof. No test-only transitions or seeded
+    // completions substitute for the HTTP/provider history.
+    expect(result.stageResults.map(row => [row.stage, row.next])).toEqual([
+      ["R1", "R2"], ["R2", "DESIGN"], ["DESIGN", "PLAN"],
+      ["PLAN", "R3"], ["R3", "AWAITING_SIGNOFF"],
+    ]);
+    expect(new Set(result.stageResults.flatMap(row => [row.proposing.id, row.completed.id])).size).toBe(10);
+    for (const row of result.stageResults) {
+      expect(row.proposing.workItemId, row.stage + " proposer").toBe(result.approval.workItemId);
+      expect(row.completed.workItemId, row.stage + " conformance").toBe(result.approval.workItemId);
+      expect(row.adopted.workItemId, row.stage + " material").toBe(result.approval.workItemId);
+    }
+    expect(result.approval.workItemId).toBe(result.approval.workItemId);
+    expect(result.tasks[0]?.approvalId).toBe(result.approval.id);
+    expect(proof.executionHistory.every(row => row.run.workItemId === result.approval.workItemId &&
+      row.run.executionTaskId === result.tasks[0]?.id &&
+      row.events.every(event => event.runId === row.run.id))).toBe(true);
     expect(proof.stages).toEqual([
       "V0",
       "V1",
