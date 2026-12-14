@@ -484,7 +484,9 @@ export const WorkItemWorkspace = ({
   const reachedHistoryReady =
     runsQuery.isSuccess &&
     runEventQueries.every((query) => query.isSuccess) &&
-    stageEntryProjectionReady(runs, allRunEvents);
+    approvalsQuery.isSuccess &&
+    qaHistories.every((query) => query.isSuccess) &&
+    stageEntryProjectionReady(runs, allRunEvents, qaApprovals, allReviewEvents);
   const reachedStages = reachedHistoryReady
     ? deriveReachedStages(workItem, runs, allRunEvents, artifacts, qaApprovals, allReviewEvents)
     : new Set<WorkItem["stage"]>(["IDEA", workItem.stage]);

@@ -6,7 +6,7 @@ import { chromium, type Browser, type Page } from "@playwright/test";
 import { build, preview } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  AgentInstructionsConfigV3Schema, ArtifactRefSchema,
+  AgentInstructionsConfigV3Schema, ArtifactRefSchema, CandidateReviewEventSchema,
   AgentInstructionsV3PutSchema, ApprovalSchema, ExecutionTaskSchema, SignoffPackageSchema,
   ConnectedRepositoryStateSchema, OrderConfigV5Schema, ProjectManifestSchema, RunEventSchema,
   RunSchema, WorkItemSchema, WorkItemSourceSnapshotSchema,
@@ -1279,6 +1279,98 @@ describe("U2 reported Workbench browser regressions", () => {
       expect(broad).toBe(0);
       expect(errors).toEqual([]);
     } finally { /* shared page released in afterAll */ }
+  });
+
+  it("L-05 waits for signed Approval and QA review during historical reach", async () => {
+    const { page, errors } = await openPage();
+    const workId = "work_11111111-1111-4111-8111-111111111111";
+    const stamp = "2026-12-07T00:00:00.000Z";
+    const work = WorkItemSchema.parse({
+      id: workId, projectId: "order", repositoryRoot: "/tmp/order",
+      title: "Signed historical return", origin: "test", schemaId: "change-v1",
+      sourcePath: "docs/order/work-items/" + workId + ".md", sourceSha256: sha,
+      derivedFromWorkItemId: null, stage: "PLAN", status: "ACTIVE", outcome: null,
+      concernIds: ["ui"], archived: false, createdAt: stamp,
+    });
+    const source = WorkItemSourceSnapshotSchema.parse({
+      path: work.sourcePath, sha256: sha,
+      metadata: { formatVersion: 1, id: workId, projectId: "order", concernIds: ["ui"], schemaId: "change-v1" },
+      markdown: "# Signed historical return\n", bodyMarkdown: "# Signed historical return\n",
+    });
+    const run = RunSchema.parse({
+      id: "run_22222222-2222-4222-8222-222222222222", workItemId: workId,
+      executionTaskId: null, stage: "R3", mode: "INTERACTIVE", role: "STAGE",
+      triggerEventId: null, status: "COMPLETED", attempt: 1,
+      baselineCommit: "a".repeat(40), contextHash: sha, providerSessionId: null,
+      terminalClassification: null, startedAt: stamp, endedAt: stamp,
+    });
+    const approval = ApprovalSchema.parse({
+      id: "approval_55555555-5555-4555-8555-555555555555", workItemId: workId,
+      baselineCommit: run.baselineCommit, packageHash: sha, sourceSha256: sha,
+      planArtifactRefId: "artifact_33333333-3333-4333-8333-333333333333",
+      r3ArtifactRefId: "artifact_44444444-4444-4444-8444-444444444444",
+      approvedBy: "operator", approvedAt: stamp,
+    });
+    const review = CandidateReviewEventSchema.parse({
+      id: "review_77777777-7777-4777-8777-777777777777",
+      approvalId: approval.id, sequence: 1, occurredAt: stamp, actor: "operator",
+      event: { tag: "REANALYSIS_REQUESTED", reason: "CANDIDATE_PROOF_UNAVAILABLE",
+        candidateHash: null, findingIds: [], owner: "PLAN", rationale: "Proof unavailable" },
+    });
+    const signed = RunEventSchema.parse({
+      id: "event_88888888-8888-4888-8888-888888888888", runId: run.id,
+      sequence: 1, occurredAt: stamp,
+      event: { tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null,
+        from: "AWAITING_ACCEPTANCE", to: "PLAN",
+        cause: { tag: "SIGNED_RETURN", approvalId: approval.id,
+          reason: "CANDIDATE_PROOF_UNAVAILABLE",
+          controllingRunEventId: null, candidateReviewEventId: review.id, evidence: [] } },
+    });
+    const base = "/api/work-items/" + workId;
+    let sawEntry = false, sawApproval = false, sawReview = false, deliveredReview = false;
+    let releaseApproval: () => void = () => {};
+    let releaseReview: () => void = () => {};
+    const approvalGate = new Promise<void>((resolve) => { releaseApproval = resolve; });
+    const reviewGate = new Promise<void>((resolve) => { releaseReview = resolve; });
+    try {
+      await page.route("**/api/**", async route => {
+        const path = new URL(route.request().url()).pathname;
+        let body: unknown = commonResponse(path, "order");
+        if (path === "/api/work-items") body = [work];
+        else if (path === base) body = work;
+        else if (path === base + "/source") body = source;
+        else if (path === base + "/runs") body = [run];
+        else if (path === "/api/runs/" + run.id + "/events") { sawEntry = true; body = [signed]; }
+        else if (path === base + "/approvals") {
+          sawApproval = true;
+          await approvalGate;
+          body = [approval];
+        } else if (path === base + "/approvals/" + approval.id + "/qa-events") {
+          sawReview = true;
+          await reviewGate;
+          body = [review];
+        } else if (route.request().method() !== "GET") throw new Error("Unexpected mutation " + path);
+        await route.fulfill({ json: body });
+        if (path === base + "/approvals/" + approval.id + "/qa-events") deliveredReview = true;
+      });
+      await page.goto(baseUrl + "/?project=order&workItem=" + workId);
+      await expect.poll(() => sawEntry && sawApproval, { timeout: 10000 }).toBe(true);
+      await page.getByTestId("work-item-workspace").waitFor();
+      expect(errors).toEqual([]);
+      releaseApproval();
+      await expect.poll(() => sawReview, { timeout: 10000 }).toBe(true);
+      expect(errors).toEqual([]);
+      releaseReview();
+      await expect.poll(() => deliveredReview, { timeout: 10000 }).toBe(true);
+      const plan = page.getByTestId("workflow-rail").getByRole("button", {
+        name: "Inspect Implementation plan", exact: true,
+      });
+      await expect.poll(() => plan.getAttribute("aria-current"), { timeout: 10000 }).toBe("step");
+      expect(errors).toEqual([]);
+    } finally {
+      releaseApproval();
+      releaseReview();
+    }
   });
 
   it("WF adjacent sign-off and execution dispatch require current exact observation", async () => {

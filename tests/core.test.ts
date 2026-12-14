@@ -4525,6 +4525,24 @@ describe("closed Workbench workflow-state kernel", () => {
       approvedBy: "operator", approvedAt: signed.occurredAt,
     });
     expect(stageEntryHead(item, [signedRun], [signed], [], [signedApproval], [])).toEqual(signed);
+    expect(stageEntryProjectionReady([signedRun], [signed], [], [])).toBe(false);
+    expect(stageEntryProjectionReady([signedRun], [signed], [signedApproval], [])).toBe(true);
+    const signedReview = CandidateReviewEventSchema.parse({
+      id: `review_${uuidB}`, approvalId: signedApproval.id, sequence: 1,
+      occurredAt: signed.occurredAt, actor: "operator",
+      event: { tag: "REANALYSIS_REQUESTED", reason: "CANDIDATE_PROOF_UNAVAILABLE",
+        candidateHash: null, findingIds: [], owner: "PLAN", rationale: "Reanalyse unavailable proof" },
+    });
+    const reviewedEntry = RunEventSchema.parse({
+      ...signed, event: { tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null,
+        from: "EXECUTION", to: "PLAN", cause: { tag: "SIGNED_RETURN",
+          approvalId: signedApproval.id, reason: "CANDIDATE_PROOF_UNAVAILABLE",
+          controllingRunEventId: null, candidateReviewEventId: signedReview.id, evidence } },
+    });
+    expect(stageEntryProjectionReady([signedRun], [reviewedEntry], [signedApproval], [])).toBe(false);
+    expect(stageEntryProjectionReady([signedRun], [reviewedEntry], [signedApproval], [signedReview])).toBe(true);
+    expect(stageEntryHead(item, [signedRun], [reviewedEntry], [], [signedApproval], [signedReview]))
+      .toEqual(reviewedEntry);
     expect(() => stageEntryHead(item, [signedRun], [signed], [], [], []))
       .toThrow(/missing Approval/);
     expect(() => stageEntryHead(item, [signedRun], [{

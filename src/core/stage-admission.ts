@@ -1195,14 +1195,27 @@ export const admittedTerminalR1Artifact = (
  * A conformance entry may become visible before the corresponding refreshed
  * Run status. Defer the observational reach projection until both agree;
  * the canonical stage-entry validator still rejects genuinely invalid data. */
-export const stageEntryProjectionReady = (runs: readonly Run[], events: readonly RunEvent[]): boolean => {
+export const stageEntryProjectionReady = (
+  runs: readonly Run[],
+  events: readonly RunEvent[],
+  approvals: readonly Approval[] = [],
+  reviewEvents: readonly CandidateReviewEvent[] = [],
+): boolean => {
   const byId = new Map(runs.map((run) => [run.id, run]));
-  return !events.some(
-    (event) =>
-      event.event.tag === "STAGE_ENTRY_RECORDED" &&
-      event.event.cause.tag === "CONFORMANCE" &&
-      (byId.get(event.runId)?.role !== "STAGE" || byId.get(event.runId)?.status !== "COMPLETED"),
-  );
+  // Cross-query readiness only; stageEntryHead remains the sole authority
+  // validator for complete, classified and same-owner causal evidence.
+  return !events.some((event) => {
+    if (event.event.tag !== "STAGE_ENTRY_RECORDED") return false;
+    const cause = event.event.cause;
+    if (cause.tag === "CONFORMANCE")
+      return byId.get(event.runId)?.role !== "STAGE" || byId.get(event.runId)?.status !== "COMPLETED";
+    if (cause.tag !== "SIGNED_RETURN") return false;
+    return (
+      !approvals.some((approval) => approval.id === cause.approvalId) ||
+      (cause.candidateReviewEventId !== null &&
+        !reviewEvents.some((review) => review.id === cause.candidateReviewEventId))
+    );
+  });
 };
 
 /** P6 §10: stage entry identity is a causal chain, never a sort by Run time,
