@@ -481,11 +481,23 @@ export const WorkItemWorkspace = ({
           ? explicitMaterial.runId
           : null;
 
+  const signedEntryCauses = allRunEvents.flatMap((event) =>
+    event.event.tag === "STAGE_ENTRY_RECORDED" && event.event.cause.tag === "SIGNED_RETURN"
+      ? [event.event.cause]
+      : [],
+  );
+  const reviewedApprovalIds = new Set(
+    signedEntryCauses
+      .filter((cause) => cause.candidateReviewEventId !== null)
+      .map((cause) => cause.approvalId),
+  );
   const reachedHistoryReady =
     runsQuery.isSuccess &&
     runEventQueries.every((query) => query.isSuccess) &&
-    approvalsQuery.isSuccess &&
-    qaHistories.every((query) => query.isSuccess) &&
+    (signedEntryCauses.length === 0 || approvalsQuery.isSuccess) &&
+    qaApprovals.every(
+      (approval, index) => !reviewedApprovalIds.has(approval.id) || qaHistories[index]?.isSuccess === true,
+    ) &&
     stageEntryProjectionReady(runs, allRunEvents, qaApprovals, allReviewEvents);
   const reachedStages = reachedHistoryReady
     ? deriveReachedStages(workItem, runs, allRunEvents, artifacts, qaApprovals, allReviewEvents)

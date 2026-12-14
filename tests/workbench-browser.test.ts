@@ -1311,6 +1311,9 @@ describe("U2 reported Workbench browser regressions", () => {
       r3ArtifactRefId: "artifact_44444444-4444-4444-8444-444444444444",
       approvedBy: "operator", approvedAt: stamp,
     });
+    const unrelatedApproval = ApprovalSchema.parse({
+      ...approval, id: "approval_99999999-9999-4999-8999-999999999999",
+    });
     const review = CandidateReviewEventSchema.parse({
       id: "review_77777777-7777-4777-8777-777777777777",
       approvalId: approval.id, sequence: 1, occurredAt: stamp, actor: "operator",
@@ -1344,7 +1347,12 @@ describe("U2 reported Workbench browser regressions", () => {
         else if (path === base + "/approvals") {
           sawApproval = true;
           await approvalGate;
-          body = [approval];
+          body = [approval, unrelatedApproval];
+        } else if (path === base + "/approvals/" + unrelatedApproval.id + "/qa-events") {
+          // The independent historical review is unavailable. It must not
+          // erase reach admitted by the unrelated, exact signed return.
+          await route.fulfill({ status: 503, json: { message: "Unrelated QA history unavailable" } });
+          return;
         } else if (path === base + "/approvals/" + approval.id + "/qa-events") {
           sawReview = true;
           await reviewGate;
@@ -1366,6 +1374,11 @@ describe("U2 reported Workbench browser regressions", () => {
         name: "Inspect Implementation plan", exact: true,
       });
       await expect.poll(() => plan.getAttribute("aria-current"), { timeout: 10000 }).toBe("step");
+      const acceptance = page.getByTestId("workflow-rail").getByRole("button", {
+        name: "Inspect QA / Verification", exact: true,
+      });
+      await expect.poll(() => acceptance.locator("..").getAttribute("data-state"), { timeout: 10000 })
+        .toBe("reached");
       expect(errors).toEqual([]);
     } finally {
       releaseApproval();
