@@ -4443,6 +4443,27 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(unfinishedAcceptedStageDecision({
       ...input, runs: [original, completed], events: completedEvents,
     })).toBeNull();
+    const forgedConformance = completedEvents.map((event) =>
+      event.event.tag === "CONFORMANCE_PASSED"
+        ? RunEventSchema.parse({
+            ...event,
+            event: { ...event.event, contextHash: hashB },
+          })
+        : event,
+    );
+    expect(unfinishedAcceptedStageDecision({
+      ...input, runs: [original, completed], events: forgedConformance,
+    })?.id).toBe(accepted.id);
+    const secondAccept = RunEventSchema.parse({
+      ...accepted,
+      id: "event_77777777-7777-4777-8777-777777777777",
+      runId: cancelled.id,
+      sequence: 2,
+      occurredAt: "2026-11-11T03:33:00.000Z",
+    });
+    expect(() => unfinishedAcceptedStageDecision({
+      ...cancelledInput, events: [...history, secondAccept],
+    })).toThrow(/multiple unfinished human ACCEPT/);
   });
 
   it("derives lifecycle material maturity only from canonical facts", () => {
