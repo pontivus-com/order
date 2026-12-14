@@ -304,6 +304,10 @@ describe("daemon control plane", () => {
     expect(output.duplicateRejectUnchanged).toBe(true);
     expect(output.governanceAdopt).toBe(409);
     expect(output.governanceUnchanged).toBe(true);
+    expect(output.cancelPending).toBe(200);
+    expect(output.cancelledRunStatus).toBe("CANCELLED");
+    expect(output.cancelledGovernanceDraft).toBe(true);
+    expect(output.cancelledMaterialUnchanged).toBe(true);
 
   });
 

@@ -278,6 +278,10 @@ export type ApiT02Output = {
   duplicateRejectUnchanged: boolean;
   governanceAdopt: number;
   governanceUnchanged: boolean;
+  cancelPending: number;
+  cancelledRunStatus: string;
+  cancelledGovernanceDraft: boolean;
+  cancelledMaterialUnchanged: boolean;
 };
 
 export type ApiT04Output = {
@@ -1409,6 +1413,11 @@ const apiT02 = async (repository: string, state: string, binary: string): Promis
     writeFileSync(join(repository, targetA), oldA);
     const runA = makeRun(a);
     const diffA = `--- a/${targetA}\n+++ b/${targetA}\n@@ -1 +1 @@\n-# R1 base\n+# R1 accepted\n`;
+    appendRunEvent(runtime, runA.id, {
+      tag: "AGENT_MESSAGE_FINAL",
+      text: "The exact Research draft and outcome are ready for human review.",
+      evidence: [],
+    });
     const proposalA = appendRunEvent(runtime, runA.id, {
       tag: "ARTIFACT_PROPOSAL_CREATED",
       targetPath: targetA,
@@ -1434,6 +1443,11 @@ const apiT02 = async (repository: string, state: string, binary: string): Promis
     const oldB = "# reject base\n";
     writeFileSync(join(repository, targetB), oldB);
     const runB = makeRun(b);
+    appendRunEvent(runtime, runB.id, {
+      tag: "AGENT_MESSAGE_FINAL",
+      text: "The proposed Research draft is ready for explicit rejection.",
+      evidence: [],
+    });
     const proposalB = appendRunEvent(runtime, runB.id, {
       tag: "ARTIFACT_PROPOSAL_CREATED",
       targetPath: targetB,
@@ -1493,13 +1507,17 @@ const apiT02 = async (repository: string, state: string, binary: string): Promis
       const beforeGovernanceAdopt = snapB();
       const governanceAdopt = await daemon.send("POST", `/api/run-events/${governanceProposal.id}/adopt`, {});
       const governanceUnchanged = snapB() === beforeGovernanceAdopt;
-      for (const value of listRuns(runtime, a.work).concat(listRuns(runtime, b.work))) {
-        if (value.status === "RUNNING" || value.status === "WAITING_FOR_INPUT") await cancelRun(runtime, value.id);
-      }
-      await Promise.all([...runtime.stageTurnTasks.values()].map((task) => task.catch(() => undefined)));
-      for (const value of listRuns(runtime, a.work).concat(listRuns(runtime, b.work))) {
-        if (runtime.activeProviders.has(value.id) || runtime.activeProviderDrains.has(value.id)) await stopActiveProvider(runtime, value.id);
-      }
+      // Cancel only the independently admitted B operator Run. The accepted
+      // conformance successor of A is not an operator cleanup target.
+      const cancelPending = await daemon.send("POST", `/api/runs/${runB.id}/cancel`, {});
+      const cancelledRunStatus = getRun(runtime, runB.id).status;
+      const cancelledGovernanceDraft = listRunEvents(runtime, runB.id).some(
+        (event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+          event.event.proposalEventId === governanceProposal.id &&
+          event.event.disposition === "REJECTED" &&
+          event.event.adoptedArtifactRefId === null,
+      );
+      const cancelledMaterialUnchanged = readFileSync(join(repository, targetB), "utf8") === oldB;
       const decisionEvent = "event" in decisionBody ? objectMap(decisionBody.event) : null;
       const output: ApiT02Output = {
         directAdopt: directAdopt.status,
@@ -1528,6 +1546,10 @@ const apiT02 = async (repository: string, state: string, binary: string): Promis
         duplicateRejectUnchanged,
         governanceAdopt: governanceAdopt.status,
         governanceUnchanged,
+        cancelPending: cancelPending.status,
+        cancelledRunStatus,
+        cancelledGovernanceDraft,
+        cancelledMaterialUnchanged,
       };
       console.log(JSON.stringify(output));
     } finally {
