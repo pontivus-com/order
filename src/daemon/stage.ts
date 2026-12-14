@@ -1599,12 +1599,19 @@ export const settleAbandonedStageSession = (runtime: CoordinatorRuntime, run: Ru
     return;
   const events = listRunEvents(runtime, run.id);
   const start = events[0]?.event;
+  if (start?.tag !== "STAGE_STARTED" || start.contextHash !== run.contextHash) return;
+  if ("acceptedDecisionEventId" in start && typeof start.acceptedDecisionEventId === "string") {
+    // Cold startup owns physical retirement classification even when readiness
+    // does not yet permit a successor. Keep accepted lineage; only a captured
+    // productive turn can be marked interrupted, never replayed as uninvoked.
+    if (pendingStageEntry(runtime, owner) !== null || stageRunInteraction(run, events).tag !== "PROCESSING") return;
+    const trigger = events.findLast((event) => isProviderTurnTrigger(run, event));
+    if (trigger !== undefined && !stageTurnWasUninvoked(runtime, run, trigger)) markInterruptedStage(runtime, run);
+    return;
+  }
   if (
-    start?.tag !== "STAGE_STARTED" ||
     "entryEventId" in start ||
     start.continuedFromRunId !== undefined ||
-    "acceptedDecisionEventId" in start ||
-    start.contextHash !== run.contextHash ||
     stageEntryHistory(runtime, owner.id).head !== null
   )
     return;

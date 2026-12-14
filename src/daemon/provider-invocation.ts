@@ -197,7 +197,12 @@ export const stageTurnWasUninvoked = (runtime: CoordinatorRuntime, run: Run, tri
   admittedProviderTurnTrigger(runtime, run, trigger);
   const history = listRunEvents(runtime, run.id);
   const start = history.find((event) => event.event.tag === "STAGE_STARTED");
-  if (start?.event.tag !== "STAGE_STARTED" || !("entryEventId" in start.event)) return false;
+  if (start?.event.tag !== "STAGE_STARTED") return false;
+  if (
+    !("entryEventId" in start.event) &&
+    !("acceptedDecisionEventId" in start.event && typeof start.event.acceptedDecisionEventId === "string")
+  )
+    return false;
   const id = openCodePromptId(run, trigger.id);
   const path = `provider/${id}/prepared.json`;
   const ref = evidenceRefAtPath(runtime, run.id, path);
