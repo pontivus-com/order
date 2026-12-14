@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Exercise individually selectable canonical lifecycle transition, recovery and refusal cases plus the contiguous IDEA-to-verified-terminal path against the existing functional core; retain the existing API and productive integration qualification owners. Release impact: patch; target: `release/v0.6.0`.
+
 - Resolve the 0.6.0 historical Run/new-v3 admission boundary, deterministic multi-witness model-provenance carrier bytes and retained shared v3 schema primitives in the canonical owner and existing D05/S/LEG/MIG tasks; no change to unsigned implementation authorization. Documentation only; patch target `release/v0.6.0`.
 
 - Align the 0.6.0 Project instruction grammar, historical Run/diagnostic proof, operation-specific readiness, typed inspection/refusals and installer activation-before-commit order with the existing S/LEG/MIG implementation and verification owners; preserve separate authorization for unsigned implementation scope. Documentation only; patch target `release/v0.6.0`.

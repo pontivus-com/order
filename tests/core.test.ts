@@ -86,6 +86,7 @@ import {
   routeValidationFailure,
   signoffPackageIsAdmitted,
   transitionWorkItem,
+  type WorkItemTransitionCause,
 } from "../src/core/lifecycle.ts";
 import {
   admitCurrentAcceptanceIdentity,
@@ -3232,6 +3233,96 @@ describe("closed Workbench workflow-state kernel", () => {
         contextHash: hashA,
       },
     });
+
+  // One regression identity per real core transition: a failure points to the
+  // exact first illegal or missing step without introducing a test-only state machine.
+  const forwardSteps: readonly {
+    label: string;
+    from: WorkItem["stage"];
+    cause: WorkItemTransitionCause;
+    to: WorkItem["stage"];
+  }[] = [
+    { label: "IDEA to Research", from: "IDEA", cause: { tag: "START_RESEARCH" }, to: "R1" },
+    { label: "Research to Requirements", from: "R1", cause: { tag: "STAGE_COMPLETED", completion: { stage: "R1", outcome: "CONFIRMED" } }, to: "R2" },
+    { label: "Requirements to Design", from: "R2", cause: { tag: "STAGE_COMPLETED", completion: { stage: "R2", outcome: "ACCEPTED" } }, to: "DESIGN" },
+    { label: "Design to Plan", from: "DESIGN", cause: { tag: "STAGE_COMPLETED", completion: { stage: "DESIGN", outcome: "ACCEPTED" } }, to: "PLAN" },
+    { label: "Plan to Readiness", from: "PLAN", cause: { tag: "STAGE_COMPLETED", completion: { stage: "PLAN", outcome: "ACCEPTED" } }, to: "R3" },
+    { label: "Readiness to signoff", from: "R3", cause: { tag: "STAGE_COMPLETED", completion: { stage: "R3", outcome: "READY_FOR_SIGNOFF" } }, to: "AWAITING_SIGNOFF" },
+    { label: "Signoff to execution", from: "AWAITING_SIGNOFF", cause: { tag: "SIGN_OFF" }, to: "EXECUTION" },
+    { label: "Execution to acceptance", from: "EXECUTION", cause: { tag: "EXECUTION_COMPLETED", outcome: "CANDIDATE_DONE" }, to: "AWAITING_ACCEPTANCE" },
+    { label: "Verified candidate to terminal", from: "AWAITING_ACCEPTANCE", cause: { tag: "CANDIDATE_VERIFIED" }, to: "COMPLETE" },
+  ];
+
+  it.each(forwardSteps)("progression-contract $label", ({ from, cause, to }) => {
+    const before = WorkItemSchema.parse({ ...baseWorkItem(), stage: from, status: "ACTIVE", outcome: null });
+    const result = transitionWorkItem(before, cause, allowedR1CompletionsForSchema(before.schemaId));
+    const expected = {
+      stage: to, status: to === "COMPLETE" ? "COMPLETE" : "ACTIVE",
+      outcome: to === "COMPLETE" ? "CANDIDATE_DONE" : null,
+    };
+    expect(result).toEqual(expected);
+    expect(WorkItemSchema.parse({ ...before, ...result })).toMatchObject(expected);
+  });
+
+  it("progression-contract full path cannot skip an owner or mutate a completed item", () => {
+    let current = WorkItemSchema.parse({ ...baseWorkItem(), stage: "IDEA", status: "ACTIVE", outcome: null });
+    const visited: WorkItem["stage"][] = [current.stage];
+    for (const { label, from, cause, to } of forwardSteps) {
+      expect(current.stage, label + " has the expected predecessor").toBe(from);
+      const next = transitionWorkItem(current, cause, allowedR1CompletionsForSchema(current.schemaId));
+      expect(next.stage, label + " reaches the exact successor").toBe(to);
+      current = WorkItemSchema.parse({ ...current, ...next });
+      visited.push(current.stage);
+    }
+    expect(visited).toEqual([
+      "IDEA", "R1", "R2", "DESIGN", "PLAN", "R3",
+      "AWAITING_SIGNOFF", "EXECUTION", "AWAITING_ACCEPTANCE", "COMPLETE",
+    ]);
+    expect(current).toMatchObject({ stage: "COMPLETE", status: "COMPLETE", outcome: "CANDIDATE_DONE" });
+    expect(() => transitionWorkItem(current, { tag: "START_RESEARCH" })).toThrow(TypeError);
+    expect(() => transitionWorkItem(current, { tag: "SIGN_OFF" })).toThrow(TypeError);
+  });
+
+  it.each([
+    { label: "Research can end as a classified duplicate", from: "R1", status: "ACTIVE", cause: { tag: "STAGE_COMPLETED", completion: { stage: "R1", outcome: "DUPLICATE" } }, to: "COMPLETE", nextStatus: "COMPLETE", outcome: "DUPLICATE" },
+    { label: "Readiness can return to Requirements", from: "R3", status: "ACTIVE", cause: { tag: "STAGE_COMPLETED", completion: { stage: "R3", outcome: "RETURN_TO_REQUIREMENTS" } }, to: "R2", nextStatus: "ACTIVE", outcome: null },
+    { label: "Signoff can return to Plan", from: "AWAITING_SIGNOFF", status: "ACTIVE", cause: { tag: "STAGE_RETURN", owner: "PLAN" }, to: "PLAN", nextStatus: "ACTIVE", outcome: null },
+    { label: "Stage can block", from: "R2", status: "ACTIVE", cause: { tag: "BLOCK_CURRENT_OWNER" }, to: "R2", nextStatus: "BLOCKED", outcome: null },
+    { label: "Blocked stage can resume", from: "R2", status: "BLOCKED", cause: { tag: "RESUME_CURRENT_OWNER" }, to: "R2", nextStatus: "ACTIVE", outcome: null },
+    { label: "Execution can finish as already satisfied", from: "EXECUTION", status: "ACTIVE", cause: { tag: "EXECUTION_COMPLETED", outcome: "ALREADY_SATISFIED" }, to: "COMPLETE", nextStatus: "COMPLETE", outcome: "ALREADY_SATISFIED" },
+    { label: "QA can request another execution", from: "AWAITING_ACCEPTANCE", status: "ACTIVE", cause: { tag: "QA_REVIEW_STARTED" }, to: "EXECUTION", nextStatus: "ACTIVE", outcome: null },
+    { label: "QA can hold the candidate", from: "AWAITING_ACCEPTANCE", status: "ACTIVE", cause: { tag: "QA_VERIFICATION_HELD" }, to: "AWAITING_ACCEPTANCE", nextStatus: "BLOCKED", outcome: null },
+    { label: "Held QA can resume", from: "AWAITING_ACCEPTANCE", status: "BLOCKED", cause: { tag: "QA_VERIFICATION_RESUMED" }, to: "AWAITING_ACCEPTANCE", nextStatus: "ACTIVE", outcome: null },
+    { label: "Held QA can return to Plan", from: "AWAITING_ACCEPTANCE", status: "BLOCKED", cause: { tag: "EXECUTION_RETURN", owner: "PLAN" }, to: "PLAN", nextStatus: "ACTIVE", outcome: null },
+  ] satisfies readonly {
+    label: string; from: WorkItem["stage"]; status: WorkItem["status"];
+    cause: WorkItemTransitionCause; to: WorkItem["stage"];
+    nextStatus: WorkItem["status"]; outcome: WorkItem["outcome"];
+  }[])("progression-contract $label", ({ from, status, cause, to, nextStatus, outcome }) => {
+    const before = WorkItemSchema.parse({ ...baseWorkItem(), stage: from, status, outcome: null });
+    const result = transitionWorkItem(before, cause, allowedR1CompletionsForSchema(before.schemaId));
+    expect(result).toEqual({ stage: to, status: nextStatus, outcome });
+    expect(WorkItemSchema.parse({ ...before, ...result })).toMatchObject(result);
+  });
+
+  it.each([
+    { label: "Research cannot be started twice", stage: "R1", status: "ACTIVE", cause: { tag: "START_RESEARCH" } },
+    { label: "Requirements cannot complete Research", stage: "R2", status: "ACTIVE", cause: { tag: "STAGE_COMPLETED", completion: { stage: "R1", outcome: "CONFIRMED" } } },
+    { label: "Blocked Requirements cannot complete", stage: "R2", status: "BLOCKED", cause: { tag: "STAGE_COMPLETED", completion: { stage: "R2", outcome: "ACCEPTED" } } },
+    { label: "Plan cannot skip Readiness and sign off", stage: "PLAN", status: "ACTIVE", cause: { tag: "SIGN_OFF" } },
+    { label: "Readiness cannot sign off itself", stage: "R3", status: "ACTIVE", cause: { tag: "SIGN_OFF" } },
+    { label: "Signoff cannot execute completion", stage: "AWAITING_SIGNOFF", status: "ACTIVE", cause: { tag: "EXECUTION_COMPLETED", outcome: "CANDIDATE_DONE" } },
+    { label: "Execution cannot verify QA before acceptance", stage: "EXECUTION", status: "ACTIVE", cause: { tag: "CANDIDATE_VERIFIED" } },
+    { label: "Acceptance cannot sign off again", stage: "AWAITING_ACCEPTANCE", status: "ACTIVE", cause: { tag: "SIGN_OFF" } },
+    { label: "Held QA cannot verify a candidate", stage: "AWAITING_ACCEPTANCE", status: "BLOCKED", cause: { tag: "CANDIDATE_VERIFIED" } },
+    { label: "Active QA cannot resume an absent hold", stage: "AWAITING_ACCEPTANCE", status: "ACTIVE", cause: { tag: "QA_VERIFICATION_RESUMED" } },
+  ] satisfies readonly {
+    label: string; stage: WorkItem["stage"]; status: WorkItem["status"];
+    cause: WorkItemTransitionCause;
+  }[])("progression-contract rejects $label", ({ stage, status, cause }) => {
+    const before = WorkItemSchema.parse({ ...baseWorkItem(), stage, status, outcome: null });
+    expect(() => transitionWorkItem(before, cause, allowedR1CompletionsForSchema(before.schemaId))).toThrow(TypeError);
+  });
 
   it("routes every lifecycle mutation through the closed transition-cause language", () => {
     const idea = WorkItemSchema.parse({
