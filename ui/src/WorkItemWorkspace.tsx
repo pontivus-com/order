@@ -482,14 +482,10 @@ export const WorkItemWorkspace = ({
           : null;
 
   const signedEntryCauses = allRunEvents.flatMap((event) =>
-    event.event.tag === "STAGE_ENTRY_RECORDED" && event.event.cause.tag === "SIGNED_RETURN"
-      ? [event.event.cause]
-      : [],
+    event.event.tag === "STAGE_ENTRY_RECORDED" && event.event.cause.tag === "SIGNED_RETURN" ? [event.event.cause] : [],
   );
   const reviewedApprovalIds = new Set(
-    signedEntryCauses
-      .filter((cause) => cause.candidateReviewEventId !== null)
-      .map((cause) => cause.approvalId),
+    signedEntryCauses.filter((cause) => cause.candidateReviewEventId !== null).map((cause) => cause.approvalId),
   );
   const reachedHistoryReady =
     runsQuery.isSuccess &&
