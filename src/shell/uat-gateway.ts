@@ -133,7 +133,7 @@ export const startUatGateway = (daemonOrigin: string, port: number, addresses: r
           hostname: address,
           port,
           development: false,
-          tls: { key, cert: certificate, minVersion: "TLSv1.2" },
+          tls: { key, cert: certificate },
           fetch: (request) => proxyUatRequest(request, address, port, daemonOrigin),
         }),
       );

@@ -49,8 +49,10 @@ const interfaces = uatNetworkAddresses();
 let gateway: ReturnType<typeof startUatGateway> | null = null;
 try {
   if (interfaces.length === 0) throw new Error("missing private IPv4 interface for VM gateway integration");
-  const daemonOrigin = "http://127.0.0.1:" + upstream.port;
-  gateway = startUatGateway(daemonOrigin, upstream.port, [interfaces[0]!]);
+  const port = upstream.port;
+  if (port === undefined) throw new Error("upstream did not acquire a port");
+  const daemonOrigin = "http://127.0.0.1:" + port;
+  gateway = startUatGateway(daemonOrigin, port, [interfaces[0]!]);
   const origin = gateway.origins[0]!;
   const connect = await requestGateway(origin + "/connect?token=test");
   const browser = await requestGateway(origin + "/api/work-items", "POST", {
