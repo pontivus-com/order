@@ -3212,6 +3212,52 @@ try {
               return current.providerSessionId !== null &&
                 daemon.coordinator.activeProviders.has(interruptedRun.id) ? true : null;
             }, 60_000);
+            // Control only the external failure boundary. Order's actual
+            // provider retirement and stage-turn settlement must persist FAILED;
+            // the test never inserts a Run, decision, or conformance event.
+            const coordinatorControl: typeof import("../src/daemon/coordinator.ts") =
+              await import(installed("src/daemon/coordinator.ts"));
+            const providerControl: typeof import("../src/daemon/run.ts") =
+              await import(installed("src/daemon/run.ts"));
+            await wait("idle coordinator before accepted provider fault", async () =>
+              daemon.coordinator.tickActive ? null : true, 30_000);
+            coordinatorControl.pauseCoordinatorScheduler(daemon.coordinator);
+            await providerControl.stopActiveProvider(daemon.coordinator, interruptedRun.id);
+            const interrupted = await wait("actual accepted conformance provider interruption", async () => {
+              const current = await currentRun(work, interruptedRun);
+              if (current.status === "FAILED") return current;
+              if (current.status !== "RUNNING" && current.status !== "WAITING_FOR_INPUT")
+                throw new Error("unexpected terminal status after provider retirement: " + current.status);
+              return null;
+            }, 60_000);
+            await waitForStageRunDrain(interruptedRun);
+            const terminalHistory = await events(interruptedRun);
+            assert(interrupted.terminalClassification === "PROVIDER_FAILURE" &&
+              terminalHistory.some(event => event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED") &&
+              terminalHistory.some(event => event.event.tag === "PROVIDER_FAILED") &&
+              !terminalHistory.some(event => event.event.tag === "STAGE_COMPLETED" ||
+                event.event.tag === "CONFORMANCE_PASSED"),
+              "real provider retirement did not persist a failed, uncompleted accepted conformance");
+            // Mandatory defect probe against the actual HTTP admission after
+            // the accepted Run is terminal. The original UAT regression admitted
+            // independent Research here instead of preserving the same consent.
+            const beforeTerminalRuns = await runs(work);
+            const beforeTerminalHistory = await Promise.all(beforeTerminalRuns.map(run => events(run)));
+            const beforeTerminalWork = WorkItemSchema.parse(await json("GET", workPath(work.id)));
+            const competingTerminal = await request("POST", workPath(work.id) + "/runs", {
+              mode: "INTERACTIVE", expectedTerminalRunId: interruptedRun.id,
+            });
+            const terminalRefusal = z.object({code: z.string(), message: z.string()})
+              .parse(await competingTerminal.json());
+            assert(competingTerminal.status === 409 &&
+              terminalRefusal.code === "CURRENT_STATE_CONFLICT" &&
+              terminalRefusal.message === "unfinished accepted conformance permits only the exact terminal linked recovery",
+              "terminal accepted Research admitted an independent Start");
+            assert(canonicalJson(await runs(work)) === canonicalJson(beforeTerminalRuns) &&
+              canonicalJson(await Promise.all(beforeTerminalRuns.map(run => events(run)))) ===
+                canonicalJson(beforeTerminalHistory) &&
+              canonicalJson(await json("GET", workPath(work.id))) === canonicalJson(beforeTerminalWork),
+              "competing terminal Research Start changed Run, event or WorkItem persistence");
             await daemon.stop();
             await restartAndConnect();
             const browserReconnect = await request("POST", "/api/auth/connect-token", {}, {
@@ -3246,28 +3292,6 @@ try {
               return null;
             }, 90_000);
             if (eligible.tag === "RETRY") {
-              // Negative control at the original terminal accepted-Run boundary:
-              // independent Start must fail through actual HTTP without writes.
-              const terminal = (await runs(work)).filter(run => run.role === "STAGE" &&
-                run.stage === "R1").sort((left, right) => right.attempt - left.attempt)[0];
-              if (terminal === undefined ||
-                !["FAILED", "BLOCKED", "CANCELLED"].includes(terminal.status))
-                throw new Error("rendered Retry lacks a real terminal accepted predecessor");
-              const beforeIndependent = await runs(work);
-              const beforeIndependentHistory = await Promise.all(beforeIndependent.map(run => events(run)));
-              const beforeIndependentWork = WorkItemSchema.parse(await json("GET", workPath(work.id)));
-              const competing = await request("POST", startPath, {
-                mode: "INTERACTIVE", expectedTerminalRunId: terminal.id,
-              });
-              const refusal = z.object({code: z.string(), message: z.string()}).parse(await competing.json());
-              assert(competing.status === 409 && refusal.code === "CURRENT_STATE_CONFLICT" &&
-                refusal.message === "unfinished accepted conformance permits only the exact terminal linked recovery",
-                "terminal accepted conformance admitted an independent Research attempt");
-              assert(canonicalJson(await runs(work)) === canonicalJson(beforeIndependent) &&
-                canonicalJson(await Promise.all(beforeIndependent.map(run => events(run)))) ===
-                  canonicalJson(beforeIndependentHistory) &&
-                canonicalJson(await json("GET", workPath(work.id))) === canonicalJson(beforeIndependentWork),
-                "rejected competing terminal Start mutated persisted lifecycle or events");
               recoveryMutation = "POST " + startPath;
               const retryRun = RunSchema.parse(await clickCommand(
                 page.getByRole("button", {name: "Retry Research", exact: true}).first(),
