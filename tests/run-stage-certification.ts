@@ -2628,12 +2628,24 @@ const authorStages = async (initial: WorkItem, keys?: readonly MatchedTaskKey[])
     assert(refusedIndependent.status === 409 && startError.code === "CURRENT_STATE_CONFLICT" &&
       startError.message === "unfinished accepted conformance permits only the exact terminal linked recovery",
       "unfinished ACCEPT did not refuse independent Start through production HTTP");
+    // The real provider may append activity/diagnostic events during HTTP
+    // refusals. These are external-turn observations, not effects of Cancel,
+    // Input or Start. Preserve the exact prior history and refuse every new
+    // lifecycle/operator event; never freeze legitimate provider telemetry.
+    const afterRefusalConformanceEvents = await events(successor);
+    const providerStartupEvents = afterRefusalConformanceEvents.slice(beforeRefusalConformanceEvents.length);
+    assert(canonicalJson(afterRefusalConformanceEvents.slice(0, beforeRefusalConformanceEvents.length)) ===
+      canonicalJson(beforeRefusalConformanceEvents) &&
+      providerStartupEvents.every(event =>
+        event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED" ||
+        event.event.tag === "AGENT_ACTIVITY_RECORDED"),
+      "refused commands modified conformance history or introduced non-provider events: " +
+        JSON.stringify(providerStartupEvents.map(event => event.event.tag)));
     assert(canonicalJson(await json("GET", workPath(work.id))) === canonicalJson(beforeRefusalWork) &&
       canonicalJson((await runs(work)).map((run) => run.id)) === canonicalJson(beforeRefusalRunIds) &&
       canonicalJson(await events(proposing)) === canonicalJson(beforeRefusalOperatorEvents) &&
-      canonicalJson(await events(successor)) === canonicalJson(beforeRefusalConformanceEvents) &&
       (await currentRun(work, successor)).status === "RUNNING",
-      "refused commands changed the accepted WorkItem, Run or durable history");
+      "refused commands changed the accepted WorkItem, Run identity or operator history");
     await completeCase.register(successor);
     const completed = await waitRun(work, successor, "COMPLETED");
     const completionTrace = await settle(completeCase);
