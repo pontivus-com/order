@@ -3157,6 +3157,31 @@ try {
             return null;
           });
           seenRuns.add(conformance.id);
+          // Prove the real HTTP admission guard, not an incidental provider lock:
+          // an unfinished ACCEPT forbids ordinary Cancel and independent Start,
+          // without altering the accepted Run, decision, artifact or WorkItem.
+          const beforeRefusalWork = WorkItemSchema.parse(await json("GET", workPath(work.id)));
+          const beforeRefusalRuns = await runs(work);
+          const beforeRefusalOperatorEvents = await events(operator);
+          const beforeRefusalConformanceEvents = await events(conformance);
+          assert((await currentRun(work, conformance)).status === "RUNNING",
+            "accepted conformance was not active for HTTP custody refusal proof");
+          const refusedCancel = await request("POST", "/api/runs/" + conformance.id + "/cancel", {});
+          const cancelRefusal = z.object({code: z.string(), message: z.string()}).parse(await refusedCancel.json());
+          assert(refusedCancel.status === 409 && cancelRefusal.code === "CURRENT_STATE_CONFLICT" &&
+            cancelRefusal.message === "STAGE Run cancellation is not admitted by current lifecycle custody",
+            "unfinished ACCEPT cancellation did not refuse at the canonical custody guard");
+          const refusedIndependent = await request("POST", startPath,
+            {mode: "INTERACTIVE", expectedTerminalRunId: conformance.id});
+          const independentRefusal = z.object({code: z.string(), message: z.string()}).parse(await refusedIndependent.json());
+          assert(refusedIndependent.status === 409 && independentRefusal.code === "CURRENT_STATE_CONFLICT" &&
+            independentRefusal.message === "unfinished accepted conformance permits only the exact terminal linked recovery",
+            "independent Research Start bypassed unfinished ACCEPT or failed at the wrong guard");
+          assert(canonicalJson(await json("GET", workPath(work.id))) === canonicalJson(beforeRefusalWork) &&
+            canonicalJson(await runs(work)) === canonicalJson(beforeRefusalRuns) &&
+            canonicalJson(await events(operator)) === canonicalJson(beforeRefusalOperatorEvents) &&
+            canonicalJson(await events(conformance)) === canonicalJson(beforeRefusalConformanceEvents),
+            "refused Cancel or independent Start changed accepted lifecycle, Run or decision history");
           await conformanceDrive.register(conformance);
           const conformanceHistory = await wait("conformance completion " + stage, async () => {
             const history = await events(conformance);
