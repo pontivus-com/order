@@ -865,8 +865,7 @@ export const stageRunInputRefusal = (
   const lineage = draftInput ?? draftInputForRun(run, events);
   if (deriveProposalDecision(lineage).tag === "ADOPTION_IN_PROGRESS")
     return "human input is unavailable while a publication intent owns the draft";
-  if (unfinishedAcceptedStageDecision(lineage) !== null)
-    return "accepted stage conformance owns this interaction";
+  if (unfinishedAcceptedStageDecision(lineage) !== null) return "accepted stage conformance owns this interaction";
   const refusal = "human input is not admitted by the current STAGE interaction";
   if (!stageInputIsAdmitted(interaction, requestEventId)) return refusal;
   if (interaction.tag !== "OPEN") return null;
