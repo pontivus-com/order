@@ -499,11 +499,13 @@ export const adoptArtifactProposalUnlocked = async (
   }
   if (proposal.event.role === "GOVERNANCE") {
     const runs = listRuns(runtime, workItem.id);
-    if (unfinishedAcceptedDecisionForWorkItem(
-      workItem,
-      runs,
-      runs.flatMap((member) => listRunEvents(runtime, member.id)),
-    ) !== null)
+    if (
+      unfinishedAcceptedDecisionForWorkItem(
+        workItem,
+        runs,
+        runs.flatMap((member) => listRunEvents(runtime, member.id)),
+      ) !== null
+    )
       throw new TypeError("unfinished accepted conformance forbids a competing authority publication");
   }
   const initialDecision = requireCurrentProposalDecision(runtime, proposal, run);

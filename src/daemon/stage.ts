@@ -1657,7 +1657,15 @@ export const recoverStageContinuation = (runtime: CoordinatorRuntime, workItemId
           accepted.id,
         );
       } catch (error) {
-        recordContinuationHold(runtime, owner, accepted, { tag: "ACCEPT", decisionEventId: accepted.id }, error);
+        const controlling = stageContinuationControlEvent(events);
+        if (controlling === null) throw error;
+        recordContinuationHold(
+          runtime,
+          owner,
+          controlling,
+          { tag: "LINKED", predecessorRunId: run.id, predecessorEventId: controlling.id },
+          error,
+        );
         return null;
       }
     }

@@ -725,13 +725,14 @@ export const StageRunMaterial = ({
   // A single compact attempt identity inside the transcript, not a second
   // Conversation heading or a repeated status band above the messages.
   const isAcceptedConformanceRun = events.some(
-    (event) =>
-      event.event.tag === "STAGE_STARTED" && event.event.acceptedDecisionEventId !== undefined,
+    (event) => event.event.tag === "STAGE_STARTED" && event.event.acceptedDecisionEventId !== undefined,
   );
   const transcriptIdentity = (
     <p className="order-activity-transcript-identity" data-testid="selected-run-header">
       {workflowPresentation(stage).label} ·{" "}
-      {isAcceptedConformanceRun ? `Accepted conformance · Run ${selectedRun.attempt}` : `Attempt ${selectedRun.attempt}`}{" "}
+      {isAcceptedConformanceRun
+        ? `Accepted conformance · Run ${selectedRun.attempt}`
+        : `Attempt ${selectedRun.attempt}`}{" "}
       · {new Date(selectedRun.startedAt).toLocaleString()}
     </p>
   );

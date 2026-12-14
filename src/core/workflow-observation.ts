@@ -21,7 +21,13 @@ import type {
   WorkItem,
   WorkStage,
 } from "./contracts.ts";
-import { earliestStage, preSignoffResumeOwnerIsAdmitted, stageCompletionDestination, stageOrder, stageRank } from "./lifecycle.ts";
+import {
+  earliestStage,
+  preSignoffResumeOwnerIsAdmitted,
+  stageCompletionDestination,
+  stageOrder,
+  stageRank,
+} from "./lifecycle.ts";
 import {
   admittedStageCompletion,
   currentProposedStageDecision,
