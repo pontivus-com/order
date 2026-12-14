@@ -4474,6 +4474,14 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(unfinishedAcceptedStageDecision(cancelledInput)?.id).toBe(accepted.id);
     const recovery = deriveRecoveryDisposition(owner, cancelledRuns, { tag: "CURRENT" }, history);
     expect(recovery).toEqual({ tag: "RETRY_CURRENT_STAGE" });
+    // Stale material does not erase the accepted obligation or authorize an
+    // authority return while the exact linked conformance is unfinished.
+    const stale = { tag: "STALE" as const, owner: "R1" as const };
+    expect(deriveRecoveryDisposition(owner, cancelledRuns, stale, history)).toEqual({ tag: "NONE" });
+    expect(stageRecoveryStartIsAdmitted(
+      owner, cancelledRuns, { tag: "CLOSED" }, { tag: "NONE" },
+      { tag: "NONE" }, stale, history,
+    )).toBe(false);
     expect(stageRecoveryStartIsAdmitted(
       owner, cancelledRuns, { tag: "CLOSED" }, { tag: "NONE" }, recovery, { tag: "CURRENT" }, history,
     )).toBe(true);

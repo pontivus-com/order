@@ -466,19 +466,22 @@ export const deriveRecoveryDisposition = (
   currentness: MaterialCurrentness,
   events: readonly RunEvent[],
 ): RecoveryDisposition => {
-  if (currentness.tag === "STALE") return { tag: "RECONCILE_AUTHORITY" };
-  if (workItem.stage === "AWAITING_ACCEPTANCE") return { tag: "NONE" };
-  if (preSignoffResumeOwnerIsAdmitted(workItem) || (workItem.stage === "EXECUTION" && workItem.status === "BLOCKED"))
-    return { tag: "RESUME_CURRENT_OWNER" };
+  // An unfinished ACCEPT owns conformance even when upstream material is
+  // stale. Staleness cannot authorize a competing authority return.
   const latest = latestCurrentStageRun(workItem, runs);
   let accepted: RunEvent | null;
   try {
     accepted = unfinishedAcceptedDecisionForWorkItem(workItem, runs, events);
   } catch {
-    // Ambiguous accepted history cannot authorize an independent attempt.
+    // Ambiguous accepted history cannot authorize recovery or reconciliation.
     // The caller observes the exact coherence error separately.
     return { tag: "NONE" };
   }
+  if (currentness.tag === "STALE")
+    return accepted === null ? { tag: "RECONCILE_AUTHORITY" } : { tag: "NONE" };
+  if (workItem.stage === "AWAITING_ACCEPTANCE") return { tag: "NONE" };
+  if (preSignoffResumeOwnerIsAdmitted(workItem) || (workItem.stage === "EXECUTION" && workItem.status === "BLOCKED"))
+    return { tag: "RESUME_CURRENT_OWNER" };
   if (
     accepted !== null &&
     latest !== null &&

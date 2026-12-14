@@ -12,7 +12,7 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 - Atomically reject the current pending lifecycle draft when an admitted STAGE Cancel terminalizes its Run, preserving the accepted-conformance fence and the exact durable proposal/Run transaction; prove the correction with real HTTP and UI-adjacent regression checks. Release impact: patch; target: `release/v0.6.0`.
 
-- Guard an exact human-accepted stage decision across completed proposal adoption, internal conformance, cancellation refusal and interrupted-run recovery; consolidate stage-completion destination ownership, correct accepted-conformance Run presentation and add focused causal regression assertions. Release impact: patch; target: `release/v0.6.0`.
+- Guard an exact human-accepted stage decision across adoption, conformance, cancellation refusal and interrupted recovery; suppress stale-authority reconciliation while accepted conformance remains unfinished, reuse canonical completion destinations and retain correct Workbench Run presentation. Release impact: patch; target: `release/v0.6.0`.
 
 - Make VM-hosted UAT accessible from `order open` itself: a temporary private-interface HTTPS gateway serves the existing authenticated browser workflow by default; `--no-tunnel` preserves loopback-only bootstrap. Release impact: minor; target: `release/v0.6.0`.
 
