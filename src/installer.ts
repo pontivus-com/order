@@ -22,7 +22,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import type { InstallerDatabaseCustody, LegacyDatabaseArchive } from "./shell/installer-database.ts";
-import { isSupportedOpenCodeVersion, openCodeVersionPolicy } from "./shell/opencode.ts";
+import { isSupportedOpenCodeVersion, openCodeVersionPolicy } from "./shell/opencode-version.ts";
 import type { InstalledServiceContainment, ServiceContainmentEffects } from "./shell/process.ts";
 import type {
   InstallerConfigPublication,

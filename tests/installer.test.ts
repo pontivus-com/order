@@ -99,6 +99,26 @@ function runScenario<T>(
   return JSON.parse(payload) as T;
 }
 
+it("installer bootstrap resolves without checkout node_modules", () => {
+  // The installer must reject invalid invocation on its own before installing
+  // application packages; a bare SDK import would fail before this message.
+  const checkout = join(tempDir("order-installer-bootstrap-"), "checkout");
+  mkdirSync(join(checkout, "src", "shell"), { recursive: true });
+  cpSync(join(process.cwd(), "src", "installer.ts"), join(checkout, "src", "installer.ts"));
+  cpSync(
+    join(process.cwd(), "src", "shell", "opencode-version.ts"),
+    join(checkout, "src", "shell", "opencode-version.ts"),
+  );
+  const start = spawnSync("bun", [join(checkout, "src", "installer.ts")], {
+    cwd: checkout,
+    encoding: "utf8",
+  });
+  expect(start.error).toBeUndefined();
+  expect(start.status).toBe(1);
+  expect(start.stderr).toContain("installer requires --source-root");
+  expect(start.stderr).not.toContain("Cannot find module");
+});
+
 let suiteRoot: string | undefined;
 const fixtureCache = (): string => suiteRoot ??= mkdtempSync(join(tmpdir(), "order-installer-cache-"));
 afterAll(() => {

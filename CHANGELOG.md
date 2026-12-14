@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Correct clean-checkout and extracted-bundle installer bootstrap: resolve the shared OpenCode version policy without loading the application SDK before dependency installation; retain the runtime SDK integration and cover bare-checkout startup in the installer tests. Release impact: patch; target: `release/v0.6.0`.
+
 - Verify one real 0.6.0 WorkItem end to end in the existing PV-EXECUTION certification, including exact persisted causal stage handoffs, signed execution and automatic QA, terminal replay refusal, and unmocked browser reload/historical inspection. No production lifecycle or test-only state-machine changes. Release impact: patch; target: `release/v0.6.0`.
 
 - Exercise individually selectable canonical lifecycle transition, recovery and refusal cases plus the contiguous IDEA-to-verified-terminal path against the existing functional core; retain the existing API and productive integration qualification owners. Release impact: patch; target: `release/v0.6.0`.
