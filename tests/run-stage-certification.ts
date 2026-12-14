@@ -3143,7 +3143,7 @@ try {
           await review.getByRole("button", {name: "Back to workflow attempt", exact: true}).click();
           // The conformance turn is launched before consent: ACCEPT admits it in
           // the same durable transaction and the browser never submits it.
-          const conformanceDrive = launchRegistered({
+          const conformanceScenario = {
             ...turn("Order lifecycle stage: " + stage, [{
               tag: "AGENT_MESSAGE_FINAL",
               text: "Exact adopted output " + path + " at " + hash(markdown) +
@@ -3151,7 +3151,9 @@ try {
                 " Each declared task is independent on the committed baseline.", evidence: [],
             }]),
             completion: {completion, path, sha256: hash(markdown)},
-          });
+          };
+          const conformanceDrive = launchRegistered(conformanceScenario);
+          let productiveConformanceDrive = conformanceDrive;
           const accept = page.getByTestId("stage-decision-accept");
           await wait("current stage ACCEPT " + stage, async () => await accept.isEnabled() ? true : null);
           const decision = RunEventSchema.parse(await clickCommand(
@@ -3212,6 +3214,10 @@ try {
               return current.providerSessionId !== null &&
                 daemon.coordinator.activeProviders.has(interruptedRun.id) ? true : null;
             }, 60_000);
+            // Observe one exact submitted provider request before triggering
+            // retirement. A disconnected provider that never received a model
+            // request would not reproduce the installed UAT failure.
+            await conformanceDrive.register(interruptedRun, null, true);
             // Control only the external failure boundary. Order's actual
             // provider retirement and stage-turn settlement must persist FAILED;
             // the test never inserts a Run, decision, or conformance event.
@@ -3231,6 +3237,13 @@ try {
               return null;
             }, 60_000);
             await waitForStageRunDrain(interruptedRun);
+            // The faulted external driver is intentionally abandoned after its
+            // held request loses its productive owner; a new registered Drive
+            // must serve the recovered Run's separate provider session.
+            const interruptedDrive = conformanceDrive.child;
+            if (interruptedDrive.exitCode === null) interruptedDrive.kill("SIGTERM");
+            await interruptedDrive.exited;
+            children.delete(interruptedDrive);
             const terminalHistory = await events(interruptedRun);
             assert(interrupted.terminalClassification === "PROVIDER_FAILURE" &&
               terminalHistory.some(event => event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED") &&
@@ -3341,14 +3354,15 @@ try {
               "provider restart neither retained nor lawfully replaced the exact conformance Run");
             conformance = resumed;
             seenRuns.add(conformance.id);
+            productiveConformanceDrive = launchRegistered(conformanceScenario);
           }
-          await conformanceDrive.register(conformance);
+          await productiveConformanceDrive.register(conformance);
           const conformanceHistory = await wait("conformance completion " + stage, async () => {
             const history = await events(conformance);
             return history.some(event => event.event.tag === "CONFORMANCE_PASSED") &&
               history.some(event => event.event.tag === "STAGE_COMPLETED") ? history : null;
           });
-          const conformanceTrace = await settle(conformanceDrive);
+          const conformanceTrace = await settle(productiveConformanceDrive);
           await waitForStageRunDrain(conformance);
           const adopted = await wait("published exact artifact " + stage, async () => {
             const artifacts = ArtifactRefSchema.array().parse(await json("GET", workPath(work.id) + "/artifacts"));
