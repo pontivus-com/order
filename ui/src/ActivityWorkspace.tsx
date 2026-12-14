@@ -327,14 +327,13 @@ export const StageDecisionRegion = ({
   // controls that are admissible now, and the already-owned Cancel / local
   // action. A proposed outcome remains visible while its eligibility settles;
   // with no admitted outcome there is no strip of disabled decision buttons.
-  const status = returnOnly ? null : proposedLabel === null ? (
-    <span data-testid="stage-decision-pending">No outcome proposed yet.</span>
-  ) : (
-    <span data-testid="stage-decision-outcome">
-      Proposed outcome: <strong>{proposedLabel}</strong>
-      {target === null ? " · target resolving" : null}
-    </span>
-  );
+  const status =
+    returnOnly || proposedLabel === null ? null : (
+      <span data-testid="stage-decision-outcome">
+        Proposed outcome: <strong>{proposedLabel}</strong>
+        {target === null ? " · target resolving" : null}
+      </span>
+    );
   const receiptStatus =
     acceptedReceipt !== null ? (
       <WorkbenchStatus tone="success" label="Stage accepted" />

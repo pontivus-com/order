@@ -41,6 +41,8 @@ jobs:
           test "$(bun --version)" = "1.4.4"
           bun ci
           node node_modules/typescript/bin/tsc --noEmit
+          bun run format:check
+          bun run lint
       - name: Install exact Chromium
         run: node node_modules/@playwright/test/cli.js install --with-deps chromium
       - name: W-UAT-05 real zoom-reflow Chromium regression
