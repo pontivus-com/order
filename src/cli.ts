@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { resolveDaemonBind, startOrderDaemon } from "./daemon/server.ts";
 import { loginOpenCodeProvider } from "./shell/opencode-account";
@@ -84,8 +85,36 @@ const withDirectStateRootCustody = async <T>(
   return result;
 };
 
+export const remoteOpenSshArgv = (environment: NodeJS.ProcessEnv): readonly string[] | null => {
+  const target = environment.PONTIVUS_ORDER_SSH_TARGET;
+  if (target === undefined) return null;
+  if (!/^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(target)) {
+    throw new TypeError("PONTIVUS_ORDER_SSH_TARGET must be an SSH host alias or user@host");
+  }
+  const bind = resolveDaemonBind(environment.PONTIVUS_ORDER_BIND);
+  if (bind.hostname !== "127.0.0.1") {
+    throw new TypeError("remote browser forwarding requires the IPv4 loopback Order bind");
+  }
+  return [
+    "-tt",
+    "-o",
+    "ExitOnForwardFailure=yes",
+    "-L",
+    "127.0.0.1:" + bind.port + ":127.0.0.1:" + bind.port,
+    target,
+    'if command -v order >/dev/null 2>&1; then order open --no-tunnel; else "$HOME/.local/bin/order" open --no-tunnel; fi && exec "${SHELL:-/bin/sh}" -l',
+  ];
+};
+
+const openRemoteSsh = (arguments_: readonly string[]): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const child = spawn("ssh", [...arguments_], { stdio: "inherit" });
+    child.once("error", reject);
+    child.once("exit", (code) => resolve(code ?? 1));
+  });
+
 const usage =
-  "usage: order --version | daemon | setup [--reconfigure] | open | status | tick | provider login <provider>";
+  "usage: order --version | daemon | setup [--reconfigure] | open [--no-tunnel] | status | tick | provider login <provider>";
 
 export const runCli = async (
   argv: readonly string[],
@@ -118,7 +147,14 @@ export const runCli = async (
     return 0;
   }
 
-  if (argv.length === 1 && argv[0] === "open") {
+  if (
+    (argv.length === 1 && argv[0] === "open") ||
+    (argv.length === 2 && argv[0] === "open" && argv[1] === "--no-tunnel")
+  ) {
+    if (argv.length === 1) {
+      const sshArguments = remoteOpenSshArgv(environment);
+      if (sshArguments !== null) return openRemoteSsh(sshArguments);
+    }
     const response = await daemonRequest(environment, "/api/auth/connect-token", {
       method: "POST",
       headers: jsonHeaders,

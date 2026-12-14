@@ -671,7 +671,7 @@ The v1 CLI is a thin client/host edge. Its fixed command surface is:
 ```text
 order daemon
 order setup [--reconfigure]
-order open
+order open [--no-tunnel]
 order status
 order tick
 order provider login <provider>
@@ -680,7 +680,7 @@ order provider login <provider>
 - `daemon` runs `orderd` in the foreground for the installed user service and explicit diagnostics; ordinary installed operation is supervised by the user-level `pontivus-order.service`;
 - `setup` is the explicit post-install reconfiguration/recovery surface for the same canonical P6 configuration. Bare `order setup` reuses an already-valid configuration/credential binding without prompting; `order setup --reconfigure` explicitly reopens model/root choices. The productive installer does not invoke either CLI form; both the installer and CLI reuse one canonical guided-configuration functional boundary;
 - `provider login <provider>` remains a narrow maintenance/recovery command for the same private OpenCode credential namespace; normal first-run authentication is driven directly by the custom installer through the same canonical provider shell functions;
-- `open` performs the one-time browser-session bootstrap in [GW-DOC-CANONICAL-CONTRACTS](../contracts/canonical-contracts.md) and emits the authenticated connect URL; core v1 does not depend on a host default-browser opener;
+- `open` performs the P6 §24 one-time browser-session bootstrap. On the browser workstation, an explicitly configured `PONTIVUS_ORDER_SSH_TARGET` makes bare `open` invoke OpenSSH local forwarding to the VM's unchanged loopback daemon and run the VM's `order open --no-tunnel` after forwarding is established; the SSH session remains foreground until the operator exits. `--no-tunnel` selects direct loopback bootstrap. No daemon bind, HTTP origin, browser cookie, credential, installer or default-browser-opener behavior changes;
 - `status` uses the public liveness/version query; the installer separately uses the authenticated readiness query under P6 §35.3 for fresh completion. `tick` uses daemon/CLI Bearer authentication. `tick` is an operational/global coordinator command and is not the Workbench task-local Start action. Explicit Research Start, exact admitted recovery and sign-off remain Workbench actions rather than duplicate CLI workflows; normal task admission is coordinator-owned.
 
 `orderd` owns the existing coordinator scheduler. Establish §21 invocation custody and P6 §21 shared integrity and exact owner recovery admission before admitting work; locally deferred recovery is governed by P6 §§21/23, not a startup-wide productive barrier. The single timer, coalesced refill, exact admission and acknowledgment follow GW-DOC-CANONICAL-CONTRACTS §23; the decision lock does not extend over productive task lifetimes.

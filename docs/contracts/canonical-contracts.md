@@ -1430,7 +1430,8 @@ Host-edge environment remains deliberately narrow:
 
 - `PONTIVUS_ORDER_BIND`: default `127.0.0.1:7347`; non-loopback values are rejected;
 - `PONTIVUS_ORDER_STATE_ROOT`: source/development/install-time state-root selection;
-- `PONTIVUS_ORDER_OPENCODE_BIN`: source/development launcher override; productive installation fixes the exact private binary.
+- `PONTIVUS_ORDER_OPENCODE_BIN`: source/development launcher override; productive installation fixes the exact private binary;
+- `PONTIVUS_ORDER_SSH_TARGET`: optional browser-workstation CLI-only SSH host alias or `user@host` for `order open` local forwarding; it is never a daemon bind, credential, installer or Project setting.
 
 OpenCode receives the existing explicit environment/private provider namespace. Provider secrets remain OpenCode-owned and are not fields of `OrderConfig`.
 
@@ -1459,13 +1460,15 @@ The productive user-level systemd unit defined by P4 supervises the daemon proce
 
 The daemon token file is the CLI trust root.
 
-`order open`:
+`order open --no-tunnel` (also `order open` without a configured SSH target):
 
 1. reads and validates the owner-only daemon token from §20;
 2. calls an authenticated daemon command to mint a fresh `secureTokenHex()` one-time connect token valid for 60 seconds;
 3. writes exactly one authenticated URL, `http://<PONTIVUS_ORDER_BIND>/connect?token=<one-time-token>`, to stdout;
-4. the user opens that URL in the browser;
+4. the user opens that URL in the browser on the same loopback origin;
 5. the daemon consumes the token once, creates the fresh §20 browser session id/cookie, and returns a `303` response with `Location: /`.
+
+On a browser workstation running the CLI with `PONTIVUS_ORDER_SSH_TARGET=<ssh-host-alias-or-user@host>` explicitly set, bare `order open` instead invokes OpenSSH local forwarding of its IPv4 loopback port to the same loopback port on the VM and invokes the VM's `order open --no-tunnel` after SSH connection/forward establishment. SSH failure fails the command; the foreground SSH session remains alive until the operator exits. `--no-tunnel` bypasses SSH even with the variable set. The SSH target comes only from explicit workstation configuration: a CLI running inside the VM cannot establish a client-side SSH forward. No public bind, CORS, authentication, cookie or daemon-token transport change is authorized.
 
 Core v1 does not shell out to `open`, `xdg-open`, `start`, or a browser-opener npm package. Automatic system-browser launching is outside the v1 correctness path and may be added only through a separately grounded packaging/integration decision.
 
