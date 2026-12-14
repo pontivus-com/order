@@ -4437,6 +4437,36 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(stageRunCancellationIsAdmitted(conformance, [conformanceStart], input)).toBe(false);
     expect(stageRunInputRefusal(conformance, [conformanceStart], null, input)).toMatch(/accepted stage conformance/);
 
+    // An exact provider question must not reopen operator input after ACCEPT.
+    const question = RunEventSchema.parse({
+      id: "event_aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa",
+      runId: conformance.id,
+      sequence: 2,
+      occurredAt: "2026-11-11T03:32:01.000Z",
+      event: { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Please clarify the accepted decision." },
+    });
+    const waitingConformance = RunSchema.parse({ ...conformance, status: "WAITING_FOR_INPUT" });
+    const questionedInput = { ...input, runs: [original, waitingConformance], events: [...history, question] };
+    expect(stageRunInteraction(waitingConformance, [conformanceStart, question])).toEqual({
+      tag: "REQUIRED_INPUT", requestEventId: question.id,
+    });
+    expect(stageRunInputRefusal(
+      waitingConformance, [conformanceStart, question], question.id, questionedInput,
+    )).toMatch(/accepted stage conformance owns this interaction/);
+    expect(stageRunInputIsAdmitted(
+      waitingConformance, [conformanceStart, question], question.id, questionedInput,
+    )).toBe(false);
+    // Provider output must settle/hold the admitted conformance turn, not
+    // manufacture another human decision or unowned OPEN turn.
+    expect(stageProviderBatchRejectionCode(conformance, [conformanceStart], [question.event]))
+      .toBe("ACCEPTED_CONFORMANCE_REQUIRES_TERMINAL_CONTROL");
+    expect(stageProviderBatchRejectionCode(conformance, [conformanceStart], [
+      { tag: "AGENT_MESSAGE_FINAL", text: "Conformance requires more dialogue.", evidence: [] },
+    ])).toBe("ACCEPTED_CONFORMANCE_REQUIRES_TERMINAL_CONTROL");
+    expect(stageProviderBatchRejectionCode(conformance, [conformanceStart], [
+      { tag: "STAGE_COMPLETED", completion: { stage: "R1", outcome: "CONFIRMED" }, artifactRefIds: [artifactId] },
+    ])).toBeNull();
+
     const cancelled = RunSchema.parse({ ...conformance, status: "CANCELLED",
       endedAt: "2026-11-11T03:33:00.000Z" });
     const cancelledRuns = [original, cancelled];

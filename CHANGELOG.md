@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Reject nonterminal provider output and ordinary human input during an unfinished human-accepted stage conformance; keep exact completion or lawful blocked recovery and never reinterpret matching required-input identity as new consent. Release impact: patch; target: `release/v0.6.0`.
+
 - Atomically reject the current pending lifecycle draft when an admitted STAGE Cancel terminalizes its Run, preserving the accepted-conformance fence and the exact durable proposal/Run transaction; prove the correction with real HTTP and UI-adjacent regression checks. Release impact: patch; target: `release/v0.6.0`.
 
 - Guard an exact human-accepted stage decision across completed proposal adoption, internal conformance, cancellation refusal and interrupted-run recovery; consolidate stage-completion destination ownership, correct accepted-conformance Run presentation and add focused causal regression assertions. Release impact: patch; target: `release/v0.6.0`.

@@ -865,10 +865,7 @@ export const stageRunInputRefusal = (
   const lineage = draftInput ?? draftInputForRun(run, events);
   if (deriveProposalDecision(lineage).tag === "ADOPTION_IN_PROGRESS")
     return "human input is unavailable while a publication intent owns the draft";
-  if (
-    unfinishedAcceptedStageDecision(lineage) !== null &&
-    !(interaction.tag === "REQUIRED_INPUT" && requestEventId === interaction.requestEventId)
-  )
+  if (unfinishedAcceptedStageDecision(lineage) !== null)
     return "accepted stage conformance owns this interaction";
   const refusal = "human input is not admitted by the current STAGE interaction";
   if (!stageInputIsAdmitted(interaction, requestEventId)) return refusal;
@@ -968,6 +965,18 @@ export const stageProviderBatchRejectionCode = (
   if (proposals.length === 1 && (blocked.length > 0 || completed.length > 0)) {
     return "PROPOSAL_WITH_CONTROL";
   }
+  // An accepted conformance turn cannot become ordinary dialogue or another
+  // proposal/outcome. It must complete the accepted decision or block it for
+  // the exact existing recovery owner; no further human input is entitled.
+  const conformance = priorEvents.some(
+    (event) =>
+      event.runId === run.id &&
+      event.event.tag === "STAGE_STARTED" &&
+      "acceptedDecisionEventId" in event.event &&
+      typeof event.event.acceptedDecisionEventId === "string",
+  );
+  if (conformance && completed.length === 0 && blocked.length === 0)
+    return "ACCEPTED_CONFORMANCE_REQUIRES_TERMINAL_CONTROL";
 
   const proposal = proposals[0];
   if (proposal?.tag === "ARTIFACT_PROPOSAL_CREATED") {
@@ -1039,6 +1048,8 @@ const stageProviderBatchRejectionMessage = (code: StageProviderBatchRejectionCod
       return "lifecycle proposal cannot coexist with a controlling event";
     case "UNRESOLVED_LIFECYCLE_PROPOSAL":
       return "Run already has an unresolved lifecycle proposal";
+    case "ACCEPTED_CONFORMANCE_REQUIRES_TERMINAL_CONTROL":
+      return "accepted stage conformance must complete or block its existing decision";
     case "PROPOSAL_ROLE_MISMATCH":
       return "lifecycle proposal role must equal owning Run stage or be an admitted permanent authority target";
     case "STALE_DRAFT_SUPERSESSION":
