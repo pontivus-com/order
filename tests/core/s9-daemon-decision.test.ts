@@ -17,6 +17,7 @@ import { createFakeOpenCode } from "../ready-provider.ts";
 import type {
   ApiT03ScenarioOutput,
   DecisionScenarioOutput,
+  ShutdownAcceptedOutput,
   HumanLedR1Refusal,
   ReturnScenarioOutput,
 } from "./s9-daemon-decision-scenarios.ts";
@@ -78,6 +79,32 @@ describe("§9 operator stage decision at the daemon owner", () => {
       expect(refusal).toMatchObject({ unchanged: true });
       expect(refusal?.message).toBeTruthy();
     }
+  });
+});
+
+describe("§9 accepted-conformance interruption and recovery", () => {
+  it("retains the exact ACCEPT when shutdown retires a live provider and classifies cold recovery", () => {
+    const repository = createRepository();
+    const state = tempDir("order-s9-accepted-shutdown-");
+    const binary = createFakeOpenCode("stage-delay");
+    const output = runScenario<ShutdownAcceptedOutput>(
+      "accept-linked",
+      [repository, state, binary, "change-v1", "CONFIRMED", "shutdown"],
+      providerEnvironment(binary, state),
+    );
+    expect(output.acceptedDecisionId).toMatch(/^event_/);
+    expect(output.linkedRunId).toMatch(/^run_/);
+    expect(output).toMatchObject({
+      beforeStopStatus: "RUNNING",
+      afterStopStatus: "RUNNING",
+      afterStopClassification: null,
+      afterWakeStatus: "FAILED",
+      afterWakeClassification: "COORDINATOR_INTERRUPTED",
+      exactAcceptCount: 1,
+      fabricatedCompletion: false,
+      providerFailureRecorded: false,
+      physicalDrainComplete: true,
+    });
   });
 });
 

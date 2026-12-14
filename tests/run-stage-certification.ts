@@ -3222,6 +3222,21 @@ try {
           const beforeRefusalConformanceEvents = await events(conformance);
           assert((await currentRun(work, conformance)).status === "RUNNING",
             "accepted conformance was not active for HTTP custody refusal proof");
+          if (stage === "R1") {
+            await page.reload();
+            await page.getByTestId("work-item-workspace").waitFor({state: "visible"});
+            const currentHeader = page.getByTestId("selected-run-header");
+            await wait("real Workbench accepted-conformance header", async () =>
+              (await currentHeader.count() === 1 &&
+                (await currentHeader.innerText()).includes("Accepted conformance")) ? true : null, 10_000);
+            assert((await currentHeader.innerText()).includes("Run " + conformance.attempt),
+              "current Workbench displayed a different attempt instead of the accepted conformance");
+            await page.getByText("Stage accepted · conformance pending", {exact: true}).first().waitFor({state: "visible"});
+            assert(await page.getByRole("button", {name: "Cancel current activity", exact: true}).count() === 0 &&
+              await page.getByRole("button", {name: "Start Research", exact: true}).count() === 0 &&
+              await page.getByRole("button", {name: "Accept and continue", exact: true}).count() === 0,
+              "rendered accepted-conformance processing exposed a conflicting human command");
+          }
           const refusedCancel = await request("POST", "/api/runs/" + conformance.id + "/cancel", {});
           const cancelRefusal = z.object({code: z.string(), message: z.string()}).parse(await refusedCancel.json());
           assert(refusedCancel.status === 409 && cancelRefusal.code === "CURRENT_STATE_CONFLICT" &&
@@ -3368,6 +3383,17 @@ try {
               "provider restart neither retained nor lawfully replaced the exact conformance Run");
             conformance = resumed;
             seenRuns.add(conformance.id);
+            await page.reload();
+            await page.getByTestId("work-item-workspace").waitFor({state: "visible"});
+            const recoveredHeader = page.getByTestId("selected-run-header");
+            await wait("real Workbench recovered accepted-conformance header", async () =>
+              (await recoveredHeader.count() === 1 &&
+                (await recoveredHeader.innerText()).includes("Accepted conformance")) ? true : null, 10_000);
+            assert((await recoveredHeader.innerText()).includes("Run " + conformance.attempt) &&
+              await page.getByRole("button", {name: "Cancel current activity", exact: true}).count() === 0 &&
+              await page.getByRole("button", {name: "Start Research", exact: true}).count() === 0 &&
+              await page.getByRole("button", {name: "Accept and continue", exact: true}).count() === 0,
+              "recovered Workbench lost accepted-lineage presentation or exposed an independent action");
             productiveConformanceDrive = launchRegistered(conformanceScenario);
             // The Drive is a controlled external provider, not a lifecycle
             // producer. Register immediately after observing the actual

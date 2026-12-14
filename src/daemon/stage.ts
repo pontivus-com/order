@@ -296,9 +296,9 @@ export const runStageTurn = async (
   if (initialCancellation !== null) return initialCancellation;
 
   let diagnosticEvidence: readonly EvidenceRef[] = [];
+  let active = runtime.activeProviders.get(run.id);
   try {
     const workItem = getWorkItem(runtime, run.workItemId);
-    let active = runtime.activeProviders.get(run.id);
     const key = {
       kind: workItemKindForSchema(workItem.schemaId),
       stage: runStage,
@@ -576,8 +576,13 @@ export const runStageTurn = async (
     }
     return reacted;
   } catch (error) {
+    // A stopped scheduler has already retired the live provider owner. This
+    // was an Order-owned shutdown, not evidence of a provider failure. Retain
+    // the admitted Run and its durable trigger for §21 recovery after restart.
+    const shutdownInterruption = runtime.schedulerStopped && active?.cancellation.signal.aborted === true;
     await stopActiveProvider(runtime, run.id);
     rethrowUnprovedInfrastructureFailure(runtime, error);
+    if (shutdownInterruption) return getRun(runtime, run.id);
     const classification = productiveInvocationFailureClassification(error);
     return classification === null
       ? failRunForProvider(runtime, run.id, error, diagnosticEvidence)

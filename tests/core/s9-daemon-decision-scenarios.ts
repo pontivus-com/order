@@ -23,7 +23,13 @@ import {
 import { stageEntryHead, stageEntryIsConsumed } from "../../src/core/stage-admission.ts";
 import { allowedR1CompletionsForSchema, workItemDocumentPath } from "../../src/core/work-item-source.ts";
 import { currentFileArtifact } from "../../src/daemon/authority.ts";
-import { createWorkItem, getWorkItem, runCoordinatorTick } from "../../src/daemon/coordinator.ts";
+import {
+  createWorkItem,
+  getWorkItem,
+  runCoordinatorTick,
+  startCoordinatorScheduler,
+  stopCoordinatorScheduler,
+} from "../../src/daemon/coordinator.ts";
 import { recordInstructionBinding } from "../../src/daemon/instruction-binding.ts";
 import { stageCompletionOutcomes } from "../../src/daemon/stage-prompt.ts";
 import { cancelRun } from "../../src/daemon/run-control.ts";
@@ -92,6 +98,23 @@ const DecisionScenarioSchema = z.strictObject({
   refusals: z.object({ stale: RefusalSchema, foreignRun: RefusalSchema, foreignTarget: RefusalSchema }),
 });
 export type DecisionScenarioOutput = z.infer<typeof DecisionScenarioSchema>;
+
+// The existing ACCEPT fixture also drives a real provider-shutdown boundary.
+// These are read-back canonical Run/event facts, not an alternative state.
+const ShutdownAcceptedSchema = z.strictObject({
+  acceptedDecisionId: z.string(),
+  linkedRunId: z.string(),
+  beforeStopStatus: z.string(),
+  afterStopStatus: z.string(),
+  afterStopClassification: z.string().nullable(),
+  afterWakeStatus: z.string(),
+  afterWakeClassification: z.string().nullable(),
+  exactAcceptCount: z.number().int(),
+  fabricatedCompletion: z.boolean(),
+  providerFailureRecorded: z.boolean(),
+  physicalDrainComplete: z.boolean(),
+});
+export type ShutdownAcceptedOutput = z.infer<typeof ShutdownAcceptedSchema>;
 
 const HumanLedR1RefusalSchema = z.strictObject({
   schemaId: z.enum(["change-v1", "change-v2", "defect-v1", "defect-v2"]),
@@ -443,6 +466,56 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
       },
     });
     const recorded = await submitStageDecision(runtime, work.id, command);
+    if (args[5] === "shutdown") {
+      let conformance: Run | undefined;
+      for (let attempt = 0; attempt < 500; attempt++) {
+        conformance = listRuns(runtime, work.id).find((candidate) =>
+          listRunEvents(runtime, candidate.id).some((event) =>
+            event.event.tag === "STAGE_STARTED" &&
+            "acceptedDecisionEventId" in event.event &&
+            event.event.acceptedDecisionEventId === recorded.id,
+          ),
+        );
+        if (
+          conformance !== undefined &&
+          runtime.activeProviders.has(conformance.id) &&
+          existsSync(join(dirname(binary), "provider-started"))
+        ) break;
+        await Bun.sleep(10);
+      }
+      if (conformance === undefined || !runtime.activeProviders.has(conformance.id) ||
+        !existsSync(join(dirname(binary), "provider-started")))
+        throw new TypeError("accepted conformance provider did not reach the real in-flight boundary");
+      const beforeStop = getRun(runtime, conformance.id);
+      await stopCoordinatorScheduler(runtime);
+      const afterStop = getRun(runtime, conformance.id);
+      const drained = runtime.activeProviders.size === 0 &&
+        runtime.activeProviderDrains.size === 0 && runtime.stageTurnTasks.size === 0;
+      // This is the real coordinator recovery path, not a test-side status
+      // update. Its initial tick owns the next lawful interruption reaction.
+      await startCoordinatorScheduler(runtime);
+      const afterWake = getRun(runtime, conformance.id);
+      await stopCoordinatorScheduler(runtime);
+      const history = listRuns(runtime, work.id).flatMap((member) => listRunEvents(runtime, member.id));
+      console.log(JSON.stringify(ShutdownAcceptedSchema.parse({
+        acceptedDecisionId: recorded.id,
+        linkedRunId: conformance.id,
+        beforeStopStatus: beforeStop.status,
+        afterStopStatus: afterStop.status,
+        afterStopClassification: afterStop.terminalClassification,
+        afterWakeStatus: afterWake.status,
+        afterWakeClassification: afterWake.terminalClassification,
+        exactAcceptCount: history.filter((event) =>
+          event.event.tag === "STAGE_DECISION_RECORDED" && event.event.decision.tag === "ACCEPT",
+        ).length,
+        fabricatedCompletion: history.some((event) =>
+          event.event.tag === "STAGE_COMPLETED" || event.event.tag === "CONFORMANCE_PASSED",
+        ),
+        providerFailureRecorded: history.some((event) => event.event.tag === "PROVIDER_FAILED"),
+        physicalDrainComplete: drained,
+      })));
+      return;
+    }
     await Promise.all([...runtime.stageTurnTasks.values()]);
     const payload = recorded.event;
     if (
