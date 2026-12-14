@@ -580,8 +580,7 @@ export const runStageTurn = async (
     // recovery. A concurrent unrelated failure still owns its normal failure.
     const signal = active?.cancellation.signal;
     const shutdownInterruption =
-      runtime.schedulerStopped && signal?.aborted === true &&
-      error instanceof Error && error.cause === signal.reason;
+      runtime.schedulerStopped && signal?.aborted === true && error instanceof Error && error.cause === signal.reason;
     await stopActiveProvider(runtime, run.id);
     rethrowUnprovedInfrastructureFailure(runtime, error);
     if (shutdownInterruption) return getRun(runtime, run.id);
