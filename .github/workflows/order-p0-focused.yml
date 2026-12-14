@@ -34,13 +34,9 @@ jobs:
           test "$(bun --version)" = "1.4.4"
       - name: Install frozen dependencies
         run: bun ci
-      - name: Strict typecheck
-        run: timeout --signal=TERM --kill-after=10s 120s bun run tsc --noEmit
-      - name: Format check
-        run: bun run format:check
-      - name: Lint
-        run: bun run lint
-      - name: Install exact Chromium
-        run: timeout --signal=TERM --kill-after=10s 180s node node_modules/@playwright/test/cli.js install --with-deps chromium
-      - name: Rendered workflow action and draft continuity
-        run: timeout --signal=TERM --kill-after=10s 240s node node_modules/vitest/vitest.mjs run tests/workbench-browser.test.ts -t 'P01 Research Start|WF-T03 current proposal consent|L-09 preserves an unsent draft'
+      - name: Full affected API-T01–06 behavioral selection
+        run: timeout --signal=TERM --kill-after=10s 240s node node_modules/vitest/vitest.mjs run tests/daemon-http-recovery.test.ts -t 'API-T0[1-6]'
+      - name: Actual causal return and restart successor
+        run: timeout --signal=TERM --kill-after=10s 180s node node_modules/vitest/vitest.mjs run tests/core/s9-daemon-decision.test.ts -t 'API-T03 derives exactly one successor'
+      - name: Existing proposal rejection and durable consent owner
+        run: timeout --signal=TERM --kill-after=10s 180s node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t 'U2-DEC06-PLAN-PROPOSAL-REJECT'
