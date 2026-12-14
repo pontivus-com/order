@@ -742,9 +742,11 @@ export const settleInterruptedStageRun = (runtime: CoordinatorRuntime, runId: Ru
  * its own existing command policy. The caller's current transaction owns the
  * combined draft/Run settlement; no new proposal state is introduced. */
 export const recordPendingProposalRejection = (runtime: CoordinatorRuntime, proposal: RunEvent): RunEvent => {
-  if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
-      proposalDisposition(runtime, proposal) !== null ||
-      proposalAdoptionRequest(runtime, proposal) !== null)
+  if (
+    proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
+    proposalDisposition(runtime, proposal) !== null ||
+    proposalAdoptionRequest(runtime, proposal) !== null
+  )
     throw new TypeError("unaccepted proposal is no longer available for rejection");
   return appendRunEvent(runtime, proposal.runId, {
     tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
