@@ -1,6 +1,7 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 
 import type { Approval, WorkItem } from "../../src/core/contracts.ts";
+import { isPreSignoffStage } from "../../src/core/governance.ts";
 import * as api from "./http.ts";
 import { workbenchQueryKeys } from "./query-keys.ts";
 import { resolveAcceptanceSelection, runIsActive, type WorkflowMaterial } from "./workbench-presentation.ts";
@@ -12,7 +13,13 @@ export const useWorkItemCoreObservation = (workItem: WorkItem, selectedStep: Wor
   const runsQuery = useQuery({
     queryKey: workbenchQueryKeys.runs(workItem.id),
     queryFn: () => api.listRuns(workItem.id),
-    refetchInterval: (query) => (query.state.data?.some(runIsActive) === true ? 1000 : false),
+    // An internal accepted transition may briefly have no observed active
+    // Run. Continue observing its active pre-signoff owner until the successor
+    // appears; a terminal-only snapshot must not freeze the mounted Workbench.
+    refetchInterval: (query) =>
+      query.state.data?.some(runIsActive) === true || (workItem.status === "ACTIVE" && isPreSignoffStage(workItem.stage))
+        ? 1000
+        : false,
   });
   const artifactsQuery = useQuery({
     queryKey: workbenchQueryKeys.lifecycleArtifacts(workItem.id),

@@ -15,6 +15,7 @@ on:
       - src/shell/opencode-turn.ts
       - src/daemon/stage.ts
       - ui/src/WorkItemWorkspace.tsx
+      - ui/src/useWorkItemObservation.ts
   workflow_dispatch:
 permissions:
   contents: read
