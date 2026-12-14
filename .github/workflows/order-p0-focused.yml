@@ -34,9 +34,13 @@ jobs:
           test "$(bun --version)" = "1.4.4"
       - name: Install frozen dependencies
         run: bun ci
-      - name: Prove accepted-conformance custody and refusals
-        run: timeout --signal=TERM --kill-after=10s 180s node node_modules/vitest/vitest.mjs run tests/core.test.ts -t 'P0 accepted conformance cannot be cancelled or replaced by independent Research'
-      - name: Prove real HTTP proposal consent
-        run: timeout --signal=TERM --kill-after=10s 180s node node_modules/vitest/vitest.mjs run tests/daemon-http-recovery.test.ts -t 'API-T02 enforces exact proposal consent and discard over HTTP'
-      - name: Prove real HTTP stale-authority recovery
-        run: timeout --signal=TERM --kill-after=10s 180s node node_modules/vitest/vitest.mjs run tests/daemon-http-recovery.test.ts -t 'API-T04 reconciles stale R2 authority with'
+      - name: Strict typecheck
+        run: timeout --signal=TERM --kill-after=10s 120s bun run tsc --noEmit
+      - name: Format check
+        run: bun run format:check
+      - name: Lint
+        run: bun run lint
+      - name: Install exact Chromium
+        run: timeout --signal=TERM --kill-after=10s 180s node node_modules/@playwright/test/cli.js install --with-deps chromium
+      - name: Rendered workflow action and draft continuity
+        run: timeout --signal=TERM --kill-after=10s 240s node node_modules/vitest/vitest.mjs run tests/workbench-browser.test.ts -t 'P01 Research Start|WF-T03 current proposal consent|L-09 preserves an unsent draft'
