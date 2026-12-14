@@ -689,7 +689,9 @@ const assertPredecessorInteraction = (
     accepted !== null &&
     accepted.id === context.acceptedDecisionEventId &&
     (candidate.id === accepted.runId ||
-      (started?.event.tag === "STAGE_STARTED" && started.event.acceptedDecisionEventId === accepted.id));
+      (started?.event.tag === "STAGE_STARTED" &&
+        "acceptedDecisionEventId" in started.event &&
+        started.event.acceptedDecisionEventId === accepted.id));
   if (!acceptedCancelledPredecessor && !stagePredecessorInteractionIsAdmitted(candidate, interaction, context.linked))
     throw new TypeError(
       context.linked
@@ -1454,7 +1456,10 @@ const acceptedIdForRun = (runtime: CoordinatorRuntime, run: Run): RunEventId | n
   );
   const start = listRunEvents(runtime, run.id).find((event) => event.event.tag === "STAGE_STARTED");
   if (start?.event.tag !== "STAGE_STARTED" || accepted === null) return null;
-  return run.id === accepted.runId || start.event.acceptedDecisionEventId === accepted.id ? accepted.id : null;
+  const inherits =
+    run.id === accepted.runId ||
+    ("acceptedDecisionEventId" in start.event && start.event.acceptedDecisionEventId === accepted.id);
+  return inherits ? accepted.id : null;
 };
 
 export const resumeStageContinuation = (

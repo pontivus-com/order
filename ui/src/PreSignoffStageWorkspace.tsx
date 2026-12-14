@@ -151,7 +151,7 @@ export const PreSignoffStageWorkspace = ({
         (event) =>
           event.runId === run.id &&
           event.event.tag === "STAGE_STARTED" &&
-          event.event.acceptedDecisionEventId !== undefined,
+          "acceptedDecisionEventId" in event.event,
       )
         ? `Accepted conformance · Run ${run.attempt}`
         : `Attempt ${run.attempt}`,

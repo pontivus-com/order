@@ -173,7 +173,7 @@ export const unfinishedAcceptedStageDecision = (input: DraftHeadInput): RunEvent
     seen.add(runId);
     const start = starts.get(runId);
     if (start?.event.tag !== "STAGE_STARTED") throw new TypeError("accepted stage entry start is missing");
-    if (start.event.entryEventId !== undefined && start.event.entryEventId !== null) return start.event.entryEventId;
+    if ("entryEventId" in start.event && start.event.entryEventId !== null) return start.event.entryEventId;
     const prior = start.event.continuedFromRunId;
     if (prior === undefined) return start.id;
     if (!byId.has(prior)) throw new TypeError("accepted stage entry predecessor is foreign");
@@ -200,7 +200,7 @@ export const unfinishedAcceptedStageDecision = (input: DraftHeadInput): RunEvent
   const decisions = new Map(accepted.map((event) => [event.id, event] as const));
   for (const run of members) {
     const start = starts.get(run.id);
-    if (start?.event.tag !== "STAGE_STARTED" || start.event.acceptedDecisionEventId === undefined) continue;
+    if (start?.event.tag !== "STAGE_STARTED" || !("acceptedDecisionEventId" in start.event)) continue;
     if (!decisions.has(start.event.acceptedDecisionEventId))
       throw new TypeError("accepted stage continuation lacks its exact decision");
   }
@@ -208,7 +208,11 @@ export const unfinishedAcceptedStageDecision = (input: DraftHeadInput): RunEvent
     (decision) =>
       !members.some((run) => {
         const start = starts.get(run.id);
-        if (start?.event.tag !== "STAGE_STARTED" || start.event.acceptedDecisionEventId !== decision.id) return false;
+        if (
+          start?.event.tag !== "STAGE_STARTED" ||
+          !("acceptedDecisionEventId" in start.event) ||
+          start.event.acceptedDecisionEventId !== decision.id
+        ) return false;
         if (run.status !== "COMPLETED") return false;
         const own = input.events.filter((event) => event.runId === run.id);
         return (

@@ -134,11 +134,10 @@ export const evaluateStageCompletion = (
     throw new TypeError(`R1 outcome ${completion.outcome} is invalid for schema ${workItem.schemaId}`);
   }
   const destination = stageCompletionDestination(completion);
-  return {
-    stage: destination,
-    status: destination === "COMPLETE" ? "COMPLETE" : "ACTIVE",
-    outcome: destination === "COMPLETE" ? completion.outcome : null,
-  };
+  if (completion.stage === "R1" && completion.outcome !== "CONFIRMED") {
+    return { stage: destination, status: "COMPLETE", outcome: completion.outcome };
+  }
+  return { stage: destination, status: "ACTIVE", outcome: null };
 };
 
 const sourceChangeLifecycleState = (workItem: WorkItem): Readonly<Pick<WorkItem, "stage" | "status" | "outcome">> =>
