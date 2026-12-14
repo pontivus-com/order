@@ -10,6 +10,8 @@ on:
       - tests/run-stage-certification.ts
       - tests/productive-certification.test.ts
       - tests/opencode-drive-controller.ts
+      - tests/core/s9-daemon-decision-scenarios.ts
+      - tests/core/s9-daemon-decision.test.ts
   workflow_dispatch:
 permissions:
   contents: read
