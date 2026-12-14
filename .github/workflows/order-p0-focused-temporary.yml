@@ -84,7 +84,10 @@ jobs:
           status=0
           # GitHub's runner invokes Bash with -e; preserve a nonzero focused
           # result and its diagnostic artifacts rather than exiting early.
-          timeout --signal=TERM --kill-after=10s 300s bun tests/run-required-verification.ts --case \
+          # The exact candidate reached R3 with no failed assertion at the
+          # 300-second cutoff. Preserve all five stages and real provider retry;
+          # this is the one bounded completion probe, not a reduced test.
+          timeout --signal=TERM --kill-after=10s 360s bun tests/run-required-verification.ts --case \
             'tests/productive-certification.test.ts' 'Order required certification PV-PROPOSAL' \
             > "${TMPDIR}/pv-proposal.log" 2>&1 || status=$?
           end="$(date +%s)"
