@@ -6,6 +6,7 @@ on:
     paths:
       - tests/browser.spec.ts
       - tests/e2e-server.ts
+      - docs/references/workbench-ui/reference-atlas.html
       - .github/workflows/order-060-ia26-real-browser-temporary.yml
 
 permissions:

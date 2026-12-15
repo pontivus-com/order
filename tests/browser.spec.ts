@@ -173,6 +173,10 @@ test.describe("rendered acceptance IA26 captures downstream Workbench", () => {
           url.searchParams.set("theme", theme);
           await reference.goto(url.toString());
           await expect(reference.locator('[data-surf="SURF-STEP-ACCEPTANCE-001"].active')).toBeVisible();
+          await expect(reference.locator(".identity")).toHaveCount(0);
+          await expect(reference.locator(".toolbar .toolbar-workitem")).toHaveCount(1);
+          await expect(reference.getByRole("button", { name: "Inspect Acceptance", exact: true })).toHaveCount(1);
+          await expect(reference.locator(".rail-cell.current .process-status")).toHaveText("Processing");
           await reference.screenshot({ path: referencePath, fullPage: false });
         } finally {
           await reference.close();
