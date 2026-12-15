@@ -1,0 +1,59 @@
+# Temporary H05 catalogue derivation profile; remove after observed proof.
+name: Order H05 invocation-local authority catalog and F02 cost
+on:
+  push:
+    branches: [release/v0.6.0]
+    paths: [.github/workflows/order-h05-catalog-memo-temporary.yml]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exactly audited commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin "+refs/heads/release/v0.6.0:refs/remotes/origin/release/v0.6.0"
+          git checkout --detach "${GITHUB_SHA}"
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+          test -z "$(git status --porcelain)"
+      - name: Pin Node Bun and locked dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/node"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${RUNNER_TEMP}/node" --strip-components=1
+          echo "${RUNNER_TEMP}/node/bin" >> "${GITHUB_PATH}"
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+          "${RUNNER_TEMP}/bun-bin/bun" ci
+      - name: Source format lint and strict TypeScript
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun run format:check
+          bun run lint
+          bun run tsc --noEmit
+      - name: Two F02 negative variants plus fresh authority guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          timeout --signal=TERM --kill-after=5s 130s /usr/bin/time -v -o /tmp/h05-catalog-time.txt node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t '(U2-F02-(OWNER-OVERLAP-DESIGN|FRAGMENTATION)|requires fresh producing context for new exact declarations and excludes prose-only authority)' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 --reporter=json --outputFile=/tmp/h05-catalog-report.json
+          result=$?
+          set -e
+          cat /tmp/h05-catalog-time.txt
+          if test -f /tmp/h05-catalog-report.json; then
+            node -e 'const r=require("/tmp/h05-catalog-report.json");console.log("H05_CATALOG",JSON.stringify({passed:r.numPassedTests,failed:r.numFailedTests,pending:r.numPendingTests,total:r.numTotalTests}));for(const f of r.testResults??[])for(const a of f.assertionResults??[])if(a.status==="failed")console.log("H05_CATALOG_FAILURE",JSON.stringify({title:a.fullName,messages:(a.failureMessages??[]).map(m=>m.slice(0,7000))}));'
+          fi
+          test "$result" -eq 0
+          node -e 'const r=require("/tmp/h05-catalog-report.json");if(r.numPassedTests!==3||r.numFailedTests!==0)throw Error("Missing original three-case exact proof");'

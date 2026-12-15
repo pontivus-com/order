@@ -698,20 +698,20 @@ export const currentProducingStageArtifact = async (
   return selected[0] ?? null;
 };
 
-// One evaluation-local memo eliminates recursive re-evaluation of the same
-// prior conformance. No authority, artifact or result is reused across commands.
+// One evaluation-local memo and Order catalog eliminate repeated recursive
+// authority derivation. No fact, artifact or result is reused across commands.
 const resolveStageContextStateWithMemo = async (
   runtime: CoordinatorRuntime,
   workItem: WorkItem,
   stage: PreSignoffStage,
   materializeArtifacts: boolean,
   memo: Map<PreSignoffStage, StageConformanceResolution>,
+  catalog: OrderAuthorityCatalog,
   producingOutput?: ArtifactRef | null,
 ): Promise<StageContextResolution> => {
   const validated = await revalidateWorkItemSource(runtime, workItem.id);
   workItem = validated.workItem;
   const source = validated.source;
-  const catalog = await readCurrentOrderAuthorityCatalog();
   const [manifest, authority] = await resolveCurrentStageAuthority(workItem, stage, catalog);
   const resolveCurrentArtifact = (
     path: RepositoryPath,
@@ -728,7 +728,8 @@ const resolveStageContextStateWithMemo = async (
   for (const priorStage of priorStagesForStage(stage)) {
     const cached = memo.get(priorStage);
     const conformance =
-      cached ?? (await resolveStageConformanceStateWithMemo(runtime, workItem, priorStage, materializeArtifacts, memo));
+      cached ??
+      (await resolveStageConformanceStateWithMemo(runtime, workItem, priorStage, materializeArtifacts, memo, catalog));
     if (cached === undefined) memo.set(priorStage, conformance);
     if (conformance.staleStage !== null) {
       staleStage = conformance.staleStage;
@@ -830,14 +831,16 @@ const resolveStageContextStateWithMemo = async (
   };
 };
 
-export const resolveStageContextState = (
+export const resolveStageContextState = async (
   runtime: CoordinatorRuntime,
   workItem: WorkItem,
   stage: PreSignoffStage,
   materializeArtifacts = true,
   producingOutput?: ArtifactRef | null,
-): Promise<StageContextResolution> =>
-  resolveStageContextStateWithMemo(runtime, workItem, stage, materializeArtifacts, new Map(), producingOutput);
+): Promise<StageContextResolution> => {
+  const catalog = await readCurrentOrderAuthorityCatalog();
+  return resolveStageContextStateWithMemo(runtime, workItem, stage, materializeArtifacts, new Map(), catalog, producingOutput);
+};
 
 const resolveStageConformanceStateWithMemo = async (
   runtime: CoordinatorRuntime,
@@ -845,6 +848,7 @@ const resolveStageConformanceStateWithMemo = async (
   stage: PreSignoffStage,
   materializeArtifacts: boolean,
   memo: Map<PreSignoffStage, StageConformanceResolution>,
+  catalog: OrderAuthorityCatalog,
 ): Promise<StageConformanceResolution> => {
   const latestRun = [...listRuns(runtime, workItem.id)]
     .reverse()
@@ -886,7 +890,7 @@ const resolveStageConformanceStateWithMemo = async (
 
   let state: StageContextResolution;
   try {
-    state = await resolveStageContextStateWithMemo(runtime, workItem, stage, materializeArtifacts, memo, exactOutput);
+    state = await resolveStageContextStateWithMemo(runtime, workItem, stage, materializeArtifacts, memo, catalog, exactOutput);
   } catch (error) {
     if (exactOutput === null) throw error;
     // Invalid declarations cannot seed a downstream stage. Re-resolve only
@@ -897,6 +901,7 @@ const resolveStageConformanceStateWithMemo = async (
       stage,
       materializeArtifacts,
       memo,
+      catalog,
       null,
     );
     return {
@@ -924,13 +929,15 @@ const resolveStageConformanceStateWithMemo = async (
   return { context: state.context, outputs, staleStage: null, admission };
 };
 
-export const resolveStageConformanceState = (
+export const resolveStageConformanceState = async (
   runtime: CoordinatorRuntime,
   workItem: WorkItem,
   stage: PreSignoffStage,
   materializeArtifacts = true,
-): Promise<StageConformanceResolution> =>
-  resolveStageConformanceStateWithMemo(runtime, workItem, stage, materializeArtifacts, new Map());
+): Promise<StageConformanceResolution> => {
+  const catalog = await readCurrentOrderAuthorityCatalog();
+  return resolveStageConformanceStateWithMemo(runtime, workItem, stage, materializeArtifacts, new Map(), catalog);
+};
 
 export const resolveStageContext = async (
   runtime: CoordinatorRuntime,
