@@ -1235,13 +1235,19 @@ export const WorkItemWorkspace = ({
     ("expectedTerminalRunId" in startCommand || "continueFromRunId" in startCommand)
       ? startCommand
       : null;
-  // The alternate Start is offered only when the same core selector admits it
-  // for that predecessor; no recovery-tag branch is reimplemented in render.
+  // The alternate Start consumes only the canonical linked command's exact
+  // Run identity. Type-guard the optional union field once for both consumers.
+  const linkedRetryRunId =
+    retryCommand !== null &&
+    "continueFromRunId" in retryCommand &&
+    typeof retryCommand.continueFromRunId === "string"
+      ? retryCommand.continueFromRunId
+      : null;
   const independentAttemptAdmitted =
-    retryCommand !== null && "continueFromRunId" in retryCommand
+    linkedRetryRunId !== null
       ? selectAdmittedStartCommand({
           ...startCommandInput,
-          independentPredecessor: retryCommand.continueFromRunId,
+          independentPredecessor: linkedRetryRunId,
         }) !== null
       : false;
   const independentReady =
@@ -1698,13 +1704,13 @@ export const WorkItemWorkspace = ({
       />
     ) : recoveryAction !== null ? (
       recoveryAction
-    ) : independentAttemptAdmitted && retryCommand !== null && "continueFromRunId" in retryCommand ? (
+    ) : independentAttemptAdmitted && linkedRetryRunId !== null ? (
       // Explicit confirmation of an alternate admitted Start stays with the
       // material. The rail owns the single direct command; no duplicate dispatch.
       <WorkbenchAction
         label="Start independent attempt"
         disabled={mutationsDisabled || dirty || start.isPending}
-        onClick={() => setIndependentPredecessor(retryCommand.continueFromRunId)}
+        onClick={() => setIndependentPredecessor(linkedRetryRunId)}
       />
     ) : null;
 
