@@ -49,6 +49,34 @@ const runScenario = <T>(
 };
 
 describe("§9 operator stage decision at the daemon owner", () => {
+  it.each([
+    ["decision-crash", "DECISION_COMMITTED"],
+    ["adopted-crash", "ADOPTED"],
+  ] as const)("recovers one ACCEPT from the %s boundary without independent consent", (boundary, phase) => {
+    const repository = createRepository();
+    const state = tempDir("order-s9-accepted-crash-");
+    const binary = createFakeOpenCode();
+    const output = runScenario<DecisionScenarioOutput>(
+      "accept-linked",
+      [repository, state, binary, "change-v1", "CONFIRMED", boundary],
+      providerEnvironment(binary, state),
+    );
+    expect(output.recoveryBoundary).toBe(phase);
+    expect(output.preRecoveryRunCount).toBe(2);
+    expect(output.recorded.tag).toBe("STAGE_DECISION_RECORDED");
+    expect(output.recorded.owningStage).toBe("R1");
+    expect(output.conformance.acceptedDecisionEventId).toBe(output.acceptedDecisionId);
+    expect(output.conformance.continuedFromRunId).toMatch(/^run_/);
+    expect(output.acceptedOutcomeId).toBe(output.recorded.outcomeEventId);
+    expect(output.predecessorRetired).toBe(true);
+    expect(output.adopted).toBe(true);
+    expect(output.bytes).toBe("# R1 accepted\\n");
+    expect(output.stage).toBe("R1");
+    expect(output.duplicateConformance).toBe(true);
+    for (const refusal of Object.values(output.refusals))
+      expect(refusal).toMatchObject({ unchanged: true });
+  });
+
   it("records one exact ACCEPT and admits the linked internal conformance turn", () => {
     const repository = createRepository();
     const state = tempDir("order-s9-decision-");

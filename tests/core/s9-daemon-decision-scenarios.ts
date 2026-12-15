@@ -32,6 +32,8 @@ import {
 } from "../../src/daemon/coordinator.ts";
 import { recordInstructionBinding } from "../../src/daemon/instruction-binding.ts";
 import { stageCompletionOutcomes } from "../../src/daemon/stage-prompt.ts";
+import { adoptArtifactProposalUnlocked } from "../../src/daemon/proposal-publication.ts";
+import { submitStageDecisionUnlocked } from "../../src/daemon/stage-settlement.ts";
 import {
   acceptedStageConformanceDecision,
   pendingStageEntry,
@@ -49,6 +51,7 @@ import {
   updateRun,
 } from "../../src/daemon/run.ts";
 import {
+  recoverStageContinuation,
   startAcceptedConformanceRun,
   submitStageDecision,
   wakePendingStageEntry,
@@ -95,6 +98,8 @@ const DecisionScenarioSchema = z.strictObject({
   bytes: z.string(),
   duplicateConformance: z.boolean(),
   linkedDraftAccepted: z.boolean(),
+  recoveryBoundary: z.enum(["DECISION_COMMITTED", "ADOPTED"]).nullable(),
+  preRecoveryRunCount: z.number().int().nullable(),
   refusals: z.object({ stale: RefusalSchema, foreignRun: RefusalSchema, foreignTarget: RefusalSchema }),
 });
 export type DecisionScenarioOutput = z.infer<typeof DecisionScenarioSchema>;
@@ -472,7 +477,26 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
         target: { tag: "PROPOSAL", proposalEventId: "event_00000000-0000-4000-8000-000000000000" },
       },
     });
-    const recorded = await submitStageDecision(runtime, work.id, command);
+    const boundary = z.enum(["DECISION_COMMITTED", "ADOPTED"]).nullable().parse(
+      args[5] === "decision-crash" ? "DECISION_COMMITTED" : args[5] === "adopted-crash" ? "ADOPTED" : null,
+    );
+    // This is the actual transactional ACCEPT writer, deliberately stopped at
+    // its existing injected continuation seam to model a crash after consent.
+    // Recovery must consume its durable event, never fabricate a second ACCEPT.
+    const recorded = boundary === null
+      ? await submitStageDecision(runtime, work.id, command)
+      : await submitStageDecisionUnlocked(runtime, work.id, command, async () => null);
+    let preRecoveryRunCount: number | null = null;
+    if (boundary !== null) {
+      if (boundary === "ADOPTED") await adoptArtifactProposalUnlocked(runtime, draft.id, false, recorded.id);
+      preRecoveryRunCount = listRuns(runtime, work.id).length;
+      if (preRecoveryRunCount !== 2) throw new TypeError("crash boundary acquired an unauthorized conformance Run");
+      const recovered = await recoverStageContinuation(runtime, work.id);
+      if (recovered === null) throw new TypeError("committed ACCEPT was not recovered by its owning coordinator");
+      if (listRuns(runtime, work.id).length !== preRecoveryRunCount + 1 ||
+          (await recoverStageContinuation(runtime, work.id)) !== null)
+        throw new TypeError("recovered ACCEPT admitted a second independent successor");
+    }
     if (args[5] === "shutdown") {
       let conformance: Run | undefined;
       for (let attempt = 0; attempt < 500; attempt++) {
@@ -621,6 +645,8 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
       bytes: readFileSync(join(repository, target), "utf8"),
       duplicateConformance,
       linkedDraftAccepted: draft.runId !== run.id,
+      recoveryBoundary: boundary,
+      preRecoveryRunCount,
       refusals: { stale, foreignRun, foreignTarget },
     });
     console.log(JSON.stringify(output));
