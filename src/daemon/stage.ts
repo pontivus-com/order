@@ -1191,8 +1191,7 @@ const prepareStageRunUnlocked = async (
   const persistedWorkItem = getWorkItem(runtime, workItemId);
   const hold = stageContinuationHold(runtime, persistedWorkItem);
   if ((hold?.id ?? null) !== resumeHoldId) throw new TypeError("exact stage continuation hold must be resolved");
-  if (pendingStageSave(runtime, workItemId) !== null)
-    throw new TypeError("stage Start cannot bypass a pending Save");
+  if (pendingStageSave(runtime, workItemId) !== null) throw new TypeError("stage Start cannot bypass a pending Save");
   const storedWorkItem =
     hold === null
       ? persistedWorkItem
