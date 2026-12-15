@@ -583,8 +583,27 @@ export const deriveCurrentAttention = (
   if (input.workItem.status === "BLOCKED" || input.executionOwner.tag === "BLOCKED_TASK") return "BLOCKER";
   if (input.currentness.tag === "STALE") return "STALE_AUTHORITY";
   if (input.workItem.stage !== "AWAITING_ACCEPTANCE") {
-    if (input.stageInteraction?.tag === "REQUIRED_INPUT" && input.recovery.tag === "NONE") return "REQUIRED_INPUT";
     if (input.proposal.tag === "ADOPTION_IN_PROGRESS") return "PROPOSAL_ADOPTION";
+    // A durable ACCEPT owns conformance during publication/Run handoff.
+    // Its absence from the current provider turn is not an ordinary READY
+    // state or permission to offer a second decision.
+    if (
+      input.stageDecisionInput !== null &&
+      input.stageDecisionInput !== undefined &&
+      input.recovery.tag === "NONE"
+    ) {
+      try {
+        const accepted = unfinishedAcceptedDecisionForWorkItem(
+          input.workItem,
+          input.stageDecisionInput.runs,
+          input.stageDecisionInput.events,
+        );
+        if (accepted !== null) return "PROCESSING";
+      } catch {
+        return "CONVERGING";
+      }
+    }
+    if (input.stageInteraction?.tag === "REQUIRED_INPUT" && input.recovery.tag === "NONE") return "REQUIRED_INPUT";
     if (input.stageInteraction?.tag === "PROCESSING" && input.recovery.tag === "NONE") return "PROCESSING";
     if (input.stageDecisionInput !== null && input.stageDecisionInput !== undefined) {
       try {

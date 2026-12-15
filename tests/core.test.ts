@@ -4457,6 +4457,50 @@ describe("closed Workbench workflow-state kernel", () => {
     const history = [started, outcome, accepted, conformanceStart];
     const input = { workItemId: owner.id, stage: "R1" as const, runs: [original, conformance], events: history };
     expect(unfinishedAcceptedStageDecision(input)?.id).toBe(accepted.id);
+    // The instant after durable consent, before a linked successor is
+    // admitted, the original OPEN interaction is still an owned conformance
+    // operation. It cannot project as an ordinary actionable stage.
+    const beforeSuccessor = RunSchema.parse({ ...original, status: "RUNNING", endedAt: null });
+    const finalBeforeAccept = RunEventSchema.parse({
+      id: "event_41414141-4141-4141-8141-414141414141",
+      runId: original.id, sequence: 2, occurredAt: outcome.occurredAt,
+      event: { tag: "AGENT_MESSAGE_FINAL", text: "Review the Research outcome.", evidence: [] },
+    });
+    const acceptedHistory = [
+      started,
+      finalBeforeAccept,
+      RunEventSchema.parse({ ...outcome, sequence: 3 }),
+      RunEventSchema.parse({ ...accepted, sequence: 4 }),
+    ];
+    const acceptedInput = stageDecisionInputForCurrent(
+      owner, beforeSuccessor, [beforeSuccessor], acceptedHistory, [], null, new Set(["R1"]),
+    );
+    expect(acceptedInput).not.toBeNull();
+    const stageAttention = deriveCurrentAttention({
+      workItem: owner, coherence: "COHERENT", mutationConflict: false,
+      stageInteraction: stageRunInteraction(beforeSuccessor, acceptedHistory),
+      proposal: { tag: "NONE" }, stageDecisionInput: acceptedInput,
+      recovery: { tag: "NONE" }, currentness: { tag: "CURRENT" },
+      executionOwner: { tag: "NONE" }, automaticWorkActive: false,
+      ordinaryActionAvailable: false,
+    });
+    expect(stageAttention).toBe("PROCESSING");
+    expect(deriveWorkflowRail(owner, new Set(["R1"]), stageAttention, { tag: "NONE" }, "R1")
+      .find((row) => row.stage === "R1")?.marker).toBe("PROCESSING");
+    // A terminal interrupted predecessor retains the original ACCEPT but
+    // offers its admitted recovery, not an uninterruptible processing marker.
+    const interrupted = RunSchema.parse({ ...original, status: "CANCELLED" });
+    expect(deriveCurrentAttention({
+      workItem: owner, coherence: "COHERENT", mutationConflict: false,
+      stageInteraction: { tag: "CLOSED" },
+      proposal: { tag: "NONE" },
+      stageDecisionInput: stageDecisionInputForCurrent(
+        owner, interrupted, [interrupted], acceptedHistory, [], null, new Set(["R1"]),
+      ),
+      recovery: { tag: "RETRY_CURRENT_STAGE" }, currentness: { tag: "CURRENT" },
+      executionOwner: { tag: "NONE" }, automaticWorkActive: false,
+      ordinaryActionAvailable: false,
+    })).toBe("RECOVERY");
     // A matching ACCEPT id is not sufficient: the Run must inherit that
     // consent through the actual same-entry predecessor link.
     // The canonical event schema also rejects an ACCEPT-linked Start with no
