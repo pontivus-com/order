@@ -2,6 +2,7 @@
 // never the derived atlas or current renderer. This does not certify visuals.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { Script } from "node:vm";
 import { describe, expect, it } from "vitest";
 
 const object = (input: unknown, label: string): Record<string, unknown> => {
@@ -84,6 +85,43 @@ describe("IA26 authority-bound rendered certification", () => {
     // The static reference must never be mistaken for proof of real Runs or
     // Workbench interactions, even if all authority identities are current.
     expect(object(manifest.fixturePolicy, "fixture policy").runtimeEvidence).toBe(false);
+  });
+
+  it("preserves current 18-state automatic-QA reference identity without current human forms", () => {
+    // This is static consistency/syntax evidence only, not a rendered or independent UX verdict.
+    const entries = manifest.surfaces;
+    if (!Array.isArray(entries)) throw new TypeError("IA26 surface inventory missing");
+    const acceptance = entries.map((item) => object(item, "SURF")).find((item) =>
+      item.id === "SURF-STEP-ACCEPTANCE-001");
+    if (acceptance === undefined) throw new TypeError("automatic QA surface missing");
+    const currentStates = [
+      "verifying", "correction-queued", "verification-held", "stale-authority",
+      "source-stale-authority", "no-op-reanalysis", "proof-reanalysis",
+      "reconcile-confirmation", "source-reconcile-confirmation", "mixed-candidate",
+      "selected-finding", "historical-round", "historical-correction",
+      "historical-accepted", "test-copy-result", "test-copy-error", "loading",
+      "mutation-conflict",
+    ] as const;
+    expect(strings(acceptance.states, "current QA states")).toEqual(currentStates);
+    const embedded = atlas.match(/"SURF-STEP-ACCEPTANCE-001":\{"states":(\[[^\]]+\]),"defaultState":"([^"]+)"\}/);
+    if (embedded?.[1] === undefined) throw new TypeError("embedded QA state map absent");
+    const embeddedStates: unknown = JSON.parse(embedded[1]);
+    expect(strings(embeddedStates, "embedded QA states")).toEqual(currentStates);
+    expect(embedded[2]).toBe("verifying");
+    const section = atlas.split('<section class="screen" data-surf="SURF-STEP-ACCEPTANCE-001"')[1]
+      ?.split('<section class="screen" data-surf=')[0];
+    if (section === undefined) throw new TypeError("QA reference section missing");
+    expect(section).toContain("Current settlement");
+    expect(section).toContain("Acceptance criteria");
+    expect(section).toContain("Candidate and evidence");
+    expect(section).toContain("QA findings");
+    expect(section).toContain("Review history");
+    for (const obsolete of ["Report finding", "Submit findings", "Record retest", "Accept candidate"])
+      expect(section).not.toContain(obsolete);
+    const script = atlas.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    if (script === undefined) throw new TypeError("reference script missing");
+    expect(() => new Script(script)).not.toThrow();
+    expect(manifest.status).toBe("stale-derived-comparison-evidence");
   });
 
   it("refuses IA26 final capture when comparison authority is stale", () => {
