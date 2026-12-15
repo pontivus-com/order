@@ -990,6 +990,8 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
     const recheckedWorkItem = getWorkItem(runtime, workItem.id);
     if (canonicalJson(recheckedWorkItem) !== canonicalJson(storedWorkItem))
       throw new TypeError("WorkItem changed during stage Start preparation");
+    if (pendingStageSave(runtime, workItem.id) !== null)
+      throw new TypeError("stage Start cannot bypass a pending Save at commit");
     assertNoConflictingActiveRun(runtime, workItem.id, predecessor?.id ?? null);
     const entry = stageStartEntry(runtime, recheckedWorkItem, predecessor, requestedEntryEventId);
     if (predecessor !== null) {
@@ -1189,6 +1191,8 @@ const prepareStageRunUnlocked = async (
   const persistedWorkItem = getWorkItem(runtime, workItemId);
   const hold = stageContinuationHold(runtime, persistedWorkItem);
   if ((hold?.id ?? null) !== resumeHoldId) throw new TypeError("exact stage continuation hold must be resolved");
+  if (pendingStageSave(runtime, workItemId) !== null)
+    throw new TypeError("stage Start cannot bypass a pending Save");
   const storedWorkItem =
     hold === null
       ? persistedWorkItem

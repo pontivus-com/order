@@ -336,6 +336,8 @@ describe("daemon control plane", () => {
     });
     expect(output.attentionAfter).toBe(output.attentionBefore);
     expect(output.source).toContain("Changed research outcome.");
+    expect(output.pendingStartRefused).toBe(true);
+    expect(output.pendingStartUnchanged).toBe(true);
   });
 
   it.each(["PENDING", "NONE", "ADOPTION", "UNSETTLED", "RESTORED"] as const)(

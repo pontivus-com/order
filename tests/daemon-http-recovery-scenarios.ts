@@ -303,6 +303,8 @@ export type ApiT04Output = {
   attentionBefore: boolean;
   attentionAfter: boolean;
   source: string;
+  pendingStartRefused: boolean;
+  pendingStartUnchanged: boolean;
 };
 
 export type StageEvidenceOutput = {
@@ -1790,6 +1792,32 @@ const apiT04 = async (repository: string, state: string): Promise<void> => {
       const attentionAfter = runtime.repositorySourceAttention.has(repository);
       const reconcileBody = objectMap(await reconcile.json());
       const updatedSource = (await getWorkItemSource(runtime, a.work)).markdown;
+      // A separate real STAGE owner holds a durable pending Save. A public
+      // linked Start may not consume that Run before Save settles or aborts.
+      const pending = await createOpenR1("pending Start fence");
+      appendRunEvent(runtime, pending.run.id, {
+        tag: "STAGE_SAVE_REQUESTED", entryEventId: null, owningStage: "R1",
+        target: { tag: "SOURCE" }, baseSha256: pending.item.sourceSha256,
+        postimageSha256: sha256Text("pending source postimage"),
+        expectedRunId: pending.run.id, expectedRunEventSequence: pending.prefix,
+        discardProposalEventId: pending.draft,
+      });
+      const pendingSnapshot = (): string => JSON.stringify({
+        item: getWorkItem(runtime, pending.work),
+        runs: listRuns(runtime, pending.work),
+        events: listRuns(runtime, pending.work).flatMap((run) => listRunEvents(runtime, run.id)),
+      });
+      const beforePendingStart = pendingSnapshot();
+      let pendingStartRefused = false;
+      try {
+        await startStageRun(runtime, pending.work, {
+          mode: "INTERACTIVE", continueFromRunId: pending.run.id,
+          expectedAdoptedArtifactRefId: null,
+        });
+      } catch (error) {
+        pendingStartRefused = error instanceof TypeError && error.message.includes("pending Save");
+      }
+      const pendingStartUnchanged = pendingSnapshot() === beforePendingStart;
       const output: ApiT04Output = {
         refusals: [stale.status, wrongSequence.status, wrongDiscard.status, unfenced.status],
         staleTag,
@@ -1812,6 +1840,8 @@ const apiT04 = async (repository: string, state: string): Promise<void> => {
         attentionBefore,
         attentionAfter,
         source: updatedSource,
+        pendingStartRefused,
+        pendingStartUnchanged,
       };
       console.log(JSON.stringify(output));
     } finally {
