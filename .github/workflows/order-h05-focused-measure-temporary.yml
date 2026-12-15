@@ -37,7 +37,7 @@ jobs:
           chmod +x "${RUNNER_TEMP}/bun-bin/bun"
           echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
           "${RUNNER_TEMP}/bun-bin/bun" ci
-      - name: H05 profile exact U2-F02-INDEPENDENT owner
+      - name: H05 profile U2-F02-INDEPENDENT after internal fixture correction
         shell: bash
         run: |
           set -euo pipefail
