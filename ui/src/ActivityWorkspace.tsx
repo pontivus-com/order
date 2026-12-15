@@ -224,13 +224,16 @@ export const StageDecisionRegion = ({
   // A response may be lost after SQLite committed ACCEPT/RETURN. Only the
   // exact later RunEvent can discharge the transport error; never retry consent
   // or infer a decision from an aborted request or a different attempt.
-  const failedDecisionPersisted = failedDecision !== null && events.some((event) =>
-    event.runId === failedDecision.expectedRunId &&
-    event.sequence > failedDecision.expectedRunEventSequence &&
-    event.event.tag === "STAGE_DECISION_RECORDED" &&
-    event.event.owningStage === failedDecision.expectedStage &&
-    canonicalJson(event.event.decision) === canonicalJson(failedDecision.decision),
-  );
+  const failedDecisionPersisted =
+    failedDecision !== null &&
+    events.some(
+      (event) =>
+        event.runId === failedDecision.expectedRunId &&
+        event.sequence > failedDecision.expectedRunEventSequence &&
+        event.event.tag === "STAGE_DECISION_RECORDED" &&
+        event.event.owningStage === failedDecision.expectedStage &&
+        canonicalJson(event.event.decision) === canonicalJson(failedDecision.decision),
+    );
 
   const dispatch = useMutation({
     mutationFn: async (decision: StageDecision) => {
@@ -296,12 +299,16 @@ export const StageDecisionRegion = ({
     },
     onError: async (error, decision) => {
       onMutationError?.(error);
-      setFailedDecision(expectedStage === null ? null : {
-        expectedStage,
-        expectedRunId: run.id,
-        expectedRunEventSequence: latestSequence,
-        decision,
-      });
+      setFailedDecision(
+        expectedStage === null
+          ? null
+          : {
+              expectedStage,
+              expectedRunId: run.id,
+              expectedRunEventSequence: latestSequence,
+              decision,
+            },
+      );
       setRegionError(error instanceof Error ? error.message : String(error));
       await onMutationRefresh();
     },

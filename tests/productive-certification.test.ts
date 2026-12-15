@@ -4701,7 +4701,7 @@ describe(mandatoryTitle, () => {
         providerSessionId: proof.recovery.before.find(row => row.id === run.id)!.providerSessionId,
       });
     expect(proof.recovery.runs.map((run) => run.events)).toEqual([
-      ["STAGE_STARTED", "PROVIDER_DIAGNOSTICS_RECORDED"],
+      ["STAGE_STARTED", "PROVIDER_DIAGNOSTICS_RECORDED", "PROVIDER_DIAGNOSTICS_RECORDED", "PROVIDER_DIAGNOSTICS_RECORDED"],
       ["STAGE_STARTED", "ARTIFACT_PROPOSAL_CREATED", "PROVIDER_DIAGNOSTICS_RECORDED"],
     ]);
     expect(proof.recovery.adoptionEvents).toEqual(proof.recovery.runs[1]!.events);
@@ -4716,7 +4716,7 @@ describe(mandatoryTitle, () => {
     expect(proof.postUpgrade.start).toEqual({
       runs: 4,
       approvals: 4,
-      events: 9,
+      events: 11,
       reviews: 1,
       artifacts: 9,
     });
