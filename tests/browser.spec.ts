@@ -147,11 +147,12 @@ test.describe("rendered acceptance IA26 captures downstream Workbench", () => {
         }, theme);
         await page.reload();
         await expect(page.getByRole("heading", { name: "Acceptance", exact: true })).toBeVisible();
-        if (view === "wide" && theme === "light") {
-          const rendered = await page.locator("main").innerText();
-          process.stdout.write("IA26_ACTUAL_QA_COMPOSITION " + JSON.stringify(rendered.slice(0, 1500)) + "\n");
-        }
-        await expect(page.getByText("Verifying candidate", { exact: true })).toBeVisible();
+        // OPENED without an outstanding QA_REVIEW_REQUESTED is a queued
+        // automatic settlement, not a provider REVIEWER request.
+        await expect(page.getByRole("region", { name: "Review verdict" })
+          .getByText("Review in progress", { exact: true })).toBeVisible();
+        await expect(page.getByText(
+          "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW", { exact: true }).first()).toBeVisible();
         const overflow = await page.evaluate(() =>
           Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth));
         expect(overflow, "the actual Workbench must not overflow the page").toBe(0);

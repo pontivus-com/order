@@ -23,7 +23,7 @@ import {
   seedCandidateFixture,
   signOffFixture,
 } from "./daemon-fixtures.ts";
-import { createFakeOpenCode, createRepository, providerEnvironment } from "./daemon-support.ts";
+import { createFakeOpenCode, createRepository, fixturePlan, providerEnvironment } from "./daemon-support.ts";
 
 const run = async (): Promise<void> => {
   const repositoryRoot = createRepository();
@@ -44,7 +44,11 @@ const run = async (): Promise<void> => {
   try {
     // The existing signed-fixture owner supplies real source, Git, ArtifactRefs,
     // immutable Approval, Runs and SQLite events. No browser-only state exists.
-    const work = await prepareSignoffFixture(runtime, repositoryRoot, "change-v1", null);
+    const criterion = "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW";
+    const signedPlan = fixturePlan.replace('"acceptanceRefs":[]',
+      '"acceptanceRefs":["' + criterion + '"]');
+    if (signedPlan === fixturePlan) throw new TypeError("fixture criterion was not bound");
+    const work = await prepareSignoffFixture(runtime, repositoryRoot, "change-v1", signedPlan);
     for (const [stage, path, layer] of [
       ["R1", "docs/r1.md", "P1"],
       ["R2", "docs/r2.md", "P3"],
@@ -56,7 +60,9 @@ const run = async (): Promise<void> => {
       await conformStage(runtime, work.id, stage, artifact);
     }
     const approval = await signOffFixture(runtime, work.id, "fixture operator");
-    await seedCandidateFixture(runtime, work, approval, { repositoryRoot, realPatch: true });
+    await seedCandidateFixture(runtime, work, approval, {
+      repositoryRoot, realPatch: true, criterionRef: criterion,
+    });
     const daemon = await openAuthenticatedDaemon(runtime);
     try {
       // stdout is solely the loopback address; all authoritative fixture
