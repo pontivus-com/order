@@ -87,6 +87,9 @@ jobs:
           run_focus H05-HTTP-B-repeated tests/daemon-http-recovery.test.ts 'U2-P10-SETTLEMENT-HTTP-COMMIT$'
           run_focus H05-HTTP-A-reordered tests/daemon-http-recovery.test.ts 'U2-P10-SETTLEMENT-HTTP$'
           run_focus H05-Project-root-isolation tests/daemon-authority.test.ts 'S-UAT-04 exact root fence refuses foreign admission$'
+          run_focus H05-HTTP-shared-worker tests/daemon-http-recovery.test.ts 'U2-P10-SETTLEMENT-HTTP(-COMMIT)?$'
+          run_focus H05-HTTP-shared-worker-repeat tests/daemon-http-recovery.test.ts 'U2-P10-SETTLEMENT-HTTP(-COMMIT)?$'
+          run_focus H05-WAL-negative tests/installer.test.ts 'selects v2 copy from a committed WAL schema version rather than the primary file header$'
 
       - name: H06 matched before-after focused profile and RSS
         shell: bash
@@ -121,4 +124,21 @@ jobs:
           measure historical "$RUNNER_TEMP/order-h06-baseline"
           measure candidate "$GITHUB_WORKSPACE"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          echo "H06 focused comparison recorded; full joined-suite acceptance is a separate gate"
+          profile_owner() {
+            label="$1"
+            suite="$2"
+            out="$RUNNER_TEMP/$label-owner.log"
+            start="$(date +%s%3N)"
+            if timeout 300 node node_modules/vitest/vitest.mjs run "$suite" --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 > "$out" 2>&1; then
+              status=0
+            else
+              status="$?"
+            fi
+            elapsed=$(( $(date +%s%3N) - start ))
+            echo "H06_OWNER label=$label elapsed_ms=$elapsed exit=$status deadline_ms=300000"
+            tail -n 25 "$out"
+            test "$status" -eq 0
+          }
+          profile_owner daemon-authority tests/daemon-authority.test.ts
+          profile_owner installer tests/installer.test.ts
+          echo "H06 matched focused and complete-owner measurements recorded; the joined gate remains separately conditional"
