@@ -384,7 +384,7 @@ export const StageDecisionRegion = ({
             }}
           />
         )}
-        {!returnOnly && onRevise !== undefined && isCurrent && !mutationsDisabled && !dispatch.isPending ? (
+        {!returnOnly && onRevise !== undefined && canDecide && proposedDecision !== null && !dispatch.isPending ? (
           <WorkbenchAction
             label="Request revision"
             testId="stage-decision-revise"

@@ -591,11 +591,13 @@ describe("U2 reported Workbench browser regressions", () => {
       expect(accepts).toBe(0);
       eligibilityAvailable = true;
       await expect.poll(()=>accept.isEnabled(),{timeout:10000}).toBe(true);
+      await page.getByTestId("stage-decision-revise").waitFor();
       await accept.click();
       await expect.poll(()=>accepts,{timeout:10000}).toBe(1);
       // A receipt is consent, not conformance completion. Keep the accepted
       // obligation visible until its linked successor actually proves success.
       await page.getByText("Stage accepted · conformance pending", {exact:true}).first().waitFor();
+      await expect.poll(()=>page.getByTestId("stage-decision-revise").count(),{timeout:10000}).toBe(0);
       // The recorded ACCEPT owns publication, conformance and successor entry:
       // the input round did not promote, and the browser offers no routine
       // next-stage Start. Its own observation converges on the admitted Run.

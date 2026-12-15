@@ -6,6 +6,7 @@
  * owner, never by a copied seed program.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 
@@ -28,6 +29,7 @@ import { cancelRun } from "../../src/daemon/run-control.ts";
 import {
   createWorkItem,
   getWorkItem,
+  recoverInterruptedRuns,
   runCoordinatorTick,
   stopCoordinatorScheduler,
 } from "../../src/daemon/coordinator.ts";
@@ -54,6 +56,7 @@ import {
 import {
   recoverStageContinuation,
   startAcceptedConformanceRun,
+  startStageRun,
   submitStageDecision,
   wakePendingStageEntry,
 } from "../../src/daemon/stage.ts";
@@ -61,11 +64,12 @@ import {
   readAgentInstructionsState,
   writeAgentInstructionsExpected,
 } from "../../src/shell/agent-instructions-config.ts";
-import { buildOrderConfig, writeOrderConfig } from "../../src/shell/config.ts";
+import { buildOrderConfig, readOrderConfig, writeOrderConfig } from "../../src/shell/config.ts";
 import { resolveHeadCommit } from "../../src/shell/repository.ts";
 import { claimStateRootCustody, newRunEventId, newRunId, nowIsoDateTime, sha256Text } from "../../src/shell/runtime.ts";
 import {
   closeOrderDatabase,
+  loadArtifact,
   openOrderDatabase,
   promoteIdeaToR1,
   updateWorkItemLifecycle,
@@ -157,6 +161,30 @@ const ColdAcceptedSchema = z.strictObject({
   outputBytes: z.string(),
 });
 export type ColdAcceptedOutput = z.infer<typeof ColdAcceptedSchema>;
+
+const PostLinkedCrashMarkerSchema = z.strictObject({
+  workItemId: z.string(),
+  predecessorRunId: z.string(),
+  linkedRunId: z.string(),
+  acceptedDecisionId: z.string(),
+  adoptedArtifactRefId: z.string(),
+  targetPath: z.string(),
+});
+
+const PostLinkedRecoverySchema = z.strictObject({
+  beforeLinkedCount: z.number().int(),
+  afterLinkedCount: z.number().int(),
+  repeatedLinkedCount: z.number().int(),
+  acceptedCount: z.number().int(),
+  adoptedCount: z.number().int(),
+  exactContinuation: z.boolean(),
+  held: z.boolean(),
+  cancelRefused: z.boolean(),
+  independentStartRefused: z.boolean(),
+  stage: z.string(),
+  falseCompletion: z.boolean(),
+});
+export type PostLinkedRecoveryOutput = z.infer<typeof PostLinkedRecoverySchema>;
 
 const TerminalSettlementSchema = z.strictObject({
   acceptedDecisionId: z.string(),
@@ -562,8 +590,71 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
     // This is the actual transactional ACCEPT writer, deliberately stopped at
     // its existing injected continuation seam to model a crash after consent.
     // Recovery must consume its durable event, never fabricate a second ACCEPT.
+    let crashDecisionId: RunEventId | null = null;
     const recorded = boundary === null
-      ? await submitStageDecision(runtime, work.id, command)
+      ? await submitStageDecision(
+          runtime,
+          work.id,
+          command,
+          args[5] === "post-linked-crash" ? (event) => { crashDecisionId = event.id; } : undefined,
+          args[5] === "post-linked-crash" ? (linkedRun, started) => {
+            try {
+              assert.notEqual(crashDecisionId, null);
+              const reopened = openOrderDatabase(state);
+              try {
+                const cold = createCoordinatorRuntime(reopened, state, process.env, runtime.config);
+                const runs = listRuns(cold, work.id);
+                const history = runs.flatMap((member) => listRunEvents(cold, member.id));
+                const decisions = history.filter((event) =>
+                  event.event.tag === "STAGE_DECISION_RECORDED" && event.event.decision.tag === "ACCEPT");
+                const adopted = history.filter((event) =>
+                  event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+                  event.event.proposalEventId === draft.id && event.event.disposition === "ADOPTED");
+                const links = history.filter((event) =>
+                  event.event.tag === "STAGE_STARTED" &&
+                  "acceptedDecisionEventId" in event.event && event.event.acceptedDecisionEventId === crashDecisionId);
+                assert.equal(decisions.length, 1);
+                assert.equal(decisions[0]?.id, crashDecisionId);
+                assert.equal(decisions[0]?.runId, run.id);
+                assert.equal(adopted.length, 1);
+                const disposition = adopted[0]?.event;
+                assert.equal(disposition?.tag, "ARTIFACT_PROPOSAL_DISPOSITIONED");
+                if (disposition?.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" || disposition.adoptedArtifactRefId === null)
+                  throw new TypeError("accepted proposal has no exact adopted ArtifactRef");
+                assert.equal(loadArtifact(reopened, disposition.adoptedArtifactRefId).id, disposition.adoptedArtifactRefId);
+                assert.equal(links.length, 1);
+                assert.equal(links[0]?.id, started.id);
+                assert.equal(links[0]?.runId, linkedRun.id);
+                assert.equal(started.event.tag, "STAGE_STARTED");
+                if (started.event.tag !== "STAGE_STARTED") throw new TypeError("linked Start event changed");
+                assert.equal(started.event.continuedFromRunId, run.id);
+                assert.ok("acceptedDecisionEventId" in started.event);
+                assert.equal(started.event.acceptedDecisionEventId, crashDecisionId);
+                assert.equal(getRun(cold, linkedRun.id).status, "RUNNING");
+                assert.deepEqual(listRunEvents(cold, linkedRun.id).map((event) => event.event.tag),
+                  ["STAGE_STARTED", "PROVIDER_DIAGNOSTICS_RECORDED"]);
+                assert.equal(getRun(cold, linkedRun.id).providerSessionId, null);
+                assert.equal(getWorkItem(cold, work.id).stage, "R1");
+                assert.equal(readFileSync(join(repository, target), "utf8"), "# R1 accepted\n");
+                assert.equal(existsSync(join(dirname(binary), "provider-started")), false);
+                writeFileSync(join(state, "post-linked-crash.json"), JSON.stringify(PostLinkedCrashMarkerSchema.parse({
+                  workItemId: work.id,
+                  predecessorRunId: run.id,
+                  linkedRunId: linkedRun.id,
+                  acceptedDecisionId: crashDecisionId,
+                  adoptedArtifactRefId: disposition.adoptedArtifactRefId,
+                  targetPath: target,
+                })));
+              } finally {
+                reopened.close();
+              }
+              process.kill(process.pid, "SIGKILL");
+            } catch (error) {
+              console.error(error);
+              process.exit(2);
+            }
+          } : undefined,
+        )
       : await submitStageDecisionUnlocked(runtime, work.id, command, async () => null);
     if (args[5] === "settlement-restart") {
       const adopted = listRunEvents(runtime, draft.runId).find(
@@ -1051,6 +1142,115 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
   }
 };
 
+const postLinkedRecoveryScenario = async (args: ScenarioArgs): Promise<void> => {
+  const repository = requireArg(args, 0);
+  const state = requireArg(args, 1);
+  const binary = requireArg(args, 2);
+  const marker = PostLinkedCrashMarkerSchema.parse(
+    JSON.parse(readFileSync(join(state, "post-linked-crash.json"), "utf8")),
+  );
+  process.env.PONTIVUS_ORDER_STATE_ROOT = state;
+  process.env.PONTIVUS_ORDER_OPENCODE_BIN = binary;
+  const database = openOrderDatabase(state);
+  const runtime = createCoordinatorRuntime(database, state, process.env, readOrderConfig(state));
+  try {
+    const runs = listRuns(runtime, marker.workItemId);
+    const events = runs.flatMap((member) => listRunEvents(runtime, member.id));
+    assert.equal(runs.filter((member) => member.id === marker.linkedRunId).length, 1);
+    assert.equal(events.filter((event) => event.event.tag === "STAGE_DECISION_RECORDED" &&
+      event.event.decision.tag === "ACCEPT").length, 1);
+    assert.equal(events.find((event) => event.id === marker.acceptedDecisionId)?.runId, marker.predecessorRunId);
+    assert.equal(events.filter((event) => event.event.tag === "STAGE_STARTED" &&
+      "acceptedDecisionEventId" in event.event &&
+      event.event.acceptedDecisionEventId === marker.acceptedDecisionId).length, 1);
+    assert.equal(loadArtifact(database, marker.adoptedArtifactRefId).id, marker.adoptedArtifactRefId);
+    assert.equal(existsSync(join(dirname(binary), "provider-started")), false);
+    await recoverInterruptedRuns(runtime);
+    const snapshot = () => {
+      const owner = getWorkItem(runtime, marker.workItemId);
+      const runs = listRuns(runtime, marker.workItemId);
+      const history = runs.flatMap((member) => listRunEvents(runtime, member.id));
+      const links = history.filter((event) => event.event.tag === "STAGE_STARTED" &&
+        "acceptedDecisionEventId" in event.event &&
+        event.event.acceptedDecisionEventId === marker.acceptedDecisionId);
+      return { owner, runs, history, links, bytes: readFileSync(join(repository, marker.targetPath), "utf8") };
+    };
+    const before = snapshot();
+    assert.equal(before.links.length, 1);
+    assert.equal(before.links[0]?.runId, marker.linkedRunId);
+    const unchanged = (initial: ReturnType<typeof snapshot>) => {
+      const current = snapshot();
+      assert.deepEqual(current.owner, initial.owner);
+      assert.deepEqual(current.runs, initial.runs);
+      assert.deepEqual(current.history, initial.history);
+      assert.equal(current.bytes, initial.bytes);
+    };
+    let cancelRefused = false;
+    try {
+      await cancelRun(runtime, marker.linkedRunId);
+    } catch {
+      cancelRefused = true;
+      unchanged(before);
+    }
+    assert.equal(cancelRefused, true, "ordinary Cancel bypassed retained ACCEPT");
+    let independentStartRefused = false;
+    try {
+      await startStageRun(runtime, marker.workItemId, "INTERACTIVE");
+    } catch {
+      independentStartRefused = true;
+      unchanged(before);
+    }
+    assert.equal(independentStartRefused, true, "independent Research Start bypassed retained ACCEPT");
+    const tick = await runCoordinatorTick(runtime);
+    const after = snapshot();
+    const hold = after.history.find((event) => event.event.tag === "STAGE_CONTINUATION_HELD");
+    assert.equal(after.runs.length, before.runs.length + after.links.length - before.links.length);
+    assert.equal(after.links.length, 2,
+      "available fake provider did not admit exact linked continuation: " + JSON.stringify(tick));
+    assert.equal(hold, undefined, "available fake provider left accepted continuation held");
+    if (after.links.length === 2) {
+      const successor = after.links[1];
+      assert.equal(successor?.event.tag, "STAGE_STARTED");
+      if (successor?.event.tag !== "STAGE_STARTED") throw new TypeError("recovery successor lost Start");
+      assert.equal(successor.event.continuedFromRunId, marker.linkedRunId);
+      assert.ok("acceptedDecisionEventId" in successor.event);
+      assert.equal(successor.event.acceptedDecisionEventId, marker.acceptedDecisionId);
+      assert.equal(after.runs.filter((member) => member.id === successor.runId).length, 1);
+    }
+    await runCoordinatorTick(runtime);
+    const repeated = snapshot();
+    assert.equal(repeated.links.length, after.links.length);
+    assert.equal(repeated.runs.length, after.runs.length);
+    assert.equal(repeated.history.filter((event) => event.event.tag === "STAGE_DECISION_RECORDED" &&
+      event.event.decision.tag === "ACCEPT").length, 1);
+    assert.equal(repeated.history.filter((event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+      event.event.disposition === "ADOPTED" && event.event.adoptedArtifactRefId === marker.adoptedArtifactRefId).length, 1);
+    assert.equal(repeated.history.some((event) => event.event.tag === "STAGE_COMPLETED" ||
+      event.event.tag === "CONFORMANCE_PASSED"), false);
+    assert.equal(repeated.owner.stage, "R1");
+    assert.equal(repeated.bytes, "# R1 accepted\n");
+    console.log(JSON.stringify(PostLinkedRecoverySchema.parse({
+      beforeLinkedCount: before.links.length,
+      afterLinkedCount: after.links.length,
+      repeatedLinkedCount: repeated.links.length,
+      acceptedCount: repeated.history.filter((event) => event.event.tag === "STAGE_DECISION_RECORDED" &&
+        event.event.decision.tag === "ACCEPT").length,
+      adoptedCount: repeated.history.filter((event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+        event.event.disposition === "ADOPTED" && event.event.adoptedArtifactRefId === marker.adoptedArtifactRefId).length,
+      exactContinuation: after.links.length === 2,
+      held: hold !== undefined,
+      cancelRefused,
+      independentStartRefused,
+      stage: repeated.owner.stage,
+      falseCompletion: repeated.history.some((event) => event.event.tag === "STAGE_COMPLETED" ||
+        event.event.tag === "CONFORMANCE_PASSED"),
+    })));
+  } finally {
+    await stopCoordinatorScheduler(runtime);
+    database.close();
+  }
+};
+
 const returnScenario = async (args: ScenarioArgs): Promise<void> => {
   const repository = requireArg(args, 0);
   const state = requireArg(args, 1);
@@ -1351,7 +1551,7 @@ const apiT03Scenario = async (args: ScenarioArgs): Promise<void> => {
   }
 };
 
-type ScenarioName = "accept-linked" | "reject-negative-r1" | "return" | "api-t03";
+type ScenarioName = "accept-linked" | "post-linked-recovery" | "reject-negative-r1" | "return" | "api-t03";
 
 const main = async (): Promise<void> => {
   const name = process.argv[2];
@@ -1360,6 +1560,9 @@ const main = async (): Promise<void> => {
     case "accept-linked":
     case "reject-negative-r1":
       await acceptLinkedScenario(args);
+      return;
+    case "post-linked-recovery":
+      await postLinkedRecoveryScenario(args);
       return;
     case "return":
       await returnScenario(args);

@@ -1185,6 +1185,7 @@ const prepareStageRunUnlocked = async (
   requestedEntryEventId: RunEventId | null = null,
   uninvokedTriggerId: RunEventId | null = null,
   resumeHoldId: RunEventId | null = null,
+  afterLinkedStart?: (run: Run, started: RunEvent) => void,
 ): Promise<() => Promise<Run>> => {
   const start = StartWorkItemRunSchema.parse(typeof command === "string" ? { mode: command } : command);
   const mode: RunMode = start.mode;
@@ -1307,6 +1308,10 @@ const prepareStageRunUnlocked = async (
       uninvokedTriggerId,
     });
 
+    // The linked Start is durable here; provider retirement and scheduling
+    // have not begun. An observer may witness this exact interruption window.
+    if (linked && acceptedDecisionEventId !== null) afterLinkedStart?.(run.value, run.started);
+
     if (linked && predecessor !== null) {
       try {
         await stopActiveProvider(runtime, predecessor.id);
@@ -1327,6 +1332,7 @@ const startStageRunUnlocked = async (
   acceptedDecisionEventId: RunEventId | null = null,
   requestedEntryEventId: RunEventId | null = null,
   uninvokedTriggerId: RunEventId | null = null,
+  afterLinkedStart?: (run: Run, started: RunEvent) => void,
 ): Promise<Run> =>
   (
     await prepareStageRunUnlocked(
@@ -1336,6 +1342,8 @@ const startStageRunUnlocked = async (
       acceptedDecisionEventId,
       requestedEntryEventId,
       uninvokedTriggerId,
+      null,
+      afterLinkedStart,
     )
   )();
 
@@ -1860,7 +1868,11 @@ export const submitRunInput = (
   );
 };
 
-const continueAcceptedStageUnlocked = async (runtime: CoordinatorRuntime, decision: RunEvent): Promise<Run | null> => {
+const continueAcceptedStageUnlocked = async (
+  runtime: CoordinatorRuntime,
+  decision: RunEvent,
+  afterLinkedStart?: (run: Run, started: RunEvent) => void,
+): Promise<Run | null> => {
   if (decision.event.tag !== "STAGE_DECISION_RECORDED" || decision.event.decision.tag !== "ACCEPT")
     throw new TypeError("accepted stage continuation requires exact durable consent");
   const predecessor = getRun(runtime, decision.runId);
@@ -1883,7 +1895,14 @@ const continueAcceptedStageUnlocked = async (runtime: CoordinatorRuntime, decisi
         );
       }
     }
-    return await startAcceptedConformanceRunUnlocked(runtime, decision.id, startStageRunUnlocked);
+    return await startAcceptedConformanceRunUnlocked(
+      runtime,
+      decision.id,
+      afterLinkedStart === undefined
+        ? startStageRunUnlocked
+        : (owner, workItemId, command, acceptedDecisionEventId) =>
+            startStageRunUnlocked(owner, workItemId, command, acceptedDecisionEventId, null, null, afterLinkedStart),
+    );
   } catch (error) {
     await stopActiveProvider(runtime, decision.runId);
     recordContinuationHold(runtime, owner, decision, { tag: "ACCEPT", decisionEventId: decision.id }, error);
@@ -1908,6 +1927,7 @@ export const submitStageDecision = (
   workItemId: WorkItemId,
   command: StageDecisionCommand,
   onCommitted?: (event: RunEvent) => void,
+  afterLinkedStart?: (run: Run, started: RunEvent) => void,
 ): Promise<RunEvent> =>
   withWorkItemOperatorMutation(runtime, workItemId, async () => {
     const owner = getWorkItem(runtime, workItemId);
@@ -1926,7 +1946,7 @@ export const submitStageDecision = (
       // Publication and conformance retain this WorkItem guard after the
       // durable decision is acknowledged. Recovery consumes the same event.
       onCommitted?.(recorded);
-      return continueAcceptedStageUnlocked(owner, recorded);
+      return continueAcceptedStageUnlocked(owner, recorded, afterLinkedStart);
     });
     if (command.decision.tag === "RETURN") {
       onCommitted?.(decision);

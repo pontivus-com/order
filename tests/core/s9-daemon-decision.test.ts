@@ -22,13 +22,14 @@ import type {
   TerminalSettlementOutput,
   ShutdownAcceptedOutput,
   HumanLedR1Refusal,
+  PostLinkedRecoveryOutput,
   ReturnScenarioOutput,
 } from "./s9-daemon-decision-scenarios.ts";
 
 registerDaemonCleanup();
 
 const scenarioModule = "tests/core/s9-daemon-decision-scenarios.ts";
-type ScenarioName = "accept-linked" | "reject-negative-r1" | "return" | "api-t03";
+type ScenarioName = "accept-linked" | "post-linked-recovery" | "reject-negative-r1" | "return" | "api-t03";
 
 const runScenario = <T>(
   name: ScenarioName,
@@ -158,6 +159,40 @@ describe("§9 terminal conformance settlement and restart-safe stage advancement
 });
 
 describe("§9 accepted-conformance interruption and recovery", () => {
+  it("recovers exact accepted conformance after a post-linked-start pre-provider crash and cold restart", () => {
+    const repository = createRepository();
+    const state = tempDir("order-s9-post-linked-crash-");
+    ensureFixtureDist();
+    const binary = createFakeOpenCode("stage-delay");
+    const environment = providerEnvironment(binary, state);
+    const crashed = spawnSync(
+      "bun",
+      [scenarioModule, "accept-linked", repository, state, binary, "change-v1", "CONFIRMED", "post-linked-crash"],
+      { cwd: process.cwd(), encoding: "utf8", env: { ...process.env, ...environment } },
+    );
+    expect(crashed.signal, crashed.stderr || crashed.stdout).toBe("SIGKILL");
+    expect(crashed.status).toBeNull();
+    const output = runScenario<PostLinkedRecoveryOutput>(
+      "post-linked-recovery",
+      [repository, state, binary],
+      environment,
+    );
+    expect(output).toMatchObject({
+      beforeLinkedCount: 1,
+      afterLinkedCount: 2,
+      repeatedLinkedCount: 2,
+      acceptedCount: 1,
+      adoptedCount: 1,
+      exactContinuation: true,
+      held: false,
+      cancelRefused: true,
+      independentStartRefused: true,
+      stage: "R1",
+      falseCompletion: false,
+    });
+    expect(output.repeatedLinkedCount).toBe(output.afterLinkedCount);
+  });
+
   it.each([
     ["decision-cold", "DECISION_COMMITTED"],
     ["adopted-cold", "ADOPTED"],
