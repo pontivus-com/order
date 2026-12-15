@@ -5,6 +5,8 @@ on:
     branches: [release/v0.6.0]
     paths:
       - .github/workflows/order-060-f02-fixture-qualification.yml
+      - tests/daemon-authority-scenarios.ts
+      - tests/daemon-authority.test.ts
 
 permissions:
   contents: read

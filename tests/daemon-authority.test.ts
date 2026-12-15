@@ -1400,7 +1400,12 @@ describe("daemon control plane", () => {
     }>("f02-review", [
       repository, state, binary,
       JSON.stringify({ variant, reason, verdict, plan, checkouts }),
-    ])
+    ]).catch((error: unknown) => {
+      // The Bun worker is retired on scenario failure; do not reuse a
+      // partially modified suite root if the next case creates a fresh worker.
+      sharedF02 = null;
+      throw error;
+    })
     expect(output.block).toEqual({ version: 1, tasks });
     expect(output.planBound).toBe(true);
     expect(output.after).toEqual(output.before);

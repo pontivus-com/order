@@ -3940,7 +3940,14 @@ const restoreF02UpstreamPrefix = async (
         throw new TypeError("F02 shared fixture has not completed its exact DESIGN prerequisite");
       workItemId = work.id;
     } finally {
-      database.close();
+      // A fresh runtime must never race the prefix's deferred stage-entry
+      // scheduler or provider. Full effect drainage precedes SQLite close
+      // and any repository/state snapshot.
+      try {
+        await stopCoordinatorScheduler(runtime);
+      } finally {
+        database.close();
+      }
     }
     const snapshotRoot = join(dirname(repositoryRoot), "upstream-prefix");
     if (existsSync(snapshotRoot)) throw new TypeError("F02 suite prefix already exists outside this owner");
