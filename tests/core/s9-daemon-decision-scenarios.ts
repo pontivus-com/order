@@ -633,7 +633,9 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
         'const entry=' + JSON.stringify(entry.id) + ';',
         'const snapshot=()=>{const runs=store.listRuns(daemon.coordinator,item);',
         'const history=runs.flatMap(run=>store.listRunEvents(daemon.coordinator,run.id));',
-        'return {stage:coordinator.getWorkItem(daemon.coordinator,item).stage,successors:history.filter(event=>event.event.tag==="STAGE_STARTED"&&"entryEventId" in event.event&&event.event.entryEventId===entry&&event.event.initialEntry===true).length};',
+        'const owner=coordinator.getWorkItem(daemon.coordinator,item);',
+        'const hold=history.findLast(event=>event.event.tag==="STAGE_CONTINUATION_HELD");',
+        'return {stage:owner.stage,status:owner.status,hold:hold?.event.tag==="STAGE_CONTINUATION_HELD"?{detail:hold.event.detail,classification:hold.event.classification,operation:hold.event.operation.tag}:null,successors:history.filter(event=>event.event.tag==="STAGE_STARTED"&&"entryEventId" in event.event&&event.event.entryEventId===entry&&event.event.initialEntry===true).length};',
         '};',
         'try{const after=snapshot();await coordinator.runCoordinatorTick(daemon.coordinator);',
         'const repeated=snapshot();fs.writeFileSync(' + JSON.stringify(output) +
@@ -654,9 +656,12 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
       const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
       if (code !== 0) throw new TypeError("fresh daemon after terminal conformance failed: " + stderr.slice(-3000));
       const fresh = z.strictObject({
-        after: z.object({stage: z.string(), successors: z.number().int()}),
-        repeated: z.object({stage: z.string(), successors: z.number().int()}),
+        after: z.object({stage: z.string(), status: z.string(), hold: z.object({detail:z.string(),classification:z.string(),operation:z.string()}).nullable(), successors: z.number().int()}),
+        repeated: z.object({stage: z.string(), status: z.string(), hold: z.object({detail:z.string(),classification:z.string(),operation:z.string()}).nullable(), successors: z.number().int()}),
       }).parse(JSON.parse(readFileSync(output, "utf8")));
+      if (fresh.repeated.successors !== 1)
+        throw new TypeError("committed conformance entry was not admitted after restart: " +
+          JSON.stringify({fresh, beforeRestartSuccessors, entryWasPending, stderr: stderr.slice(-3500)}));
       const reopened = openOrderDatabase(state);
       try {
         const cold = createCoordinatorRuntime(reopened, state, process.env, runtime.config);
