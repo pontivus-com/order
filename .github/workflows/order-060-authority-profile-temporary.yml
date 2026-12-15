@@ -1,0 +1,68 @@
+name: Order 0.6.0 daemon-authority cost profiling (temporary)
+
+on:
+  push:
+    branches: [release/v0.6.0]
+    paths:
+      - .github/workflows/order-060-authority-profile-temporary.yml
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CI: "1"
+    steps:
+      - name: Checkout exact source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags origin "+refs/heads/release/v0.6.0:refs/remotes/origin/release/v0.6.0"
+          git checkout --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Prepare pinned toolchain and exact candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/node" "$RUNNER_TEMP/bun-bin"
+          curl -fsSLo "$RUNNER_TEMP/node.tar.xz" https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz
+          tar -xJf "$RUNNER_TEMP/node.tar.xz" -C "$RUNNER_TEMP/node" --strip-components=1
+          curl -fsSLo "$RUNNER_TEMP/bun.zip" https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip
+          unzip -q "$RUNNER_TEMP/bun.zip" -d "$RUNNER_TEMP/bun-unpack"
+          cp "$RUNNER_TEMP/bun-unpack/bun-linux-x64/bun" "$RUNNER_TEMP/bun-bin/bun"
+          chmod +x "$RUNNER_TEMP/bun-bin/bun"
+          echo "$RUNNER_TEMP/node/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/bun-bin" >> "$GITHUB_PATH"
+          PATH="$RUNNER_TEMP/node/bin:$RUNNER_TEMP/bun-bin:$PATH" bun ci
+          candidate="$RUNNER_TEMP/order-profile-publishable"
+          git worktree add --detach "$candidate" "$GITHUB_SHA"
+          cd "$candidate"
+          git rm -- .github/workflows/order-060-authority-profile-temporary.yml
+          git -c user.name='Order verification' -c user.email='verification@order.invalid' -c commit.gpgsign=false commit -qm 'local verification-only scaffold retirement'
+          test "$(git rev-parse HEAD^)" = "$GITHUB_SHA"
+          test "$(git show --format= --name-status HEAD)" = "$(printf 'D\t.github/workflows/order-060-authority-profile-temporary.yml')"
+          test -z "$(git status --porcelain)"
+          ln -s "$GITHUB_WORKSPACE/node_modules" node_modules
+          echo "PROFILE_ROOT=$candidate" >> "$GITHUB_ENV"
+      - name: Profile non-F02 and non-Readiness owner cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PROFILE_ROOT"
+          test "$(node --version)" = v26.13.0
+          test "$(bun --version)" = 1.4.4
+          started="$(date +%s%3N)"
+          set +e
+          timeout 165 node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t '^(?!.*U2-F02-)(?!.*U2-DEC06-READINESS-APPROVAL-).*' --reporter=verbose --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 > "$RUNNER_TEMP/owner-profile.log" 2>&1
+          status="$?"
+          set -e
+          echo "H06_NONPREFIX_PROFILE elapsed_ms=$(( $(date +%s%3N) - started )) exit=$status cap_s=165"
+          sed -n '1,220p' "$RUNNER_TEMP/owner-profile.log"
+          tail -n 70 "$RUNNER_TEMP/owner-profile.log"
+          # Timeout is an explicitly measured incomplete profile, not PASS.
+          if test "$status" -eq 124; then echo "PROFILE_INCOMPLETE: no acceptance claim"; fi
+          test "$status" -eq 0
