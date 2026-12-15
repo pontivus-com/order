@@ -39,7 +39,6 @@ jobs:
           "${RUNNER_TEMP}/bun-bin/bun" ci
       - name: Strict TypeScript compilation
         run: bun run tsc --noEmit
-      - name: Exact fresh-process ACCEPT boundaries
+      - name: Exact cold classification and linked terminal recovery
         run: |
-          timeout --signal=TERM --kill-after=5s 135s node node_modules/vitest/vitest.mjs run tests/core/s9-daemon-decision.test.ts -t '(?:retries the exact interrupted accepted Run after fresh cold classification without another ACCEPT|retains the exact ACCEPT across a fresh daemon process after provider retirement) --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
- --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+          timeout --signal=TERM --kill-after=5s 135s node node_modules/vitest/vitest.mjs run tests/core/s9-daemon-decision.test.ts -t '(?:retries the exact interrupted accepted Run after fresh cold classification without another ACCEPT|retains the exact ACCEPT across a fresh daemon process after provider retirement)$' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
