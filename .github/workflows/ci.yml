@@ -123,7 +123,28 @@ jobs:
         id: required_verification
         env:
           ORDER_REQUIRED_CANDIDATE_SHA: ${{ github.sha }}
-        run: bun tests/run-required-gate.ts
+        shell: bash
+        run: |
+          set -euo pipefail
+          started="$(date +%s%3N)"
+          bun tests/run-required-gate.ts &
+          pid="$!"
+          peak=0
+          last_minute=-1
+          while kill -0 "$pid" 2>/dev/null; do
+            rss="$(ps -eo pid=,ppid=,rss= | awk -v root="$pid" '{p[$1]=$2;m[$1]=$3} END{a[root]=1;for(i=0;i<20;i++){for(k in p)if(a[p[k]])a[k]=1}for(k in a)s+=m[k];print s+0}')"
+            if (( rss > peak )); then peak="$rss"; fi
+            elapsed_s=$(( ($(date +%s%3N) - started) / 1000 ))
+            if (( elapsed_s / 60 > last_minute )); then
+              last_minute=$(( elapsed_s / 60 ))
+              echo "H06_JOINED_PROGRESS elapsed_s=$elapsed_s sampled_peak_tree_rss_kib=$peak"
+            fi
+            sleep 1
+          done
+          if wait "$pid"; then gate_exit=0; else gate_exit="$?"; fi
+          elapsed_ms=$(( $(date +%s%3N) - started ))
+          echo "H06_JOINED_FINAL elapsed_ms=$elapsed_ms sampled_peak_tree_rss_kib=$peak gate_exit=$gate_exit sampler_ms=1000"
+          exit "$gate_exit"
 
       - name: Upload required certification evidence
         if: ${{ always() && (steps.required_verification.outputs.report_dir != '' || steps.required_verification.outputs.diagnostic_dir != '') }}
