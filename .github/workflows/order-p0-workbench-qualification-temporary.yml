@@ -36,7 +36,7 @@ jobs:
           cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
           chmod +x "${RUNNER_TEMP}/bun-bin/bun"
           echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
-          bun ci
+          "${RUNNER_TEMP}/bun-bin/bun" ci
       - name: Install exact Playwright Chromium
         run: node node_modules/@playwright/test/cli.js install --with-deps chromium
       - name: Five selected Workbench accepted custody and Return cases
