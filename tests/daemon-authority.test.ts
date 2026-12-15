@@ -1965,17 +1965,30 @@ describe("daemon control plane", () => {
     return binary;
   };
 
+  let sharedReadiness: { repository: string; state: string } | null = null;
   const readinessApprovalTurn = async (
     config: ReadinessApprovalTurnConfig,
   ): Promise<ReadinessApprovalTurnOutput> => {
-    const repository = createRepository();
-    const state = tempDir(config.statePrefix);
+    if (sharedReadiness === null) {
+      const root = suiteTempDir("order-readiness-authority-suite-");
+      const repository = join(root, "repository");
+      cpSync(createRepository(), repository, { recursive: true, mode: constants.COPYFILE_FICLONE });
+      const state = join(root, "state");
+      mkdirSync(state);
+      sharedReadiness = { repository, state };
+    }
+    const { repository, state } = sharedReadiness;
     const binary = patchReadinessProvider(
       createFakeOpenCodeWithOutputs(["[]"], "fix"),
     );
-
-    return await runScenario<ReadinessApprovalTurnOutput>(
-      "readiness-approval", [repository, state, binary, JSON.stringify(config)])
+    try {
+      return await runScenario<ReadinessApprovalTurnOutput>(
+        "readiness-approval", [repository, state, binary, JSON.stringify(config)],
+      );
+    } catch (error) {
+      sharedReadiness = null;
+      throw error;
+    }
   };
 
   const readinessValidPlan = fixturePlan +

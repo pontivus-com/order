@@ -4257,6 +4257,123 @@ const f02ReviewScenario = async (args: ScenarioArgs): Promise<void> => {
 };
 
 
+/** Exact legacy-v1 upstream evidence for Readiness/Approval consumer tests.
+ * These historical conformance facts are the same admitted fixture records
+ * formerly constructed separately for every variant; current-v2 productive
+ * upstream turns continue to use the real provider-based F02 setup. */
+const seedReadinessStage = async (
+  runtime: CoordinatorRuntime,
+  workItem: WorkItem,
+  stage: "R1" | "R2" | "DESIGN" | "PLAN",
+  artifact: Awaited<ReturnType<typeof currentFileArtifact>>,
+  baseline: Run["baselineCommit"],
+): Promise<void> => {
+  const state = await resolveStageContextState(runtime, getWorkItem(runtime, workItem.id), stage, true, artifact);
+  if (state.staleStage !== null) throw new TypeError(`readiness upstream stale at ${stage}`);
+  const id = newRunId();
+  insertRun(runtime, {
+    id,
+    workItemId: workItem.id,
+    executionTaskId: null,
+    stage,
+    mode: "INTERACTIVE",
+    role: "STAGE",
+    triggerEventId: null,
+    status: "COMPLETED",
+    attempt: 1,
+    baselineCommit: baseline,
+    contextHash: state.context.contextHash,
+    providerSessionId: null,
+    terminalClassification: null,
+    startedAt: "2026-11-11T04:00:00.000Z",
+    endedAt: "2026-11-11T04:00:00.000Z",
+  });
+  withTransaction(runtime.database, () => {
+    for (const dependency of state.context.artifacts) {
+      if (dependency.id !== artifact.id) storeArtifactDependency(runtime.database, artifact.id, dependency.id);
+    }
+    appendRunEvent(runtime, id, { tag: "STAGE_STARTED", stage, mode: "INTERACTIVE", contextHash: state.context.contextHash });
+    appendRunEvent(runtime, id, {
+      tag: "STAGE_COMPLETED",
+      completion: StageCompletionSchema.parse({ stage, outcome: stage === "R1" ? "CONFIRMED" : "ACCEPTED" }),
+      artifactRefIds: [artifact.id],
+    });
+    appendRunEvent(runtime, id, {
+      tag: "CONFORMANCE_PASSED",
+      stage,
+      outputArtifactRefIds: [artifact.id],
+      contextHash: state.context.contextHash,
+      evidence: [],
+    });
+  });
+};
+
+let readinessPrefix: Readonly<{
+  repositoryRoot: string;
+  stateRoot: string;
+  snapshotRoot: string;
+  workItemId: WorkItem["id"];
+}> | null = null;
+
+/** Snapshot one closed, genuine legacy-v1 R1/R2/DESIGN history. Copy all Git
+ * metadata, config, persisted authority and SQLite namespace per case with
+ * copy-on-write file copies; neither a runtime nor a writable inode is shared.
+ * PLAN/R3 remain individually produced for every refusal and positive variant. */
+const restoreReadinessPrefix = async (
+  repositoryRoot: string,
+  stateRoot: string,
+): Promise<WorkItem["id"]> => {
+  if (readinessPrefix === null) {
+    const database = openOrderDatabase(stateRoot);
+    const strictConfig = registerStrictFixtureState(stateRoot, repositoryRoot);
+    const runtime = createCoordinatorRuntime(database, stateRoot, process.env, strictConfig);
+    let workItemId: WorkItem["id"];
+    try {
+      const work = await prepareSignoffFixture(runtime, repositoryRoot, "change-v1", fixturePlanText());
+      const baseline = await resolveHeadCommit(repositoryRoot);
+      for (const stage of ["R1", "R2", "DESIGN"] as const) {
+        const path = workItemDocumentPath("docs/order/work-items", work.id, stage);
+        mkdirSync(dirname(join(repositoryRoot, path)), { recursive: true });
+        writeFileSync(join(repositoryRoot, path), readFileSync(join(repositoryRoot, stagePathsV1[stage])));
+        const artifact = await currentFileArtifact(runtime, getWorkItem(runtime, work.id), path, stage, null);
+        await seedReadinessStage(runtime, work, stage, artifact, baseline);
+      }
+      if (getWorkItem(runtime, work.id).stage !== "AWAITING_SIGNOFF")
+        throw new TypeError("readiness shared prefix changed its WorkItem owner");
+      workItemId = work.id;
+      await stopCoordinatorScheduler(runtime);
+    } finally {
+      database.close();
+    }
+    const snapshotRoot = join(dirname(repositoryRoot), "readiness-prefix");
+    if (existsSync(snapshotRoot)) throw new TypeError("readiness prefix already exists outside suite custody");
+    mkdirSync(snapshotRoot);
+    cpSync(repositoryRoot, join(snapshotRoot, "repository"), {
+      recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true,
+    });
+    cpSync(stateRoot, join(snapshotRoot, "state"), {
+      recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true,
+    });
+    readinessPrefix = { repositoryRoot, stateRoot, snapshotRoot, workItemId };
+  }
+  const snapshot = readinessPrefix;
+  if (snapshot.repositoryRoot !== repositoryRoot || snapshot.stateRoot !== stateRoot)
+    throw new TypeError("readiness snapshot is foreign to this suite root");
+  rmSync(repositoryRoot, { recursive: true, force: true });
+  rmSync(stateRoot, { recursive: true, force: true });
+  cpSync(join(snapshot.snapshotRoot, "repository"), repositoryRoot, {
+    recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true,
+  });
+  cpSync(join(snapshot.snapshotRoot, "state"), stateRoot, {
+    recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true,
+  });
+  const original = statSync(join(snapshot.snapshotRoot, "repository", ".git", "index"));
+  const copied = statSync(join(repositoryRoot, ".git", "index"));
+  if (original.dev === copied.dev && original.ino === copied.ino)
+    throw new TypeError("readiness writable Git index aliases immutable prefix");
+  return snapshot.workItemId;
+};
+
 const readinessApprovalScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
   const stateRoot = requireArg(args, 1);
@@ -4276,17 +4393,16 @@ const readinessApprovalScenario = async (args: ScenarioArgs): Promise<void> => {
   process.env.PONTIVUS_ORDER_STATE_ROOT = stateRoot;
   process.env.PONTIVUS_ORDER_OPENCODE_BIN = binary;
   process.env.PONTIVUS_ORDER_OPENCODE_MODEL = "opencode/glm-5.3-flash-free";
+  // All pre-PLAN facts were produced once with their original legacy-v1
+  // conformance identities, and every case opens a clean disk-only copy.
+  const workItemId = await restoreReadinessPrefix(repositoryRoot, stateRoot);
   const database = openOrderDatabase(stateRoot);
-  const strictConfig = registerStrictFixtureState(stateRoot, repositoryRoot);
-  const runtime = createCoordinatorRuntime(database, stateRoot, process.env, strictConfig);
+  const runtime = createCoordinatorRuntime(database, stateRoot, process.env, readOrderConfig(stateRoot));
   const { readAgentInstructionsState, writeAgentInstructionsExpected } =
     await import("../src/shell/agent-instructions-config.ts");
   const { readStageConformanceFeedback } = await import("../src/daemon/stage-feedback.ts");
   try {
-    // Seed only the WorkItem source and baseline; the exact canonical upstream
-    // conformance below is the sole admitted pre-signoff history.
-    const workItem = await prepareSignoffFixture(runtime, repositoryRoot, "change-v1", fixturePlanText());
-    const timestamp = "2026-11-11T04:00:00.000Z";
+    const workItem = getWorkItem(runtime, workItemId);
     const baseline = await resolveHeadCommit(repositoryRoot);
     const canonicalPath = (stage: string) => workItemDocumentPath("docs/order/work-items", workItem.id, stage as "R1");
     const canonical: Record<string, { id: string }> = {};
@@ -4295,67 +4411,15 @@ const readinessApprovalScenario = async (args: ScenarioArgs): Promise<void> => {
       mkdirSync(dirname(join(repositoryRoot, dest)), { recursive: true });
       if (stage === "PLAN" && config.stage === "R3")
         writeFileSync(join(repositoryRoot, dest), config.finalPlan);
-      else
-        writeFileSync(join(repositoryRoot, dest), readFileSync(join(repositoryRoot, stagePathsV1[stage as keyof typeof stagePathsV1])));
-      canonical[stage] = await currentFileArtifact(
-        runtime,
-        getWorkItem(runtime, workItem.id),
-        dest,
-        stage as "R1",
-        null,
-      );
+      else if (stage === "PLAN" || stage === "R3")
+        writeFileSync(join(repositoryRoot, dest), readFileSync(join(repositoryRoot, stagePathsV1[stage])));
+      canonical[stage] = await currentFileArtifact(runtime, getWorkItem(runtime, workItem.id), dest, stage, null);
     }
-    for (const stage of ["R1", "R2", "DESIGN", "PLAN"] as const) {
-      const item = getWorkItem(runtime, workItem.id);
-      const state = await resolveStageContextState(runtime, item, stage as "R1", true, canonical[stage] as never);
-      if (state.staleStage !== null) throw new TypeError(`readiness upstream stale at ${stage}`);
-      const id = newRunId();
-      const run: Run = {
-        id,
-        workItemId: workItem.id,
-        executionTaskId: null,
-        stage,
-        mode: "INTERACTIVE",
-        role: "STAGE",
-        triggerEventId: null,
-        status: "COMPLETED",
-        attempt: 1,
-        baselineCommit: baseline,
-        contextHash: state.context.contextHash,
-        providerSessionId: null,
-        terminalClassification: null,
-        startedAt: timestamp,
-        endedAt: timestamp,
-      };
-      insertRun(runtime, run);
-      withTransaction(database, () => {
-        for (const dependency of state.context.artifacts) {
-          if (dependency.id !== canonical[stage]?.id)
-            storeArtifactDependency(database, canonical[stage]?.id ?? "", dependency.id);
-        }
-        appendRunEvent(runtime, id, {
-          tag: "STAGE_STARTED",
-          stage,
-          mode: "INTERACTIVE",
-          contextHash: state.context.contextHash,
-        });
-        appendRunEvent(runtime, id, {
-          tag: "STAGE_COMPLETED",
-          completion: StageCompletionSchema.parse({
-            stage,
-            outcome: stage === "R1" ? "CONFIRMED" : "ACCEPTED",
-          }),
-          artifactRefIds: [canonical[stage]?.id ?? ""],
-        });
-        appendRunEvent(runtime, id, {
-          tag: "CONFORMANCE_PASSED",
-          stage,
-          outputArtifactRefIds: [canonical[stage]?.id ?? ""],
-          contextHash: state.context.contextHash,
-          evidence: [],
-        });
-      });
-    }
+    // The scenario-specific PLAN material remains an independently admitted
+    // legacy upstream conformance; no R3 decision or evidence is snapshotted.
+    const plan = canonical.PLAN;
+    if (plan === undefined) throw new TypeError("readiness PLAN input is missing");
+    await seedReadinessStage(runtime, workItem, "PLAN", plan as Awaited<ReturnType<typeof currentFileArtifact>>, baseline);
     updateWorkItemLifecycle(database, workItem.id, { stage: config.stage, status: "ACTIVE", outcome: null });
     const targetPath = canonicalPath(config.stage);
     const oldText = readFileSync(join(repositoryRoot, targetPath), "utf8");
