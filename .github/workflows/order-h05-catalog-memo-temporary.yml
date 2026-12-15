@@ -1,4 +1,4 @@
-# Temporary H05 catalogue derivation profile; remove after observed proof.
+# Temporary H05 catalog derivation profile, format-corrected candidate; remove after proof.
 name: Order H05 invocation-local authority catalog and F02 cost
 on:
   push:

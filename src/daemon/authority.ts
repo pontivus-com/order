@@ -839,7 +839,15 @@ export const resolveStageContextState = async (
   producingOutput?: ArtifactRef | null,
 ): Promise<StageContextResolution> => {
   const catalog = await readCurrentOrderAuthorityCatalog();
-  return resolveStageContextStateWithMemo(runtime, workItem, stage, materializeArtifacts, new Map(), catalog, producingOutput);
+  return resolveStageContextStateWithMemo(
+    runtime,
+    workItem,
+    stage,
+    materializeArtifacts,
+    new Map(),
+    catalog,
+    producingOutput,
+  );
 };
 
 const resolveStageConformanceStateWithMemo = async (
@@ -890,7 +898,15 @@ const resolveStageConformanceStateWithMemo = async (
 
   let state: StageContextResolution;
   try {
-    state = await resolveStageContextStateWithMemo(runtime, workItem, stage, materializeArtifacts, memo, catalog, exactOutput);
+    state = await resolveStageContextStateWithMemo(
+      runtime,
+      workItem,
+      stage,
+      materializeArtifacts,
+      memo,
+      catalog,
+      exactOutput,
+    );
   } catch (error) {
     if (exactOutput === null) throw error;
     // Invalid declarations cannot seed a downstream stage. Re-resolve only
