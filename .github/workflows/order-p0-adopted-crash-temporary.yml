@@ -1,5 +1,5 @@
 # Temporary pinned P0 crash-window proof; remove after obtaining evidence.
-name: Order P0 accepted crash-window recovery proof
+name: Order P0 accepted crash and cancellation custody proof
 on:
   push:
     branches: [release/v0.6.0]
@@ -18,8 +18,8 @@ jobs:
           git init .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           git fetch --no-tags origin "+refs/heads/release/v0.6.0:refs/remotes/origin/release/v0.6.0"
-          git checkout --detach "955a596b21751816c320004def52850506953f76"
-          test "$(git rev-parse HEAD)" = "955a596b21751816c320004def52850506953f76"
+          git checkout --detach "${GITHUB_SHA}"
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
           test -z "$(git status --porcelain)"
       - name: Install pinned Node Bun and locked dependencies
         shell: bash

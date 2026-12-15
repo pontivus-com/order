@@ -24,6 +24,7 @@ import {
 import { stageEntryHead, stageEntryIsConsumed } from "../../src/core/stage-admission.ts";
 import { allowedR1CompletionsForSchema, workItemDocumentPath } from "../../src/core/work-item-source.ts";
 import { currentFileArtifact } from "../../src/daemon/authority.ts";
+import { cancelRun } from "../../src/daemon/run-control.ts";
 import {
   createWorkItem,
   getWorkItem,
@@ -100,6 +101,10 @@ const DecisionScenarioSchema = z.strictObject({
   linkedDraftAccepted: z.boolean(),
   recoveryBoundary: z.enum(["DECISION_COMMITTED", "ADOPTED"]).nullable(),
   preRecoveryRunCount: z.number().int().nullable(),
+  cancelledBeforeRecoveryNoEffect: z.boolean().nullable(),
+  cancelledAfterRecoveryNoEffect: z.boolean().nullable(),
+  exactAcceptCount: z.number().int(),
+  linkedConformanceCount: z.number().int(),
   refusals: z.object({ stale: RefusalSchema, foreignRun: RefusalSchema, foreignTarget: RefusalSchema }),
 });
 export type DecisionScenarioOutput = z.infer<typeof DecisionScenarioSchema>;
@@ -487,15 +492,31 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
       ? await submitStageDecision(runtime, work.id, command)
       : await submitStageDecisionUnlocked(runtime, work.id, command, async () => null);
     let preRecoveryRunCount: number | null = null;
+    let cancelledBeforeRecoveryNoEffect: boolean | null = null;
+    let cancelledAfterRecoveryNoEffect: boolean | null = null;
     if (boundary !== null) {
       if (boundary === "ADOPTED") await adoptArtifactProposalUnlocked(runtime, draft.id, false, recorded.id);
       preRecoveryRunCount = listRuns(runtime, work.id).length;
       if (preRecoveryRunCount !== 2) throw new TypeError("crash boundary acquired an unauthorized conformance Run");
+      const beforeCancel = changes();
+      try {
+        await cancelRun(runtime, run.id);
+        cancelledBeforeRecoveryNoEffect = false;
+      } catch {
+        cancelledBeforeRecoveryNoEffect = changes() === beforeCancel;
+      }
       const recovered = await recoverStageContinuation(runtime, work.id);
       if (recovered === null) throw new TypeError("committed ACCEPT was not recovered by its owning coordinator");
       if (listRuns(runtime, work.id).length !== preRecoveryRunCount + 1 ||
           (await recoverStageContinuation(runtime, work.id)) !== null)
         throw new TypeError("recovered ACCEPT admitted a second independent successor");
+      const afterCancel = changes();
+      try {
+        await cancelRun(runtime, recovered.id);
+        cancelledAfterRecoveryNoEffect = false;
+      } catch {
+        cancelledAfterRecoveryNoEffect = changes() === afterCancel;
+      }
     }
     if (args[5] === "shutdown") {
       let conformance: Run | undefined;
@@ -615,6 +636,7 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
     // Teardown drains physical provider custody; it cannot issue an ordinary
     // Cancel against the already-committed human ACCEPT.
     await stopActiveProvider(runtime, conformance.id);
+    const completeHistory = listRuns(runtime, work.id).flatMap((member) => listRunEvents(runtime, member.id));
     const output = DecisionScenarioSchema.parse({
       recorded: {
         tag: payload.tag,
@@ -647,6 +669,13 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
       linkedDraftAccepted: draft.runId !== run.id,
       recoveryBoundary: boundary,
       preRecoveryRunCount,
+      cancelledBeforeRecoveryNoEffect,
+      cancelledAfterRecoveryNoEffect,
+      exactAcceptCount: completeHistory.filter((event) =>
+        event.event.tag === "STAGE_DECISION_RECORDED" && event.event.decision.tag === "ACCEPT").length,
+      linkedConformanceCount: completeHistory.filter((event) =>
+        event.event.tag === "STAGE_STARTED" && "acceptedDecisionEventId" in event.event &&
+        event.event.acceptedDecisionEventId === recorded.id).length,
       refusals: { stale, foreignRun, foreignTarget },
     });
     console.log(JSON.stringify(output));

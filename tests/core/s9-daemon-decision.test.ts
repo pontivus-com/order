@@ -63,6 +63,10 @@ describe("§9 operator stage decision at the daemon owner", () => {
     );
     expect(output.recoveryBoundary).toBe(phase);
     expect(output.preRecoveryRunCount).toBe(2);
+    expect(output.cancelledBeforeRecoveryNoEffect).toBe(true);
+    expect(output.cancelledAfterRecoveryNoEffect).toBe(true);
+    expect(output.exactAcceptCount).toBe(1);
+    expect(output.linkedConformanceCount).toBe(1);
     expect(output.recorded.tag).toBe("STAGE_DECISION_RECORDED");
     expect(output.recorded.owningStage).toBe("R1");
     expect(output.conformance.acceptedDecisionEventId).toBe(output.acceptedDecisionId);
@@ -70,7 +74,7 @@ describe("§9 operator stage decision at the daemon owner", () => {
     expect(output.acceptedOutcomeId).toBe(output.recorded.outcomeEventId);
     expect(output.predecessorRetired).toBe(true);
     expect(output.adopted).toBe(true);
-    expect(output.bytes).toBe("# R1 accepted\\n");
+    expect(output.bytes).toBe("# R1 accepted\n");
     expect(output.stage).toBe("R1");
     expect(output.duplicateConformance).toBe(true);
     for (const refusal of Object.values(output.refusals))
@@ -103,6 +107,8 @@ describe("§9 operator stage decision at the daemon owner", () => {
     expect(output.stage).toBe("R1");
     expect(output.bytes).toBe("# R1 accepted\n");
     expect(output.duplicateConformance).toBe(true);
+    expect(output.exactAcceptCount).toBe(1);
+    expect(output.linkedConformanceCount).toBe(1);
     for (const refusal of Object.values(output.refusals)) {
       expect(refusal).not.toBeNull();
       expect(refusal).toMatchObject({ unchanged: true });
