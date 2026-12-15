@@ -1,4 +1,4 @@
-# Temporary integrated S-05 cohort verification. Remove after proof, never ship.
+# Temporary integrated S-05 cohort verification with formatted candidate. Remove after proof, never ship.
 name: Order S05 integrated model-workflow-skill Project CAS proof
 on:
   push:

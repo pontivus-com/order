@@ -515,9 +515,7 @@ export const WorkflowsSettings = ({
         // independent readiness observation. Preserve the pending draft until
         // the current Project GET confirms the committed SHA and row.
         const readback = await stateQuery.refetch();
-        const savedRow = readback.isSuccess
-          ? rowFor(readback.data.configuration, projectId, repositoryRoot)
-          : null;
+        const savedRow = readback.isSuccess ? rowFor(readback.data.configuration, projectId, repositoryRoot) : null;
         const intendedRow = rowFor(configuration, projectId, repositoryRoot);
         if (
           !readback.isSuccess ||
