@@ -319,11 +319,13 @@ export const acceptedStageConformanceDecision = (
   // projection used by Cancel, input, Return, Save and recovery.
   const currentOwner = loadWorkItem(runtime.database, run.workItemId);
   const currentRuns = listRuns(runtime, run.workItemId);
-  if (unfinishedAcceptedDecisionForWorkItem(
-    currentOwner,
-    currentRuns,
-    currentRuns.flatMap((member) => listRunEvents(runtime, member.id)),
-  )?.id !== decision.id)
+  if (
+    unfinishedAcceptedDecisionForWorkItem(
+      currentOwner,
+      currentRuns,
+      currentRuns.flatMap((member) => listRunEvents(runtime, member.id)),
+    )?.id !== decision.id
+  )
     throw new TypeError("accepted conformance lost its current canonical custody");
   const outcome = getRunEvent(runtime, decision.event.decision.outcomeEventId);
   if (

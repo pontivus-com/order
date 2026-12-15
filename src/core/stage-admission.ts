@@ -248,24 +248,26 @@ export const unfinishedAcceptedStageDecision = (input: DraftHeadInput): RunEvent
     if (outcome?.event.tag !== "STAGE_OUTCOME_PROPOSED")
       throw new TypeError("accepted stage decision lacks its exact outcome");
     const target = decision.event.decision.target;
-    const proposal = target.tag === "PROPOSAL"
-      ? input.events.find(
-          (event) =>
-            memberIds.has(event.runId) &&
-            event.id === target.proposalEventId &&
-            event.event.tag === "ARTIFACT_PROPOSAL_CREATED",
-        )
-      : null;
-    const adopted = proposal == null
-      ? null
-      : input.events.find(
-          (event) =>
-            event.runId === proposal?.runId &&
-            event.sequence > proposal.sequence &&
-            event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-            event.event.proposalEventId === proposal.id &&
-            event.event.disposition === "ADOPTED",
-        );
+    const proposal =
+      target.tag === "PROPOSAL"
+        ? input.events.find(
+            (event) =>
+              memberIds.has(event.runId) &&
+              event.id === target.proposalEventId &&
+              event.event.tag === "ARTIFACT_PROPOSAL_CREATED",
+          )
+        : null;
+    const adopted =
+      proposal == null
+        ? null
+        : input.events.find(
+            (event) =>
+              event.runId === proposal.runId &&
+              event.sequence > proposal.sequence &&
+              event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+              event.event.proposalEventId === proposal.id &&
+              event.event.disposition === "ADOPTED",
+          );
     const entitledArtifactId =
       target.tag === "ARTIFACT"
         ? target.artifactRefId
@@ -295,7 +297,8 @@ export const unfinishedAcceptedStageDecision = (input: DraftHeadInput): RunEvent
         (event) => event.runId === run.id && event.event.tag === "CONFORMANCE_PASSED",
       );
       const destination = stageCompletionDestination(admitted.completion);
-      return destination === "COMPLETE" ||
+      return (
+        destination === "COMPLETE" ||
         input.events.some(
           (event) =>
             event.runId === run.id &&
@@ -305,7 +308,8 @@ export const unfinishedAcceptedStageDecision = (input: DraftHeadInput): RunEvent
             event.event.cause.tag === "CONFORMANCE" &&
             event.event.cause.completionEventId === completionEvent?.id &&
             event.event.cause.conformanceEventId === passEvent?.id,
-        );
+        )
+      );
     });
   });
   if (unfinished.length > 1) throw new TypeError("stage entry has multiple unfinished human ACCEPT decisions");

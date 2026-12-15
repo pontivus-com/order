@@ -4403,13 +4403,12 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(unfinishedAcceptedStageDecision(input)?.id).toBe(accepted.id);
     // A matching ACCEPT id is not sufficient: the Run must inherit that
     // consent through the actual same-entry predecessor link.
-    const forgedUnlinked = RunEventSchema.parse({
+    // The canonical event schema also rejects an ACCEPT-linked Start with no
+    // actual predecessor, before the pure history projection is invoked.
+    expect(() => RunEventSchema.parse({
       ...conformanceStart,
       event: { ...conformanceStart.event, continuedFromRunId: undefined },
-    });
-    expect(() => unfinishedAcceptedStageDecision({
-      ...input, events: [started, outcome, accepted, forgedUnlinked],
-    })).toThrow(/requires a linked predecessor/);
+    })).toThrow(/contradictory stage entry admission/);
     const forgedEntry = RunEventSchema.parse({
       ...conformanceStart,
       event: { ...conformanceStart.event, entryEventId: `event_${uuidB}` },
