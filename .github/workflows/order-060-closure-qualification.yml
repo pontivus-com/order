@@ -40,6 +40,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/bun-bin/bun"
           echo "$RUNNER_TEMP/node/bin" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/bun-bin" >> "$GITHUB_PATH"
+          PATH="$RUNNER_TEMP/node/bin:$RUNNER_TEMP/bun-bin:$PATH" bun ci
       - name: H06 complete daemon authority owner on publishable tree
         shell: bash
         run: |
