@@ -591,7 +591,7 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
       if (completion === undefined || conformance === undefined ||
         entry?.event.tag !== "STAGE_ENTRY_RECORDED" || entry.event.cause.tag !== "CONFORMANCE")
         throw new TypeError("productive terminal conformance did not commit its exact causal entry: " +
-          JSON.stringify({run: settled, eventTags: settlementHistory.map(e => e.event.tag)}));
+          JSON.stringify({run: settled, events: settlementHistory.map(e => e.event)}));
       const allBefore = listRuns(runtime, work.id);
       const historyBefore = allBefore.flatMap((member) => listRunEvents(runtime, member.id));
       const successorsFor = (events: readonly RunEvent[]) =>
