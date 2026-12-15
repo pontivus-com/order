@@ -18,8 +18,8 @@ jobs:
           git init .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           git fetch --no-tags origin "+refs/heads/release/v0.6.0:refs/remotes/origin/release/v0.6.0"
-          git checkout --detach "962ceb09b81b1920c653b866886384400e080e49"
-          test "$(git rev-parse HEAD)" = "962ceb09b81b1920c653b866886384400e080e49"
+          git checkout --detach "df64ab709c8c4ed61b65018bf19543071c86114e"
+          test "$(git rev-parse HEAD)" = "df64ab709c8c4ed61b65018bf19543071c86114e"
           test -z "$(git status --porcelain)"
       - name: Install pinned Node Bun and locked dependencies
         shell: bash
@@ -39,4 +39,4 @@ jobs:
           "${RUNNER_TEMP}/bun-bin/bun" ci
       - name: Exact productive terminal conformance and restart-safe R2
         run: |
-          timeout --signal=TERM --kill-after=5s 100s node node_modules/vitest/vitest.mjs run tests/core/s9-daemon-decision.test.ts -t 'commits accepted R1 completion, conformance and R2 entry together and admits only one successor after restart' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+          timeout --signal=TERM --kill-after=5s 100s node node_modules/vitest/vitest.mjs run tests/core/s9-daemon-decision.test.ts -t '(?:commits accepted R1 completion|records one exact ACCEPT and admits the linked internal conformance turn|recovers one ACCEPT from the|restarts a fresh daemon after|retries the exact interrupted accepted Run after fresh cold classification|retains the exact ACCEPT across a fresh daemon process after provider retirement)' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
