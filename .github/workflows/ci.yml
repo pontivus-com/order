@@ -161,6 +161,23 @@ jobs:
       - name: build
         run: node node_modules/vite/bin/vite.js build
 
+      # This is a terminal evidence producer, not a visual acceptance verdict.
+      # The independent reference-admission test above must pass first.
+      - name: IA26 exact-candidate Chromium capture and coverage
+        id: ia26_capture
+        env:
+          IA26_EVIDENCE_DIR: test-results/ia26
+        run: node node_modules/@playwright/test/cli.js test tests/browser.spec.ts --workers=1 --reporter=line
+
+      - name: Upload IA26 rendered evidence
+        if: ${{ always() && hashFiles('test-results/ia26/manifest.json') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ia26-rendered-${{ github.sha }}
+          path: test-results/ia26/
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Verify release packager
         shell: bash
         run: |

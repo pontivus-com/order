@@ -134,6 +134,9 @@ describe("IA26 authority-bound rendered certification", () => {
   it("permits only the pinned first-party CI artifact uploader", () => {
     const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
     const actions = [...workflow.matchAll(/^\s+uses:\s+(\S+)/gm)].map((match) => match[1]);
-    expect(actions).toEqual(["actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"]);
+    expect(actions).toEqual([
+      "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+      "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+    ]);
   });
 });
