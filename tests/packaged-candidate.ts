@@ -13,7 +13,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { resolveHeadCommit } from "../src/shell/repository.ts";
 import {
@@ -247,9 +247,13 @@ export const command = (
 // Each case receives independent writable files; no mutable inodes are shared.
 const packagedTemplatePath = (baseline: string, changedPaths: readonly string[]): string | null => {
   const temp = process.env.TMPDIR;
-  return process.env.ORDER_REQUIRED_CANDIDATE_SHA === baseline &&
-    changedPaths.length === 0 && temp !== undefined && existsSync(temp)
-    ? join(realpathSync(temp), "order-package-template-" + baseline)
+  if (changedPaths.length !== 0 || temp === undefined || !existsSync(temp)) return null;
+  // The manifest inherits TMPDIR, but intentionally excludes the outer
+  // ORDER_REQUIRED_CANDIDATE_SHA signal. Only the unique full-gate scratch
+  // allocated by run-required-gate.ts may retain a package template.
+  const scratch = realpathSync(temp);
+  return basename(scratch).startsWith("order-required-gate-")
+    ? join(scratch, "order-package-template-" + baseline)
     : null;
 };
 
