@@ -8,6 +8,7 @@ import type {
   ArtifactRef,
   Run,
   RunEvent,
+  StartWorkItemRun,
   SetWorkItemArchived,
   Sha256,
   SignoffPackage,
@@ -1217,7 +1218,7 @@ export const WorkItemWorkspace = ({
   // A linked Stage Run may become visible before its RunEvent query returns.
   // Do not ask the strict custody selector to classify incomplete evidence:
   // retain CONVERGING until all exact Run histories have been observed.
-  const startCommand =
+  const startCommand: StartWorkItemRun | null =
     stageStartReady && !currentStageHistoryPending ? selectAdmittedStartCommand(startCommandInput) : null;
   const canStart =
     stageStartReady &&
@@ -1228,7 +1229,7 @@ export const WorkItemWorkspace = ({
     !("continueFromRunId" in startCommand);
   // The typed admitted Start shape, not a recovery tag, selects retry vs new
   // attempt. The same narrowed value labels the rail command and confirmation.
-  const retryCommand =
+  const retryCommand: StartWorkItemRun | null =
     stageStartReady &&
     startCommand !== null &&
     ("expectedTerminalRunId" in startCommand || "continueFromRunId" in startCommand)
