@@ -4344,6 +4344,44 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(authorityReturnIsAdmitted(owner, [run], deriveProposalDecision(decisionInput([started, proposal, disposition])), { tag: "OPEN" }, false)).toBe(true);
   });
 
+  it("P0 ACCEPT cannot race a pending stage Save", () => {
+    const run = stageRun("RUNNING", "R1");
+    const owner = baseWorkItem();
+    const started = stageStarted(run);
+    const final = RunEventSchema.parse({
+      id: `event_${uuidB}`, runId: run.id, sequence: 2, occurredAt: "2026-11-11T03:30:01.000Z",
+      event: { tag: "AGENT_MESSAGE_FINAL", text: "Research completed.", evidence: [] },
+    });
+    const outcome = RunEventSchema.parse({
+      id: `event_${uuidC}`, runId: run.id, sequence: 3, occurredAt: "2026-11-11T03:30:02.000Z",
+      event: { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } },
+    });
+    const target = artifact(uuidA, "docs/research.md", "R1", null, hashA);
+    const decision = {
+      tag: "ACCEPT" as const,
+      outcomeEventId: outcome.id,
+      target: { tag: "ARTIFACT" as const, artifactRefId: target.id },
+    };
+    const input = (events: readonly RunEvent[]): StageDecisionInput => ({
+      workItem: owner, run, runs: [run], events, artifacts: [target],
+      completion: { stage: "R1", outcome: "CONFIRMED" },
+      expectedRunEventSequence: events.at(-1)?.sequence ?? 0,
+      draftInput: { workItemId: owner.id, stage: "R1", runs: [run], events },
+      reachedStages: new Set(["R1"]),
+      currentArtifactRefId: target.id,
+    });
+    expect(stageDecisionIsAdmitted(input([started, final, outcome]), decision)).toBe(true);
+    const save = RunEventSchema.parse({
+      id: `event_${uuidD}`, runId: run.id, sequence: 4, occurredAt: "2026-11-11T03:30:03.000Z",
+      event: {
+        tag: "STAGE_SAVE_REQUESTED", entryEventId: null, owningStage: "R1",
+        target: { tag: "SOURCE" }, baseSha256: hashA, postimageSha256: hashB,
+        expectedRunId: run.id, expectedRunEventSequence: 3, discardProposalEventId: null,
+      },
+    });
+    expect(stageDecisionIsAdmitted(input([started, final, outcome, save]), decision)).toBe(false);
+  });
+
   it("P0 accepted conformance cannot be cancelled or replaced by independent Research", () => {
     const owner = baseWorkItem();
     const original = stageRun("CANCELLED");

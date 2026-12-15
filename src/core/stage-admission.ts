@@ -823,6 +823,7 @@ export const stageDecisionIsAdmitted = (input: StageDecisionInput, decision: Sta
   )
     return false;
   if (stageRunInteraction(input.run, input.events).tag !== "OPEN") return false;
+  if (unresolvedStageSaveRequest(input.events) !== null) return false;
   if (unresolvedInputRequests(orderedEvents(input.run, runEventsOf(input.events, input.run.id))).length !== 0)
     return false;
   switch (decision.tag) {

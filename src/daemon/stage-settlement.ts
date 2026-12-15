@@ -628,8 +628,22 @@ export const submitStageDecisionUnlocked = async (
       throw new TypeError("ACCEPT requires the still-current typed outcome of this stage");
     const recorded = withTransaction(runtime.database, () => {
       const current = listRunEvents(runtime, run.id);
-      if ((current.at(-1)?.sequence ?? 0) !== command.expectedRunEventSequence)
-        throw new TypeError("stage decision owner changed before commit");
+      const currentWorkItem = getWorkItem(runtime, workItemId);
+      const currentRun = getRun(runtime, run.id);
+      const currentRuns = listRuns(runtime, workItemId);
+      const currentEvents = currentRuns.flatMap((value) => listRunEvents(runtime, value.id));
+      const currentArtifacts = listArtifacts(runtime, workItemId);
+      if (
+        (current.at(-1)?.sequence ?? 0) !== command.expectedRunEventSequence ||
+        canonicalJson(currentWorkItem) !== canonicalJson(workItem) ||
+        canonicalJson(currentRun) !== canonicalJson(run) ||
+        canonicalJson(currentRuns) !== canonicalJson(runs) ||
+        canonicalJson(currentEvents) !== canonicalJson(allEvents) ||
+        canonicalJson(currentArtifacts) !== canonicalJson(artifacts) ||
+        runtime.stageTurnTasks.has(run.id) ||
+        !stageDecisionIsAdmitted(input, decision)
+      )
+        throw new TypeError("stage decision owner, material or effects changed before ACCEPT commit");
       return appendRunEvent(runtime, run.id, {
         tag: "STAGE_DECISION_RECORDED",
         owningStage,
