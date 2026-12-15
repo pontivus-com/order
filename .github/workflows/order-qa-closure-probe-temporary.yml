@@ -1,0 +1,61 @@
+# Temporary scoped L-01/L-02/L-05 and P0-02 QA inspection proof.
+# Remove after evidence; this is not the required full gate.
+name: Order focused QA return and causal closure proof
+on:
+  push:
+    branches: [release/v0.6.0]
+    paths: [.github/workflows/order-qa-closure-probe-temporary.yml]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin "+refs/heads/release/v0.6.0:refs/remotes/origin/release/v0.6.0"
+          git checkout --detach "${GITHUB_SHA}"
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+          test -z "$(git status --porcelain)"
+      - name: Install pinned toolchains
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/node"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${RUNNER_TEMP}/node" --strip-components=1
+          echo "${RUNNER_TEMP}/node/bin" >> "${GITHUB_PATH}"
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+          "${RUNNER_TEMP}/bun-bin/bun" ci
+      - name: Four current API-T05 exact QA candidate and return cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          timeout --signal=TERM --kill-after=5s 140s node node_modules/vitest/vitest.mjs run tests/daemon-http-recovery.test.ts -t 'API-T05 (enforces disjoint Resume and isolated candidate inspection over HTTP|held Acceptance (reanalysis preserves history and rejects undrained or stale commands|stale authority reconciles its exact earlier owner|source invalidation returns to Research without losing historical QA))' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 --reporter=json --outputFile=/tmp/qa-http.json
+          result=$?
+          set -e
+          node -e 'const r=require("/tmp/qa-http.json");console.log("QA_HTTP",JSON.stringify({passed:r.numPassedTests,failed:r.numFailedTests,skipped:r.numPendingTests}));for(const f of r.testResults||[])for(const a of f.assertionResults||[])if(a.status==="failed")console.log("QA_HTTP_FAILURE",JSON.stringify({title:a.fullName,messages:(a.failureMessages||[]).map(m=>m.slice(0,6000))}));'
+          test "$result" -eq 0
+          node -e 'const r=require("/tmp/qa-http.json");if(r.numPassedTests!==4||r.numFailedTests!==0)throw Error("Expected four passing QA HTTP cases");'
+      - name: Three pure causal and accepted custody cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          timeout --signal=TERM --kill-after=5s 65s node node_modules/vitest/vitest.mjs run tests/core.test.ts -t '(routes every lifecycle mutation through the closed transition-cause language|derives reached history only from actual canonical evidence|P0 accepted conformance cannot be cancelled or replaced by independent Research)' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 --reporter=json --outputFile=/tmp/qa-core.json
+          result=$?
+          set -e
+          node -e 'const r=require("/tmp/qa-core.json");console.log("QA_CORE",JSON.stringify({passed:r.numPassedTests,failed:r.numFailedTests,skipped:r.numPendingTests}));for(const f of r.testResults||[])for(const a of f.assertionResults||[])if(a.status==="failed")console.log("QA_CORE_FAILURE",JSON.stringify({title:a.fullName,messages:(a.failureMessages||[]).map(m=>m.slice(0,6000))}));'
+          test "$result" -eq 0
+          node -e 'const r=require("/tmp/qa-core.json");if(r.numPassedTests!==3||r.numFailedTests!==0)throw Error("Expected three passing core cases");'
