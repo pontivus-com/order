@@ -1214,7 +1214,11 @@ export const WorkItemWorkspace = ({
     currentness,
     independentPredecessor,
   };
-  const startCommand = selectAdmittedStartCommand(startCommandInput);
+  // A linked Stage Run may become visible before its RunEvent query returns.
+  // Do not ask the strict custody selector to classify incomplete evidence:
+  // retain CONVERGING until all exact Run histories have been observed.
+  const startCommand =
+    stageStartReady && !currentStageHistoryPending ? selectAdmittedStartCommand(startCommandInput) : null;
   const canStart =
     stageStartReady &&
     authorityReady &&

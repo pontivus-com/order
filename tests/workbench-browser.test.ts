@@ -382,6 +382,7 @@ describe("U2 reported Workbench browser regressions", () => {
     // observes that Run; it never renders a routine next-stage Start control.
     const conformance = RunSchema.parse({ ...run, id: "run_44444444-4444-4444-8444-444444444444",
       stage: "R1", status: "COMPLETED", attempt: 2, endedAt: stamp });
+    const pendingConformance = RunSchema.parse({ ...conformance, status: "RUNNING", endedAt: null });
     const successor = RunSchema.parse({ ...run, id: "run_55555555-5555-4555-8555-555555555555",
       stage: "R2", status: "RUNNING", attempt: 1 });
     const conformanceHistory = (acceptedId: RunEvent["id"]): RunEvent[] => {
@@ -421,7 +422,7 @@ describe("U2 reported Workbench browser regressions", () => {
       event: { tag: "STAGE_STARTED", stage: "R2", mode: "INTERACTIVE", contextHash: sha,
         entryEventId: "event_88888888-8888-4888-8888-888888888888", initialEntry: true },
     });
-    let promoted = false;
+    let promoted = false, conformanceVisible = false;
     let holdConformanceHistory = false, conformanceHistoryRequested = false, successorHistoryObserved = false;
     let releaseConformanceHistory: () => void = () => {};
     const conformanceHistoryPending = new Promise<void>(resolve => { releaseConformanceHistory = resolve; });
@@ -470,7 +471,13 @@ describe("U2 reported Workbench browser regressions", () => {
         else if (path === itemPath + "/source") body = source;
         else if (path === itemPath + "/runs") {
           if (request.method() === "POST") { admitted = true; startCount += 1; body = run; }
-          else body = admitted ? (promoted ? [successor, conformance, liveRun] : [liveRun]) : [];
+          else body = admitted
+            ? promoted
+              ? [successor, conformance, liveRun]
+              : conformanceVisible
+                ? [pendingConformance, liveRun]
+                : [liveRun]
+            : [];
         } else if (path === "/api/runs/" + successor.id + "/events") {
           successorHistoryObserved = true;
           const after = Number(new URL(request.url()).searchParams.get("afterSequence") ?? 0);
@@ -593,12 +600,21 @@ describe("U2 reported Workbench browser regressions", () => {
       // the input round did not promote, and the browser offers no routine
       // next-stage Start. Its own observation converges on the admitted Run.
       liveRun = RunSchema.parse({...run,status:"CANCELLED",endedAt:stamp});
-      currentWorkItem = WorkItemSchema.parse({...research,stage:"R2"});
+      // Reproduce the real HTTP observation gap: the accepted linked R1 Run
+      // arrives while its own STAGE_STARTED read remains pending. The UI must
+      // converge, never throw or offer an independent Start.
       holdConformanceHistory = true;
+      conformanceVisible = true;
+      await expect.poll(() => conformanceHistoryRequested, {timeout:10000}).toBe(true);
+      await page.getByText("Synchronizing workflow activity", {exact:true}).waitFor();
+      expect(errors).toEqual([]);
+      expect(await page.getByRole("button", {name:"Cancel current activity",exact:true}).count()).toBe(0);
+      expect(await page.getByRole("button", {name:"Start Research",exact:true}).count()).toBe(0);
+      currentWorkItem = WorkItemSchema.parse({...research,stage:"R2"});
       promoted = true;
       // Keep the mounted Workbench throughout automatic R1 -> R2 promotion:
       // a reload would mask a broken live WorkItem/Run observation chain.
-      await expect.poll(() => successorHistoryObserved && conformanceHistoryRequested, {timeout:10000}).toBe(true);
+      await expect.poll(() => successorHistoryObserved, {timeout:10000}).toBe(true);
       // The current R2 Run has loaded, but the exact R1 accepted predecessor
       // has not. No cancellation/input control may be inferred from this gap.
       expect(await page.getByRole("button", {name:"Cancel current activity",exact:true}).count()).toBe(0);
