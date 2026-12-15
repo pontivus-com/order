@@ -154,7 +154,7 @@ async function runFullGate(): Promise<void> {
       "--no-file-parallelism",
       "--maxWorkers=1",
       "--maxConcurrency=1",
-      "--reporter=default",
+      "--reporter=verbose",
       "--reporter=json",
       "--outputFile.json=" + reportPath,
     ],
