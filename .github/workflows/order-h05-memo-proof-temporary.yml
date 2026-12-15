@@ -1,0 +1,57 @@
+# Temporary H05 focused conformance resolver measurement; remove after evidence.
+name: Order H05 invocation-local conformance memo qualification
+on:
+  push:
+    branches: [release/v0.6.0]
+    paths: [.github/workflows/order-h05-memo-proof-temporary.yml]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact audited candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin "+refs/heads/release/v0.6.0:refs/remotes/origin/release/v0.6.0"
+          git checkout --detach "${GITHUB_SHA}"
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+          test -z "$(git status --porcelain)"
+      - name: Install exact Node Bun and locked dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/node"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${RUNNER_TEMP}/node" --strip-components=1
+          echo "${RUNNER_TEMP}/node/bin" >> "${GITHUB_PATH}"
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+          "${RUNNER_TEMP}/bun-bin/bun" ci
+      - name: Strict compiler and source checks
+        run: |
+          bun run format:check
+          bun run lint
+          bun run tsc --noEmit
+      - name: H05 matched INDEPENDENT baseline comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=5s 105s /usr/bin/time -v -o /tmp/f02-time.txt node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t 'U2-F02-INDEPENDENT' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 --reporter=json --outputFile=/tmp/f02-report.json
+          cat /tmp/f02-time.txt
+          node -e 'const r=require("/tmp/f02-report.json");console.log("F02_INDEPENDENT",JSON.stringify({passed:r.numPassedTests,failed:r.numFailedTests}));if(r.numPassedTests!==1||r.numFailedTests!==0)throw Error("F02 exact pass missing");'
+      - name: H05 alternative COUPLED scope with independent fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=5s 105s /usr/bin/time -v -o /tmp/f02-coupled-time.txt node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t 'U2-F02-COUPLED' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 --reporter=json --outputFile=/tmp/f02-coupled.json
+          cat /tmp/f02-coupled-time.txt
+          node -e 'const r=require("/tmp/f02-coupled.json");console.log("F02_COUPLED",JSON.stringify({passed:r.numPassedTests,failed:r.numFailedTests}));if(r.numPassedTests!==1||r.numFailedTests!==0)throw Error("F02 coupled proof missing");'
