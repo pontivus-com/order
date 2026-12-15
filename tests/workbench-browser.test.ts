@@ -2018,6 +2018,89 @@ describe("U2 reported Workbench browser regressions", () => {
     } finally { /* shared page released in afterAll */ }
   });
 
+  it("V-UAT-06 reloads the exact model only after authoritative stale-SHA readback", async () => {
+    const { page, errors } = await openPage();
+    const { config, instructions } = configurationFixture();
+    const modelA = { providerID: "opencode", id: "model-a" };
+    const modelB = { providerID: "opencode", id: "model-b" };
+    let current = instructions;
+    let currentSha = configHash(current);
+    let refuseProjectRead = false, attempted = 0, accepted = 0, exactReads = 0;
+    try {
+      await page.route("**/api/**", async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        const path = url.pathname;
+        let body: unknown = commonResponse(path, "order");
+        if (path === "/api/settings/config") body = { config, sha256: sha };
+        else if (path === "/api/settings/models") body = [modelA, modelB];
+        else if (path === "/api/settings/agent-instructions") {
+          if (request.method() === "PUT") {
+            attempted++;
+            const input = AgentInstructionsV3PutSchema.parse(request.postDataJSON());
+            if (input.expectedSha256 !== currentSha) {
+              await route.fulfill({ status: 409, json: {
+                code: "CURRENT_STATE_CONFLICT", message: "Exact whole-document SHA changed",
+                sourceDiagnostic: null, staleAuthorityOwner: null,
+              } });
+              return;
+            }
+            accepted++;
+            current = input.configuration;
+            currentSha = configHash(current);
+          } else if (url.searchParams.has("projectId")) {
+            expect(url.searchParams.get("projectId")).toBe("order");
+            expect(url.searchParams.get("repositoryRoot")).toBe("/tmp/order");
+            exactReads++;
+            if (refuseProjectRead) return route.abort();
+          }
+          body = { configuration: current, sha256: currentSha };
+        } else if (request.method() !== "GET") throw new Error("Unexpected mutation " + path);
+        await route.fulfill({ json: body });
+      });
+      await page.goto(baseUrl + "/projects/configuration/models?project=order");
+      const model = page.getByTestId("settings-model").getByRole("combobox");
+      const save = page.getByRole("button", { name: "Save model", exact: true });
+      await model.click();
+      await page.getByRole("option", { name: "opencode/model-b", exact: true }).click();
+      await expect.poll(() => save.isEnabled()).toBe(true);
+
+      // A concurrent writer commits a new exact Project model before the
+      // pending editor's CAS. The stale PUT must not overwrite those bytes.
+      current = AgentInstructionsConfigV3Schema.parse({
+        ...current,
+        projectSettings: current.projectSettings.map(row => ({ ...row, defaultModel: modelB })),
+      });
+      currentSha = configHash(current);
+      await save.click();
+      await page.getByText("Project configuration changed while editing", { exact: true }).waitFor();
+      expect(attempted).toBe(1);
+      expect(accepted).toBe(0);
+
+      refuseProjectRead = true;
+      const reload = page.getByRole("button", { name: "Reload project configuration", exact: true });
+      await reload.click();
+      await page.getByText("Configuration write not confirmed", { exact: true }).waitFor();
+      expect(accepted).toBe(0);
+      // The attempted selection cannot become authoritative after an
+      // unavailable GET. A second explicit readback must recover the editor.
+      refuseProjectRead = false;
+      await reload.click();
+      await expect.poll(() => page.getByText("Configuration write not confirmed", { exact: true }).count()).toBe(0);
+      await expect.poll(() => model.isEnabled()).toBe(true);
+      expect(exactReads).toBeGreaterThanOrEqual(3);
+      await model.click();
+      await page.getByRole("option", { name: "opencode/model-a", exact: true }).click();
+      await expect.poll(() => save.isEnabled()).toBe(true);
+      await save.click();
+      await page.getByText("Project default saved", { exact: true }).waitFor();
+      expect(attempted).toBe(2);
+      expect(accepted).toBe(1);
+      expect(current.projectSettings.find(row => row.projectId === "order")?.defaultModel).toEqual(modelA);
+      expect(errors).toEqual([]);
+    } finally { /* shared page released in afterAll */ }
+  });
+
   it("V-UAT-06 delays model Save while the provider readiness read owns account control", async () => {
     const { page, errors } = await openPage();
     const { config, instructions, instructionSha } = configurationFixture();
@@ -2090,6 +2173,90 @@ describe("U2 reported Workbench browser regressions", () => {
     } finally {
       release();
     }
+  });
+
+  it("S-UAT-02 Reload reference roots reobserves exact Project and refuses stale CAS", async () => {
+    const { page, errors } = await openPage();
+    const projectA = "project-a", projectB = "project-b";
+    const rootA = "/tmp/project-a", rootB = "/tmp/project-b";
+    const referencesA = { projectId: projectA, repositoryRoot: rootA, referenceRoots: [] as string[] };
+    const referencesB = { projectId: projectB, repositoryRoot: rootB, referenceRoots: ["/tmp/reference-b"] };
+    let current = OrderConfigV5Schema.parse({
+      version: 5,
+      repositoryRoots: [rootA, rootB],
+      projectReferences: [referencesA, referencesB],
+    });
+    let currentSha = sha;
+    const registrations = [referencesA, referencesB].map(row => ConnectedRepositoryStateSchema.parse({
+      repositoryRoot: row.repositoryRoot, status: "READY", projectId: row.projectId,
+      workItemsRoot: "docs/order/work-items", manifestSha256: sha,
+      gitIdentity: { authorNameValues: ["Test"], authorEmailValues: ["test@example.com"] },
+      bootstrapManifestSha256: null, attention: [],
+    }));
+    let attempted = 0, accepted = 0, configReads = 0;
+    try {
+      await page.route("**/api/**", async route => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        let body: unknown = commonResponse(path, projectA);
+        if (path === "/api/settings/config") {
+          configReads++;
+          body = { config: current, sha256: currentSha };
+        } else if (path === "/api/settings/repositories") body = registrations;
+        else if (path === "/api/projects") body = [manifest(projectA), manifest(projectB)];
+        else if (path === "/api/settings/reference-roots" && request.method() === "PUT") {
+          const input = request.postDataJSON();
+          expect(input.projectId).toBe(projectA);
+          expect(input.repositoryRoot).toBe(rootA);
+          attempted++;
+          if (input.expectedConfigSha256 !== currentSha) {
+            await route.fulfill({ status: 409, json: {
+              code: "CURRENT_STATE_CONFLICT", message: "Project reference grant changed",
+              sourceDiagnostic: null, staleAuthorityOwner: null,
+            } });
+            return;
+          }
+          accepted++;
+          current = OrderConfigV5Schema.parse({
+            ...current,
+            projectReferences: current.projectReferences.map(row =>
+              row.projectId === projectA ? { ...row, referenceRoots: input.referenceRoots } : row),
+          });
+          currentSha = "sha256:" + "3".repeat(64);
+          body = { config: current, sha256: currentSha };
+        } else if (request.method() !== "GET") throw new Error("Unexpected mutation " + path);
+        await route.fulfill({ json: body });
+      });
+      await page.goto(baseUrl + "/projects/configuration/references?project=" + projectA);
+      const field = page.getByRole("textbox", { name: "Reference roots", exact: true });
+      const save = page.getByRole("button", { name: "Save reference roots", exact: true });
+      await field.waitFor();
+      await field.fill("/tmp/draft-reference-a");
+      await expect.poll(() => save.isEnabled()).toBe(true);
+      current = OrderConfigV5Schema.parse({
+        ...current,
+        projectReferences: current.projectReferences.map(row =>
+          row.projectId === projectA ? { ...row, referenceRoots: ["/tmp/external-reference-a"] } : row),
+      });
+      currentSha = "sha256:" + "2".repeat(64);
+      await save.click();
+      await page.getByText("Reference roots changed while editing", { exact: true }).waitFor();
+      expect(attempted).toBe(1);
+      expect(accepted).toBe(0);
+      const readsBefore = configReads;
+      await page.getByRole("button", { name: "Reload reference roots", exact: true }).click();
+      await expect.poll(() => field.inputValue()).toBe("/tmp/external-reference-a");
+      expect(configReads).toBeGreaterThan(readsBefore);
+      await field.fill("/tmp/final-reference-a");
+      await expect.poll(() => save.isEnabled()).toBe(true);
+      await save.click();
+      await expect.poll(() => accepted).toBe(1);
+      expect(attempted).toBe(2);
+      expect(current.projectReferences.find(row => row.projectId === projectA)?.referenceRoots)
+        .toEqual(["/tmp/final-reference-a"]);
+      expect(current.projectReferences.find(row => row.projectId === projectB)).toEqual(referencesB);
+      expect(errors).toEqual([]);
+    } finally { /* shared page released in afterAll */ }
   });
 
   it("W-UAT-03 configuration destinations stay distinct under direct link, refresh, history and dirty guard", async () => {

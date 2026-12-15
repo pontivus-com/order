@@ -139,6 +139,7 @@ export const ModelRuntimeSettings = ({
   const [conflict, setConflict] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [reloading, setReloading] = useState(false);
 
   const updateModel = useMutation({
     mutationFn: async () => {
@@ -224,22 +225,46 @@ export const ModelRuntimeSettings = ({
   const observing = readinessReads > 0 || accountReads > 0 || modelsQuery.isFetching;
   const dirty = editable && (selection !== configuredKey || conflict);
   useEffect(() => {
-    onDirtyChange?.(dirty || updateModel.isPending || uncertain || conflict);
+    onDirtyChange?.(dirty || updateModel.isPending || reloading || uncertain || conflict);
     return () => onDirtyChange?.(false);
-  }, [dirty, updateModel.isPending, uncertain, conflict, onDirtyChange]);
+  }, [dirty, updateModel.isPending, reloading, uncertain, conflict, onDirtyChange]);
   useEffect(() => {
-    onPendingChange?.(updateModel.isPending);
-  }, [updateModel.isPending, onPendingChange]);
+    onPendingChange?.(updateModel.isPending || reloading);
+  }, [updateModel.isPending, reloading, onPendingChange]);
 
-  const reloadCurrentConfiguration = (): void => {
-    if (state === null) return;
-    setLoadedSelection(configuredKey);
-    setSelection(configuredKey);
-    setLoadedSha(state.sha256);
-    setConflict(false);
-    setUncertain(false);
-    setSaved(false);
-    updateModel.reset();
+  const reloadCurrentConfiguration = async (): Promise<void> => {
+    if (updateModel.isPending || reloading) return;
+    setReloading(true);
+    try {
+      // A conflict or unconfirmed write cannot be cleared from cached data.
+      // Reobserve both registration and exact Project/root instructions.
+      const [observed, currentConfig, repositories] = await Promise.all([
+        stateQuery.refetch(),
+        configQuery.refetch(),
+        repositoriesQuery.refetch(),
+      ]);
+      if (
+        !observed.isSuccess ||
+        !currentConfig.isSuccess ||
+        !repositories.isSuccess ||
+        exactInstalledProject(currentConfig.data.config, repositories.data, projectId, repositoryRoot)?.status !== "READY"
+      ) {
+        setUncertain(true);
+        return;
+      }
+      const current = rowFor(observed.data.configuration, projectId, repositoryRoot);
+      const selectionKey =
+        current?.defaultModel === null || current?.defaultModel === undefined ? "" : modelKey(current.defaultModel);
+      setLoadedSelection(selectionKey);
+      setSelection(selectionKey);
+      setLoadedSha(observed.data.sha256);
+      setConflict(false);
+      setUncertain(false);
+      setSaved(false);
+      updateModel.reset();
+    } finally {
+      setReloading(false);
+    }
   };
 
   const missingModels = state?.modelReadiness?.assignments.filter((row) => row.origin === "MISSING") ?? [];
@@ -297,7 +322,16 @@ export const ModelRuntimeSettings = ({
           tone="danger"
           title={uncertain ? "Configuration write not confirmed" : "Project configuration changed while editing"}
           description="Your selection was retained and was not rebased. Reload the current configuration before saving."
-          action={<WorkbenchAction label="Reload project configuration" onClick={reloadCurrentConfiguration} />}
+          action={
+          <WorkbenchAction
+            label="Reload project configuration"
+            loading={reloading}
+            disabled={reloading}
+            onClick={() => {
+              void reloadCurrentConfiguration();
+            }}
+          />
+        }
         />
       ) : null}
       {stateQuery.isPending ? <WorkbenchState kind="loading" title="Loading Project configuration…" /> : null}
@@ -345,7 +379,7 @@ export const ModelRuntimeSettings = ({
                   label="Project default model"
                   options={modelOptions}
                   value={selection}
-                  isDisabled={!editable || updateModel.isPending}
+                  isDisabled={!editable || updateModel.isPending || reloading}
                   onChange={(value) => {
                     if (editable && !updateModel.isPending) setSelection(value);
                   }}
@@ -356,7 +390,7 @@ export const ModelRuntimeSettings = ({
                   <WorkbenchAction
                     label="Discard changes"
                     tone="secondary"
-                    disabled={updateModel.isPending || !dirty}
+                    disabled={updateModel.isPending || reloading || !dirty}
                     onClick={() => {
                       reloadCurrentConfiguration();
                     }}
@@ -367,6 +401,7 @@ export const ModelRuntimeSettings = ({
                     loading={updateModel.isPending}
                     disabled={
                       updateModel.isPending ||
+                      reloading ||
                       !editable ||
                       observing ||
                       modelsQuery.isError ||

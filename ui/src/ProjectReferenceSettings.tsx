@@ -38,6 +38,7 @@ export const ProjectReferenceSettings = ({
   const [referenceRootsText, setReferenceRootsText] = useState("");
   const [referenceBase, setReferenceBase] = useState<Readonly<{ sha256: string; text: string }> | null>(null);
   const [referenceConflict, setReferenceConflict] = useState(false);
+  const [reloading, setReloading] = useState(false);
 
   const configQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsConfig,
@@ -117,6 +118,9 @@ export const ProjectReferenceSettings = ({
     },
     onMutate: () => onPendingChange?.(true),
     onSettled: () => onPendingChange?.(false),
+    onError: (error) => {
+      if (api.isCurrentStateConflict(error)) setReferenceConflict(true);
+    },
     onSuccess: async (state) => {
       const current = state.config.projectReferences.find(
         (row) => row.projectId === projectId && row.repositoryRoot === repositoryRoot,
@@ -129,6 +133,35 @@ export const ProjectReferenceSettings = ({
       await invalidateSettings(queryClient);
     },
   });
+
+  const reloadReferenceRoots = async (): Promise<void> => {
+    if (saveReferences.isPending || reloading) return;
+    setReloading(true);
+    onPendingChange?.(true);
+    try {
+      const [observed, repositories] = await Promise.all([configQuery.refetch(), repositoriesQuery.refetch()]);
+      if (
+        !observed.isSuccess ||
+        !repositories.isSuccess ||
+        exactInstalledProject(observed.data.config, repositories.data, projectId, repositoryRoot)?.status !== "READY"
+      ) {
+        // Do not discard an unsaved draft when authoritative readback fails.
+        setReferenceConflict(true);
+        return;
+      }
+      const current = observed.data.config.projectReferences.find(
+        (row) => row.projectId === projectId && row.repositoryRoot === repositoryRoot,
+      );
+      const text = (current?.referenceRoots ?? []).join("\n");
+      setReferenceBase({ sha256: observed.data.sha256, text });
+      setReferenceRootsText(text);
+      setReferenceConflict(false);
+      saveReferences.reset();
+    } finally {
+      setReloading(false);
+      onPendingChange?.(false);
+    }
+  };
 
   if (configQuery.isError || repositoriesQuery.isError) {
     return (
@@ -203,7 +236,7 @@ export const ProjectReferenceSettings = ({
               rows={4}
               value={referenceRootsText}
               onChange={(value) => {
-                if (!saveReferences.isPending) setReferenceRootsText(value);
+                if (!saveReferences.isPending && !reloading) setReferenceRootsText(value);
               }}
               width="100%"
             />
@@ -215,6 +248,7 @@ export const ProjectReferenceSettings = ({
               loading={saveReferences.isPending}
               disabled={
                 saveReferences.isPending ||
+                reloading ||
                 !referenceDirty ||
                 referenceConflict ||
                 referenceStale ||
@@ -232,17 +266,10 @@ export const ProjectReferenceSettings = ({
                 action={
                   <WorkbenchAction
                     label="Reload reference roots"
+                    loading={reloading}
+                    disabled={reloading}
                     onClick={() => {
-                      const currentState = configQuery.data;
-                      if (currentState === undefined) return;
-                      const currentGrant = currentState.config.projectReferences.find(
-                        (row) => row.projectId === projectId && row.repositoryRoot === repositoryRoot,
-                      );
-                      const text = (currentGrant?.referenceRoots ?? []).join("\n");
-                      setReferenceBase({ sha256: currentState.sha256, text });
-                      setReferenceRootsText(text);
-                      setReferenceConflict(false);
-                      saveReferences.reset();
+                      void reloadReferenceRoots();
                     }}
                   />
                 }
