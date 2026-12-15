@@ -14,6 +14,7 @@ import {
   chmodSync,
   closeSync,
   constants,
+  cpSync,
   existsSync,
   fchmodSync,
   fsyncSync,
@@ -164,7 +165,7 @@ import {
   writeAgentInstructionsExpected,
 } from "../src/shell/agent-instructions-config.ts";
 import { readRetainedOrderAuthority } from "../src/shell/authority-bytes.ts";
-import { buildOrderConfig, writeOrderConfig } from "../src/shell/config.ts";
+import { buildOrderConfig, readOrderConfig, writeOrderConfig } from "../src/shell/config.ts";
 import { captureCandidate } from "../src/shell/candidate-workspace.ts";
 import { openCodePromptId, providerOutputProjectionForRole } from "../src/shell/opencode-turn.ts";
 import { loadValidatedProjectManifest, repositoryPatternMatches } from "../src/shell/project.ts";
@@ -464,7 +465,9 @@ const conformUpstreamStagesForV2 = async (
   // The fixture drives each admitted stage entry explicitly; suppress the
   // background coalesced refill so no competing Run can claim the same entry.
   pauseCoordinatorScheduler(runtime);
-  updateWorkItemLifecycle(runtime.database, work.id, { stage: "R1", status: "ACTIVE", outcome: null });
+  const first = stages[0];
+  if (first === undefined) return;
+  updateWorkItemLifecycle(runtime.database, work.id, { stage: first, status: "ACTIVE", outcome: null });
   for (const stage of stages) {
     const current = getWorkItem(runtime, work.id);
     if (current.stage !== stage || current.status !== "ACTIVE")
@@ -3908,6 +3911,68 @@ const evidenceRefs = (payload: RunEventPayload): readonly EvidenceRef[] =>
 const PreparedSchema = ProviderPreparedRequestSchema;
 const SubmissionSchema = ProviderSubmissionSchema;
 
+type F02UpstreamPrefix = Readonly<{
+  repositoryRoot: string;
+  stateRoot: string;
+  snapshotRoot: string;
+  workItemId: WorkItem["id"];
+}>;
+let f02UpstreamPrefix: F02UpstreamPrefix | null = null;
+
+/** One real R1–DESIGN provider/adoption/conformance prefix for the entire suite.
+ * Its persisted evidence stays intact; the snapshot is copied, never linked,
+ * so variant mutations cannot alter the template or the next case. */
+const restoreF02UpstreamPrefix = async (
+  repositoryRoot: string,
+  stateRoot: string,
+  binary: string,
+): Promise<F02UpstreamPrefix> => {
+  if (f02UpstreamPrefix === null) {
+    const database = openOrderDatabase(stateRoot);
+    const config = registerStrictFixtureState(stateRoot, repositoryRoot);
+    const runtime = createCoordinatorRuntime(database, stateRoot, process.env, config);
+    let workItemId: WorkItem["id"];
+    try {
+      const work = await prepareSignoffFixture(runtime, repositoryRoot, "change-v2", null);
+      await conformUpstreamStagesForV2(runtime, repositoryRoot, work, ["R1", "R2", "DESIGN"], dirname(binary));
+      const current = getWorkItem(runtime, work.id);
+      if (current.stage !== "PLAN" || current.status !== "ACTIVE")
+        throw new TypeError("F02 shared fixture has not completed its exact DESIGN prerequisite");
+      workItemId = work.id;
+    } finally {
+      database.close();
+    }
+    const snapshotRoot = join(dirname(repositoryRoot), "upstream-prefix");
+    if (existsSync(snapshotRoot)) throw new TypeError("F02 suite prefix already exists outside this owner");
+    mkdirSync(snapshotRoot);
+    cpSync(repositoryRoot, join(snapshotRoot, "repository"), {
+      recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true,
+    });
+    cpSync(stateRoot, join(snapshotRoot, "state"), {
+      recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true,
+    });
+    f02UpstreamPrefix = { repositoryRoot, stateRoot, snapshotRoot, workItemId };
+  }
+  const prefix = f02UpstreamPrefix;
+  if (prefix.repositoryRoot !== repositoryRoot || prefix.stateRoot !== stateRoot)
+    throw new TypeError("F02 shared prefix belongs to another Project or state root");
+
+  rmSync(repositoryRoot, { recursive: true, force: true });
+  rmSync(stateRoot, { recursive: true, force: true });
+  cpSync(join(prefix.snapshotRoot, "repository"), repositoryRoot, {
+    recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true,
+  });
+  cpSync(join(prefix.snapshotRoot, "state"), stateRoot, {
+    recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true,
+  });
+  // Check path identity and disk isolation before opening the next runtime.
+  const source = statSync(join(prefix.snapshotRoot, "repository", ".git", "index"));
+  const target = statSync(join(repositoryRoot, ".git", "index"));
+  if (source.dev === target.dev && source.ino === target.ino)
+    throw new TypeError("F02 writable Git metadata aliases the shared template");
+  return prefix;
+};
+
 const f02ReviewScenario = async (args: ScenarioArgs): Promise<void> => {
   const repositoryRoot = requireArg(args, 0);
   const stateRoot = requireArg(args, 1);
@@ -3918,12 +3983,25 @@ const f02ReviewScenario = async (args: ScenarioArgs): Promise<void> => {
   process.env.PONTIVUS_ORDER_STATE_ROOT = stateRoot;
   process.env.PONTIVUS_ORDER_OPENCODE_BIN = binary;
   process.env.PONTIVUS_ORDER_OPENCODE_MODEL = "opencode/glm-5.3-flash-free";
+  const prefix = await restoreF02UpstreamPrefix(repositoryRoot, stateRoot, binary);
   const database = openOrderDatabase(stateRoot);
-  const config = registerStrictFixtureState(stateRoot, repositoryRoot);
-  const runtime = createCoordinatorRuntime(database, stateRoot, process.env, config);
+  const runtime = createCoordinatorRuntime(database, stateRoot, process.env, readOrderConfig(stateRoot));
   try {
-    const work = await prepareSignoffFixture(runtime, repositoryRoot, "change-v2", scenario.plan);
-    await conformUpstreamStagesForV2(runtime, repositoryRoot, work, ["R1", "R2", "DESIGN", "PLAN"], dirname(binary));
+    const work = getWorkItem(runtime, prefix.workItemId);
+    if (work.repositoryRoot !== repositoryRoot || work.schemaId !== "change-v2" ||
+        work.stage !== "PLAN" || listRuns(runtime, work.id).some((run) => run.stage === "PLAN" || run.stage === "R3"))
+      throw new TypeError("F02 upstream snapshot leaked a later stage or another Project");
+
+    // This PLAN is the only variant-specific upstream material. Its exact
+    // bytes are committed before the actual PLAN provider/ACCEPT conformance.
+    const planPathForVariant = workItemDocumentPath("docs/order/work-items", work.id, "PLAN");
+    writeFileSync(join(repositoryRoot, planPathForVariant), scenario.plan);
+    for (const argv of [["add", "--", planPathForVariant], ["commit", "-qm", "F02 variant PLAN baseline"]]) {
+      if (spawnSync("git", argv, { cwd: repositoryRoot }).status !== 0)
+        throw new TypeError("F02 variant PLAN baseline could not be committed");
+    }
+    await currentFileArtifact(runtime, work, planPathForVariant, "PLAN", null);
+    await conformUpstreamStagesForV2(runtime, repositoryRoot, work, ["PLAN"], dirname(binary));
     updateWorkItemLifecycle(database, work.id, { stage: "R3", status: "ACTIVE", outcome: null });
     const item = getWorkItem(runtime, work.id);
     const observed = await resolveStageContextState(runtime, item, "R3", false);

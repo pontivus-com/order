@@ -1,5 +1,5 @@
 import { scenarioRunner } from "./daemon-support.ts";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { constants, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -19,6 +19,7 @@ import {
   providerEnvironment,
   runGit,
   tempDir,
+  suiteTempDir,
   registerDaemonCleanup,
 } from "./daemon-support.ts";
 import {
@@ -1167,6 +1168,23 @@ describe("daemon control plane", () => {
     }
   });
 
+  // F02 variants have identical Project authority and R1–DESIGN producers.
+  // One suite-owned root preserves exact WorkItem/Project path identity; the Bun
+  // scenario owns an immutable, evidence-bearing snapshot and restores every
+  // writable repository, SQLite sidecar, provider-state and config byte before
+  // each variant. Per-case checkout and provider roots remain independent.
+  let sharedF02: { repository: string; state: string; ready: boolean } | null = null;
+  const f02Roots = (): typeof sharedF02 & { repository: string; state: string; ready: boolean } => {
+    if (sharedF02 !== null) return sharedF02;
+    const root = suiteTempDir("order-f02-authority-suite-");
+    const repository = join(root, "repository");
+    cpSync(createRepository(), repository, { recursive: true, mode: constants.COPYFILE_FICLONE });
+    const state = join(root, "state");
+    mkdirSync(state);
+    sharedF02 = { repository, state, ready: false };
+    return sharedF02;
+  };
+
   // The provider is controlled here: the fixture supplies the independent
   // review verdict, while real R3 Start, proposal adoption, linked continuation,
   // exact conformance and sign-off admission establish the product effects.
@@ -1182,8 +1200,8 @@ describe("daemon control plane", () => {
       | "SIBLING-BYTES"
       | "FRAGMENTATION",
   ) => {
-    const repository = createRepository();
-    const state = tempDir("order-f02-review-");
+    const fixture = f02Roots();
+    const { repository, state } = fixture;
     const checkouts = tempDir("order-f02-checkouts-");
     const binary = addStageCompletionRationale(
       createFakeOpenCode("stage-durable-history"),
@@ -1215,6 +1233,7 @@ describe("daemon control plane", () => {
     const reason = reasons[variant];
     const aPath = "src/target.ts",
       bPath = "src/second.ts";
+    if (!fixture.ready) {
     writeFileSync(join(repository, bPath), "original\n");
     const authorityFiles = [
       ["docs/f02-requirement-a.md", "F02-REQ-A: target A must become fixed.\n"],
@@ -1269,6 +1288,8 @@ describe("daemon control plane", () => {
     writeFileSync(join(repository, "pontivus-order.toml"), manifestText);
     runGit(repository, "add", ".");
     runGit(repository, "commit", "-qm", "F02 exact task-local baseline");
+    fixture.ready = true;
+    }
     const task = (
       id: string,
       file: string,

@@ -1,0 +1,57 @@
+name: Order 0.6.0 F02 shared-prefix focused verification (temporary)
+
+on:
+  push:
+    branches: [release/v0.6.0]
+    paths:
+      - .github/workflows/order-060-f02-fixture-qualification.yml
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: focused F02 fixture proof
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CI: "1"
+    steps:
+      - name: Checkout exact candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags origin "+refs/heads/release/v0.6.0:refs/remotes/origin/release/v0.6.0"
+          git checkout --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Install exact toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/node" "$RUNNER_TEMP/bun-bin"
+          curl -fsSLo "$RUNNER_TEMP/node.tar.xz" https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz
+          tar -xJf "$RUNNER_TEMP/node.tar.xz" -C "$RUNNER_TEMP/node" --strip-components=1
+          curl -fsSLo "$RUNNER_TEMP/bun.zip" https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip
+          unzip -q "$RUNNER_TEMP/bun.zip" -d "$RUNNER_TEMP/bun-unpack"
+          cp "$RUNNER_TEMP/bun-unpack/bun-linux-x64/bun" "$RUNNER_TEMP/bun-bin/bun"
+          chmod +x "$RUNNER_TEMP/bun-bin/bun"
+          echo "$RUNNER_TEMP/node/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/bun-bin" >> "$GITHUB_PATH"
+
+      - name: Focused shared-prefix case and coverage proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun ci
+          test "$(node --version)" = v26.13.0
+          test "$(bun --version)" = 1.4.4
+          bun run tsc --noEmit
+          echo "F02_FOCUSED_BEGIN $(date -u +%FT%TZ)"
+          started="$(date +%s%3N)"
+          timeout 240 node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t 'U2-F02-(INDEPENDENT|COUPLED|GATE-COUPLING)$' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+          echo "F02_FOCUSED_ELAPSED_MS $(( $(date +%s%3N) - started ))"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"

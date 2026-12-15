@@ -32,11 +32,19 @@ import { stageTemplateForSchema } from "../src/core/work-item-source.ts";
 import { buildOrderConfig } from "../src/shell/config.ts";
 
 const temporary: string[] = [];
+const suiteTemporary: string[] = [];
 let distOwned = false;
 
 export const tempDir = (prefix: string): string => {
   const value = mkdtempSync(join(tmpdir(), prefix));
   temporary.push(value);
+  return value;
+};
+
+/** Immutable/shared suite fixtures outlive individual test cleanup. */
+export const suiteTempDir = (prefix: string): string => {
+  const value = mkdtempSync(join(tmpdir(), prefix));
+  suiteTemporary.push(value);
   return value;
 };
 
@@ -70,6 +78,9 @@ export const registerDaemonCleanup = (): void => {
   afterAll(() => {
     if (suiteRoot) rmSync(suiteRoot, { recursive: true, force: true });
     suiteRoot = undefined;
+    for (const path of suiteTemporary.splice(0)) {
+      rmSync(path, { recursive: true, force: true });
+    }
   });
 };
 
