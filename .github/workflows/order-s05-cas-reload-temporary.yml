@@ -1,4 +1,4 @@
-# Temporary S05 Model/Reference reload CAS cohort; remove after evidence.
+# Temporary S05 Model/Reference reload CAS cohort after strict formatter repair; remove after evidence.
 name: Order S05 authoritative reload and stale CAS cohort
 on:
   push:

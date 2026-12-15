@@ -247,7 +247,8 @@ export const ModelRuntimeSettings = ({
         !observed.isSuccess ||
         !currentConfig.isSuccess ||
         !repositories.isSuccess ||
-        exactInstalledProject(currentConfig.data.config, repositories.data, projectId, repositoryRoot)?.status !== "READY"
+        exactInstalledProject(currentConfig.data.config, repositories.data, projectId, repositoryRoot)?.status !==
+          "READY"
       ) {
         setUncertain(true);
         return;
@@ -323,15 +324,15 @@ export const ModelRuntimeSettings = ({
           title={uncertain ? "Configuration write not confirmed" : "Project configuration changed while editing"}
           description="Your selection was retained and was not rebased. Reload the current configuration before saving."
           action={
-          <WorkbenchAction
-            label="Reload project configuration"
-            loading={reloading}
-            disabled={reloading}
-            onClick={() => {
-              void reloadCurrentConfiguration();
-            }}
-          />
-        }
+            <WorkbenchAction
+              label="Reload project configuration"
+              loading={reloading}
+              disabled={reloading}
+              onClick={() => {
+                void reloadCurrentConfiguration();
+              }}
+            />
+          }
         />
       ) : null}
       {stateQuery.isPending ? <WorkbenchState kind="loading" title="Loading Project configuration…" /> : null}
