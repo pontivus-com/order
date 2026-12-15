@@ -1,0 +1,42 @@
+# Temporary, strictly bounded exact-candidate verification. Remove after evidence.
+name: Order P0 accepted custody exact dual-refusal proof
+on:
+  push:
+    branches: [release/v0.6.0]
+    paths: [.github/workflows/order-p0-custody-focused-temporary.yml]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact audited 047fd716 tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin "+refs/heads/release/v0.6.0:refs/remotes/origin/release/v0.6.0"
+          git checkout --detach "dee2560913bb2411ae7c455425dada90470fc5ff"
+          test "$(git rev-parse HEAD)" = "dee2560913bb2411ae7c455425dada90470fc5ff"
+          test -z "$(git status --porcelain)"
+      - name: Install pinned Node Bun and locked dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_root="${RUNNER_TEMP}/node"
+          mkdir -p "${node_root}"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${node_root}" --strip-components=1
+          echo "${node_root}/bin" >> "${GITHUB_PATH}"
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+          "${RUNNER_TEMP}/bun-bin/bun" ci
+      - name: Execute exact accepted custody core assertion
+        run: |
+          timeout --signal=TERM --kill-after=5s 35s node node_modules/vitest/vitest.mjs run tests/core.test.ts -t 'P0 accepted conformance cannot be cancelled or replaced by independent Research$' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
