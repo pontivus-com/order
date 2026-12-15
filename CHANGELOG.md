@@ -12,7 +12,7 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 - Atomically reject the current pending lifecycle draft when an admitted STAGE Cancel terminalizes its Run, preserving the accepted-conformance fence and the exact durable proposal/Run transaction; prove the correction with real HTTP and UI-adjacent regression checks. Release impact: patch; target: `release/v0.6.0`.
 
-- Guard one exact accepted-stage obligation through linked Run retirement, recovery and transition; reject forged predecessor lineage, mismatched completion/output identity and conformance without the required committed forward entry. The same pure custody rule governs provider admission and Workbench controls. Release impact: patch; target: `release/v0.6.0`.
+- Guard the one accepted-stage obligation through linked retirement, recovery and transition; reject forged lineage and mismatched outcome/identity. Offer only the exact human-accepted predecessor artifact to the conformance provider across linked Runs, including legacy schemas, and recheck that same identity at transactional settlement. Keep provider admission and Workbench controls on canonical custody. Release impact: patch; target: `release/v0.6.0`.
 
 - Make VM-hosted UAT accessible from `order open` itself: a temporary private-interface HTTPS gateway serves the existing authenticated browser workflow by default; `--no-tunnel` preserves loopback-only bootstrap. Release impact: minor; target: `release/v0.6.0`.
 

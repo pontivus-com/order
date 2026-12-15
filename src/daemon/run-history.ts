@@ -1,5 +1,6 @@
 import { canonicalJson, isProviderTurnTrigger, latestCurrentStageRun, orderedEvents } from "../core/canonical.ts";
 import type {
+  ArtifactRefId,
   Run,
   RunEvent,
   RunEventId,
@@ -343,4 +344,34 @@ export const acceptedStageConformanceDecision = (
   );
   if (laterDecision !== undefined) throw new TypeError("accepted conformance decision was superseded");
   return { decision, outcome };
+};
+
+/** The exact adopted/current ArtifactRef entitled by an unfinished ACCEPT.
+ * Provider projection and transactional conformance settle the same identity. */
+export const acceptedStageConformanceArtifactRefId = (runtime: CoordinatorRuntime, run: Run): ArtifactRefId => {
+  const { decision } = acceptedStageConformanceDecision(runtime, run);
+  if (decision.event.tag !== "STAGE_DECISION_RECORDED" || decision.event.decision.tag !== "ACCEPT")
+    throw new TypeError("accepted conformance requires its exact human decision");
+  const target = decision.event.decision.target;
+  if (target.tag === "ARTIFACT") return target.artifactRefId;
+  const proposal = getRunEvent(runtime, target.proposalEventId);
+  if (
+    proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
+    !stageContinuationChain(runtime, run).some((member) => member.id === proposal.runId)
+  )
+    throw new TypeError("accepted conformance proposal is not in its exact linked stage history");
+  const dispositions = listRunEvents(runtime, proposal.runId).filter(
+    (event) =>
+      event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+      event.event.proposalEventId === proposal.id,
+  );
+  const disposition = dispositions[0];
+  if (
+    dispositions.length !== 1 ||
+    disposition?.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
+    disposition.event.disposition !== "ADOPTED" ||
+    disposition.event.adoptedArtifactRefId === null
+  )
+    throw new TypeError("accepted conformance requires its single exact adopted ArtifactRef");
+  return disposition.event.adoptedArtifactRefId;
 };

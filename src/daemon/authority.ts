@@ -68,7 +68,7 @@ import {
 } from "../shell/sqlite.ts";
 
 import { getRun, listRunEvents, listRuns } from "./run.ts";
-import { stageContinuationChain } from "./run-history";
+import { acceptedStageConformanceArtifactRefId, stageContinuationChain } from "./run-history";
 import { type CoordinatorRuntime, requireRepositorySourceAvailable } from "./runtime.ts";
 import { requireSelectedRepositorySourcePaths } from "./source-observation";
 import { readStageConformanceFeedback } from "./stage-feedback";
@@ -568,6 +568,31 @@ export const currentStageCompletionArtifacts = (
       if (artifact !== null) return [artifact];
     }
     return [];
+  }
+  // Accepted conformance carries the exact predecessor's adopted material
+  // across the linked Run boundary, including historical WorkItem schemas.
+  // Unrelated prior drafts never become offered completion authority.
+  const active = listRuns(runtime, workItem.id).findLast(
+    (run) =>
+      run.role === "STAGE" &&
+      run.stage === stage &&
+      (run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT"),
+  );
+  const start = active === undefined
+    ? null
+    : listRunEvents(runtime, active.id).find((event) => event.event.tag === "STAGE_STARTED");
+  if (
+    active !== undefined &&
+    start?.event.tag === "STAGE_STARTED" &&
+    "acceptedDecisionEventId" in start.event &&
+    typeof start.event.acceptedDecisionEventId === "string"
+  ) {
+    const artifactId = acceptedStageConformanceArtifactRefId(runtime, active);
+    const entitled = getArtifact(runtime, artifactId);
+    if (entitled.workItemId !== workItem.id || entitled.role !== stage || entitled.authorityLayer !== null)
+      throw new TypeError("accepted conformance output has foreign or partial identity");
+    const current = persistedCurrentArtifactSnapshot(runtime, workItem, entitled);
+    return current?.id === entitled.id ? [current] : [];
   }
   const candidates = latestRunCandidateArtifacts(runtime, workItem.id, stage, workItem.schemaId.endsWith("-v2"));
   return deduplicateArtifacts(

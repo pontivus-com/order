@@ -52,6 +52,7 @@ import { proposalDisposition } from "./proposal-publication.ts";
 import { appendRunEvent, getRun, getRunEvent, listRunEvents, listRuns, updateRun } from "./run.ts";
 import {
   acceptedStageConformanceDecision,
+  acceptedStageConformanceArtifactRefId,
   draftInputForStageRun,
   recordStageEntry,
   writeStageEntryEvidence,
@@ -279,15 +280,7 @@ export const persistStageCompletionBatch = async (
         canonicalJson(outcome.event.completion) !== canonicalJson(completion)
       )
         throw new TypeError("accepted conformance outcome changed before settlement");
-      const target = accepted.event.decision.target;
-      const disposition =
-        target.tag === "PROPOSAL" ? proposalDisposition(runtime, getRunEvent(runtime, target.proposalEventId)) : null;
-      const acceptedArtifactId =
-        target.tag === "ARTIFACT"
-          ? target.artifactRefId
-          : disposition?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && disposition.event.disposition === "ADOPTED"
-            ? disposition.event.adoptedArtifactRefId
-            : null;
+      const acceptedArtifactId = acceptedStageConformanceArtifactRefId(runtime, currentRun);
       if (completionPayload.artifactRefIds.length !== 1 || completionPayload.artifactRefIds[0] !== acceptedArtifactId)
         throw new TypeError("accepted conformance output differs from the accepted artifact");
     }
