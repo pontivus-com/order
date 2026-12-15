@@ -1,0 +1,79 @@
+# Temporary H01 measurement under Order 0.6.0 H06 harness acceptance.
+# Exact U2-F02-INDEPENDENT only; no joined/full matrix or weakened assertion.
+name: Order 0.6.0 H01 focused harness profile (temporary)
+on:
+  push:
+    branches: [release/v0.6.0]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin "+refs/heads/release/v0.6.0:refs/remotes/origin/release/v0.6.0"
+          git checkout --detach refs/remotes/origin/release/v0.6.0
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+      - name: Pin Node 26.13.0 and Bun 1.4.4
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/node" "${RUNNER_TEMP}/bun-bin"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${RUNNER_TEMP}/node" --strip-components=1
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/node/bin" >> "${GITHUB_PATH}"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+      - name: Lock dependencies and verify candidate
+        run: |
+          test "$(node --version)" = "v26.13.0"
+          test "$(bun --version)" = "1.4.4"
+          bun ci
+          bun run format:check
+          bun run lint
+          bun run tsc --noEmit
+      - name: H01 measured single U2-F02-INDEPENDENT owner
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "H01 measured SHA: ${GITHUB_SHA}"
+          start="$(date +%s)"
+          /usr/bin/time -v node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts \
+            -t '^daemon control plane(?: > | )U2-F02-INDEPENDENT$' \
+            --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 &
+          owner="$!"
+          peak=0
+          samples=0
+          while kill -0 "$owner" 2>/dev/null; do
+            size="$(ps -e -o pid=,ppid=,rss= | awk -v root="$owner" '
+              { parent[$1]=$2; rss[$1]=$3 }
+              END {
+                live[root]=1
+                for (step=0;step<12;step++) for (id in parent) if (live[parent[id]]) live[id]=1
+                for (id in live) total+=rss[id]
+                print total+0
+              }')"
+            if [ "$size" -gt "$peak" ]; then peak="$size"; fi
+            samples="$((samples+1))"
+            sleep 0.1
+          done
+          set +e
+          wait "$owner"
+          status="$?"
+          set -e
+          now="$(date +%s)"
+          echo "H01 exact suite: tests/daemon-authority.test.ts"
+          echo "H01 exact case: U2-F02-INDEPENDENT"
+          echo "H01 wall-clock seconds: $((now-start))"
+          echo "H01 sampled peak process-tree RSS KiB: ${peak}"
+          echo "H01 100-ms samples: ${samples}"
+          exit "$status"
