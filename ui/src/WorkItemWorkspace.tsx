@@ -1238,9 +1238,7 @@ export const WorkItemWorkspace = ({
   // The alternate Start consumes only the canonical linked command's exact
   // Run identity. Type-guard the optional union field once for both consumers.
   const linkedRetryRunId =
-    retryCommand !== null &&
-    "continueFromRunId" in retryCommand &&
-    typeof retryCommand.continueFromRunId === "string"
+    retryCommand !== null && "continueFromRunId" in retryCommand && typeof retryCommand.continueFromRunId === "string"
       ? retryCommand.continueFromRunId
       : null;
   const independentAttemptAdmitted =
