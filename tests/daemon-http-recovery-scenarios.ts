@@ -282,6 +282,8 @@ export type ApiT02Output = {
   cancelledRunStatus: string;
   cancelledGovernanceDraft: boolean;
   cancelledMaterialUnchanged: boolean;
+  pendingSaveAcceptStatus: number;
+  pendingSaveAcceptUnchanged: boolean;
 };
 
 export type ApiT04Output = {
@@ -1466,21 +1468,64 @@ const apiT02 = async (repository: string, state: string, binary: string): Promis
       events: listRuns(runtime, b.work).flatMap((run) => listRunEvents(runtime, run.id)),
       bytes: readFileSync(join(repository, targetB), "utf8"),
     });
+    const c = await createStage("t02 pending Save versus ACCEPT", "R1");
+    const targetC = workItemDocumentPath("docs/order/work-items", c.work, "R1");
+    mkdirTarget(targetC);
+    const oldC = "# pending base\n";
+    writeFileSync(join(repository, targetC), oldC);
+    const runC = makeRun(c);
+    appendRunEvent(runtime, runC.id, {
+      tag: "AGENT_MESSAGE_FINAL", text: "Research is ready for consent.", evidence: [],
+    });
+    const proposalC = appendRunEvent(runtime, runC.id, {
+      tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: targetC, baseSha256: sha256Text(oldC),
+      role: "R1", authorityLayer: null,
+      unifiedDiff: `--- a/${targetC}\n+++ b/${targetC}\n@@ -1 +1 @@\n-# pending base\n+# updated\n`,
+      rationale: "proposed while Save is pending", supersedesProposalEventId: null,
+    });
+    const outcomeC = appendRunEvent(runtime, runC.id, {
+      tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" },
+    });
+    const beforeSaveSequence = listRunEvents(runtime, runC.id).at(-1)?.sequence;
+    if (beforeSaveSequence === undefined) throw new TypeError("pending Save lacks Run sequence");
+    appendRunEvent(runtime, runC.id, {
+      tag: "STAGE_SAVE_REQUESTED", entryEventId: null, owningStage: "R1",
+      target: { tag: "SOURCE" }, baseSha256: getWorkItem(runtime, c.work).sourceSha256,
+      postimageSha256: sha256Text("pending source update"),
+      expectedRunId: runC.id, expectedRunEventSequence: beforeSaveSequence,
+      discardProposalEventId: proposalC.id,
+    });
+    const pendingSequence = listRunEvents(runtime, runC.id).at(-1)?.sequence;
+    if (pendingSequence === undefined) throw new TypeError("pending Save has no final sequence");
+    const snapC = (): string => JSON.stringify({
+      item: getWorkItem(runtime, c.work),
+      runs: listRuns(runtime, c.work),
+      events: listRuns(runtime, c.work).flatMap((run) => listRunEvents(runtime, run.id)),
+      bytes: readFileSync(join(repository, targetC), "utf8"),
+    });
     const daemon = await openAuthenticatedDaemon(runtime);
     try {
       const beforeA = snapA();
       const directAdopt = await daemon.send("POST", `/api/run-events/${proposalA.id}/adopt`, {});
-      const decision = (sequence: number, runId: string | RunId, proposalEventId: string): unknown => ({
+      const decision = (
+        sequence: number, runId: string | RunId, proposalEventId: string, outcomeEventId = outcomeA.id,
+      ): unknown => ({
         expectedStage: "R1",
         expectedRunId: runId,
         expectedRunEventSequence: sequence,
-        decision: { tag: "ACCEPT", outcomeEventId: outcomeA.id, target: { tag: "PROPOSAL", proposalEventId } },
+        decision: { tag: "ACCEPT", outcomeEventId, target: { tag: "PROPOSAL", proposalEventId } },
       });
       const staleDecision = await daemon.send("POST", `/api/work-items/${a.work}/stage-decision`, decision(seqA - 1, runA.id, proposalA.id));
       const foreignDecision = await daemon.send("POST", `/api/work-items/${a.work}/stage-decision`, decision(seqA, "run_00000000-0000-4000-8000-000000000000", proposalA.id));
       const foreignProposal = await daemon.send("POST", `/api/work-items/${a.work}/stage-decision`, decision(seqA, runA.id, "event_00000000-0000-4000-8000-000000000000"));
       const malformedDecision = await daemon.send("POST", `/api/work-items/${a.work}/stage-decision`, "{");
       const aUnchanged = snapA() === beforeA;
+      const beforeC = snapC();
+      const pendingSaveAccept = await daemon.send(
+        "POST", `/api/work-items/${c.work}/stage-decision`,
+        decision(pendingSequence, runC.id, proposalC.id, outcomeC.id),
+      );
+      const pendingSaveAcceptUnchanged = snapC() === beforeC;
       const accept = await daemon.send("POST", `/api/work-items/${a.work}/stage-decision`, decision(seqA, runA.id, proposalA.id));
       const decisionBody = objectMap(await accept.json());
       // The HTTP receipt is the committed human decision; publication is an
@@ -1561,6 +1606,8 @@ const apiT02 = async (repository: string, state: string, binary: string): Promis
         cancelledRunStatus,
         cancelledGovernanceDraft,
         cancelledMaterialUnchanged,
+        pendingSaveAcceptStatus: pendingSaveAccept.status,
+        pendingSaveAcceptUnchanged,
       };
       console.log(JSON.stringify(output));
     } finally {
