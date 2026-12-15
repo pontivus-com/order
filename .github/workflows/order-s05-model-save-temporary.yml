@@ -1,4 +1,4 @@
-# Temporary S-05/V-UAT-06 Project model cache readback proof; remove after evidence.
+# Temporary S-05/V-UAT-06 Project model readback proof, formatted candidate; remove after evidence.
 name: Order S05 Project model CAS readback focused proof
 on:
   push:

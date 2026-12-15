@@ -174,9 +174,7 @@ export const ModelRuntimeSettings = ({
       // observation. Re-read that exact Project/root before advancing its local
       // edit baseline; otherwise the former SHA can rebase a successful Save.
       const observed = await stateQuery.refetch();
-      const row = observed.isSuccess
-        ? rowFor(observed.data.configuration, projectId, repositoryRoot)
-        : null;
+      const row = observed.isSuccess ? rowFor(observed.data.configuration, projectId, repositoryRoot) : null;
       const actual = row?.defaultModel ?? null;
       if (
         !observed.isSuccess ||
