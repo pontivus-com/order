@@ -3999,14 +3999,12 @@ const f02ReviewScenario = async (args: ScenarioArgs): Promise<void> => {
         work.stage !== "PLAN" || listRuns(runtime, work.id).some((run) => run.stage === "PLAN" || run.stage === "R3"))
       throw new TypeError("F02 upstream snapshot leaked a later stage or another Project");
 
-    // This PLAN is the only variant-specific upstream material. Its exact
-    // bytes are committed before the actual PLAN provider/ACCEPT conformance.
+    // This PLAN is the only variant-specific upstream material. Keep it as
+    // ordinary working-tree material until the real R3 sign-off baseline
+    // commits all accepted stages together. An intermediate Git HEAD change
+    // would give one signed closure multiple versions of the same authority.
     const planPathForVariant = workItemDocumentPath("docs/order/work-items", work.id, "PLAN");
     writeFileSync(join(repositoryRoot, planPathForVariant), scenario.plan);
-    for (const argv of [["add", "--", planPathForVariant], ["commit", "-qm", "F02 variant PLAN baseline"]]) {
-      if (spawnSync("git", argv, { cwd: repositoryRoot }).status !== 0)
-        throw new TypeError("F02 variant PLAN baseline could not be committed");
-    }
     // A draft PLAN is not another admitted producing ArtifactRef. The real
     // provider proposal and accepted conformance own its material identity.
     // Adding a pre-publication snapshot here duplicates the signed closure.

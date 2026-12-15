@@ -8,6 +8,7 @@ on:
       - tests/daemon-authority-scenarios.ts
       - tests/daemon-authority.test.ts
       - tests/daemon-support.ts
+      - tests/daemon-fixtures.ts
 
 permissions:
   contents: read
