@@ -149,6 +149,37 @@ describe("§9 accepted-conformance interruption and recovery", () => {
     expect(output.outputBytes).toBe("# R1 accepted\n");
   });
 
+  it("retries the exact interrupted accepted Run after fresh cold classification without another ACCEPT", () => {
+    const repository = createRepository();
+    const state = tempDir("order-s9-accepted-cold-retry-");
+    ensureFixtureDist();
+    const binary = createFakeOpenCode("stage-delay");
+    const output = runScenario<ShutdownAcceptedOutput>(
+      "accept-linked",
+      [repository, state, binary, "change-v1", "CONFIRMED", "shutdown-retry"],
+      providerEnvironment(binary, state),
+    );
+    expect(output.beforeStopStatus).toBe("RUNNING");
+    expect(output.afterStopStatus).toBe("RUNNING");
+    expect(output.afterWakeStatus).toBe("FAILED");
+    expect(output.afterWakeClassification).toBe("COORDINATOR_INTERRUPTED");
+    expect(output.exactAcceptCount).toBe(1);
+    expect(output.fabricatedCompletion).toBe(false);
+    expect(output.providerFailureRecorded).toBe(false);
+    expect(output.physicalDrainComplete).toBe(true);
+    expect(output.retry).toMatchObject({
+      interruptedStatus: "FAILED",
+      interruptedClassification: "COORDINATOR_INTERRUPTED",
+      attempt: 4,
+      linkedStartCount: 2,
+      consentCount: 1,
+      rejectedDuplicate: true,
+      stage: "R1",
+    });
+    expect(output.retry?.predecessorRunId).toBe(output.linkedRunId);
+    expect(output.retry?.acceptedDecisionId).toBe(output.acceptedDecisionId);
+  });
+
   it("retains the exact ACCEPT across a fresh daemon process after provider retirement", () => {
     const repository = createRepository();
     const state = tempDir("order-s9-accepted-shutdown-");

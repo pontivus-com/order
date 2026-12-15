@@ -123,6 +123,17 @@ const ShutdownAcceptedSchema = z.strictObject({
   fabricatedCompletion: z.boolean(),
   providerFailureRecorded: z.boolean(),
   physicalDrainComplete: z.boolean(),
+  retry: z.object({
+    interruptedStatus: z.string(),
+    interruptedClassification: z.string().nullable(),
+    predecessorRunId: z.string().nullable(),
+    acceptedDecisionId: z.string().nullable(),
+    attempt: z.number().int(),
+    linkedStartCount: z.number().int(),
+    consentCount: z.number().int(),
+    rejectedDuplicate: z.boolean(),
+    stage: z.string(),
+  }).nullable(),
 });
 export type ShutdownAcceptedOutput = z.infer<typeof ShutdownAcceptedSchema>;
 
@@ -317,7 +328,7 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
   const schemaId = z.enum(["change-v1", "change-v2", "defect-v1", "defect-v2"]).parse(args[3] ?? "change-v1");
   const outcome = z.enum(["CONFIRMED", "DISPROVEN", "DUPLICATE", "ALREADY_SATISFIED"]).parse(args[4] ?? "CONFIRMED");
   const coldRestart = args[5] === "decision-cold" || args[5] === "adopted-cold";
-  if (args[5] === "shutdown" || coldRestart) claimStateRootCustody(state);
+  if (args[5] === "shutdown" || args[5] === "shutdown-retry" || coldRestart) claimStateRootCustody(state);
   const { database, runtime } = openRuntime(repository, state, binary);
   let databaseClosed = false;
   try {
@@ -635,7 +646,7 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
         cancelledAfterRecoveryNoEffect = changes() === afterCancel;
       }
     }
-    if (args[5] === "shutdown") {
+    if (args[5] === "shutdown" || args[5] === "shutdown-retry") {
       let conformance: Run | undefined;
       for (let attempt = 0; attempt < 500; attempt++) {
         conformance = listRuns(runtime, work.id).find((candidate) =>
@@ -699,6 +710,72 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
       } finally {
         reopened.close();
       }
+      let retry: z.infer<typeof ShutdownAcceptedSchema>["retry"] = null;
+      if (args[5] === "shutdown-retry") {
+        const adoptedEvent = history.find(
+          (event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+            event.event.proposalEventId === draft.id &&
+            event.event.disposition === "ADOPTED",
+        );
+        const outputArtifact =
+          adoptedEvent?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
+            ? adoptedEvent.event.adoptedArtifactRefId
+            : null;
+        if (outputArtifact === null) throw new TypeError("interrupted ACCEPT lost its adopted artifact");
+        const retryOutput = join(dirname(binary), "accepted-retry-run.json");
+        const retryProbe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("probe") });
+        const retryPort = retryProbe.port;
+        await retryProbe.stop(true);
+        const retrySource = [
+          'const fs=await import("node:fs");',
+          'const server=await import("./src/daemon/server.ts");',
+          'const stage=await import("./src/daemon/stage.ts");',
+          'const coordinator=await import("./src/daemon/coordinator.ts");',
+          'const store=await import("./src/daemon/run.ts");',
+          'const daemon=await server.startOrderDaemon(process.env);',
+          'const workId=' + JSON.stringify(work.id) + ';',
+          'const interruptedId=' + JSON.stringify(conformance.id) + ';',
+          'const acceptedId=' + JSON.stringify(recorded.id) + ';',
+          'const artifactId=' + JSON.stringify(outputArtifact) + ';',
+          'const output=' + JSON.stringify(retryOutput) + ';',
+          'try{',
+          'const old=store.getRun(daemon.coordinator,interruptedId);',
+          'const command={mode:"INTERACTIVE",continueFromRunId:interruptedId,expectedAdoptedArtifactRefId:artifactId};',
+          'const newRun=await stage.startStageRun(daemon.coordinator,workId,command);',
+          'const beforeRepeat=store.listRuns(daemon.coordinator,workId).length;',
+          'let duplicateRefused=false;',
+          'try{await stage.startStageRun(daemon.coordinator,workId,command);}catch{duplicateRefused=store.listRuns(daemon.coordinator,workId).length===beforeRepeat;}',
+          'const runs=store.listRuns(daemon.coordinator,workId);',
+          'const events=runs.flatMap(run=>store.listRunEvents(daemon.coordinator,run.id));',
+          'const start=store.listRunEvents(daemon.coordinator,newRun.id).find(e=>e.event.tag==="STAGE_STARTED");',
+          'const result={interruptedStatus:old.status,interruptedClassification:old.terminalClassification,',
+          'predecessorRunId:start?.event.tag==="STAGE_STARTED"?start.event.continuedFromRunId??null:null,',
+          'acceptedDecisionId:start?.event.tag==="STAGE_STARTED"&&"acceptedDecisionEventId" in start.event?start.event.acceptedDecisionEventId??null:null,',
+          'attempt:newRun.attempt,',
+          'linkedStartCount:events.filter(e=>e.event.tag==="STAGE_STARTED"&&"acceptedDecisionEventId" in e.event&&e.event.acceptedDecisionEventId===acceptedId).length,',
+          'consentCount:events.filter(e=>e.event.tag==="STAGE_DECISION_RECORDED"&&e.event.decision.tag==="ACCEPT").length,',
+          'rejectedDuplicate:duplicateRefused,stage:coordinator.getWorkItem(daemon.coordinator,workId).stage};',
+          'fs.writeFileSync(output,JSON.stringify(result));',
+          '}finally{await daemon.stop();}',
+        ].join("\n");
+        const retryChild = Bun.spawn(["bun", "--eval", retrySource], {
+          cwd: process.cwd(),
+          env: {
+            ...process.env,
+            PONTIVUS_ORDER_STATE_ROOT: state,
+            PONTIVUS_ORDER_OPENCODE_BIN: binary,
+            PONTIVUS_ORDER_BIND: "127.0.0.1:" + String(retryPort),
+          },
+          stdout: "ignore",
+          stderr: "pipe",
+        });
+        const [retryExitCode, retryStderr] = await Promise.all([
+          retryChild.exited, new Response(retryChild.stderr).text(),
+        ]);
+        if (retryExitCode !== 0)
+          throw new TypeError("fresh-process accepted terminal recovery failed: " + retryStderr.slice(-2500));
+        retry = ShutdownAcceptedSchema.shape.retry.unwrap().parse(JSON.parse(readFileSync(retryOutput, "utf8")));
+      }
       console.log(JSON.stringify(ShutdownAcceptedSchema.parse({
         acceptedDecisionId: recorded.id,
         linkedRunId: conformance.id,
@@ -715,6 +792,7 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
         ),
         providerFailureRecorded: history.some((event) => event.event.tag === "PROVIDER_FAILED"),
         physicalDrainComplete: drained,
+        retry,
       })));
       return;
     }

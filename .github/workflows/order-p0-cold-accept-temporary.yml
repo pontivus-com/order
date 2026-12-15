@@ -1,5 +1,5 @@
 # Temporary exact-candidate verification. Remove after evidence.
-name: Order P0 fresh-daemon ACCEPT cold boundaries
+name: Order P0 cold ACCEPT and interrupted linked-retry proof
 on:
   push:
     branches: [release/v0.6.0]
@@ -18,8 +18,8 @@ jobs:
           git init .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           git fetch --no-tags origin "+refs/heads/release/v0.6.0:refs/remotes/origin/release/v0.6.0"
-          git checkout --detach "a9661f7c17e4917ff32fa72abaafad31d6df4a1f"
-          test "$(git rev-parse HEAD)" = "a9661f7c17e4917ff32fa72abaafad31d6df4a1f"
+          git checkout --detach "${GITHUB_SHA}"
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
           test -z "$(git status --porcelain)"
       - name: Install pinned Node Bun and locked dependencies
         shell: bash
@@ -41,4 +41,5 @@ jobs:
         run: bun run tsc --noEmit
       - name: Exact fresh-process ACCEPT boundaries
         run: |
-          timeout --signal=TERM --kill-after=5s 135s node node_modules/vitest/vitest.mjs run tests/core/s9-daemon-decision.test.ts -t 'restarts a fresh daemon after' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+          timeout --signal=TERM --kill-after=5s 135s node node_modules/vitest/vitest.mjs run tests/core/s9-daemon-decision.test.ts -t '(?:retries the exact interrupted accepted Run after fresh cold classification without another ACCEPT|retains the exact ACCEPT across a fresh daemon process after provider retirement) --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+ --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
