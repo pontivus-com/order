@@ -25,7 +25,7 @@ import { settleCandidateVerification } from "../src/daemon/qa-settlement.ts";
 import { cancelRun } from "../src/daemon/run-control.ts";
 import { writeRunEvidence } from "../src/daemon/run-evidence.ts";
 import { appendRunEvent, insertRun, stopActiveProvider, updateRun } from "../src/daemon/run.ts";
-import { createCoordinatorRuntime, createCoordinatorRuntimeOwner, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
+import { createCoordinatorRuntime, createCoordinatorRuntimeOwner, type CoordinatorRuntime, withWorkItemOperatorMutation } from "../src/daemon/runtime.ts";
 import { classifyHttpFailure, resolveDaemonBind, startDaemonServer } from "../src/daemon/server.ts";
 import { saveAgentInstructionsExpected } from "../src/daemon/settings.ts";
 import { projectProductiveBlockers } from "../src/daemon/settings-readiness.ts";
@@ -849,34 +849,35 @@ const apiT05 = async (repository: string, state: string): Promise<void> => {
       // has not released finalization custody. The HTTP command must join it
       // without blocking the coordinator's drive finalizer on this guard.
       let releaseDrive: () => void = () => {};
+      let finalizedUnderGuard = false;
+      // Reproduce a completing Drive that must reacquire the exact WorkItem
+      // exclusion. Joining this Drive inside the inspection guard deadlocks.
       const finishingDrive = new Promise<void>((resolve) => {
         releaseDrive = resolve;
-      }).then(() => {
-        runtime.executionDrives.delete(task.id);
-      });
+      }).then(() =>
+        withWorkItemOperatorMutation(runtime, work.id, () => {
+          finalizedUnderGuard = runtime.operatorMutations.has(work.id);
+          runtime.executionDrives.delete(task.id);
+        }),
+      );
       runtime.executionDrives.set(task.id, finishingDrive);
-      let completedBeforeRelease = false;
       let returned = false;
       const pending = post(preparePath, command).then((response) => {
         returned = true;
         return response;
       });
-      let entered = false;
-      try {
-        for (let n = 0; n < 100 && !returned; n++) {
-          if (runtime.operatorMutations.has(work.id)) {
-            entered = true;
-            break;
-          }
-          await Bun.sleep(5);
-        }
-        completedBeforeRelease = returned;
-      } finally {
-        releaseDrive();
-      }
-      const prepared = await pending;
+      await Bun.sleep(50);
+      const completedBeforeRelease = returned;
+      const guardHeldBeforeRelease = runtime.operatorMutations.has(work.id);
+      releaseDrive();
+      const prepared = await Promise.race([
+        pending,
+        Bun.sleep(2500).then(() => {
+          throw new TypeError("candidate copy blocked its completing Drive on the WorkItem guard");
+        }),
+      ]);
       await finishingDrive;
-      const joinedFinishingDrive = entered && !completedBeforeRelease;
+      const joinedFinishingDrive = !completedBeforeRelease && !guardHeldBeforeRelease && finalizedUnderGuard;
       const releasedDrive = !runtime.executionDrives.has(task.id);
       const copy: unknown = await prepared.json();
       if (prepared.status === 200 && typeof copy !== "string") throw new TypeError("prepare-test-copy did not return a workspace path");

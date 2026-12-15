@@ -397,16 +397,28 @@ export const acceptanceEffectsDrained = (
       (run.executionTaskId !== null && runtime.executionDrives.has(run.executionTaskId)),
   );
 
-export const prepareCandidateTestCopy = (
+export const prepareCandidateTestCopy = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   approvalId: Approval["id"],
   command: ReturnType<typeof QaPrepareTestCopyCommandSchema.parse>,
-): Promise<string> =>
-  withWorkItemOperatorMutation(runtime, workItemId, async () => {
-    const input = QaPrepareTestCopyCommandSchema.parse(command);
-    const before = requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, input.expectedReviewSequence);
-    const events = before.runs.flatMap((run) => listRunEvents(runtime, run.id));
+): Promise<string> => {
+  const input = QaPrepareTestCopyCommandSchema.parse(command);
+  // Snapshot the current Approval, round and every member Run/event before
+  // joining the exact completing drives. After their effects drain, the
+  // WorkItem guard reproves every fact before any candidate-copy effect.
+  const before = requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, input.expectedReviewSequence);
+  const events = before.runs.flatMap((run) => listRunEvents(runtime, run.id));
+  const drives = new Set<Promise<void>>();
+  for (const run of before.runs) {
+    if (run.executionTaskId === null) continue;
+    const drive = runtime.executionDrives.get(run.executionTaskId);
+    if (drive !== undefined) drives.add(drive);
+  }
+  // Never await a drive while holding the mutation exclusion it may need to
+  // finalize. The guarded proof below rejects any intervening owner changes.
+  if (drives.size > 0) await Promise.all(drives);
+  return withWorkItemOperatorMutation(runtime, workItemId, async () => {
     const assertIdentity = () => {
       const current = requireCurrentAcceptanceIdentity(runtime, workItemId, approvalId, input.expectedReviewSequence);
       if (
@@ -441,16 +453,6 @@ export const prepareCandidateTestCopy = (
         throw new TypeError("candidate inspection requires exact current verified member");
       return proof;
     };
-    // The completing transaction can become visible before its drive has
-    // released provider custody. Join only those owners, then prove the
-    // original command, Run events and round again under the same exclusion.
-    const drives = new Set<Promise<void>>();
-    for (const run of before.runs) {
-      if (run.executionTaskId === null) continue;
-      const drive = runtime.executionDrives.get(run.executionTaskId);
-      if (drive !== undefined) drives.add(drive);
-    }
-    if (drives.size > 0) await Promise.all(drives);
     const proof = await prove();
     const member = proof.runEvents.find((event) => event.id === input.candidateEventId);
     if (member?.event.tag !== "CANDIDATE_RECORDED") throw new TypeError("candidate member missing");
@@ -470,6 +472,7 @@ export const prepareCandidateTestCopy = (
       throw error;
     }
   });
+};
 
 export const observeCandidateReviewEvents = async (
   runtime: CoordinatorRuntime,
