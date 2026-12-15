@@ -1844,6 +1844,117 @@ describe("U2 reported Workbench browser regressions", () => {
     } finally { /* shared page released in afterAll */ }
   });
 
+  it("S-UAT-02 repeats Project A workflow Save without rebasing a stale Project or modifying B", async () => {
+    const { page, errors } = await openPage();
+    const shipped = AgentInstructionsConfigV3Schema.parse(JSON.parse(
+      readFileSync("resources/agent-instructions.json", "utf8")));
+    const projectA = "project-a", projectB = "project-b";
+    const rootA = "/tmp/project-a", rootB = "/tmp/project-b";
+    const modelA = { providerID: "opencode", id: "model-a" };
+    const modelB = { providerID: "opencode", id: "model-b" };
+    const rowA = {
+      projectId: projectA, repositoryRoot: rootA, defaultModel: modelA,
+      assignmentOverrides: [], assignmentModels: [], promptOverrides: [], skillOverrides: [],
+    };
+    const rowB = { ...rowA, projectId: projectB, repositoryRoot: rootB, defaultModel: modelB };
+    let current = AgentInstructionsConfigV3Schema.parse({ ...shipped, projectSettings: [rowA, rowB] });
+    let currentSha = configHash(current);
+    const config = OrderConfigV5Schema.parse({
+      version: 5, repositoryRoots: [rootA, rootB],
+      projectReferences: [
+        { projectId: projectA, repositoryRoot: rootA, referenceRoots: [] },
+        { projectId: projectB, repositoryRoot: rootB, referenceRoots: [] },
+      ],
+    });
+    const registrations = [rowA, rowB].map(row => ConnectedRepositoryStateSchema.parse({
+      repositoryRoot: row.repositoryRoot, status: "READY", projectId: row.projectId,
+      workItemsRoot: "docs/order/work-items", manifestSha256: sha,
+      gitIdentity: { authorNameValues: ["Test"], authorEmailValues: ["test@example.com"] },
+      bootstrapManifestSha256: null, attention: [],
+    }));
+    const writes: Array<{ expectedSha256: string; configuration: AgentInstructionsConfigV3 }> = [];
+    let attempted = 0, projectReads = 0;
+    try {
+      await page.route("**/api/**", async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        const path = url.pathname;
+        let body: unknown = commonResponse(path, projectA);
+        if (path === "/api/settings/config") body = { config, sha256: sha };
+        else if (path === "/api/settings/repositories") body = registrations;
+        else if (path === "/api/projects") body = [manifest(projectA), manifest(projectB)];
+        else if (path === "/api/settings/models") body = [modelA, modelB];
+        else if (path === "/api/settings/agent-instructions") {
+          if (request.method() === "PUT") {
+            attempted++;
+            const input = AgentInstructionsV3PutSchema.parse(request.postDataJSON());
+            if (input.expectedSha256 !== currentSha) {
+              await route.fulfill({ status: 409, json: {
+                code: "CURRENT_STATE_CONFLICT", message: "Whole-document SHA changed",
+                sourceDiagnostic: null, staleAuthorityOwner: null,
+              } });
+              return;
+            }
+            writes.push(input);
+            current = input.configuration;
+            currentSha = configHash(current);
+          } else if (url.searchParams.has("projectId")) {
+            expect(url.searchParams.get("projectId")).toBe(projectA);
+            expect(url.searchParams.get("repositoryRoot")).toBe(rootA);
+            projectReads++;
+          }
+          body = { configuration: current, sha256: currentSha };
+        } else if (request.method() !== "GET") {
+          throw new Error("Unexpected mutation " + path);
+        }
+        await route.fulfill({ json: body });
+      });
+      await page.goto(baseUrl + "/projects/configuration/workflows?project=" + projectA);
+      const assignmentModel = page.getByRole("combobox", { name: "Assignment model", exact: true });
+      const save = page.getByRole("button", { name: "Save workflow", exact: true });
+      await assignmentModel.waitFor({ state: "visible" });
+      const choose = async (name: string) => {
+        await assignmentModel.click();
+        await page.getByRole("option", { name, exact: true }).click();
+      };
+
+      await choose("opencode / model-b");
+      await expect.poll(() => save.isEnabled()).toBe(true);
+      await save.click();
+      await page.getByText("Workflow saved", { exact: true }).waitFor();
+      expect(writes).toHaveLength(1);
+      expect(projectReads).toBeGreaterThanOrEqual(2);
+      expect(writes[0]!.expectedSha256).toBe(configHash(
+        AgentInstructionsConfigV3Schema.parse({ ...shipped, projectSettings: [rowA, rowB] })));
+      expect(current.projectSettings.find(row => row.projectId === projectB)).toEqual(rowB);
+
+      await choose("opencode / model-a");
+      await expect.poll(() => save.isEnabled()).toBe(true);
+      await save.click();
+      await page.getByText("Workflow saved", { exact: true }).waitFor();
+      expect(writes).toHaveLength(2);
+      expect(writes[1]!.expectedSha256).toBe(configHash(writes[0]!.configuration));
+      expect(current.projectSettings.find(row => row.projectId === projectB)).toEqual(rowB);
+
+      // Another Project's independent write cannot be adopted or replayed
+      // silently by A's now-stale current authoring buffer.
+      current = AgentInstructionsConfigV3Schema.parse({
+        ...current,
+        projectSettings: current.projectSettings.map(row =>
+          row.projectId === projectB ? { ...row, defaultModel: modelA } : row),
+      });
+      currentSha = configHash(current);
+      await choose("opencode / model-b");
+      await expect.poll(() => save.isEnabled()).toBe(true);
+      await save.click();
+      await page.getByText("Project configuration changed elsewhere", { exact: true }).waitFor();
+      expect(attempted).toBe(3);
+      expect(writes).toHaveLength(2);
+      expect(current.projectSettings.find(row => row.projectId === projectB)?.defaultModel).toEqual(modelA);
+      expect(errors).toEqual([]);
+    } finally { /* shared page released in afterAll */ }
+  });
+
   it("V-UAT-06 reconciles exact Project model Save before the next whole-document CAS", async () => {
     const { page, errors } = await openPage();
     const { config, instructions } = configurationFixture();

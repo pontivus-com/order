@@ -314,7 +314,8 @@ export const WorkflowsSettings = ({
     if (!value && accepted.current) {
       accepted.current = false;
       resetBuffer();
-      void invalidateInstructions(queryClient);
+      setSaved(true);
+      invalidateInstructions(queryClient);
     }
   };
 
@@ -510,10 +511,26 @@ export const WorkflowsSettings = ({
       const result = await saveConfiguration(queryClient, configuration, baseSha256, () => setUncertain(true));
       if (result.tag === "STALE") setConflict(true);
       else {
+        // The shared PUT body cannot satisfy this exact Project/root's
+        // independent readiness observation. Preserve the pending draft until
+        // the current Project GET confirms the committed SHA and row.
+        const readback = await stateQuery.refetch();
+        const savedRow = readback.isSuccess
+          ? rowFor(readback.data.configuration, projectId, repositoryRoot)
+          : null;
+        const intendedRow = rowFor(configuration, projectId, repositoryRoot);
+        if (
+          !readback.isSuccess ||
+          readback.data.sha256 !== result.sha256 ||
+          intendedRow === null ||
+          JSON.stringify(savedRow) !== JSON.stringify(intendedRow)
+        ) {
+          setUncertain(true);
+          throw new Error("Exact Project workflow readback is unavailable or differs from the saved configuration.");
+        }
         accepted.current = true;
         setDraft(null);
         setDraftBase(null);
-        setSaved(true);
       }
       return result;
     } catch (error) {

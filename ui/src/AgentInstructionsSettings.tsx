@@ -68,6 +68,13 @@ export const saveConfiguration = async (
       await queryClient.cancelQueries({ queryKey });
       queryClient.setQueryData(queryKey, observed);
       if (observed.sha256 !== expectedSha256) {
+        // A rejected CAS changes no material, but an external writer made all
+        // Project-qualified readiness observations stale. Never substitute
+        // the unscoped state for one exact Project/root projection.
+        await queryClient.invalidateQueries({
+          queryKey: [...queryKey, "project"],
+          refetchType: "none",
+        });
         return { tag: "STALE", currentSha256: observed.sha256 };
       }
     } else if (!api.isOrderHttpRequestFailure(error) || error.status >= 500) {
@@ -85,5 +92,12 @@ export const saveConfiguration = async (
   }
   await queryClient.cancelQueries({ queryKey });
   queryClient.setQueryData(queryKey, updated);
+  // The PUT returns shared v3 configuration, not any Project's independent
+  // model-readiness projection. Invalidate those cached identities without
+  // refetching an obsolete one during the owning editor's Save.
+  await queryClient.invalidateQueries({
+    queryKey: [...queryKey, "project"],
+    refetchType: "none",
+  });
   return { tag: "UPDATED", sha256: updated.sha256 };
 };
