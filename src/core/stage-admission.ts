@@ -312,18 +312,20 @@ export const unfinishedAcceptedStageDecision = (input: DraftHeadInput): RunEvent
         (event) => event.runId === run.id && event.event.tag === "CONFORMANCE_PASSED",
       );
       const destination = stageCompletionDestination(admitted.completion);
-      return (
-        destination === "COMPLETE" ||
-        input.events.some(
-          (event) =>
-            event.runId === run.id &&
-            event.event.tag === "STAGE_ENTRY_RECORDED" &&
-            event.event.from === run.stage &&
-            event.event.to === destination &&
-            event.event.cause.tag === "CONFORMANCE" &&
-            event.event.cause.completionEventId === completionEvent?.id &&
-            event.event.cause.conformanceEventId === passEvent?.id,
-        )
+      // A terminal R1 has no successor stage-entry event. Its transition to
+      // WorkItem COMPLETE cannot be proved from this stage-local Run history.
+      // Retain the ACCEPT while the WorkItem still owns R1; the WorkItem-level
+      // projection releases custody only when the canonical stage is COMPLETE.
+      if (destination === "COMPLETE") return false;
+      return input.events.some(
+        (event) =>
+          event.runId === run.id &&
+          event.event.tag === "STAGE_ENTRY_RECORDED" &&
+          event.event.from === run.stage &&
+          event.event.to === destination &&
+          event.event.cause.tag === "CONFORMANCE" &&
+          event.event.cause.completionEventId === completionEvent?.id &&
+          event.event.cause.conformanceEventId === passEvent?.id,
       );
     });
   });

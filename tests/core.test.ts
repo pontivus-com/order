@@ -4686,6 +4686,25 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(unfinishedAcceptedStageDecision({
       ...input, runs: [original, completed], events: settledHistory,
     })).toBeNull();
+    // A terminal Investigation/Audit outcome has no R2 entry: the Run's
+    // completed/conformed events alone must not discharge consent while the
+    // canonical WorkItem is still observed at R1.
+    const terminalProposed = RunEventSchema.parse({
+      ...outcome,
+      event: { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "INVESTIGATION_COMPLETE" } },
+    });
+    const terminalCompleted = RunEventSchema.parse({
+      ...completionEvent,
+      event: {
+        tag: "STAGE_COMPLETED",
+        completion: { stage: "R1", outcome: "INVESTIGATION_COMPLETE" },
+        artifactRefIds: [artifactId],
+      },
+    });
+    const terminalHistory = [started, terminalProposed, accepted, conformanceStart, terminalCompleted, conformanceEvent];
+    expect(unfinishedAcceptedStageDecision({
+      ...input, runs: [original, completed], events: terminalHistory,
+    })?.id).toBe(accepted.id);
     const wrongOutcome = settledHistory.map((event) =>
       event.event.tag === "STAGE_COMPLETED"
         ? RunEventSchema.parse({
