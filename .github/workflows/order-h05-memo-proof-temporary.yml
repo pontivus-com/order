@@ -41,17 +41,16 @@ jobs:
           bun run format:check
           bun run lint
           bun run tsc --noEmit
-      - name: H05 matched INDEPENDENT baseline comparison
+      - name: H05 producing authority changes remain fresh across observations
         shell: bash
         run: |
           set -euo pipefail
-          timeout --signal=TERM --kill-after=5s 105s /usr/bin/time -v -o /tmp/f02-time.txt node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t 'U2-F02-INDEPENDENT' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 --reporter=json --outputFile=/tmp/f02-report.json
-          cat /tmp/f02-time.txt
-          node -e 'const r=require("/tmp/f02-report.json");console.log("F02_INDEPENDENT",JSON.stringify({passed:r.numPassedTests,failed:r.numFailedTests}));if(r.numPassedTests!==1||r.numFailedTests!==0)throw Error("F02 exact pass missing");'
-      - name: H05 alternative COUPLED scope with independent fixtures
+          timeout --signal=TERM --kill-after=5s 80s /usr/bin/time -v -o /tmp/h05-freshness-time.txt node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t '(requires fresh producing context for new exact declarations and excludes prose-only authority|adopts R2 P2 permanent authority with ordinary intent and rejects a stale base)' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 --reporter=json --outputFile=/tmp/h05-freshness.json
+          cat /tmp/h05-freshness-time.txt
+          node -e 'const r=require("/tmp/h05-freshness.json");console.log("H05_FRESHNESS",JSON.stringify({passed:r.numPassedTests,failed:r.numFailedTests,skipped:r.numPendingTests}));if(r.numPassedTests!==2||r.numFailedTests!==0)throw Error("Source currency controls missing");'
+      - name: H05 stale R2 authority reconciliation remains fenced
         shell: bash
         run: |
           set -euo pipefail
-          timeout --signal=TERM --kill-after=5s 105s /usr/bin/time -v -o /tmp/f02-coupled-time.txt node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t 'U2-F02-COUPLED' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 --reporter=json --outputFile=/tmp/f02-coupled.json
-          cat /tmp/f02-coupled-time.txt
-          node -e 'const r=require("/tmp/f02-coupled.json");console.log("F02_COUPLED",JSON.stringify({passed:r.numPassedTests,failed:r.numFailedTests}));if(r.numPassedTests!==1||r.numFailedTests!==0)throw Error("F02 coupled proof missing");'
+          timeout --signal=TERM --kill-after=5s 80s node node_modules/vitest/vitest.mjs run tests/daemon-http-recovery.test.ts -t 'API-T04 reconciles stale R2 authority with' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 --reporter=json --outputFile=/tmp/h05-authority.json
+          node -e 'const r=require("/tmp/h05-authority.json");console.log("H05_AUTHORITY",JSON.stringify({passed:r.numPassedTests,failed:r.numFailedTests,skipped:r.numPendingTests}));if(r.numPassedTests!==5||r.numFailedTests!==0)throw Error("R2 refusal matrix missing");'
