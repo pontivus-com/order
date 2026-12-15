@@ -158,6 +158,32 @@ const ColdAcceptedSchema = z.strictObject({
 });
 export type ColdAcceptedOutput = z.infer<typeof ColdAcceptedSchema>;
 
+const TerminalSettlementSchema = z.strictObject({
+  acceptedDecisionId: z.string(),
+  conformanceRunId: z.string(),
+  settlementEntryId: z.string(),
+  settlementCompletionId: z.string(),
+  settlementProofId: z.string(),
+  settledRunStatus: z.string(),
+  settledStage: z.string(),
+  completionCount: z.number().int(),
+  conformanceCount: z.number().int(),
+  exactAcceptCount: z.number().int(),
+  entryBindsCompletion: z.boolean(),
+  entryBindsConformance: z.boolean(),
+  entryWasPending: z.boolean(),
+  beforeRestartSuccessors: z.number().int(),
+  afterRestartSuccessors: z.number().int(),
+  afterRepeatTickSuccessors: z.number().int(),
+  restoredStage: z.string(),
+  originalRunStillCompleted: z.boolean(),
+  finalAcceptCount: z.number().int(),
+  finalCompletionCount: z.number().int(),
+  finalConformanceCount: z.number().int(),
+  successorEntryConsumed: z.boolean(),
+});
+export type TerminalSettlementOutput = z.infer<typeof TerminalSettlementSchema>;
+
 const HumanLedR1RefusalSchema = z.strictObject({
   schemaId: z.enum(["change-v1", "change-v2", "defect-v1", "defect-v2"]),
   attemptedOutcome: z.enum(["DISPROVEN", "DUPLICATE", "ALREADY_SATISFIED"]),
@@ -328,7 +354,8 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
   const schemaId = z.enum(["change-v1", "change-v2", "defect-v1", "defect-v2"]).parse(args[3] ?? "change-v1");
   const outcome = z.enum(["CONFIRMED", "DISPROVEN", "DUPLICATE", "ALREADY_SATISFIED"]).parse(args[4] ?? "CONFIRMED");
   const coldRestart = args[5] === "decision-cold" || args[5] === "adopted-cold";
-  if (args[5] === "shutdown" || args[5] === "shutdown-retry" || coldRestart) claimStateRootCustody(state);
+  if (args[5] === "shutdown" || args[5] === "shutdown-retry" ||
+    args[5] === "settlement-restart" || coldRestart) claimStateRootCustody(state);
   const { database, runtime } = openRuntime(repository, state, binary);
   let databaseClosed = false;
   try {
@@ -528,6 +555,136 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
     const recorded = boundary === null
       ? await submitStageDecision(runtime, work.id, command)
       : await submitStageDecisionUnlocked(runtime, work.id, command, async () => null);
+    if (args[5] === "settlement-restart") {
+      const adopted = listRunEvents(runtime, draft.runId).find(
+        (event) =>
+          event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+          event.event.proposalEventId === draft.id &&
+          event.event.disposition === "ADOPTED",
+      );
+      if (adopted?.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
+        adopted.event.adoptedArtifactRefId === null)
+        throw new TypeError("settlement requires the exact committed adopted output");
+      // The real provider is paused at its productive prompt until the exact
+      // adopted ArtifactRef is known. The production settlement and wake
+      // paths remain unchanged.
+      writeFileSync(join(dirname(binary), "binding-id"), adopted.event.adoptedArtifactRefId);
+      writeFileSync(join(dirname(binary), "provider-release"), "admitted");
+      await Promise.all([...runtime.stageTurnTasks.values()]);
+      for (let i = 0; i < 100 && getWorkItem(runtime, work.id).stage !== "R2"; i++)
+        await Bun.sleep(10);
+      const completedRun = listRuns(runtime, work.id).find((member) =>
+        listRunEvents(runtime, member.id).some((event) =>
+          event.event.tag === "STAGE_STARTED" &&
+          "acceptedDecisionEventId" in event.event &&
+          event.event.acceptedDecisionEventId === recorded.id,
+        ),
+      );
+      if (completedRun === undefined) throw new TypeError("accepted settlement has no conformance Run");
+      const settled = getRun(runtime, completedRun.id);
+      const settlementHistory = listRunEvents(runtime, settled.id);
+      const completion = settlementHistory.find((event) => event.event.tag === "STAGE_COMPLETED");
+      const conformance = settlementHistory.find((event) => event.event.tag === "CONFORMANCE_PASSED");
+      const entry = settlementHistory.find((event) =>
+        event.event.tag === "STAGE_ENTRY_RECORDED" && event.event.cause.tag === "CONFORMANCE",
+      );
+      if (completion === undefined || conformance === undefined ||
+        entry?.event.tag !== "STAGE_ENTRY_RECORDED" || entry.event.cause.tag !== "CONFORMANCE")
+        throw new TypeError("productive terminal conformance did not commit its exact causal entry: " +
+          JSON.stringify({run: settled, eventTags: settlementHistory.map(e => e.event.tag)}));
+      const allBefore = listRuns(runtime, work.id);
+      const historyBefore = allBefore.flatMap((member) => listRunEvents(runtime, member.id));
+      const successorsFor = (events: readonly RunEvent[]) =>
+        events.filter((event) =>
+          event.event.tag === "STAGE_STARTED" &&
+          "entryEventId" in event.event &&
+          event.event.entryEventId === entry.id &&
+          event.event.initialEntry === true,
+        ).length;
+      const beforeRestartSuccessors = successorsFor(historyBefore);
+      const entryWasPending = !stageEntryIsConsumed(historyBefore, entry.id);
+      const settledStage = getWorkItem(runtime, work.id).stage;
+      if (beforeRestartSuccessors > 1)
+        throw new TypeError("live terminal settlement admitted duplicate next-stage Runs");
+      await stopCoordinatorScheduler(runtime);
+      await closeOrderDatabase(state, database);
+      databaseClosed = true;
+      const output = join(dirname(binary), "terminal-settlement-restart.json");
+      const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("probe") });
+      const port = probe.port;
+      await probe.stop(true);
+      const childSource = [
+        'const fs=await import("node:fs");',
+        'const server=await import("./src/daemon/server.ts");',
+        'const coordinator=await import("./src/daemon/coordinator.ts");',
+        'const store=await import("./src/daemon/run.ts");',
+        'const daemon=await server.startOrderDaemon(process.env);',
+        'const item=' + JSON.stringify(work.id) + ';',
+        'const entry=' + JSON.stringify(entry.id) + ';',
+        'const snapshot=()=>{const runs=store.listRuns(daemon.coordinator,item);',
+        'const history=runs.flatMap(run=>store.listRunEvents(daemon.coordinator,run.id));',
+        'return {stage:coordinator.getWorkItem(daemon.coordinator,item).stage,successors:history.filter(event=>event.event.tag==="STAGE_STARTED"&&"entryEventId" in event.event&&event.event.entryEventId===entry&&event.event.initialEntry===true).length};',
+        '};',
+        'try{const after=snapshot();await coordinator.runCoordinatorTick(daemon.coordinator);',
+        'const repeated=snapshot();fs.writeFileSync(' + JSON.stringify(output) +
+          ',JSON.stringify({after,repeated}));',
+        '}finally{await daemon.stop();}',
+      ].join("\n");
+      const child = Bun.spawn(["bun", "--eval", childSource], {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          PONTIVUS_ORDER_STATE_ROOT: state,
+          PONTIVUS_ORDER_OPENCODE_BIN: binary,
+          PONTIVUS_ORDER_BIND: "127.0.0.1:" + String(port),
+        },
+        stdout: "ignore",
+        stderr: "pipe",
+      });
+      const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+      if (code !== 0) throw new TypeError("fresh daemon after terminal conformance failed: " + stderr.slice(-3000));
+      const fresh = z.strictObject({
+        after: z.object({stage: z.string(), successors: z.number().int()}),
+        repeated: z.object({stage: z.string(), successors: z.number().int()}),
+      }).parse(JSON.parse(readFileSync(output, "utf8")));
+      const reopened = openOrderDatabase(state);
+      try {
+        const cold = createCoordinatorRuntime(reopened, state, process.env, runtime.config);
+        const persistedRuns = listRuns(cold, work.id);
+        const persisted = persistedRuns.flatMap((member) => listRunEvents(cold, member.id));
+        console.log(JSON.stringify(TerminalSettlementSchema.parse({
+          acceptedDecisionId: recorded.id,
+          conformanceRunId: completedRun.id,
+          settlementEntryId: entry.id,
+          settlementCompletionId: completion.id,
+          settlementProofId: conformance.id,
+          settledRunStatus: settled.status,
+          settledStage,
+          completionCount: settlementHistory.filter(e => e.event.tag === "STAGE_COMPLETED").length,
+          conformanceCount: settlementHistory.filter(e => e.event.tag === "CONFORMANCE_PASSED").length,
+          exactAcceptCount: historyBefore.filter(e =>
+            e.event.tag === "STAGE_DECISION_RECORDED" && e.event.decision.tag === "ACCEPT").length,
+          entryBindsCompletion: entry.event.cause.completionEventId === completion.id,
+          entryBindsConformance: entry.event.cause.conformanceEventId === conformance.id,
+          entryWasPending,
+          beforeRestartSuccessors,
+          afterRestartSuccessors: fresh.after.successors,
+          afterRepeatTickSuccessors: fresh.repeated.successors,
+          restoredStage: fresh.repeated.stage,
+          originalRunStillCompleted: getRun(cold, completedRun.id).status === "COMPLETED",
+          finalAcceptCount: persisted.filter(e =>
+            e.event.tag === "STAGE_DECISION_RECORDED" && e.event.decision.tag === "ACCEPT").length,
+          finalCompletionCount: persisted.filter(e => e.runId === completedRun.id &&
+            e.event.tag === "STAGE_COMPLETED").length,
+          finalConformanceCount: persisted.filter(e => e.runId === completedRun.id &&
+            e.event.tag === "CONFORMANCE_PASSED").length,
+          successorEntryConsumed: stageEntryIsConsumed(persisted, entry.id),
+        })));
+      } finally {
+        reopened.close();
+      }
+      return;
+    }
     let preRecoveryRunCount: number | null = null;
     let cancelledBeforeRecoveryNoEffect: boolean | null = null;
     let cancelledAfterRecoveryNoEffect: boolean | null = null;

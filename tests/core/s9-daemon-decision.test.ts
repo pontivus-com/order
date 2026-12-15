@@ -19,6 +19,7 @@ import type {
   ApiT03ScenarioOutput,
   DecisionScenarioOutput,
   ColdAcceptedOutput,
+  TerminalSettlementOutput,
   ShutdownAcceptedOutput,
   HumanLedR1Refusal,
   ReturnScenarioOutput,
@@ -115,6 +116,41 @@ describe("§9 operator stage decision at the daemon owner", () => {
       expect(refusal).toMatchObject({ unchanged: true });
       expect(refusal?.message).toBeTruthy();
     }
+  });
+});
+
+describe("§9 terminal conformance settlement and restart-safe stage advancement", () => {
+  it("commits accepted R1 completion, conformance and R2 entry together and admits only one successor after restart", () => {
+    const repository = createRepository();
+    const state = tempDir("order-s9-accepted-settlement-");
+    ensureFixtureDist();
+    const binary = createFakeOpenCode("stage-accepted-settlement");
+    const output = runScenario<TerminalSettlementOutput>(
+      "accept-linked",
+      [repository, state, binary, "change-v1", "CONFIRMED", "settlement-restart"],
+      providerEnvironment(binary, state),
+    );
+    expect(output.acceptedDecisionId).toMatch(/^event_/);
+    expect(output.conformanceRunId).toMatch(/^run_/);
+    expect(output.settlementEntryId).toMatch(/^event_/);
+    expect(output.settlementCompletionId).toMatch(/^event_/);
+    expect(output.settlementProofId).toMatch(/^event_/);
+    expect(output.settledRunStatus).toBe("COMPLETED");
+    expect(output.settledStage).toBe("R2");
+    expect(output.completionCount).toBe(1);
+    expect(output.conformanceCount).toBe(1);
+    expect(output.exactAcceptCount).toBe(1);
+    expect(output.entryBindsCompletion).toBe(true);
+    expect(output.entryBindsConformance).toBe(true);
+    expect(output.beforeRestartSuccessors).toBeLessThanOrEqual(1);
+    expect(output.afterRestartSuccessors).toBe(1);
+    expect(output.afterRepeatTickSuccessors).toBe(1);
+    expect(output.restoredStage).toBe("R2");
+    expect(output.originalRunStillCompleted).toBe(true);
+    expect(output.finalAcceptCount).toBe(1);
+    expect(output.finalCompletionCount).toBe(1);
+    expect(output.finalConformanceCount).toBe(1);
+    expect(output.successorEntryConsumed).toBe(true);
   });
 });
 

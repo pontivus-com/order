@@ -357,6 +357,7 @@ const server = Bun.serve({
       const delayedPrompt =
         ((mode === "stage-delay" || mode === "stage-complete-delay") &&
           text.includes("Order lifecycle stage:")) ||
+        (mode === "stage-accepted-settlement" && text.includes("Order lifecycle stage: R1")) ||
         (mode === "noop-delay" && text.includes("Order execution role: BUILDER"));
       if (delayedPrompt) {
         writeFileSync(join(own, "provider-started"), "started");
@@ -464,6 +465,16 @@ const server = Bun.serve({
           completion: { stage: "R1", outcome: "CONFIRMED" },
           artifactRefIds: bindingId.length === 0 ? [] : [bindingId],
         }]);
+      } else if (mode === "stage-accepted-settlement") {
+        if (text.includes("Order lifecycle stage: R1")) {
+          const artifactId = readFileSync(join(own, "binding-id"), "utf8").trim();
+          output = JSON.stringify([
+            {tag:"AGENT_MESSAGE_FINAL",text:"The selected Research output and human accepted outcome are verified.",evidence:[]},
+            {tag:"STAGE_COMPLETED",completion:{stage:"R1",outcome:"CONFIRMED"},artifactRefIds:[artifactId]},
+          ]);
+        } else {
+          output = '[{"tag":"AGENT_MESSAGE_FINAL","text":"Next-stage work remains awaiting review.","evidence":[]}]';
+        }
       } else if (mode === "stage-empty-output" || mode === "stage-complete-delay") {
         output = '[{"tag":"STAGE_COMPLETED","completion":{"stage":"R1","outcome":"CONFIRMED"},"artifactRefIds":[]}]';
       } else if (mode === "stage-plan-complete") {
