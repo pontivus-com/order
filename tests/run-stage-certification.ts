@@ -256,7 +256,7 @@ const matchedSeedPhase = mode === "--matched-arm-child" && process.argv[7] === "
 const matchedExecuting = mode === "--matched-arm-child" && process.argv[7] === "execute";
 if (
   mode === "--case" &&
-  (!caseId || !/^(?:OC-\d{2}|PV-[A-Z]+|F06-[A-Z]+)$/.test(caseId))
+  (!caseId || !/^(?:OC-\d{2}|PV-[A-Z0-9]+|F06-[A-Z]+)$/.test(caseId))
 )
   throw new Error("Exact required case identity required");
 const candidateSchema = z.strictObject({
