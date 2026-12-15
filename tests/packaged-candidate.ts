@@ -2,11 +2,14 @@
 // private exact Git-visible candidate, not the source checkout or a fake app.
 import { createHash } from "node:crypto";
 import {
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -240,9 +243,84 @@ export const command = (
   return result.stdout.trim();
 };
 
+// H06: the full required gate packages its clean, exact candidate once.
+// Each case receives independent writable files; no mutable inodes are shared.
+const packagedTemplatePath = (baseline: string, changedPaths: readonly string[]): string | null => {
+  const temp = process.env.TMPDIR;
+  return process.env.ORDER_REQUIRED_CANDIDATE_SHA === baseline &&
+    changedPaths.length === 0 && temp !== undefined && existsSync(temp)
+    ? join(realpathSync(temp), "order-package-template-" + baseline)
+    : null;
+};
+
+const copyPackageTree = (from: string, to: string): void => {
+  const copy = spawnSync("cp", ["-a", "--reflink=auto", from, to], { encoding: "utf8", timeout: 120_000 });
+  if (copy.status === 0) return;
+  if (existsSync(to)) rmSync(to, { recursive: true, force: true });
+  cpSync(from, to, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+};
+
+const verifyPackageTree = (root: string, commit: string): void => {
+  const installed = JSON.parse(readFileSync(join(root, "distribution/order/RELEASE.json"), "utf8"));
+  if (installed.gitCommit !== commit) throw new Error("cached package source commit differs");
+  const archive = readFileSync(join(root, "release/pontivus-order.tar.gz"));
+  const actual = sha256(archive).slice("sha256:".length);
+  const expected = readFileSync(join(root, "release/pontivus-order.tar.gz.sha256"), "utf8")
+    .trim().split(/\s+/)[0];
+  if (actual !== expected) throw new Error("cached package archive digest differs");
+};
+
+const retainPackageTemplate = (root: string, template: string, commit: string): void => {
+  if (existsSync(template)) {
+    if (lstatSync(template).isSymbolicLink()) throw new Error("package template must not be a symlink");
+    verifyPackageTree(template, commit);
+    return;
+  }
+  const temp = process.env.TMPDIR;
+  if (temp === undefined) throw new Error("required gate scratch is unavailable");
+  const staged = mkdtempSync(join(realpathSync(temp), "order-package-staged-"));
+  try {
+    copyPackageTree(join(root, "release"), join(staged, "release"));
+    copyPackageTree(join(root, "distribution"), join(staged, "distribution"));
+    verifyPackageTree(staged, commit);
+    renameSync(staged, template);
+  } finally {
+    if (existsSync(staged)) rmSync(staged, { recursive: true, force: true });
+  }
+};
+
+const restorePackageTemplate = (root: string, template: string, commit: string): string => {
+  if (lstatSync(template).isSymbolicLink()) throw new Error("package template must not be a symlink");
+  verifyPackageTree(template, commit);
+  if (existsSync(join(root, "release")) || existsSync(join(root, "distribution")))
+    throw new Error("case root already contains packaging output");
+  copyPackageTree(join(template, "release"), join(root, "release"));
+  copyPackageTree(join(template, "distribution"), join(root, "distribution"));
+  verifyPackageTree(root, commit);
+  const app = join(root, "distribution/order");
+  command(app, ["bun", "scripts/generate-authority-catalog.ts", "verify", app, commit]);
+  return app;
+};
+
 export const packageCandidate = async (root: string, source: string) => {
   const before = await captureCandidate(source);
   const baseline = await resolveHeadCommit(source);
+  const template = packagedTemplatePath(baseline, before.changedPaths);
+  const confirmSource = async (): Promise<void> => {
+    const after = await captureCandidate(source);
+    if (
+      (await resolveHeadCommit(source)) !== baseline ||
+      before.patchSha256 !== after.patchSha256 ||
+      canonicalJson(before.changedPaths) !== canonicalJson(after.changedPaths)
+    )
+      throw new Error("source candidate changed during packaging");
+  };
+  if (template !== null && existsSync(template)) {
+    const app = restorePackageTemplate(root, template, baseline);
+    await confirmSource();
+    return { app, sourceCommit: baseline, baseline,
+      patchSha256: before.patchSha256, changedPaths: before.changedPaths };
+  }
   const checkout = join(root, "candidate-source");
   if (existsSync(checkout))
     throw new Error("candidate root already contains a detached checkout");
@@ -274,13 +352,8 @@ export const packageCandidate = async (root: string, source: string) => {
       command(checkout, ["git", "rev-parse", "HEAD"]),
     );
     const app = buildDistribution(root, checkout, sourceCommit, true);
-    const after = await captureCandidate(source);
-    if (
-      (await resolveHeadCommit(source)) !== baseline ||
-      before.patchSha256 !== after.patchSha256 ||
-      canonicalJson(before.changedPaths) !== canonicalJson(after.changedPaths)
-    )
-      throw new Error("source candidate changed during packaging");
+    await confirmSource();
+    if (template !== null) retainPackageTemplate(root, template, sourceCommit);
     return {
       app,
       sourceCommit,
