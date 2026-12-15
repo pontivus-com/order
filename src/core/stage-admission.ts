@@ -239,15 +239,17 @@ export const unfinishedAcceptedStageDecision = (input: DraftHeadInput): RunEvent
   const unfinished = accepted.filter((decision) => {
     if (decision.event.tag !== "STAGE_DECISION_RECORDED" || decision.event.decision.tag !== "ACCEPT")
       throw new TypeError("accepted stage decision is not canonical");
+    const acceptedOutcomeEventId = decision.event.decision.outcomeEventId;
     const outcome = input.events.find(
       (event) =>
-        event.id === decision.event.decision.outcomeEventId &&
+        event.id === acceptedOutcomeEventId &&
         event.runId === decision.runId &&
         event.event.tag === "STAGE_OUTCOME_PROPOSED",
     );
     if (outcome?.event.tag !== "STAGE_OUTCOME_PROPOSED")
       throw new TypeError("accepted stage decision lacks its exact outcome");
     const target = decision.event.decision.target;
+    const acceptedCompletion = outcome.event.completion;
     const proposal =
       target.tag === "PROPOSAL"
         ? input.events.find(
@@ -285,7 +287,7 @@ export const unfinishedAcceptedStageDecision = (input: DraftHeadInput): RunEvent
       const admitted = admittedStageCompletion(input.workItemId, run, input.events);
       if (
         admitted === null ||
-        canonicalJson(admitted.completion) !== canonicalJson(outcome.event.completion) ||
+        canonicalJson(admitted.completion) !== canonicalJson(acceptedCompletion) ||
         entitledArtifactId === null ||
         admitted.artifactRefIds[0] !== entitledArtifactId
       )
