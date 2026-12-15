@@ -156,6 +156,30 @@ test.describe("rendered acceptance IA26 captures downstream Workbench", () => {
         const overflow = await page.evaluate(() =>
           Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth));
         expect(overflow, "the actual Workbench must not overflow the page").toBe(0);
+        if (view === "wide") {
+          const geometry = await page.getByRole("button", {
+            name: "Inspect QA / Verification", exact: true,
+          }).evaluate((button) => {
+            const cell = button.closest("li");
+            const label = button.querySelector(".order-workbench-rail-label");
+            const status = button.querySelector(".order-workbench-rail-status");
+            if (cell === null || label === null || status === null)
+              throw new TypeError("canonical QA rail anatomy is missing");
+            const parent = cell.getBoundingClientRect();
+            const inspected = button.getBoundingClientRect();
+            const name = label.getBoundingClientRect();
+            const subtitle = status.getBoundingClientRect();
+            return {
+              contained: inspected.left >= parent.left - 1 && inspected.right <= parent.right + 1 &&
+                name.left >= parent.left - 1 && name.right <= parent.right + 1 &&
+                subtitle.left >= parent.left - 1 && subtitle.right <= parent.right + 1,
+              verticalSeparation: subtitle.top >= name.bottom - 1,
+              readable: name.height >= 12 && subtitle.height >= 10,
+            };
+          });
+          expect(geometry, "current QA stage label and status must not overlap peer cells")
+            .toEqual({ contained: true, verticalSeparation: true, readable: true });
+        }
         for (const absent of ["Report finding", "Submit findings", "Record retest", "Accept candidate"]) {
           await expect(page.getByRole("button", { name: absent, exact: true })).toHaveCount(0);
         }

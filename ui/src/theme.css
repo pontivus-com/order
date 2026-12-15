@@ -413,8 +413,35 @@
   font-size: var(--font-size-sm);
   white-space: nowrap;
 }
-.order-workbench-rail-inspect {
+.order-workbench-rail .order-workbench-rail-inspect {
   min-height: var(--spacing-5);
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, auto) auto;
+  justify-content: stretch;
+  justify-items: center;
+  column-gap: var(--spacing-1);
+  row-gap: 0;
+}
+.order-workbench-rail-inspect .order-workbench-process-marker {
+  grid-column: 1;
+  grid-row: 1;
+}
+.order-workbench-rail-inspect .order-workbench-rail-label {
+  grid-column: 2;
+  grid-row: 1;
+  white-space: normal;
+  line-height: 1.1;
+  text-align: center;
+  overflow-wrap: normal;
+}
+.order-workbench-rail-inspect .order-workbench-rail-status:not([hidden]) {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  white-space: nowrap;
+  font-size: var(--font-size-xs);
+  line-height: 1.1;
 }
 /* Inspect and the direct command are siblings with independent accessible
    names, hit areas and focus order. The command keeps a readable verb. */
