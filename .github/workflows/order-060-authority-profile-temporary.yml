@@ -1,4 +1,4 @@
-name: Order 0.6.0 daemon-authority cost profiling (temporary)
+name: Order 0.6.0 F02 complete-family cost profiling (temporary)
 
 on:
   push:
@@ -48,7 +48,7 @@ jobs:
           test -z "$(git status --porcelain)"
           ln -s "$GITHUB_WORKSPACE/node_modules" node_modules
           echo "PROFILE_ROOT=$candidate" >> "$GITHUB_ENV"
-      - name: Profile non-F02 and non-Readiness owner cases
+      - name: Profile all nine F02 owner cases
         shell: bash
         run: |
           set -euo pipefail
@@ -57,10 +57,10 @@ jobs:
           test "$(bun --version)" = 1.4.4
           started="$(date +%s%3N)"
           set +e
-          timeout 165 node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t '^(?!.*U2-F02-)(?!.*U2-DEC06-READINESS-APPROVAL-).*' --reporter=verbose --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 > "$RUNNER_TEMP/owner-profile.log" 2>&1
+          timeout 155 node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t 'U2-F02-' --reporter=verbose --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 > "$RUNNER_TEMP/owner-profile.log" 2>&1
           status="$?"
           set -e
-          echo "H06_NONPREFIX_PROFILE elapsed_ms=$(( $(date +%s%3N) - started )) exit=$status cap_s=165"
+          echo "H06_F02_FAMILY_PROFILE elapsed_ms=$(( $(date +%s%3N) - started )) exit=$status cap_s=155"
           sed -n '1,220p' "$RUNNER_TEMP/owner-profile.log"
           tail -n 70 "$RUNNER_TEMP/owner-profile.log"
           # Timeout is an explicitly measured incomplete profile, not PASS.
