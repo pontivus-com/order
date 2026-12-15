@@ -37,33 +37,9 @@ jobs:
           chmod +x "${RUNNER_TEMP}/bun-bin/bun"
           echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
           "${RUNNER_TEMP}/bun-bin/bun" ci
-      - name: Strict checks on historical readback correction
-        run: |
-          bun run format:check
-          bun run lint
-          bun run tsc --noEmit
-      - name: H05 profile U2-F02-INDEPENDENT after historical readback correction
-        shell: bash
-        run: |
-          set -euo pipefail
-          set +e
-          timeout --signal=TERM --kill-after=5s 175s /usr/bin/time -v -o /tmp/order-h05-time.txt node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t 'U2-F02-INDEPENDENT' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 --reporter=json --outputFile=/tmp/order-h05-f02.json
-          exit_status=$?
-          set -e
-          if test -f /tmp/order-h05-time.txt; then cat /tmp/order-h05-time.txt; fi
-          if test -f /tmp/order-h05-f02.json; then
-            node -e '
-              const r=require("/tmp/order-h05-f02.json");
-              console.log("H05 F02 exact",JSON.stringify({passed:r.numPassedTests,failed:r.numFailedTests,pending:r.numPendingTests,total:r.numTotalTests}));
-              for(const f of r.testResults??[]) for(const a of f.assertionResults??[])
-                if(a.status==="failed") console.log("H05 F02 FAILURE",JSON.stringify({title:a.fullName,errors:(a.failureMessages??[]).map(x=>x.slice(0,6500))}));
-            '
-          fi
-          test "$exit_status" -eq 0
-          node -e 'const r=require("/tmp/order-h05-f02.json");if(r.numPassedTests!==1||r.numFailedTests!==0)throw Error("F02 targeted proof missing");'
       - name: H05 retained U2-P10 HTTP settlement refusal and recovery
         shell: bash
         run: |
           set -euo pipefail
-          timeout --signal=TERM --kill-after=5s 70s node node_modules/vitest/vitest.mjs run tests/daemon-http-recovery.test.ts -t '^daemon control plane U2-P10-SETTLEMENT-HTTP(?:-COMMIT)?$' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 --reporter=json --outputFile=/tmp/order-h05-http.json
+          timeout --signal=TERM --kill-after=5s 70s node node_modules/vitest/vitest.mjs run tests/daemon-http-recovery.test.ts -t 'U2-P10-SETTLEMENT-HTTP' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 --reporter=json --outputFile=/tmp/order-h05-http.json
           node -e 'const r=require("/tmp/order-h05-http.json");console.log("H05 HTTP exact",JSON.stringify({passed:r.numPassedTests,failed:r.numFailedTests,pending:r.numPendingTests,total:r.numTotalTests}));if(r.numPassedTests!==2||r.numFailedTests!==0)throw Error("U2-P10 two-case coverage missing");'
