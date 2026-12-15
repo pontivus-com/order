@@ -1,4 +1,4 @@
-# Temporary H05 focused conformance resolver measurement; remove after evidence.
+# Temporary H05 focused conformance resolver measurement after strict formatter repair; remove after evidence.
 name: Order H05 invocation-local conformance memo qualification
 on:
   push:

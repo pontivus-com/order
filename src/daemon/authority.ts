@@ -891,7 +891,14 @@ const resolveStageConformanceStateWithMemo = async (
     if (exactOutput === null) throw error;
     // Invalid declarations cannot seed a downstream stage. Re-resolve only
     // the governing context without the rejected output and return its owner.
-    const withoutOutput = await resolveStageContextStateWithMemo(runtime, workItem, stage, materializeArtifacts, memo, null);
+    const withoutOutput = await resolveStageContextStateWithMemo(
+      runtime,
+      workItem,
+      stage,
+      materializeArtifacts,
+      memo,
+      null,
+    );
     return {
       context: withoutOutput.context,
       outputs: [],
