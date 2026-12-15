@@ -44,20 +44,23 @@ jobs:
           bun run tsc --noEmit
       - name: Existing candidate build
         run: node node_modules/vite/bin/vite.js build
-      - name: L-11 actual HTTP candidate copy and finishing Drive guard
-        run: |
-          node node_modules/vitest/vitest.mjs run tests/daemon-http-recovery.test.ts \
-            -t '^daemon control plane(?: > | )API-T05 enforces disjoint Resume and isolated candidate inspection over HTTP$' \
-            --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
-      - name: L-10 model CAS positive and negative
+      - name: L-10 model CAS, exact Project settings authority
         run: |
           node node_modules/vitest/vitest.mjs run tests/daemon-settings.test.ts \
-            -t '^daemon control plane(?: > | )saves a modelSelection edit with a fresh whole-config SHA and fails closed on a stale hash$' \
+            -t '^settings model-selection persistence \(D06\.1\)(?: > | )saves a modelSelection edit with a fresh whole-config SHA and fails closed on a stale hash$' \
             --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
-      - name: Install pinned Chromium
-        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
-      - name: L-10 rendered Project model Save identity and readback
+      - name: L-10 R3 admitted artifact and linked conformance
         run: |
-          node node_modules/vitest/vitest.mjs run tests/workbench-browser.test.ts \
-            -t '^U2 reported Workbench browser regressions(?: > | )V-UAT-06 reconciles exact Project model Save before the next whole-document CAS$' \
+          node node_modules/vitest/vitest.mjs run tests/daemon-lifecycle.test.ts \
+            -t '^daemon control plane(?: > | )offers the exact unchanged R3 accepted artifact and refuses stale bytes$' \
+            --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+      - name: L-10 real HTTP exact consent receipt and refusal
+        run: |
+          node node_modules/vitest/vitest.mjs run tests/daemon-http-recovery.test.ts \
+            -t '^daemon control plane(?: > | )API-T02 enforces exact proposal consent and discard over HTTP$' \
+            --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+      - name: L-10 signed REVIEWER Drive and V0-V7 completion
+        run: |
+          node node_modules/vitest/vitest.mjs run tests/daemon-execution.test.ts \
+            -t '^daemon control plane(?: > | )executes sign-off through BUILDER, one REMEDIATOR, final REVIEWER V0-V7, and aggregate completion$' \
             --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
