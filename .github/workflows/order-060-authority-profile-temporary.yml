@@ -1,4 +1,4 @@
-name: Order 0.6.0 F02 mandatory-prefix qualification (temporary)
+name: Order 0.6.0 complete daemon-authority qualification (temporary)
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 jobs:
   measure:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 11
     env:
       CI: "1"
     steps:
@@ -48,7 +48,7 @@ jobs:
           test -z "$(git status --porcelain)"
           ln -s "$GITHUB_WORKSPACE/node_modules" node_modules
           echo "PROFILE_ROOT=$candidate" >> "$GITHUB_ENV"
-      - name: Verify mandatory PLAN/R3 provider evidence and isolation
+      - name: Measure complete 55-case daemon-authority owner against publishable tree
         shell: bash
         run: |
           set -euo pipefail
@@ -58,12 +58,21 @@ jobs:
           node node_modules/typescript/bin/tsc --noEmit
           started="$(date +%s%3N)"
           set +e
-          timeout 85 node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t 'U2-F02-MANDATORY-QUESTIONS$' --reporter=verbose --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 > "$RUNNER_TEMP/owner-profile.log" 2>&1
-          status="$?"
-          set -e
-          echo "H06_F02_MANDATORY_FOCUSED elapsed_ms=$(( $(date +%s%3N) - started )) exit=$status cap_s=85"
-          sed -n '1,220p' "$RUNNER_TEMP/owner-profile.log"
-          tail -n 70 "$RUNNER_TEMP/owner-profile.log"
-          # Timeout is an explicitly measured incomplete profile, not PASS.
-          if test "$status" -eq 124; then echo "PROFILE_INCOMPLETE: no acceptance claim"; fi
+          timeout 480 node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts --reporter=verbose --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 > "$RUNNER_TEMP/owner-profile.log" 2>&1 &
+          pid="$!"
+          peak=0
+          while kill -0 "$pid" 2>/dev/null; do
+            rss="$(ps -eo pid=,ppid=,rss= | awk -v root="$pid" '{p[$1]=$2;m[$1]=$3} END{a[root]=1;for(i=0;i<20;i++){for(k in p)if(a[p[k]])a[k]=1}for(k in a)s+=m[k];print s+0}')"
+            if (( rss > peak )); then peak="$rss"; fi
+            sleep 0.5
+          done
+          if wait "$pid"; then status=0; else status="$?"; fi
+          elapsed=$(( $(date +%s%3N) - started ))
+          echo "H06_COMPLETE_OWNER elapsed_ms=$elapsed peak_tree_rss_kib=$peak exit=$status cap_s=480 node=$(node --version) bun=$(bun --version) sampler_ms=500"
+          grep -E 'Test Files|Tests |Duration' "$RUNNER_TEMP/owner-profile.log" | tail -n 12 || true
+          if test "$status" -ne 0; then tail -n 140 "$RUNNER_TEMP/owner-profile.log"; fi
           test "$status" -eq 0
+          grep -Eq '55 passed' "$RUNNER_TEMP/owner-profile.log"
+          ! grep -Eq '[0-9]+ skipped' "$RUNNER_TEMP/owner-profile.log"
+          test "$(git rev-parse HEAD^)" = "$GITHUB_SHA"
+          test "$(git show --format= --name-status HEAD)" = "$(printf 'D\t.github/workflows/order-060-authority-profile-temporary.yml')"
