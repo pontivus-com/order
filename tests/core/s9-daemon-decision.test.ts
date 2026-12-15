@@ -143,7 +143,10 @@ describe("§9 terminal conformance settlement and restart-safe stage advancement
     expect(output.entryBindsCompletion).toBe(true);
     expect(output.entryBindsConformance).toBe(true);
     expect(output.beforeRestartSuccessors).toBeLessThanOrEqual(1);
-    expect(output.afterRestartSuccessors).toBe(1);
+    // The readiness-gated startup may retain the committed entry until the
+    // next coordinator tick; either path must admit precisely one successor.
+    expect(output.afterRestartSuccessors).toBeLessThanOrEqual(1);
+    if (output.afterRestartSuccessors === 0) expect(output.entryWasPending).toBe(true);
     expect(output.afterRepeatTickSuccessors).toBe(1);
     expect(output.restoredStage).toBe("R2");
     expect(output.originalRunStillCompleted).toBe(true);
