@@ -63,7 +63,7 @@ import {
 } from "../../src/shell/agent-instructions-config.ts";
 import { buildOrderConfig, writeOrderConfig } from "../../src/shell/config.ts";
 import { resolveHeadCommit } from "../../src/shell/repository.ts";
-import { claimStateRootCustody, newRunId, nowIsoDateTime, sha256Text } from "../../src/shell/runtime.ts";
+import { claimStateRootCustody, newRunEventId, newRunId, nowIsoDateTime, sha256Text } from "../../src/shell/runtime.ts";
 import {
   closeOrderDatabase,
   openOrderDatabase,
@@ -425,7 +425,15 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
     };
     bind(run);
     const append = (payload: RunEventPayload): RunEvent => appendRunEvent(runtime, run.id, payload);
-    append({ tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: run.contextHash });
+    const initialStartId = newRunEventId();
+    appendRunEvent(runtime, run.id, {
+      tag: "STAGE_STARTED",
+      stage: "R1",
+      mode: "INTERACTIVE",
+      contextHash: run.contextHash,
+      entryEventId: initialStartId,
+      initialEntry: true,
+    }, initialStartId);
     const initialDraft = append({
       tag: "ARTIFACT_PROPOSAL_CREATED",
       targetPath: target,
@@ -470,6 +478,8 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
       mode: "INTERACTIVE",
       contextHash: run.contextHash,
       continuedFromRunId: prior.id,
+      entryEventId: initialStartId,
+      initialEntry: false,
     });
     append({
       tag: "AGENT_MESSAGE_FINAL",
