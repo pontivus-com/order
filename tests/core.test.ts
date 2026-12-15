@@ -4343,7 +4343,7 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(proposalDecisionMatchesPhase(adopting, started.id, "ADOPTION_IN_PROGRESS")).toBe(false);
     expect(stageRunInputIsAdmitted(run, intentHistory, null)).toBe(false);
     expect(stageRunCancellationIsAdmitted(run, intentHistory)).toBe(false);
-    expect(authorityReturnIsAdmitted(owner, [run], adopting, {tag:"OPEN"}, false)).toBe(false);
+    expect(authorityReturnIsAdmitted(owner, [run], adopting, {tag:"OPEN"}, false, decisionInput(intentHistory))).toBe(false);
     expect(authorityReturnIsAdmitted(owner, [run], adopting, {tag:"OPEN"}, false, decisionInput(intentHistory))).toBe(false);
 
     const disposition = RunEventSchema.parse({
@@ -4359,7 +4359,7 @@ describe("closed Workbench workflow-state kernel", () => {
       },
     });
     expect(stageRunCancellationIsAdmitted(run, [started, proposal, disposition])).toBe(true);
-    expect(authorityReturnIsAdmitted(owner, [run], deriveProposalDecision(decisionInput([started, proposal, disposition])), { tag: "OPEN" }, false)).toBe(true);
+    expect(authorityReturnIsAdmitted(owner, [run], deriveProposalDecision(decisionInput([started, proposal, disposition])), { tag: "OPEN" }, false, decisionInput([started, proposal, disposition]))).toBe(true);
   });
 
   it("P0 ACCEPT cannot race a pending stage Save", () => {

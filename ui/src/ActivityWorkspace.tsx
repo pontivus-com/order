@@ -330,7 +330,7 @@ export const StageDecisionRegion = ({
     );
   const receiptStatus =
     acceptedReceipt !== null ? (
-      <WorkbenchStatus tone="success" label="Stage accepted" />
+      <WorkbenchStatus tone="success" label={recordedLabel ?? "Stage accepted · conformance pending"} />
     ) : returnReceipt !== null ? (
       <WorkbenchStatus tone="warning" label="Return recorded" />
     ) : recordedLabel !== null ? (
