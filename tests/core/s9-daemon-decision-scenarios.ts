@@ -126,6 +126,27 @@ const ShutdownAcceptedSchema = z.strictObject({
 });
 export type ShutdownAcceptedOutput = z.infer<typeof ShutdownAcceptedSchema>;
 
+// P0-03: fresh-process cold recovery is observed through the actual daemon,
+// SQLite and causal events, not the in-process continuation seam.
+const ColdAcceptedSchema = z.strictObject({
+  boundary: z.enum(["DECISION_COMMITTED", "ADOPTED"]),
+  preRestartRunCount: z.number().int(),
+  acceptedDecisionId: z.string(),
+  beforeBootLinkedCount: z.number().int(),
+  afterTickLinkedCount: z.number().int(),
+  afterRepeatLinkedCount: z.number().int(),
+  persistedLinkedCount: z.number().int(),
+  persistedAcceptCount: z.number().int(),
+  adoptedCount: z.number().int(),
+  predecessorRetired: z.boolean(),
+  linkedPredecessorId: z.string().nullable(),
+  linkedDecisionId: z.string().nullable(),
+  stage: z.string(),
+  fabricatedCompletion: z.boolean(),
+  outputBytes: z.string(),
+});
+export type ColdAcceptedOutput = z.infer<typeof ColdAcceptedSchema>;
+
 const HumanLedR1RefusalSchema = z.strictObject({
   schemaId: z.enum(["change-v1", "change-v2", "defect-v1", "defect-v2"]),
   attemptedOutcome: z.enum(["DISPROVEN", "DUPLICATE", "ALREADY_SATISFIED"]),
@@ -295,7 +316,8 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
   const binary = requireArg(args, 2);
   const schemaId = z.enum(["change-v1", "change-v2", "defect-v1", "defect-v2"]).parse(args[3] ?? "change-v1");
   const outcome = z.enum(["CONFIRMED", "DISPROVEN", "DUPLICATE", "ALREADY_SATISFIED"]).parse(args[4] ?? "CONFIRMED");
-  if (args[5] === "shutdown") claimStateRootCustody(state);
+  const coldRestart = args[5] === "decision-cold" || args[5] === "adopted-cold";
+  if (args[5] === "shutdown" || coldRestart) claimStateRootCustody(state);
   const { database, runtime } = openRuntime(repository, state, binary);
   let databaseClosed = false;
   try {
@@ -483,7 +505,11 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
       },
     });
     const boundary = z.enum(["DECISION_COMMITTED", "ADOPTED"]).nullable().parse(
-      args[5] === "decision-crash" ? "DECISION_COMMITTED" : args[5] === "adopted-crash" ? "ADOPTED" : null,
+      args[5] === "decision-crash" || args[5] === "decision-cold"
+        ? "DECISION_COMMITTED"
+        : args[5] === "adopted-crash" || args[5] === "adopted-cold"
+          ? "ADOPTED"
+          : null,
     );
     // This is the actual transactional ACCEPT writer, deliberately stopped at
     // its existing injected continuation seam to model a crash after consent.
@@ -494,6 +520,97 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
     let preRecoveryRunCount: number | null = null;
     let cancelledBeforeRecoveryNoEffect: boolean | null = null;
     let cancelledAfterRecoveryNoEffect: boolean | null = null;
+    if (coldRestart && boundary !== null) {
+      if (boundary === "ADOPTED") await adoptArtifactProposalUnlocked(runtime, draft.id, false, recorded.id);
+      const preRestartRunCount = listRuns(runtime, work.id).length;
+      if (preRestartRunCount !== 2)
+        throw new TypeError("fresh-process recovery began with an unentitled conformance Run");
+      await closeOrderDatabase(state, database);
+      databaseClosed = true;
+      const output = join(dirname(binary), "cold-accepted-" + args[5] + ".json");
+      const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("probe") });
+      const port = probe.port;
+      await probe.stop(true);
+      const childSource = [
+        'const fs=await import("node:fs");',
+        'const server=await import("./src/daemon/server.ts");',
+        'const coordinator=await import("./src/daemon/coordinator.ts");',
+        'const store=await import("./src/daemon/run.ts");',
+        'const daemon=await server.startOrderDaemon(process.env);',
+        'const workId=' + JSON.stringify(work.id) + ';',
+        'const decisionId=' + JSON.stringify(recorded.id) + ';',
+        'const output=' + JSON.stringify(output) + ';',
+        'const snapshot=()=>{',
+        'const runs=store.listRuns(daemon.coordinator,workId);',
+        'const events=runs.flatMap(run=>store.listRunEvents(daemon.coordinator,run.id));',
+        'const linked=events.filter(event=>event.event.tag==="STAGE_STARTED"&&"acceptedDecisionEventId" in event.event&&event.event.acceptedDecisionEventId===decisionId);',
+        'return {runs,events,linked};',
+        '};',
+        'try{',
+        'const before=snapshot();',
+        'if(before.linked.length===0) await coordinator.runCoordinatorTick(daemon.coordinator);',
+        'let after=snapshot();',
+        'for(let i=0;i<100&&after.linked.length===0;i++){await Bun.sleep(20);after=snapshot();}',
+        'await coordinator.runCoordinatorTick(daemon.coordinator);',
+        'const repeated=snapshot();',
+        'fs.writeFileSync(output,JSON.stringify({beforeBootLinkedCount:before.linked.length,afterTickLinkedCount:after.linked.length,afterRepeatLinkedCount:repeated.linked.length}));',
+        '}finally{await daemon.stop();}',
+      ].join("\n");
+      const child = Bun.spawn(["bun", "--eval", childSource], {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          PONTIVUS_ORDER_STATE_ROOT: state,
+          PONTIVUS_ORDER_OPENCODE_BIN: binary,
+          PONTIVUS_ORDER_BIND: "127.0.0.1:" + String(port),
+        },
+        stdout: "ignore",
+        stderr: "pipe",
+      });
+      const [exitCode, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+      if (exitCode !== 0) throw new TypeError("fresh-process ACCEPT recovery failed: " + stderr.slice(-2500));
+      const observation = z.strictObject({
+        beforeBootLinkedCount: z.number().int(),
+        afterTickLinkedCount: z.number().int(),
+        afterRepeatLinkedCount: z.number().int(),
+      }).parse(JSON.parse(readFileSync(output, "utf8")));
+      const reopened = openOrderDatabase(state);
+      try {
+        const coldRuntime = createCoordinatorRuntime(reopened, state, process.env, runtime.config);
+        const runs = listRuns(coldRuntime, work.id);
+        const history = runs.flatMap((member) => listRunEvents(coldRuntime, member.id));
+        const linked = history.filter((event) =>
+          event.event.tag === "STAGE_STARTED" &&
+          "acceptedDecisionEventId" in event.event &&
+          event.event.acceptedDecisionEventId === recorded.id,
+        );
+        const link = linked[0]?.event;
+        console.log(JSON.stringify(ColdAcceptedSchema.parse({
+          boundary,
+          preRestartRunCount,
+          acceptedDecisionId: recorded.id,
+          ...observation,
+          persistedLinkedCount: linked.length,
+          persistedAcceptCount: history.filter((event) =>
+            event.event.tag === "STAGE_DECISION_RECORDED" && event.event.decision.tag === "ACCEPT").length,
+          adoptedCount: history.filter((event) =>
+            event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+            event.event.disposition === "ADOPTED" &&
+            event.event.proposalEventId === draft.id).length,
+          predecessorRetired: getRun(coldRuntime, run.id).status === "CANCELLED",
+          linkedPredecessorId: link?.tag === "STAGE_STARTED" ? link.continuedFromRunId ?? null : null,
+          linkedDecisionId: link?.tag === "STAGE_STARTED" &&
+            "acceptedDecisionEventId" in link ? link.acceptedDecisionEventId ?? null : null,
+          stage: getWorkItem(coldRuntime, work.id).stage,
+          fabricatedCompletion: history.some((event) =>
+            event.event.tag === "STAGE_COMPLETED" || event.event.tag === "CONFORMANCE_PASSED"),
+          outputBytes: readFileSync(join(repository, target), "utf8"),
+        })));
+      } finally {
+        reopened.close();
+      }
+      return;
+    }
     if (boundary !== null) {
       if (boundary === "ADOPTED") await adoptArtifactProposalUnlocked(runtime, draft.id, false, recorded.id);
       preRecoveryRunCount = listRuns(runtime, work.id).length;

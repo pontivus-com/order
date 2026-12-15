@@ -18,6 +18,7 @@ import { createFakeOpenCode } from "../ready-provider.ts";
 import type {
   ApiT03ScenarioOutput,
   DecisionScenarioOutput,
+  ColdAcceptedOutput,
   ShutdownAcceptedOutput,
   HumanLedR1Refusal,
   ReturnScenarioOutput,
@@ -118,6 +119,36 @@ describe("§9 operator stage decision at the daemon owner", () => {
 });
 
 describe("§9 accepted-conformance interruption and recovery", () => {
+  it.each([
+    ["decision-cold", "DECISION_COMMITTED"],
+    ["adopted-cold", "ADOPTED"],
+  ] as const)("restarts a fresh daemon after %s and retains one entitled conformance Run", (boundary, phase) => {
+    const repository = createRepository();
+    const state = tempDir("order-s9-accepted-cold-");
+    const binary = createFakeOpenCode("stage-delay");
+    ensureFixtureDist();
+    const output = runScenario<ColdAcceptedOutput>(
+      "accept-linked",
+      [repository, state, binary, "change-v1", "CONFIRMED", boundary],
+      providerEnvironment(binary, state),
+    );
+    expect(output.boundary).toBe(phase);
+    expect(output.preRestartRunCount).toBe(2);
+    expect(output.acceptedDecisionId).toMatch(/^event_/);
+    expect(output.beforeBootLinkedCount).toBeLessThanOrEqual(1);
+    expect(output.afterTickLinkedCount).toBe(1);
+    expect(output.afterRepeatLinkedCount).toBe(1);
+    expect(output.persistedLinkedCount).toBe(1);
+    expect(output.persistedAcceptCount).toBe(1);
+    expect(output.adoptedCount).toBe(1);
+    expect(output.predecessorRetired).toBe(true);
+    expect(output.linkedPredecessorId).toMatch(/^run_/);
+    expect(output.linkedDecisionId).toBe(output.acceptedDecisionId);
+    expect(output.stage).toBe("R1");
+    expect(output.fabricatedCompletion).toBe(false);
+    expect(output.outputBytes).toBe("# R1 accepted\n");
+  });
+
   it("retains the exact ACCEPT across a fresh daemon process after provider retirement", () => {
     const repository = createRepository();
     const state = tempDir("order-s9-accepted-shutdown-");
