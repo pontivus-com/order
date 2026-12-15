@@ -4416,6 +4416,25 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(() => unfinishedAcceptedStageDecision({
       ...input, events: [started, outcome, accepted, forgedEntry],
     })).toThrow(/differs from its predecessor/);
+    // A newer Run row missing its causal Start cannot erase an earlier ACCEPT.
+    // Ordinary historical no-Start rows without ACCEPT retain their old admission.
+    const missingStart = RunSchema.parse({
+      ...conformance,
+      id: "run_45454545-4545-4454-8454-454545454545",
+      attempt: 3,
+      status: "CANCELLED",
+      endedAt: "2026-11-11T03:34:00.000Z",
+    });
+    expect(() => unfinishedAcceptedStageDecision({
+      ...input,
+      runs: [original, conformance, missingStart],
+    })).toThrow(/latest STAGE Run lacks its start in accepted conformance history/);
+    expect(unfinishedAcceptedStageDecision({
+      workItemId: owner.id,
+      stage: "R1",
+      runs: [missingStart],
+      events: [],
+    })).toBeNull();
     // One independent Run must never supersede unfinished ACCEPT, regardless
     // of its persisted terminal/active status. The same causal entry is used
     // for every status: status cannot become a substitute for accepted lineage.

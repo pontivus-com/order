@@ -168,7 +168,20 @@ export const unfinishedAcceptedStageDecision = (input: DraftHeadInput): RunEvent
       return own.length === 0 ? [] : [[run.id, own[0]!] as const];
     }),
   );
-  if (!starts.has(latest.id)) return null;
+  if (!starts.has(latest.id)) {
+    // A historical Run without STAGE_STARTED cannot displace durable consent.
+    // Missing causal evidence fails closed rather than creating new Start authority.
+    if (
+      input.events.some(
+        (event) =>
+          byId.has(event.runId) &&
+          event.event.tag === "STAGE_DECISION_RECORDED" &&
+          event.event.decision.tag === "ACCEPT",
+      )
+    )
+      throw new TypeError("latest STAGE Run lacks its start in accepted conformance history");
+    return null;
+  }
   const entryFor = (runId: RunId, seen: Set<RunId> = new Set()): RunEventId => {
     if (seen.has(runId)) throw new TypeError("cyclic accepted stage entry lineage");
     seen.add(runId);
