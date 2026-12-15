@@ -579,6 +579,15 @@
     {
       "id": "SURF-STEP-R3-001",
       "interactionClass": "review",
+      "stateInteractionClasses": {
+        "required-input": "dialogue"
+      },
+      "stateSelections": {
+        "ready": {
+          "current": "Approval",
+          "selected": "Readiness review"
+        }
+      },
       "source": "reference-atlas.html",
       "selector": "[data-surf=\"SURF-STEP-R3-001\"]",
       "captureScope": "full-workbench",
@@ -636,6 +645,17 @@
     {
       "id": "SURF-STEP-EXEC-001",
       "interactionClass": "master",
+      "stateSelections": {
+        "validation-recorded": {
+          "current": "Acceptance",
+          "selected": "Implementation"
+        }
+      },
+      "stateRequiredQueries": {
+        "validation-recorded": {
+          "attempt": ["builder-1", "reviewer-2"]
+        }
+      },
       "source": "reference-atlas.html",
       "selector": "[data-surf=\"SURF-STEP-EXEC-001\"]",
       "captureScope": "full-workbench",
@@ -711,6 +731,14 @@
     {
       "id": "SURF-STEP-COMPLETE-001",
       "interactionClass": "result",
+      "stateRequiredQueries": {
+        "verified-result": {
+          "kind": ["INVESTIGATION", "AUDIT"]
+        },
+        "linked-remediation": {
+          "kind": ["INVESTIGATION", "AUDIT"]
+        }
+      },
       "source": "reference-atlas.html",
       "selector": "[data-surf=\"SURF-STEP-COMPLETE-001\"]",
       "captureScope": "full-workbench",
@@ -946,6 +974,17 @@
     {
       "id": "SURF-MAT-EXEC-TASK-001",
       "interactionClass": "master",
+      "stateSelections": {
+        "validation-recorded": {
+          "current": "Acceptance",
+          "selected": "Implementation"
+        }
+      },
+      "stateRequiredQueries": {
+        "validation-recorded": {
+          "attempt": ["builder-1", "reviewer-2"]
+        }
+      },
       "source": "reference-atlas.html",
       "selector": "[data-surf=\"SURF-MAT-EXEC-TASK-001\"]",
       "captureScope": "full-workbench",
