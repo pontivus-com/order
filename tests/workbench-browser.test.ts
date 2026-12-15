@@ -1844,6 +1844,69 @@ describe("U2 reported Workbench browser regressions", () => {
     } finally { /* shared page released in afterAll */ }
   });
 
+  it("V-UAT-06 reconciles exact Project model Save before the next whole-document CAS", async () => {
+    const { page, errors } = await openPage();
+    const { config, instructions } = configurationFixture();
+    const models = [
+      { providerID: "opencode", id: "model-a" },
+      { providerID: "opencode", id: "model-b" },
+    ];
+    let current = instructions;
+    let currentSha = configHash(current);
+    const writes: Array<{ expectedSha256: string; configuration: AgentInstructionsConfigV3 }> = [];
+    let projectReads = 0;
+    try {
+      await page.route("**/api/**", async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        const endpoint = url.pathname;
+        let body: unknown = commonResponse(endpoint, "order");
+        if (endpoint === "/api/settings/config") body = { config, sha256: sha };
+        else if (endpoint === "/api/settings/models") body = models;
+        else if (endpoint === "/api/settings/agent-instructions") {
+          if (request.method() === "PUT") {
+            const input = AgentInstructionsV3PutSchema.parse(request.postDataJSON());
+            expect(input.expectedSha256).toBe(currentSha);
+            writes.push(input);
+            current = input.configuration;
+            currentSha = configHash(current);
+          } else if (url.searchParams.has("projectId")) {
+            expect(url.searchParams.get("projectId")).toBe("order");
+            expect(url.searchParams.get("repositoryRoot")).toBe("/tmp/order");
+            projectReads += 1;
+          }
+          body = { configuration: current, sha256: currentSha };
+        } else if (request.method() !== "GET") {
+          throw new Error("Unexpected mutation " + endpoint);
+        }
+        await route.fulfill({ json: body });
+      });
+      await page.goto(baseUrl + "/projects/configuration/models?project=order");
+      const model = page.getByTestId("settings-model").getByRole("combobox");
+      const save = page.getByRole("button", { name: "Save model", exact: true });
+      const choose = async (name: string) => {
+        await model.click();
+        await page.getByRole("option", { name, exact: true }).click();
+      };
+      await choose("opencode/model-b");
+      await expect.poll(() => save.isEnabled()).toBe(true);
+      await save.click();
+      await expect.poll(() => writes.length).toBe(1);
+      await page.getByText("Project default saved", { exact: true }).waitFor();
+      expect(projectReads).toBeGreaterThanOrEqual(2);
+      expect(current.projectSettings.find(row => row.projectId === "order")?.defaultModel).toEqual(models[1]);
+
+      await choose("opencode/model-a");
+      await expect.poll(() => save.isEnabled()).toBe(true);
+      await save.click();
+      await expect.poll(() => writes.length).toBe(2);
+      await page.getByText("Project default saved", { exact: true }).waitFor();
+      expect(writes[1]?.expectedSha256).toBe(configHash(writes[0]!.configuration));
+      expect(current.projectSettings.find(row => row.projectId === "order")?.defaultModel).toEqual(models[0]);
+      expect(errors).toEqual([]);
+    } finally { /* shared page released in afterAll */ }
+  });
+
   it("V-UAT-06 delays model Save while the provider readiness read owns account control", async () => {
     const { page, errors } = await openPage();
     const { config, instructions, instructionSha } = configurationFixture();

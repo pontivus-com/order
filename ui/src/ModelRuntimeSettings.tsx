@@ -140,25 +140,6 @@ export const ModelRuntimeSettings = ({
   const [uncertain, setUncertain] = useState(false);
   const [saved, setSaved] = useState(false);
 
-  useEffect(() => {
-    if (state === null) return;
-    if (loadedSha === null) {
-      setLoadedSelection(configuredKey);
-      setSelection(configuredKey);
-      setLoadedSha(state.sha256);
-      return;
-    }
-    if (state.sha256 === loadedSha) return;
-    if (selection !== loadedSelection || conflict) {
-      // An observation must never silently rebase a dirty selection.
-      setConflict(true);
-      return;
-    }
-    setLoadedSelection(configuredKey);
-    setSelection(configuredKey);
-    setLoadedSha(state.sha256);
-  }, [state, configuredKey, loadedSha, loadedSelection, selection, conflict]);
-
   const updateModel = useMutation({
     mutationFn: async () => {
       if (
@@ -189,13 +170,29 @@ export const ModelRuntimeSettings = ({
         setConflict(true);
         return;
       }
+      // The whole-document PUT response is not the Project-scoped readiness
+      // observation. Re-read that exact Project/root before advancing its local
+      // edit baseline; otherwise the former SHA can rebase a successful Save.
+      const observed = await stateQuery.refetch();
+      const row = observed.isSuccess
+        ? rowFor(observed.data.configuration, projectId, repositoryRoot)
+        : null;
+      const actual = row?.defaultModel ?? null;
+      if (
+        !observed.isSuccess ||
+        observed.data.sha256 !== result.sha256 ||
+        (actual === null ? "" : modelKey(actual)) !== selection
+      ) {
+        setUncertain(true);
+        return;
+      }
       setLoadedSelection(selection);
       setSelection(selection);
       setLoadedSha(result.sha256);
       setConflict(false);
       setUncertain(false);
       setSaved(true);
-      await invalidateInstructions(queryClient);
+      invalidateInstructions(queryClient);
     },
     onError: (error) => {
       if (api.isCurrentStateConflict(error)) {
@@ -204,6 +201,27 @@ export const ModelRuntimeSettings = ({
       }
     },
   });
+
+  useEffect(() => {
+    // A successful whole-document PUT can precede the Project-specific GET.
+    // Do not interpret that in-flight reconciliation as a competing edit.
+    if (state === null || updateModel.isPending) return;
+    if (loadedSha === null) {
+      setLoadedSelection(configuredKey);
+      setSelection(configuredKey);
+      setLoadedSha(state.sha256);
+      return;
+    }
+    if (state.sha256 === loadedSha) return;
+    if (selection !== loadedSelection || conflict) {
+      // An observation must never silently rebase a dirty selection.
+      setConflict(true);
+      return;
+    }
+    setLoadedSelection(configuredKey);
+    setSelection(configuredKey);
+    setLoadedSha(state.sha256);
+  }, [state, configuredKey, loadedSha, loadedSelection, selection, conflict, updateModel.isPending]);
 
   const observing = readinessReads > 0 || accountReads > 0 || modelsQuery.isFetching;
   const dirty = editable && (selection !== configuredKey || conflict);
