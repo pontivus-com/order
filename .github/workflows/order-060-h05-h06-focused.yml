@@ -94,10 +94,25 @@ jobs:
           run_focus H05-PLAN-proposal-adopt tests/daemon-authority.test.ts 'U2-DEC06-PLAN-PROPOSAL-ADOPT$'
           run_focus H05-PLAN-proposal-recovery tests/daemon-authority.test.ts 'U2-DEC06-PLAN-PROPOSAL-RECOVERY$'
 
-      - name: H06 complete owner suites, bounded elapsed and sampled RSS
+      - name: H06 complete owner suites against exact publishable tree
         shell: bash
         run: |
           set -euo pipefail
+          # A temporary Actions workflow is not a publishable Order artifact.
+          # Construct a clean detached test candidate by removing precisely
+          # that scaffold, without editing production source or test oracles.
+          candidate="$RUNNER_TEMP/order-publishable-candidate"
+          git worktree add --detach "$candidate" "$GITHUB_SHA"
+          (
+            cd "$candidate"
+            git rm -- .github/workflows/order-060-h05-h06-focused.yml
+            git -c user.name='Order verification' -c user.email='verification@order.invalid' -c commit.gpgsign=false commit -qm 'local verification-only scaffold retirement'
+            test "$(git rev-parse HEAD^)" = "$GITHUB_SHA"
+            test "$(git show --format= --name-status HEAD)" = "$(printf 'D\t.github/workflows/order-060-h05-h06-focused.yml')"
+            test -z "$(git status --porcelain)"
+            ln -s "$GITHUB_WORKSPACE/node_modules" node_modules
+          )
+          cd "$candidate"
           measure_owner() {
             label="$1"
             suite="$2"
@@ -122,5 +137,6 @@ jobs:
           }
           measure_owner installer tests/installer.test.ts 300
           measure_owner daemon-authority tests/daemon-authority.test.ts 450
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          echo "H06 complete owner qualification finished; final joined gate is separately governed"
+          test "$(git rev-parse HEAD^)" = "$GITHUB_SHA"
+          test "$(git show --format= --name-status HEAD)" = "$(printf 'D\t.github/workflows/order-060-h05-h06-focused.yml')"
+          echo "H06 complete owner qualification used the exact publishable source tree, with only local scaffold deletion; final joined gate is separately governed"
