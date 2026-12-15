@@ -973,6 +973,7 @@ describe("U2 reported Workbench browser regressions", () => {
     let eligibilityMode: "failed" | "stale" | "current" = "failed";
     let accepts = 0, accepted: RunEvent | null = null;
     let inputs = 0;
+    let loseCommittedReceipt = true;
     const itemPath = "/api/work-items/" + workId;
     try {
       await page.route("**/api/**", async route => {
@@ -1009,6 +1010,11 @@ describe("U2 reported Workbench browser regressions", () => {
             decision: { tag: "ACCEPT", outcomeEventId: outcome.id, target: { tag: "PROPOSAL", proposalEventId: current.id } } });
           accepts += 1;
           accepted = append({ tag: "STAGE_DECISION_RECORDED", owningStage: "R1", decision: request.postDataJSON().decision });
+          if (loseCommittedReceipt) {
+            loseCommittedReceipt = false;
+            await route.abort();
+            return;
+          }
           body = accepted;
         } else if (path === "/api/runs/" + run.id + "/input" && request.method() === "POST") {
           inputs += 1;
@@ -1048,6 +1054,13 @@ describe("U2 reported Workbench browser regressions", () => {
       await expect.poll(() => accept.isEnabled(), { timeout: 10000 }).toBe(true);
       await accept.click();
       await expect.poll(() => accepts, { timeout: 10000 }).toBe(1);
+      // The server persisted ACCEPT, but its HTTP response was lost. A fresh
+      // canonical RunEvent reconciles the receipt with no second mutation.
+      await page.getByText("Stage accepted · conformance pending", { exact: true }).waitFor({ timeout: 10000 });
+      await expect.poll(() => page.getByText("Stage decision could not be recorded", { exact: true }).count(), {
+        timeout: 10000,
+      }).toBe(0);
+      expect(loseCommittedReceipt).toBe(false);
       // The recorded ACCEPT owns publication; the browser offers no routine
       // next-stage Start or a second disposition for the same draft identity.
       expect(await page.getByRole("button", { name: "Start Requirements", exact: true }).count()).toBe(0);

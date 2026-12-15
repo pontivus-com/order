@@ -3,6 +3,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
+import { canonicalJson } from "../../src/core/canonical.ts";
 import type {
   ArtifactRef,
   Run,
@@ -139,6 +140,7 @@ export const StageDecisionRegion = ({
   const [returnTo, setReturnTo] = useState<(typeof RETURN_TARGETS)[number] | "">("");
   const [reason, setReason] = useState("");
   const [regionError, setRegionError] = useState<string | null>(null);
+  const [failedDecision, setFailedDecision] = useState<StageDecisionCommand | null>(null);
 
   const expectedStage = DECISION_STAGES.find((candidate) => candidate === workItem.stage) ?? null;
   const latestSequence = events.reduce((maximum, event) => Math.max(maximum, event.sequence), 0);
@@ -219,6 +221,16 @@ export const StageDecisionRegion = ({
     receipt?.event.tag === "STAGE_DECISION_RECORDED" && receipt.event.decision.tag === "ACCEPT" ? receipt : null;
   const returnReceipt =
     receipt?.event.tag === "STAGE_DECISION_RECORDED" && receipt.event.decision.tag === "RETURN" ? receipt : null;
+  // A response may be lost after SQLite committed ACCEPT/RETURN. Only the
+  // exact later RunEvent can discharge the transport error; never retry consent
+  // or infer a decision from an aborted request or a different attempt.
+  const failedDecisionPersisted = failedDecision !== null && events.some((event) =>
+    event.runId === failedDecision.expectedRunId &&
+    event.sequence > failedDecision.expectedRunEventSequence &&
+    event.event.tag === "STAGE_DECISION_RECORDED" &&
+    event.event.owningStage === failedDecision.expectedStage &&
+    canonicalJson(event.event.decision) === canonicalJson(failedDecision.decision),
+  );
 
   const dispatch = useMutation({
     mutationFn: async (decision: StageDecision) => {
@@ -274,6 +286,7 @@ export const StageDecisionRegion = ({
     onSuccess: async (event, decision) => {
       queryClient.setQueryData(receiptKey, event);
       setRegionError(null);
+      setFailedDecision(null);
       if (decision.tag === "RETURN") {
         setReturnOpen(false);
         setReturnTo("");
@@ -281,8 +294,14 @@ export const StageDecisionRegion = ({
       }
       await onMutationRefresh(event);
     },
-    onError: async (error) => {
+    onError: async (error, decision) => {
       onMutationError?.(error);
+      setFailedDecision(expectedStage === null ? null : {
+        expectedStage,
+        expectedRunId: run.id,
+        expectedRunEventSequence: latestSequence,
+        decision,
+      });
       setRegionError(error instanceof Error ? error.message : String(error));
       await onMutationRefresh();
     },
@@ -426,7 +445,7 @@ export const StageDecisionRegion = ({
           </div>
         </form>
       ) : null}
-      {regionError === null ? null : (
+      {regionError === null || failedDecisionPersisted ? null : (
         <WorkbenchNotice tone="danger" title="Stage decision could not be recorded" description={regionError} />
       )}
     </div>
