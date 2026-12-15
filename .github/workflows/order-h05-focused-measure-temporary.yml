@@ -37,7 +37,12 @@ jobs:
           chmod +x "${RUNNER_TEMP}/bun-bin/bun"
           echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
           "${RUNNER_TEMP}/bun-bin/bun" ci
-      - name: H05 profile U2-F02-INDEPENDENT after internal fixture correction
+      - name: Strict checks on historical readback correction
+        run: |
+          bun run format:check
+          bun run lint
+          bun run tsc --noEmit
+      - name: H05 profile U2-F02-INDEPENDENT after historical readback correction
         shell: bash
         run: |
           set -euo pipefail
