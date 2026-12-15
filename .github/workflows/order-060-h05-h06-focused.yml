@@ -67,7 +67,7 @@ jobs:
             echo "H05 BLOCKED: required-case identity removed"
             exit 1
           fi
-          rg -n 'it\("U2-P10-SETTLEMENT-HTTP(-COMMIT)?"' tests/daemon-http-recovery.test.ts
+          grep -nE 'it\("U2-P10-SETTLEMENT-HTTP(-COMMIT)?"' tests/daemon-http-recovery.test.ts
           echo "H05 identity and restored negative-case presence verified"
 
       - name: H05 repeated, reordered and cross-project focused executions
