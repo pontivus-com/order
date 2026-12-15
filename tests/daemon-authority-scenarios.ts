@@ -113,6 +113,7 @@ import {
   submitRunInput,
 } from "../src/daemon/coordinator.ts";
 import { pendingStageEntry, stageEntryHistory } from "../src/daemon/run-history.ts";
+import { startAcceptedConformanceRun } from "../src/daemon/stage.ts";
 import { createExecutionRun, prepareExecutionBinding } from "../src/daemon/execution.ts";
 import { executionPrompt } from "../src/daemon/execution-turn.ts";
 import {
@@ -528,11 +529,9 @@ const conformUpstreamStagesForV2 = async (
         },
       ]),
     ]));
-    const second = await startStageRun(runtime, work.id, {
-      mode: "INTERACTIVE",
-      continueFromRunId: first.id,
-      expectedAdoptedArtifactRefId: adopted.id,
-    });
+    // The fixture has recorded one ACCEPT and its exact adoption. The internal
+    // continuation owner, not public recovery Start, consumes that obligation.
+    const second = await startAcceptedConformanceRun(runtime, decision.id);
     await Promise.all([...runtime.stageTurnTasks.values()]);
     await waitForExecutionDrains(runtime);
     const conformance = listRunEvents(runtime, second.id).find(
@@ -4041,11 +4040,9 @@ const f02ReviewScenario = async (args: ScenarioArgs): Promise<void> => {
         artifactRefIds: [adopted.id],
       },
     ]);
-    const second = await startStageRun(runtime, work.id, {
-      mode: "INTERACTIVE",
-      continueFromRunId: first.id,
-      expectedAdoptedArtifactRefId: adopted.id,
-    });
+    // Readiness acceptance has the same internal conformance entitlement as
+    // every earlier stage; the public linked Start is only a recovery action.
+    const second = await startAcceptedConformanceRun(runtime, decision.id);
     await Promise.all([...runtime.stageTurnTasks.values()]);
     await waitForExecutionDrains(runtime);
     const secondCapture = captured(second);
