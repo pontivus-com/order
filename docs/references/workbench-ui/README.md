@@ -1,6 +1,6 @@
 # Order 0.6.0 Workbench comparison corpus
 
-**Status:** active derived comparison evidence  
+**Status:** stale derived comparison evidence — IA26 captures and acceptance are blocked pending current-authority reconciliation  
 **Semantic authority:** none  
 **Surface owner:** current 0.6.0 DESIGN declares the 38 governed `SURF-*` contracts.
 
@@ -8,14 +8,14 @@ This directory is a deterministic visual projection of the current Workbench aut
 
 ## Exact authority binding
 
-The active corpus is valid only for these exact inputs:
+The retained corpus was generated against these earlier inputs; it is **not valid** for current IA26 acceptance:
 
-- `GW-DOC-WORKBENCH-UX-V2` — blob `7569fc5be387c974fe7fe0c3bc123c300f147311`;
-- `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2` — blob `7985991b91c5717677da6a38e057c00eb2e4e2fe`;
+- `GW-DOC-WORKBENCH-UX-V2` — blob `8c6627042f9286fedf8fd0539bc8d0b279a71d7b`;
+- `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2` — blob `e1fe0d5b3d73e155b7930ce49d6b77827f842b30`;
 - `GW-DOC-WORKBENCH-THEME-V1` — blob `03dfc6be3600a1128b5639d011f4c0159d3497dd`;
 - current 0.6.0 DESIGN — blob `6f1af203da101ae8fd89f666f63cd86c13b3bd84`.
 
-These are the exact current authority versions projected by this corpus. If any bound owner changes, this corpus is stale until regenerated and reviewed. The owner wins on every conflict.
+These are the exact current authority versions projected by this corpus. The current P3, P4 and theme documents have materially changed since these retained bindings. Preserve the old atlas as evidence; IA26 must reconcile its affected semantics and rebind the manifest and README to the exact current owner blobs **only after** independently checking the renewed reference compositions. No hash-only rebind or automatic acceptance. The owner wins on every conflict.
 
 ## Files
 

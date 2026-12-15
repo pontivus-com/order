@@ -102,6 +102,9 @@ jobs:
       - name: typecheck
         run: bun run tsc --noEmit
 
+      - name: IA26 reference authority preflight
+        run: node node_modules/vitest/vitest.mjs run tests/certification.test.ts --no-file-parallelism --maxWorkers=1
+
       - name: Verify native ripgrep before productive OpenCode tests
         shell: bash
         run: |
