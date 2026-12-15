@@ -24,7 +24,12 @@ import {
   readRequiredTextEvidence,
   validatePayloadEvidence,
 } from "./run-evidence.ts";
-import { admittedProviderTurnTrigger, isProviderTurnTrigger, stageContinuationChain } from "./run-history.ts";
+import {
+  acceptedStageConformanceArtifactRefId,
+  admittedProviderTurnTrigger,
+  isProviderTurnTrigger,
+  stageContinuationChain,
+} from "./run-history.ts";
 import type { CoordinatorRuntime } from "./runtime.ts";
 
 /** Exact committed feedback, shared by the productive prompt and R3 readback. */
@@ -235,6 +240,17 @@ export const readStageConformanceFeedback = (
   // Bind the selected trigger to its exact accepted predecessor/admitted
   // invocation before using its captured request bytes as feedback.
   admittedProviderTurnTrigger(runtime, run, trigger);
+  // For a settled accepted conformance, historical feedback must also bind
+  // the exact accepted ArtifactRef, not just matching completion/pass events.
+  const acceptedStart = history.find(
+    (event) => event.event.tag === "STAGE_STARTED" && "acceptedDecisionEventId" in event.event,
+  );
+  if (
+    acceptedStart !== undefined &&
+    (completion.event.tag !== "STAGE_COMPLETED" ||
+      completion.event.artifactRefIds[0] !== acceptedStageConformanceArtifactRefId(runtime, run))
+  )
+    throw new TypeError("historical conformance output does not match its accepted ArtifactRef");
   const promptId = openCodePromptId(run, trigger.id);
   const path = `provider/${promptId}/prepared.json`;
   const preparedRef = evidenceRefAtPath(runtime, run.id, path);

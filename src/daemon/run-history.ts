@@ -11,6 +11,7 @@ import type {
   WorkStage,
 } from "../core/contracts.ts";
 import {
+  admittedStageCompletion,
   currentStageContinuationHold,
   stageEntryHead,
   stageEntryIsConsumed,
@@ -316,18 +317,6 @@ export const acceptedStageConformanceDecision = (
     decision.sequence > (listRunEvents(runtime, decision.runId).at(-1)?.sequence ?? 0)
   )
     throw new TypeError("accepted conformance decision is not the exact current predecessor decision");
-  // Productive provider admission consumes the same pure accepted-custody
-  // projection used by Cancel, input, Return, Save and recovery.
-  const currentOwner = loadWorkItem(runtime.database, run.workItemId);
-  const currentRuns = listRuns(runtime, run.workItemId);
-  if (
-    unfinishedAcceptedDecisionForWorkItem(
-      currentOwner,
-      currentRuns,
-      currentRuns.flatMap((member) => listRunEvents(runtime, member.id)),
-    )?.id !== decision.id
-  )
-    throw new TypeError("accepted conformance lost its current canonical custody");
   const outcome = getRunEvent(runtime, decision.event.decision.outcomeEventId);
   if (
     outcome.runId !== decision.runId ||
@@ -335,6 +324,26 @@ export const acceptedStageConformanceDecision = (
     outcome.sequence >= decision.sequence
   )
     throw new TypeError("accepted conformance outcome does not bind its decision");
+  if (run.status === "COMPLETED") {
+    // Historical R3 input reads the original completed conformance, not the
+    // current WorkItem's unfinished decision. Keep the exact Run/event proof.
+    const completion = admittedStageCompletion(run.workItemId, run, listRunEvents(runtime, run.id));
+    if (completion === null || canonicalJson(completion.completion) !== canonicalJson(outcome.event.completion))
+      throw new TypeError("settled accepted conformance lacks its exact completed outcome");
+  } else {
+    // Only an unfinished productive operation requires current accepted custody.
+    // A failed/cancelled Run cannot use historical settlement as live authority.
+    const currentOwner = loadWorkItem(runtime.database, run.workItemId);
+    const currentRuns = listRuns(runtime, run.workItemId);
+    if (
+      unfinishedAcceptedDecisionForWorkItem(
+        currentOwner,
+        currentRuns,
+        currentRuns.flatMap((member) => listRunEvents(runtime, member.id)),
+      )?.id !== decision.id
+    )
+      throw new TypeError("accepted conformance lost its current canonical custody");
+  }
   const laterDecision = listRunEvents(runtime, decision.runId).find(
     (event) =>
       event.sequence > decision.sequence &&
