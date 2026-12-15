@@ -63,6 +63,15 @@ jobs:
             --grep "captures current automatic QA from real SQLite and authenticated Chromium" \
             --workers=1 --reporter=line
 
+      - name: Publish focused browser failure evidence
+        if: ${{ failure() && hashFiles('test-results/**/error-context.md') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ia26-browser-failure-${{ github.sha }}
+          path: test-results/
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Publish actual diagnostic comparison inputs
         if: ${{ always() && hashFiles('test-results/ia26/manifest.json') != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

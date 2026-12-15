@@ -147,6 +147,10 @@ test.describe("rendered acceptance IA26 captures downstream Workbench", () => {
         }, theme);
         await page.reload();
         await expect(page.getByRole("heading", { name: "Acceptance", exact: true })).toBeVisible();
+        if (view === "wide" && theme === "light") {
+          const rendered = await page.locator("main").innerText();
+          process.stdout.write("IA26_ACTUAL_QA_COMPOSITION " + JSON.stringify(rendered.slice(0, 1500)) + "\n");
+        }
         await expect(page.getByText("Verifying candidate", { exact: true })).toBeVisible();
         const overflow = await page.evaluate(() =>
           Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth));
