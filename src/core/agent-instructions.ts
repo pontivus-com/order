@@ -141,7 +141,7 @@ export const resolveEffectiveInstructionModel = (
 ): EffectiveInstructionModel => {
   const selection = selectedInstructionModel(key, project);
   if (selection === null)
-    throw Object.assign(new TypeError(`Select a Project model for ${assignmentKey(key)}`), {
+    throw Object.assign(new TypeError(`missing Project instruction model for ${assignmentKey(key)}`), {
       orderCode: "PROJECT_MODEL_REQUIRED" as const,
     });
   return selection;
@@ -164,9 +164,12 @@ export const exactProjectSettings = (
   const row = matches[0];
   if (row === undefined) return null;
   if (repositoryRoot === null || row.repositoryRoot !== repositoryRoot) {
-    throw Object.assign(new TypeError(`Verify the registered repository root for Project ${projectId}`), {
-      orderCode: "REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION" as const,
-    });
+    throw Object.assign(
+      new TypeError(`Project identity fence requires the registered repository root for ${projectId}`),
+      {
+        orderCode: "REPOSITORY_CONFIGURATION_REQUIRES_ATTENTION" as const,
+      },
+    );
   }
   return row;
 };
