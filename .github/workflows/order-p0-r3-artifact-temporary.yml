@@ -40,7 +40,8 @@ jobs:
           "${RUNNER_TEMP}/bun-bin/bun" ci
       - name: Exact R3 accepted identity and stale-byte refusal
         run: |
-          timeout --signal=TERM --kill-after=5s 100s node node_modules/vitest/vitest.mjs run tests/daemon-lifecycle.test.ts -t '^daemon control plane offers the exact unchanged R3 accepted artifact and refuses stale bytes$' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+          timeout --signal=TERM --kill-after=5s 100s node node_modules/vitest/vitest.mjs run tests/daemon-lifecycle.test.ts -t 'offers the exact unchanged R3 accepted artifact and refuses stale bytes' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 --reporter=json --outputFile=/tmp/order-p0-r3-result.json
+          node -e 'const r=require("/tmp/order-p0-r3-result.json"); if(r.numPassedTests!==1||r.numFailedTests!==0) throw Error("expected exactly one passing R3 regression, got "+JSON.stringify({passed:r.numPassedTests,failed:r.numFailedTests,total:r.numTotalTests}));'
       - name: Strict mechanical checks
         run: |
           bun run format:check
