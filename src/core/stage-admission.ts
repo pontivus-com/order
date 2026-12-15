@@ -1981,20 +1981,29 @@ export const authorityReturnIsAdmitted = (
   proposal: ProposalDecision,
   interaction: StageRunInteraction | null,
   sourceReconciliation: boolean,
-  draftInput: DraftHeadInput | null = null,
+  draftInput: DraftHeadInput | null,
 ): boolean => {
   if (sourceReconciliation || proposal.tag === "ADOPTION_IN_PROGRESS") return false;
-  if (draftInput !== null && unfinishedAcceptedStageDecision(draftInput) !== null) return false;
-  if (proposal.tag === "PENDING") {
-    if (draftInput === null || draftInput.workItemId !== workItem.id || draftInput.stage !== workItem.stage)
-      return false;
+  // A pre-signoff stale-authority return cannot be classified from Run status:
+  // exact causal history is required to prove that no ACCEPT or Save owns it.
+  if (
+    ["R1", "R2", "DESIGN", "PLAN", "R3"].includes(workItem.stage) &&
+    (draftInput === null || draftInput.workItemId !== workItem.id || draftInput.stage !== workItem.stage)
+  )
+    return false;
+  if (draftInput !== null) {
     try {
-      const head = currentUnacceptedDraftHead(draftInput);
-      if (head?.proposal.id !== proposal.proposalEventId) return false;
+      if (
+        unfinishedAcceptedStageDecision(draftInput) !== null ||
+        unresolvedStageSaveRequest(draftInput.events) !== null ||
+        canonicalJson(deriveProposalDecision(draftInput)) !== canonicalJson(proposal)
+      )
+        return false;
     } catch {
       return false;
     }
   }
+  if (proposal.tag === "PENDING" && draftInput === null) return false;
   if (proposal.tag !== "NONE" && proposal.tag !== "PENDING") return false;
   return (
     !runs.some((run) => run.workItemId === workItem.id && activeLifecycleRun(run)) ||
@@ -2117,7 +2126,7 @@ export const selectAdmittedAuthorityReconciliation = (
     proposal: ProposalDecision;
     interaction: StageRunInteraction | null;
     sourceReconciliation: boolean;
-    draftInput?: DraftHeadInput | null;
+    draftInput: DraftHeadInput | null;
     unresolvedSave?: boolean;
   }>,
 ): ReconcileWorkItemAuthority | null => {
@@ -2131,7 +2140,7 @@ export const selectAdmittedAuthorityReconciliation = (
       input.proposal,
       input.interaction,
       input.sourceReconciliation,
-      input.draftInput ?? null,
+      input.draftInput,
     )
   ) {
     if (

@@ -3749,8 +3749,12 @@ describe("closed Workbench workflow-state kernel", () => {
     expect(stageRecoveryStartIsAdmitted(owner, [waiting], { tag: "REQUIRED_INPUT", requestEventId: request.id },
       { tag: "NONE" }, { tag: "NONE" }, { tag: "STALE", owner: "R1" }, [started, request])).toBe(false);
     const required = stageRunInteraction(waiting, [started, request]);
-    expect(authorityReturnIsAdmitted(owner, [waiting], {tag:"NONE"}, required, false)).toBe(true);
-    expect(authorityReturnIsAdmitted(owner, [waiting], {tag:"NONE"}, required, true)).toBe(false);
+    const requiredDraft = {
+      workItemId: owner.id, stage: "R1" as const, runs: [waiting], events: [started, request],
+    };
+    expect(authorityReturnIsAdmitted(owner, [waiting], {tag:"NONE"}, required, false, requiredDraft)).toBe(true);
+    expect(authorityReturnIsAdmitted(owner, [waiting], {tag:"NONE"}, required, true, requiredDraft)).toBe(false);
+    expect(authorityReturnIsAdmitted(owner, [waiting], {tag:"NONE"}, required, false, null)).toBe(false);
     for (const status of ["FAILED", "BLOCKED", "CANCELLED"] as const) {
       const terminal = stageRun(status);
       const recovery = deriveRecoveryDisposition(owner, [terminal], {tag:"CURRENT"}, []);
@@ -4240,9 +4244,22 @@ describe("closed Workbench workflow-state kernel", () => {
     const pending = deriveProposalDecision(decisionInput([started, proposal]));
     expect(stageProposalDecisionIsCurrent(owner, run.id, run.id, { tag: "OPEN" }, pending, proposal.id)).toBe(true);
     expect(stageProposalDecisionIsCurrent(owner, run.id, null, { tag: "OPEN" }, pending, proposal.id)).toBe(false);
-    expect(authorityReturnIsAdmitted(owner, [run], pending, { tag: "OPEN" }, false)).toBe(false);
+    expect(authorityReturnIsAdmitted(owner, [run], pending, { tag: "OPEN" }, false, null)).toBe(false);
     const exactDraft = decisionInput([started, proposal]);
     expect(authorityReturnIsAdmitted(owner, [run], pending, { tag: "OPEN" }, false, exactDraft)).toBe(true);
+    // The claimed proposal phase and actual draft lineage must agree.
+    expect(authorityReturnIsAdmitted(owner, [run], {tag:"NONE"}, {tag:"OPEN"}, false, exactDraft)).toBe(false);
+    const pendingSave = RunEventSchema.parse({
+      id: `event_${uuidD}`, runId: run.id, sequence: 3,
+      occurredAt: "2026-11-11T03:30:03.000Z",
+      event: {
+        tag: "STAGE_SAVE_REQUESTED", entryEventId: null, owningStage: "R1",
+        target: {tag: "SOURCE"}, baseSha256: hashA, postimageSha256: hashB,
+        expectedRunId: run.id, expectedRunEventSequence: 2, discardProposalEventId: proposal.id,
+      },
+    });
+    expect(authorityReturnIsAdmitted(owner, [run], pending, {tag:"OPEN"}, false,
+      { ...exactDraft, events: [...exactDraft.events, pendingSave] })).toBe(false);
     expect(authorityReturnIsAdmitted(owner, [run], pending, { tag: "OPEN" }, true, exactDraft)).toBe(false);
     expect(authorityReturnIsAdmitted(owner, [run], pending, { tag: "PROCESSING" }, false, exactDraft)).toBe(false);
     expect(authorityReturnIsAdmitted(owner, [run], pending, { tag: "REQUIRED_INPUT", requestEventId: started.id }, false, exactDraft)).toBe(true);
@@ -4268,6 +4285,7 @@ describe("closed Workbench workflow-state kernel", () => {
     });
     expect(selectAdmittedAuthorityReconciliation({ ...selection, unresolvedSave: true })).toBeNull();
     expect(selectAdmittedAuthorityReconciliation({ ...selection, sourceReconciliation: true })).toBeNull();
+    expect(selectAdmittedAuthorityReconciliation({ ...selection, proposal: { tag: "NONE" }, draftInput: null })).toBeNull();
     expect(selectAdmittedAuthorityReconciliation({ ...selection, observedStaleOwner: "R2" })).toBeNull();
     expect(selectAdmittedAuthorityReconciliation({ ...selection, draftInput: exactDraft })).toBeNull();
     expect(proposalEligibilityMatchesCreated(proposal, proposal)).toBe(true);
@@ -4544,6 +4562,8 @@ describe("closed Workbench workflow-state kernel", () => {
     const cancelledRuns = [original, cancelled];
     const cancelledInput = { ...input, runs: cancelledRuns };
     expect(unfinishedAcceptedStageDecision(cancelledInput)?.id).toBe(accepted.id);
+    expect(authorityReturnIsAdmitted(owner, cancelledRuns, {tag:"NONE"}, {tag:"CLOSED"}, false,
+      cancelledInput)).toBe(false);
     // A lawful replacement inherits the same ACCEPT through the interrupted
     // linked conformance Run, without a second human decision.
     const recovered = RunSchema.parse({
