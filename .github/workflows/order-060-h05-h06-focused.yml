@@ -1,0 +1,124 @@
+name: Order 0.6.0 H05/H06 focused qualification (temporary)
+
+on:
+  push:
+    branches: [release/v0.6.0]
+    paths:
+      - .github/workflows/order-060-h05-h06-focused.yml
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: "1"
+    steps:
+      - name: Pin source and historical comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags origin "+refs/heads/release/v0.6.0:refs/remotes/origin/release/v0.6.0"
+          git checkout --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git cat-file -e f7cfa4596a1f6d8474475a2babc6f1aa4a02ce10^{commit}
+          git worktree add --detach "$RUNNER_TEMP/order-h06-baseline" f7cfa4596a1f6d8474475a2babc6f1aa4a02ce10
+
+      - name: Install exact toolchain and locked candidate dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/node" "$RUNNER_TEMP/bun-bin"
+          curl -fsSLo "$RUNNER_TEMP/node.tar.xz" https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz
+          tar -xJf "$RUNNER_TEMP/node.tar.xz" -C "$RUNNER_TEMP/node" --strip-components=1
+          curl -fsSLo "$RUNNER_TEMP/bun.zip" https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip
+          unzip -q "$RUNNER_TEMP/bun.zip" -d "$RUNNER_TEMP/bun-unpack"
+          cp "$RUNNER_TEMP/bun-unpack/bun-linux-x64/bun" "$RUNNER_TEMP/bun-bin/bun"
+          chmod +x "$RUNNER_TEMP/bun-bin/bun"
+          echo "$RUNNER_TEMP/node/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/bun-bin" >> "$GITHUB_PATH"
+
+      - name: H05 canonical case inventory and negative-coverage continuity
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          bun --version
+          test "$(node --version)" = v26.13.0
+          test "$(bun --version)" = 1.4.4
+          bun ci
+          for source in . "$RUNNER_TEMP/order-h06-baseline"; do
+            (
+              cd "$source"
+              bun -e 'import {readFileSync} from "node:fs"; import {standaloneCaseInventory} from "./tests/required-case-inventory.ts"; const authority=readFileSync("docs/architecture/opencode-integration.md","utf8"); console.log(JSON.stringify(standaloneCaseInventory(authority).map(v=>v.identity)));'
+            ) > "$RUNNER_TEMP/identities-$(basename "$source").json"
+          done
+          jq -r '.[]' "$RUNNER_TEMP/identities-order-h06-baseline.json" | sort > "$RUNNER_TEMP/old-identities.txt"
+          jq -r '.[]' "$RUNNER_TEMP/identities-..json" | sort > "$RUNNER_TEMP/current-identities.txt"
+          echo "Baseline case count: $(wc -l < "$RUNNER_TEMP/old-identities.txt")"
+          echo "Current case count: $(wc -l < "$RUNNER_TEMP/current-identities.txt")"
+          comm -23 "$RUNNER_TEMP/old-identities.txt" "$RUNNER_TEMP/current-identities.txt" > "$RUNNER_TEMP/missing-identities.txt"
+          if test -s "$RUNNER_TEMP/missing-identities.txt"; then
+            cat "$RUNNER_TEMP/missing-identities.txt"
+            echo "H05 BLOCKED: required-case identity removed"
+            exit 1
+          fi
+          rg -n 'it\("U2-P10-SETTLEMENT-HTTP(-COMMIT)?"' tests/daemon-http-recovery.test.ts
+          echo "H05 identity and restored negative-case presence verified"
+
+      - name: H05 repeated, reordered and cross-project focused executions
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_focus() {
+            label="$1"
+            suite="$2"
+            filter="$3"
+            echo "START $label $(date -u +%FT%TZ)"
+            node node_modules/vitest/vitest.mjs run "$suite" -t "$filter" --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+            echo "PASS $label $(date -u +%FT%TZ)"
+          }
+          run_focus H05-HTTP-A tests/daemon-http-recovery.test.ts 'U2-P10-SETTLEMENT-HTTP$'
+          run_focus H05-HTTP-B tests/daemon-http-recovery.test.ts 'U2-P10-SETTLEMENT-HTTP-COMMIT$'
+          run_focus H05-HTTP-B-repeated tests/daemon-http-recovery.test.ts 'U2-P10-SETTLEMENT-HTTP-COMMIT$'
+          run_focus H05-HTTP-A-reordered tests/daemon-http-recovery.test.ts 'U2-P10-SETTLEMENT-HTTP$'
+          run_focus H05-Project-root-isolation tests/daemon-authority.test.ts 'S-UAT-04 exact root fence refuses foreign admission$'
+
+      - name: H06 matched before-after focused profile and RSS
+        shell: bash
+        run: |
+          set -euo pipefail
+          (
+            cd "$RUNNER_TEMP/order-h06-baseline"
+            bun ci
+          )
+          measure() {
+            label="$1"
+            cwd="$2"
+            logfile="$RUNNER_TEMP/$label.log"
+            started="$(date +%s%3N)"
+            (
+              cd "$cwd"
+              node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t 'U2-F02-INDEPENDENT$' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
+            ) > "$logfile" 2>&1 &
+            root="$!"
+            peak=0
+            while kill -0 "$root" 2>/dev/null; do
+              rss="$(ps -eo pid=,ppid=,rss= | awk -v root="$root" '{p[$1]=$2;m[$1]=$3} END{a[root]=1;for(i=0;i<20;i++){for(k in p)if(a[p[k]])a[k]=1}for(k in a)s+=m[k];print s+0}')"
+              if (( rss > peak )); then peak="$rss"; fi
+              sleep 0.1
+            done
+            if wait "$root"; then status=0; else status="$?"; fi
+            elapsed=$(( $(date +%s%3N) - started ))
+            echo "H06_MEASUREMENT case=U2-F02-INDEPENDENT side=$label elapsed_ms=$elapsed peak_tree_rss_kib=$peak exit=$status node=$(node --version) bun=$(bun --version) sampler_ms=100"
+            tail -n 18 "$logfile"
+            test "$status" -eq 0
+          }
+          measure historical "$RUNNER_TEMP/order-h06-baseline"
+          measure candidate "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "H06 focused comparison recorded; full joined-suite acceptance is a separate gate"
