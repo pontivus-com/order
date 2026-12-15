@@ -2167,14 +2167,33 @@ describe("functional lifecycle and execution policy", () => {
     expect(dependencyIsSatisfied("CANDIDATE_DONE")).toBe(true);
     expect(dependencyIsSatisfied("ALREADY_SATISFIED")).toBe(true);
     expect(dependencyIsSatisfied("BLOCKED")).toBe(false);
-    expect(aggregateTaskCompletion([
+    const executing = WorkItemSchema.parse({
+      ...baseWorkItem(), stage: "EXECUTION", status: "ACTIVE", outcome: null,
+    });
+    const allNoOp = aggregateTaskCompletion([
       baseTask(`task_${uuidA}`, "ALREADY_SATISFIED"),
       baseTask(`task_${uuidB}`, "ALREADY_SATISFIED"),
-    ])).toEqual({ complete: true, outcome: "ALREADY_SATISFIED" });
-    expect(aggregateTaskCompletion([
-      baseTask(`task_${uuidA}`, "ALREADY_SATISFIED"),
-      baseTask(`task_${uuidB}`, "CANDIDATE_DONE"),
-    ])).toEqual({ complete: true, outcome: "CANDIDATE_DONE" });
+    ]);
+    expect(allNoOp).toEqual({ complete: true, outcome: "ALREADY_SATISFIED" });
+    if (allNoOp.outcome === null) throw new Error("all-no-op aggregate has no outcome");
+    expect(transitionWorkItem(executing, { tag: "EXECUTION_COMPLETED", outcome: allNoOp.outcome }))
+      .toEqual({ stage: "COMPLETE", status: "COMPLETE", outcome: "ALREADY_SATISFIED" });
+    // Both task-order permutations must enter native Acceptance, whether the
+    // candidate-producing task or final no-op settles last. No task ordering
+    // or selection can fabricate immediate terminal completion.
+    for (const states of [
+      ["ALREADY_SATISFIED", "CANDIDATE_DONE"],
+      ["CANDIDATE_DONE", "ALREADY_SATISFIED"],
+    ] as const) {
+      const aggregate = aggregateTaskCompletion([
+        baseTask(`task_${uuidA}`, states[0]),
+        baseTask(`task_${uuidB}`, states[1]),
+      ]);
+      expect(aggregate).toEqual({ complete: true, outcome: "CANDIDATE_DONE" });
+      if (aggregate.outcome === null) throw new Error("candidate aggregate has no outcome");
+      expect(transitionWorkItem(executing, { tag: "EXECUTION_COMPLETED", outcome: aggregate.outcome }))
+        .toEqual({ stage: "AWAITING_ACCEPTANCE", status: "ACTIVE", outcome: null });
+    }
     expect(aggregateTaskCompletion([baseTask(`task_${uuidA}`, "BLOCKED")])).toEqual({
       complete: false,
       outcome: null,
