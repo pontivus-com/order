@@ -2181,6 +2181,7 @@ export const WorkItemWorkspace = ({
               runEvents={allRunEvents}
               artifacts={inspectionArtifacts}
               currentLifecycleArtifacts={artifacts}
+              currentArtifactRefId={workItem.stage === "R3" ? currentStageArtifactRefId : null}
               material={material}
               materialState={selectedStageMaterialState}
               materialStateForArtifact={materialStateForArtifact}

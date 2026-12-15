@@ -593,7 +593,8 @@ describe("U2 reported Workbench browser regressions", () => {
       currentWorkItem = WorkItemSchema.parse({...research,stage:"R2"});
       holdConformanceHistory = true;
       promoted = true;
-      await page.goto(baseUrl + "/?project=order&workItem=" + workId);
+      // Keep the mounted Workbench throughout automatic R1 -> R2 promotion:
+      // a reload would mask a broken live WorkItem/Run observation chain.
       await expect.poll(() => successorHistoryObserved && conformanceHistoryRequested, {timeout:10000}).toBe(true);
       // The current R2 Run has loaded, but the exact R1 accepted predecessor
       // has not. No cancellation/input control may be inferred from this gap.

@@ -477,8 +477,7 @@ export const deriveRecoveryDisposition = (
     // The caller observes the exact coherence error separately.
     return { tag: "NONE" };
   }
-  if (currentness.tag === "STALE")
-    return accepted === null ? { tag: "RECONCILE_AUTHORITY" } : { tag: "NONE" };
+  if (currentness.tag === "STALE") return accepted === null ? { tag: "RECONCILE_AUTHORITY" } : { tag: "NONE" };
   if (workItem.stage === "AWAITING_ACCEPTANCE") return { tag: "NONE" };
   if (preSignoffResumeOwnerIsAdmitted(workItem) || (workItem.stage === "EXECUTION" && workItem.status === "BLOCKED"))
     return { tag: "RESUME_CURRENT_OWNER" };

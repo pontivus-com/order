@@ -92,6 +92,7 @@ export const ReadinessWorkspace = ({
   runEvents,
   artifacts,
   currentLifecycleArtifacts,
+  currentArtifactRefId,
   material,
   materialStateForArtifact,
   reviewNotice,
@@ -125,6 +126,7 @@ export const ReadinessWorkspace = ({
   runEvents: readonly RunEvent[];
   artifacts: readonly ArtifactRef[];
   currentLifecycleArtifacts: readonly ArtifactRef[];
+  currentArtifactRefId: ArtifactRef["id"] | null;
   material: WorkflowMaterial;
   materialState: MaterialPresentationState | null;
   materialStateForArtifact: (artifact: ArtifactRef) => MaterialPresentationState | null;
@@ -439,11 +441,7 @@ export const ReadinessWorkspace = ({
               )
             }
             currentRunId={workItem.stage === "R3" ? currentRunId : null}
-            currentArtifactRefId={
-              currentDialogue && currentLifecycleArtifacts.filter((artifact) => artifact.role === "R3").length === 1
-                ? (currentLifecycleArtifacts.find((artifact) => artifact.role === "R3")?.id ?? null)
-                : null
-            }
+            currentArtifactRefId={currentDialogue ? currentArtifactRefId : null}
             currentInteraction={workItem.stage === "R3" ? currentInteraction : null}
             currentCancellationAdmitted={workItem.stage === "R3" && currentCancellationAdmitted}
             currentAttention={currentAttention}

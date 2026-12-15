@@ -14,6 +14,7 @@ import type {
   WorkStage,
 } from "../../src/core/contracts.ts";
 import {
+  currentProposedStageDecision,
   currentUnacceptedDraftHead,
   proposalEligibilityMatchesCreated,
   stageDecisionInputForCurrent,
@@ -89,7 +90,6 @@ const actionFailureDescription = (error: unknown): string =>
 
 const DECISION_STAGES = ["R1", "R2", "DESIGN", "PLAN", "R3", "AWAITING_SIGNOFF"] as const;
 const RETURN_TARGETS = ["R1", "R2", "DESIGN", "PLAN", "R3"] as const;
-type StageDecisionTarget = Extract<StageDecision, { tag: "ACCEPT" }>["target"];
 
 // One stable current-stage decision region. It stays mounted beside the
 // transcript/composer through polling, publication and internal linked-session
@@ -143,14 +143,7 @@ export const StageDecisionRegion = ({
 
   const expectedStage = DECISION_STAGES.find((candidate) => candidate === workItem.stage) ?? null;
   const latestSequence = events.reduce((maximum, event) => Math.max(maximum, event.sequence), 0);
-  const proposed = events.findLast((event) => event.event.tag === "STAGE_OUTCOME_PROPOSED") ?? null;
   const recordedDecision = events.findLast((event) => event.event.tag === "STAGE_DECISION_RECORDED") ?? null;
-  // A later draft, material feedback or question supersedes an earlier
-  // proposal. Only a still-current typed outcome can be accepted.
-  const activeProposed =
-    proposed !== null && (recordedDecision === null || proposed.sequence > recordedDecision.sequence) ? proposed : null;
-  // The canonical draft head is derived over the full admitted linked STAGE
-  // lineage, not a bare event array or a browser-local latest-event scan.
   const stageDecisionInput = stageDecisionInputForCurrent(
     workItem,
     run,
@@ -160,24 +153,20 @@ export const StageDecisionRegion = ({
     currentArtifactRefId,
     reachedStages,
   );
-  const draftInput = stageDecisionInput?.draftInput ?? null;
-  let currentProposalId: RunEventId | null = null;
-  if (draftInput !== null) {
+  // The same canonical proposed decision drives both current attention and
+  // the actual consent control; no browser-local outcome/target inference.
+  const proposedDecision = (() => {
     try {
-      const head = currentUnacceptedDraftHead(draftInput);
-      if (head !== null) currentProposalId = head.proposal.id;
+      return stageDecisionInput === null ? null : currentProposedStageDecision(stageDecisionInput);
     } catch {
-      /* an incoherent history admits no draft head */
+      // Incomplete or incoherent history cannot authorize consent.
+      return null;
     }
-  }
-  let target: StageDecisionTarget | null = null;
-  if (activeProposed !== null) {
-    if (currentProposalId !== null) {
-      target = { tag: "PROPOSAL", proposalEventId: currentProposalId };
-    } else if (currentArtifactRefId !== null) {
-      target = { tag: "ARTIFACT", artifactRefId: currentArtifactRefId };
-    }
-  }
+  })();
+  const activeProposed =
+    proposedDecision === null ? null : (events.find((event) => event.id === proposedDecision.outcomeEventId) ?? null);
+  const target = proposedDecision?.target ?? null;
+  const currentProposalId = target?.tag === "PROPOSAL" ? target.proposalEventId : null;
 
   // The same pure decision input governs current attention and this
   // consent/Return surface; only the command owner performs effects.
@@ -196,24 +185,19 @@ export const StageDecisionRegion = ({
       if (currentProposalId === null) throw new TypeError("current proposal is unavailable");
       return api.observeProposalAdoptionEligibility(currentProposalId, run.id, latestSequence);
     },
-    enabled: canDecide && activeProposed !== null && target?.tag === "PROPOSAL",
+    enabled: canDecide && proposedDecision !== null && target?.tag === "PROPOSAL",
     retry: false,
     refetchInterval: 1000,
   });
   let canAccept = false;
-  if (canDecide && stageDecisionInput !== null && activeProposed !== null && target !== null) {
-    try {
-      canAccept =
-        stageDecisionIsAdmitted(stageDecisionInput, { tag: "ACCEPT", outcomeEventId: activeProposed.id, target }) &&
-        (target.tag === "ARTIFACT" ||
-          (proposalProof.isSuccess &&
-            proposalEligibilityMatchesCreated(
-              allEvents.find((event) => event.id === target.proposalEventId),
-              proposalProof.data,
-            )));
-    } catch {
-      // Incomplete or incoherent current observations cannot authorize consent.
-    }
+  if (canDecide && proposedDecision !== null) {
+    canAccept =
+      proposedDecision.target.tag === "ARTIFACT" ||
+      (proposalProof.isSuccess &&
+        proposalEligibilityMatchesCreated(
+          allEvents.find((event) => event.id === currentProposalId),
+          proposalProof.data,
+        ));
   }
   const returnOptions: readonly WorkStage[] = RETURN_TARGETS.filter((candidate) => {
     if (stageDecisionInput === null) return false;
@@ -245,7 +229,7 @@ export const StageDecisionRegion = ({
         (decision.tag === "ACCEPT" ? !canDecide : !canReturn)
       )
         throw new TypeError("stage decision is not current");
-      if (decision.tag === "ACCEPT" && (!canAccept || activeProposed === null || target === null))
+      if (decision.tag === "ACCEPT" && (!canAccept || proposedDecision === null))
         throw new TypeError("no current reviewed outcome and target");
       if (
         decision.tag === "RETURN" &&
@@ -363,7 +347,7 @@ export const StageDecisionRegion = ({
             {receiptStatus}
           </div>
         )}
-        {returnOnly || activeProposed === null || target === null ? null : (
+        {returnOnly || proposedDecision === null ? null : (
           <WorkbenchAction
             label="Accept and continue"
             testId="stage-decision-accept"
@@ -371,7 +355,7 @@ export const StageDecisionRegion = ({
             loading={dispatch.isPending}
             disabled={!canAccept || dispatch.isPending || acceptedReceipt !== null}
             onClick={() => {
-              dispatch.mutate({ tag: "ACCEPT", outcomeEventId: activeProposed.id, target });
+              dispatch.mutate(proposedDecision);
             }}
           />
         )}

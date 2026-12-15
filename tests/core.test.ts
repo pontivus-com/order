@@ -5589,6 +5589,11 @@ describe("closed Workbench workflow-state kernel", () => {
       ...stageInput!, events: [started, proposed],
       expectedRunEventSequence: 2,
     })).toBeNull();
+    // A different current artifact identity cannot be substituted for the
+    // exact output reviewed by the current stage.
+    expect(currentProposedStageDecision({
+      ...stageInput!, currentArtifactRefId: artifact(uuidC, "docs/other.md", "R1", null, hashB).id,
+    })).toBeNull();
 
     const completedR1 = stageRun("COMPLETED", "R1");
     const settledCompletion = RunEventSchema.parse({
