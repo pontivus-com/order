@@ -1,4 +1,4 @@
-# Temporary H05 catalog derivation profile, format-corrected candidate; remove after proof.
+# Temporary H05 catalog derivation qualification: four remaining F02 negative cases; remove after proof.
 name: Order H05 invocation-local authority catalog and F02 cost
 on:
   push:
@@ -43,12 +43,12 @@ jobs:
           bun run format:check
           bun run lint
           bun run tsc --noEmit
-      - name: Two F02 negative variants plus fresh authority guard
+      - name: Four remaining F02 negative variants, exact case identities
         shell: bash
         run: |
           set -euo pipefail
           set +e
-          timeout --signal=TERM --kill-after=5s 130s /usr/bin/time -v -o /tmp/h05-catalog-time.txt node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t '(U2-F02-(OWNER-OVERLAP-DESIGN|FRAGMENTATION)|requires fresh producing context for new exact declarations and excludes prose-only authority)' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 --reporter=json --outputFile=/tmp/h05-catalog-report.json
+          timeout --signal=TERM --kill-after=5s 155s /usr/bin/time -v -o /tmp/h05-catalog-time.txt node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t 'U2-F02-(UNNECESSARY-DEPENDENCY|OWNER-OVERLAP-PLAN|GATE-COUPLING|SIBLING-BYTES)' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 --reporter=json --outputFile=/tmp/h05-catalog-report.json
           result=$?
           set -e
           cat /tmp/h05-catalog-time.txt
@@ -56,4 +56,4 @@ jobs:
             node -e 'const r=require("/tmp/h05-catalog-report.json");console.log("H05_CATALOG",JSON.stringify({passed:r.numPassedTests,failed:r.numFailedTests,pending:r.numPendingTests,total:r.numTotalTests}));for(const f of r.testResults??[])for(const a of f.assertionResults??[])if(a.status==="failed")console.log("H05_CATALOG_FAILURE",JSON.stringify({title:a.fullName,messages:(a.failureMessages??[]).map(m=>m.slice(0,7000))}));'
           fi
           test "$result" -eq 0
-          node -e 'const r=require("/tmp/h05-catalog-report.json");if(r.numPassedTests!==3||r.numFailedTests!==0)throw Error("Missing original three-case exact proof");'
+          node -e 'const r=require("/tmp/h05-catalog-report.json");if(r.numPassedTests!==4||r.numFailedTests!==0)throw Error("Four remaining original F02 negative cases not proved");'
