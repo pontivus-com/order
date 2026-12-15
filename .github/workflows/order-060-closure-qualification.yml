@@ -40,14 +40,37 @@ jobs:
           chmod +x "$RUNNER_TEMP/bun-bin/bun"
           echo "$RUNNER_TEMP/node/bin" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/bun-bin" >> "$GITHUB_PATH"
-      - name: Focused Readiness/Approval owner cost and behavior
+      - name: H06 complete daemon authority owner on publishable tree
         shell: bash
         run: |
           set -euo pipefail
-          test "$(node --version)" = v26.13.0
-          test "$(bun --version)" = 1.4.4
-          bun ci
+          candidate="$RUNNER_TEMP/order-publishable-candidate"
+          git worktree add --detach "$candidate" "$GITHUB_SHA"
+          (
+            cd "$candidate"
+            git rm -- .github/workflows/order-060-closure-qualification.yml
+            git -c user.name='Order verification' -c user.email='verification@order.invalid' -c commit.gpgsign=false commit -qm 'local verification-only scaffold retirement'
+            test "$(git rev-parse HEAD^)" = "$GITHUB_SHA"
+            test "$(git show --format= --name-status HEAD)" = "$(printf 'D\t.github/workflows/order-060-closure-qualification.yml')"
+            test -z "$(git status --porcelain)"
+            ln -s "$GITHUB_WORKSPACE/node_modules" node_modules
+          )
+          cd "$candidate"
+          logfile="$RUNNER_TEMP/daemon-authority-owner.log"
           started="$(date +%s%3N)"
-          timeout 240 node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t 'U2-DEC06-READINESS-APPROVAL-(SIGNOFF|PLAN|R3|HISTORY)$' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
-          echo "H06_READINESS_FOCUSED_ELAPSED_MS $(( $(date +%s%3N) - started ))"
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          timeout 300 node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 > "$logfile" 2>&1 &
+          pid="$!"
+          peak=0
+          while kill -0 "$pid" 2>/dev/null; do
+            rss="$(ps -eo pid=,ppid=,rss= | awk -v root="$pid" '{p[$1]=$2;m[$1]=$3} END{a[root]=1;for(i=0;i<20;i++){for(k in p)if(a[p[k]])a[k]=1}for(k in a)s+=m[k];print s+0}')"
+            if (( rss > peak )); then peak="$rss"; fi
+            sleep 0.5
+          done
+          if wait "$pid"; then status=0; else status="$?"; fi
+          elapsed=$(( $(date +%s%3N) - started ))
+          echo "H06_COMPLETE_OWNER label=daemon-authority elapsed_ms=$elapsed peak_tree_rss_kib=$peak exit=$status cap_s=300 node=$(node --version) bun=$(bun --version) sampler_ms=500"
+          grep -E 'Tests +|Test Files +|Duration' "$logfile" | tail -n 10 || true
+          if test "$status" -ne 0; then tail -n 120 "$logfile"; fi
+          test "$status" -eq 0
+          test "$(git rev-parse HEAD^)" = "$GITHUB_SHA"
+          test "$(git show --format= --name-status HEAD)" = "$(printf 'D\t.github/workflows/order-060-closure-qualification.yml')"
