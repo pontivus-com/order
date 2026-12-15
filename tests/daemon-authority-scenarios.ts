@@ -450,34 +450,94 @@ const startFixtureStageRun = async (
   return startRecoveredStageRun(runtime, work, stage);
 };
 
-/** Seed exact conformed upstream prerequisites for the F02 R3 consumer.
- * The shared fixture owner supplies current stage context and immutable
- * conformance; productive upstream provider turns and ACCEPT admission are
- * independently certified by the PV cases, not by these consumer fixtures. */
+/** Seed upstream prerequisites for isolated F02 consumer behavior.
+ * Outcome and human ACCEPT are inserted before actual publication and
+ * linked conformance. Their productive admission is NOT certified here;
+ * that belongs to PV-PROPOSAL/PV-EXECUTION. */
 const conformUpstreamStagesForV2 = async (
   runtime: CoordinatorRuntime,
   repositoryRoot: string,
   work: WorkItem,
   stages: readonly PreSignoffStage[],
+  providerRoot: string,
 ): Promise<void> => {
-  // These stages are prerequisites for the R3 F02 consumer proof, not subjects
-  // of this test. The shared fixture owner constructs canonical conformance
-  // facts from real current bytes; PV cases prove productive ACCEPT and turns.
-  // Every invocation has its own repository, SQLite database and state root.
+  // The fixture drives each admitted stage entry explicitly; suppress the
+  // background coalesced refill so no competing Run can claim the same entry.
   pauseCoordinatorScheduler(runtime);
   updateWorkItemLifecycle(runtime.database, work.id, { stage: "R1", status: "ACTIVE", outcome: null });
-  for (const [index, stage] of stages.entries()) {
+  for (const stage of stages) {
     const current = getWorkItem(runtime, work.id);
     if (current.stage !== stage || current.status !== "ACTIVE")
       throw new TypeError(`F02 fixture upstream owner drift at ${stage}: ${current.stage}/${current.status}`);
     const path = workItemDocumentPath("docs/order/work-items", work.id, stage);
-    const absolute = join(repositoryRoot, path);
-    writeFileSync(absolute, readFileSync(absolute, "utf8") + `\nFixture admitted ${stage} output.\n`);
-    const artifact = await currentFileArtifact(runtime, current, path, stage, null);
-    await conformStage(runtime, work.id, stage, artifact);
-    const next = stages[index + 1];
-    if (next !== undefined)
-      updateWorkItemLifecycle(runtime.database, work.id, { stage: next, status: "ACTIVE", outcome: null });
+    const before = readFileSync(join(repositoryRoot, path), "utf8");
+    const after = before + `\nFixture admitted ${stage} output.\n`;
+    const a = before.split("\n");
+    const b = after.split("\n");
+    if (a.at(-1) === "") a.pop();
+    if (b.at(-1) === "") b.pop();
+    const unifiedDiff = `--- a/${path}\n+++ b/${path}\n@@ -1,${a.length} +1,${b.length} @@\n` +
+      a.map((line) => `-${line}\n`).join("") + b.map((line) => `+${line}\n`).join("");
+    writeFileSync(join(providerRoot, "ordered-outputs.json"), JSON.stringify([
+      JSON.stringify([
+        { tag: "AGENT_MESSAGE_FINAL", text: `${stage} fixture proposal rationale`, evidence: [] },
+        {
+          tag: "ARTIFACT_PROPOSAL_CREATED",
+          targetPath: path,
+          role: stage,
+          authorityLayer: null,
+          baseSha256: sha256Text(before),
+          unifiedDiff,
+          rationale: `fixture admitted ${stage} proposal`,
+          supersedesProposalEventId: null,
+        },
+      ]),
+    ]));
+    const first = await startFixtureStageRun(runtime, repositoryRoot, current, stage);
+    await Promise.all([...runtime.stageTurnTasks.values()]);
+    const proposed = listRunEvents(runtime, first.id).find(
+      (event) => event.event.tag === "ARTIFACT_PROPOSAL_CREATED",
+    );
+    if (proposed === undefined) throw new TypeError(`F02 fixture ${stage} proposed no output`);
+    const outcome = appendRunEvent(runtime, first.id, {
+      tag: "STAGE_OUTCOME_PROPOSED",
+      completion: StageCompletionSchema.parse({
+        stage,
+        outcome: stage === "R1" ? "CONFIRMED" : "ACCEPTED",
+      }),
+    });
+    const decision = appendRunEvent(runtime, first.id, {
+      tag: "STAGE_DECISION_RECORDED",
+      owningStage: stage,
+      decision: {
+        tag: "ACCEPT",
+        outcomeEventId: outcome.id,
+        target: { tag: "PROPOSAL", proposalEventId: proposed.id },
+      },
+    });
+    const adopted = await adoptArtifactProposalUnlocked(runtime, proposed.id, false, decision.id);
+    writeFileSync(join(providerRoot, "ordered-outputs.json"), JSON.stringify([
+      JSON.stringify([
+        { tag: "AGENT_MESSAGE_FINAL", text: `${stage} fixture completion rationale`, evidence: [] },
+        {
+          tag: "STAGE_COMPLETED",
+          completion: StageCompletionSchema.parse({
+            stage,
+            outcome: stage === "R1" ? "CONFIRMED" : "ACCEPTED",
+          }),
+          artifactRefIds: [adopted.id],
+        },
+      ]),
+    ]));
+    // The fixture has recorded one ACCEPT and its exact adoption. The internal
+    // continuation owner, not public recovery Start, consumes that obligation.
+    const second = await startAcceptedConformanceRun(runtime, decision.id);
+    await Promise.all([...runtime.stageTurnTasks.values()]);
+    await waitForExecutionDrains(runtime);
+    const conformance = listRunEvents(runtime, second.id).find(
+      (event) => event.event.tag === "CONFORMANCE_PASSED",
+    );
+    if (conformance === undefined) throw new TypeError(`F02 fixture ${stage} conformance refused`);
   }
 };
 
@@ -3863,7 +3923,7 @@ const f02ReviewScenario = async (args: ScenarioArgs): Promise<void> => {
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, config);
   try {
     const work = await prepareSignoffFixture(runtime, repositoryRoot, "change-v2", scenario.plan);
-    await conformUpstreamStagesForV2(runtime, repositoryRoot, work, ["R1", "R2", "DESIGN", "PLAN"]);
+    await conformUpstreamStagesForV2(runtime, repositoryRoot, work, ["R1", "R2", "DESIGN", "PLAN"], dirname(binary));
     updateWorkItemLifecycle(database, work.id, { stage: "R3", status: "ACTIVE", outcome: null });
     const item = getWorkItem(runtime, work.id);
     const observed = await resolveStageContextState(runtime, item, "R3", false);
