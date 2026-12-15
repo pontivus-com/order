@@ -2175,7 +2175,7 @@ describe("functional lifecycle and execution policy", () => {
       baseTask(`task_${uuidB}`, "ALREADY_SATISFIED"),
     ]);
     expect(allNoOp).toEqual({ complete: true, outcome: "ALREADY_SATISFIED" });
-    if (allNoOp.outcome === null) throw new Error("all-no-op aggregate has no outcome");
+    if (allNoOp.outcome !== "ALREADY_SATISFIED") throw new Error("all-no-op aggregate changed outcome");
     expect(transitionWorkItem(executing, { tag: "EXECUTION_COMPLETED", outcome: allNoOp.outcome }))
       .toEqual({ stage: "COMPLETE", status: "COMPLETE", outcome: "ALREADY_SATISFIED" });
     // Both task-order permutations must enter native Acceptance, whether the
@@ -2190,7 +2190,7 @@ describe("functional lifecycle and execution policy", () => {
         baseTask(`task_${uuidB}`, states[1]),
       ]);
       expect(aggregate).toEqual({ complete: true, outcome: "CANDIDATE_DONE" });
-      if (aggregate.outcome === null) throw new Error("candidate aggregate has no outcome");
+      if (aggregate.outcome !== "CANDIDATE_DONE") throw new Error("mixed candidate aggregate changed outcome");
       expect(transitionWorkItem(executing, { tag: "EXECUTION_COMPLETED", outcome: aggregate.outcome }))
         .toEqual({ stage: "AWAITING_ACCEPTANCE", status: "ACTIVE", outcome: null });
     }
