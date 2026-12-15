@@ -28,6 +28,7 @@ import {
   artifactReturnOwner,
   evaluateStageCompletion,
   preSignoffResumeOwnerIsAdmitted,
+  stageCompletionDestination,
   stageRank,
 } from "./lifecycle.ts";
 import { allowedR1CompletionsForSchema, prospectiveR1CompletionsForSchema } from "./work-item-source.ts";
@@ -173,11 +174,18 @@ export const unfinishedAcceptedStageDecision = (input: DraftHeadInput): RunEvent
     seen.add(runId);
     const start = starts.get(runId);
     if (start?.event.tag !== "STAGE_STARTED") throw new TypeError("accepted stage entry start is missing");
-    if ("entryEventId" in start.event && start.event.entryEventId !== null) return start.event.entryEventId;
+    const entryId = "entryEventId" in start.event ? start.event.entryEventId : null;
     const prior = start.event.continuedFromRunId;
-    if (prior === undefined) return start.id;
+    if (prior === undefined) {
+      if ("acceptedDecisionEventId" in start.event && typeof start.event.acceptedDecisionEventId === "string")
+        throw new TypeError("accepted stage conformance requires a linked predecessor");
+      return entryId ?? start.id;
+    }
     if (!byId.has(prior)) throw new TypeError("accepted stage entry predecessor is foreign");
-    return entryFor(prior, seen);
+    const previousEntry = entryFor(prior, seen);
+    if (entryId !== null && entryId !== previousEntry)
+      throw new TypeError("accepted stage conformance entry differs from its predecessor");
+    return previousEntry;
   };
   const entryId = entryFor(latest.id);
   if (
@@ -206,22 +214,100 @@ export const unfinishedAcceptedStageDecision = (input: DraftHeadInput): RunEvent
       typeof start.event.acceptedDecisionEventId !== "string"
     )
       continue;
-    if (!decisions.has(start.event.acceptedDecisionEventId))
-      throw new TypeError("accepted stage continuation lacks its exact decision");
+    const decision = decisions.get(start.event.acceptedDecisionEventId);
+    if (decision?.event.tag !== "STAGE_DECISION_RECORDED" || decision.runId === run.id)
+      throw new TypeError("accepted stage continuation lacks its exact predecessor decision");
+    // The explicit ACCEPT id must be inherited along actual continuedFromRunId
+    // links, not copied onto a same-entry independent Run.
+    const seen = new Set<RunId>();
+    let cursor = run.id;
+    while (cursor !== decision.runId) {
+      if (seen.has(cursor)) throw new TypeError("cyclic accepted conformance lineage");
+      seen.add(cursor);
+      const link = starts.get(cursor);
+      if (
+        link?.event.tag !== "STAGE_STARTED" ||
+        !("acceptedDecisionEventId" in link.event) ||
+        link.event.acceptedDecisionEventId !== decision.id ||
+        link.event.continuedFromRunId === undefined ||
+        !byId.has(link.event.continuedFromRunId)
+      )
+        throw new TypeError("accepted conformance does not inherit the exact linked decision");
+      cursor = link.event.continuedFromRunId;
+    }
   }
-  const unfinished = accepted.filter(
-    (decision) =>
-      !members.some((run) => {
-        const start = starts.get(run.id);
-        if (
-          start?.event.tag !== "STAGE_STARTED" ||
-          !("acceptedDecisionEventId" in start.event) ||
-          start.event.acceptedDecisionEventId !== decision.id
+  const unfinished = accepted.filter((decision) => {
+    if (decision.event.tag !== "STAGE_DECISION_RECORDED" || decision.event.decision.tag !== "ACCEPT")
+      throw new TypeError("accepted stage decision is not canonical");
+    const outcome = input.events.find(
+      (event) =>
+        event.id === decision.event.decision.outcomeEventId &&
+        event.runId === decision.runId &&
+        event.event.tag === "STAGE_OUTCOME_PROPOSED",
+    );
+    if (outcome?.event.tag !== "STAGE_OUTCOME_PROPOSED")
+      throw new TypeError("accepted stage decision lacks its exact outcome");
+    const target = decision.event.decision.target;
+    const proposal = target.tag === "PROPOSAL"
+      ? input.events.find(
+          (event) =>
+            memberIds.has(event.runId) &&
+            event.id === target.proposalEventId &&
+            event.event.tag === "ARTIFACT_PROPOSAL_CREATED",
         )
-          return false;
-        return admittedStageCompletion(input.workItemId, run, input.events) !== null;
-      }),
-  );
+      : null;
+    const adopted = proposal == null
+      ? null
+      : input.events.find(
+          (event) =>
+            event.runId === proposal?.runId &&
+            event.sequence > proposal.sequence &&
+            event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+            event.event.proposalEventId === proposal.id &&
+            event.event.disposition === "ADOPTED",
+        );
+    const entitledArtifactId =
+      target.tag === "ARTIFACT"
+        ? target.artifactRefId
+        : adopted?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
+          ? adopted.event.adoptedArtifactRefId
+          : null;
+    return !members.some((run) => {
+      const start = starts.get(run.id);
+      if (
+        start?.event.tag !== "STAGE_STARTED" ||
+        !("acceptedDecisionEventId" in start.event) ||
+        start.event.acceptedDecisionEventId !== decision.id
+      )
+        return false;
+      const admitted = admittedStageCompletion(input.workItemId, run, input.events);
+      if (
+        admitted === null ||
+        canonicalJson(admitted.completion) !== canonicalJson(outcome.event.completion) ||
+        entitledArtifactId === null ||
+        admitted.artifactRefIds[0] !== entitledArtifactId
+      )
+        return false;
+      const completionEvent = input.events.find(
+        (event) => event.runId === run.id && event.event.tag === "STAGE_COMPLETED",
+      );
+      const passEvent = input.events.find(
+        (event) => event.runId === run.id && event.event.tag === "CONFORMANCE_PASSED",
+      );
+      const destination = stageCompletionDestination(admitted.completion);
+      return destination === "COMPLETE" ||
+        input.events.some(
+          (event) =>
+            event.runId === run.id &&
+            event.event.tag === "STAGE_ENTRY_RECORDED" &&
+            event.event.from === run.stage &&
+            event.event.to === destination &&
+            event.event.cause.tag === "CONFORMANCE" &&
+            event.event.cause.completionEventId === completionEvent?.id &&
+            event.event.cause.conformanceEventId === passEvent?.id,
+        );
+    });
+  });
   if (unfinished.length > 1) throw new TypeError("stage entry has multiple unfinished human ACCEPT decisions");
   const decision = unfinished[0] ?? null;
   if (decision !== null && latest.id !== decision.runId) {

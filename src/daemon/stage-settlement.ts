@@ -50,7 +50,7 @@ import {
 } from "./authority.ts";
 import { proposalDisposition } from "./proposal-publication.ts";
 import { appendRunEvent, getRun, getRunEvent, listRunEvents, listRuns, updateRun } from "./run.ts";
-import { draftInputForStageRun, recordStageEntry, writeStageEntryEvidence } from "./run-history.ts";
+import { acceptedStageConformanceDecision, draftInputForStageRun, recordStageEntry, writeStageEntryEvidence } from "./run-history.ts";
 import { persistProviderEvents } from "./run-evidence";
 import type { CoordinatorRuntime } from "./runtime.ts";
 import { stageSessionMaterialIsCurrent } from "./stage-currentness.ts";
@@ -256,6 +256,35 @@ export const persistStageCompletionBatch = async (
       ) {
         outputConformanceFailure = "stage completion binding changed after the productive prompt";
       }
+    }
+    // A linked provider turn may only complete the exact human-accepted
+    // outcome and artifact. Recheck inside the settlement transaction so a
+    // different valid stage outcome cannot silently replace the ACCEPT.
+    const start = listRunEvents(runtime, currentRun.id).find(
+      (event) => event.event.tag === "STAGE_STARTED",
+    );
+    if (start?.event.tag === "STAGE_STARTED" &&
+      "acceptedDecisionEventId" in start.event &&
+      typeof start.event.acceptedDecisionEventId === "string") {
+      const { decision: accepted, outcome } = acceptedStageConformanceDecision(runtime, currentRun);
+      if (accepted.event.tag !== "STAGE_DECISION_RECORDED" ||
+        accepted.event.decision.tag !== "ACCEPT" ||
+        outcome.event.tag !== "STAGE_OUTCOME_PROPOSED" ||
+        canonicalJson(outcome.event.completion) !== canonicalJson(completion))
+        throw new TypeError("accepted conformance outcome changed before settlement");
+      const target = accepted.event.decision.target;
+      const disposition = target.tag === "PROPOSAL"
+        ? proposalDisposition(runtime, getRunEvent(runtime, target.proposalEventId))
+        : null;
+      const acceptedArtifactId = target.tag === "ARTIFACT"
+        ? target.artifactRefId
+        : disposition?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+            disposition.event.disposition === "ADOPTED"
+          ? disposition.event.adoptedArtifactRefId
+          : null;
+      if (completionPayload.artifactRefIds.length !== 1 ||
+        completionPayload.artifactRefIds[0] !== acceptedArtifactId)
+        throw new TypeError("accepted conformance output differs from the accepted artifact");
     }
     const completionEvidence = [
       ...new Map(

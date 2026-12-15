@@ -4401,6 +4401,22 @@ describe("closed Workbench workflow-state kernel", () => {
     const history = [started, outcome, accepted, conformanceStart];
     const input = { workItemId: owner.id, stage: "R1" as const, runs: [original, conformance], events: history };
     expect(unfinishedAcceptedStageDecision(input)?.id).toBe(accepted.id);
+    // A matching ACCEPT id is not sufficient: the Run must inherit that
+    // consent through the actual same-entry predecessor link.
+    const forgedUnlinked = RunEventSchema.parse({
+      ...conformanceStart,
+      event: { ...conformanceStart.event, continuedFromRunId: undefined },
+    });
+    expect(() => unfinishedAcceptedStageDecision({
+      ...input, events: [started, outcome, accepted, forgedUnlinked],
+    })).toThrow(/requires a linked predecessor/);
+    const forgedEntry = RunEventSchema.parse({
+      ...conformanceStart,
+      event: { ...conformanceStart.event, entryEventId: `event_${uuidB}` },
+    });
+    expect(() => unfinishedAcceptedStageDecision({
+      ...input, events: [started, outcome, accepted, forgedEntry],
+    })).toThrow(/differs from its predecessor/);
     // One independent Run must never supersede unfinished ACCEPT, regardless
     // of its persisted terminal/active status. The same causal entry is used
     // for every status: status cannot become a substitute for accepted lineage.
@@ -4472,6 +4488,22 @@ describe("closed Workbench workflow-state kernel", () => {
     const cancelledRuns = [original, cancelled];
     const cancelledInput = { ...input, runs: cancelledRuns };
     expect(unfinishedAcceptedStageDecision(cancelledInput)?.id).toBe(accepted.id);
+    // A lawful replacement inherits the same ACCEPT through the interrupted
+    // linked conformance Run, without a second human decision.
+    const recovered = RunSchema.parse({
+      ...conformance, id: "run_10101010-1010-4010-8010-101010101010",
+      attempt: 3, startedAt: "2026-11-11T03:34:00.000Z",
+    });
+    const recoveredStart = RunEventSchema.parse({
+      ...conformanceStart,
+      id: "event_20202020-2020-4020-8020-202020202020", runId: recovered.id,
+      event: { ...conformanceStart.event, continuedFromRunId: cancelled.id },
+    });
+    const recoveredInput = {
+      ...input, runs: [...cancelledRuns, recovered], events: [...history, recoveredStart],
+    };
+    expect(unfinishedAcceptedStageDecision(recoveredInput)?.id).toBe(accepted.id);
+    expect(stageRunCancellationIsAdmitted(recovered, [recoveredStart], recoveredInput)).toBe(false);
     const recovery = deriveRecoveryDisposition(owner, cancelledRuns, { tag: "CURRENT" }, history);
     expect(recovery).toEqual({ tag: "RETRY_CURRENT_STAGE" });
     // Stale material does not erase the accepted obligation or authorize an
@@ -4511,19 +4543,62 @@ describe("closed Workbench workflow-state kernel", () => {
           outputArtifactRefIds: [artifactId], contextHash: conformance.contextHash, evidence: [] },
       }),
     ];
+    // A completed Run with conformance events is not yet a discharged human
+    // ACCEPT unless the exact stage transition was recorded atomically too.
     expect(unfinishedAcceptedStageDecision({
       ...input, runs: [original, completed], events: completedEvents,
+    })?.id).toBe(accepted.id);
+    const completionEvent = completedEvents.find((event) => event.event.tag === "STAGE_COMPLETED")!;
+    const conformanceEvent = completedEvents.find((event) => event.event.tag === "CONFORMANCE_PASSED")!;
+    const entry = RunEventSchema.parse({
+      id: "event_99999999-9999-4999-8999-999999999999", runId: conformance.id,
+      sequence: 4, occurredAt: "2026-11-11T03:32:32.000Z",
+      event: {
+        tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: started.id,
+        from: "R1", to: "R2",
+        cause: {
+          tag: "CONFORMANCE",
+          completionEventId: completionEvent.id, conformanceEventId: conformanceEvent.id,
+        },
+      },
+    });
+    const settledHistory = [...completedEvents, entry];
+    expect(unfinishedAcceptedStageDecision({
+      ...input, runs: [original, completed], events: settledHistory,
     })).toBeNull();
-    const forgedConformance = completedEvents.map((event) =>
-      event.event.tag === "CONFORMANCE_PASSED"
+    const wrongOutcome = settledHistory.map((event) =>
+      event.event.tag === "STAGE_COMPLETED"
         ? RunEventSchema.parse({
-            ...event,
-            event: { ...event.event, contextHash: hashB },
+            ...event, event: { ...event.event, completion: { stage: "R1", outcome: "DISPROVEN" } },
           })
         : event,
     );
     expect(unfinishedAcceptedStageDecision({
+      ...input, runs: [original, completed], events: wrongOutcome,
+    })?.id).toBe(accepted.id);
+    const wrongArtifact = settledHistory.map((event) =>
+      event.event.tag === "STAGE_COMPLETED"
+        ? RunEventSchema.parse({ ...event, event: { ...event.event, artifactRefIds: [`artifact_${uuidB}`] } })
+        : event.event.tag === "CONFORMANCE_PASSED"
+          ? RunEventSchema.parse({ ...event, event: { ...event.event, outputArtifactRefIds: [`artifact_${uuidB}`] } })
+          : event,
+    );
+    expect(unfinishedAcceptedStageDecision({
+      ...input, runs: [original, completed], events: wrongArtifact,
+    })?.id).toBe(accepted.id);
+    const forgedConformance = settledHistory.map((event) =>
+      event.event.tag === "CONFORMANCE_PASSED"
+        ? RunEventSchema.parse({ ...event, event: { ...event.event, contextHash: hashB } })
+        : event,
+    );
+    expect(unfinishedAcceptedStageDecision({
       ...input, runs: [original, completed], events: forgedConformance,
+    })?.id).toBe(accepted.id);
+    const wrongTransition = RunEventSchema.parse({
+      ...entry, event: { ...entry.event, to: "R3" },
+    });
+    expect(unfinishedAcceptedStageDecision({
+      ...input, runs: [original, completed], events: [...completedEvents, wrongTransition],
     })?.id).toBe(accepted.id);
     const secondAccept = RunEventSchema.parse({
       ...accepted,

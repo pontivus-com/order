@@ -13,6 +13,7 @@ import {
   currentStageContinuationHold,
   stageEntryHead,
   stageEntryIsConsumed,
+  unfinishedAcceptedDecisionForWorkItem,
   unresolvedInputRequests,
   type AdmittedDraftStage,
 } from "../core/stage-admission";
@@ -314,6 +315,16 @@ export const acceptedStageConformanceDecision = (
     decision.sequence > (listRunEvents(runtime, decision.runId).at(-1)?.sequence ?? 0)
   )
     throw new TypeError("accepted conformance decision is not the exact current predecessor decision");
+  // Productive provider admission consumes the same pure accepted-custody
+  // projection used by Cancel, input, Return, Save and recovery.
+  const currentOwner = loadWorkItem(runtime.database, run.workItemId);
+  const currentRuns = listRuns(runtime, run.workItemId);
+  if (unfinishedAcceptedDecisionForWorkItem(
+    currentOwner,
+    currentRuns,
+    currentRuns.flatMap((member) => listRunEvents(runtime, member.id)),
+  )?.id !== decision.id)
+    throw new TypeError("accepted conformance lost its current canonical custody");
   const outcome = getRunEvent(runtime, decision.event.decision.outcomeEventId);
   if (
     outcome.runId !== decision.runId ||
