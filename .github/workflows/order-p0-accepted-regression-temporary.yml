@@ -1,0 +1,57 @@
+# Temporary exact P0-03 regression following historical conformance correction.
+# Remove immediately after selected verification.
+name: Order P0 accepted custody and restart regression
+on:
+  push:
+    branches: [release/v0.6.0]
+    paths: [.github/workflows/order-p0-accepted-regression-temporary.yml]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin "+refs/heads/release/v0.6.0:refs/remotes/origin/release/v0.6.0"
+          git checkout --detach "${GITHUB_SHA}"
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+          test -z "$(git status --porcelain)"
+      - name: Install exact Node Bun and locked dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/node"
+          curl -fsSLo "${RUNNER_TEMP}/node.tar.xz" "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-x64.tar.xz"
+          tar -xJf "${RUNNER_TEMP}/node.tar.xz" -C "${RUNNER_TEMP}/node" --strip-components=1
+          echo "${RUNNER_TEMP}/node/bin" >> "${GITHUB_PATH}"
+          curl -fsSLo "${RUNNER_TEMP}/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip"
+          unzip -q "${RUNNER_TEMP}/bun.zip" -d "${RUNNER_TEMP}/bun-unpack"
+          mkdir -p "${RUNNER_TEMP}/bun-bin"
+          cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
+          chmod +x "${RUNNER_TEMP}/bun-bin/bun"
+          echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
+          "${RUNNER_TEMP}/bun-bin/bun" ci
+      - name: Four selected exact ACCEPT, terminal, interruption and restart cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          timeout --signal=TERM --kill-after=5s 195s node node_modules/vitest/vitest.mjs run tests/core/s9-daemon-decision.test.ts -t '(records one exact ACCEPT and admits the linked internal conformance turn|commits accepted R1 completion, conformance and R2 entry together|retries the exact interrupted accepted Run after fresh cold classification|retains the exact ACCEPT across a fresh daemon process after provider retirement)' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 --reporter=json --outputFile=/tmp/order-p0-regression.json
+          status=$?
+          set -e
+          if test -f /tmp/order-p0-regression.json; then
+            node -e '
+              const r=require("/tmp/order-p0-regression.json");
+              console.log("P0 exact regression",JSON.stringify({passed:r.numPassedTests,failed:r.numFailedTests,pending:r.numPendingTests,total:r.numTotalTests}));
+              for(const f of r.testResults??[])for(const a of f.assertionResults??[])
+                if(a.status==="failed")console.log("P0 FAILURE",JSON.stringify({title:a.fullName,errors:(a.failureMessages??[]).map(x=>x.slice(0,5500))}));
+            '
+          fi
+          test "$status" -eq 0
+          node -e 'const r=require("/tmp/order-p0-regression.json");if(r.numPassedTests!==4||r.numFailedTests!==0)throw Error("P0 four-case proof missing");'
