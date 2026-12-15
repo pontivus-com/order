@@ -587,11 +587,7 @@ export const deriveCurrentAttention = (
     // A durable ACCEPT owns conformance during publication/Run handoff.
     // Its absence from the current provider turn is not an ordinary READY
     // state or permission to offer a second decision.
-    if (
-      input.stageDecisionInput !== null &&
-      input.stageDecisionInput !== undefined &&
-      input.recovery.tag === "NONE"
-    ) {
+    if (input.stageDecisionInput !== null && input.stageDecisionInput !== undefined && input.recovery.tag === "NONE") {
       try {
         const accepted = unfinishedAcceptedDecisionForWorkItem(
           input.workItem,
