@@ -557,25 +557,10 @@ export const currentStageCompletionArtifacts = (
   workItem: WorkItem,
   stage: PreSignoffStage,
 ): readonly ArtifactRef[] => {
-  if (stage === "R3") {
-    const stageRuns = listRuns(runtime, workItem.id).filter((run) => run.role === "STAGE" && run.stage === stage);
-    const active = stageRuns.findLast((run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT");
-    if (active === undefined) return [];
-    const predecessor = stageRuns.filter((run) => run.attempt === active.attempt - 1).at(-1) ?? null;
-    for (const candidate of [active, predecessor]) {
-      if (candidate === null) continue;
-      const artifact = linkedR3OutputArtifact(runtime, workItem, candidate);
-      if (artifact !== null) return [artifact];
-    }
-    return [];
-  }
-  // Accepted conformance carries the exact predecessor's adopted material
-  // across the linked Run boundary, including historical WorkItem schemas.
-  // Unrelated prior drafts never become offered completion authority.
-  const active = listRuns(runtime, workItem.id).findLast(
-    (run) =>
-      run.role === "STAGE" && run.stage === stage && (run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT"),
-  );
+  const stageRuns = listRuns(runtime, workItem.id).filter((run) => run.role === "STAGE" && run.stage === stage);
+  const active = stageRuns.findLast((run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT");
+  // Every accepted conformance, including R3, is bound to the exact ArtifactRef
+  // selected by the human decision, never an unrelated prior adoption.
   const start =
     active === undefined
       ? null
@@ -592,6 +577,16 @@ export const currentStageCompletionArtifacts = (
       throw new TypeError("accepted conformance output has foreign or partial identity");
     const current = persistedCurrentArtifactSnapshot(runtime, workItem, entitled);
     return current?.id === entitled.id ? [current] : [];
+  }
+  if (stage === "R3") {
+    if (active === undefined) return [];
+    const predecessor = stageRuns.filter((run) => run.attempt === active.attempt - 1).at(-1) ?? null;
+    for (const candidate of [active, predecessor]) {
+      if (candidate === null) continue;
+      const artifact = linkedR3OutputArtifact(runtime, workItem, candidate);
+      if (artifact !== null) return [artifact];
+    }
+    return [];
   }
   const candidates = latestRunCandidateArtifacts(runtime, workItem.id, stage, workItem.schemaId.endsWith("-v2"));
   return deduplicateArtifacts(

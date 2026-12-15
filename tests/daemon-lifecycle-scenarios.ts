@@ -64,6 +64,7 @@ import {
   listRunEvents,
   listRuns,
   nextAttempt,
+  updateRun,
 } from "../src/daemon/run.ts";
 import {
   createCoordinatorRuntime,
@@ -171,6 +172,16 @@ const BoundR1ScenarioSchema = z.strictObject({
   failure: z.strictObject({ detail: z.string() }).nullable(),
 });
 export type BoundR1ScenarioOutput = z.infer<typeof BoundR1ScenarioSchema>;
+
+const R3AcceptedArtifactSchema = z.strictObject({
+  acceptedArtifactId: z.string(),
+  offeredIds: z.array(z.string()),
+  staleOfferedIds: z.array(z.string()),
+  acceptCount: z.number().int(),
+  conformanceRunStatus: z.string(),
+  completionCount: z.number().int(),
+});
+export type R3AcceptedArtifactOutput = z.infer<typeof R3AcceptedArtifactSchema>;
 
 const ClassifiedFailureSchema = z.object({
   status: z.number().int(),
@@ -732,6 +743,104 @@ const emptyStageOutput = async (args: ScenarioArgs): Promise<void> => {
         }),
       ),
     );
+  } finally {
+    database.close();
+  }
+};
+
+const acceptedR3Artifact = async (args: ScenarioArgs): Promise<void> => {
+  const repository = requireArg(args, 0);
+  const state = requireArg(args, 1);
+  const { database, runtime } = openRuntime(repository, state);
+  try {
+    const created = await createWorkItem(runtime, {
+      projectId: "fixture",
+      schemaId: "change-v1",
+      title: "Accepted unchanged Readiness",
+      concernIds: ["shell"],
+    });
+    updateWorkItemLifecycle(database, created.id, { stage: "R3", status: "ACTIVE", outcome: null });
+    const workItem = getWorkItem(runtime, created.id);
+    const path = RepositoryPathSchema.parse(`docs/order/work-items/${workItem.id}/readiness-review.md`);
+    mkdirSync(dirname(join(repository, path)), { recursive: true });
+    writeFileSync(join(repository, path), "# Readiness review\n");
+    const artifact = await currentFileArtifact(runtime, workItem, path, "R3", null);
+    const firstAt = nowIsoDateTime();
+    const predecessor = insertRun(runtime, RunSchema.parse({
+      id: newRunId(),
+      workItemId: workItem.id,
+      executionTaskId: null,
+      stage: "R3",
+      mode: "INTERACTIVE",
+      role: "STAGE",
+      triggerEventId: null,
+      status: "RUNNING",
+      attempt: 1,
+      baselineCommit: await resolveHeadCommit(repository),
+      contextHash: sha256Text("accepted unchanged R3"),
+      providerSessionId: null,
+      terminalClassification: null,
+      startedAt: firstAt,
+      endedAt: null,
+    }));
+    const entryId = newRunEventId();
+    appendRunEvent(runtime, predecessor.id, {
+      tag: "STAGE_STARTED",
+      stage: "R3",
+      mode: "INTERACTIVE",
+      contextHash: predecessor.contextHash,
+      entryEventId: entryId,
+      initialEntry: true,
+    }, entryId);
+    const proposed = appendRunEvent(runtime, predecessor.id, {
+      tag: "STAGE_OUTCOME_PROPOSED",
+      completion: { stage: "R3", outcome: "READY_FOR_SIGNOFF" },
+    });
+    const accepted = appendRunEvent(runtime, predecessor.id, {
+      tag: "STAGE_DECISION_RECORDED",
+      owningStage: "R3",
+      decision: {
+        tag: "ACCEPT",
+        outcomeEventId: proposed.id,
+        target: { tag: "ARTIFACT", artifactRefId: artifact.id },
+      },
+    });
+    updateRun(runtime, predecessor.id, { status: "CANCELLED", endedAt: nowIsoDateTime() });
+    const conformance = insertRun(runtime, RunSchema.parse({
+      ...predecessor,
+      id: newRunId(),
+      attempt: 2,
+      status: "RUNNING",
+      startedAt: nowIsoDateTime(),
+      endedAt: null,
+    }));
+    appendRunEvent(runtime, conformance.id, {
+      tag: "STAGE_STARTED",
+      stage: "R3",
+      mode: "INTERACTIVE",
+      contextHash: conformance.contextHash,
+      continuedFromRunId: predecessor.id,
+      acceptedDecisionEventId: accepted.id,
+      entryEventId: entryId,
+      initialEntry: false,
+    });
+    // No R3 adoption exists in this lineage: only the unchanged ArtifactRef
+    // named by ACCEPT is entitled to appear in the conformance prompt.
+    const offeredIds = currentStageCompletionArtifacts(runtime, workItem, "R3").map((value) => value.id);
+    writeFileSync(join(repository, path), "# Readiness review changed\n");
+    const staleOfferedIds = currentStageCompletionArtifacts(runtime, workItem, "R3").map((value) => value.id);
+    console.log(JSON.stringify(R3AcceptedArtifactSchema.parse({
+      acceptedArtifactId: artifact.id,
+      offeredIds,
+      staleOfferedIds,
+      acceptCount: listRunEvents(runtime, predecessor.id).filter(
+        (event) => event.event.tag === "STAGE_DECISION_RECORDED" && event.event.decision.tag === "ACCEPT",
+      ).length,
+      conformanceRunStatus: getRun(runtime, conformance.id).status,
+      completionCount: listRunEvents(runtime, conformance.id).filter(
+        (event) => event.event.tag === "STAGE_COMPLETED",
+      ).length,
+    })));
   } finally {
     database.close();
   }
@@ -1523,6 +1632,7 @@ type ScenarioName =
   | "empty-stage-output"
   | "schema-outcome-conformance"
   | "bound-r1"
+  | "accepted-r3-artifact"
   | "signoff-recovery"
   | "source-precondition"
   | "current-lifecycle-snapshots"
@@ -1545,6 +1655,8 @@ const main = async (): Promise<void> => {
       return schemaOutcome(args);
     case "bound-r1":
       return boundR1(args);
+    case "accepted-r3-artifact":
+      return acceptedR3Artifact(args);
     case "signoff-recovery":
       return signoffRecovery(args);
     case "source-precondition":

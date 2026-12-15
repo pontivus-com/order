@@ -13,6 +13,7 @@ import {
 import { createFakeOpenCode } from "./ready-provider.ts";
 import type {
   BoundR1ScenarioOutput,
+  R3AcceptedArtifactOutput,
   CurrentLifecycleScenarioOutput,
   DirectEditScenarioOutput,
   ForegroundLossScenarioOutput,
@@ -33,6 +34,7 @@ type ScenarioName =
   | "empty-stage-output"
   | "schema-outcome-conformance"
   | "bound-r1"
+  | "accepted-r3-artifact"
   | "signoff-recovery"
   | "source-precondition"
   | "current-lifecycle-snapshots"
@@ -258,6 +260,17 @@ describe("daemon control plane", () => {
       expect(output.conformanceOutput).toEqual([output.expectedArtifact]);
       expect(output.providerEffects).toContain("STAGE_COMPLETED");
     }
+  });
+
+  it("offers the exact unchanged R3 accepted artifact and refuses stale bytes", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-accepted-r3-artifact-");
+    const output = runScenario<R3AcceptedArtifactOutput>("accepted-r3-artifact", [repository, state]);
+    expect(output.offeredIds).toEqual([output.acceptedArtifactId]);
+    expect(output.staleOfferedIds).toEqual([]);
+    expect(output.acceptCount).toBe(1);
+    expect(output.conformanceRunStatus).toBe("RUNNING");
+    expect(output.completionCount).toBe(0);
   });
 
   it("keeps sign-off package inspection read-only when current Markdown diverges", () => {
