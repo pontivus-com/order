@@ -18,8 +18,8 @@ jobs:
           git init .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           git fetch --no-tags origin "+refs/heads/release/v0.6.0:refs/remotes/origin/release/v0.6.0"
-          git checkout --detach "db99d996f39e5cf98af454a66b93129f4ac45620"
-          test "$(git rev-parse HEAD)" = "db99d996f39e5cf98af454a66b93129f4ac45620"
+          git checkout --detach "8f4b80c8ca3eaa467f2458fc9b06a93a30606bbc"
+          test "$(git rev-parse HEAD)" = "8f4b80c8ca3eaa467f2458fc9b06a93a30606bbc"
           test -z "$(git status --porcelain)"
       - name: Install pinned Node Bun and locked dependencies
         shell: bash
@@ -37,6 +37,11 @@ jobs:
           chmod +x "${RUNNER_TEMP}/bun-bin/bun"
           echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
           "${RUNNER_TEMP}/bun-bin/bun" ci
+      - name: Strict format lint and TypeScript
+        run: |
+          bun run format:check
+          bun run lint
+          bun run tsc --noEmit
       - name: Exact productive terminal conformance and restart-safe R2
         run: |
           timeout --signal=TERM --kill-after=5s 100s node node_modules/vitest/vitest.mjs run tests/core/s9-daemon-decision.test.ts -t 'commits accepted R1 completion, conformance and R2 entry together and admits only one successor after restart' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1
