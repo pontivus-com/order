@@ -7,6 +7,7 @@ on:
       - .github/workflows/order-060-f02-fixture-qualification.yml
       - tests/daemon-authority-scenarios.ts
       - tests/daemon-authority.test.ts
+      - tests/daemon-support.ts
 
 permissions:
   contents: read

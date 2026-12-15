@@ -4007,7 +4007,9 @@ const f02ReviewScenario = async (args: ScenarioArgs): Promise<void> => {
       if (spawnSync("git", argv, { cwd: repositoryRoot }).status !== 0)
         throw new TypeError("F02 variant PLAN baseline could not be committed");
     }
-    await currentFileArtifact(runtime, work, planPathForVariant, "PLAN", null);
+    // A draft PLAN is not another admitted producing ArtifactRef. The real
+    // provider proposal and accepted conformance own its material identity.
+    // Adding a pre-publication snapshot here duplicates the signed closure.
     await conformUpstreamStagesForV2(runtime, repositoryRoot, work, ["PLAN"], dirname(binary));
     updateWorkItemLifecycle(database, work.id, { stage: "R3", status: "ACTIVE", outcome: null });
     const item = getWorkItem(runtime, work.id);
