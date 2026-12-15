@@ -5226,6 +5226,8 @@ try {
         await import(installed("src/shell/sqlite.ts"));
       const migrationInstallerDb: typeof import("../src/shell/installer-database.ts") =
         await import(installed("src/shell/installer-database.ts"));
+      const migrationOpenCodeTurn: typeof import("../src/shell/opencode-turn.ts") =
+        await import(installed("src/shell/opencode-turn.ts"));
       const migrationAuthority: typeof import("../src/daemon/authority.ts") =
         await import(installed("src/daemon/authority.ts"));
       const migrationApprovalAuthority: typeof import("../src/daemon/approval-authority.ts") =
@@ -5828,6 +5830,51 @@ p6 = []
                   tag: "PROVIDER_DIAGNOSTICS_RECORDED",
                   evidence: [{ relativePath, sha256, mediaType: "application/json" }],
                 })));
+              if (index === 3) {
+                // Real retained v1 submission evidence with a selected model
+                // proves CONFIRMED_SESSION even without a diagnostic. The
+                // previous converter silently classified this as UNKNOWN.
+                const triggerId = migrationId("event", 3);
+                const promptId = migrationOpenCodeTurn.openCodePromptId(
+                  { id: runId, contextHash: migrationContextHash }, triggerId,
+                );
+                const base = "provider/" + promptId + "/";
+                const text = "# Historical confirmed selection\n";
+                const request = {
+                  relativePath: base + "request.txt",
+                  sha256: runtime.writeRunEvidenceBytes(stateRoot, runId, base + "request.txt", new TextEncoder().encode(text)),
+                  mediaType: "text/plain",
+                };
+                const originalModel = { providerID: "opencode", id: "glm-5.3-flash-free" };
+                const preparedBytes = new TextEncoder().encode(canonicalJson({
+                  version: 1, runId, triggeringRunEventId: triggerId,
+                  providerSessionId: "ses_predecessor_interrupted",
+                  promptId, kind: "PRODUCTIVE", rootRunId: runId,
+                  bindingSha256: sha256, model: originalModel, modelOrigin: "INHERITED", request,
+                }) + "\n");
+                const prepared = {
+                  relativePath: base + "prepared.json",
+                  sha256: runtime.writeRunEvidenceBytes(stateRoot, runId, base + "prepared.json", preparedBytes),
+                  mediaType: "application/json",
+                };
+                insertEvent.run(migrationId("event", 10), runId, 3, migrationStartedAt,
+                  canonicalJson(RunEventPayloadSchema.parse({
+                    tag: "PROVIDER_DIAGNOSTICS_RECORDED", evidence: [request, prepared],
+                  })));
+                const confirmedBytes = new TextEncoder().encode(canonicalJson({
+                  version: 1, runId, promptId, status: "CONFIRMED",
+                  preparedSha256: prepared.sha256, model: originalModel, modelOrigin: "INHERITED",
+                }) + "\n");
+                const submitted = {
+                  relativePath: base + "submitted.json",
+                  sha256: runtime.writeRunEvidenceBytes(stateRoot, runId, base + "submitted.json", confirmedBytes),
+                  mediaType: "application/json",
+                };
+                insertEvent.run(migrationId("event", 11), runId, 4, migrationStartedAt,
+                  canonicalJson(RunEventPayloadSchema.parse({
+                    tag: "PROVIDER_DIAGNOSTICS_RECORDED", evidence: [submitted],
+                  })));
+              }
             }
           }
           const insertReview = database.query(
@@ -6093,8 +6140,20 @@ p6 = []
       const inspected = migrationSqlite.loadWorkItems(migrationDatabase).flatMap(item =>
         migrationSqlite.loadRunsForWorkItem(migrationDatabase, item.id).map(run => {
           const history = evidence.readHistoricalRunProvenance(migrationRuntime, run);
-          assert(history.originalRoot.runId === run.id && history.modelProof.status === "UNKNOWN" &&
-            history.modelProof.reason === "NEVER_RECORDED", "historical model or root was inferred");
+          assert(history.originalRoot.runId === run.id, "historical root was inferred");
+          if (run.id === migrationId("run", 3)) {
+            assert(history.modelProof.status === "PROVED" &&
+              history.modelProof.source === "CONFIRMED_SESSION" &&
+              history.modelProof.model.providerID === "opencode" &&
+              history.modelProof.model.id === "glm-5.3-flash-free" &&
+              history.modelProof.evidence.length === 1 &&
+              history.modelProof.evidence[0]?.kind === "SESSION",
+              "confirmed original v1 session did not retain its exact model proof");
+          } else {
+            assert(history.modelProof.status === "UNKNOWN" &&
+              history.modelProof.reason === "NEVER_RECORDED",
+              "historical model was inferred without original proof");
+          }
           return history.runId;
         }),
       ).sort();

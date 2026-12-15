@@ -771,7 +771,11 @@ const historicalProviderProof = (
       if (submission.version === 1) agree(submission.model);
       confirmed = submitted !== undefined;
       last = marker.sequence;
-      qualify(marker.ref, repair ? "REPAIR" : "SUBMITTED");
+      // A confirmed v1 submission carrying its original selected model is
+      // independent session evidence. A submission lacking a model, an
+      // unconfirmed marker and a repair never manufacture that witness.
+      const sessionWitness = !repair && confirmed && submission.version === 1 && submission.model !== undefined;
+      qualify(marker.ref, repair ? "REPAIR" : sessionWitness ? "SESSION" : "SUBMITTED", sessionWitness);
     }
     if (diagnostic) {
       const value = ProviderDiagnosticRecordSchema.parse(decode(diagnostic.ref));
@@ -828,7 +832,11 @@ const historicalProviderProof = (
         ? {
             status: "PROVED",
             model,
-            source: witnesses.some((item) => item.kind === "DIAGNOSTIC") ? "CONFIRMED_DIAGNOSTIC" : "PREPARED",
+            source: witnesses.some((item) => item.kind === "DIAGNOSTIC")
+              ? "CONFIRMED_DIAGNOSTIC"
+              : witnesses.some((item) => item.kind === "SESSION")
+                ? "CONFIRMED_SESSION"
+                : "PREPARED",
             evidence: witnesses.sort(compare),
           }
         : { status: "UNKNOWN", reason: model === undefined ? "NEVER_RECORDED" : "NO_CONFIRMED_SELECTION" },
