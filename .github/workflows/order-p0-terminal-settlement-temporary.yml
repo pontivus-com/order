@@ -18,8 +18,8 @@ jobs:
           git init .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           git fetch --no-tags origin "+refs/heads/release/v0.6.0:refs/remotes/origin/release/v0.6.0"
-          git checkout --detach "f1fcb991063213aac52ebd5552ca75d41da14c47"
-          test "$(git rev-parse HEAD)" = "f1fcb991063213aac52ebd5552ca75d41da14c47"
+          git checkout --detach "c6b3705623c79efc101688316eb1b4d53f5eb4a8"
+          test "$(git rev-parse HEAD)" = "c6b3705623c79efc101688316eb1b4d53f5eb4a8"
           test -z "$(git status --porcelain)"
       - name: Install pinned Node Bun and locked dependencies
         shell: bash
