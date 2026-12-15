@@ -573,14 +573,12 @@ export const currentStageCompletionArtifacts = (
   // across the linked Run boundary, including historical WorkItem schemas.
   // Unrelated prior drafts never become offered completion authority.
   const active = listRuns(runtime, workItem.id).findLast(
-    (run) =>
-      run.role === "STAGE" &&
-      run.stage === stage &&
-      (run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT"),
+    (run) => run.role === "STAGE" && run.stage === stage && (run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT"),
   );
-  const start = active === undefined
-    ? null
-    : listRunEvents(runtime, active.id).find((event) => event.event.tag === "STAGE_STARTED");
+  const start =
+    active === undefined
+      ? null
+      : listRunEvents(runtime, active.id).find((event) => event.event.tag === "STAGE_STARTED");
   if (
     active !== undefined &&
     start?.event.tag === "STAGE_STARTED" &&

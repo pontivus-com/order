@@ -361,9 +361,7 @@ export const acceptedStageConformanceArtifactRefId = (runtime: CoordinatorRuntim
   )
     throw new TypeError("accepted conformance proposal is not in its exact linked stage history");
   const dispositions = listRunEvents(runtime, proposal.runId).filter(
-    (event) =>
-      event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-      event.event.proposalEventId === proposal.id,
+    (event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && event.event.proposalEventId === proposal.id,
   );
   const disposition = dispositions[0];
   if (
