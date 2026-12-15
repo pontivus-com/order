@@ -3795,24 +3795,23 @@ const f02MandatoryScenario = async (args: ScenarioArgs): Promise<void> => {
   process.env.PONTIVUS_ORDER_STATE_ROOT = stateRoot;
   process.env.PONTIVUS_ORDER_OPENCODE_BIN = binary;
   process.env.PONTIVUS_ORDER_OPENCODE_MODEL = "opencode/glm-5.3-flash-free";
+  const prefix = await restoreF02UpstreamPrefix(repositoryRoot, stateRoot, binary);
   const database = openOrderDatabase(stateRoot);
-  const config = registerStrictFixtureState(stateRoot, repositoryRoot);
-  const runtime = createCoordinatorRuntime(database, stateRoot, process.env, config);
+  const runtime = createCoordinatorRuntime(database, stateRoot, process.env, readOrderConfig(stateRoot));
   const { startStageRun } = await import("../src/daemon/coordinator.ts");
   const { cancelRun } = await import("../src/daemon/run-control.ts");
   const { readAgentInstructionsState, writeAgentInstructionsExpected } =
     await import("../src/shell/agent-instructions-config.ts");
   try {
-    const work = await prepareSignoffFixture(runtime, repositoryRoot, "change-v2", plan);
-    // Seed only the upstream predecessors; neither tested stage is conformed or
-    // signed off by the fixture. The admitted Start produces the request.
-    await conformUpstreamStagesForV2(
-      runtime,
-      repositoryRoot,
-      work,
-      stage === "PLAN" ? ["R1", "R2", "DESIGN"] : ["R1", "R2", "DESIGN", "PLAN"],
-      dirname(binary),
-    );
+    const work = getWorkItem(runtime, prefix.workItemId);
+    if (work.repositoryRoot !== repositoryRoot || work.schemaId !== "change-v2" || work.stage !== "PLAN" ||
+        listRuns(runtime, work.id).some((run) => run.stage === "PLAN" || run.stage === "R3"))
+      throw new TypeError("F02 mandatory fixture must restore only current R1–DESIGN evidence");
+    // Distinct PLAN/R3 tests consume the same authentic upstream provider
+    // prefix, but their current PLAN bytes and stage Start remain independent.
+    writeFileSync(join(repositoryRoot, workItemDocumentPath("docs/order/work-items", work.id, "PLAN")), plan);
+    if (stage === "R3")
+      await conformUpstreamStagesForV2(runtime, repositoryRoot, work, ["PLAN"], dirname(binary));
     const before = getWorkItem(runtime, work.id);
     const baseline = await resolveHeadCommit(repositoryRoot);
     const planPath = workItemDocumentPath("docs/order/work-items", work.id, "PLAN");
@@ -3917,9 +3916,9 @@ type F02UpstreamPrefix = Readonly<{
   snapshotRoot: string;
   workItemId: WorkItem["id"];
 }>;
-let f02UpstreamPrefix: F02UpstreamPrefix | null = null;
+const f02UpstreamPrefixes = new Map<string, F02UpstreamPrefix>();
 
-/** One real R1–DESIGN provider/adoption/conformance prefix for the entire suite.
+/** One real R1–DESIGN provider/adoption/conformance prefix per suite-owned root.
  * Its persisted evidence stays intact; the snapshot is copied, never linked,
  * so variant mutations cannot alter the template or the next case. */
 const restoreF02UpstreamPrefix = async (
@@ -3927,7 +3926,9 @@ const restoreF02UpstreamPrefix = async (
   stateRoot: string,
   binary: string,
 ): Promise<F02UpstreamPrefix> => {
-  if (f02UpstreamPrefix === null) {
+  const key = JSON.stringify([repositoryRoot, stateRoot]);
+  let prefix = f02UpstreamPrefixes.get(key);
+  if (prefix === undefined) {
     const database = openOrderDatabase(stateRoot);
     const config = registerStrictFixtureState(stateRoot, repositoryRoot);
     const runtime = createCoordinatorRuntime(database, stateRoot, process.env, config);
@@ -3958,9 +3959,9 @@ const restoreF02UpstreamPrefix = async (
     cpSync(stateRoot, join(snapshotRoot, "state"), {
       recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true,
     });
-    f02UpstreamPrefix = { repositoryRoot, stateRoot, snapshotRoot, workItemId };
+    prefix = { repositoryRoot, stateRoot, snapshotRoot, workItemId };
+    f02UpstreamPrefixes.set(key, prefix);
   }
-  const prefix = f02UpstreamPrefix;
   if (prefix.repositoryRoot !== repositoryRoot || prefix.stateRoot !== stateRoot)
     throw new TypeError("F02 shared prefix belongs to another Project or state root");
 

@@ -1,4 +1,4 @@
-name: Order 0.6.0 F02 complete-family cost profiling (temporary)
+name: Order 0.6.0 F02 mandatory-prefix qualification (temporary)
 
 on:
   push:
@@ -48,19 +48,20 @@ jobs:
           test -z "$(git status --porcelain)"
           ln -s "$GITHUB_WORKSPACE/node_modules" node_modules
           echo "PROFILE_ROOT=$candidate" >> "$GITHUB_ENV"
-      - name: Profile all nine F02 owner cases
+      - name: Verify mandatory PLAN/R3 provider evidence and isolation
         shell: bash
         run: |
           set -euo pipefail
           cd "$PROFILE_ROOT"
           test "$(node --version)" = v26.13.0
           test "$(bun --version)" = 1.4.4
+          node node_modules/typescript/bin/tsc --noEmit
           started="$(date +%s%3N)"
           set +e
-          timeout 155 node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t 'U2-F02-' --reporter=verbose --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 > "$RUNNER_TEMP/owner-profile.log" 2>&1
+          timeout 85 node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t 'U2-F02-MANDATORY-QUESTIONS$' --reporter=verbose --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 > "$RUNNER_TEMP/owner-profile.log" 2>&1
           status="$?"
           set -e
-          echo "H06_F02_FAMILY_PROFILE elapsed_ms=$(( $(date +%s%3N) - started )) exit=$status cap_s=155"
+          echo "H06_F02_MANDATORY_FOCUSED elapsed_ms=$(( $(date +%s%3N) - started )) exit=$status cap_s=85"
           sed -n '1,220p' "$RUNNER_TEMP/owner-profile.log"
           tail -n 70 "$RUNNER_TEMP/owner-profile.log"
           # Timeout is an explicitly measured incomplete profile, not PASS.

@@ -1120,9 +1120,12 @@ describe("daemon control plane", () => {
         "R3-RETURN-NOT-REPAIR",
       ],
     } as const;
+    const root = tempDir("order-f02-mandatory-shared-");
+    const repository = join(root, "repository");
+    cpSync(createRepository(), repository, { recursive: true, mode: constants.COPYFILE_FICLONE });
+    const state = join(root, "state");
+    mkdirSync(state);
     for (const stage of ["PLAN", "R3"] as const) {
-      const repository = createRepository();
-      const state = tempDir("order-f02-mandatory-" + stage + "-");
       const binary = addStageCompletionRationale(
         createFakeOpenCode("stage-durable-history"),
       );
