@@ -4606,8 +4606,29 @@ describe("closed Workbench workflow-state kernel", () => {
       sequence: 2,
       occurredAt: "2026-11-11T03:33:00.000Z",
     });
+    // A forged second ACCEPT cannot borrow the first Run's outcome.
     expect(() => unfinishedAcceptedStageDecision({
       ...cancelledInput, events: [...history, secondAccept],
+    })).toThrow(/accepted stage decision lacks its exact outcome/);
+    const secondOutcome = RunEventSchema.parse({
+      id: "event_30303030-3030-4030-8030-303030303030",
+      runId: cancelled.id,
+      sequence: 2,
+      occurredAt: "2026-11-11T03:33:00.000Z",
+      event: { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } },
+    });
+    const secondLocalAccept = RunEventSchema.parse({
+      ...secondAccept,
+      sequence: 3,
+      event: {
+        tag: "STAGE_DECISION_RECORDED",
+        owningStage: "R1",
+        decision: { tag: "ACCEPT", outcomeEventId: secondOutcome.id,
+          target: { tag: "ARTIFACT", artifactRefId: artifactId } },
+      },
+    });
+    expect(() => unfinishedAcceptedStageDecision({
+      ...cancelledInput, events: [...history, secondOutcome, secondLocalAccept],
     })).toThrow(/multiple unfinished human ACCEPT/);
   });
 
