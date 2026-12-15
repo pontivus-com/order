@@ -1854,9 +1854,9 @@ describe("daemon control plane", () => {
   });
 
   // December 6 readiness/approval stage-turn fixture. Upstream ArtifactRefs are
-  // adopted with exact bytes/hash, the run is admitted through
-  // coord.startStageRun and drained through runtime.stageTurnTasks, and a
-  // controlled provider completion batch is emitted through the canonical
+  // adopted with exact bytes/hash; the first Run uses admitted recovery Start,
+  // while human ACCEPT enters conformance through its internal owner. Both
+  // drain through runtime.stageTurnTasks; a controlled completion uses the canonical
   // fake-provider ordered-outputs.json injection. The only provider patch is
   // to re-read that injection at each prompt boundary (one controlled batch per
   // turn); no production path reads it.

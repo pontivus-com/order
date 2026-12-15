@@ -4199,7 +4199,6 @@ const readinessApprovalScenario = async (args: ScenarioArgs): Promise<void> => {
   const database = openOrderDatabase(stateRoot);
   const strictConfig = registerStrictFixtureState(stateRoot, repositoryRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, strictConfig);
-  const { startStageRun } = await import("../src/daemon/coordinator.ts");
   const { readAgentInstructionsState, writeAgentInstructionsExpected } =
     await import("../src/shell/agent-instructions-config.ts");
   const { readStageConformanceFeedback } = await import("../src/daemon/stage-feedback.ts");
@@ -4407,11 +4406,10 @@ const readinessApprovalScenario = async (args: ScenarioArgs): Promise<void> => {
     let second = null;
     let startError: string | null = null;
     try {
-      second = await startStageRun(runtime, workItem.id, {
-        mode: "INTERACTIVE",
-        continueFromRunId: first.id,
-        expectedAdoptedArtifactRefId: adopted.id,
-      });
+      // The retained ACCEPT/adoption obliges one initial internal conformance
+      // turn. Public Continue is reserved for exact terminal linked recovery,
+      // not for consuming the first human decision.
+      second = await startAcceptedConformanceRun(runtime, decision.id);
     } catch (error) {
       startError = message(error);
     }

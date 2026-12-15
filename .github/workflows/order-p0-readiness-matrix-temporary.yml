@@ -36,12 +36,12 @@ jobs:
           chmod +x "${RUNNER_TEMP}/bun-bin/bun"
           echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
           "${RUNNER_TEMP}/bun-bin/bun" ci
-      - name: Four exact R3/signoff readiness authority cases
+      - name: Three invalidated PLAN/R3/HISTORY conformance authority cases
         shell: bash
         run: |
           set -euo pipefail
           set +e
-          timeout --signal=TERM --kill-after=5s 230s /usr/bin/time -v -o /tmp/p0-readiness-time.txt node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t 'U2-DEC06-READINESS-APPROVAL-(SIGNOFF|PLAN|R3|HISTORY)' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 --reporter=json --outputFile=/tmp/p0-readiness.json
+          timeout --signal=TERM --kill-after=5s 230s /usr/bin/time -v -o /tmp/p0-readiness-time.txt node node_modules/vitest/vitest.mjs run tests/daemon-authority.test.ts -t 'U2-DEC06-READINESS-APPROVAL-(PLAN|R3|HISTORY)' --no-file-parallelism --maxWorkers=1 --maxConcurrency=1 --reporter=json --outputFile=/tmp/p0-readiness.json
           status=$?
           set -e
           cat /tmp/p0-readiness-time.txt
@@ -49,4 +49,4 @@ jobs:
             node -e 'const r=require("/tmp/p0-readiness.json");console.log("P0_READINESS",JSON.stringify({passed:r.numPassedTests,failed:r.numFailedTests,pending:r.numPendingTests,total:r.numTotalTests}));for(const f of r.testResults??[])for(const a of f.assertionResults??[])if(a.status==="failed")console.log("P0_READINESS_FAILURE",JSON.stringify({title:a.fullName,messages:(a.failureMessages??[]).map(m=>m.slice(0,9000))}));'
           fi
           test "$status" -eq 0
-          node -e 'const r=require("/tmp/p0-readiness.json");if(r.numPassedTests!==4||r.numFailedTests!==0)throw Error("exact four-case P0 readiness matrix not proved");'
+          node -e 'const r=require("/tmp/p0-readiness.json");if(r.numPassedTests!==3||r.numFailedTests!==0)throw Error("exact three invalidated P0 readiness cases not proved");'
