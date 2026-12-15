@@ -5,6 +5,7 @@ on:
     branches: [release/v0.6.0]
     paths:
       - .github/workflows/order-060-h05-h06-focused.yml
+      - tests/daemon-authority-scenarios.ts
 
 permissions:
   contents: read
@@ -90,6 +91,8 @@ jobs:
           run_focus H05-HTTP-shared-worker tests/daemon-http-recovery.test.ts 'U2-P10-SETTLEMENT-HTTP(-COMMIT)?$'
           run_focus H05-HTTP-shared-worker-repeat tests/daemon-http-recovery.test.ts 'U2-P10-SETTLEMENT-HTTP(-COMMIT)?$'
           run_focus H05-WAL-negative tests/installer.test.ts 'selects v2 copy from a committed WAL schema version rather than the primary file header$'
+          run_focus H05-PLAN-proposal-adopt tests/daemon-authority.test.ts 'U2-DEC06-PLAN-PROPOSAL-ADOPT$'
+          run_focus H05-PLAN-proposal-recovery tests/daemon-authority.test.ts 'U2-DEC06-PLAN-PROPOSAL-RECOVERY$'
 
       - name: H06 matched before-after focused profile and RSS
         shell: bash

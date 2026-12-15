@@ -683,11 +683,6 @@ const planProposalAdoptScenario = async (args: ScenarioArgs): Promise<void> => {
       mode: "INTERACTIVE",
       contextHash: run.contextHash,
     });
-    appendRunEvent(runtime, run.id, {
-      tag: "AGENT_MESSAGE_FINAL",
-      text: "plan proposal ready",
-      evidence: [],
-    });
     const base = sha256Text("# plan\n");
     const proposal = appendRunEvent(runtime, run.id, {
       tag: "ARTIFACT_PROPOSAL_CREATED",
@@ -1952,7 +1947,7 @@ const planProposalRecoveryScenario = async (args: ScenarioArgs): Promise<void> =
     const competingRefused =
       /adoption is already in progress/.test(rejected) &&
       /publication intent owns the draft/.test(input) &&
-      /proposal|adoption/.test(cancel) &&
+      cancel === "STAGE Run cancellation is not admitted by current lifecycle custody" &&
       JSON.stringify(listRunEvents(runtime, run.id)) === beforeCommands;
     writeFileSync(join(repositoryRoot, target), "late unrelated drift\n");
     const drifted = readFileSync(join(repositoryRoot, target), "utf8");
