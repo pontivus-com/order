@@ -352,6 +352,7 @@ export const unfinishedAcceptedStageCustody = (
         case "AGENT_ACTIVITY_RECORDED":
         case "AGENT_MESSAGE_FINAL":
         case "PROVIDER_DIAGNOSTICS_RECORDED":
+        case "PROVIDER_FAILED":
         case "STAGE_CONTINUATION_HELD":
         case "STAGE_CONTINUATION_RESUMED":
         case "STAGE_COMPLETED":
