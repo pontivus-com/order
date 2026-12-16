@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { OrderConfigV5Schema } from "../src/core/contracts.ts";
@@ -3195,6 +3196,54 @@ describe("actual IA25 installer transaction", () => {
         expect(outcome.failure).toContain("injected host failure");
         expect(outcome.databaseNamespace).toEqual(outcome.originalNamespace);
         expect(outcome.configBytes).toBe(outcome.originalConfig);
+      }
+    },
+  );
+
+  it.each(["success", "activation"] as const)(
+    "migrates direct v5 to productive v6 without rewriting historical rows; restores exact namespace on %s",
+    (scenario) => {
+      const fixture = transactionFixture();
+      createPriorDeployment(fixture);
+      const outcome = runInstallerTransaction({
+        ...fixture,
+        establishedHistory: "yes",
+        legacyDatabaseVersion: 5,
+        databaseSidecars: true,
+        failRestart: scenario === "activation",
+        readiness: { ready: true, blockers: [] },
+      });
+      const database = new DatabaseSync(join(fixture.stateRoot, "order.sqlite3"), { readOnly: true });
+      try {
+        const version = database.prepare("PRAGMA user_version").get() as { user_version: number };
+        const historical = database.prepare("SELECT stage, status, outcome FROM workItems").get();
+        const sentinel = database.prepare("SELECT value FROM sentinel").get();
+        expect(historical).toMatchObject({ stage: "COMPLETE", status: "COMPLETE", outcome: "CANDIDATE_DONE" });
+        expect(sentinel).toMatchObject({ value: "original WAL" });
+        if (scenario === "success") {
+          expect(outcome.failure).toBeNull();
+          expect(version.user_version).toBe(6);
+          expect(database.prepare("PRAGMA table_info(runs)").all()).toEqual(
+            expect.arrayContaining([expect.objectContaining({ name: "historicalProvenanceSha256" })]),
+          );
+          for (const [index, suffix] of ["", "-wal", "-shm"].entries()) {
+            const archive = outcome.stateEntries.find((name: string) =>
+              name.startsWith("order.sqlite3" + suffix + ".legacy-v5."),
+            );
+            expect(typeof archive).toBe("string");
+            expect(readFileSync(join(fixture.stateRoot, archive)).toString("base64")).toBe(outcome.originalNamespace[index]);
+          }
+        } else {
+          expect(outcome.failure).toContain("injected host failure");
+          expect(version.user_version).toBe(5);
+          expect(database.prepare("PRAGMA table_info(runs)").all()).not.toEqual(
+            expect.arrayContaining([expect.objectContaining({ name: "historicalProvenanceSha256" })]),
+          );
+          expect(outcome.databaseNamespace).toEqual(outcome.originalNamespace);
+          expect(outcome.configBytes).toBe(outcome.originalConfig);
+        }
+      } finally {
+        database.close();
       }
     },
   );
