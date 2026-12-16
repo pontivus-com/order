@@ -23,6 +23,7 @@ import type {
   ApiT05StaleOutput,
   ApiT05SourceOutput,
   ApiT06Output,
+  R3LostReceiptOutput,
   ClassifyHttpFailuresOutput,
   EvidenceOriginOutput,
   InvalidStageBatchOutput,
@@ -298,6 +299,35 @@ describe("daemon control plane", () => {
     expect(output.archived).toBe(true);
     expect(output.restored).toBe(200);
     expect(output.noProductiveReopen).toBe(true);
+  });
+
+  it("L-10(c) retains one R3 ACCEPT and sign-off transition after the HTTP receipt body is lost and SQLite reopens", async () => {
+    const repository = createRepository();
+    const state = tempDir("order-http-r3-lost-receipt-");
+    const binary = createFakeOpenCode("stage-r3-ready");
+    ensureFixtureDist();
+    const output = await runScenario<R3LostReceiptOutput>("r3-lost-receipt", [repository, state, binary],
+      providerEnvironment(binary, state));
+    expect(output.precommitStatuses).toEqual([409, 404, 409]);
+    expect(output.precommitUnchanged).toBe(true);
+    expect(output.receiptStatus).toBe(200);
+    expect(output.receiptBodyCancelled).toBe(true);
+    expect(output.acceptedDecisionId).toBe(output.reopenedDecisionId);
+    expect(output.acceptCount).toBe(1);
+    expect(output.ownerRunStatus).toBe("CANCELLED");
+    expect(output.linkedCount, JSON.stringify(output)).toBe(1);
+    expect(output.linkedRunStatus).toBe("COMPLETED");
+    expect(output.linkedEventTags).toContain("CONFORMANCE_PASSED");
+    expect(output.linkedEventTags).not.toContain("CONFORMANCE_FAILED");
+    expect(output.completionCount, JSON.stringify(output)).toBe(1);
+    expect(output.conformanceCount).toBe(1);
+    expect(output.conformanceSelectedExact).toBe(true);
+    expect(output.entryCount).toBe(0);
+    expect(output.selectedArtifactId).toMatch(/^artifact_/);
+    expect(output.reopenedStage).toBe("AWAITING_SIGNOFF");
+    expect(output.replayStatuses).toEqual([409, 404]);
+    expect(output.replayUnchanged).toBe(true);
+    expect(output.noOrphanRun).toBe(true);
   });
 
   it("API-T02 enforces exact proposal consent and discard over HTTP", async () => {

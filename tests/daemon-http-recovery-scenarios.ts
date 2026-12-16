@@ -1484,6 +1484,195 @@ const apiT06 = async (repository: string, state: string): Promise<void> => {
   }
 };
 
+export type R3LostReceiptOutput = {
+  precommitStatuses: number[];
+  precommitUnchanged: boolean;
+  receiptStatus: number;
+  receiptBodyCancelled: boolean;
+  acceptedDecisionId: string;
+  acceptCount: number;
+  ownerRunStatus: string;
+  linkedCount: number;
+  linkedRunStatus: string | null;
+  linkedEventTags: string[];
+  completionCount: number;
+  conformanceCount: number;
+  conformanceSelectedExact: boolean;
+  entryCount: number;
+  selectedArtifactId: string;
+  reopenedStage: string;
+  reopenedDecisionId: string;
+  replayStatuses: number[];
+  replayUnchanged: boolean;
+  noOrphanRun: boolean;
+};
+
+const r3LostReceipt = async (repository: string, state: string, binary: string): Promise<void> => {
+  const first = openRuntime(repository, state, binary);
+  let workId: WorkItemId;
+  let ownerRunId: RunId;
+  let outcomeId: string;
+  let artifactId: string;
+  let expectedSequence: number;
+  let precommitStatuses: number[] = [];
+  let precommitUnchanged = false;
+  let receiptStatus = 0;
+  let receiptBodyCancelled = false;
+  try {
+    const work = await prepareSignoffFixture(first.runtime, repository, "change-v1", null);
+    workId = work.id;
+    const legacyPaths = { R1: "docs/r1.md", R2: "docs/r2.md", DESIGN: "docs/design.md", PLAN: "docs/plan.md" } as const;
+    for (const stage of ["R1", "R2", "DESIGN", "PLAN"] as const) {
+      const artifact = await currentFileArtifact(first.runtime, work, legacyPaths[stage],
+        stage, stage === "R1" ? "P1" : stage === "R2" ? "P3" : stage === "DESIGN" ? "P6" : "P7");
+      await conformStage(first.runtime, work.id, stage, artifact);
+    }
+    updateWorkItemLifecycle(first.database, work.id, { stage: "R3", status: "ACTIVE", outcome: null });
+    const current = getWorkItem(first.runtime, work.id);
+    const r3Path = workItemDocumentPath("docs/order/work-items", work.id, "R3");
+    mkdirSync(dirname(join(repository, r3Path)), { recursive: true });
+    writeFileSync(join(repository, r3Path), readFileSync(join(repository, "docs/r3.md")));
+    const selected = await currentFileArtifact(first.runtime, current, r3Path, "R3", null);
+    artifactId = selected.id;
+    writeFileSync(join(dirname(binary), "binding-id"), artifactId);
+    const terminalOutput = JSON.stringify([
+      { tag: "AGENT_MESSAGE_FINAL", text: "The exact R3 review and selected artifact are ready for sign-off.", evidence: [] },
+      { tag: "STAGE_COMPLETED", completion: { stage: "R3", outcome: "READY_FOR_SIGNOFF" }, artifactRefIds: [artifactId] },
+    ]);
+    writeFileSync(join(dirname(binary), "ordered-outputs.json"), JSON.stringify(Array(8).fill(terminalOutput)));
+    const contextState = await resolveStageContextState(first.runtime, current, "R3", true, selected);
+    if (contextState.staleStage !== null) throw new TypeError("R3 fixture context is stale");
+    const baseline = await resolveHeadCommit(repository);
+    const prior = insertRun(first.runtime, {
+      id: newRunId(), workItemId: work.id, executionTaskId: null, stage: "R3", mode: "INTERACTIVE",
+      role: "STAGE", triggerEventId: null, status: "RUNNING", attempt: 1, baselineCommit: baseline,
+      contextHash: contextState.context.contextHash, providerSessionId: null, terminalClassification: null,
+      startedAt: nowIsoDateTime(), endedAt: null,
+    });
+    appendRunEvent(first.runtime, prior.id, { tag: "STAGE_STARTED", stage: "R3", mode: "INTERACTIVE", contextHash: prior.contextHash });
+    const previousDraft = appendRunEvent(first.runtime, prior.id, {
+      tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: r3Path, baseSha256: selected.sha256,
+      role: "R3", authorityLayer: null, unifiedDiff: `--- a/${r3Path}\n+++ b/${r3Path}\n`,
+      rationale: "already selected R3 review output", supersedesProposalEventId: null,
+    });
+    appendRunEvent(first.runtime, prior.id, {
+      tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", proposalEventId: previousDraft.id,
+      disposition: "ADOPTED", adoptedArtifactRefId: selected.id,
+    });
+    updateRun(first.runtime, prior.id, { status: "COMPLETED", endedAt: nowIsoDateTime() });
+    const instruction = "# R3 receipt fixture\n";
+    const run = insertRun(first.runtime, {
+      id: newRunId(), workItemId: work.id, executionTaskId: null, stage: "R3", mode: "INTERACTIVE",
+      role: "STAGE", triggerEventId: null, status: "RUNNING", attempt: 2, baselineCommit: baseline,
+      contextHash: contextState.context.contextHash, providerSessionId: null, terminalClassification: null,
+      startedAt: nowIsoDateTime(), endedAt: null,
+    });
+    ownerRunId = run.id;
+    recordInstructionBinding(first.runtime, run, {
+      workItemId: work.id, approvalId: null, executionTaskId: null, baselineCommit: baseline,
+      configurationSha256: sha256Text(instruction), projectId: work.projectId,
+      repositoryRoot: repository, origin: "NEW_STAGE", methods: [{
+        kind: "CHANGE", stage: "R3", role: "STAGE", qa: false, projectId: work.projectId,
+        repositoryRoot: repository, concerns: work.concernIds, model: providerRef,
+        modelOrigin: "PROJECT_ASSIGNMENT", prompt: { id: "fixture", sha256: sha256Text(instruction), markdown: instruction },
+        skills: [],
+      }],
+    });
+    appendRunEvent(first.runtime, run.id, { tag: "STAGE_STARTED", stage: "R3", mode: "INTERACTIVE", contextHash: run.contextHash });
+    appendRunEvent(first.runtime, run.id, { tag: "AGENT_MESSAGE_FINAL", text: "R3 is ready for human review.", evidence: [] });
+    const proposed = appendRunEvent(first.runtime, run.id, {
+      tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R3", outcome: "READY_FOR_SIGNOFF" },
+    });
+    outcomeId = proposed.id;
+    expectedSequence = proposed.sequence;
+    const snapshot = (): string => JSON.stringify({
+      item: getWorkItem(first.runtime, work.id), runs: listRuns(first.runtime, work.id),
+      events: listRuns(first.runtime, work.id).flatMap((member) => listRunEvents(first.runtime, member.id)),
+      artifacts: loadArtifactsForWorkItem(first.database, work.id),
+      bytes: readFileSync(join(repository, r3Path)).toString("base64"),
+    });
+    const daemon = await openAuthenticatedDaemon(first.runtime);
+    try {
+      const body = (sequence: number, runId: string, chosenId: string): unknown => ({
+        expectedStage: "R3", expectedRunId: runId, expectedRunEventSequence: sequence,
+        decision: { tag: "ACCEPT", outcomeEventId: proposed.id, target: { tag: "ARTIFACT", artifactRefId: chosenId } },
+      });
+      const before = snapshot();
+      precommitStatuses = [
+        (await daemon.send("POST", `/api/work-items/${work.id}/stage-decision`, body(expectedSequence - 1, run.id, artifactId))).status,
+        (await daemon.send("POST", `/api/work-items/${work.id}/stage-decision`, body(expectedSequence, newRunId(), artifactId))).status,
+        (await daemon.send("POST", `/api/work-items/${work.id}/stage-decision`, body(expectedSequence, run.id, newArtifactRefId()))).status,
+      ];
+      precommitUnchanged = snapshot() === before;
+      const response = await daemon.send("POST", `/api/work-items/${work.id}/stage-decision`,
+        body(expectedSequence, run.id, artifactId));
+      receiptStatus = response.status;
+      if (receiptStatus !== 200) throw new TypeError("R3 ACCEPT fixture refused: " + await response.text());
+      // The real HTTP request has reached onCommitted, but the client drops
+      // its response body before reading the decision receipt.
+      if (response.body !== null) { await response.body.cancel(); receiptBodyCancelled = true; }
+      for (let attempt = 0; attempt < 250; attempt++) {
+        const history = listRuns(first.runtime, work.id).flatMap((member) => listRunEvents(first.runtime, member.id));
+        if (getWorkItem(first.runtime, work.id).stage === "AWAITING_SIGNOFF" &&
+          history.some((event) => event.event.tag === "CONFORMANCE_PASSED" && event.event.stage === "R3")) break;
+        await Bun.sleep(20);
+      }
+    } finally { await daemon.stop(); }
+  } finally { first.database.close(); }
+  const reopened = openRuntime(repository, state, binary);
+  try {
+    await recoverInterruptedRuns(reopened.runtime);
+    const all = () => listRuns(reopened.runtime, workId).flatMap((member) => listRunEvents(reopened.runtime, member.id));
+    const accepted = all().filter((event) => event.event.tag === "STAGE_DECISION_RECORDED" &&
+      event.event.decision.tag === "ACCEPT" && event.runId === ownerRunId);
+    const decision = accepted[0];
+    if (decision === undefined) throw new TypeError("lost R3 response has no durable decision: " +
+      JSON.stringify({ precommitStatuses, precommitUnchanged, receiptStatus,
+        events: all().filter((event) => event.runId === ownerRunId).map((event) => event.event.tag) }));
+    const linked = all().filter((event) => event.event.tag === "STAGE_STARTED" &&
+      "acceptedDecisionEventId" in event.event && event.event.acceptedDecisionEventId === decision.id);
+    const completion = all().filter((event) => event.event.tag === "STAGE_COMPLETED" && event.event.completion.stage === "R3");
+    const entries = all().filter((event) => event.event.tag === "STAGE_ENTRY_RECORDED" &&
+      event.event.cause.tag === "CONFORMANCE" && event.event.from === "R3");
+    const conformance = all().filter((event) => event.event.tag === "CONFORMANCE_PASSED" &&
+      event.event.stage === "R3" && event.runId === linked[0]?.runId);
+    const beforeReplay = JSON.stringify({ item: getWorkItem(reopened.runtime, workId),
+      runs: listRuns(reopened.runtime, workId), events: all(), artifacts: loadArtifactsForWorkItem(reopened.database, workId),
+      bytes: readFileSync(join(repository, workItemDocumentPath("docs/order/work-items", workId, "R3"))).toString("base64") });
+    const daemon = await openAuthenticatedDaemon(reopened.runtime);
+    let replayStatuses: number[];
+    try {
+      const replay = (sequence: number, runId: string): unknown => ({
+        expectedStage: "R3", expectedRunId: runId, expectedRunEventSequence: sequence,
+        decision: { tag: "ACCEPT", outcomeEventId: outcomeId,
+          target: { tag: "ARTIFACT", artifactRefId: artifactId } },
+      });
+      replayStatuses = [
+        (await daemon.send("POST", `/api/work-items/${workId}/stage-decision`, replay(expectedSequence, ownerRunId))).status,
+        (await daemon.send("POST", `/api/work-items/${workId}/stage-decision`, replay(expectedSequence, newRunId()))).status,
+      ];
+    } finally { await daemon.stop(); }
+    const afterReplay = JSON.stringify({ item: getWorkItem(reopened.runtime, workId),
+      runs: listRuns(reopened.runtime, workId), events: all(), artifacts: loadArtifactsForWorkItem(reopened.database, workId),
+      bytes: readFileSync(join(repository, workItemDocumentPath("docs/order/work-items", workId, "R3"))).toString("base64") });
+    console.log(JSON.stringify({ precommitStatuses, precommitUnchanged, receiptStatus, receiptBodyCancelled,
+      acceptedDecisionId: decision.id, acceptCount: accepted.length,
+      ownerRunStatus: getRun(reopened.runtime, ownerRunId).status, linkedCount: linked.length,
+      linkedRunStatus: linked[0] === undefined ? null : getRun(reopened.runtime, linked[0].runId).status,
+      linkedEventTags: linked[0] === undefined ? [] : listRunEvents(reopened.runtime, linked[0].runId).map((event) => event.event.tag),
+      completionCount: completion.length, conformanceCount: conformance.length,
+      conformanceSelectedExact: conformance.length === 1 && conformance[0]?.event.tag === "CONFORMANCE_PASSED" &&
+        conformance[0].event.outputArtifactRefIds.length === 1 && conformance[0].event.outputArtifactRefIds[0] === artifactId,
+      entryCount: entries.length, selectedArtifactId: artifactId,
+      reopenedStage: getWorkItem(reopened.runtime, workId).stage, reopenedDecisionId: decision.id,
+      replayStatuses, replayUnchanged: beforeReplay === afterReplay,
+      noOrphanRun: listRuns(reopened.runtime, workId).filter((member) => member.stage === "R3")
+        .every((member) => member.status === "COMPLETED" || member.status === "FAILED" ||
+          member.status === "BLOCKED" || member.status === "CANCELLED"),
+    } satisfies R3LostReceiptOutput));
+  } finally { reopened.database.close(); }
+};
+
 const apiT02 = async (repository: string, state: string, binary: string): Promise<void> => {
   const { database, runtime } = openRuntime(repository, state, binary);
   try {
@@ -2528,6 +2717,7 @@ type ScenarioName =
   | "api-t06"
   | "api-t02"
   | "api-t04"
+  | "r3-lost-receipt"
   | "api-t04-authority"
   | "stage-evidence"
   | "evidence-origin"
@@ -2569,6 +2759,8 @@ const main = async (): Promise<void> => {
       return apiT02(requireArg(args, 0), requireArg(args, 1), requireArg(args, 2));
     case "api-t04":
       return apiT04(requireArg(args, 0), requireArg(args, 1));
+    case "r3-lost-receipt":
+      return r3LostReceipt(requireArg(args, 0), requireArg(args, 1), requireArg(args, 2));
     case "api-t04-authority": {
       const mode = requireArg(args, 2);
       if (mode !== "PENDING" && mode !== "NONE" && mode !== "ADOPTION" && mode !== "UNSETTLED" &&
