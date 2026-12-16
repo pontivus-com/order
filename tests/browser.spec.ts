@@ -391,7 +391,7 @@ const prepareShellState = async (
       break;
     case "SURF-APP-001/toolbar-settings":
       await page.goto(origin + "/settings/repositories");
-      await expect(toolbar.getByText("Settings", { exact: true })).toBeVisible();
+      await expect(toolbar.locator(".order-workbench-destination-label")).toHaveText("Settings");
       break;
     case "SURF-CREATE-001/ordinary":
       await queue();
@@ -426,20 +426,28 @@ const prepareShellState = async (
       break;
     case "SURF-WI-CONTEXT-001/run":
       await workItem();
-      await page.getByRole("button", { name: "Inspect Research", exact: true }).click();
-      await page.getByRole("button", { name: /Attempt 1/ }).first().click();
-      await expect(page.getByTestId("selected-run-header")).toBeVisible();
+      // The signed execution fixture retains the exact model carrier for its
+      // Builder Run; the older seeded Research Run does not.
+      await page.getByRole("button", { name: "Inspect Implementation", exact: true }).click();
+      // P4 medium uses the existing master drawer. Select the task first so
+      // its child attempts are materialized, then reopen the drawer for Run 1.
+      await page.getByRole("button", { name: "Approved tasks", exact: true }).click({ timeout: 5000 });
+      await page.getByRole("navigation", { name: "Approved tasks" })
+        .getByRole("button", { name: /make the target correct/ }).click({ timeout: 5000 });
+      await page.getByRole("button", { name: "Approved tasks", exact: true }).click({ timeout: 5000 });
+      await page.getByRole("navigation", { name: "Approved tasks" })
+        .getByRole("button", { name: /Builder · Attempt 1/ }).click({ timeout: 5000 });
       await page.getByTestId("workitem-context-toggle").click();
       await expect(page.getByTestId("selected-view-context"))
-        .toContainText("Research ·");
+        .toContainText("Implementation ·");
       await expect(page.getByText("Historical Run inspection unavailable", { exact: true })).toHaveCount(0);
-      selected = "R1";
+      selected = "EXECUTION";
       break;
     case "SURF-WI-CONTEXT-001/proposal":
       await workItem();
       await page.getByRole("button", { name: "Inspect Readiness review", exact: true }).click();
-      await page.getByRole("button", { name: /Attempt 1/ }).first().click();
-      await page.getByTestId("inspect-proposed-document-change").first().click();
+      await page.getByRole("button", { name: /Attempt 1/ }).first().click({ timeout: 5000 });
+      await page.getByTestId("inspect-proposed-document-change").first().click({ timeout: 5000 });
       await page.getByTestId("workitem-context-toggle").click();
       await expect(page.getByTestId("selected-view-context"))
         .toContainText("Readiness review ·");
