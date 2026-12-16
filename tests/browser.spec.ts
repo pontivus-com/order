@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { RunEventSchema, RunSchema, type WorkItem, WorkItemSchema } from "../src/core/contracts.ts";
+import { CandidateReviewEventSchema, ExecutionTaskSchema, RunEventSchema, RunSchema, type WorkItem, WorkItemSchema } from "../src/core/contracts.ts";
 
 const phaseSurfaceIds = {
   IA27_28: ["SURF-APP-001", "SURF-QUEUE-001", "SURF-CREATE-001", "SURF-WI-001", "SURF-WI-CONTEXT-001"],
@@ -115,6 +115,7 @@ const certifyCaptureIndex = (
   const seenIds = new Set<string>();
   const seenComparisons = new Set<string>();
   const seenStates = new Set<string>();
+  const seenRequiredQueries = new Set<string>();
   const mediumSurfaces = new Set<string>();
   for (const row of rows) {
     const id = name(row.id, "capture id");
@@ -176,6 +177,7 @@ const certifyCaptureIndex = (
       for (const [key, allowed] of Object.entries(required))
         if (!list(allowed, key + " allowed values").includes(query[key]))
           throw new TypeError("capture reference query lacks exact " + key);
+        else seenRequiredQueries.add([surface, state, key, query[key]].join("/"));
     }
     if (row.candidateSha !== candidateSha || row.referenceManifestStatus !== source.status ||
         !["CHANGE", "DEFECT", "INVESTIGATION", "AUDIT"].includes(row.workItemKind as string))
@@ -190,7 +192,8 @@ const certifyCaptureIndex = (
         JSON.stringify(comparison.viewport) !== JSON.stringify(viewport) ||
         comparison.effectiveTheme !== effectiveTheme)
       throw new TypeError("comparison index differs from capture: " + id);
-    const comparisonKey = JSON.stringify([surface, state, viewport, theme, effectiveTheme, selection, row.currentness, scope]);
+    const comparisonKey = JSON.stringify([surface, state, row.referenceQuery ?? null,
+      viewport, theme, effectiveTheme, selection, row.currentness, scope]);
     if (seenComparisons.has(comparisonKey)) throw new TypeError("duplicate comparison: " + id);
     seenComparisons.add(comparisonKey);
     seenStates.add(surface + "/" + state);
@@ -202,6 +205,14 @@ const certifyCaptureIndex = (
     for (const state of list(entry.states, "SURF states"))
       if (!seenStates.has(surface + "/" + name(state, "SURF state")))
         throw new TypeError("required signed state missing: " + surface + "/" + state);
+    const requiredQueries = entry.stateRequiredQueries === undefined ? null :
+      object(entry.stateRequiredQueries, "required state queries");
+    if (requiredQueries !== null)
+      for (const [state, queryValue] of Object.entries(requiredQueries))
+        for (const [key, allowed] of Object.entries(object(queryValue, "required state query")))
+          for (const value of list(allowed, key + " allowed values"))
+            if (!seenRequiredQueries.has([surface, state, key, name(value, "query value")].join("/")))
+              throw new TypeError("required signed query variant missing: " + surface + "/" + state + "/" + key + "/" + value);
     if (!mediumSurfaces.has(surface))
       throw new TypeError("required 1000px medium comparison missing: " + surface);
   }
@@ -937,6 +948,115 @@ const prepareReviewState = async (
   return { fixture: "ia31-" + fixture, current: item.stage, selected, reached, workItemId: id, root };
 };
 
+type ExecutionCaptureState = Readonly<{ surface: typeof phaseSurfaceIds.IA32[number]; state: string;
+  attempt: "builder-1" | "reviewer-2" | null }>;
+const executionCaptureStates = (): readonly ExecutionCaptureState[] =>
+  phaseSurfaceIds.IA32.flatMap((surface) => {
+    const entry = items.map((value: unknown) => record(value, "SURF")).find((row) => row.id === surface);
+    if (entry === undefined || !Array.isArray(entry.states))
+      throw new TypeError("IA32 surface or states missing: " + surface);
+    return entry.states.flatMap((state: unknown): ExecutionCaptureState[] => {
+      if (typeof state !== "string") throw new TypeError("IA32 state is not a string");
+      return state === "validation-recorded"
+        ? (["builder-1", "reviewer-2"] as const).map((attempt) => ({ surface, state, attempt }))
+        : [{ surface, state, attempt: null }];
+    });
+  });
+
+const prepareExecutionState = async (
+  page: Page, ids: Readonly<Record<string, string>>, requested: ExecutionCaptureState,
+): Promise<Readonly<{ fixture: string; current: WorkItem["stage"]; selected: string;
+  reached: readonly string[]; workItemId: string; root: Locator }>> => {
+  if (origin === undefined) throw new TypeError("real daemon fixture is unavailable");
+  const { state, attempt } = requested;
+  const fixture = state === "ready" || state === "current" ? "Fixture IA32 ready" :
+    state === "running" ? "Fixture IA32 running" : state === "blocked" ? "Fixture IA32 blocked" :
+      state === "qa-blocked" ? "Fixture IA32 QA blocked" : "fixture";
+  const id = ids[fixture];
+  if (id === undefined) throw new TypeError("IA32 persisted fixture is absent: " + fixture);
+  const itemResponse = await page.request.get(origin + "/api/work-items/" + id);
+  expect(itemResponse.ok()).toBe(true);
+  const item = WorkItemSchema.parse(await itemResponse.json());
+  const tasksResponse = await page.request.get(origin + "/api/work-items/" + id + "/tasks");
+  expect(tasksResponse.ok()).toBe(true);
+  const tasks = ExecutionTaskSchema.array().parse(await tasksResponse.json());
+  const task = tasks[0];
+  if (task === undefined) throw new TypeError("IA32 signed task is absent: " + fixture);
+  const runsResponse = await page.request.get(origin + "/api/work-items/" + id + "/runs");
+  expect(runsResponse.ok()).toBe(true);
+  const runs = RunSchema.array().parse(await runsResponse.json())
+    .filter((run) => run.executionTaskId === task.id);
+  if (state === "ready" || state === "current") {
+    expect(task.state).toBe("TODO");
+    expect(runs).toHaveLength(0);
+  } else if (state === "running") {
+    expect(task.state).toBe("RUNNING");
+    expect(runs.some((run) => run.role === "BUILDER" && run.status === "RUNNING")).toBe(true);
+  } else if (state === "blocked") {
+    expect(task.state).toBe("BLOCKED");
+    const blocked = runs.find((run) => run.status === "BLOCKED");
+    if (blocked === undefined) throw new TypeError("IA32 task blocker Run is absent");
+    const eventsResponse = await page.request.get(origin + "/api/runs/" + blocked.id + "/events?afterSequence=0");
+    expect(eventsResponse.ok()).toBe(true);
+    expect(RunEventSchema.array().parse(await eventsResponse.json()).some((entry) =>
+      entry.event.tag === "VALIDATION_FAILED" && entry.event.classification === "BLOCKED_FOR_REANALYSIS"))
+      .toBe(true);
+  } else {
+    const builder = runs.find((run) => run.role === "BUILDER" && run.attempt === 1);
+    const reviewer = runs.find((run) => run.role === "REVIEWER" && run.attempt === 2);
+    if (builder === undefined || reviewer === undefined || builder.status !== "COMPLETED" ||
+      reviewer.status !== "COMPLETED")
+      throw new TypeError("IA32 exact Builder/Reviewer attempt pair is absent");
+    const reviewerEvents = await page.request.get(origin + "/api/runs/" + reviewer.id + "/events?afterSequence=0");
+    expect(reviewerEvents.ok()).toBe(true);
+    const events = RunEventSchema.array().parse(await reviewerEvents.json());
+    if (!events.some((entry) => entry.event.tag === "VALIDATION_PASSED" && entry.event.stage === "V7") ||
+      !events.some((entry) => entry.event.tag === "CANDIDATE_RECORDED"))
+      throw new TypeError("IA32 selected Reviewer attempt lacks recorded validation");
+    if (state === "qa-blocked") {
+      expect(item.status).toBe("BLOCKED");
+      const response = await page.request.get(origin + "/api/work-items/" + id +
+        "/approvals/" + task.approvalId + "/qa-events");
+      expect(response.ok()).toBe(true);
+      expect(CandidateReviewEventSchema.array().parse(await response.json()).some((entry) =>
+        entry.event.tag === "VERIFICATION_HELD")).toBe(true);
+    }
+  }
+  const selected = "EXECUTION";
+  await page.goto(origin + "/?workItem=" + id);
+  await expect(page.getByTestId("work-item-toolbar-identity")).toBeVisible();
+  if (item.stage !== selected)
+    await page.getByRole("button", { name: "Inspect Implementation", exact: true }).click();
+  const workspace = page.getByTestId("execution-workspace");
+  await expect(workspace).toBeVisible();
+  const nav = page.getByRole("navigation", { name: "Approved tasks" });
+  const openMaster = async () => {
+    if (!(await nav.isVisible())) {
+      await page.getByRole("button", { name: "Approved tasks", exact: true }).click();
+    }
+    await expect(nav).toBeVisible();
+  };
+  await openMaster();
+  await nav.getByRole("button").filter({ hasText: task.objective }).first().click();
+  const selectedRole = attempt === "builder-1" || state === "historical" || state === "historical-selection"
+    ? "Implementation agent" : attempt === "reviewer-2" ? "Independent review" : null;
+  if (selectedRole !== null) {
+    await openMaster();
+    await nav.getByRole("button", { name: new RegExp(selectedRole + " · Attempt " +
+      (selectedRole === "Implementation agent" ? "1" : "2")) }).click();
+    await expect(workspace.getByTestId("selected-run-header"))
+      .toContainText("Attempt " + (selectedRole === "Implementation agent" ? "1" : "2"));
+  }
+  const detail = workspace.getByTestId("execution-task-detail");
+  await expect(detail).toBeVisible();
+  await expect(detail.getByText(task.objective, { exact: true }).first()).toBeVisible();
+  if (state === "blocked") await expect(workspace.getByText(/Exact signed task needs plan reanalysis/).first())
+    .toBeVisible();
+  const root = page.getByTestId("workbench-app-shell");
+  return { fixture: "ia32-" + fixture, current: item.stage, selected,
+    reached: reachedStageLabels(item.stage), workItemId: id, root };
+};
+
 test.describe("rendered acceptance IA26 captures downstream Workbench", () => {
   test.beforeAll(async () => { origin = await startFixture(); });
   test.afterAll(async () => { await stopFixture(); });
@@ -1372,6 +1492,111 @@ test.describe("rendered acceptance IA26 captures downstream Workbench", () => {
       scope: entry.captureScope, viewport: entry.viewport, effectiveTheme: entry.effectiveTheme,
     })), null, 2) + "\n");
     expect(new Set(captures.map((row) => row.surface + "/" + row.state)).size).toBe(required.length);
+  });
+
+  test("captures IA32 signed Implementation task and attempt states from persisted authority", async ({ page }) => {
+    test.skip(phase !== "IA32", "this exact producer belongs to signed IA32 only");
+    test.setTimeout(180_000);
+    if (origin === undefined) throw new TypeError("real daemon fixture is unavailable");
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await authenticate(page);
+    const response = await page.request.get(origin + "/api/work-items");
+    expect(response.ok()).toBe(true);
+    const works = WorkItemSchema.array().parse(await response.json());
+    const ids = Object.fromEntries(works.map((item) => [item.title, item.id]));
+    if (Object.keys(ids).length !== works.length) throw new TypeError("IA32 fixture titles are duplicated");
+    const candidateSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const outputRoot = resolve(process.env.IA26_EVIDENCE_DIR ?? "test-results/ia26");
+    mkdirSync(outputRoot, { recursive: true });
+    const required = executionCaptureStates();
+    expect(required).toHaveLength(15);
+    const captures: Array<Record<string, unknown>> = [];
+    for (const requested of required) {
+      const dimensions = requested.surface === "SURF-STEP-EXEC-001" && requested.state === "ready"
+        ? [[1000, 800], [799, 900], [800, 900], [1279, 900], [1280, 900], [1440, 900], [760, 900]]
+        : [[1000, 800]];
+      for (const [width, height] of dimensions) {
+        const viewportClass = width >= 1280 ? "wide" : width >= 800 ? "medium" : "narrow";
+        for (const theme of width === 1000 && requested.state === "ready"
+          ? ["light", "dark", "system"] as const : ["light"] as const) {
+          await page.setViewportSize({ width, height });
+          await page.emulateMedia({ colorScheme: theme === "dark" ? "dark" : "light" });
+          await page.goto(origin + "/?project=fixture");
+          await page.evaluate((mode) => {
+            if (mode === "system") localStorage.removeItem("pontivus-order-theme");
+            else localStorage.setItem("pontivus-order-theme", mode);
+          }, theme);
+          const actual = await prepareExecutionState(page, ids, requested);
+          const surface = items.map((value: unknown) => record(value, "SURF"))
+            .find((entry) => entry.id === requested.surface);
+          if (surface === undefined) throw new TypeError("IA32 SURF missing at capture");
+          const stateScopes = surface.stateCaptureScopes === undefined ? null :
+            record(surface.stateCaptureScopes, "state scopes");
+          const captureScope = stateScopes?.[requested.state] ?? surface.captureScope;
+          if (captureScope !== "full-workbench" && captureScope !== "component-reference")
+            throw new TypeError("IA32 capture scope is undeclared");
+          const id = [requested.surface, requested.state, requested.attempt ?? "none", width, height, theme].join("-");
+          const actualPath = id + "-actual.png";
+          const referencePath = id + "-reference.png";
+          if (captureScope === "full-workbench")
+            await page.screenshot({ path: join(outputRoot, actualPath) });
+          else
+            await actual.root.screenshot({ path: join(outputRoot, actualPath) });
+          const reference = await page.context().newPage();
+          try {
+            await reference.setViewportSize({ width, height });
+            await reference.emulateMedia({ colorScheme: theme === "dark" ? "dark" : "light" });
+            const url = pathToFileURL(resolve("docs/references/workbench-ui/reference-atlas.html"));
+            url.searchParams.set("surf", requested.surface);
+            url.searchParams.set("state", requested.state);
+            url.searchParams.set("theme", theme);
+            url.searchParams.set("kind", "CHANGE");
+            url.searchParams.set("step", shellStageLabel(actual.selected));
+            url.searchParams.set("current", shellStageLabel(actual.current));
+            url.searchParams.set("reached", actual.reached.join("|"));
+            if (requested.attempt !== null) url.searchParams.set("attempt", requested.attempt);
+            await reference.goto(url.toString());
+            const screen = reference.locator('[data-surf="' + requested.surface + '"].active');
+            await expect(screen).toBeVisible();
+            await expect(screen).toHaveAttribute("data-state", requested.state);
+            if (captureScope === "full-workbench")
+              await reference.screenshot({ path: join(outputRoot, referencePath) });
+            else
+              await screen.locator(".detail").screenshot({ path: join(outputRoot, referencePath) });
+          } finally {
+            await reference.close();
+          }
+          const selection = { current: shellStageLabel(actual.current),
+            selected: shellStageLabel(actual.selected), reached: actual.reached };
+          const currentness = actual.current === actual.selected ? "CURRENT" : "HISTORICAL";
+          captures.push({
+            id, candidateSha, fixture: actual.fixture,
+            runtimeRoute: new URL(page.url()).pathname + new URL(page.url()).search,
+            workItemKind: "CHANGE", workItemId: actual.workItemId, workItemStage: actual.current,
+            surface: requested.surface, state: requested.state,
+            referenceQuery: requested.attempt === null ? {} : { attempt: requested.attempt },
+            viewportClass, viewport: { width, height }, referenceViewport: { width, height },
+            theme, effectiveTheme: theme === "dark" ? "dark" : "light",
+            referenceTheme: theme, referenceEffectiveTheme: theme === "dark" ? "dark" : "light",
+            captureScope, referenceCaptureScope: captureScope,
+            selection, referenceSelection: selection, currentness, referenceCurrentness: currentness,
+            referenceManifestStatus: manifest.status, actualPath, referencePath,
+            schema_information: "UNREVIEWED", ux_interaction: "UNREVIEWED", visual_ui: "UNREVIEWED",
+          });
+        }
+      }
+    }
+    expect(errors).toEqual([]);
+    writeFileSync(join(outputRoot, "manifest.json"), JSON.stringify({
+      candidateSha, authority: manifest.authority, phase: "IA32",
+      referenceStatus: manifest.status, evidenceOnly: true, captures,
+    }, null, 2) + "\n");
+    writeFileSync(join(outputRoot, "comparison-index.json"), JSON.stringify(captures.map((entry) => ({
+      id: entry.id, runtime: entry.actualPath, reference: entry.referencePath,
+      scope: entry.captureScope, viewport: entry.viewport, effectiveTheme: entry.effectiveTheme,
+    })), null, 2) + "\n");
+    expect(new Set(captures.map((row) => row.surface + "/" + row.state)).size).toBe(13);
   });
 
   test("captures current automatic QA from real SQLite and authenticated Chromium", async ({ page }) => {

@@ -16,12 +16,16 @@ import { transitionWorkItem } from "../src/core/lifecycle.ts";
 import { currentFileArtifact } from "../src/daemon/authority.ts";
 import { getWorkItem, resolveStageContextState } from "../src/daemon/authority.ts";
 import { createWorkItem } from "../src/daemon/coordinator.ts";
-import { appendRunEvent, insertRun, nextAttempt } from "../src/daemon/run.ts";
+import { appendRunEvent, insertRun, nextAttempt, updateRun } from "../src/daemon/run.ts";
+import { approvalContext, listExecutionTasks } from "../src/daemon/approval-authority.ts";
+import { createExecutionRun, prepareExecutionBinding } from "../src/daemon/execution.ts";
 import { createCoordinatorRuntime } from "../src/daemon/runtime.ts";
 import { resolveHeadCommit } from "../src/shell/repository.ts";
 import { newRunId, sha256Text } from "../src/shell/runtime.ts";
+import { newCandidateReviewEventId } from "../src/shell/runtime.ts";
 import { closeOrderDatabase, openOrderDatabase } from "../src/shell/sqlite.ts";
-import { storeArtifactDependency, updateWorkItemLifecycle, withTransaction } from "../src/shell/sqlite.ts";
+import { setExecutionTaskState, storeArtifactDependency, storeCandidateReviewEvent, updateWorkItemLifecycle, withTransaction } from "../src/shell/sqlite.ts";
+import { CandidateReviewEventSchema } from "../src/core/contracts.ts";
 import { writeOrderConfig } from "../src/shell/config.ts";
 import {
   conformStage,
@@ -470,6 +474,54 @@ const run = async (): Promise<void> => {
           proposalEventId: proposal.id, disposition: "ADOPTED", adoptedArtifactRefId: adopted.id });
       }
     }
+    // IA32: each task state starts from an independently signed immutable
+    // Approval. Only the candidate fixture crosses into Acceptance.
+    const seedExecutionBase = async (title: string) => {
+      const seeded = await seedReviewBase(title);
+      await conformStage(runtime, seeded.item.id, "R3", seeded.artifact);
+      updateWorkItemLifecycle(runtime.database, seeded.item.id,
+        transitionWorkItem(seeded.item, { tag: "STAGE_COMPLETED",
+          completion: { stage: "R3", outcome: "READY_FOR_SIGNOFF" } }));
+      const approval = await signOffFixture(runtime, seeded.item.id, "fixture operator");
+      const task = (await listExecutionTasks(runtime, seeded.item.id))[0];
+      if (task === undefined) throw new TypeError("IA32 signed plan has no task: " + title);
+      return { item: getWorkItem(runtime, seeded.item.id), approval, task };
+    };
+    await seedExecutionBase("Fixture IA32 ready");
+    for (const variant of ["running", "blocked"] as const) {
+      const seeded = await seedExecutionBase("Fixture IA32 " + variant);
+      setExecutionTaskState(runtime.database, seeded.task.id, "RUNNING");
+      const runningTask = { ...seeded.task, state: "RUNNING" as const };
+      const context = await approvalContext(runtime, seeded.approval, runningTask, "BUILDER");
+      const run = createExecutionRun(runtime, seeded.item, runningTask, seeded.approval, "BUILDER", null,
+        context.contextHash,
+        await prepareExecutionBinding(runtime, seeded.item, runningTask, seeded.approval, "BUILDER", false));
+      appendRunEvent(runtime, run.id, { tag: "AGENT_MESSAGE_FINAL",
+        text: "Fixture IA32 " + variant + " exact Builder attempt.", evidence: [] });
+      if (variant === "blocked") {
+        appendRunEvent(runtime, run.id, { tag: "VALIDATION_FAILED", stage: "V0",
+          classification: "BLOCKED_FOR_REANALYSIS", summary: "Exact signed task needs plan reanalysis", evidence: [] });
+        updateRun(runtime, run.id, { status: "BLOCKED", terminalClassification: "BLOCKED_FOR_REANALYSIS",
+          endedAt: new Date().toISOString() });
+        setExecutionTaskState(runtime.database, seeded.task.id, "BLOCKED");
+        updateWorkItemLifecycle(runtime.database, seeded.item.id,
+          transitionWorkItem(seeded.item, { tag: "BLOCK_CURRENT_OWNER" }));
+      }
+    }
+    const qaBlocked = await seedExecutionBase("Fixture IA32 QA blocked");
+    const qaCandidate = await seedCandidateFixture(runtime, qaBlocked.item, qaBlocked.approval, {
+      repositoryRoot, realPatch: true,
+    });
+    const held = CandidateReviewEventSchema.parse({
+      id: newCandidateReviewEventId(), approvalId: qaBlocked.approval.id, sequence: 2,
+      occurredAt: "2026-11-11T04:00:01.000Z", actor: null,
+      event: { tag: "VERIFICATION_HELD", roundEventId: qaCandidate.openedEventId,
+        candidateHash: qaCandidate.candidateHash, cause: "PRECONDITION_FAILED",
+        detail: "Independent QA prerequisite is unavailable for this exact candidate." },
+    });
+    storeCandidateReviewEvent(runtime.database, held);
+    updateWorkItemLifecycle(runtime.database, qaBlocked.item.id,
+      transitionWorkItem(getWorkItem(runtime, qaBlocked.item.id), { tag: "QA_VERIFICATION_HELD" }));
     // A malformed repository source is a real queue diagnostic. It is never
     // inserted as a WorkItem or used to manufacture a lifecycle state.
     const invalid = join(repositoryRoot, "docs/order/work-items/work_22222222-2222-4222-8222-222222222222");
