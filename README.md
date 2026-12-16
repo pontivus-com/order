@@ -217,17 +217,9 @@ The canonical design set begins at [docs/README.md](docs/README.md).
 
 ## Repository development
 
-The root project manifest owns the canonical verification gates:
+`GW-DOC-AGENT-OPERATING-RULES` owns the engineering and targeted-testing policy in [AGENTS.md](AGENTS.md). Implementation uses existing fast static checks; test authoring requires the exact current user instruction. Deleted certification infrastructure is retired.
 
-- `dependency-lock`
-- `typecheck`
-- `architecture`
-- `test`
-- `build`
-
-The exact commands are defined in `pontivus-order.toml`.
-
-Installed-product browser certification requires the Playwright-owned Chromium build and a dedicated absolute `PONTIVUS_ORDER_TEST_STATE_ROOT`; development verification must never point browser tests at the operator daemon state root.
+The root `pontivus-order.toml` defines `dependency-lock`, `typecheck` and `build` delivery gates. `bun run check` runs formatting and lint checks. PR and release workflows retain metadata, build and package-integrity checks without automatic test campaigns. Report one manual or existing smoke check for the changed behavior and identify anything unverified.
 
 ## Contributing
 

@@ -10,7 +10,7 @@ This root is the single deterministic P7 artifact for WorkItem `work_0f6d97bf-5c
 
 ## Current Workbench implementation plan
 
-Retain evidenced closed F6B semantic APIs and responsibilities; correct rejected physical Toolbar/Identity realization within scope. Correct exact authority, Approval, current-attention, PLAN, blocker, Complete and narrow UI residuals; prove every governed SURF/scenario/HUX obligation. The action catalog alone defines mutations. After normal exact-package sign-off, phase-local and exhaustive independent QA control automatic continuation and bounded remediation; final consolidated human acceptance follows verified IA24 closeout. No blanket reconstruction or compatibility path.
+Current remaining source work is dispatched by [the closure plan §10.2](uat-2026-12-01/closure-remediation-implementation-plan-2026-12-09.md#102-remaining-work--functional-implementation-dispatch), consuming `GW-DOC-AGENT-OPERATING-RULES`. Retain conforming semantic APIs and correct only actual authority, Approval, attention, recovery, document, Acceptance, terminal-result and responsive UI discrepancies within the existing production scope. The compiled components and their exact source bindings below preserve the signed package and original allocations as provenance; their test-creation, certification, capture and matrix instructions are retired for current execution. The operator's December 16 alignment does not change the retained `order-tasks` bytes or claim product acceptance.
 
 ## Exact modular source manifest
 

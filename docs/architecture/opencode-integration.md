@@ -420,26 +420,17 @@ Post-signoff Runs retain their existing immutable baseline + fresh-checkout/cand
 
 ### GW-TR-079-OPENCODE-INSTRUCTION-BOUNDARY-CERTIFICATION
 
-Certification is layered:
+The existing core, shell, daemon and browser owners preserve deterministic admission, Git-visible workspace capture, filesystem containment, provider protocol behavior, persisted failure classification and human-readable recovery. There is one shared productive admission owner. Assess the changed public boundary under `GW-DOC-AGENT-OPERATING-RULES`; these responsibilities are not separate test-suite assignments. A copied algorithm or simulated internal collaboration cannot establish production behavior.
 
-- pure/core tests for deterministic classification/reaction decisions;
-- shell tests for Git-visible material capture, workspace materialization, symlink/regular-file constraints and instruction enumeration;
-- OpenCode integration tests against the exact pinned 2.4.4 server/client behavior;
-- daemon tests for persisted Run/RunEvent classification and bounded recovery;
-- browser tests for human-readable failure/retry presentation where the failure is user-visible;
-- architecture tests proving one shared productive admission owner and absence of alternate direct productive session paths.
+#### Provider evidence limits
 
-Tests must exercise the actual production functions. Copying the intended algorithm into a test helper and proving the copy is prohibited.
+Evidence about a real OpenCode process must be distinguished from a simulated model. Existing simulation tooling is not a product dependency or a prerequisite for ordinary functional implementation. Any explicitly requested targeted provider check follows `GW-DOC-AGENT-OPERATING-RULES` and exercises the public production boundary; the deleted simulation/certification harness is not restored.
 
-#### Deterministic exact-pin simulation certification
-
-The permanent integration tier must distinguish a **real OpenCode process** from a simulated model. Exact-pin certification therefore launches the actual Order-supported OpenCode `2.4.4` CLI/server process through Order's production OpenCode shell boundary. Deterministic model responses may be supplied by the verification-only `opencode-drive@2.4.1` simulation provider/controller grounded in `GW-DOC-EXTERNAL-FACTS`, provided the simulation tooling is isolated from Order's product/runtime dependency graph.
-
-This tier proves the Order/OpenCode process and protocol boundary: exact server version/readiness, authenticated client/session creation, model binding, permission binding, prompt/turn transport, tool/event behavior, provider diagnostics, coordinator continuation and any scripted execution-checkpoint chronology that depends on those real OpenCode session transitions. A `fake-opencode` executable remains valid for fast unit/shell/daemon fixtures, but it **cannot** satisfy the exact-pinned OpenCode integration tier merely by emulating the expected API or version string.
+An emulated API or version string does not establish actual server readiness, authenticated session creation, model/permission binding, transport, diagnostics or continuation. Record the actual boundary observed and leave other provider behavior unverified.
 
 Deterministic simulation is not evidence for behavior it intentionally replaces. In particular it does not prove remote model availability or quality, OpenCode Console device OAuth/account connectivity, or provider-side policy outside the simulated request/response path. Where those external semantics are separately required, they need their own applicable evidence and must not be inferred from the simulation result.
 
-Temporary GitHub Actions scaffolding may execute an already-authorized exact-pin simulation during branch work, but temporary workflow history is not permanent certification. The corresponding exact-pin proposition must remain represented in the permanent test/CI surface required by `GW-FR-103-OPENCODE-INTEGRATION-CERTIFICATION-COVERAGE`.
+Temporary workflow history is evidence only for the action it actually executed. `GW-FR-103-OPENCODE-INTEGRATION-CERTIFICATION-COVERAGE` does not require a permanent test/CI system or authorize a test campaign.
 
 
 
@@ -544,9 +535,9 @@ If an AGENTS.md is legitimate project instruction material but is not declared/r
 | Format repair | already admitted session | no tools | none | none | inherits admitted session |
 | Account/model control | private non-project control workspace | non-productive integration operations | account/integration control only | none | project instruction closure not applicable |
 
-### 14.4 Required permanent test matrix
+### 14.4 Productive boundary obligations
 
-The following cases are minimum certification, not examples to sample from.
+The following rows describe required product behavior. Order repository verification consumes `GW-DOC-AGENT-OPERATING-RULES`; they do not prescribe a test inventory, suite or matrix execution.
 
 #### 14.4.1 Instruction discovery/materialization
 
@@ -648,16 +639,8 @@ The following cases are minimum certification, not examples to sample from.
 72. an ambient host/global OpenCode skill/instruction/config fixture outside Order's private namespace cannot influence the productive Run;
 73. exact OpenCode pin certification proves the supported `OPENCODE_CONFIG_CONTENT`, skill, reference, MCP and Console contribution behavior used by this design.
 
-### 14.5 Standalone required-case invocation
+### 14.5 Targeted boundary verification
 
-Each required identity is directly executable through the existing required runner; there is no alternate certification path and no filter:
+Order repository test-authoring permission and execution limits are owned by `GW-DOC-AGENT-OPERATING-RULES`. The deleted required-case runner, inventory and stage-certification producer are retired. Implement the affected provider boundary using canonical data, strict admission and explicit errors; do not recreate those mechanisms.
 
-- command form: `bun tests/run-required-verification.ts --case '<suite>' '<exact full name>'`
-- the exact command for every registered identity is carried on that identity's `invocation` field in `tests/required-case-inventory.ts`; the runner rejects missing, unknown, duplicate, ambiguous or extra arguments before creating any effect;
-- examples: `bun tests/run-required-verification.ts --case 'tests/productive-certification.test.ts' 'Order required certification OC-54'`, `bun tests/run-required-verification.ts --case 'tests/order-migration.test.ts' 'Order predecessor cutover boundary migrates, rolls back and retires the immediately preceding default footprint under Bun'`;
-- a required case proves its proposition by assertion or fails; there are no elapsed-time budgets;
-- stage evidence is case-scoped: `tests/required-case-inventory.ts` declares each identity's evidence scope and exact fields, and `tests/run-stage-certification.ts` emits and validates only that case's evidence set before cleaning up. Only identities whose proposition spans the whole lifecycle chain use the `full` scope; the unfiltered full-gate entry point is unchanged;
-- the Console fixture runs only the scenarios a case asserts: identities that do not assert the foreign-origin refusal execute the accounts scenario alone;
-- migration is an explicit required identity: `PV-MIGRATION` proves the productive installer custody and post-upgrade law, and the two `tests/order-migration.test.ts` predecessor-cutover identities bind the ordinary migration owner in the same fresh required report.
-
-Rendered Workbench verification is invocation-local and defect-scoped: `tests/workbench-browser.test.ts` builds the current application with Vite, serves it on a private loopback preview endpoint with its own temporary state directory, drives the pinned Chromium boundary and removes its state and project roots on every exit path. It does not use a separate Playwright configuration, fixture server or standalone browser suite; those mechanisms are retired. Concurrent invocations must use different state roots. A controlled HTTP fixture proves only the rendered presentation boundary it controls, never actual daemon or provider effects.
+Report actual fast-check results and one manual or existing smoke check for the changed public behavior. Preserve the distinction between observed provider behavior, controlled external-boundary evidence and unverified installed behavior. Runtime provider permissions and readiness remain mandatory product admission rules.

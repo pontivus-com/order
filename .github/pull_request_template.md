@@ -14,7 +14,7 @@
 
 ## Verification
 
-<!-- Exact gates/checks run and results. -->
+<!-- Exact existing fast checks and results; one manual or existing smoke check; unverified limitations. Test changes require the current user instruction naming the exact test and behavior under GW-DOC-AGENT-OPERATING-RULES. -->
 
 ## Scope confirmation
 

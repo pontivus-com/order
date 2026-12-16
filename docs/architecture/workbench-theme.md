@@ -532,11 +532,13 @@ The implementation migration must:
 
 A compatibility alias may exist only transiently inside one implementation commit while migrating call sites and must be absent from the final candidate. A permanent legacy token alias is not an accepted completion state.
 
-## 15. Verification and architecture fitness
+## 15. Theme conformance
+
+Assess the changed theme or component boundary under `GW-DOC-AGENT-OPERATING-RULES`. The obligations below define implementation conformance; they do not require automated matrices, source scans or new test infrastructure.
 
 ### 15.1 Token completeness
 
-Mechanical tests prove:
+Token ownership requires:
 
 - every §6.2 Order override targets an audited public Astryx token and has the exact Light/Dark value;
 - inherited info/success/warning/error roles resolve from the pinned built Neutral theme in both modes;
@@ -556,9 +558,9 @@ Architecture fitness proves:
 - structural media queries use only the component architecture's canonical breakpoints;
 - `styles.css` contains no Order feature/primitive selector.
 
-### 15.3 Component parity browser matrix
+### 15.3 Component parity
 
-Browser tests render representative instances of each reusable primitive role across at least two materially different services and prove the same computed semantic design values for:
+The same reusable semantic role has consistent computed design values across services for:
 
 - action variants;
 - fields;
@@ -568,13 +570,13 @@ Browser tests render representative instances of each reusable primitive role ac
 - disclosure;
 - confirmation/task panel/overlay.
 
-The test compares semantic roles and computed CSS properties, not screenshot pixels alone. Across two materially different services, the same role must resolve to the same public foundation text token and comparable computed size/weight/line-height; different roles must have readable hierarchy. The 0.6875rem technical role may never style ordinary productive copy. Record before/after typography, heading count, line wraps and vertical region measurements, rejecting duplicate identity, content clipping or false density from hidden text.
+The same role resolves to the same public foundation text token and comparable computed size/weight/line-height; different roles retain readable hierarchy. The 0.6875rem technical role may never style ordinary productive copy. Correct actual duplicate identity, content clipping or false density from hidden text at its existing owner. A changed surface receives the permitted targeted check, not a cross-service test campaign.
 
-### 15.4 Theme parity browser matrix
+### 15.4 Theme parity
 
-The real SPA is certified in Light and Dark, and System is certified against both mocked effective color schemes.
+The real SPA preserves its semantic theme behavior in Light, Dark and the effective System scheme.
 
-Coverage includes:
+This applies to:
 
 - queue;
 - creation task panel;
@@ -590,9 +592,9 @@ Coverage includes:
 - confirmation/overlay;
 - CodeMirror source editor.
 
-For every representative state, tests prove semantic meaning, legible hierarchy, usable hit targets and visible focus/selection/error distinction. At 1914×946, 1366×768, 1024×768, 768×900 and 390×844, measure toolbar, rail, first content, selected editor, Dialogue transcript/footer and Activity header/list; check 100/125/200% zoom on representative WorkItem and configuration surfaces. At the baseline desktop require 40–44px toolbar, 44–56px rail, no second identity band and first Work request content ≤160px; do not conceal text/controls to pass geometry.
+Preserve semantic meaning, legible hierarchy, usable hit targets and visible focus/selection/error distinction. The baseline desktop geometry remains a 40–44px toolbar, 44–56px rail, no second identity band and first Work request content ≤160px; do not conceal text/controls to meet geometry. The former viewport × theme × zoom execution matrix is retired under `GW-DOC-AGENT-OPERATING-RULES`.
 
-Theme change also proves:
+Theme changes preserve:
 
 - no reload;
 - selected destination/WorkItem/material retained;
@@ -602,7 +604,7 @@ Theme change also proves:
 
 ### 15.5 Contrast and accessibility
 
-Automated/browser checks cover the canonical token pairings used by ordinary text, large text, focus and meaningful boundaries. Any pairing that cannot meet the §9 contrast contract must be corrected in this canonical theme owner rather than overridden by a feature.
+The canonical token pairings used by ordinary text, large text, focus and meaningful boundaries satisfy §9. Correct an actual failing pairing in this canonical theme owner rather than overriding it in a feature. Verification follows `GW-DOC-AGENT-OPERATING-RULES`.
 
 ## 16. Technical requirements
 
@@ -620,7 +622,7 @@ Automated/browser checks cover the canonical token pairings used by ordinary tex
 
 **Required behavior:** one root `ThemePreference` owner and one Astryx `Theme` substrate control System/Light/Dark for the complete SPA; browser-local preference is non-domain presentation state and effective theme changes only rendering tokens/foundation theme.
 
-**Acceptance:** System/Light/Dark browser certification covers every representative surface without reload, theme island, workflow-state change, selection loss or dirty-buffer loss.
+**Acceptance:** System/Light/Dark changes preserve the complete application's theme without reload, theme islands, workflow-state change, selection loss or dirty-buffer loss.
 
 ### GW-TR-101-COMPONENT-VISUAL-PARITY
 
@@ -628,7 +630,7 @@ Automated/browser checks cover the canonical token pairings used by ordinary tex
 
 **Required behavior:** the complete primitive/approved-leaf set from `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2` consumes this theme language so the same semantic primitive variant has the same visual treatment in every service.
 
-**Acceptance:** cross-service component-parity certification proves equivalent roles use the same semantic tokens/computed treatment and architecture fitness rejects feature overrides of primitive internals.
+**Acceptance:** equivalent roles use the same semantic tokens/computed treatment, and feature code does not override primitive internals. Assess the affected change through the canonical owner and permitted targeted check.
 
 ### GW-TR-102-THEME-STYLESHEET-GOVERNANCE
 

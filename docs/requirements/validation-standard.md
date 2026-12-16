@@ -99,7 +99,7 @@ A materially expanded surface is a scope breach until the package is re-reviewed
 
 ## 6. V3 — Mechanical behavior validation
 
-Run the project-authoritative commands/gates prescribed by the task.
+Run the project-authoritative commands/gates prescribed by the task within its current execution permissions. For Order repository development, `GW-DOC-AGENT-OPERATING-RULES` owns test-authoring permission and execution limits; historical test allocations do not authorize new tests or broad final certification.
 
 Mechanical validation may include:
 
@@ -118,7 +118,7 @@ The implementation agent cannot replace a prescribed gate with another gate it f
 
 ### 6.1 Verification anti-patterns
 
-Verification establishes whether the implementation satisfies current functional-pyramid authority. Tests do not independently prescribe product behavior, implementation topology, internal module boundaries, private execution mechanisms or historical architectural decisions. Verification code complies with the same first principles as production implementation: FCIS, SoC, semantic DRY, strict typing, canonical ownership, explicit data and control flow, and minimum sufficient change. An ordinary import adjustment following an architecture-preserving decomposition is legitimate test maintenance.
+Verification establishes whether the implementation satisfies current functional-pyramid authority. Tests do not independently prescribe product behavior, implementation topology, internal module boundaries, private execution mechanisms or historical architectural decisions. Verification code complies with the same first principles as production implementation: FCIS, SoC, semantic DRY, strict typing, canonical ownership, explicit data and control flow, and minimum sufficient change. A necessary test import adjustment remains a test-file change and requires the applicable explicit authoring permission; implementation does not grant it implicitly.
 
 The following are prohibited. Where an anti-pattern is a case of `Implementation Topology as Architectural Authority`, `GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1` §18 is the owning provision and applies here without restatement.
 

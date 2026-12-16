@@ -15,12 +15,9 @@ jobs:
   verify:
     name: verify
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 15
     env:
       CI: "1"
-      PONTIVUS_ORDER_TEST_STATE_ROOT: /tmp/pontivus-order-browser-state-${{ github.run_id }}-${{ github.run_attempt }}
-      PONTIVUS_ORDER_OPENCODE_BIN: /tmp/pontivus-order-opencode/bin/opencode
-      PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT: /tmp/pontivus-order-opencode-drive
     steps:
       - name: Checkout exact PR merge candidate
         shell: bash
@@ -31,9 +28,7 @@ jobs:
           git fetch --no-tags origin \
             "+refs/heads/${{ github.event.pull_request.base.ref }}:refs/remotes/origin/${{ github.event.pull_request.base.ref }}" \
             "+refs/pull/${{ github.event.pull_request.number }}/merge:refs/remotes/origin/pr-merge"
-          # Stacked PR bases are not master; the existing campaign sensor
-          # also needs the actual shared default-branch history for its
-          # historical squash-integration proof. This ref is evidence only.
+          # Retain default-branch history for metadata and ancestry checks.
           if [[ "${{ github.event.pull_request.base.ref }}" != "master" ]]; then
             git fetch --no-tags origin "+refs/heads/master:refs/remotes/origin/master"
           fi
@@ -67,26 +62,6 @@ jobs:
           test "$(node --version)" = "v26.13.0"
           test "$(bun --version)" = "1.4.4"
 
-      - name: Install exact OpenCode
-        shell: bash
-        run: |
-          set -euo pipefail
-          rm -rf /tmp/pontivus-order-opencode
-          BUN_INSTALL=/tmp/pontivus-order-opencode bun install -g --trust @opencode/cli@2.4.4
-          test "$(/tmp/pontivus-order-opencode/bin/opencode --version)" = "opencode v2.4.4"
-
-      - name: Install exact OpenCode Drive verification tooling
-        shell: bash
-        run: |
-          set -euo pipefail
-          rm -rf "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
-          mkdir -p "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
-          cd "${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}"
-          printf '{"private":true,"type":"module"}\n' > package.json
-          bun add --exact opencode-drive@2.4.1 effect@4.0.1
-          test "$(node -p "require('${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}/node_modules/opencode-drive/package.json').version")" = "2.4.1"
-          test "$(node -p "require('${PONTIVUS_ORDER_OPENCODE_DRIVE_ROOT}/node_modules/effect/package.json').version")" = "4.0.1"
-
       - name: Verify PR release metadata
         run: bun scripts/verify-release.ts --mode pr --base "refs/remotes/origin/${{ github.event.pull_request.base.ref }}"
 
@@ -102,81 +77,8 @@ jobs:
       - name: typecheck
         run: bun run tsc --noEmit
 
-      - name: IA26 reference authority preflight
-        run: node node_modules/vitest/vitest.mjs run tests/certification.test.ts --no-file-parallelism --maxWorkers=1
-
-      - name: Verify native ripgrep before productive OpenCode tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          # OpenCode v2.4.4 otherwise attempts a GitHub release download on
-          # first grep/glob; that blocked the retained required gate for an hour.
-          # The provider resolves rg from PATH before any managed download.
-          if ! command -v rg >/dev/null 2>&1; then
-            sudo apt-get update -qq
-            sudo apt-get install -y ripgrep
-          fi
-          test -x "$(command -v rg)"
-          rg --version
-
-      - name: Install Playwright Chromium
-        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
-
-      - name: test
-        id: required_verification
-        env:
-          ORDER_REQUIRED_CANDIDATE_SHA: ${{ github.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          started="$(date +%s%3N)"
-          bun tests/run-required-gate.ts &
-          pid="$!"
-          peak=0
-          last_minute=-1
-          while kill -0 "$pid" 2>/dev/null; do
-            rss="$(ps -eo pid=,ppid=,rss= | awk -v root="$pid" '{p[$1]=$2;m[$1]=$3} END{a[root]=1;for(i=0;i<20;i++){for(k in p)if(a[p[k]])a[k]=1}for(k in a)s+=m[k];print s+0}')"
-            if (( rss > peak )); then peak="$rss"; fi
-            elapsed_s=$(( ($(date +%s%3N) - started) / 1000 ))
-            if (( elapsed_s / 60 > last_minute )); then
-              last_minute=$(( elapsed_s / 60 ))
-              echo "H06_JOINED_PROGRESS elapsed_s=$elapsed_s sampled_peak_tree_rss_kib=$peak"
-            fi
-            sleep 1
-          done
-          if wait "$pid"; then gate_exit=0; else gate_exit="$?"; fi
-          elapsed_ms=$(( $(date +%s%3N) - started ))
-          echo "H06_JOINED_FINAL elapsed_ms=$elapsed_ms sampled_peak_tree_rss_kib=$peak gate_exit=$gate_exit sampler_ms=1000"
-          exit "$gate_exit"
-
-      - name: Upload required certification evidence
-        if: ${{ always() && (steps.required_verification.outputs.report_dir != '' || steps.required_verification.outputs.diagnostic_dir != '') }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: required-certification
-          path: ${{ steps.required_verification.outputs.report_dir || steps.required_verification.outputs.diagnostic_dir }}
-          if-no-files-found: error
-          retention-days: 14
-
       - name: build
         run: node node_modules/vite/bin/vite.js build
-
-      # This is a terminal evidence producer, not a visual acceptance verdict.
-      # The independent reference-admission test above must pass first.
-      - name: IA26 exact-candidate Chromium capture and coverage
-        id: ia26_capture
-        env:
-          IA26_EVIDENCE_DIR: test-results/ia26
-        run: node node_modules/@playwright/test/cli.js test tests/browser.spec.ts --workers=1 --reporter=line
-
-      - name: Upload IA26 rendered evidence
-        if: ${{ always() && hashFiles('test-results/ia26/manifest.json') != '' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: ia26-rendered-${{ github.sha }}
-          path: test-results/ia26/
-          if-no-files-found: error
-          retention-days: 14
 
       - name: Verify release packager
         shell: bash

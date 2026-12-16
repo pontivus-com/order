@@ -471,7 +471,7 @@ Sources:
 - https://vitest.dev/config/environment
 - https://vitest.dev/guide/environment.html
 
-Order keeps Vitest explicitly in `environment: "node"` and uses it for functional-core, shell-unit and non-browser integration tests only. Browser/DOM behavior is owned by the pinned Playwright Chromium suite; P7 therefore does not add `jsdom`, `happy-dom`, `@testing-library/react` or a Vitest browser package.
+For an explicitly authorized targeted test, Vitest uses `environment: "node"`; a browser/DOM case uses the pinned Playwright Chromium boundary. `GW-DOC-AGENT-OPERATING-RULES` owns authoring permission and execution limits. P7 does not add `jsdom`, `happy-dom`, `@testing-library/react` or a Vitest browser package.
 
 ### 4.5 Playwright Test 1.64.1
 
@@ -645,7 +645,7 @@ Sources:
 - https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie
 - https://developer.mozilla.org/en-US/docs/Web/Security/Practical_implementation_guides/Cookies
 
-The automated v1 browser baseline is the exact Chromium build owned by pinned Playwright Test in §4.5. A different user browser may run Order, but v1 makes no compatibility claim for that engine/version until the same browser-security and workflow suite is added to certification. This avoids silently treating “modern browser” as an external contract.
+The recorded v1 browser baseline is the exact Chromium build owned by pinned Playwright Test in §4.5. A different user browser may run Order, but this evidence does not establish compatibility for another engine/version. Extending supported-browser claims requires its own authority and evidence; it does not authorize a testing campaign under `GW-DOC-AGENT-OPERATING-RULES`.
 
 ## 6. Intentional Order-versus-upstream drift
 
@@ -819,7 +819,7 @@ This is a closed v1 dependency surface, not a suggestion. A new direct dependenc
 
 ## 9. Runtime/version certification
 
-Before productive use, Order/CI must prove the versions it actually executes.
+Before productive use, Order proves the versions of the dependencies it actually executes. Repository CI verifies its own static/build toolchain; it does not install provider or browser test tooling solely for certification. Test execution remains governed by `GW-DOC-AGENT-OPERATING-RULES`.
 
 Required exact checks for pinned binary/runtime dependencies:
 
@@ -1043,7 +1043,7 @@ These facts do not authorize:
 
 #### Required capability evidence
 
-The implementation/certification suite must exercise the exact pinned runtime and supported Linux host with deterministic fixtures proving at minimum:
+The implementation relies on the following host capabilities. Order repository verification is limited by `GW-DOC-AGENT-OPERATING-RULES`; this evidence list does not authorize a certification suite:
 
 - exclusive create fails when the target already exists;
 - final-component symlink write targets are rejected by the owning path boundary/open mode;
@@ -1053,7 +1053,7 @@ The implementation/certification suite must exercise the exact pinned runtime an
 - parent-directory fsync is executed after successful rename;
 - source temporary files do not match WorkItem `.md` discovery.
 
-The tests prove Order's use of the documented primitives; they do not claim to simulate power-loss durability beyond the documented host/filesystem contract.
+Evidence about Order's use of these primitives does not establish power-loss durability beyond the documented host/filesystem contract.
 
 ## 15. Public GitHub delivery and Semantic Versioning facts (2026-11-13)
 

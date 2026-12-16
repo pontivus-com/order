@@ -259,11 +259,11 @@ At minimum:
 
 ### GW-FR-103-OPENCODE-INTEGRATION-CERTIFICATION-COVERAGE
 
-**Required behavior:** permanent certification proves the productive OpenCode boundary through positive, negative and adversarial fixtures representative of the actual installed application, not only minimal temporary workspaces.
+**Required behavior:** the productive OpenCode boundary preserves the admitted installed-workspace permissions and instruction isolation for every productive role.
 
-**Acceptance criterion:** permanent unit, shell, integration, daemon, browser and architecture certification covers the productive boundary, and every productive role has at least one real productive-path proof plus shared adversarial boundary proofs.
+**Acceptance criterion:** assess the changed public provider boundary against its canonical contract using the project-authorized verification. Order repository execution consumes `GW-DOC-AGENT-OPERATING-RULES`; this requirement does not prescribe a permanent multi-suite certification system.
 
-**Failure/negative behavior:** a test that creates only root AGENTS.md plus one intentionally nested project AGENTS.md is insufficient certification of the installed-workspace boundary.
+**Failure/negative behavior:** a minimal fixture or a passing check must not be reported as proof of installed-workspace behavior it did not exercise.
 
 ### GW-FR-104-STAGE-WORKSPACE-FRESHNESS
 

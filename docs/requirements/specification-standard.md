@@ -148,7 +148,7 @@ The plan must contain no task whose purpose cannot be traced to an approved requ
 Before sign-off, the package records the expected semantic change surface:
 
 - production files/modules/symbols expected to change, including any required split/merge of current modules;
-- tests/gates expected to change or be added;
+- verification changes, with separately authorized exact tests if applicable;
 - documentation/contracts expected to change;
 - whether new state, schema, dependency, configuration, migration, abstraction, or public API is expected.
 
@@ -166,7 +166,7 @@ The package identifies the exact logical verification gates required to prove:
 4. the diff contains no unauthorized change;
 5. the implementation is minimum-sufficient rather than bloated.
 
-The target project remains authoritative for how those logical gates execute.
+The target project remains authoritative for how those logical gates execute. Order repository plans consume `GW-DOC-AGENT-OPERATING-RULES`: functional implementation and existing fast checks are the default; neither a plan allocation nor a verification gap grants test-authoring permission or a broad certification workload.
 
 ### S11 — Open-question ledger
 

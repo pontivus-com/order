@@ -1584,7 +1584,7 @@ The detailed current-attention/recovery value remains owned by the primary mater
 
 ### GW-FR-227-CERTIFICATION-MATRIX
 
-**Required behavior:** permanent browser/integration certification covers every material combination of current stage, reached history, Run turn state, blocker/input/proposal state, backward return, async terminalization and wide/medium/narrow geometry.
+**Required behavior:** Workbench behavior remains coherent across current stage, reached history, Run turn state, blocker/input/proposal state, backward return, async terminalization and responsive geometry. Order repository verification follows `GW-DOC-AGENT-OPERATING-RULES`; this requirement does not mandate a combinatorial test matrix.
 
 ### GW-FR-228-FUNCTIONAL-STATE-TRANSITION-CLOSURE
 
@@ -1676,9 +1676,9 @@ The detailed current-attention/recovery value remains owned by the primary mater
 
 **Acceptance:** free-form continuation is never offered without a visible preceding agent message; required input shows its exact question inline with the conversation; operational/system/technical events cannot replace or obscure the dialogue required to understand the reply.
 
-## 23. Required certification scenarios
+## 23. Functional scenario obligations
 
-At minimum, downstream implementation must prove these scenarios end to end:
+The following scenarios describe implementation behavior, not a test inventory. Assess only the affected behavior under `GW-DOC-AGENT-OPERATING-RULES`; no exhaustive end-to-end campaign or capture matrix is required:
 
 1. Research starts asynchronously, completes, and Requirements appears without page reload.
 2. A Run processing a provider turn cannot accept another message.
@@ -1753,7 +1753,7 @@ The technical investigation must determine, without changing the behavior above:
 - the canonical semantic design-token contract for color, typography, spacing/density, borders/radii, focus, status and theme parity;
 - the one root theme-preference/effective-theme owner, foundation-theme bridge and stylesheet/token governance boundary;
 - how component parity and specialist-renderer theme coverage are proven across System/Light/Dark;
-- how permanent state-transition, visual-language, theming and geometry fitness tests are expressed.
+- how affected state-transition, visual-language, theme and geometry changes are assessed under `GW-DOC-AGENT-OPERATING-RULES`.
 
 The binding P4/P6 realization must include a transition-coverage proof mapping every functional transition in §21 and `GW-DOC-WORK-LIFECYCLE §2.1-§2.3` to one pure policy decision and one authorized imperative-shell mutation path. `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2` owns that realization. No implementation task may invent those semantics locally.
 

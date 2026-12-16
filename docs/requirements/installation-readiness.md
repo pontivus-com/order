@@ -324,7 +324,7 @@ P4/P6 and implementation work must resolve, without changing the functional beha
 6. the exact connected-repository add/remove safety rules and active-work blockers;
 7. the exact repository-owned document-root update/migration transaction and rollback behavior;
 8. the repository-context selector/presentation behavior owned by `GW-DOC-WORKBENCH-UX-V2`;
-9. tests covering fresh install, current-version update, predecessor update, retained account, missing account, exact repository retention, repository connect/disconnect, document-root configuration/migration, ambiguous repository recovery, repository-document migration and post-install productive blocking.
+9. implementation of fresh install, current-version update, predecessor update, retained/missing account, exact repository retention, connect/disconnect, document-root configuration/migration, ambiguous repository recovery, repository-document migration and post-install productive blocking; verification follows `GW-DOC-AGENT-OPERATING-RULES` for Order repository work.
 
 ## OpenCode account management requirements
 

@@ -13,6 +13,6 @@ Before opening a PR:
 2. keep the change cohesive;
 3. update `CHANGELOG.md` under `[Unreleased]`;
 4. declare the SemVer release impact and intended release train in the PR;
-5. run the repository verification gates applicable to the change.
+5. follow `GW-DOC-AGENT-OPERATING-RULES` for minimal changes and targeted testing; run existing fast checks and report one manual or existing smoke check.
 
-The repository's canonical build/test commands are defined in `pontivus-order.toml`.
+`pontivus-order.toml` defines delivery gates. Missing or deleted tests do not authorize recreating suites or harnesses.

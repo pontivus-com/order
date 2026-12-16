@@ -1759,7 +1759,7 @@ The UI remediation is structurally complete only when all of the following are t
 - historical inspection cannot become current-attention authority;
 - Context and responsive behavior have one owner;
 - obsolete competing layout code/CSS has been deleted;
-- permanent architecture/browser tests fail if any of those ownership boundaries regress.
+- changed production consumers preserve those ownership boundaries, assessed under `GW-DOC-AGENT-OPERATING-RULES`.
 
 ## 13. Technical requirements
 
@@ -1839,9 +1839,9 @@ The UI remediation is structurally complete only when all of the following are t
 
 **Realizes:** `GW-FR-227-CERTIFICATION-MATRIX`, `GW-FR-228-FUNCTIONAL-STATE-TRANSITION-CLOSURE`, `GW-FR-229-PROVIDER-TURN-CONTROL-EXCLUSIVITY`, `GW-FR-232-CLOSED-WORKFLOW-STATE-LANGUAGE`, `GW-FR-233-CANONICAL-WORKFLOW-RAIL-PROJECTION`.
 
-**Required behavior:** permanent core/integration/browser/architecture tests close the positive and negative transition matrix, derived-state algebra, rail projection, turn grammar, proposal-adoption recovery, concurrency races, read purity, async convergence and geometry invariants.
+**Required behavior:** implementation preserves canonical transitions, derived-state algebra, rail projection, turn grammar, proposal-adoption recovery, concurrency safety, read purity, async convergence and geometry invariants. Verification of the affected behavior follows `GW-DOC-AGENT-OPERATING-RULES`.
 
-**Acceptance:** implementation cannot pass certification with an untested admitted transition/state variant, contradictory provider-turn combination, unclassified workflow state, state-mutating GET, duplicate workflow/rail state owner or ordinal-only history algorithm.
+**Acceptance:** implementation rejects contradictory provider-turn combinations and preserves classified workflow state, observational GETs, singular workflow/rail ownership and evidence-derived history. Missing test coverage does not independently authorize a test or certification campaign.
 
 ### GW-TR-092-STRUCTURAL-UI-PRIMITIVE-OWNERSHIP
 
@@ -1906,29 +1906,29 @@ The UI remediation is structurally complete only when all of the following are t
 
 **Required behavior:** every Order-owned primitive follows §8.12.1 against the exact pinned Astryx contract recorded in `GW-DOC-EXTERNAL-FACTS`: a suitable Astryx component owns its low-level interaction/accessibility/state/theme mechanics, Order owns the narrower product-semantic wrapper/composition, and supported props/public tokens are exhausted before custom CSS or raw mechanics.
 
-**Acceptance:** the primitive-to-foundation mapping is mechanically covered; architecture/browser tests reject feature bypass of the semantic owner, raw reimplementation of a suitable foundation mechanic, private/internal Astryx selector/token dependencies, Button-for-navigation misuse, nested/incorrect modal-drawer patterns, Field double-wrapping, multiple-primary-command views, badge saturation, and feature-selected overlay substitution for `WorkbenchSelector`, and misuse of SegmentedControl/Stepper for the ten-stage workflow rail. Intentional Order divergences in §8.12.1 remain explicit and tested.
+**Acceptance:** implementation follows the primitive-to-foundation mapping without feature bypass, raw reimplementation of a suitable foundation mechanic, private/internal Astryx selector/token dependencies, Button-for-navigation misuse, nested/incorrect modal-drawer patterns, Field double-wrapping, multiple-primary-command views, badge saturation, feature-selected overlay substitution for `WorkbenchSelector`, or misuse of SegmentedControl/Stepper for the ten-stage workflow rail. Intentional Order divergences in §8.12.1 remain explicit. Assess the affected boundary under `GW-DOC-AGENT-OPERATING-RULES`.
 
 
-## 14. Permanent verification
+## 14. Implementation boundary assessment
 
 ### 14.1 Core transition matrix
 
-Table-driven core tests enumerate every row of:
+The canonical transition relation is owned by:
 
 - `GW-DOC-WORK-LIFECYCLE §2.2`;
 - `GW-DOC-WORKBENCH-UX-V2 §21.1-§21.8`.
 
-For each state/event pair the test proves either exactly one expected transition or explicit rejection.
+For each admitted state/event pair, implementation produces exactly one lawful transition or explicit rejection.
 
-The inverse/negative matrix proves unlisted transitions do not occur.
+Unlisted transitions remain rejected. Assess the changed public boundary under `GW-DOC-AGENT-OPERATING-RULES`; this relation is not an instruction to generate a matrix of tests.
 
 ### 14.2 Turn grammar
 
-Tests cover every pairwise contradictory controlling-event combination, duplicate input requests, empty provider batch, proposal/control coexistence, proposal role mismatch, unresolved-proposal duplication and exact required-input idempotence.
+The existing admission owner handles contradictory controlling events, duplicate input requests, empty provider batches, proposal/control coexistence, proposal role mismatch, unresolved-proposal duplication and exact required-input idempotence. A correction targets the actual affected admission behavior.
 
 ### 14.3 Concurrency
 
-Deterministic integration tests synchronize concurrent:
+The existing transaction and admission owners arbitrate competing:
 
 - Start/Start;
 - Input/Input;
@@ -1943,13 +1943,13 @@ Exactly one admissible transition wins; the loser does not overwrite canonical s
 
 ### 14.4 Read purity
 
-For every GET/query, tests snapshot SQLite + relevant repository bytes before/after and prove no state/write change.
+GET/query boundaries remain observational and must not mutate SQLite or repository bytes.
 
-Required coverage includes source, lifecycle-artifacts and signoff-package reads in stale/drifted conditions.
+This includes source, lifecycle-artifact and signoff-package reads in stale/drifted conditions.
 
-### 14.5 Browser certification
+### 14.5 Browser behavior
 
-Browser tests prove all `GW-DOC-WORKBENCH-UX-V2 §23` certification scenarios, including:
+Implementation satisfies `GW-DOC-WORKBENCH-UX-V2 §23`. The following are UI behavior obligations, not browser-test allocations; use `GW-DOC-AGENT-OPERATING-RULES` for the affected change:
 
 - asynchronous next-stage orientation without reload;
 - final event drain;
@@ -1970,10 +1970,10 @@ Browser tests prove all `GW-DOC-WORKBENCH-UX-V2 §23` certification scenarios, i
 - dirty/destructive confirmation uses one accessible modal mechanic with focus return and leaves the underlying primary screen mounted;
 - every P3 primary interaction class and auxiliary class is exercised through its §8.15 canonical primitive composition;
 - Queue, Create WorkItem and Settings exercise their canonical service compositions rather than bespoke screen grammars;
-- Light/Dark/System certification follows `GW-DOC-WORKBENCH-THEME-V1` and verifies normal/current/selected/info/success/warning/danger/focus roles without state meaning changing;
+- Light/Dark/System behavior follows `GW-DOC-WORKBENCH-THEME-V1`, preserving normal/current/selected/info/success/warning/danger/focus meaning;
 - form labels/help/errors, status/notices, operational tables, timeline rows, disclosure and task-panel/confirmation interaction are visually and keyboard consistent across representative services;
 - Astryx-backed primitives preserve the pinned foundation behavior: one primary action, focus-retaining loading/disabled actions, correct field ownership, visible Drawer close/focus return, Dialog form-dismissal safety, AlertDialog pending-action behavior, sparse Badge use and non-duplicated Banner announcements;
-- lifecycle rail certification proves it is neither SegmentedControl nor Stepper and still exposes all ten canonical stages accessibly;
+- the lifecycle rail uses its canonical interaction and exposes all ten stages accessibly;
 - one true page/WorkItem `h1` and subordinate headings through `WorkbenchSectionHeader` with an explicit semantic level, preserving typography/readable measures, density and focus indicators under `GW-DOC-WORKBENCH-THEME-V1` at wide/medium/narrow widths;
 - responsive continuity with no page-level horizontal overflow for current action/identity.
 
@@ -2068,9 +2068,7 @@ The canonical renderer-to-primitive matrix in §8 remains the sole renderer clas
 
 Renderer and theme conformance is established against the canonical renderer-to-primitive matrix in §8 by semantic review and the current functional, presentation and integration verification boundaries. A historical physical source inventory — including a former exhaustive renderer-coverage source-certification suite — is not an architectural invariant and does not own this proof. Verification material bound by an Approval is immutable under that Approval and may not be weakened merely to make a candidate pass.
 
-Browser certification extends the existing scenario matrix rather than creating a second UX test system:
-- scenario 41 proves kind-specific Research information for CHANGE/DEFECT/INVESTIGATION/AUDIT and preserved Change-vs-Defect downstream obligations;
-- scenarios 26 and 33-36 exercise representative Queue/Create/Settings/document/dialogue/review/Execution/evidence/result/Context/overlay semantic roles under System, Light and Dark activation.
+Affected renderer changes consume the functional scenario obligations in `GW-DOC-WORKBENCH-UX-V2 §23` and the verification policy in `GW-DOC-AGENT-OPERATING-RULES`. Kind-specific Research information and shared theme semantics remain implementation requirements; they do not require recreating the deleted scenario or screenshot infrastructure.
 
 No feature-local visual baseline or screenshot-as-authority mechanism is introduced.
 

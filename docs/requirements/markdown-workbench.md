@@ -407,7 +407,7 @@ This workbench extension does not authorize:
 7. kind-aware non-delivery terminal outcomes without new lifecycle stages;
 8. the read-only execution/candidate presentation using existing canonical Run/RunEvent/EvidenceRef/ExecutionTask state;
 9. a UI decomposition that does not accumulate these new responsibilities into `ui/src/app.tsx`;
-10. permanent architecture/browser tests proving no DB-only source bypass, no stale overwrite, no R3/code-editor path and correct source/lifecycle invalidation;
+10. implementation that rejects DB-only source bypass, stale overwrite and R3/code-editor mutation, with correct source/lifecycle invalidation; Order repository verification follows `GW-DOC-AGENT-OPERATING-RULES`;
 11. project-first authoring, resolved repository-local document path presentation, and Git status/commit behavior that cannot include unrelated repository changes.
 
 ## 17. Functional addendum — exact-source Markdown editor extension (2026-11-13)
