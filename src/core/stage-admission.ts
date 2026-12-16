@@ -154,7 +154,9 @@ export const stageRunInteraction = (run: Run, events: readonly RunEvent[]): Stag
 /** One unsettled human ACCEPT in the current stage-entry occurrence.
  * Independent attempts do not erase consent; a later lawful return to the
  * same stage has a different entry identity. All facts are canonical Runs/events. */
-export const unfinishedAcceptedStageDecision = (input: DraftHeadInput): RunEvent | null => {
+export const unfinishedAcceptedStageCustody = (
+  input: DraftHeadInput,
+): readonly [decision: RunEvent, predecessor: Run] | null => {
   const owned = input.runs.filter(
     (run) => run.workItemId === input.workItemId && run.role === "STAGE" && run.stage === input.stage,
   );
@@ -249,6 +251,132 @@ export const unfinishedAcceptedStageDecision = (input: DraftHeadInput): RunEvent
       cursor = link.event.continuedFromRunId;
     }
   }
+  let governing: RunEvent | null = null;
+  if (accepted.length > 1) {
+    const roots = accepted.filter(
+      (event) =>
+        event.event.tag === "STAGE_DECISION_RECORDED" &&
+        event.event.decision.tag === "ACCEPT" &&
+        event.event.decision.target.tag === "PROPOSAL",
+    );
+    const root = roots[0];
+    const rootStart = root === undefined ? undefined : starts.get(root.runId)?.event;
+    if (
+      roots.length !== 1 ||
+      root?.event.tag !== "STAGE_DECISION_RECORDED" ||
+      root.event.decision.tag !== "ACCEPT" ||
+      root.event.decision.target.tag !== "PROPOSAL" ||
+      root.event.owningStage !== input.stage ||
+      rootStart?.tag !== "STAGE_STARTED" ||
+      !("entryEventId" in rootStart) ||
+      rootStart.entryEventId !== entryId
+    )
+      throw new TypeError("stage entry has no unique causal acceptance root");
+    const proposalId = root.event.decision.target.proposalEventId;
+    const proposals = input.events.filter((event) => event.id === proposalId);
+    const proposal = proposals[0];
+    const requests = input.events.filter(
+      (event) =>
+        memberIds.has(event.runId) &&
+        event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
+        event.event.proposalEventId === proposalId,
+    );
+    const request = requests[0];
+    const dispositions = input.events.filter(
+      (event) =>
+        memberIds.has(event.runId) &&
+        event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+        event.event.proposalEventId === proposalId,
+    );
+    const disposition = dispositions[0];
+    if (
+      proposals.length !== 1 ||
+      proposal?.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
+      proposal.runId !== root.runId ||
+      proposal.event.role !== input.stage ||
+      proposal.event.authorityLayer !== null ||
+      proposal.sequence >= root.sequence ||
+      requests.length !== 1 ||
+      request?.event.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" ||
+      request.runId !== root.runId ||
+      !("stageDecisionEventId" in request.event) ||
+      request.event.stageDecisionEventId !== root.id ||
+      request.sequence <= root.sequence ||
+      dispositions.length !== 1 ||
+      disposition?.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
+      disposition.runId !== root.runId ||
+      disposition.event.disposition !== "ADOPTED" ||
+      disposition.event.adoptedArtifactRefId === null ||
+      disposition.sequence <= request.sequence
+    )
+      throw new TypeError("retained acceptance lacks its exact causal publication proof");
+    const artifactId = disposition.event.adoptedArtifactRefId;
+    const rootDecision = root.event.decision;
+    const rootOutcomes = input.events.filter(
+      (event) => event.id === rootDecision.outcomeEventId && event.runId === root.runId,
+    );
+    const rootOutcome = rootOutcomes[0];
+    if (
+      rootOutcomes.length !== 1 ||
+      rootOutcome?.event.tag !== "STAGE_OUTCOME_PROPOSED" ||
+      rootOutcome.sequence >= root.sequence ||
+      rootOutcome.event.completion.stage !== input.stage
+    )
+      throw new TypeError("retained acceptance root lacks its exact proposed outcome");
+    for (const decision of accepted) {
+      if (decision.event.tag !== "STAGE_DECISION_RECORDED" || decision.event.decision.tag !== "ACCEPT")
+        throw new TypeError("retained acceptance is not canonical");
+      const acceptedDecision = decision.event.decision;
+      const outcomes = input.events.filter(
+        (event) => event.id === acceptedDecision.outcomeEventId && event.runId === decision.runId,
+      );
+      const outcome = outcomes[0];
+      if (
+        decision.event.owningStage !== input.stage ||
+        outcomes.length !== 1 ||
+        outcome?.event.tag !== "STAGE_OUTCOME_PROPOSED" ||
+        outcome.sequence >= decision.sequence ||
+        canonicalJson(outcome.event.completion) !== canonicalJson(rootOutcome.event.completion) ||
+        (decision.id !== root.id &&
+          (decision.event.decision.target.tag !== "ARTIFACT" ||
+            decision.event.decision.target.artifactRefId !== artifactId))
+      )
+        throw new TypeError("retained acceptance conflicts with its causal root");
+    }
+    for (const event of input.events.filter((value) => memberIds.has(value.runId))) {
+      // Material considered by the original human consent is not a later
+      // invalidation. Cross-Run ordering is never inferred from timestamps.
+      if (event.runId === root.runId && event.sequence < root.sequence) continue;
+      switch (event.event.tag) {
+        case "STAGE_STARTED":
+        case "AGENT_ACTIVITY_RECORDED":
+        case "AGENT_MESSAGE_FINAL":
+        case "PROVIDER_DIAGNOSTICS_RECORDED":
+        case "STAGE_CONTINUATION_HELD":
+        case "STAGE_CONTINUATION_RESUMED":
+        case "STAGE_COMPLETED":
+        case "CONFORMANCE_PASSED":
+        case "STAGE_ENTRY_RECORDED":
+          break;
+        case "STAGE_OUTCOME_PROPOSED":
+          if (canonicalJson(event.event.completion) !== canonicalJson(rootOutcome.event.completion))
+            throw new TypeError("retained acceptance has conflicting proposed material");
+          break;
+        case "STAGE_DECISION_RECORDED":
+          if (!decisions.has(event.id)) throw new TypeError("retained acceptance has a competing decision");
+          break;
+        case "ARTIFACT_PROPOSAL_CREATED":
+        case "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED":
+        case "ARTIFACT_PROPOSAL_DISPOSITIONED":
+          if (event.id !== proposal.id && event.id !== request.id && event.id !== disposition.id)
+            throw new TypeError("retained acceptance has competing publication material");
+          break;
+        default:
+          throw new TypeError("retained acceptance has invalidating or unproved material");
+      }
+    }
+    governing = root;
+  }
   const unfinished = accepted.filter((decision) => {
     if (decision.event.tag !== "STAGE_DECISION_RECORDED" || decision.event.decision.tag !== "ACCEPT")
       throw new TypeError("accepted stage decision is not canonical");
@@ -329,6 +457,45 @@ export const unfinishedAcceptedStageDecision = (input: DraftHeadInput): RunEvent
       );
     });
   });
+  if (governing !== null) {
+    const governingId = governing.id;
+    if (!unfinished.some((decision) => decision.id === governingId)) return null;
+    if (unfinished.length !== accepted.length)
+      throw new TypeError("a duplicate acceptance branch already settled independently");
+    let leaf = byId.get(governing.runId)!;
+    const visited = new Set<RunId>();
+    for (;;) {
+      if (visited.has(leaf.id)) throw new TypeError("cyclic governing acceptance branch");
+      visited.add(leaf.id);
+      const children = members.filter((run) => {
+        const start = starts.get(run.id)?.event;
+        return start?.tag === "STAGE_STARTED" && start.continuedFromRunId === leaf.id;
+      });
+      if (children.length === 0) break;
+      const child = children[0]!;
+      const start = starts.get(child.id)?.event;
+      if (
+        children.length !== 1 ||
+        start?.tag !== "STAGE_STARTED" ||
+        !("acceptedDecisionEventId" in start) ||
+        start.acceptedDecisionEventId !== governing.id
+      )
+        throw new TypeError("governing acceptance branch has a fork or foreign successor");
+      leaf = child;
+    }
+    if (members.some((run) => !visited.has(run.id) && activeLifecycleRun(run)))
+      throw new TypeError("duplicate acceptance branch still owns active work");
+    for (const hold of input.events) {
+      if (!memberIds.has(hold.runId) || visited.has(hold.runId) || hold.event.tag !== "STAGE_CONTINUATION_HELD")
+        continue;
+      const resumed = input.events.filter(
+        (event) => event.event.tag === "STAGE_CONTINUATION_RESUMED" && event.event.holdEventId === hold.id,
+      );
+      if (resumed.length !== 1 || resumed[0]!.runId !== hold.runId || resumed[0]!.sequence <= hold.sequence)
+        throw new TypeError("duplicate acceptance branch retains unresolved or invalid hold custody");
+    }
+    return [governing, leaf];
+  }
   if (unfinished.length > 1) throw new TypeError("stage entry has multiple unfinished human ACCEPT decisions");
   const decision = unfinished[0] ?? null;
   if (decision !== null && latest.id !== decision.runId) {
@@ -340,8 +507,11 @@ export const unfinishedAcceptedStageDecision = (input: DraftHeadInput): RunEvent
     )
       throw new TypeError("unfinished accepted conformance was bypassed by an independent stage Run");
   }
-  return decision;
+  return decision === null ? null : [decision, latest];
 };
+
+export const unfinishedAcceptedStageDecision = (input: DraftHeadInput): RunEvent | null =>
+  unfinishedAcceptedStageCustody(input)?.[0] ?? null;
 
 /** Shared stage-local projection for admission, recovery and UI consumers. */
 export const unfinishedAcceptedDecisionForWorkItem = (
@@ -1734,7 +1904,12 @@ export const currentStageContinuationHold = (
   const byId = new Map(owned.map((run) => [run.id, run]));
   const own = events.filter((event) => byId.has(event.runId));
   const head = stageEntryHead(workItem, owned, own);
-  const latest = latestCurrentStageRun(workItem, owned);
+  const stage = workItem.stage;
+  const custody =
+    stage === "R1" || stage === "R2" || stage === "DESIGN" || stage === "PLAN" || stage === "R3"
+      ? unfinishedAcceptedStageCustody({ workItemId: workItem.id, stage, runs: owned, events: own })
+      : null;
+  const latest = custody?.[1] ?? latestCurrentStageRun(workItem, owned);
   const holds = own.filter((event): event is StageContinuationHold => event.event.tag === "STAGE_CONTINUATION_HELD");
   const consumed = new Set<RunEventId>();
   for (const event of own) {
@@ -1958,6 +2133,16 @@ export const stageRecoveryStartIsAdmitted = (
     return false;
   const accepted = unfinishedAcceptedDecisionForWorkItem(workItem, runs, events);
   if (accepted !== null) {
+    const stage = workItem.stage;
+    if (stage !== "R1" && stage !== "R2" && stage !== "DESIGN" && stage !== "PLAN" && stage !== "R3") return false;
+    const custody = unfinishedAcceptedStageCustody({
+      workItemId: workItem.id,
+      stage,
+      runs,
+      events,
+    });
+    // Retained older-leaf recovery belongs to the internal coordinator only.
+    if (custody?.[1].id !== predecessor.id) return false;
     return (
       recovery.tag === "RETRY_CURRENT_STAGE" &&
       interaction.tag === "CLOSED" &&

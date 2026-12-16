@@ -40,6 +40,7 @@ import {
   stageEntryHead,
   stageProposalDecisionIsCurrent,
   unfinishedAcceptedDecisionForWorkItem,
+  unfinishedAcceptedStageCustody,
   unresolvedInputRequests,
 } from "./stage-admission.ts";
 
@@ -468,10 +469,16 @@ export const deriveRecoveryDisposition = (
 ): RecoveryDisposition => {
   // An unfinished ACCEPT owns conformance even when upstream material is
   // stale. Staleness cannot authorize a competing authority return.
-  const latest = latestCurrentStageRun(workItem, runs);
+  let latest = latestCurrentStageRun(workItem, runs);
   let accepted: RunEvent | null;
   try {
-    accepted = unfinishedAcceptedDecisionForWorkItem(workItem, runs, events);
+    const stage = workItem.stage;
+    const custody =
+      stage === "R1" || stage === "R2" || stage === "DESIGN" || stage === "PLAN" || stage === "R3"
+        ? unfinishedAcceptedStageCustody({ workItemId: workItem.id, stage, runs, events })
+        : null;
+    accepted = custody?.[0] ?? null;
+    latest = custody?.[1] ?? latest;
   } catch {
     // Ambiguous accepted history cannot authorize recovery or reconciliation.
     // The caller observes the exact coherence error separately.

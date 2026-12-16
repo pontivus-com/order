@@ -6,7 +6,7 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
-- Define history-preserving recovery of causally proved equivalent retained stage consents at the existing lifecycle/contract owners; replace repeated assessments with bounded implementation handoffs. Release impact: patch; target: `release/v0.6.0`.
+- Recover causally proved equivalent retained stage consents through their original accepted branch, preserving history, exact holds and current Workbench ownership; keep conflicting consent nonproductive. Release impact: patch; target: `release/v0.6.0`.
 
 - Show the selected Acceptance finding's exact independent QA verdict, rationale and Reviewer evidence for the selected current or historical candidate; report unavailable assessment proof explicitly. Release impact: patch; target: `release/v0.6.0`.
 

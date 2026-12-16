@@ -37,6 +37,7 @@ import {
   stageRunInteraction,
   stageStartOwnerIsAdmitted,
   unfinishedAcceptedDecisionForWorkItem,
+  unfinishedAcceptedStageCustody,
   validateStageProviderTurn,
 } from "../core/stage-admission";
 import { workItemKindForSchema } from "../core/work-item-source.ts";
@@ -635,13 +636,37 @@ type StageStartPredecessorContext = Readonly<{
   expectedAdoptedArtifactRefId: ArtifactRefId | null;
   acceptedDecisionEventId: RunEventId | null;
   uninvokedTriggerId?: RunEventId | null;
+  internalAcceptedRecovery?: boolean;
 }>;
 
 const assertLatestStagePredecessor = (context: StageStartPredecessorContext, candidate: Run): void => {
-  const latestStageRun = latestCurrentStageRun(
-    { id: context.workItemId, stage: context.targetStage },
-    listRuns(context.runtime, context.workItemId),
-  );
+  const runs = listRuns(context.runtime, context.workItemId);
+  if (context.internalAcceptedRecovery) {
+    const custody = unfinishedAcceptedStageCustody({
+      workItemId: context.workItemId,
+      stage: context.targetStage,
+      runs,
+      events: runs.flatMap((run) => listRunEvents(context.runtime, run.id)),
+    });
+    if (
+      !context.linked ||
+      custody?.[0].id !== context.acceptedDecisionEventId ||
+      custody?.[1].id !== candidate.id ||
+      context.runtime.unprovedProcessSettlement !== null ||
+      runs.some(
+        (run) =>
+          activeRunStatuses.has(run.status) ||
+          context.runtime.stageTurnTasks.has(run.id) ||
+          context.runtime.activeProviders.has(run.id) ||
+          context.runtime.activeProviderDrains.has(run.id) ||
+          context.runtime.executionGateAborts.has(run.id) ||
+          (run.executionTaskId !== null && context.runtime.executionDrives.has(run.executionTaskId)),
+      )
+    )
+      throw new TypeError("accepted recovery root, predecessor or complete effect drainage changed");
+    return;
+  }
+  const latestStageRun = latestCurrentStageRun({ id: context.workItemId, stage: context.targetStage }, runs);
   if (
     candidate.workItemId !== context.workItemId ||
     candidate.role !== "STAGE" ||
@@ -868,6 +893,8 @@ type CreateStageRunInput = Readonly<{
   acceptedDecisionEventId: RunEventId | null;
   requestedEntryEventId: RunEventId | null;
   uninvokedTriggerId: RunEventId | null;
+  internalAcceptedRecovery: boolean;
+  acceptedRecoveryHistory: string | null;
 }>;
 
 type InsertStageRunInput = Readonly<{
@@ -976,6 +1003,7 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
     acceptedDecisionEventId,
     requestedEntryEventId,
     uninvokedTriggerId,
+    internalAcceptedRecovery,
   } = input;
   const predecessorContext: StageStartPredecessorContext = {
     runtime,
@@ -985,6 +1013,7 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
     expectedAdoptedArtifactRefId,
     acceptedDecisionEventId,
     uninvokedTriggerId,
+    internalAcceptedRecovery,
   };
   return withTransaction(runtime.database, () => {
     const recheckedWorkItem = getWorkItem(runtime, workItem.id);
@@ -992,6 +1021,14 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
       throw new TypeError("WorkItem changed during stage Start preparation");
     if (pendingStageSave(runtime, workItem.id) !== null)
       throw new TypeError("stage Start cannot bypass a pending Save at commit");
+    if (input.acceptedRecoveryHistory !== null) {
+      const currentRuns = listRuns(runtime, workItem.id);
+      if (
+        canonicalJson([currentRuns, currentRuns.flatMap((run) => listRunEvents(runtime, run.id))]) !==
+        input.acceptedRecoveryHistory
+      )
+        throw new TypeError("accepted recovery history changed during preparation");
+    }
     assertNoConflictingActiveRun(runtime, workItem.id, predecessor?.id ?? null);
     const entry = stageStartEntry(runtime, recheckedWorkItem, predecessor, requestedEntryEventId);
     if (predecessor !== null) {
@@ -1186,6 +1223,7 @@ const prepareStageRunUnlocked = async (
   uninvokedTriggerId: RunEventId | null = null,
   resumeHoldId: RunEventId | null = null,
   afterLinkedStart?: (run: Run, started: RunEvent) => void,
+  internalAcceptedRecovery = false,
 ): Promise<() => Promise<Run>> => {
   const start = StartWorkItemRunSchema.parse(typeof command === "string" ? { mode: command } : command);
   const mode: RunMode = start.mode;
@@ -1219,9 +1257,15 @@ const prepareStageRunUnlocked = async (
     expectedAdoptedArtifactRefId: linked ? start.expectedAdoptedArtifactRefId : null,
     acceptedDecisionEventId,
     uninvokedTriggerId,
+    internalAcceptedRecovery,
   };
   assertNoConflictingActiveRun(runtime, workItem.id, predecessorId);
   if (predecessor !== null) assertPredecessor(predecessorContext, predecessor);
+  const acceptedRuns = internalAcceptedRecovery ? listRuns(runtime, workItemId) : null;
+  let acceptedRecoveryHistory =
+    acceptedRuns === null
+      ? null
+      : canonicalJson([acceptedRuns, acceptedRuns.flatMap((run) => listRunEvents(runtime, run.id))]);
   stageStartEntry(runtime, storedWorkItem, predecessor, requestedEntryEventId);
   const retainedBinding =
     linked && predecessor !== null ? readInstructionBindingRoot(runtime, predecessor, null) : null;
@@ -1277,6 +1321,14 @@ const prepareStageRunUnlocked = async (
       throw new TypeError("Project instructions changed during stage admission");
     if (hold !== null)
       withTransaction(runtime.database, () => {
+        if (acceptedRecoveryHistory !== null) {
+          const currentRuns = listRuns(runtime, workItemId);
+          if (
+            canonicalJson([currentRuns, currentRuns.flatMap((run) => listRunEvents(runtime, run.id))]) !==
+            acceptedRecoveryHistory
+          )
+            throw new TypeError("held accepted recovery history changed during preparation");
+        }
         if (
           canonicalJson(getWorkItem(runtime, workItemId)) !== canonicalJson(persistedWorkItem) ||
           stageContinuationHold(runtime, persistedWorkItem)?.id !== hold.id ||
@@ -1290,6 +1342,13 @@ const prepareStageRunUnlocked = async (
           throw new TypeError("continuation hold changed during preparation");
         appendRunEvent(runtime, hold.runId, { tag: "STAGE_CONTINUATION_RESUMED", holdEventId: hold.id });
         updateWorkItemLifecycle(runtime.database, workItemId, storedWorkItem);
+        if (acceptedRecoveryHistory !== null) {
+          const currentRuns = listRuns(runtime, workItemId);
+          acceptedRecoveryHistory = canonicalJson([
+            currentRuns,
+            currentRuns.flatMap((run) => listRunEvents(runtime, run.id)),
+          ]);
+        }
       });
     const run = createStageRun({
       runtime,
@@ -1306,6 +1365,8 @@ const prepareStageRunUnlocked = async (
       acceptedDecisionEventId,
       requestedEntryEventId,
       uninvokedTriggerId,
+      internalAcceptedRecovery,
+      acceptedRecoveryHistory,
     });
 
     // The linked Start is durable here; provider retirement and scheduling
@@ -1333,6 +1394,7 @@ const startStageRunUnlocked = async (
   requestedEntryEventId: RunEventId | null = null,
   uninvokedTriggerId: RunEventId | null = null,
   afterLinkedStart?: (run: Run, started: RunEvent) => void,
+  internalAcceptedRecovery = false,
 ): Promise<Run> =>
   (
     await prepareStageRunUnlocked(
@@ -1344,6 +1406,7 @@ const startStageRunUnlocked = async (
       uninvokedTriggerId,
       null,
       afterLinkedStart,
+      internalAcceptedRecovery,
     )
   )();
 
@@ -1557,6 +1620,8 @@ export const resumeStageContinuation = (
           null,
           uninvoked,
           hold.id,
+          undefined,
+          decisionId !== null && latestCurrentStageRun(owner, listRuns(runtime, workItemId))?.id !== run.id,
         );
         await complete();
       }
@@ -1648,7 +1713,14 @@ export const recoverStageContinuation = (runtime: CoordinatorRuntime, workItemId
     )
       return null;
     if (pendingStageEntry(runtime, owner) !== null) return wakePendingStageEntryUnlocked(runtime, workItemId);
-    const run = latestCurrentStageRun(owner, listRuns(runtime, workItemId));
+    const runs = listRuns(runtime, workItemId);
+    const custody = unfinishedAcceptedStageCustody({
+      workItemId,
+      stage: owner.stage,
+      runs,
+      events: runs.flatMap((member) => listRunEvents(runtime, member.id)),
+    });
+    const run = custody?.[1] ?? latestCurrentStageRun(owner, runs);
     if (
       !run ||
       historicalAnchor(runtime, run) !== null ||
@@ -1671,12 +1743,7 @@ export const recoverStageContinuation = (runtime: CoordinatorRuntime, workItemId
     // A previously cancelled accepted conformance is an unfinished durable
     // decision, not permission to begin independent Research. Once physical
     // effects are drained, re-enter the same exact accepted lineage.
-    const runs = listRuns(runtime, workItemId);
-    const accepted = unfinishedAcceptedDecisionForWorkItem(
-      owner,
-      runs,
-      runs.flatMap((member) => listRunEvents(runtime, member.id)),
-    );
+    const accepted = custody?.[0] ?? null;
     if (run.status === "CANCELLED" && accepted !== null && acceptedIdForRun(runtime, run) === accepted.id) {
       try {
         return await startStageRunUnlocked(
@@ -1684,6 +1751,10 @@ export const recoverStageContinuation = (runtime: CoordinatorRuntime, workItemId
           workItemId,
           linkedContinuationCommand(runtime, run, accepted.id),
           accepted.id,
+          null,
+          null,
+          undefined,
+          latestCurrentStageRun(owner, runs)?.id !== run.id,
         );
       } catch (error) {
         const controlling = stageContinuationControlEvent(events);

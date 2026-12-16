@@ -32,6 +32,7 @@ import {
   stageRunCancellationIsAdmitted,
   stageRunInteraction,
   unfinishedAcceptedDecisionForWorkItem,
+  unfinishedAcceptedStageCustody,
   unresolvedStageSaveRequest,
 } from "../../src/core/stage-admission";
 import {
@@ -396,12 +397,12 @@ export const WorkItemWorkspace = ({
     selectedStep === "R1" || selectedStep === "R2" || selectedStep === "DESIGN" || selectedStep === "PLAN"
       ? selectedStep
       : null;
-  const currentStageRun = latestCurrentStageRun(workItem, runs);
-  const currentStageEvents =
-    currentStageRun === null ? [] : allRunEvents.filter((event) => event.runId === currentStageRun.id);
+  let currentStageRun = latestCurrentStageRun(workItem, runs);
+  let currentStageEvents =
+    currentStageRun === null ? [] : allRunEvents.filter((event) => event.runId === currentStageRun?.id);
   const currentStageEventsPending =
     currentStageRun !== null &&
-    runs.some((run, index) => run.id === currentStageRun.id && runEventQueries[index]?.data === undefined);
+    runs.some((run, index) => run.id === currentStageRun?.id && runEventQueries[index]?.data === undefined);
   // A current linked Run cannot be assessed against an incomplete predecessor
   // event history: accepted custody may belong to that earlier Run.
   const currentStageHistoryPending = currentStageRun !== null && runEventQueries.some((query) => !query.isSuccess);
@@ -426,7 +427,24 @@ export const WorkItemWorkspace = ({
     if (runEventQueries.every((query) => query.isSuccess)) {
       // A broken accepted lineage is an explicit observation blocker, not a
       // generic CANCELLED attempt eligible for ungoverned recovery.
-      unfinishedAcceptedDecisionForWorkItem(workItem, runs, allRunEvents);
+      if (
+        workItem.stage === "R1" ||
+        workItem.stage === "R2" ||
+        workItem.stage === "DESIGN" ||
+        workItem.stage === "PLAN" ||
+        workItem.stage === "R3"
+      ) {
+        const custody = unfinishedAcceptedStageCustody({
+          workItemId: workItem.id,
+          stage: workItem.stage,
+          runs,
+          events: allRunEvents,
+        });
+        if (custody !== null) {
+          currentStageRun = custody[1];
+          currentStageEvents = allRunEvents.filter((event) => event.runId === custody[1].id);
+        }
+      }
       pendingSave = unresolvedStageSaveRequest(allRunEvents);
       continuationHold = currentStageContinuationHold(workItem, runs, allRunEvents);
       resumedContinuation = currentStageContinuationHold(workItem, runs, allRunEvents, true);
