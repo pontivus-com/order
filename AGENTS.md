@@ -50,6 +50,10 @@ For every coherent documentation change set, follow **Read → Apply → Edit �
 
 Local Git uses the equivalent complete working/staged diff audit. This procedure does not authorize changes outside the current stage, signed scope or repository delivery boundary, rewriting protected evidence, or unrelated documentation cleanup. Existing authorized change-set and verification cadence remains binding.
 
+## Single checkout and delegation
+
+All agent work uses the existing checkout of the authorized branch. Do not create or use an additional Git worktree, detached checkout, or second clone of Order for delegation, implementation, verification, or integration. Specialists work concurrently only on disjoint granted paths in that checkout; one active writer owns each path, and the integration coordinator alone stages, commits, and publishes their joined work. Reconcile any preexisting auxiliary checkout into the authorized checkout, verify the transferred files and branch HEAD, then remove the auxiliary checkout. Isolated temporary Git and SQLite test fixtures remain permitted under the verification rules; they are not alternative Order checkouts.
+
 ## Public repository pull-request delivery
 
 Public repository delivery is governed by `GW-DOC-PUBLIC-REPOSITORY-DELIVERY`.
@@ -57,7 +61,7 @@ Public repository delivery is governed by `GW-DOC-PUBLIC-REPOSITORY-DELIVERY`.
 Operational consequences for agents:
 
 - do not commit, push or otherwise deliver repository changes directly to `master`;
-- for all remaining 0.6.0 work use only `release/v0.6.0`; creating or using another campaign branch or stacked PR is prohibited under `GW-DOC-PUBLIC-REPOSITORY-DELIVERY` §2. Resolve the exact branch HEAD before editing; use detached local worktrees/patches for delegation and preserve the single public integration PR boundary;
+- for all remaining 0.6.0 work use only `release/v0.6.0`; creating or using another campaign branch or stacked PR is prohibited under `GW-DOC-PUBLIC-REPOSITORY-DELIVERY` §2. Resolve the exact branch HEAD before editing; delegate through exclusive path custody in the shared checkout and preserve the single public integration PR boundary;
 - for other work follow §§2–3 short-lived branch/PR delivery. Update `CHANGELOG.md` under `[Unreleased]` and record release impact/target in the governing delivery record;
 - follow the milestone-driven publication and CI cadence in `GW-DOC-PUBLIC-REPOSITORY-DELIVERY` §10; use batched branch updates rather than a CI-triggering push after every intermediate commit;
 - satisfy required verification/status checks and material review disposition before public merge; apply the specific campaign transition and verification cadence in §§2, 10;
