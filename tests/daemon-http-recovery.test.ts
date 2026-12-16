@@ -344,6 +344,11 @@ describe("daemon control plane", () => {
     expect(output.decisionStage).toBe("R1");
     expect(output.intentDecisionId).toBe(output.decisionId);
     expect(output.disposition).toBe("ADOPTED");
+    expect(output.acceptCount).toBe(1);
+    expect(output.adoptedArtifactId).toMatch(/^artifact_/);
+    expect(output.adoptedArtifactMatchesSelected).toBe(true);
+    expect(output.acceptedCancel).toBe(409);
+    expect(output.acceptedCancelUnchanged).toBe(true);
     expect(output.bytesA).toBe("# R1 accepted\n");
     expect(output.duplicateAccept).toBe(409);
     expect(output.duplicateUnchanged).toBe(true);

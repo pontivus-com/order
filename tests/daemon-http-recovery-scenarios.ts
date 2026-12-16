@@ -296,6 +296,11 @@ export type ApiT02Output = {
   intentDecisionId: string | null;
   decisionId: string | null;
   disposition: string | null;
+  acceptCount: number;
+  adoptedArtifactId: string | null;
+  adoptedArtifactMatchesSelected: boolean;
+  acceptedCancel: number;
+  acceptedCancelUnchanged: boolean;
   bytesA: string;
   duplicateAccept: number;
   duplicateUnchanged: boolean;
@@ -1762,6 +1767,7 @@ const apiT02 = async (repository: string, state: string, binary: string): Promis
       item: getWorkItem(runtime, a.work),
       runs: listRuns(runtime, a.work),
       events: listRuns(runtime, a.work).flatMap((run) => listRunEvents(runtime, run.id)),
+      artifacts: loadArtifactsForWorkItem(database, a.work),
       bytes: readFileSync(join(repository, targetA), "utf8"),
     });
     const b = await createStage("t02 reject", "R1");
@@ -1866,6 +1872,9 @@ const apiT02 = async (repository: string, state: string, binary: string): Promis
       const afterAccept = snapA();
       const duplicateAccept = await daemon.send("POST", `/api/work-items/${a.work}/stage-decision`, decision(seqA, runA.id, proposalA.id));
       const duplicateUnchanged = snapA() === afterAccept;
+      const beforeAcceptedCancel = snapA();
+      const acceptedCancel = await daemon.send("POST", `/api/runs/${runA.id}/cancel`, {});
+      const acceptedCancelUnchanged = snapA() === beforeAcceptedCancel;
       const beforeB = snapB();
       const reject = await daemon.send("POST", `/api/run-events/${proposalB.id}/reject`, {});
       const rejected = listRunEvents(runtime, runB.id).map((value) => value.event)
@@ -1898,6 +1907,9 @@ const apiT02 = async (repository: string, state: string, binary: string): Promis
       );
       const cancelledMaterialUnchanged = readFileSync(join(repository, targetB), "utf8") === oldB;
       const decisionEvent = "event" in decisionBody ? objectMap(decisionBody.event) : null;
+      const adoptedArtifactId = disposition !== undefined && disposition.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED"
+        ? disposition.adoptedArtifactRefId : null;
+      const selectedArtifact = loadArtifactsForWorkItem(database, a.work).find((artifact) => artifact.id === adoptedArtifactId);
       const output: ApiT02Output = {
         directAdopt: directAdopt.status,
         aUnchanged,
@@ -1908,6 +1920,13 @@ const apiT02 = async (repository: string, state: string, binary: string): Promis
         intentDecisionId: intent === undefined ? null : (("stageDecisionEventId" in intent) ? text(intent, "stageDecisionEventId") : null),
         decisionId: "id" in decisionBody ? text(decisionBody, "id") : null,
         disposition: disposition === undefined ? null : (("disposition" in disposition) ? text(disposition, "disposition") : null),
+        acceptCount: listRunEvents(runtime, runA.id).filter((event) => event.event.tag === "STAGE_DECISION_RECORDED" &&
+          event.event.decision.tag === "ACCEPT").length,
+        adoptedArtifactId,
+        adoptedArtifactMatchesSelected: selectedArtifact?.role === "R1" &&
+          selectedArtifact.repositoryPath === targetA && selectedArtifact.sha256 === sha256Text("# R1 accepted\n"),
+        acceptedCancel: acceptedCancel.status,
+        acceptedCancelUnchanged,
         bytesA: readFileSync(join(repository, targetA), "utf8"),
         duplicateAccept: duplicateAccept.status,
         duplicateUnchanged,
