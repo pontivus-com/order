@@ -2,11 +2,11 @@ import { canonicalJson, executionTaskRuns, orderedEvents, validationOrder } from
 import {
   type Approval,
   type AuthorityRef,
-  type CandidateReviewEventPayload,
   type CandidateMembers,
   CandidateMembersSchema,
   type CandidateReviewEvent,
   type CandidateReviewEventId,
+  type CandidateReviewEventPayload,
   CandidateReviewEventSchema,
   type ExecutionTask,
   type ExecutionTaskId,
@@ -18,6 +18,7 @@ import {
   type UpstreamReturnStage,
   type WorkItem,
 } from "./contracts.ts";
+import { qaReviewAssessmentsAreAdmitted } from "./execution.ts";
 
 // P6 §38.1 — exact successful proof and historical candidate reconstruction.
 // No shell, provider, clock or digest computation is part of these decisions.
@@ -1211,9 +1212,37 @@ export const currentQaRound = (
   return { round: { ...round, event: roundEvent }, members };
 };
 
+type FindingAssessment = NonNullable<Extract<RunEvent["event"], { tag: "REVIEW_PASSED" }>["qaAssessments"]>[number];
+
+const boundFindingAssessment = (
+  findingId: CandidateReviewEventId,
+  reviewer: Run,
+  history: readonly CandidateReviewEvent[],
+  runs: readonly Run[],
+  runEvents: readonly RunEvent[],
+): Readonly<{ event: RunEvent; assessment: FindingAssessment }> | null => {
+  if (reviewer.role !== "REVIEWER" || reviewer.status !== "COMPLETED") return null;
+  const submissionId = linkedSubmission(reviewer, runs, runEvents, history);
+  const submission = history.find((value) => value.id === submissionId);
+  if (submission === undefined || !candidateSubmissionFindingIds(submission).includes(findingId)) return null;
+  const review = runEvents.filter(
+    (value) =>
+      value.runId === reviewer.id && (value.event.tag === "REVIEW_PASSED" || value.event.tag === "REVIEW_FAILED"),
+  );
+  const event = review[0];
+  if (
+    review.length !== 1 ||
+    event === undefined ||
+    (event.event.tag !== "REVIEW_PASSED" && event.event.tag !== "REVIEW_FAILED") ||
+    !qaReviewAssessmentsAreAdmitted(event.event, candidateSubmissionFindingIds(submission))
+  )
+    return null;
+  const assessment = event.event.qaAssessments?.find((value) => value.findingId === findingId);
+  return assessment === undefined ? null : { event, assessment };
+};
+
 // A retained finding is resolved only by a positive assessment on the exact
-// successful current reviewer, causally admitted for that finding. Earlier
-// candidate assessments and unrelated Runs cannot establish current resolution.
+// successful current reviewer, causally admitted for that finding.
 const retainedAssessment = (
   findingId: CandidateReviewEventId,
   member: RunEvent,
@@ -1223,21 +1252,60 @@ const retainedAssessment = (
 ): RunEvent | null => {
   if (member.event.tag !== "CANDIDATE_RECORDED") return null;
   const reviewer = runs.find((run) => run.id === member.runId);
-  if (reviewer?.role !== "REVIEWER" || reviewer.status !== "COMPLETED") return null;
-  const submissionId = linkedSubmission(reviewer, runs, runEvents, history);
-  const submission = history.find((value) => value.id === submissionId);
-  if (submission === undefined || !candidateSubmissionFindingIds(submission).includes(findingId)) return null;
-  const review = runEvents.filter(
-    (value) => value.runId === reviewer.id && value.sequence < member.sequence && value.event.tag === "REVIEW_PASSED",
-  );
-  const event = review[0];
-  if (review.length !== 1 || event?.event.tag !== "REVIEW_PASSED") return null;
-  const assessment = event.event.qaAssessments?.find((value) => value.findingId === findingId);
-  return assessment !== undefined &&
-    assessment.evidence.length > 0 &&
-    (assessment.verdict === "SATISFIED" || assessment.verdict === "NOT_REPRODUCED")
-    ? event
+  if (reviewer === undefined) return null;
+  const bound = boundFindingAssessment(findingId, reviewer, history, runs, runEvents);
+  return bound !== null &&
+    bound.event.event.tag === "REVIEW_PASSED" &&
+    bound.event.sequence < member.sequence &&
+    bound.assessment.evidence.length > 0 &&
+    (bound.assessment.verdict === "SATISFIED" || bound.assessment.verdict === "NOT_REPRODUCED")
+    ? bound.event
     : null;
+};
+
+/** Read one retained finding's exact current-member QA assessment, including a
+ * failed review while its immutable submission is still pending. */
+export const retainedFindingAssessmentForProof = (
+  proof: CandidateProofFacts,
+  findingId: CandidateReviewEventId,
+): Readonly<{ assessmentEventId: RunEventId; assessment: FindingAssessment }> | null => {
+  const history = orderedCandidateReviewEvents(proof.approval.id, proof.history);
+  const report = history.find((entry) => entry.id === findingId && entry.event.tag === "REPORT");
+  if (report?.event.tag !== "REPORT") return null;
+  const reportTaskId = report.event.taskId;
+  const { round, members } = currentQaRound({ ...proof, history });
+  const task = proof.tasks.find((entry) => entry.id === reportTaskId && entry.approvalId === proof.approval.id);
+  const memberId = members.find(([id]) => id === task?.id)?.[1];
+  const member = proof.runEvents.find((entry) => entry.id === memberId);
+  if (task === undefined || member?.event.tag !== "CANDIDATE_RECORDED") return null;
+  const pending = history.findLast(
+    (entry) =>
+      entry.sequence > round.sequence && (entry.event.tag === "SUBMIT" || entry.event.tag === "QA_REVIEW_REQUESTED"),
+  );
+  if (pending !== undefined) {
+    if (!candidateSubmissionFindingIds(pending).includes(findingId)) return null;
+    const candidates = proof.runs
+      .filter(
+        (run) =>
+          run.role === "REVIEWER" &&
+          run.workItemId === proof.approval.workItemId &&
+          run.baselineCommit === proof.approval.baselineCommit &&
+          run.executionTaskId === task.id &&
+          run.triggerEventId === member.id &&
+          linkedSubmission(run, proof.runs, proof.runEvents, history) === pending.id,
+      )
+      .sort((a, b) => b.attempt - a.attempt);
+    const selected = candidates[0];
+    if (selected === undefined || candidates[1]?.attempt === selected.attempt) return null;
+    const bound = boundFindingAssessment(findingId, selected, history, proof.runs, proof.runEvents);
+    return bound === null ? null : { assessmentEventId: bound.event.id, assessment: bound.assessment };
+  }
+  const reviewer = proof.runs.find((run) => run.id === member.runId);
+  if (reviewer === undefined) return null;
+  const bound = boundFindingAssessment(findingId, reviewer, history, proof.runs, proof.runEvents);
+  return bound === null || bound.event.event.tag !== "REVIEW_PASSED" || bound.event.sequence >= member.sequence
+    ? null
+    : { assessmentEventId: bound.event.id, assessment: bound.assessment };
 };
 
 export const verifiedLegacyFindingsForProof = (
