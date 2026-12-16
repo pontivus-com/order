@@ -75,7 +75,6 @@ export const WorkbenchToolbar = ({
   }>;
 }>) => {
   const compact = useWorkbenchResponsiveClass() === "narrow";
-  const selectedTheme = themes.find((item) => item.value === theme.value)?.label ?? "System";
 
   return (
     <header className="order-workbench-toolbar" data-testid="workbench-toolbar" aria-label="Order application toolbar">
@@ -88,25 +87,28 @@ export const WorkbenchToolbar = ({
               <Link
                 href={projectContext.href}
                 onClick={navigate(projectContext.onNavigate)}
+                label={workItemSlotActive ? `Back to ${projectContext.value} work queue` : undefined}
                 color="secondary"
                 isStandalone
                 size="sm"
                 maxLines={1}
                 data-testid="project-queue-link"
               >
+                {workItemSlotActive ? <WorkbenchIcon name="back" /> : null}
                 {projectContext.value}
               </Link>
               {configureProject === undefined ? null : (
                 <Link
                   href={configureProject.href}
                   onClick={navigate(configureProject.onNavigate)}
+                  label="Configure Project"
                   color="secondary"
                   isStandalone
                   size="sm"
                   maxLines={1}
                   data-testid="configure-project-link"
                 >
-                  Configure Project
+                  <Icon icon="wrench" size="sm" />
                 </Link>
               )}
               {projectContext.options.length <= 1 ? null : (
@@ -157,8 +159,14 @@ export const WorkbenchToolbar = ({
               detail={
                 <span className="order-workbench-account-detail">
                   {account.readiness === undefined ? null : (
-                    <span className="order-workbench-account-readiness" data-tone={account.readiness.tone}>
-                      {account.readiness.label}
+                    <span
+                      className="order-workbench-account-readiness"
+                      data-tone={account.readiness.tone}
+                      title={account.readiness.label}
+                      role="status"
+                      aria-label={account.readiness.label}
+                    >
+                      <span aria-hidden="true" className="order-workbench-account-indicator" />
                     </span>
                   )}
                   <span className="order-workbench-account-label" title={account.label}>
@@ -190,32 +198,17 @@ export const WorkbenchToolbar = ({
           />
         )}
         <div className="order-workbench-toolbar-theme">
-          {compact ? (
-            <DropdownMenu
-              presentation="adaptive"
-              renderTrigger={(props) => (
-                <IconButton
-                  {...props}
-                  label={`Theme: ${selectedTheme}`}
-                  variant="ghost"
-                  size="sm"
-                  icon={<WorkbenchIcon name={theme.value} />}
-                />
-              )}
-              items={themes.map((item) => ({
-                id: item.value,
-                label: item.label,
-                icon: item.value === theme.value ? "check" : undefined,
-                onClick: () => theme.onChange(item.value),
-              }))}
-            />
-          ) : (
-            <SegmentedControl label="Theme" value={theme.value} onChange={theme.onChange} size="sm">
-              {themes.map((item) => (
-                <SegmentedControlItem key={item.value} value={item.value} label={item.label} />
-              ))}
-            </SegmentedControl>
-          )}
+          <SegmentedControl label="Theme" value={theme.value} onChange={theme.onChange} size="sm">
+            {themes.map((item) => (
+              <SegmentedControlItem
+                key={item.value}
+                value={item.value}
+                label={item.label}
+                isLabelHidden={compact}
+                icon={compact ? <WorkbenchIcon name={item.value} /> : undefined}
+              />
+            ))}
+          </SegmentedControl>
         </div>
       </nav>
     </header>
