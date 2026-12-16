@@ -2,7 +2,8 @@
 // never the derived atlas or current renderer. This does not certify visuals.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { Script } from "node:vm";
+import { Script, runInNewContext } from "node:vm";
+import { transformSync } from "esbuild";
 import { describe, expect, it } from "vitest";
 
 const object = (input: unknown, label: string): Record<string, unknown> => {
@@ -138,5 +139,211 @@ describe("IA26 authority-bound rendered certification", () => {
       "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
       "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
     ]);
+  });
+});
+
+type CaptureValidator = (
+  reference: unknown,
+  evidence: unknown,
+  comparisons: unknown,
+  phase: string | null,
+  candidateSha: string,
+  currentAuthorityBlobs: Readonly<Record<string, string>>,
+) => Readonly<{ requiredStates: number; captures: number }>;
+
+// Execute the actual pure browser gate without registering Playwright tests in Vitest.
+const captureValidator = (): CaptureValidator => {
+  const source = readFileSync("tests/browser.spec.ts", "utf8");
+  const extract = (startMarker: string, endMarker: string): string => {
+    const start = source.indexOf(startMarker);
+    const end = source.indexOf(endMarker, start + startMarker.length);
+    if (start < 0 || end < 0 || source.indexOf(startMarker, start + 1) >= 0)
+      throw new TypeError("browser certification declaration missing or duplicated: " + startMarker);
+    return source.slice(start, end);
+  };
+  const declarations = extract("const phaseSurfaceIds =", "const phases =") + "\n" +
+    extract("const certifyCaptureIndex =", "let child:");
+  const executable = transformSync(declarations, { loader: "ts", target: "es2022", format: "cjs" }).code;
+  return runInNewContext(executable + "\ncertifyCaptureIndex") as CaptureValidator;
+};
+
+type GeometryValidator = (
+  actual: Buffer,
+  reference: Buffer,
+  scope: string,
+  viewport: Readonly<{ width: number; height: number }>,
+) => Readonly<{ width: number; height: number }>;
+const captureGeometryValidator = (): GeometryValidator => {
+  const source = readFileSync("tests/browser.spec.ts", "utf8");
+  const start = source.indexOf("const certifyPngGeometry =");
+  const end = source.indexOf("let child:", start);
+  if (start < 0 || end < 0 || source.indexOf("const certifyPngGeometry =", start + 1) >= 0)
+    throw new TypeError("browser PNG geometry declaration missing or duplicated");
+  const executable = transformSync(source.slice(start, end), {
+    loader: "ts", target: "es2022", format: "cjs",
+  }).code;
+  return runInNewContext(executable + "\ncertifyPngGeometry", { Buffer }) as GeometryValidator;
+};
+
+const pngHeader = (width: number, height: number): Buffer => {
+  const png = Buffer.alloc(24);
+  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(png);
+  png.write("IHDR", 12, "ascii");
+  png.writeUInt32BE(width, 16);
+  png.writeUInt32BE(height, 20);
+  return png;
+};
+
+const syntheticPhaseIndex = () => {
+  const reference = structuredClone(manifest);
+  reference.status = "active-derived-comparison-evidence";
+  const source = object(reference.authority, "synthetic authority");
+  const blobs = Object.fromEntries(["p3", "p4", "theme", "design"].map((key) =>
+    [key, string(object(source[key], key).blob, key + " blob")]));
+  const surface = (reference.surfaces as unknown[]).map((item) => object(item, "SURF"))
+    .find((item) => item.id === "SURF-STEP-ACCEPTANCE-001");
+  if (surface === undefined) throw new TypeError("IA38 SURF missing");
+  const candidateSha = "a".repeat(40);
+  const captures = strings(surface.states, "IA38 states").map((state, index) => ({
+    id: "ia38-" + index, candidateSha, fixture: "synthetic-index-only",
+    runtimeRoute: "/?workItem=work_synthetic", workItemKind: "CHANGE",
+    surface: surface.id, state, viewportClass: "medium",
+    viewport: { width: 1000, height: 800 }, referenceViewport: { width: 1000, height: 800 },
+    theme: "light", effectiveTheme: "light", referenceTheme: "light", referenceEffectiveTheme: "light",
+    captureScope: "full-workbench", referenceCaptureScope: "full-workbench",
+    selection: { current: "Acceptance", selected: "Acceptance", reached: ["Implementation"] },
+    referenceSelection: { current: "Acceptance", selected: "Acceptance", reached: ["Implementation"] },
+    currentness: "CURRENT", referenceCurrentness: "CURRENT",
+    referenceManifestStatus: reference.status,
+    actualPath: "ia38-" + index + "-actual.png", referencePath: "ia38-" + index + "-reference.png",
+  }));
+  const comparisons = captures.map((row) => ({
+    id: row.id, runtime: row.actualPath, reference: row.referencePath,
+    scope: row.captureScope, viewport: row.viewport, effectiveTheme: row.effectiveTheme,
+  }));
+  const evidence = {
+    phase: "IA38", candidateSha, authority: reference.authority,
+    referenceStatus: reference.status, evidenceOnly: true, captures,
+  };
+  return { reference, evidence, comparisons, candidateSha, blobs };
+};
+
+describe("IA26 capture index certification", () => {
+  const certify = captureValidator();
+  it("accepts a complete synthetic IA38 phase index without claiming rendered evidence", () => {
+    const sample = syntheticPhaseIndex();
+    expect(certify(sample.reference, sample.evidence, sample.comparisons,
+      "IA38", sample.candidateSha, sample.blobs)).toEqual({ requiredStates: 18, captures: 18 });
+  });
+  it.each([
+    [799, "narrow"], [800, "medium"], [1279, "medium"], [1280, "wide"],
+  ] as const)("classifies a %ipx comparison as %s at the P4 boundary", (width, viewportClass) => {
+    const sample = syntheticPhaseIndex();
+    sample.evidence.captures[0].viewport.width = width;
+    sample.evidence.captures[0].referenceViewport.width = width;
+    sample.evidence.captures[0].viewportClass = viewportClass;
+    expect(certify(sample.reference, sample.evidence, sample.comparisons,
+      "IA38", sample.candidateSha, sample.blobs).requiredStates).toBe(18);
+  });
+  it("refuses a missing required state or 1000px medium comparison", () => {
+    const sample = syntheticPhaseIndex();
+    sample.evidence.captures.pop(); sample.comparisons.pop();
+    expect(() => certify(sample.reference, sample.evidence, sample.comparisons,
+      "IA38", sample.candidateSha, sample.blobs)).toThrow(/required signed state missing/);
+    const medium = syntheticPhaseIndex();
+    for (const row of medium.evidence.captures) {
+      row.viewport.width = 1440; row.referenceViewport.width = 1440; row.viewportClass = "wide";
+    }
+    expect(() => certify(medium.reference, medium.evidence, medium.comparisons,
+      "IA38", medium.candidateSha, medium.blobs)).toThrow(/1000px medium/);
+  });
+  it("refuses duplicate capture or comparison identity", () => {
+    const sample = syntheticPhaseIndex();
+    sample.evidence.captures.push(structuredClone(sample.evidence.captures[0]));
+    sample.comparisons.push(structuredClone(sample.comparisons[0]));
+    expect(() => certify(sample.reference, sample.evidence, sample.comparisons,
+      "IA38", sample.candidateSha, sample.blobs)).toThrow(/missing or duplicated/);
+  });
+  it("refuses a comparison index that changes the governed scope", () => {
+    const sample = syntheticPhaseIndex();
+    sample.comparisons[0].scope = "component-reference";
+    expect(() => certify(sample.reference, sample.evidence, sample.comparisons,
+      "IA38", sample.candidateSha, sample.blobs)).toThrow(/comparison index differs/);
+  });
+  it("refuses wrong phase and wrong SURF state", () => {
+    const sample = syntheticPhaseIndex();
+    sample.evidence.phase = "IA39";
+    expect(() => certify(sample.reference, sample.evidence, sample.comparisons,
+      "IA38", sample.candidateSha, sample.blobs)).toThrow(/phase differs/);
+    sample.evidence.phase = "IA38";
+    sample.evidence.captures[0].surface = "SURF-APP-001";
+    expect(() => certify(sample.reference, sample.evidence, sample.comparisons,
+      "IA38", sample.candidateSha, sample.blobs)).toThrow(/wrong signed phase/);
+    sample.evidence.captures[0].surface = "SURF-STEP-ACCEPTANCE-001";
+    sample.evidence.captures[0].state = "former-human-form";
+    expect(() => certify(sample.reference, sample.evidence, sample.comparisons,
+      "IA38", sample.candidateSha, sample.blobs)).toThrow(/state is not declared/);
+  });
+  it("refuses wrong scope, viewport class or reference dimensions", () => {
+    const sample = syntheticPhaseIndex();
+    sample.evidence.captures[0].captureScope = "component-reference";
+    expect(() => certify(sample.reference, sample.evidence, sample.comparisons,
+      "IA38", sample.candidateSha, sample.blobs)).toThrow(/scopes differ/);
+    sample.evidence.captures[0].captureScope = "full-workbench";
+    sample.evidence.captures[0].viewportClass = "wide";
+    expect(() => certify(sample.reference, sample.evidence, sample.comparisons,
+      "IA38", sample.candidateSha, sample.blobs)).toThrow(/viewport class differs/);
+    sample.evidence.captures[0].viewportClass = "medium";
+    sample.evidence.captures[0].referenceViewport.width = 1440;
+    expect(() => certify(sample.reference, sample.evidence, sample.comparisons,
+      "IA38", sample.candidateSha, sample.blobs)).toThrow(/viewport dimensions differ/);
+  });
+  it("refuses wrong currentness, selection or effective theme", () => {
+    const sample = syntheticPhaseIndex();
+    sample.evidence.captures[0].referenceCurrentness = "HISTORICAL";
+    expect(() => certify(sample.reference, sample.evidence, sample.comparisons,
+      "IA38", sample.candidateSha, sample.blobs)).toThrow(/currentness or selection/);
+    sample.evidence.captures[0].referenceCurrentness = "CURRENT";
+    sample.evidence.captures[0].referenceSelection.selected = "Implementation";
+    expect(() => certify(sample.reference, sample.evidence, sample.comparisons,
+      "IA38", sample.candidateSha, sample.blobs)).toThrow(/currentness or selection/);
+    sample.evidence.captures[0].referenceSelection.selected = "Acceptance";
+    sample.evidence.captures[0].referenceEffectiveTheme = "dark";
+    expect(() => certify(sample.reference, sample.evidence, sample.comparisons,
+      "IA38", sample.candidateSha, sample.blobs)).toThrow(/themes differ/);
+  });
+  it("refuses stale or mismatched reference authority and candidate identity", () => {
+    const sample = syntheticPhaseIndex();
+    sample.reference.status = "stale-derived-comparison-evidence";
+    expect(() => certify(sample.reference, sample.evidence, sample.comparisons,
+      "IA38", sample.candidateSha, sample.blobs)).toThrow(/not been independently admitted/);
+    sample.reference.status = "active-derived-comparison-evidence";
+    sample.blobs.p3 = "b".repeat(40);
+    expect(() => certify(sample.reference, sample.evidence, sample.comparisons,
+      "IA38", sample.candidateSha, sample.blobs)).toThrow(/current p3/);
+    sample.blobs.p3 = string(object(object(sample.reference.authority, "authority").p3, "p3").blob, "p3 blob");
+    sample.evidence.candidateSha = "c".repeat(40);
+    expect(() => certify(sample.reference, sample.evidence, sample.comparisons,
+      "IA38", sample.candidateSha, sample.blobs)).toThrow(/candidate differs/);
+  });
+});
+
+describe("IA26 capture PNG geometry certification", () => {
+  const certify = captureGeometryValidator();
+  it.each(["primary-composition", "component-reference"])(
+    "accepts matching %s crops smaller than the page viewport", (scope) => {
+      expect(certify(pngHeader(480, 320), pngHeader(480, 320), scope,
+        { width: 1000, height: 800 })).toEqual({ width: 480, height: 320 });
+    },
+  );
+  it("refuses different actual and reference crop geometry", () => {
+    expect(() => certify(pngHeader(480, 320), pngHeader(481, 320),
+      "component-reference", { width: 1000, height: 800 })).toThrow(/geometry differ/);
+  });
+  it("requires a full-workbench capture to match the page viewport", () => {
+    expect(certify(pngHeader(1000, 800), pngHeader(1000, 800),
+      "full-workbench", { width: 1000, height: 800 })).toEqual({ width: 1000, height: 800 });
+    expect(() => certify(pngHeader(480, 320), pngHeader(480, 320),
+      "full-workbench", { width: 1000, height: 800 })).toThrow(/page viewport/);
   });
 });

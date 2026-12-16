@@ -6,20 +6,30 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test, expect, type Page } from "@playwright/test";
 import { WorkItemSchema } from "../src/core/contracts.ts";
 
-const phases = [
-  "IA27_28", "IA29", "IA31", "IA30", "IA32", "IA38", "IA33", "IA34", "IA39",
-] as const;
+const phaseSurfaceIds = {
+  IA27_28: ["SURF-APP-001", "SURF-QUEUE-001", "SURF-CREATE-001", "SURF-WI-001", "SURF-WI-CONTEXT-001"],
+  IA29: ["SURF-STEP-WR-001", "SURF-MAT-SOURCE-001", "SURF-MAT-DOC-001", "SURF-MAT-DOC-RO-001", "SURF-CONF-DIRTY-DEST-001", "SURF-CONF-DIRTY-MATERIAL-001", "SURF-CONF-ARCHIVE-001", "SURF-CONF-DOC-GIT-001"],
+  IA30: ["SURF-STEP-R1-001", "SURF-STEP-R2-001", "SURF-STEP-DESIGN-001", "SURF-STEP-PLAN-001", "SURF-MAT-ACTIVITY-001"],
+  IA31: ["SURF-STEP-R3-001", "SURF-STEP-APPROVAL-001", "SURF-MAT-PROPOSAL-001", "SURF-MAT-APPROVAL-TASK-001"],
+  IA32: ["SURF-STEP-EXEC-001", "SURF-MAT-EXEC-TASK-001"],
+  IA38: ["SURF-STEP-ACCEPTANCE-001"],
+  IA33: ["SURF-STEP-COMPLETE-001", "SURF-MAT-EVIDENCE-001"],
+  IA34: ["SURF-SET-001", "SURF-SET-REPO-001", "SURF-SET-REPO-ADD-001", "SURF-SET-REPO-MOVE-001", "SURF-SET-OC-001", "SURF-SET-OC-RENAME-001", "SURF-SET-OC-ADD-001", "SURF-SET-OC-LOGIN-001", "SURF-SET-MODEL-001", "SURF-CONF-REPO-DISCONNECT-001", "SURF-CONF-OC-REMOVE-001"],
+  IA39: null,
+} as const;
+const phases = Object.keys(phaseSurfaceIds);
 const phase = process.env.PONTIVUS_ORDER_SIGNED_RENDERED_PHASE ?? null;
+const diagnostic = process.env.PONTIVUS_ORDER_IA26_DIAGNOSTIC === "1";
 if (phase !== null && !phases.some((value) => value === phase)) {
   throw new TypeError("unknown signed IA26 rendered phase: " + phase);
 }
-if (phase !== null && process.env.PONTIVUS_ORDER_IA26_DIAGNOSTIC === "1") {
+if (phase !== null && diagnostic) {
   throw new TypeError("signed phase evidence cannot be combined with a diagnostic comparison");
 }
 
@@ -40,6 +50,192 @@ const acceptance = items.map((value: unknown) => record(value, "SURF")).find(
 if (acceptance === undefined || !Array.isArray(acceptance.states)) {
   throw new TypeError("canonical QA reference surface missing");
 }
+
+const certifyCaptureIndex = (
+  reference: unknown,
+  evidence: unknown,
+  comparisons: unknown,
+  selectedPhase: string | null,
+  candidateSha: string,
+  currentAuthorityBlobs: Readonly<Record<string, string>>,
+): Readonly<{ requiredStates: number; captures: number }> => {
+  const object = (value: unknown, label: string): Record<string, unknown> => {
+    if (value === null || typeof value !== "object" || Array.isArray(value))
+      throw new TypeError(label + " must be a record");
+    return value as Record<string, unknown>;
+  };
+  const name = (value: unknown, label: string): string => {
+    if (typeof value !== "string" || value.length === 0)
+      throw new TypeError(label + " must be a nonempty string");
+    return value;
+  };
+  const list = (value: unknown, label: string): unknown[] => {
+    if (!Array.isArray(value)) throw new TypeError(label + " must be a list");
+    return value;
+  };
+  if (selectedPhase !== null && !(selectedPhase in phaseSurfaceIds))
+    throw new TypeError("unknown signed rendered phase");
+  const source = object(reference, "reference manifest");
+  if (source.status !== "active-derived-comparison-evidence")
+    throw new TypeError("reference authority has not been independently admitted");
+  const bindings = object(source.authority, "reference authority");
+  for (const key of ["p3", "p4", "theme", "design"]) {
+    const binding = object(bindings[key], key + " authority");
+    if (name(binding.blob, key + " blob") !== currentAuthorityBlobs[key])
+      throw new TypeError("reference authority differs from current " + key);
+  }
+  const declared = list(source.surfaces, "reference surfaces")
+    .map((value) => object(value, "reference SURF"));
+  const byId = new Map(declared.map((entry) => [name(entry.id, "SURF id"), entry]));
+  if (byId.size !== 38 || declared.length !== 38)
+    throw new TypeError("reference surface identity is missing or duplicated");
+  const partition = Object.entries(phaseSurfaceIds)
+    .filter(([phaseName]) => phaseName !== "IA39")
+    .flatMap(([, ids]) => ids ?? []);
+  if (partition.length !== 38 || new Set(partition).size !== 38 ||
+      partition.some((id) => !byId.has(id)))
+    throw new TypeError("signed phase SURF allocation differs from the 38 reference identities");
+  const owned = selectedPhase === null || selectedPhase === "IA39"
+    ? [...byId.keys()]
+    : [...(phaseSurfaceIds[selectedPhase as keyof typeof phaseSurfaceIds] ?? [])];
+  const artifact = object(evidence, "capture manifest");
+  if (artifact.phase !== (selectedPhase ?? "FINAL"))
+    throw new TypeError("capture phase differs from selected signed phase");
+  if (artifact.candidateSha !== candidateSha || !/^[0-9a-f]{40}$/.test(candidateSha))
+    throw new TypeError("capture candidate differs from checked-out HEAD");
+  if (artifact.referenceStatus !== source.status ||
+      JSON.stringify(artifact.authority) !== JSON.stringify(source.authority) ||
+      artifact.evidenceOnly !== true)
+    throw new TypeError("capture reference authority or evidence identity differs");
+  const rows = list(artifact.captures, "captures").map((value) => object(value, "capture"));
+  const index = list(comparisons, "comparison index").map((value) => object(value, "comparison"));
+  const byComparisonId = new Map(index.map((entry) => [name(entry.id, "comparison id"), entry]));
+  if (byComparisonId.size !== index.length || index.length !== rows.length)
+    throw new TypeError("comparison index is missing or duplicated");
+  const seenIds = new Set<string>();
+  const seenComparisons = new Set<string>();
+  const seenStates = new Set<string>();
+  const mediumSurfaces = new Set<string>();
+  for (const row of rows) {
+    const id = name(row.id, "capture id");
+    if (seenIds.has(id)) throw new TypeError("duplicate capture id: " + id);
+    seenIds.add(id);
+    const surface = name(row.surface, "capture SURF");
+    if (!owned.includes(surface)) throw new TypeError("capture belongs to wrong signed phase: " + surface);
+    const entry = byId.get(surface);
+    if (entry === undefined) throw new TypeError("capture SURF is not declared");
+    const state = name(row.state, "capture state");
+    if (!list(entry.states, "SURF states").includes(state))
+      throw new TypeError("capture state is not declared: " + surface + "/" + state);
+    const scopes = entry.stateCaptureScopes === undefined ? null :
+      object(entry.stateCaptureScopes, "state scopes");
+    const scope = scopes?.[state] ?? entry.captureScope;
+    if (row.captureScope !== scope || row.referenceCaptureScope !== scope)
+      throw new TypeError("capture and reference scopes differ");
+    const viewport = object(row.viewport, "capture viewport");
+    const referenceViewport = object(row.referenceViewport, "reference viewport");
+    const width = viewport.width;
+    const height = viewport.height;
+    if (typeof width !== "number" || !Number.isFinite(width) || width <= 0 ||
+        typeof height !== "number" || !Number.isFinite(height) || height <= 0 ||
+        referenceViewport.width !== width || referenceViewport.height !== height)
+      throw new TypeError("capture and reference viewport dimensions differ");
+    const viewportClass = width >= 1280 ? "wide" : width >= 800 ? "medium" : "narrow";
+    if (row.viewportClass !== viewportClass ||
+        !list(entry.viewports, "SURF viewports").includes(viewportClass))
+      throw new TypeError("capture viewport class differs from P4 or SURF declaration");
+    const theme = name(row.theme, "capture theme");
+    const effectiveTheme = name(row.effectiveTheme, "effective theme");
+    if (!list(entry.themes, "SURF themes").includes(theme) ||
+        !["light", "dark"].includes(effectiveTheme) ||
+        (theme !== "system" && theme !== effectiveTheme) ||
+        row.referenceTheme !== theme || row.referenceEffectiveTheme !== effectiveTheme)
+      throw new TypeError("capture and reference themes differ");
+    const selection = object(row.selection, "capture selection");
+    const referenceSelection = object(row.referenceSelection, "reference selection");
+    const current = name(selection.current, "current stage");
+    const selected = name(selection.selected, "selected stage");
+    const reached = list(selection.reached, "reached stages");
+    if (reached.some((stage) => typeof stage !== "string") ||
+        JSON.stringify(selection) !== JSON.stringify(referenceSelection) ||
+        row.currentness !== row.referenceCurrentness ||
+        !["CURRENT", "HISTORICAL", "UNREACHED"].includes(row.currentness as string))
+      throw new TypeError("capture currentness or selection differs from reference");
+    const stateSelections = entry.stateSelections === undefined ? null :
+      object(entry.stateSelections, "state selections");
+    if (stateSelections?.[state] !== undefined) {
+      const expected = object(stateSelections[state], "state selection");
+      if (expected.current !== current || expected.selected !== selected)
+        throw new TypeError("capture selection differs from declared state selection");
+    }
+    const requiredQueries = entry.stateRequiredQueries === undefined ? null :
+      object(entry.stateRequiredQueries, "required state queries");
+    if (requiredQueries?.[state] !== undefined) {
+      const required = object(requiredQueries[state], "required state query");
+      const query = object(row.referenceQuery, "reference query");
+      for (const [key, allowed] of Object.entries(required))
+        if (!list(allowed, key + " allowed values").includes(query[key]))
+          throw new TypeError("capture reference query lacks exact " + key);
+    }
+    if (row.candidateSha !== candidateSha || row.referenceManifestStatus !== source.status ||
+        !["CHANGE", "DEFECT", "INVESTIGATION", "AUDIT"].includes(row.workItemKind as string))
+      throw new TypeError("capture candidate, kind or reference status differs");
+    name(row.fixture, "fixture identity");
+    name(row.runtimeRoute, "runtime route");
+    const actualPath = name(row.actualPath, "actual PNG path");
+    const referencePath = name(row.referencePath, "reference PNG path");
+    const comparison = byComparisonId.get(id);
+    if (comparison === undefined || comparison.runtime !== actualPath ||
+        comparison.reference !== referencePath || comparison.scope !== scope ||
+        JSON.stringify(comparison.viewport) !== JSON.stringify(viewport) ||
+        comparison.effectiveTheme !== effectiveTheme)
+      throw new TypeError("comparison index differs from capture: " + id);
+    const comparisonKey = JSON.stringify([surface, state, viewport, theme, effectiveTheme, selection, row.currentness, scope]);
+    if (seenComparisons.has(comparisonKey)) throw new TypeError("duplicate comparison: " + id);
+    seenComparisons.add(comparisonKey);
+    seenStates.add(surface + "/" + state);
+    if (width === 1000 && height === 800) mediumSurfaces.add(surface);
+  }
+  for (const surface of owned) {
+    const entry = byId.get(surface);
+    if (entry === undefined) throw new TypeError("signed phase surface missing from reference");
+    for (const state of list(entry.states, "SURF states"))
+      if (!seenStates.has(surface + "/" + name(state, "SURF state")))
+        throw new TypeError("required signed state missing: " + surface + "/" + state);
+    if (!mediumSurfaces.has(surface))
+      throw new TypeError("required 1000px medium comparison missing: " + surface);
+  }
+  return { requiredStates: seenStates.size, captures: rows.length };
+};
+
+const certifyPngGeometry = (
+  actual: Buffer,
+  reference: Buffer,
+  captureScope: string,
+  viewport: Readonly<{ width: number; height: number }>,
+): Readonly<{ width: number; height: number }> => {
+  const dimensions = (png: Buffer): Readonly<{ width: number; height: number }> => {
+    if (png.length < 24 || !png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ||
+        png.toString("ascii", 12, 16) !== "IHDR")
+      throw new TypeError("capture is not a PNG with an IHDR geometry record");
+    const width = png.readUInt32BE(16);
+    const height = png.readUInt32BE(20);
+    if (width === 0 || height === 0) throw new TypeError("capture PNG geometry is empty");
+    return { width, height };
+  };
+  const actualDimensions = dimensions(actual);
+  const referenceDimensions = dimensions(reference);
+  if (actualDimensions.width !== referenceDimensions.width ||
+      actualDimensions.height !== referenceDimensions.height)
+    throw new TypeError("actual and reference capture geometry differ");
+  if (captureScope === "full-workbench") {
+    if (actualDimensions.width !== viewport.width || actualDimensions.height !== viewport.height)
+      throw new TypeError("full-workbench capture geometry differs from page viewport");
+  } else if (captureScope !== "primary-composition" && captureScope !== "component-reference") {
+    throw new TypeError("capture scope is not declared");
+  }
+  return actualDimensions;
+};
 
 let child: ChildProcess | undefined;
 let origin: string | undefined;
@@ -222,7 +418,7 @@ test.describe("rendered acceptance IA26 captures downstream Workbench", () => {
     expect(errors).toEqual([]);
     const output = {
       candidateSha: head, authority: manifest.authority,
-      phase: phase ?? "DIAGNOSTIC", referenceStatus: manifest.status,
+      phase: phase ?? (diagnostic ? "DIAGNOSTIC" : "FINAL"), referenceStatus: manifest.status,
       evidenceOnly: true, captures,
     };
     writeFileSync(join(resultRoot, "manifest.json"), JSON.stringify(output, null, 2) + "\n");
@@ -264,26 +460,43 @@ test.describe("rendered acceptance IA26 captures downstream Workbench", () => {
   });
 
   test("refuses final or phase acceptance without the complete declared surface/state corpus", () => {
-    // This test deliberately remains red while missing phase producers and
-    // reference review exist. A green single-surface screenshot is not IA26.
-    if (phase !== null && phase !== "IA38" && phase !== "IA39")
-      throw new TypeError("required signed rendered phase producer is not implemented: " + phase);
-    expect(manifest.status).toBe("active-derived-comparison-evidence");
-    expect(items).toHaveLength(38);
-    const allStates = items.flatMap((item: unknown) => {
-      const row = record(item, "SURF");
-      const states = row.states;
-      if (!Array.isArray(states)) throw new TypeError("required SURF states missing");
-      return states.map((state: unknown) => String(row.id) + "/" + String(state));
-    });
-    const captured = existsSync("test-results/ia26/manifest.json")
-      ? record(JSON.parse(readFileSync("test-results/ia26/manifest.json", "utf8")) as unknown, "actual evidence")
-      : {};
-    const rows = Array.isArray(captured.captures) ? captured.captures : [];
-    const seen = new Set(rows.map((entry: unknown) => {
-      const row = record(entry, "capture");
-      return String(row.surface) + "/" + String(row.state);
-    }));
-    expect(allStates.filter((key) => !seen.has(key))).toEqual([]);
+    if (diagnostic) throw new TypeError("diagnostic captures cannot certify a signed phase or final candidate");
+    const resultRoot = resolve(process.env.IA26_EVIDENCE_DIR ?? "test-results/ia26");
+    const evidence: unknown = existsSync(join(resultRoot, "manifest.json"))
+      ? JSON.parse(readFileSync(join(resultRoot, "manifest.json"), "utf8")) as unknown
+      : null;
+    const comparisons: unknown = existsSync(join(resultRoot, "comparison-index.json"))
+      ? JSON.parse(readFileSync(join(resultRoot, "comparison-index.json"), "utf8")) as unknown
+      : null;
+    const authority = record(manifest.authority, "reference authority");
+    const currentAuthorityBlobs = Object.fromEntries(
+      ["p3", "p4", "theme", "design"].map((key) => {
+        const binding = record(authority[key], key + " authority");
+        if (typeof binding.path !== "string") throw new TypeError("authority path missing: " + key);
+        return [key, execFileSync("git", ["hash-object", "--", binding.path], { encoding: "utf8" }).trim()];
+      }),
+    );
+    const candidateSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    expect(certifyCaptureIndex(manifest, evidence, comparisons, phase, candidateSha, currentAuthorityBlobs)
+      .requiredStates).toBeGreaterThan(0);
+    const rows = record(evidence, "capture manifest").captures;
+    if (!Array.isArray(rows)) throw new TypeError("certified captures are missing");
+    for (const value of rows) {
+      const row = record(value, "certified capture");
+      const viewport = record(row.viewport, "certified viewport");
+      const pngs: Buffer[] = [];
+      for (const key of ["actualPath", "referencePath"] as const) {
+        const filename = row[key];
+        if (typeof filename !== "string" || !/^[A-Za-z0-9_.-]+\.png$/.test(filename))
+          throw new TypeError("capture PNG path is not a bounded artifact filename");
+        const path = join(resultRoot, filename);
+        if (!existsSync(path) || statSync(path).size === 0)
+          throw new TypeError("capture PNG is missing or empty: " + filename);
+        pngs.push(readFileSync(path));
+      }
+      certifyPngGeometry(pngs[0]!, pngs[1]!, row.captureScope as string, {
+        width: viewport.width as number, height: viewport.height as number,
+      });
+    }
   });
 });
