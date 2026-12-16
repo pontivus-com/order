@@ -46,10 +46,7 @@ const fixture = (stage: WorkStage, role: ArtifactRole = "R1", active = false, ex
   return { root, runtime, database, item, run, artifact, source, markdown, target, fence };
 };
 const deniedWrites: readonly { variant: string; extra?: readonly RunEventPayload[]; waiting?: boolean; held?: boolean }[] = [
-  { variant: "future" }, { variant: "stale" }, { variant: "fence" },
-  { variant: "question", waiting: true, extra: [{ tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Exact information?" }] },
-  { variant: "accepted", extra: [{ tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "PLAN", outcome: "ACCEPTED" } }, { tag: "STAGE_DECISION_RECORDED", owningStage: "PLAN", decision: { tag: "ACCEPT", outcomeEventId: "event_00000000-0000-4000-8000-000000000003", target: { tag: "ARTIFACT", artifactRefId: artifactId } } }] },
-  { variant: "hold", held: true, extra: [{ tag: "STAGE_CONTINUATION_HELD", operation: { tag: "LINKED", predecessorRunId: runId, predecessorEventId: "event_00000000-0000-4000-8000-000000000002" }, classification: "PRECONDITION_FAILED", detail: "Source preparation unavailable", evidence: [] }] },
+  { variant: "stale" }, { variant: "fence" },
 ];
 
 test("LC-W01 source Save distinguishes changed unchanged and stale bytes", async () => {
@@ -60,18 +57,19 @@ test("LC-W01 source Save distinguishes changed unchanged and stale bytes", async
     expect(await saveSourceBody(f.runtime, workId, command)).toEqual(stale ? { tag: "STALE", currentSha256: f.item.sourceSha256 } : { tag: "UPDATED", sha256: sha256Text(expected) });
     expect(readFileSync(f.source, "utf8")).toBe(stale ? f.markdown : expected);
     const changed = !stale && body === "Changed request";
-    expect(loadWorkItem(f.database, workId)).toMatchObject({ stage: stage === "R2" && changed ? "R1" : stage, status: "ACTIVE" });
+    expect(loadWorkItem(f.database, workId)).toMatchObject({ stage, status: "ACTIVE" });
     if (!changed) expect(loadRunEvents(f.database, runId)).toEqual(before);
-    if (stage === "R2" && changed) expect(loadRunEvents(f.database, runId).at(-1)?.event).toMatchObject({ tag: "STAGE_ENTRY_RECORDED", from: "R2", to: "R1" });
+    expect(loadRunEvents(f.database, runId).filter(({ event }) => event.tag === "STAGE_ENTRY_RECORDED" || event.tag === "STAGE_CONTINUATION_HELD")).toEqual([]);
   }
 });
 
 test("LC-W02 artifact Save returns its reached editable owner", async () => {
-  for (const owner of ["R1", "R2", "DESIGN", "PLAN"] as const) {
-    const f = fixture("PLAN", owner, true);
+  for (const owner of ["R1", "R2", "DESIGN", "PLAN", "R3"] as const) {
+    const f = fixture(owner === "R3" ? "R3" : "PLAN", owner, true);
     expect(await saveArtifactContent(f.runtime, artifactId, { expectedSha256: f.artifact.sha256, markdown: "Changed material\n", ...f.fence })).toEqual({ tag: "UPDATED", sha256: sha256Text("Changed material\n") });
     expect(readFileSync(f.target, "utf8")).toBe("Changed material\n");
-    expect(loadWorkItem(f.database, workId)).toMatchObject({ stage: owner, status: "ACTIVE" });
+    expect(loadWorkItem(f.database, workId)).toMatchObject({ stage: f.item.stage, status: "ACTIVE" });
+    expect(loadRunEvents(f.database, runId).filter(({ event }) => event.tag === "STAGE_ENTRY_RECORDED" || event.tag === "STAGE_CONTINUATION_HELD")).toEqual([]);
     expect(loadArtifactsForWorkItem(f.database, workId)).toContainEqual(f.artifact);
     expect(loadArtifactsForWorkItem(f.database, workId)).toContainEqual(expect.objectContaining({ role: owner, sha256: sha256Text("Changed material\n") }));
   }

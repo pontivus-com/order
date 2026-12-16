@@ -87,7 +87,7 @@ test("LC-P06 Return preserves question history and retires only its owner", asyn
     const before = loadRunEvents(f.database, f.run.id);
     const command = { expectedStage: "R2", expectedRunId: f.run.id, expectedRunEventSequence: before.length - (variant === "STALE" ? 1 : 0),
       decision: { tag: "RETURN", returnTo: variant === "WRONG_REACH" ? "DESIGN" : "R1", reason: "Revisit reached Research" } } as const;
-    if (variant === "OPEN" || variant === "QUESTION") {
+    if (variant === "OPEN" || variant === "QUESTION" || variant === "ACCEPTED") {
       const returned = await submitStageDecision(f.runtime, f.item.id, command);
       expect(returned.event).toEqual({ tag: "STAGE_DECISION_RECORDED", owningStage: "R2", decision: command.decision });
       const after = loadRunEvents(f.database, f.run.id);
@@ -95,7 +95,9 @@ test("LC-P06 Return preserves question history and retires only its owner", asyn
       expect(after.some(({ event }) => event.tag === "HUMAN_INPUT_RECEIVED")).toBe(false);
       expect(after).toContainEqual(expect.objectContaining({ event: expect.objectContaining({ tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", disposition: "REJECTED" }) }));
       expect(loadRunsForWorkItem(f.database, f.item.id)).toContainEqual(expect.objectContaining({ id: f.run.id, status: "CANCELLED" }));
-      expect(loadWorkItem(f.database, f.item.id)).toMatchObject({ stage: "R1", status: "BLOCKED" });
+      expect(loadWorkItem(f.database, f.item.id)).toMatchObject({ stage: "R1", status: "ACTIVE" });
+      expect(loadRunsForWorkItem(f.database, f.item.id).filter(value => value.stage === "R1")).toEqual([f.plan]);
+      expect(after.filter(({ event }) => event.tag === "STAGE_CONTINUATION_HELD")).toEqual([]);
     } else {
       await expect(submitStageDecision(f.runtime, f.item.id, command)).rejects.toThrow(/sequence is stale|not admitted by the current owner/);
       expect(loadRunEvents(f.database, f.run.id)).toEqual(before);

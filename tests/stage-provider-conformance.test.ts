@@ -3,21 +3,24 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { RunSchema, type Run } from "../src/core/contracts.ts";
 import { stageRunInteraction } from "../src/core/stage-admission.ts";
 import { stageTemplateForSchema } from "../src/core/work-item-source.ts";
+import { currentFileArtifact } from "../src/daemon/authority.ts";
 import { stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
+import { appendRunEvent } from "../src/daemon/run.ts";
 import { createCoordinatorRuntime, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
-import { startStageRun, submitRunInput, submitStageDecision } from "../src/daemon/stage.ts";
+import { startStageRun, submitStageDecision } from "../src/daemon/stage.ts";
 import { createWorkItemFromSource } from "../src/daemon/work-item-source.ts";
 import { readAgentInstructionsState, writeAgentInstructionsExpected } from "../src/shell/agent-instructions-config.ts";
 import { writeOrderConfig } from "../src/shell/config.ts";
-import { initializeSchema, loadRun, loadRunEvents, loadRunsForWorkItem, loadWorkItem } from "../src/shell/sqlite.ts";
+import { initializeSchema, loadRun, loadRunEvents, loadRunsForWorkItem, loadWorkItem, storeRun, updateWorkItemLifecycle } from "../src/shell/sqlite.ts";
 
-type Variant = "positive" | "no-accept" | "wrong-output" | "stale-output" | "missing-pass" | "coverage";
+type Variant = "complete" | "outcome" | "block" | "old-consent";
 const fixtures: { root: string; runtime: CoordinatorRuntime; restore: () => void }[] = [];
 afterEach(async () => { for (const { root, runtime, restore } of fixtures.splice(0).reverse()) { try { await stopCoordinatorScheduler(runtime); } finally { restore(); runtime.database.close(); rmSync(root, { recursive: true, force: true }); } } });
 const fixture = async (variant: Variant) => {
-  const root = mkdtempSync(join(tmpdir(), "order-provider-conformance-")), project = join(root, "project"), state = join(root, "state"), sdkTmp = join(root, "sdk-tmp");
+  const root = mkdtempSync(join(tmpdir(), "order-provider-consent-")), project = join(root, "project"), state = join(root, "state"), sdkTmp = join(root, "sdk-tmp");
   mkdirSync(state, { mode: 0o700 }); mkdirSync(sdkTmp, { mode: 0o700 });
   if (Bun.spawnSync(["git", "init", "-q", project]).exitCode !== 0) throw new Error("fixture Git initialization failed");
   writeFileSync(join(project, "pontivus-order.toml"), 'version = 1\nprojectId = "fixture"\n[authority]\np1 = []\np2 = []\np3 = []\np4 = []\np5 = []\np6 = []\n');
@@ -28,8 +31,7 @@ const fixture = async (variant: Variant) => {
   const instructions = readAgentInstructionsState(state);
   if (writeAgentInstructionsExpected(state, instructions.sha256, { ...instructions.configuration, projectSettings: [{ projectId: "fixture", repositoryRoot: project, defaultModel: { providerID: "fixture", id: "fixture" }, assignmentOverrides: [], assignmentModels: [], promptOverrides: [], skillOverrides: [] }] }) === null) throw new Error("fixture instruction CAS failed");
   const sessions = new Map<string, { permissions: unknown[]; idle: number; promptId: string; text: string }>();
-  let targetPath = "";
-  const research = stageTemplateForSchema("change-v2", "R1")!, lines = research.trimEnd().split("\n");
+  let artifactId = "";
   const network = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const request = new Request(input, init), url = new URL(request.url), path = url.pathname, method = request.method;
     if (url.hostname !== "127.0.0.1") throw new Error("Unexpected external fixture host");
@@ -50,66 +52,51 @@ const fixture = async (variant: Variant) => {
       if (method === "GET" && suffix === "") return Response.json({ data: { id, model: { providerID: "fixture", id: "fixture" }, permissions: session.permissions, time: { idle: session.idle }, ...(session.idle > 0 ? { outcome: "succeeded" } : {}) } });
       if (method === "POST" && suffix === "/prompt") { const body = await request.json(); session.promptId = body.id; session.text = body.text; session.idle++; return Response.json({ data: { id: body.id } }); }
       if (method === "GET" && suffix === "/context") {
-        let payloads: unknown[];
-        if (id === "fixture-session-1" && variant === "coverage" && session.idle === 1) payloads = [{ tag: "HUMAN_INPUT_REQUESTED", category: "AUTHORITY_DECISION", question: "Confirm that the current canonical request already owns the intent" }, { tag: "AGENT_MESSAGE_FINAL", text: "Awaiting exact authority confirmation", evidence: [] }];
-        else if (id === "fixture-session-1" && variant === "no-accept") payloads = [{ tag: "STAGE_COMPLETED", completion: { stage: "R1", outcome: "CONFIRMED" }, artifactRefIds: ["artifact_00000000-0000-4000-8000-000000000099"] }, { tag: "AGENT_MESSAGE_FINAL", text: "Provider cannot grant consent", evidence: [] }];
-        else if (id === "fixture-session-1") payloads = [
-          { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, targetPath, baseSha256: null, unifiedDiff: `--- /dev/null\n+++ b/${targetPath}\n@@ -0,0 +1,${lines.length} @@\n${lines.map(line => `+${line}`).join("\n")}\n`, rationale: "Review Research", supersedesProposalEventId: null },
-          { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } }, { tag: "AGENT_MESSAGE_FINAL", text: "Review this Research and CONFIRMED outcome", evidence: [] },
+        const payloads = !session.text.includes("Order lifecycle stage: R1") ? [{ tag: "AGENT_MESSAGE_FINAL", text: "Await human direction", evidence: [] }] : [
+          variant === "block" ? { tag: "STAGE_BLOCKED", owningStage: "R1", reason: "The model considers the request insufficient" }
+            : variant === "outcome" ? { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } }
+            : { tag: "STAGE_COMPLETED", completion: { stage: "R1", outcome: "CONFIRMED" }, artifactRefIds: [artifactId] },
+          { tag: "AGENT_MESSAGE_FINAL", text: "AI assessment is not human phase direction", evidence: [] },
         ];
-        else if (session.text.includes("Order lifecycle stage: R1")) {
-          const bindings = JSON.parse(session.text.match(/Coordinator-owned completion bindings: (\[[^\n]*\])/)?.[1] ?? "[]") as { id: string }[];
-          if (bindings.length !== 1) throw new Error("Fixture requires exactly one wire-offered completion identity");
-          if (variant === "stale-output") writeFileSync(join(project, targetPath), research + "\nMaterial changed after the prompt\n");
-          payloads = [
-            ...(variant === "missing-pass" ? [] : [{ tag: "STAGE_COMPLETED", completion: { stage: "R1", outcome: "CONFIRMED" }, artifactRefIds: [variant === "wrong-output" ? "artifact_00000000-0000-4000-8000-000000000099" : bindings[0]!.id] }]),
-            ...(variant === "coverage" ? [] : [{ tag: "AGENT_MESSAGE_FINAL", text: "The exact current source and adopted Research cover the selected input; no new authority is introduced", evidence: [] }]),
-          ];
-        } else payloads = [{ tag: "AGENT_MESSAGE_FINAL", text: "Next stage remains open", evidence: [] }];
         return Response.json({ data: [{ type: "user", id: session.promptId }, { type: "assistant", id: `reply-${session.idle}`, model: { providerID: "fixture", id: "fixture" }, content: [{ type: "text", text: JSON.stringify(payloads) }] }] });
       }
     }
     throw new Error(`Unexpected external request: ${method} ${path}`);
   }, { preconnect: () => { throw new Error("Unexpected external preconnect"); } }));
   fixtures.push({ root, runtime, restore: () => network.mockRestore() });
-  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v2", title: "Conformance", concernIds: [] });
-  targetPath = `docs/order/work-items/${item.id}/research.md`;
-  const run = await startStageRun(runtime, item.id, { mode: "INTERACTIVE" });
+  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v2", title: "Human control", concernIds: [] }), targetPath = `docs/order/work-items/${item.id}/research.md`;
+  writeFileSync(join(project, targetPath), stageTemplateForSchema("change-v2", "R1")!); artifactId = (await currentFileArtifact(runtime, item, targetPath, "R1", null)).id;
+  let run: Run | undefined;
+  if (variant === "old-consent") {
+    const baselineCommit = Bun.spawnSync(["git", "-C", project, "rev-parse", "HEAD"]).stdout.toString().trim(), time = "2026-12-16T00:00:00.000Z", hash = `sha256:${"0".repeat(64)}`;
+    const prior = RunSchema.parse({ id: "run_00000000-0000-4000-8000-000000000001", workItemId: item.id, executionTaskId: null, stage: "R1", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null, status: "COMPLETED", attempt: 1, baselineCommit, contextHash: hash, providerSessionId: null, terminalClassification: null, startedAt: time, endedAt: time }); storeRun(database, prior);
+    const rootId = "event_00000000-0000-4000-8000-000000000011"; appendRunEvent(runtime, prior.id, { tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: hash, entryEventId: rootId, initialEntry: true }, rootId);
+    const outcome = appendRunEvent(runtime, prior.id, { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } });
+    appendRunEvent(runtime, prior.id, { tag: "STAGE_DECISION_RECORDED", owningStage: "R1", decision: { tag: "ACCEPT", outcomeEventId: outcome.id, target: { tag: "ARTIFACT", artifactRefId: artifactId } } });
+    const completed = appendRunEvent(runtime, prior.id, { tag: "STAGE_COMPLETED", completion: { stage: "R1", outcome: "CONFIRMED" }, artifactRefIds: [artifactId] }), passed = appendRunEvent(runtime, prior.id, { tag: "CONFORMANCE_PASSED", stage: "R1", outputArtifactRefIds: [artifactId], contextHash: hash, evidence: [] });
+    const entry = appendRunEvent(runtime, prior.id, { tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: rootId, from: "R1", to: "R2", cause: { tag: "CONFORMANCE", completionEventId: completed.id, conformanceEventId: passed.id } });
+    const requirements = RunSchema.parse({ ...prior, id: "run_00000000-0000-4000-8000-000000000002", stage: "R2", status: "RUNNING", endedAt: null }); storeRun(database, requirements);
+    appendRunEvent(runtime, requirements.id, { tag: "STAGE_STARTED", stage: "R2", mode: "INTERACTIVE", contextHash: hash, entryEventId: entry.id, initialEntry: true }); appendRunEvent(runtime, requirements.id, { tag: "AGENT_MESSAGE_FINAL", text: "Human may return to Research", evidence: [] });
+    updateWorkItemLifecycle(database, item.id, { stage: "R2", status: "ACTIVE", outcome: null });
+    await submitStageDecision(runtime, item.id, { expectedStage: "R2", expectedRunId: requirements.id, expectedRunEventSequence: 2, decision: { tag: "RETURN", returnTo: "R1", reason: "Human requests a new Research review" } });
+    run = loadRunsForWorkItem(database, item.id).find(value => value.stage === "R1" && value.id !== prior.id);
+  } else run = await startStageRun(runtime, item.id, { mode: "INTERACTIVE" });
   const deadline = Date.now() + 5_000;
-  while (stageRunInteraction(loadRun(database, run.id), loadRunEvents(database, run.id)).tag === "PROCESSING" && Date.now() < deadline) await Bun.sleep(5);
-  await Bun.sleep(5);
-  if (variant === "coverage") {
-    const question = loadRunEvents(database, run.id).find(({ event }) => event.tag === "HUMAN_INPUT_REQUESTED");
-    if (!question) throw new Error("Fixture requires its actual authority question");
-    await submitRunInput(runtime, run.id, "The current canonical request is authoritative; no new intent", question.id);
-    const answeredDeadline = Date.now() + 5_000;
-    while (stageRunInteraction(loadRun(database, run.id), loadRunEvents(database, run.id)).tag === "PROCESSING" && Date.now() < answeredDeadline) await Bun.sleep(5);
-    await Bun.sleep(5);
-  }
+  while (run && stageRunInteraction(loadRun(database, run.id), loadRunEvents(database, run.id)).tag === "PROCESSING" && Date.now() < deadline) await Bun.sleep(5);
   return { runtime, item, run };
 };
 
 test("LC-B03 conformance settles only the exact accepted output", async () => {
-  for (const variant of ["positive", "no-accept", "wrong-output", "stale-output", "missing-pass", "coverage"] as const) {
-    const { runtime, item, run } = await fixture(variant), database = runtime.database, before = loadRunEvents(database, run.id);
-    if (variant === "no-accept") {
-      expect(loadWorkItem(database, item.id)).toMatchObject({ stage: "R1", status: "ACTIVE" });
-      expect(before.filter(({ event }) => ["CONFORMANCE_PASSED", "STAGE_DECISION_RECORDED", "STAGE_ENTRY_RECORDED"].includes(event.tag))).toEqual([]);
-    } else {
-      const outcome = before.find(({ event }) => event.tag === "STAGE_OUTCOME_PROPOSED")!, proposal = before.find(({ event }) => event.tag === "ARTIFACT_PROPOSAL_CREATED")!;
-      const accepted = await submitStageDecision(runtime, item.id, { expectedStage: "R1", expectedRunId: run.id, expectedRunEventSequence: before.at(-1)!.sequence, decision: { tag: "ACCEPT", outcomeEventId: outcome.id, target: { tag: "PROPOSAL", proposalEventId: proposal.id } } });
-      const child = loadRunsForWorkItem(database, item.id).find(value => value.stage === "R1" && value.id !== run.id)!, deadline = Date.now() + 5_000;
-      while (stageRunInteraction(loadRun(database, child.id), loadRunEvents(database, child.id)).tag === "PROCESSING" && Date.now() < deadline) await Bun.sleep(5);
-      await Bun.sleep(5);
-      const prior = loadRunEvents(database, run.id), completed = loadRunEvents(database, child.id), adopted = prior.find(({ event }) => event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED")!;
-      expect(prior.filter(({ event }) => event.tag === "STAGE_DECISION_RECORDED")).toEqual([accepted]);
-      expect(prior.filter(({ event }) => event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED")).toEqual([adopted]);
-      if (variant === "positive") {
-        expect(loadWorkItem(database, item.id)).toMatchObject({ stage: "R2", status: "ACTIVE" });
-        expect(completed).toContainEqual(expect.objectContaining({ event: expect.objectContaining({ tag: "CONFORMANCE_PASSED", stage: "R1", outputArtifactRefIds: adopted.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" ? [adopted.event.adoptedArtifactRefId] : [] }) }));
-        expect(completed).toContainEqual(expect.objectContaining({ event: expect.objectContaining({ tag: "STAGE_ENTRY_RECORDED", from: "R1", to: "R2" }) }));
-      } else { expect(loadWorkItem(database, item.id)).toMatchObject({ stage: "R1" }); expect(completed.filter(({ event }) => event.tag === "CONFORMANCE_PASSED" || event.tag === "STAGE_ENTRY_RECORDED")).toEqual([]); }
-    }
-    await stopCoordinatorScheduler(runtime);
+  const observed = [];
+  for (const variant of ["complete", "outcome", "block", "old-consent"] as const) {
+    const { runtime, item, run } = await fixture(variant); await stopCoordinatorScheduler(runtime);
+    const owner = loadWorkItem(runtime.database, item.id), events = run ? loadRunEvents(runtime.database, run.id) : [];
+    observed.push({ variant, stage: owner.stage, status: owner.status, humanDecisions: events.filter(({ event }) => event.tag === "STAGE_DECISION_RECORDED").length, entries: events.filter(({ event }) => event.tag === "STAGE_ENTRY_RECORDED").length });
   }
-}, 60_000);
+  expect(observed).toEqual([
+    { variant: "complete", stage: "R1", status: "ACTIVE", humanDecisions: 0, entries: 0 },
+    { variant: "outcome", stage: "R1", status: "ACTIVE", humanDecisions: 0, entries: 0 },
+    { variant: "block", stage: "R1", status: "ACTIVE", humanDecisions: 0, entries: 0 },
+    { variant: "old-consent", stage: "R1", status: "ACTIVE", humanDecisions: 0, entries: 0 },
+  ]);
+}, 30_000);

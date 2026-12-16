@@ -12,7 +12,7 @@ import { startStageRun, submitRunInput } from "../src/daemon/stage.ts";
 import { createWorkItemFromSource } from "../src/daemon/work-item-source.ts";
 import { readAgentInstructionsState, writeAgentInstructionsExpected } from "../src/shell/agent-instructions-config.ts";
 import { writeOrderConfig } from "../src/shell/config.ts";
-import { initializeSchema, loadRun, loadRunEvents } from "../src/shell/sqlite.ts";
+import { initializeSchema, loadRun, loadRunEvents, loadRunsForWorkItem, loadWorkItem } from "../src/shell/sqlite.ts";
 
 const fixtures: { root: string; runtime: CoordinatorRuntime; restore: () => void }[] = [];
 afterEach(async () => {
@@ -72,18 +72,18 @@ test("LC-P04 input binds OPEN or the exact required question", async () => {
     await expect(submitRunInput(runtime, run.id, "Too soon", null)).rejects.toThrow();
     const deadline = Date.now() + 5_000;
     while (stageRunInteraction(loadRun(database, run.id)!, loadRunEvents(database, run.id)).tag === "PROCESSING" && Date.now() < deadline) await Bun.sleep(5);
-    await Bun.sleep(5);
-    const before = loadRunEvents(database, run.id), question = before.find(value => value.event.tag === "HUMAN_INPUT_REQUESTED");
+    await Bun.sleep(5); const before = loadRunEvents(database, run.id), question = before.find(value => value.event.tag === "HUMAN_INPUT_REQUESTED");
     expect(stageRunInteraction(loadRun(database, run.id)!, before).tag).toBe(category === null ? "OPEN" : "REQUIRED_INPUT");
     await expect(submitRunInput(runtime, run.id, "Wrong question", "event_00000000-0000-4000-8000-000000000099")).rejects.toThrow();
     if (question) await expect(submitRunInput(runtime, run.id, "Missing question", null)).rejects.toThrow();
     expect(loadRunEvents(database, run.id)).toEqual(before);
-    const received = await submitRunInput(runtime, run.id, "Requested fact", question?.id ?? null);
-    expect(received.event).toEqual({ tag: "HUMAN_INPUT_RECEIVED", requestEventId: question?.id ?? null, text: "Requested fact" });
+    const owner = loadWorkItem(database, run.workItemId), received = await submitRunInput(runtime, run.id, "Approve and go to the next phase", question?.id ?? null);
+    expect(received.event).toEqual({ tag: "HUMAN_INPUT_RECEIVED", requestEventId: question?.id ?? null, text: "Approve and go to the next phase" });
     const answerDeadline = Date.now() + 5_000;
     while (stageRunInteraction(loadRun(database, run.id)!, loadRunEvents(database, run.id)).tag === "PROCESSING" && Date.now() < answerDeadline) await Bun.sleep(5);
-    await Bun.sleep(5);
-    expect(stageRunInteraction(loadRun(database, run.id)!, loadRunEvents(database, run.id))).toEqual({ tag: "OPEN" });
+    await Bun.sleep(5); expect(stageRunInteraction(loadRun(database, run.id)!, loadRunEvents(database, run.id))).toEqual({ tag: "OPEN" });
+    expect(loadWorkItem(database, run.workItemId)).toEqual(owner); expect(loadRunsForWorkItem(database, run.workItemId)).toHaveLength(1);
+    expect(loadRunEvents(database, run.id).filter(({ event }) => ["STAGE_DECISION_RECORDED", "STAGE_ENTRY_RECORDED", "STAGE_COMPLETED", "STAGE_BLOCKED"].includes(event.tag))).toEqual([]);
     if (question) await expect(submitRunInput(runtime, run.id, "Duplicate answer", question.id)).rejects.toThrow();
     await cancelRun(runtime, run.id);
     await expect(submitRunInput(runtime, run.id, "Closed", null)).rejects.toThrow();

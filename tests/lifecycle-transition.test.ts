@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { type StageCompletion, type WorkItem, WorkItemSchema, type WorkStage, type WorkStatus, type WorkOutcome } from "../src/core/contracts.ts";
 import { transitionWorkItem, type WorkItemTransitionCause } from "../src/core/lifecycle.ts";
+import { providerEventSchemaForRole } from "../src/core/execution.ts";
 
 type State = `${WorkStage}/${WorkStatus}`;
 type Tuple = readonly [WorkStage, WorkStatus, WorkOutcome | null];
@@ -102,6 +103,10 @@ const cases = {
 for (const entry of Object.values(cases)) {
   const [title, variants]: readonly [string, readonly Variant[]] = entry;
   test(title, () => {
+    if (title === "LC-D09 signoff changes only the ready owner") {
+      expect(providerEventSchemaForRole("STAGE").safeParse({ tag: "SIGN_OFF" }).success).toBe(false);
+      expect(transitionWorkItem(item("R3/ACTIVE"), { tag: "STAGE_COMPLETED", completion: { stage: "R3", outcome: "READY_FOR_SIGNOFF" } }).stage).toBe("AWAITING_SIGNOFF");
+    }
     for (const [cause, expected, excluded = []] of variants) for (const state of [...states, ...(cause.tag === "BLOCK_CURRENT_OWNER" ? ["IDEA/BLOCKED"] as const : [])]) {
       if (excluded.includes(state)) continue; // Matching ACTIVE completion successes belong to LC-C01–C14.
       const input = item(state), before = structuredClone(input), result = expected[state];
