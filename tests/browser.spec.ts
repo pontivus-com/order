@@ -500,6 +500,180 @@ const prepareShellState = async (
   };
 };
 
+type DocumentCaptureState = Readonly<{ surface: typeof phaseSurfaceIds.IA29[number]; state: string }>;
+const documentCaptureStates = (): readonly DocumentCaptureState[] =>
+  phaseSurfaceIds.IA29.flatMap((surface) => {
+    const entry = items.map((value: unknown) => record(value, "SURF")).find((row) => row.id === surface);
+    if (entry === undefined || !Array.isArray(entry.states))
+      throw new TypeError("IA29 surface or states missing: " + surface);
+    return entry.states.map((state: unknown) => {
+      if (typeof state !== "string") throw new TypeError("IA29 state is not a string");
+      return { surface, state };
+    });
+  });
+
+const prepareDocumentState = async (
+  page: Page,
+  work: Readonly<Record<"idea" | "document" | "staleSource" | "staleDocument" | "signed" | "audit", string>>,
+  requested: DocumentCaptureState,
+): Promise<Readonly<{ fixture: string; root: Locator; current: string; selected: string; workItemId: string }>> => {
+  if (origin === undefined) throw new TypeError("real daemon fixture is unavailable");
+  const key = requested.surface + "/" + requested.state;
+  const source = requested.surface === "SURF-STEP-WR-001" ||
+    requested.surface === "SURF-MAT-SOURCE-001" ||
+    requested.surface === "SURF-CONF-DIRTY-DEST-001" ||
+    requested.surface === "SURF-CONF-ARCHIVE-001" ||
+    requested.surface === "SURF-CONF-DOC-GIT-001";
+  const stale = key === "SURF-STEP-WR-001/stale" || key === "SURF-MAT-DOC-001/stale";
+  const historical = requested.surface === "SURF-MAT-DOC-RO-001";
+  const readOnlySource = key === "SURF-STEP-WR-001/read-only";
+  const id = stale ? (source ? work.staleSource : work.staleDocument) :
+    historical || readOnlySource ? work.signed : source ? work.idea : work.document;
+  await page.goto(origin + "/?workItem=" + id);
+  await expect(page.getByTestId("work-item-toolbar-identity")).toBeVisible();
+  const select = async (name: string): Promise<void> => {
+    await page.getByRole("button", { name: "Inspect " + name, exact: true }).click();
+  };
+  if (source) {
+    if (readOnlySource) await select("Work request");
+    await expect(page.getByTestId("source-document-material")).toBeVisible();
+  } else {
+    if (historical) await select(requested.state === "signed-acceptance" ? "Readiness review" : "Research");
+    await expect(page.getByTestId("lifecycle-document-material")).toBeVisible();
+  }
+  const document = page.getByTestId(source ? "source-document-material" : "lifecycle-document-material");
+  const editable = async (): Promise<void> => {
+    await document.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(document.getByTestId("markdown-editor-body")).toBeVisible();
+  };
+  const dirty = async (): Promise<void> => {
+    await editable();
+    const label = source ? "Work request Markdown source" : "Research Markdown source";
+    await document.getByRole("textbox", { name: label }).press("End");
+    await document.getByRole("textbox", { name: label }).pressSequentially(" IA29 unsaved edit");
+    await expect(document.getByText("Unsaved", { exact: true })).toBeVisible();
+  };
+  let root = page.getByTestId("workbench-app-shell");
+  switch (key) {
+    case "SURF-STEP-WR-001/active":
+    case "SURF-MAT-SOURCE-001/read":
+      await expect(document.getByTestId("markdown-document-view")).toBeVisible();
+      break;
+    case "SURF-STEP-WR-001/read-only":
+      await expect(document.getByTestId("markdown-document-readonly")).toBeVisible();
+      break;
+    case "SURF-STEP-WR-001/stale":
+      await expect(page.getByText(/Work request source (changed|needs attention)/).first()).toBeVisible();
+      break;
+    case "SURF-MAT-SOURCE-001/edit":
+    case "SURF-MAT-SOURCE-001/preview":
+    case "SURF-MAT-SOURCE-001/split":
+    case "SURF-MAT-DOC-001/edit":
+    case "SURF-MAT-DOC-001/preview":
+    case "SURF-MAT-DOC-001/split": {
+      await editable();
+      const mode = requested.state === "edit" ? "Edit" : requested.state === "preview" ? "Preview" : "Split";
+      await document.getByRole("button", { name: mode, exact: true }).click();
+      await expect(document.getByTestId("markdown-editor-body"))
+        .toHaveClass(new RegExp("order-editor-mode-" + mode.toLowerCase()));
+      break;
+    }
+    case "SURF-MAT-SOURCE-001/dirty":
+      await dirty();
+      break;
+    case "SURF-MAT-SOURCE-001/conflict": {
+      await dirty();
+      const response = await page.request.get(origin + "/api/work-items/" + id + "/source");
+      expect(response.ok()).toBe(true);
+      const snapshot = record(await response.json(), "source snapshot");
+      if (typeof snapshot.sha256 !== "string" || typeof snapshot.bodyMarkdown !== "string")
+        throw new TypeError("current source identity is absent");
+      const changed = await page.request.put(origin + "/api/work-items/" + id + "/source/body", {
+        headers: { origin }, data: {
+          expectedSha256: snapshot.sha256, bodyMarkdown: snapshot.bodyMarkdown + "\nConcurrent source change.\n",
+        },
+      });
+      expect(changed.ok()).toBe(true);
+      await document.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(document.getByText("Canonical document changed", { exact: true })).toBeVisible();
+      break;
+    }
+    case "SURF-MAT-DOC-001/stale":
+      await expect(document.getByTestId("document-maturity")
+        .getByText("Stale", { exact: true })).toBeVisible();
+      break;
+    case "SURF-MAT-DOC-RO-001/current":
+    case "SURF-MAT-DOC-RO-001/historical":
+    case "SURF-MAT-DOC-RO-001/signed-acceptance":
+      await expect(document.getByTestId("markdown-document-readonly")).toBeVisible();
+      break;
+    case "SURF-CONF-DIRTY-DEST-001/default":
+      await dirty();
+      await page.getByTestId("project-queue-link").click();
+      root = page.getByRole("alertdialog", { name: "Discard unsaved Markdown?" });
+      await expect(root).toBeVisible();
+      break;
+    case "SURF-CONF-DIRTY-MATERIAL-001/default":
+      await dirty();
+      await select("Work request");
+      root = page.getByRole("alertdialog", { name: "Discard unsaved Markdown?" });
+      await expect(root).toBeVisible();
+      break;
+    case "SURF-CONF-ARCHIVE-001/archive":
+      await page.getByRole("button", { name: "Archive", exact: true }).click();
+      root = page.getByRole("dialog", { name: "Archive work item?" });
+      await expect(root).toBeVisible();
+      break;
+    case "SURF-CONF-ARCHIVE-001/restore": {
+      const archived = await page.request.put(origin + "/api/work-items/" + id + "/archive", {
+        headers: { origin }, data: { expectedArchived: false, archived: true },
+      });
+      expect(archived.ok()).toBe(true);
+      await page.reload();
+      await page.getByRole("button", { name: "Restore", exact: true }).click();
+      root = page.getByRole("dialog", { name: "Restore work item?" });
+      await expect(root).toBeVisible();
+      break;
+    }
+    case "SURF-CONF-DOC-GIT-001/default":
+    case "SURF-CONF-DOC-GIT-001/blocked": {
+      await dirty();
+      await document.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(document.getByTestId("document-git-controls")
+        .getByRole("button", { name: "Save documentation to Git" })).toBeEnabled();
+      await document.getByRole("button", { name: "Save documentation to Git" }).click();
+      root = page.getByRole("dialog", { name: "Save WorkItem documentation to Git?" });
+      await expect(root).toBeVisible();
+      if (requested.state === "blocked") {
+        const before = await page.request.get(origin + "/api/work-items/" + id + "/source");
+        expect(before.ok()).toBe(true);
+        const snapshot = record(await before.json(), "source snapshot");
+        if (typeof snapshot.sha256 !== "string" || typeof snapshot.bodyMarkdown !== "string")
+          throw new TypeError("current source identity is absent");
+        const changed = await page.request.put(origin + "/api/work-items/" + id + "/source/body", {
+          headers: { origin }, data: {
+            expectedSha256: snapshot.sha256, bodyMarkdown: snapshot.bodyMarkdown + "\nConcurrent Git review change.\n",
+          },
+        });
+        expect(changed.ok()).toBe(true);
+        await root.getByRole("button", { name: "Save documentation to Git" }).click();
+        await expect(root.getByText("Documentation Git save failed", { exact: true })).toBeVisible();
+      }
+      break;
+    }
+    default:
+      throw new TypeError("IA29 state lacks actual runtime dispatch: " + key);
+  }
+  return {
+    fixture: stale ? "persisted-document-with-external-repository-change" :
+      historical ? "signed-qa-sqlite-history" : "editable-git-sqlite-document",
+    root, current: historical || readOnlySource ? "AWAITING_ACCEPTANCE" : source ? "IDEA" : "R1",
+    selected: readOnlySource ? "IDEA" : historical ? requested.state === "signed-acceptance" ? "R3" : "R1" :
+      source ? "IDEA" : "R1",
+    workItemId: id,
+  };
+};
+
 test.describe("rendered acceptance IA26 captures downstream Workbench", () => {
   test.beforeAll(async () => { origin = await startFixture(); });
   test.afterAll(async () => { await stopFixture(); });
@@ -610,6 +784,127 @@ test.describe("rendered acceptance IA26 captures downstream Workbench", () => {
     expect(errors).toEqual([]);
     writeFileSync(join(outputRoot, "manifest.json"), JSON.stringify({
       candidateSha, authority: manifest.authority, phase: "IA27_28",
+      referenceStatus: manifest.status, evidenceOnly: true, captures,
+    }, null, 2) + "\n");
+    writeFileSync(join(outputRoot, "comparison-index.json"), JSON.stringify(captures.map((entry) => ({
+      id: entry.id, runtime: entry.actualPath, reference: entry.referencePath,
+      scope: entry.captureScope, viewport: entry.viewport, effectiveTheme: entry.effectiveTheme,
+    })), null, 2) + "\n");
+    expect(new Set(captures.map((row) => row.surface + "/" + row.state)).size).toBe(required.length);
+  });
+
+  test("captures IA29 Work request, document and confirmations from authenticated persisted state", async ({ page }) => {
+    test.skip(phase !== "IA29", "this exact producer belongs to signed IA29 only");
+    test.setTimeout(180_000);
+    if (origin === undefined) throw new TypeError("real daemon fixture is unavailable");
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await authenticate(page);
+    const response = await page.request.get(origin + "/api/work-items");
+    expect(response.ok()).toBe(true);
+    const works = WorkItemSchema.array().parse(await response.json());
+    const exact = (title: string): string => {
+      const matches = works.filter((item) => item.title === title);
+      if (matches.length !== 1) throw new TypeError("IA29 fixture identity missing or ambiguous: " + title);
+      return matches[0]!.id;
+    };
+    const work = {
+      idea: exact("Fixture editable work request"),
+      document: exact("Fixture editable Research document"),
+      staleSource: exact("Fixture stale work request"),
+      staleDocument: exact("Fixture stale Research document"),
+      signed: exact("fixture"),
+      audit: exact("Fixture completed audit"),
+    };
+    const candidateSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const outputRoot = resolve(process.env.IA26_EVIDENCE_DIR ?? "test-results/ia26");
+    mkdirSync(outputRoot, { recursive: true });
+    const required = documentCaptureStates();
+    expect(required).toHaveLength(22);
+    const captures: Array<Record<string, unknown>> = [];
+    for (const requested of required) {
+      const dimensions = requested.surface === "SURF-STEP-WR-001" && requested.state === "active"
+        ? [[1000, 800], [799, 900], [800, 900], [1279, 900], [1280, 900], [1440, 900], [760, 900]]
+        : [[1000, 800]];
+      for (const [width, height] of dimensions) {
+        const viewportClass = width >= 1280 ? "wide" : width >= 800 ? "medium" : "narrow";
+        for (const theme of width === 1000 && requested.state === "active"
+          ? ["light", "dark", "system"] as const : ["light"] as const) {
+          await page.setViewportSize({ width, height });
+          await page.emulateMedia({ colorScheme: theme === "dark" ? "dark" : "light" });
+          await page.goto(origin + "/?project=fixture");
+          await page.evaluate((mode) => {
+            if (mode === "system") localStorage.removeItem("pontivus-order-theme");
+            else localStorage.setItem("pontivus-order-theme", mode);
+          }, theme);
+          const actual = await prepareDocumentState(page, work, requested);
+          const surface = items.map((value: unknown) => record(value, "SURF"))
+            .find((entry) => entry.id === requested.surface);
+          if (surface === undefined) throw new TypeError("IA29 SURF missing at capture");
+          const stateScopes = surface.stateCaptureScopes === undefined ? null :
+            record(surface.stateCaptureScopes, "state scopes");
+          const captureScope = stateScopes?.[requested.state] ?? surface.captureScope;
+          if (captureScope !== "full-workbench" && captureScope !== "component-reference")
+            throw new TypeError("IA29 capture scope is undeclared");
+          const id = [requested.surface, requested.state, width, height, theme].join("-");
+          const actualPath = id + "-actual.png";
+          const referencePath = id + "-reference.png";
+          if (captureScope === "full-workbench")
+            await page.screenshot({ path: join(outputRoot, actualPath) });
+          else
+            await actual.root.screenshot({ path: join(outputRoot, actualPath) });
+          const reference = await page.context().newPage();
+          try {
+            await reference.setViewportSize({ width, height });
+            await reference.emulateMedia({ colorScheme: theme === "dark" ? "dark" : "light" });
+            const url = pathToFileURL(resolve("docs/references/workbench-ui/reference-atlas.html"));
+            url.searchParams.set("surf", requested.surface);
+            url.searchParams.set("state", requested.state);
+            url.searchParams.set("theme", theme);
+            url.searchParams.set("kind", "CHANGE");
+            url.searchParams.set("step", shellStageLabel(actual.selected));
+            url.searchParams.set("current", shellStageLabel(actual.current));
+            url.searchParams.set("reached", ["Work request", "Research", "Requirements",
+              "Solution design", "Implementation plan", "Readiness review", "Approval",
+              "Implementation"].join("|"));
+            await reference.goto(url.toString());
+            const screen = reference.locator('[data-surf="' + requested.surface + '"].active');
+            await expect(screen).toBeVisible();
+            await expect(screen).toHaveAttribute("data-state", requested.state);
+            if (captureScope === "full-workbench")
+              await reference.screenshot({ path: join(outputRoot, referencePath) });
+            else
+              await screen.locator(".dialog").screenshot({ path: join(outputRoot, referencePath) });
+          } finally {
+            await reference.close();
+          }
+          const selection = {
+            current: shellStageLabel(actual.current), selected: shellStageLabel(actual.selected),
+            reached: actual.current === "IDEA" ? ["Work request"] :
+              actual.current === "R1" ? ["Work request", "Research"] :
+                ["Work request", "Research", "Requirements", "Solution design",
+                  "Implementation plan", "Readiness review", "Approval", "Implementation"],
+          };
+          const currentness = actual.current === actual.selected ? "CURRENT" : "HISTORICAL";
+          captures.push({
+            id, candidateSha, fixture: actual.fixture,
+            runtimeRoute: new URL(page.url()).pathname + new URL(page.url()).search,
+            workItemKind: "CHANGE", workItemId: actual.workItemId, workItemStage: actual.current,
+            surface: requested.surface, state: requested.state,
+            viewportClass, viewport: { width, height }, referenceViewport: { width, height },
+            theme, effectiveTheme: theme === "dark" ? "dark" : "light",
+            referenceTheme: theme, referenceEffectiveTheme: theme === "dark" ? "dark" : "light",
+            captureScope, referenceCaptureScope: captureScope,
+            selection, referenceSelection: selection, currentness, referenceCurrentness: currentness,
+            referenceManifestStatus: manifest.status, actualPath, referencePath,
+            schema_information: "UNREVIEWED", ux_interaction: "UNREVIEWED", visual_ui: "UNREVIEWED",
+          });
+        }
+      }
+    }
+    expect(errors).toEqual([]);
+    writeFileSync(join(outputRoot, "manifest.json"), JSON.stringify({
+      candidateSha, authority: manifest.authority, phase: "IA29",
       referenceStatus: manifest.status, evidenceOnly: true, captures,
     }, null, 2) + "\n");
     writeFileSync(join(outputRoot, "comparison-index.json"), JSON.stringify(captures.map((entry) => ({

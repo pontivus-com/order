@@ -174,6 +174,66 @@ const run = async (): Promise<void> => {
       reason: "Required Research authority is unavailable" });
     updateWorkItemLifecycle(runtime.database, blocked.id,
       transitionWorkItem(blockedAtR1, { tag: "BLOCK_CURRENT_OWNER" }));
+    // IA29 owns two additional, independent document fixtures. The IDEA
+    // source remains editable; the R1 document is a real Git-backed current
+    // ArtifactRef, not a browser-synthesized document response.
+    const idea = await createWorkItem(runtime, {
+      projectId: "fixture", schemaId: "change-v2", title: "Fixture editable work request",
+      concernIds: ["document"],
+    });
+    const ideaAdd = Bun.spawnSync(["git", "add", "--", idea.sourcePath], { cwd: repositoryRoot });
+    if (ideaAdd.exitCode !== 0) throw new TypeError("IA29 IDEA fixture Git add failed");
+    const ideaCommit = Bun.spawnSync(["git", "commit", "-qm", "seed editable Work request"], { cwd: repositoryRoot });
+    if (ideaCommit.exitCode !== 0) throw new TypeError("IA29 IDEA fixture Git commit failed");
+    const document = await createWorkItem(runtime, {
+      projectId: "fixture", schemaId: "change-v2", title: "Fixture editable Research document",
+      concernIds: ["document"],
+    });
+    updateWorkItemLifecycle(runtime.database, document.id,
+      transitionWorkItem(document, { tag: "START_RESEARCH" }));
+    const documentPath = workItemDocumentPath("docs/order/work-items", document.id, "R1");
+    const documentTemplate = stageTemplateForSchema("change-v2", "R1");
+    if (documentTemplate === null) throw new TypeError("IA29 Research template missing");
+    mkdirSync(dirname(join(repositoryRoot, documentPath)), { recursive: true });
+    writeFileSync(join(repositoryRoot, documentPath), documentTemplate);
+    const documentAdd = Bun.spawnSync(["git", "add", "--", document.sourcePath, documentPath], { cwd: repositoryRoot });
+    if (documentAdd.exitCode !== 0) throw new TypeError("IA29 document fixture Git add failed");
+    const documentCommit = Bun.spawnSync(["git", "commit", "-qm", "seed editable Research document"], { cwd: repositoryRoot });
+    if (documentCommit.exitCode !== 0) throw new TypeError("IA29 document fixture Git commit failed");
+    const documentAtR1 = getWorkItem(runtime, document.id);
+    await currentFileArtifact(runtime, documentAtR1, documentPath, "R1", null);
+    const staleSource = await createWorkItem(runtime, {
+      projectId: "fixture", schemaId: "change-v2", title: "Fixture stale work request",
+      concernIds: ["document"],
+    });
+    const staleSourceAdd = Bun.spawnSync(["git", "add", "--", staleSource.sourcePath], { cwd: repositoryRoot });
+    if (staleSourceAdd.exitCode !== 0) throw new TypeError("IA29 stale source Git add failed");
+    const staleSourceCommit = Bun.spawnSync(["git", "commit", "-qm", "seed source before external change"], { cwd: repositoryRoot });
+    if (staleSourceCommit.exitCode !== 0) throw new TypeError("IA29 stale source Git commit failed");
+    // A repository-side change after the SQLite identity is retained creates
+    // an actual source reconciliation case for the Workbench to observe.
+    const staleSourceFile = join(repositoryRoot, staleSource.sourcePath);
+    const staleSourceBytes = await Bun.file(staleSourceFile).text();
+    writeFileSync(staleSourceFile, staleSourceBytes + "\nExternal source edit awaiting reconciliation.\n");
+    const staleDocument = await createWorkItem(runtime, {
+      projectId: "fixture", schemaId: "change-v2", title: "Fixture stale Research document",
+      concernIds: ["document"],
+    });
+    updateWorkItemLifecycle(runtime.database, staleDocument.id,
+      transitionWorkItem(staleDocument, { tag: "START_RESEARCH" }));
+    const staleDocumentPath = workItemDocumentPath("docs/order/work-items", staleDocument.id, "R1");
+    mkdirSync(dirname(join(repositoryRoot, staleDocumentPath)), { recursive: true });
+    writeFileSync(join(repositoryRoot, staleDocumentPath), documentTemplate);
+    const staleDocumentAdd = Bun.spawnSync(["git", "add", "--", staleDocument.sourcePath, staleDocumentPath], { cwd: repositoryRoot });
+    if (staleDocumentAdd.exitCode !== 0) throw new TypeError("IA29 stale document Git add failed");
+    const staleDocumentCommit = Bun.spawnSync(["git", "commit", "-qm", "seed document before external change"], { cwd: repositoryRoot });
+    if (staleDocumentCommit.exitCode !== 0) throw new TypeError("IA29 stale document Git commit failed");
+    await currentFileArtifact(runtime, getWorkItem(runtime, staleDocument.id), staleDocumentPath, "R1", null);
+    writeFileSync(join(repositoryRoot, staleDocumentPath), documentTemplate + "\nExternal document edit.\n");
+    const staleDocumentSourceFile = join(repositoryRoot, staleDocument.sourcePath);
+    const staleDocumentSourceBytes = await Bun.file(staleDocumentSourceFile).text();
+    writeFileSync(staleDocumentSourceFile,
+      staleDocumentSourceBytes + "\nExternal Work request change before Research review.\n");
     // A malformed repository source is a real queue diagnostic. It is never
     // inserted as a WorkItem or used to manufacture a lifecycle state.
     const invalid = join(repositoryRoot, "docs/order/work-items/work_22222222-2222-4222-8222-222222222222");

@@ -1,9 +1,9 @@
 // IA26: evidence input validity is determined by current canonical authority,
 // never the derived atlas or current renderer. This does not certify visuals.
-import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Script, runInNewContext } from "node:vm";
-import { transformSync } from "esbuild";
+import { transformSync } from "rolldown/utils";
 import { describe, expect, it } from "vitest";
 
 const object = (input: unknown, label: string): Record<string, unknown> => {
@@ -31,7 +31,8 @@ const currentMismatch = (): readonly string[] =>
   (["p3", "p4", "theme", "design"] as const).flatMap((key) => {
     const binding = object(paths[key], key);
     const path = string(binding.path, key + " path");
-    const sourceSha = execFileSync("git", ["hash-object", "--", path], { encoding: "utf8" }).trim();
+    const bytes = readFileSync(path);
+    const sourceSha = createHash("sha1").update("blob " + bytes.length + "\0").update(bytes).digest("hex");
     return string(binding.blob, key + " blob") === sourceSha ? [] : [key];
   });
 
@@ -151,6 +152,12 @@ type CaptureValidator = (
   currentAuthorityBlobs: Readonly<Record<string, string>>,
 ) => Readonly<{ requiredStates: number; captures: number }>;
 
+const transpileIsolatedDeclaration = (source: string): string => {
+  const transformed = transformSync("ia26-isolated-gate.ts", source, { lang: "ts" });
+  if (transformed.errors.length > 0) throw new TypeError("IA26 isolated gate TypeScript transform failed");
+  return transformed.code;
+};
+
 // Execute the actual pure browser gate without registering Playwright tests in Vitest.
 const captureValidator = (): CaptureValidator => {
   const source = readFileSync("tests/browser.spec.ts", "utf8");
@@ -163,7 +170,7 @@ const captureValidator = (): CaptureValidator => {
   };
   const declarations = extract("const phaseSurfaceIds =", "const phases =") + "\n" +
     extract("const certifyCaptureIndex =", "let child:");
-  const executable = transformSync(declarations, { loader: "ts", target: "es2022", format: "cjs" }).code;
+  const executable = transpileIsolatedDeclaration(declarations);
   return runInNewContext(executable + "\ncertifyCaptureIndex") as CaptureValidator;
 };
 
@@ -179,9 +186,7 @@ const captureGeometryValidator = (): GeometryValidator => {
   const end = source.indexOf("let child:", start);
   if (start < 0 || end < 0 || source.indexOf("const certifyPngGeometry =", start + 1) >= 0)
     throw new TypeError("browser PNG geometry declaration missing or duplicated");
-  const executable = transformSync(source.slice(start, end), {
-    loader: "ts", target: "es2022", format: "cjs",
-  }).code;
+  const executable = transpileIsolatedDeclaration(source.slice(start, end));
   return runInNewContext(executable + "\ncertifyPngGeometry", { Buffer }) as GeometryValidator;
 };
 
@@ -383,6 +388,71 @@ describe("IA27/28 signed shell producer index", () => {
     toolbar.captureScope = "full-workbench";
     expect(() => certify(scope.reference, scope.evidence, scope.comparisons,
       "IA27_28", scope.candidateSha, scope.blobs)).toThrow(/scopes differ/);
+  });
+});
+
+describe("IA29 signed document and confirmation producer index", () => {
+  const certify = captureValidator();
+  const owned = ["SURF-STEP-WR-001", "SURF-MAT-SOURCE-001", "SURF-MAT-DOC-001",
+    "SURF-MAT-DOC-RO-001", "SURF-CONF-DIRTY-DEST-001", "SURF-CONF-DIRTY-MATERIAL-001",
+    "SURF-CONF-ARCHIVE-001", "SURF-CONF-DOC-GIT-001"];
+  const sample = () => {
+    const baseline = syntheticPhaseIndex();
+    const surfaces = (baseline.reference.surfaces as unknown[]).map((item) => object(item, "SURF"))
+      .filter((item) => owned.includes(string(item.id, "SURF id")));
+    const captures = surfaces.flatMap((surface) => strings(surface.states, "SURF states").map((state) => {
+      const id = string(surface.id, "SURF id") + "-" + state;
+      const selection = { current: "R1", selected: "R1", reached: ["Work request", "Research"] };
+      return {
+        id, candidateSha: baseline.candidateSha, fixture: "synthetic-index-only",
+        runtimeRoute: "/?workItem=work_synthetic", workItemKind: "CHANGE",
+        surface: surface.id, state, viewportClass: "medium",
+        viewport: { width: 1000, height: 800 }, referenceViewport: { width: 1000, height: 800 },
+        theme: "light", effectiveTheme: "light", referenceTheme: "light", referenceEffectiveTheme: "light",
+        captureScope: surface.captureScope, referenceCaptureScope: surface.captureScope,
+        selection, referenceSelection: structuredClone(selection), currentness: "CURRENT", referenceCurrentness: "CURRENT",
+        referenceManifestStatus: baseline.reference.status,
+        actualPath: id + "-actual.png", referencePath: id + "-reference.png",
+      };
+    }));
+    const comparisons = captures.map((row) => ({
+      id: row.id, runtime: row.actualPath, reference: row.referencePath,
+      scope: row.captureScope, viewport: row.viewport, effectiveTheme: row.effectiveTheme,
+    }));
+    return { ...baseline, evidence: {
+      phase: "IA29", candidateSha: baseline.candidateSha, authority: baseline.reference.authority,
+      referenceStatus: baseline.reference.status, evidenceOnly: true, captures,
+    }, comparisons };
+  };
+  it("accepts exactly 22 declared IA29 states with 1000px medium comparisons", () => {
+    const value = sample();
+    expect(certify(value.reference, value.evidence, value.comparisons,
+      "IA29", value.candidateSha, value.blobs)).toEqual({ requiredStates: 22, captures: 22 });
+  });
+  it("refuses missing, duplicate, wrong-phase, wrong-state and wrong-scope IA29 evidence", () => {
+    const missing = sample();
+    missing.evidence.captures.pop(); missing.comparisons.pop();
+    expect(() => certify(missing.reference, missing.evidence, missing.comparisons,
+      "IA29", missing.candidateSha, missing.blobs)).toThrow(/required signed state missing/);
+    const duplicate = sample();
+    duplicate.evidence.captures.push({ ...duplicate.evidence.captures[0]! });
+    duplicate.comparisons.push({ ...duplicate.comparisons[0]! });
+    expect(() => certify(duplicate.reference, duplicate.evidence, duplicate.comparisons,
+      "IA29", duplicate.candidateSha, duplicate.blobs)).toThrow(/comparison index is missing or duplicated/);
+    const wrongPhase = sample();
+    wrongPhase.evidence.captures[0]!.surface = "SURF-APP-001";
+    expect(() => certify(wrongPhase.reference, wrongPhase.evidence, wrongPhase.comparisons,
+      "IA29", wrongPhase.candidateSha, wrongPhase.blobs)).toThrow(/wrong signed phase/);
+    const wrongState = sample();
+    wrongState.evidence.captures[0]!.state = "fabricated";
+    expect(() => certify(wrongState.reference, wrongState.evidence, wrongState.comparisons,
+      "IA29", wrongState.candidateSha, wrongState.blobs)).toThrow(/state is not declared/);
+    const wrongScope = sample();
+    const confirmation = wrongScope.evidence.captures.find((row) => row.surface === "SURF-CONF-ARCHIVE-001");
+    if (confirmation === undefined) throw new TypeError("archive comparison missing");
+    confirmation.captureScope = "full-workbench";
+    expect(() => certify(wrongScope.reference, wrongScope.evidence, wrongScope.comparisons,
+      "IA29", wrongScope.candidateSha, wrongScope.blobs)).toThrow(/scopes differ/);
   });
 });
 
