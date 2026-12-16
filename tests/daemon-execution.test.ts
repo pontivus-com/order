@@ -59,7 +59,7 @@ import {
   UnsignedCheckpointSchema,
   UnresolvedResumeSchema,
 } from "./daemon-execution-contract.ts";
-import type { ZodType } from "zod";
+import { z, type ZodType } from "zod";
 
 registerDaemonCleanup();
 
@@ -73,7 +73,8 @@ type ScenarioName =
   | "cancel-resume" | "cancel-isolation" | "failure-isolation" | "refill-order"
   | "settlement-batch" | "gate-fence" | "gate-settlement" | "retire-siblings"
   | "aggregate-atomic" | "atomic-settlement" | "active-mixed" | "stale-running"
-  | "genuine-continuation" | "cold-readiness" | "orphan-candidate" | "unresolved-resume";
+  | "genuine-continuation" | "cold-readiness" | "orphan-candidate" | "unresolved-resume"
+  | "reviewer-drive-claim" | "reviewer-drive-recovery";
 
 const runScenario = <T>(
   schema: ZodType<T>,
@@ -95,6 +96,18 @@ const runScenario = <T>(
   }
   return schema.parse(value);
 };
+
+const ReviewerDriveRecoverySchema = z.strictObject({
+  stage: z.literal("COMPLETE"), status: z.literal("COMPLETE"), outcome: z.literal("CANDIDATE_DONE"),
+  interrupted: z.literal("COORDINATOR_INTERRUPTED"),
+  approvalExact: z.literal(true), taskState: z.literal("CANDIDATE_DONE"),
+  triggerExact: z.literal(true), orphanCount: z.literal(0),
+  reviewerRuns: z.number().int().min(2), completedReviewers: z.number().int().min(1),
+  originalTerminal: z.literal(false), verified: z.literal(1), candidates: z.literal(1),
+  drives: z.literal(0), providers: z.literal(0), drains: z.literal(0),
+  runIds: z.array(z.string()), eventIds: z.array(z.string()),
+  reviewIds: z.array(z.string()), replayStable: z.literal(true),
+});
 
 describe("daemon control plane", () => {
   it("U2-C07.02 scheduler returns only positively proved invalid initial specification", () => {
@@ -303,6 +316,33 @@ describe("daemon control plane", () => {
       failed:true,exactRepair:true,exactRequest:true,positive:true,
       history:["OPENED","REPORT","QA_REVIEW_REQUESTED","REVIEW_STARTED","REVIEW_COMPLETED","VERIFIED"],
       final:{stage:"COMPLETE",status:"COMPLETE",outcome:"CANDIDATE_DONE"}});
+  });
+
+  it("L-10 REVIEWER Drive claim recovers its exact signed task and settles once after restart", () => {
+    const repository = createRepository();
+    const state = tempDir("order-l10-reviewer-drive-");
+    const binary = createFakeOpenCode("fix");
+    const environment = providerEnvironment(binary, state);
+    const claimed = spawnSync("bun", [scenarioModule, "reviewer-drive-claim", repository, state, binary], {
+      cwd: process.cwd(), encoding: "utf8", env: { ...process.env, ...environment },
+    });
+    expect(claimed.signal, claimed.stderr || claimed.stdout).toBe("SIGKILL");
+    expect(claimed.status).toBeNull();
+    const recovered = runScenario(ReviewerDriveRecoverySchema, "reviewer-drive-recovery",
+      [repository, state, binary], environment);
+    expect(recovered.reviewerRuns).toBeGreaterThanOrEqual(2);
+    expect(recovered.completedReviewers).toBeGreaterThanOrEqual(1);
+    expect(recovered.originalTerminal).toBe(false);
+    expect(recovered.approvalExact).toBe(true);
+    expect(recovered.taskState).toBe("CANDIDATE_DONE");
+    expect(recovered.triggerExact).toBe(true);
+    expect(recovered.orphanCount).toBe(0);
+    expect(recovered.verified).toBe(1);
+    expect(recovered.candidates).toBe(1);
+    expect(recovered.drives).toBe(0);
+    expect(recovered.providers).toBe(0);
+    expect(recovered.drains).toBe(0);
+    expect(recovered.replayStable).toBe(true);
   });
 
   it("executes sign-off through BUILDER, one REMEDIATOR, final REVIEWER V0-V7, and aggregate completion", () => {

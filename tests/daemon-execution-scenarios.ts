@@ -2259,6 +2259,138 @@ const unresolvedResumeScenario = async (args: ScenarioArgs): Promise<void> => {
   }
 };
 
+// L-10(d): observe the real REVIEWER Drive registration before its effect runs.
+// A second process proves that the exact interrupted owner is recovered once.
+const reviewerDriveClaimScenario = async (args: ScenarioArgs): Promise<void> => {
+  const repositoryRoot = requireArg(args, 0);
+  const stateRoot = requireArg(args, 1);
+  const binary = requireArg(args, 2);
+  const { database, runtime } = openRuntime(repositoryRoot, stateRoot, binary);
+  try {
+    const { work, approval } = await seedSignedFixture(runtime, repositoryRoot);
+    const tasks = await canonicalTasksForApproval(runtime, approval);
+    const task = tasks[0];
+    if (tasks.length !== 1 || task === undefined) throw new TypeError("signed Reviewer fixture has no exact task");
+    const setDrive = runtime.executionDrives.set.bind(runtime.executionDrives);
+    Object.defineProperty(runtime.executionDrives, "set", {
+      value: (taskId: ExecutionTaskId, drive: Promise<void>): Map<ExecutionTaskId, Promise<void>> => {
+        const registered = setDrive(taskId, drive);
+        const reviewer = listRuns(runtime, work.id).findLast((run) =>
+          run.executionTaskId === taskId && run.role === "REVIEWER" && run.status === "RUNNING");
+        if (reviewer === undefined) return registered;
+        try {
+          if (taskId !== task.id || reviewer.workItemId !== work.id ||
+              reviewer.baselineCommit !== approval.baselineCommit ||
+              runtime.executionDrives.get(taskId) !== drive)
+            throw new TypeError("Reviewer Drive claim lost exact signed task ownership");
+          const trigger = listRuns(runtime, work.id).flatMap((run) => listRunEvents(runtime, run.id))
+            .find((event) => event.id === reviewer.triggerEventId);
+          if (trigger?.event.tag !== "CANDIDATE_STATE_RECORDED" ||
+              trigger.runId === reviewer.id ||
+              getWorkItem(runtime, work.id).stage !== "EXECUTION")
+            throw new TypeError("Reviewer claim lacks exact candidate trigger");
+          const cold = openOrderDatabase(stateRoot);
+          try {
+            const persisted = listRuns(createCoordinatorRuntime(cold, stateRoot, process.env, readOrderConfig(stateRoot)), work.id)
+              .find((run) => run.id === reviewer.id);
+            if (persisted?.status !== "RUNNING" || persisted.triggerEventId !== trigger.id)
+              throw new TypeError("Reviewer claim has no durable exact Run");
+          } finally {
+            cold.close();
+          }
+          writeFileSync(join(stateRoot, "reviewer-drive-claim.json"), JSON.stringify({
+            workItemId: work.id,
+            approvalId: approval.id,
+            taskId,
+            runId: reviewer.id,
+            triggerId: trigger.id,
+          }));
+          process.kill(process.pid, "SIGKILL");
+        } catch (error) {
+          console.error(error);
+          process.exit(2);
+        }
+        return registered;
+      },
+    });
+    await driveExecutionFixture(runtime);
+    throw new TypeError("fixture never registered a Reviewer Drive");
+  } finally {
+    database.close();
+  }
+};
+
+const reviewerDriveRecoveryScenario = async (args: ScenarioArgs): Promise<void> => {
+  const repositoryRoot = requireArg(args, 0);
+  const stateRoot = requireArg(args, 1);
+  const binary = requireArg(args, 2);
+  const marker = JSON.parse(readFileSync(join(stateRoot, "reviewer-drive-claim.json"), "utf8")) as {
+    workItemId: WorkItemId; approvalId: Approval["id"]; taskId: ExecutionTaskId;
+    runId: Run["id"]; triggerId: RunEvent["id"];
+  };
+  process.env.PONTIVUS_ORDER_STATE_ROOT = stateRoot;
+  process.env.PONTIVUS_ORDER_OPENCODE_BIN = binary;
+  const database = openOrderDatabase(stateRoot);
+  const runtime = createCoordinatorRuntime(database, stateRoot, process.env, readOrderConfig(stateRoot));
+  try {
+    const before = getRun(runtime, marker.runId);
+    const task = (await canonicalTasksForApproval(runtime,
+      loadApprovalsForWorkItem(database, marker.workItemId).find((row) => row.id === marker.approvalId)!))[0];
+    if (before.status !== "RUNNING" || before.role !== "REVIEWER" ||
+        before.executionTaskId !== marker.taskId || before.triggerEventId !== marker.triggerId ||
+        task?.id !== marker.taskId || runtime.executionDrives.size !== 0)
+      throw new TypeError("cold Reviewer owner differs from durable claim");
+    await recoverInterruptedRuns(runtime, [repositoryRoot]);
+    const interrupted = getRun(runtime, marker.runId);
+    if (interrupted.status !== "FAILED" || interrupted.terminalClassification !== "COORDINATOR_INTERRUPTED")
+      throw new TypeError("cold Reviewer was not classified as interrupted");
+    const originalEvents = listRunEvents(runtime, marker.runId);
+    if (originalEvents.some((event) => ["REVIEW_PASSED", "REVIEW_FAILED", "CANDIDATE_RECORDED"].includes(event.event.tag)))
+      throw new TypeError("uninvoked Reviewer acquired terminal effects");
+    await driveExecutionFixture(runtime);
+    const owner = getWorkItem(runtime, marker.workItemId);
+    const runs = listRuns(runtime, marker.workItemId).filter((run) => run.executionTaskId === marker.taskId);
+    const events = runs.flatMap((run) => listRunEvents(runtime, run.id));
+    const history = await observeCandidateReviewEvents(runtime, marker.workItemId, marker.approvalId);
+    const currentApproval = await observeCurrentApproval(runtime, marker.workItemId);
+    const currentTask = (await listExecutionTasks(runtime, marker.workItemId))
+      .find((task) => task.id === marker.taskId);
+    const result = {
+      stage: owner.stage, status: owner.status, outcome: owner.outcome,
+      interrupted: interrupted.terminalClassification,
+      approvalExact: currentApproval?.id === marker.approvalId,
+      taskState: currentTask?.state ?? null,
+      triggerExact: events.some((event) => event.id === marker.triggerId &&
+        event.event.tag === "CANDIDATE_STATE_RECORDED"),
+      orphanCount: runs.filter((run) => run.status === "RUNNING").length,
+      reviewerRuns: runs.filter((run) => run.role === "REVIEWER").length,
+      completedReviewers: runs.filter((run) => run.role === "REVIEWER" && run.status === "COMPLETED").length,
+      originalTerminal: originalEvents.some((event) => ["REVIEW_PASSED", "REVIEW_FAILED", "CANDIDATE_RECORDED"].includes(event.event.tag)),
+      verified: history.filter((entry) => entry.event.tag === "VERIFIED").length,
+      candidates: events.filter((event) => event.event.tag === "CANDIDATE_RECORDED").length,
+      drives: runtime.executionDrives.size,
+      providers: runtime.activeProviders.size,
+      drains: runtime.activeProviderDrains.size,
+      runIds: runs.map((run) => run.id),
+      eventIds: events.map((event) => event.id),
+      reviewIds: history.map((entry) => entry.id),
+    };
+    await runCoordinatorTick(runtime);
+    await waitForExecutionDrains(runtime);
+    const repeatedRuns = listRuns(runtime, marker.workItemId).filter((run) => run.executionTaskId === marker.taskId);
+    const repeatedEvents = repeatedRuns.flatMap((run) => listRunEvents(runtime, run.id));
+    const repeatedHistory = await observeCandidateReviewEvents(runtime, marker.workItemId, marker.approvalId);
+    console.log(JSON.stringify({ ...result,
+      replayStable: JSON.stringify(result.runIds) === JSON.stringify(repeatedRuns.map((run) => run.id)) &&
+        JSON.stringify(result.eventIds) === JSON.stringify(repeatedEvents.map((event) => event.id)) &&
+        JSON.stringify(result.reviewIds) === JSON.stringify(repeatedHistory.map((entry) => entry.id)),
+    }));
+  } finally {
+    await stopCoordinatorScheduler(runtime);
+    database.close();
+  }
+};
+
 type ScenarioName =
   | "u2-c07-02" | "approval-membership" | "explicit-noop-accepted" | "silent-noop-rejected"
   | "concurrent-admission" | "refill-wake" | "capacity-refill" | "exact-rejection"
@@ -2268,7 +2400,8 @@ type ScenarioName =
   | "cancel-resume" | "cancel-isolation" | "failure-isolation" | "refill-order"
   | "settlement-batch" | "gate-fence" | "gate-settlement" | "retire-siblings"
   | "aggregate-atomic" | "atomic-settlement" | "active-mixed" | "stale-running"
-  | "genuine-continuation" | "cold-readiness" | "orphan-candidate" | "unresolved-resume";
+  | "genuine-continuation" | "cold-readiness" | "orphan-candidate" | "unresolved-resume"
+  | "reviewer-drive-claim" | "reviewer-drive-recovery";
 
 const main = async (): Promise<void> => {
   const name = process.argv[2] as ScenarioName | undefined;
@@ -2348,6 +2481,10 @@ const main = async (): Promise<void> => {
       return orphanCandidateScenario(args);
     case "unresolved-resume":
       return unresolvedResumeScenario(args);
+    case "reviewer-drive-claim":
+      return reviewerDriveClaimScenario(args);
+    case "reviewer-drive-recovery":
+      return reviewerDriveRecoveryScenario(args);
     default:
       throw new TypeError("usage: daemon-execution-scenarios.ts <scenario> <repository> <state> <provider> [fixture ...]");
   }
