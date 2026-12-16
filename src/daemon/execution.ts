@@ -64,7 +64,7 @@ import {
   runHistoryForTask,
 } from "./execution-history.ts";
 import { drainRetiredExecutionEffects, settleExecutionRunFailure } from "./execution-settlement";
-import { applyExecutionBlockDecision, blockOldApprovalAndReturn, markTaskState } from "./execution-settlement.ts";
+import { applyExecutionBlockDecision, pauseOldApprovalForHuman, markTaskState } from "./execution-settlement.ts";
 import { executeMutatingRun, executeReviewerRun, reviewFailureReaction } from "./execution-turn.ts";
 import {
   toProjectMethod,
@@ -318,7 +318,7 @@ export const continuationForRunningTask = async (
         ) {
           throw new TypeError("execution continuation failure already settled");
         }
-        const failureEvent = appendRunEvent(runtime, last.id, {
+        appendRunEvent(runtime, last.id, {
           tag: "EXECUTION_CONTINUATION_FAILED",
           nextRole: role,
           triggerEventId,
@@ -331,7 +331,7 @@ export const continuationForRunningTask = async (
           evidence: [],
         });
         if (returnTo !== null) {
-          blockOldApprovalAndReturn(runtime, approval, returnTo, "APPROVAL_STALE", failureEvent);
+          pauseOldApprovalForHuman(runtime, approval);
           return true;
         }
         if (plan === null) throw new TypeError("missing signed PLAN for continuation block");
@@ -623,14 +623,12 @@ const returnInvalidInitialSpecification = async (
       return false;
   }
   if (!(await currentMaterialFresh(runtime, approval))) return false;
-  let invalidSpecification: string;
   try {
     await verifyInitialSignedTaskSpecification(runtime, approval, task);
     return false;
   } catch (error) {
     rethrowUnprovedInfrastructureFailure(runtime, error);
     if (!signedTaskSpecificationFailure(error)) throw error;
-    invalidSpecification = error instanceof Error ? error.message : String(error);
     console.error("Order proved invalid initial signed specification", task.id, error);
   }
   if (!(await currentMaterialFresh(runtime, approval))) return false;
@@ -642,11 +640,7 @@ const returnInvalidInitialSpecification = async (
       activeExecutionRun(runtime, task.id) !== null
     )
       return false;
-    blockOldApprovalAndReturn(runtime, approval, "PLAN", "SPEC_INVALID", null, {
-      approvalId: approval.id,
-      task,
-      signedSpecificationFailure: invalidSpecification,
-    });
+    pauseOldApprovalForHuman(runtime, approval);
     return true;
   });
   if (returned) await drainRetiredExecutionEffects(runtime, approval);

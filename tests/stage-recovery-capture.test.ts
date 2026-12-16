@@ -17,10 +17,10 @@ import { readAgentInstructionsState, writeAgentInstructionsExpected } from "../s
 import { writeOrderConfig } from "../src/shell/config.ts";
 import { openCodePromptId } from "../src/shell/opencode-turn.ts";
 import { sha256Text } from "../src/shell/runtime.ts";
-import { initializeSchema, loadRun, loadRunEvents, loadRunsForWorkItem, loadWorkItem, storeApproval, storeArtifact, storeExecutionTask, storeRun, storeRunEvent, storeWorkItem } from "../src/shell/sqlite.ts";
+import { initializeSchema, loadRun, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItemDecisions, storeApproval, storeArtifact, storeExecutionTask, storeRun, storeRunEvent, storeWorkItem, storeWorkItemDecision } from "../src/shell/sqlite.ts";
 
 const workId = "work_00000000-0000-4000-8000-000000000001", runId = "run_00000000-0000-4000-8000-000000000001";
-const time = "2026-12-16T00:00:00.000Z", hash = `sha256:${"0".repeat(64)}`;
+const time = "2026-12-16T00:00:00.000Z", hash = `sha256:${"0".repeat(64)}`, humanId = "event_00000000-0000-4000-8000-000000000090";
 const fixtures: { root: string; runtime: CoordinatorRuntime }[] = [];
 let restoreFetch = () => {};
 afterEach(async () => {
@@ -74,7 +74,8 @@ const fixture = (mode: "OPEN" | "QUESTION" | "PROCESSING" | "DELIVERY_RETURN", c
   const item = WorkItemSchema.parse({ id: workId, projectId: "fixture", repositoryRoot, title: "Retained dialogue", origin: "CREATED", schemaId: "change-v2", sourcePath, sourceSha256: sha256Text(markdown), derivedFromWorkItemId: null, stage: "R1", status: "ACTIVE", outcome: null, concernIds: [], archived: false, createdAt: time });
   const run = RunSchema.parse({ id: runId, workItemId: workId, executionTaskId: null, stage: "R1", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null, status: mode === "DELIVERY_RETURN" ? "CANCELLED" : mode === "QUESTION" ? "WAITING_FOR_INPUT" : "RUNNING", attempt: 1, baselineCommit, contextHash: hash, providerSessionId: mode === "DELIVERY_RETURN" ? null : "retained-session", terminalClassification: null, startedAt: time, endedAt: mode === "DELIVERY_RETURN" ? time : null });
   storeWorkItem(database, item); storeRun(database, run);
-  const trigger = record(runtime, { tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: hash, ...(currentPolicy ? { entryEventId: "event_00000000-0000-4000-8000-000000000001", initialEntry: true } : {}) });
+  if (mode !== "PROCESSING") storeWorkItemDecision(database, { id: humanId, workItemId: workId, sequence: 1, occurredAt: time, sourceSha256: item.sourceSha256, event: { tag: "STAGE_DECISION_RECORDED", owningStage: "IDEA", decision: { tag: "START_RESEARCH" } } });
+  const trigger = record(runtime, { tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: hash, ...(currentPolicy ? mode === "PROCESSING" ? { entryEventId: "event_00000000-0000-4000-8000-000000000001", initialEntry: true } : { entryEventId: null, initialEntry: false, humanDecisionId: humanId } : {}) });
   const selected = selectProjectEffectiveMethod({ config: instructions.configuration, kind: "CHANGE", stage: "R1", role: "STAGE", qa: false, projectId: "fixture", repositoryRoot, concernIds: [], sha256Text });
   const binding = recordInstructionBinding(runtime, run, { workItemId: workId, approvalId: null, executionTaskId: null, baselineCommit, configurationSha256: instructions.sha256, projectId: "fixture", repositoryRoot, origin: "NEW_STAGE", methods: [toProjectMethod(selected.method, item, [])] });
   if (mode !== "PROCESSING" && mode !== "DELIVERY_RETURN") record(runtime, mode === "OPEN" ? { tag: "AGENT_MESSAGE_FINAL", text: "Discuss the retained requirement.", evidence: [] } : { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Which requirement applies?" });
@@ -90,6 +91,7 @@ const fixture = (mode: "OPEN" | "QUESTION" | "PROCESSING" | "DELIVERY_RETURN", c
     const delivery = RunSchema.parse({ ...run, id: "run_00000000-0000-4000-8000-000000000002", stage: "EXECUTION", mode: "UNATTENDED", role: "BUILDER", executionTaskId: taskId }); storeRun(database, delivery);
     const evidence = writeRunEvidence(runtime, delivery.id, "source-return.json", new TextEncoder().encode(JSON.stringify({ priorSourceSha256: hash, sourceSha256: item.sourceSha256 })), "application/json");
     appendRunEvent(runtime, delivery.id, { tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: null, from: "EXECUTION", to: "R1", cause: { tag: "SIGNED_RETURN", approvalId, reason: "SOURCE_AUTHORITY_CHANGED", controllingRunEventId: null, candidateReviewEventId: null, evidence: [evidence] } });
+    storeWorkItemDecision(database, { id: "event_00000000-0000-4000-8000-000000000091", workItemId: workId, sequence: 2, occurredAt: time, sourceSha256: item.sourceSha256, event: { tag: "STAGE_DECISION_RECORDED", owningStage: "EXECUTION", decision: { tag: "RETURN", returnTo: "R1", reason: "Human reanalysis" } } });
   }
   const network = spyOn(globalThis, "fetch").mockImplementation(Object.assign(externalFetch, { preconnect: () => { throw new Error("Unexpected external preconnect"); } })); restoreFetch = () => network.mockRestore();
   return { runtime, item, run, trigger, binding };
@@ -97,26 +99,26 @@ const fixture = (mode: "OPEN" | "QUESTION" | "PROCESSING" | "DELIVERY_RETURN", c
 
 test("LC-R01 restart reuses settled dialogue without replay", async () => {
   for (const mode of ["OPEN", "QUESTION"] as const) {
-    const { runtime, item, run, binding } = fixture(mode), before = loadRunEvents(runtime.database, runId);
+    const { runtime, item, run, binding } = fixture(mode), before = loadRunEvents(runtime.database, runId), decisions = loadWorkItemDecisions(runtime.database, workId);
     await recoverInterruptedRuns(runtime);
     expect(loadRunEvents(runtime.database, runId)).toEqual(before);
     const successor = await recoverStageContinuation(runtime, workId);
     expect(successor).toMatchObject({ workItemId: workId, stage: "R1", status: "RUNNING", attempt: 2 });
-    expect(loadRunEvents(runtime.database, successor!.id).find(({ event }) => event.tag === "STAGE_STARTED")?.event).toMatchObject({ continuedFromRunId: runId, entryEventId: before[0]!.id, initialEntry: false });
+    expect(loadRunEvents(runtime.database, successor!.id).find(({ event }) => event.tag === "STAGE_STARTED")?.event).toMatchObject({ continuedFromRunId: runId, entryEventId: null, initialEntry: false, humanDecisionId: humanId });
     expect(loadRunEvents(runtime.database, runId)).toEqual(before);
     expect(loadRun(runtime.database, runId)).toMatchObject({ ...run, status: "CANCELLED", endedAt: expect.any(String), providerSessionId: null });
     expect(loadRunsForWorkItem(runtime.database, workId)).toHaveLength(2);
-    expect(loadWorkItem(runtime.database, workId)).toEqual(item);
+    expect(loadWorkItem(runtime.database, workId)).toEqual(item); expect(loadWorkItemDecisions(runtime.database, workId)).toEqual(decisions);
     expect(loadRunsForWorkItem(runtime.database, workId).every(value => value.stage === item.stage)).toBe(true);
     expect(loadRunsForWorkItem(runtime.database, workId).flatMap(value => loadRunEvents(runtime.database, value.id)).filter(({ event }) => event.tag === "STAGE_ENTRY_RECORDED" || event.tag === "STAGE_DECISION_RECORDED")).toEqual([]);
     expect(before.flatMap(({ event }) => event.tag === "PROVIDER_DIAGNOSTICS_RECORDED" ? event.evidence : [])).toContainEqual(binding);
   }
-  const f = fixture("DELIVERY_RETURN", false), before = loadRunsForWorkItem(f.runtime.database, workId), events = before.flatMap(value => loadRunEvents(f.runtime.database, value.id));
+  const f = fixture("DELIVERY_RETURN", false), before = loadRunsForWorkItem(f.runtime.database, workId), events = before.flatMap(value => loadRunEvents(f.runtime.database, value.id)), decisions = loadWorkItemDecisions(f.runtime.database, workId);
   const replacement = await recoverStageContinuation(f.runtime, workId);
   expect(replacement).toBeNull();
   expect(loadRunsForWorkItem(f.runtime.database, workId)).toEqual(before);
   expect(before.flatMap(value => loadRunEvents(f.runtime.database, value.id))).toEqual(events);
-  expect(loadWorkItem(f.runtime.database, workId)).toEqual(f.item);
+  expect(loadWorkItem(f.runtime.database, workId)).toEqual(f.item); expect(loadWorkItemDecisions(f.runtime.database, workId)).toEqual(decisions);
 });
 
 test("LC-R02 capture ordering separates uninvoked and interrupted turns", async () => {

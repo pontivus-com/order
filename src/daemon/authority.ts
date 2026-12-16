@@ -55,13 +55,21 @@ import {
   resolveAuthoritySources,
   resolveConcernAuthoritySources,
 } from "../shell/project.ts";
-import { readCommittedFile, readWorkingTreeFile, resolveHeadCommit } from "../shell/repository.ts";
+import {
+  readCommittedFile,
+  readWorkingTreeFile,
+  readWorkingTreeFileIfPresent,
+  resolveHeadCommit,
+} from "../shell/repository.ts";
 import { byteEqual, newArtifactRefId, sha256, sha256Text } from "../shell/runtime.ts";
 import {
   findArtifactSnapshot,
   loadApproval,
   loadArtifact,
   loadArtifactsForWorkItem,
+  loadApprovalsForWorkItem,
+  loadArtifactDependencyEdges,
+  loadWorkItemDecisions,
   loadCurrentApprovalForWorkItem,
   loadWorkItem,
   storeArtifact,
@@ -153,6 +161,39 @@ export const currentFileArtifact = async (
   authorityLayer: ArtifactRef["authorityLayer"],
 ): Promise<ArtifactRef> => {
   const inspected = await inspectCurrentFileArtifact(workItem, path, role, authorityLayer);
+  if (
+    ["R1", "R2", "DESIGN", "PLAN", "R3"].includes(role) &&
+    !["EXECUTION", "AWAITING_ACCEPTANCE", "COMPLETE"].includes(workItem.stage)
+  ) {
+    const signed = new Set(
+      loadApprovalsForWorkItem(runtime.database, workItem.id).flatMap((approval) => [
+        approval.planArtifactRefId,
+        approval.r3ArtifactRefId,
+      ]),
+    );
+    const edges = loadArtifactDependencyEdges(runtime.database);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const [owner, dependency] of edges)
+        if (signed.has(owner) && !signed.has(dependency)) {
+          signed.add(dependency);
+          changed = true;
+        }
+    }
+    const unsigned = listArtifacts(runtime, workItem.id).find(
+      (artifact) =>
+        !signed.has(artifact.id) &&
+        artifact.repositoryPath === path &&
+        artifact.role === role &&
+        artifact.authorityLayer === authorityLayer &&
+        artifact.sha256 === inspected.sha256,
+    );
+    if (unsigned !== undefined) return unsigned;
+    const current = ArtifactRefSchema.parse({ ...inspected, gitCommit: null });
+    storeArtifact(runtime.database, current);
+    return current;
+  }
   const existing = findArtifactSnapshot(runtime.database, {
     workItemId: inspected.workItemId,
     repositoryPath: inspected.repositoryPath,
@@ -685,17 +726,9 @@ export const currentProducingStageArtifact = async (
   manifest: ProjectManifest,
   stage: PreSignoffStage,
 ): Promise<ArtifactRef | null> => {
-  if (stage === "R3") return currentStageCompletionArtifacts(runtime, workItem, stage)[0] ?? null;
-
   const expected = workItemDocumentPath(manifest.workItems.root, workItem.id, stage);
-  const selected = deduplicateArtifacts(
-    [
-      ...currentStageCompletionArtifacts(runtime, workItem, stage),
-      ...(await currentStageDraftArtifacts(runtime, workItem, stage, false)),
-    ].filter((artifact) => artifact.repositoryPath === expected),
-  );
-  if (selected.length > 1) throw new TypeError("ambiguous current producing-stage output");
-  return selected[0] ?? null;
+  if (readWorkingTreeFileIfPresent(workItem.repositoryRoot, expected) === null) return null;
+  return currentFileArtifact(runtime, workItem, expected, stage, null);
 };
 
 // One evaluation-local memo and Order catalog eliminate repeated recursive
@@ -858,6 +891,24 @@ const resolveStageConformanceStateWithMemo = async (
   memo: Map<PreSignoffStage, StageConformanceResolution>,
   catalog: OrderAuthorityCatalog,
 ): Promise<StageConformanceResolution> => {
+  if (loadWorkItemDecisions(runtime.database, workItem.id).length !== 0) {
+    const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
+    const output = await currentProducingStageArtifact(runtime, workItem, manifest, stage);
+    const state = await resolveStageContextStateWithMemo(
+      runtime,
+      workItem,
+      stage,
+      materializeArtifacts,
+      memo,
+      catalog,
+      output,
+    );
+    return {
+      context: state.context,
+      outputs: output === null ? [] : [output],
+      staleStage: state.staleStage ?? (output === null ? stage : null),
+    };
+  }
   const runs = listRuns(runtime, workItem.id);
   const latestRun = currentStageConformanceRun(
     workItem,

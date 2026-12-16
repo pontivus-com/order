@@ -5,25 +5,26 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { canonicalJson } from "../../src/core/canonical.ts";
 import type {
+  Approval,
   ArtifactRef,
   Run,
   RunEvent,
-  StageDecision,
+  StageCompletion,
   StageDecisionCommand,
   WorkItem,
+  WorkItemDecision,
   WorkStage,
 } from "../../src/core/contracts.ts";
 import {
   currentProposedStageDecision,
   currentUnacceptedDraftHead,
+  humanStageCompletionOptions,
   proposalEligibilityMatchesCreated,
   type StageRunInteraction,
-  stageAcceptanceIsCurrent,
   stageDecisionInputForCurrent,
   stageDecisionIsAdmitted,
   stageReturnIsAdmitted,
   stageRunInputIsAdmitted,
-  unfinishedAcceptedDecisionForWorkItem,
 } from "../../src/core/stage-admission";
 import type { CurrentAttentionTag } from "../../src/core/workflow-observation";
 import { ActivityComposer } from "./ActivityComposer.tsx";
@@ -88,13 +89,22 @@ const actionFailureDescription = (error: unknown): string =>
       ? error.message
       : String(error);
 
-const DECISION_STAGES = ["R1", "R2", "DESIGN", "PLAN", "R3", "AWAITING_SIGNOFF"] as const;
+const DECISION_STAGES = [
+  "IDEA",
+  "R1",
+  "R2",
+  "DESIGN",
+  "PLAN",
+  "R3",
+  "AWAITING_SIGNOFF",
+  "EXECUTION",
+  "AWAITING_ACCEPTANCE",
+] as const;
 const RETURN_TARGETS = ["R1", "R2", "DESIGN", "PLAN", "R3"] as const;
 
 // One stable current-stage decision region. It stays mounted beside the
-// transcript/composer through polling, publication and internal linked-session
-// replacement. A draft is material, not an exclusive mutation lock: the region
-// merely exposes the genuine alternatives once a typed outcome is proposed.
+// transcript/composer through polling and publication. The human selects the
+// completion; the canonical core supplies its exact current reviewed target.
 // Every dispatch carries fresh owner identity and is independently rechecked by
 // the command owner, so a stale view can never authorize a progression.
 export const StageDecisionRegion = ({
@@ -115,9 +125,10 @@ export const StageDecisionRegion = ({
   onRevise,
   footerActions,
   returnOnly = false,
+  approvalId = null,
 }: Readonly<{
   workItem: WorkItem;
-  run: Run;
+  run: Run | null;
   runs: readonly Run[];
   events: readonly RunEvent[];
   allEvents: readonly RunEvent[];
@@ -134,17 +145,28 @@ export const StageDecisionRegion = ({
   /** Already-owned compact sibling controls (Cancel/local state action) shown in the same action row. */
   footerActions?: ReactNode;
   returnOnly?: boolean;
+  approvalId?: Approval["id"] | null;
 }>) => {
   const queryClient = useQueryClient();
   const [returnOpen, setReturnOpen] = useState(false);
   const [returnTo, setReturnTo] = useState<(typeof RETURN_TARGETS)[number] | "">("");
   const [reason, setReason] = useState("");
+  const [completionSelection, setCompletionSelection] = useState<StageCompletion | null>(null);
+  const [reviewedTarget, setReviewedTarget] = useState("");
   const [regionError, setRegionError] = useState<string | null>(null);
   const [failedDecision, setFailedDecision] = useState<StageDecisionCommand | null>(null);
+  const decisionsQuery = useQuery({
+    queryKey: workbenchQueryKeys.workItemDecisions(workItem.id),
+    queryFn: () => api.listWorkItemDecisions(workItem.id),
+    retry: false,
+    refetchInterval: 1000,
+  });
+  const decisions = decisionsQuery.data ?? [];
+  const decisionSequence = decisions.at(-1)?.sequence ?? 0;
 
   const expectedStage = DECISION_STAGES.find((candidate) => candidate === workItem.stage) ?? null;
   const latestSequence = events.reduce((maximum, event) => Math.max(maximum, event.sequence), 0);
-  const recordedDecision = events.findLast((event) => event.event.tag === "STAGE_DECISION_RECORDED") ?? null;
+  const recordedDecision = decisions.findLast((event) => event.event.owningStage === workItem.stage) ?? null;
   const stageDecisionInput = stageDecisionInputForCurrent(
     workItem,
     run,
@@ -153,45 +175,54 @@ export const StageDecisionRegion = ({
     artifacts,
     currentArtifactRefId,
     reachedStages,
+    decisions,
   );
-  // The same canonical proposed decision drives both current attention and
-  // the actual consent control; no browser-local outcome/target inference.
+  const completionOptions = humanStageCompletionOptions(workItem);
+  const selectedCompletion =
+    completionOptions.find((completion) => canonicalJson(completion) === canonicalJson(completionSelection)) ?? null;
   const proposedDecision = (() => {
     try {
-      return stageDecisionInput === null ? null : currentProposedStageDecision(stageDecisionInput);
+      return stageDecisionInput === null || selectedCompletion === null
+        ? null
+        : currentProposedStageDecision(stageDecisionInput, selectedCompletion);
     } catch {
       // Incomplete or incoherent history cannot authorize consent.
       return null;
     }
   })();
-  const activeProposed =
-    proposedDecision === null ? null : (events.find((event) => event.id === proposedDecision.outcomeEventId) ?? null);
   const target = proposedDecision?.target ?? null;
   const currentProposalId = target?.tag === "PROPOSAL" ? target.proposalEventId : null;
+  const reviewedTargetIdentity =
+    target === null
+      ? ""
+      : canonicalJson({
+          target,
+          stage: workItem.stage,
+          sourceSha256: workItem.sourceSha256,
+          decisionSequence,
+        });
 
   // The same pure decision input governs current attention and this
   // consent/Return surface; only the command owner performs effects.
-  const isCurrent = run.id === currentRunId && expectedStage !== null;
-  const settled = currentInteraction?.tag === "OPEN";
+  const isCurrent = (run?.id ?? null) === currentRunId && expectedStage !== null && decisionsQuery.isSuccess;
   const canDecide =
     !returnOnly &&
     isCurrent &&
-    settled &&
+    currentInteraction?.tag !== "PROCESSING" &&
     !mutationsDisabled &&
-    currentAttention !== "CONVERGING" &&
     currentAttention !== "MUTATION_CONFLICT";
   const proposalProof = useQuery({
-    queryKey: workbenchQueryKeys.proposalEligibility(currentProposalId, run.id, latestSequence),
+    queryKey: workbenchQueryKeys.proposalEligibility(currentProposalId, run?.id ?? null, latestSequence),
     queryFn: () => {
-      if (currentProposalId === null) throw new TypeError("current proposal is unavailable");
+      if (currentProposalId === null || run === null) throw new TypeError("current proposal is unavailable");
       return api.observeProposalAdoptionEligibility(currentProposalId, run.id, latestSequence);
     },
-    enabled: canDecide && proposedDecision !== null && target?.tag === "PROPOSAL",
+    enabled: canDecide && run !== null && proposedDecision !== null && target?.tag === "PROPOSAL",
     retry: false,
     refetchInterval: 1000,
   });
   let canAccept = false;
-  if (canDecide && proposedDecision !== null) {
+  if (canDecide && proposedDecision !== null && reviewedTarget === reviewedTargetIdentity) {
     canAccept =
       proposedDecision.target.tag === "ARTIFACT" ||
       (proposalProof.isSuccess &&
@@ -209,54 +240,49 @@ export const StageDecisionRegion = ({
     }
   });
   const canReturn =
-    isCurrent &&
-    !mutationsDisabled &&
-    currentAttention !== "CONVERGING" &&
-    currentAttention !== "MUTATION_CONFLICT" &&
-    returnOptions.length > 0;
+    isCurrent && !mutationsDisabled && currentAttention !== "MUTATION_CONFLICT" && returnOptions.length > 0;
 
-  const receiptKey = workbenchQueryKeys.stageDecision(workItem.id, workItem.stage, run.id, latestSequence);
-  const receipt = queryClient.getQueryData<RunEvent>(receiptKey);
+  const receipt = recordedDecision;
   const acceptedReceipt =
     receipt?.event.tag === "STAGE_DECISION_RECORDED" && receipt.event.decision.tag === "ACCEPT" ? receipt : null;
   const returnReceipt =
     receipt?.event.tag === "STAGE_DECISION_RECORDED" && receipt.event.decision.tag === "RETURN" ? receipt : null;
   // A response may be lost after SQLite committed ACCEPT/RETURN. Only the
-  // exact later RunEvent can discharge the transport error; never retry consent
+  // exact WorkItem receipt can discharge the transport error; never retry consent
   // or infer a decision from an aborted request or a different attempt.
   const failedDecisionPersisted =
     failedDecision !== null &&
-    events.some(
+    decisions.some(
       (event) =>
-        event.runId === failedDecision.expectedRunId &&
-        event.sequence > failedDecision.expectedRunEventSequence &&
+        event.sequence === failedDecision.expectedDecisionSequence + 1 &&
+        event.sourceSha256 === failedDecision.expectedSourceSha256 &&
         event.event.tag === "STAGE_DECISION_RECORDED" &&
         event.event.owningStage === failedDecision.expectedStage &&
         canonicalJson(event.event.decision) === canonicalJson(failedDecision.decision),
     );
 
   const dispatch = useMutation({
-    mutationFn: async (decision: StageDecision) => {
+    mutationFn: async (decision: StageDecisionCommand["decision"]) => {
       if (
         expectedStage === null ||
         stageDecisionInput === null ||
-        (decision.tag === "ACCEPT" ? !canDecide : !canReturn)
+        (decision.tag === "RETURN" ? !canReturn : !canDecide)
       )
         throw new TypeError("stage decision is not current");
       if (decision.tag === "ACCEPT" && (!canAccept || proposedDecision === null))
-        throw new TypeError("no current reviewed outcome and target");
+        throw new TypeError("select a completion and current reviewed document");
       if (
         decision.tag === "RETURN" &&
         (!canReturn || !returnOptions.includes(decision.returnTo) || decision.reason.trim().length === 0)
       )
         throw new TypeError("return owner or reason is not current");
-      // A's pure admission owns the exact owner/run/sequence/outcome/target and
+      // The core owns the exact owner/run/sequence/completion/target and
       // reached-owner checks. Fail closed on incoherent observations.
       try {
         const admitted =
-          decision.tag === "ACCEPT"
-            ? stageDecisionIsAdmitted(stageDecisionInput, decision)
-            : stageReturnIsAdmitted(stageDecisionInput, decision);
+          decision.tag === "RETURN"
+            ? stageReturnIsAdmitted(stageDecisionInput, decision)
+            : stageDecisionIsAdmitted(stageDecisionInput, decision);
         if (!admitted) throw new TypeError("stage decision is no longer admitted");
       } catch (error) {
         if (error instanceof TypeError && error.message === "stage decision is no longer admitted") throw error;
@@ -265,17 +291,26 @@ export const StageDecisionRegion = ({
       // Re-read the exact Run history at dispatch time. A poll that advanced
       // the sequence invalidates this proof; no stale view may submit a
       // decision that was reviewed against an earlier turn.
-      const fresh = queryClient.getQueryData<readonly RunEvent[]>(workbenchQueryKeys.runEvents(run.id));
+      const fresh = queryClient.getQueryData<readonly RunEvent[]>(workbenchQueryKeys.runEvents(run?.id ?? null));
       const freshSequence =
         fresh === undefined ? latestSequence : fresh.reduce((maximum, event) => Math.max(maximum, event.sequence), 0);
       if (freshSequence !== latestSequence) throw new TypeError("stage proof changed before submission");
+      const freshDecisions = queryClient.getQueryData<readonly WorkItemDecision[]>(
+        workbenchQueryKeys.workItemDecisions(workItem.id),
+      );
+      if ((freshDecisions?.at(-1)?.sequence ?? 0) !== decisionSequence)
+        throw new TypeError("human phase decision changed before submission");
       const command: StageDecisionCommand = {
         expectedStage,
-        expectedRunId: run.id,
+        expectedDecisionSequence: decisionSequence,
+        expectedSourceSha256: workItem.sourceSha256,
+        expectedApprovalId: approvalId,
+        expectedRunId: run?.id ?? null,
         expectedRunEventSequence: latestSequence,
         decision,
       };
       if (decision.tag === "ACCEPT" && decision.target.tag === "PROPOSAL") {
+        if (run === null) throw new TypeError("proposal Run is unavailable");
         const created = allEvents.find((event) => event.id === currentProposalId);
         const observed = await api.observeProposalAdoptionEligibility(
           decision.target.proposalEventId,
@@ -287,7 +322,10 @@ export const StageDecisionRegion = ({
       return api.submitStageDecision(workItem.id, command);
     },
     onSuccess: async (event, decision) => {
-      queryClient.setQueryData(receiptKey, event);
+      queryClient.setQueryData<readonly WorkItemDecision[]>(
+        workbenchQueryKeys.workItemDecisions(workItem.id),
+        (current) => (current?.some((prior) => prior.id === event.id) ? current : [...(current ?? []), event]),
+      );
       setRegionError(null);
       setFailedDecision(null);
       if (decision.tag === "RETURN") {
@@ -295,7 +333,7 @@ export const StageDecisionRegion = ({
         setReturnTo("");
         setReason("");
       }
-      await onMutationRefresh(event);
+      await onMutationRefresh();
     },
     onError: async (error, decision) => {
       onMutationError?.(error);
@@ -304,7 +342,10 @@ export const StageDecisionRegion = ({
           ? null
           : {
               expectedStage,
-              expectedRunId: run.id,
+              expectedDecisionSequence: decisionSequence,
+              expectedSourceSha256: workItem.sourceSha256,
+              expectedApprovalId: approvalId,
+              expectedRunId: run?.id ?? null,
               expectedRunEventSequence: latestSequence,
               decision,
             },
@@ -314,57 +355,65 @@ export const StageDecisionRegion = ({
     },
   });
 
-  const proposedLabel =
-    activeProposed?.event.tag === "STAGE_OUTCOME_PROPOSED"
-      ? stageCompletionProductLabel(activeProposed.event.completion)
-      : null;
-  // A's canonical acceptance-currentness predicate owns whether a recorded
-  // ACCEPT still authorizes progression. A later draft, question or competing
-  // decision invalidates the earlier consent; the browser only projects it.
-  const acceptedOutcomeId =
-    recordedDecision?.event.tag === "STAGE_DECISION_RECORDED" && recordedDecision.event.decision.tag === "ACCEPT"
-      ? recordedDecision.event.decision.outcomeEventId
-      : null;
-  const acceptedOutcome =
-    acceptedOutcomeId === null ? undefined : events.find((event) => event.id === acceptedOutcomeId);
-  const acceptanceCurrent =
-    acceptedOutcome?.event.tag === "STAGE_OUTCOME_PROPOSED"
-      ? stageAcceptanceIsCurrent(events, acceptedOutcome.event.completion)
-      : false;
-  let acceptedConformancePending = false;
-  try {
-    acceptedConformancePending = unfinishedAcceptedDecisionForWorkItem(workItem, runs, allEvents) !== null;
-  } catch {
-    // An incoherent accepted lineage cannot become a browser-authorized action.
-  }
-  const recordedLabel = acceptedConformancePending
-    ? "Stage accepted · conformance pending"
-    : acceptanceCurrent
-      ? "Stage accepted · progressing internally"
-      : null;
-
-  // One concise state/action row owns the current status, only the decision
-  // controls that are admissible now, and the already-owned Cancel / local
-  // action. A proposed outcome remains visible while its eligibility settles;
-  // with no admitted outcome there is no strip of disabled decision buttons.
+  const targetLabel =
+    target?.tag === "ARTIFACT"
+      ? (artifacts.find((artifact) => artifact.id === target.artifactRefId)?.repositoryPath ?? target.artifactRefId)
+      : target?.tag === "PROPOSAL"
+        ? (() => {
+            const proposal = allEvents.find((event) => event.id === target.proposalEventId);
+            return proposal?.event.tag === "ARTIFACT_PROPOSAL_CREATED"
+              ? proposal.event.targetPath
+              : target.proposalEventId;
+          })()
+        : null;
   const status =
-    returnOnly || proposedLabel === null ? null : (
+    returnOnly || target === null ? null : (
       <span data-testid="stage-decision-outcome">
-        Proposed outcome: <strong>{proposedLabel}</strong>
-        {target === null ? " · target resolving" : null}
+        Reviewed {target.tag === "PROPOSAL" ? "proposal" : "document"}: {targetLabel}
       </span>
     );
   const receiptStatus =
     acceptedReceipt !== null ? (
-      <WorkbenchStatus tone="success" label={recordedLabel ?? "Stage accepted · conformance pending"} />
+      <WorkbenchStatus tone="success" label="Advance recorded" />
     ) : returnReceipt !== null ? (
       <WorkbenchStatus tone="warning" label="Return recorded" />
-    ) : recordedLabel !== null ? (
-      <WorkbenchStatus tone="success" label={recordedLabel} />
+    ) : recordedDecision !== null ? (
+      <WorkbenchStatus tone="neutral" label="Stage decision recorded" />
     ) : null;
 
   return (
     <div className="order-stage-decision" data-testid="stage-decision-region">
+      {returnOnly || completionOptions.length === 0 ? null : (
+        <Selector
+          label="Your phase decision"
+          width="100%"
+          value={selectedCompletion === null ? "" : canonicalJson(selectedCompletion)}
+          isDisabled={dispatch.isPending || !canDecide}
+          onChange={(value) =>
+            setCompletionSelection(completionOptions.find((completion) => canonicalJson(completion) === value) ?? null)
+          }
+          options={[
+            { value: "", label: "Select your decision" },
+            ...completionOptions.map((completion) => ({
+              value: canonicalJson(completion),
+              label: stageCompletionProductLabel(completion),
+            })),
+          ]}
+        />
+      )}
+      {returnOnly || target === null ? null : (
+        <Selector
+          label="Reviewed material"
+          width="100%"
+          value={reviewedTarget === reviewedTargetIdentity ? reviewedTarget : ""}
+          isDisabled={!canDecide || dispatch.isPending}
+          onChange={setReviewedTarget}
+          options={[
+            { value: "", label: "Select the material you reviewed" },
+            { value: reviewedTargetIdentity, label: targetLabel ?? "Current material" },
+          ]}
+        />
+      )}
       <div className="order-inline-actions" data-testid="stage-decision-actions">
         {status === null && receiptStatus === null ? null : (
           <div className="order-stage-decision-status">
@@ -372,19 +421,28 @@ export const StageDecisionRegion = ({
             {receiptStatus}
           </div>
         )}
-        {returnOnly || proposedDecision === null ? null : (
+        {!returnOnly && expectedStage === "IDEA" ? (
           <WorkbenchAction
-            label="Accept and continue"
+            label="Begin Research"
+            tone="primary"
+            loading={dispatch.isPending}
+            disabled={!canDecide || dispatch.isPending}
+            onClick={() => dispatch.mutate({ tag: "START_RESEARCH" })}
+          />
+        ) : null}
+        {returnOnly || completionOptions.length === 0 ? null : (
+          <WorkbenchAction
+            label="Advance"
             testId="stage-decision-accept"
             tone="primary"
             loading={dispatch.isPending}
-            disabled={!canAccept || dispatch.isPending || acceptedReceipt !== null}
+            disabled={!canAccept || dispatch.isPending}
             onClick={() => {
-              dispatch.mutate(proposedDecision);
+              if (proposedDecision !== null) dispatch.mutate(proposedDecision);
             }}
           />
         )}
-        {!returnOnly && onRevise !== undefined && canDecide && proposedDecision !== null && !dispatch.isPending ? (
+        {!returnOnly && onRevise !== undefined && canDecide && !dispatch.isPending ? (
           <WorkbenchAction
             label="Request revision"
             testId="stage-decision-revise"
@@ -455,6 +513,21 @@ export const StageDecisionRegion = ({
       {regionError === null || failedDecisionPersisted ? null : (
         <WorkbenchNotice tone="danger" title="Stage decision could not be recorded" description={regionError} />
       )}
+      {decisionsQuery.isError ? (
+        <WorkbenchNotice
+          tone="danger"
+          title="Phase decision history unavailable"
+          description={actionFailureDescription(decisionsQuery.error)}
+          action={
+            <WorkbenchAction
+              label="Retry phase history"
+              onClick={() => {
+                void decisionsQuery.refetch();
+              }}
+            />
+          }
+        />
+      ) : null}
     </div>
   );
 };
@@ -480,6 +553,7 @@ const proposedSourceBody = (events: readonly RunEvent[]): string | null => {
 
 export const StageRunMaterial = ({
   workItem,
+  decisions = [],
   reachedStages,
   stage,
   runs,
@@ -498,6 +572,7 @@ export const StageRunMaterial = ({
   activityDraft,
   onActivityDraftChange,
   mutationsDisabled = false,
+  decisionMutationsDisabled = mutationsDisabled,
   onRequiredInputFocused,
   onSelectedRunChange,
   onOpenEvidence,
@@ -510,6 +585,7 @@ export const StageRunMaterial = ({
   onMutationError,
 }: Readonly<{
   workItem?: WorkItem;
+  decisions?: readonly WorkItemDecision[];
   reachedStages?: ReadonlySet<WorkStage>;
   stage: PreSignoffStage;
   runs: readonly Run[];
@@ -526,6 +602,7 @@ export const StageRunMaterial = ({
   stateNotice?: ReactNode;
   stateAction?: ReactNode;
   mutationsDisabled?: boolean;
+  decisionMutationsDisabled?: boolean;
   activityDraft: ActivityDraft | null;
   onActivityDraftChange: ActivityDraftUpdate;
   onRequiredInputFocused: (eventId: RunEvent["id"]) => void;
@@ -584,6 +661,19 @@ export const StageRunMaterial = ({
     (left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id),
   );
   const selectedIsCurrent = selectedRun.id === currentRunId;
+  const currentDecisionInput =
+    selectedIsCurrent && workItem !== undefined
+      ? stageDecisionInputForCurrent(
+          workItem,
+          selectedRun,
+          runs,
+          runEvents,
+          artifacts ?? [],
+          currentArtifactRefId ?? null,
+          reachedStages ?? [],
+          decisions,
+        )
+      : null;
   const interaction = selectedIsCurrent ? currentInteraction : null;
   const pending =
     interaction?.tag === "REQUIRED_INPUT"
@@ -606,12 +696,8 @@ export const StageRunMaterial = ({
     interaction !== null &&
     currentAttention !== "CONVERGING" &&
     currentAttention !== "MUTATION_CONFLICT" &&
-    stageRunInputIsAdmitted(selectedRun, events, pending?.id ?? null, {
-      workItemId: selectedRun.workItemId,
-      stage,
-      runs,
-      events: runEvents,
-    });
+    currentDecisionInput !== null &&
+    stageRunInputIsAdmitted(selectedRun, events, pending?.id ?? null, currentDecisionInput.draftInput);
   const composerStateLabel =
     interaction?.tag === "PROCESSING"
       ? "Order is working on the current turn. Your unsent text stays here."
@@ -626,14 +712,9 @@ export const StageRunMaterial = ({
   // One current working draft is material beside the dialogue, not an
   // exclusive Review screen. Superseded revisions remain inspection history.
   let draftEvent: RunEvent | null = null;
-  if (workItem !== undefined && selectedIsCurrent) {
+  if (currentDecisionInput !== null) {
     try {
-      const head = currentUnacceptedDraftHead({
-        workItemId: workItem.id,
-        stage,
-        runs,
-        events: [...runEvents].sort((left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id)),
-      });
+      const head = currentUnacceptedDraftHead(currentDecisionInput.draftInput);
       if (head !== null) draftEvent = head.proposal;
     } catch {
       /* an incoherent history has no current draft */
@@ -777,10 +858,10 @@ export const StageRunMaterial = ({
         currentRunId={currentRunId}
         currentInteraction={interaction}
         currentAttention={currentAttention}
-        mutationsDisabled={mutationsDisabled}
+        mutationsDisabled={decisionMutationsDisabled}
         onMutationRefresh={onMutationRefresh}
         onMutationError={onMutationError}
-        onRevise={() => setComposerFocusToken((token) => token + 1)}
+        onRevise={canReply ? () => setComposerFocusToken((token) => token + 1) : undefined}
         footerActions={stateAction === undefined && cancelAction === null ? undefined : footerActions}
       />
     ) : null;

@@ -15,7 +15,7 @@ const artifactId = "artifact_00000000-0000-4000-8000-000000000001", time = "2026
 const oldHash = `sha256:${"0".repeat(64)}`, metadata = { formatVersion: 1, id: workId, projectId: "fixture", concernIds: [], schemaId: "change-v2" } as const;
 const fixtures: { root: string; database: Database }[] = [];
 afterEach(() => { for (const { root, database } of fixtures.splice(0)) { database.close(); rmSync(root, { recursive: true, force: true }); } });
-const fixture = (stage: WorkStage, role: ArtifactRole = "R1", active = false, extra: readonly RunEventPayload[] = [], waiting = false, held = false) => {
+const fixture = (stage: WorkStage, role: ArtifactRole = "R1", active = false, extra: readonly RunEventPayload[] = [], waiting = false, held = false, noRun = false) => {
   const root = mkdtempSync(join(tmpdir(), "order-save-")), repositoryRoot = join(root, "project");
   const database = new Database(":memory:"); initializeSchema(database); fixtures.push({ root, database });
   if (Bun.spawnSync(["git", "init", "-q", repositoryRoot]).exitCode !== 0) throw new Error("fixture Git init failed");
@@ -30,7 +30,7 @@ const fixture = (stage: WorkStage, role: ArtifactRole = "R1", active = false, ex
   storeWorkItem(database, item);
   const run = RunSchema.parse({ id: runId, workItemId: workId, executionTaskId: null, stage: ["R1", "R2", "DESIGN", "PLAN", "R3"].includes(stage) ? stage : "R1",
     mode: "INTERACTIVE", role: "STAGE", triggerEventId: null, status: active ? waiting ? "WAITING_FOR_INPUT" : "RUNNING" : "CANCELLED", attempt: 1, baselineCommit, contextHash: oldHash, providerSessionId: null, terminalClassification: null, startedAt: time, endedAt: active ? null : time });
-  if (stage !== "IDEA") {
+  if (stage !== "IDEA" && !noRun) {
     storeRun(database, run);
     storeRunEvent(database, RunEventSchema.parse({ id: "event_00000000-0000-4000-8000-000000000001", runId, sequence: 1, occurredAt: time, event: { tag: "STAGE_STARTED", stage: run.stage, mode: "INTERACTIVE", contextHash: oldHash } }));
     storeRunEvent(database, RunEventSchema.parse({ id: "event_00000000-0000-4000-8000-000000000002", runId, sequence: 2, occurredAt: time, event: { tag: "AGENT_MESSAGE_FINAL", text: "Review this material", evidence: [] } }));
@@ -40,7 +40,7 @@ const fixture = (stage: WorkStage, role: ArtifactRole = "R1", active = false, ex
   const artifact = ArtifactRefSchema.parse({ id: artifactId, workItemId: workId, repositoryPath: `docs/order/work-items/${workId}/${names[role as keyof typeof names] ?? "governance.md"}`,
     role, authorityLayer: role === "GOVERNANCE" ? "P1" : null, sha256: sha256Text("Original material\n"), gitCommit: null });
   const target = join(repositoryRoot, artifact.repositoryPath); writeFileSync(target, "Original material\n"); storeArtifact(database, artifact);
-  if (stage !== "IDEA" && ["R1", "R2", "DESIGN", "PLAN"].includes(role) && role !== run.stage) storeRun(database, RunSchema.parse({ ...run, id: "run_00000000-0000-4000-8000-000000000002", stage: role, status: "CANCELLED", endedAt: time }));
+  if (stage !== "IDEA" && !noRun && ["R1", "R2", "DESIGN", "PLAN"].includes(role) && role !== run.stage) storeRun(database, RunSchema.parse({ ...run, id: "run_00000000-0000-4000-8000-000000000002", stage: role, status: "CANCELLED", endedAt: time }));
   const runtime = createCoordinatorRuntime(database, join(root, "state"), { PATH: process.env.PATH }, { version: 5, repositoryRoots: [repositoryRoot], projectReferences: [] });
   const fence = { expectedStage: run.stage as "R1" | "R2" | "DESIGN" | "PLAN", expectedRunId: runId, expectedRunEventSequence: 2, discardProposalEventId: null };
   return { root, runtime, database, item, run, artifact, source, markdown, target, fence };
@@ -64,9 +64,9 @@ test("LC-W01 source Save distinguishes changed unchanged and stale bytes", async
 });
 
 test("LC-W02 artifact Save returns its reached editable owner", async () => {
-  for (const owner of ["R1", "R2", "DESIGN", "PLAN", "R3"] as const) {
-    const f = fixture(owner === "R3" ? "R3" : "PLAN", owner, true);
-    expect(await saveArtifactContent(f.runtime, artifactId, { expectedSha256: f.artifact.sha256, markdown: "Changed material\n", ...f.fence })).toEqual({ tag: "UPDATED", sha256: sha256Text("Changed material\n") });
+  for (const owner of ["R1", "R2", "DESIGN", "PLAN", "R3"] as const) for (const noRun of [false, true]) {
+    const f = fixture(owner === "R3" ? "R3" : "PLAN", owner, true, [], false, false, noRun);
+    expect(await saveArtifactContent(f.runtime, artifactId, { expectedSha256: f.artifact.sha256, markdown: "Changed material\n", ...(noRun ? {} : f.fence) })).toEqual({ tag: "UPDATED", sha256: sha256Text("Changed material\n") });
     expect(readFileSync(f.target, "utf8")).toBe("Changed material\n");
     expect(loadWorkItem(f.database, workId)).toMatchObject({ stage: f.item.stage, status: "ACTIVE" });
     expect(loadRunEvents(f.database, runId).filter(({ event }) => event.tag === "STAGE_ENTRY_RECORDED" || event.tag === "STAGE_CONTINUATION_HELD")).toEqual([]);

@@ -498,9 +498,9 @@ const providerOutputContract = (projection: ProviderOutputProjection): string =>
     projection.role === "STAGE"
       ? [
           "STAGE turn grammar: return a non-empty batch with at most one AGENT_MESSAGE_FINAL, HUMAN_INPUT_REQUESTED, STAGE_OUTCOME_PROPOSED, STAGE_BLOCKED, STAGE_COMPLETED, and lifecycle ARTIFACT_PROPOSAL_CREATED.",
-          "HUMAN_INPUT_REQUESTED, STAGE_BLOCKED, STAGE_OUTCOME_PROPOSED, and STAGE_COMPLETED are mutually exclusive controlling events; each occurs at most once.",
-          "STAGE_OUTCOME_PROPOSED carries only { completion }, the StageCompletion allowed by the owning stage and pinned schema. It is nonterminal: propose the intended outcome here; do not self-promote to STAGE_COMPLETED on an ordinary authoring turn.",
-          "STAGE_COMPLETED is admissible only on the internally entitled conformance turn after an exact human ACCEPT, with matching accepted outcome and output; a provider assertion never authorizes completion.",
+          "HUMAN_INPUT_REQUESTED, STAGE_BLOCKED, STAGE_OUTCOME_PROPOSED, and STAGE_COMPLETED each occur at most once and cannot share a batch.",
+          "STAGE_OUTCOME_PROPOSED, STAGE_COMPLETED and STAGE_BLOCKED are advice only. They never select a phase, complete the WorkItem, block human authoring or authorize another AI Run. Only an explicit human command controls authoring phases and final approval.",
+          "Provide useful analysis, drafts and questions within the phase selected by the human. State uncertainty and recommended changes without treating your assessment as a decision or a mandatory conformance verdict.",
           "ARTIFACT_PROPOSAL_CREATED is a working draft, not a turn lock: it may accompany HUMAN_INPUT_REQUESTED or STAGE_OUTCOME_PROPOSED, never STAGE_BLOCKED or STAGE_COMPLETED.",
           "ARTIFACT_PROPOSAL_CREATED carries supersedesProposalEventId = null for the first draft, or the exact current unaccepted head event id for a replacement; each replacement is a complete diff against the same proved base, not a patch chain.",
           "A non-controlling turn and a STAGE_OUTCOME_PROPOSED each require exactly one non-blank AGENT_MESSAGE_FINAL stating the rationale. STAGE_COMPLETED also requires exactly one non-blank AGENT_MESSAGE_FINAL explaining the stage-owned disposition of the selected inputs and exact offered output. HUMAN_INPUT_REQUESTED is itself the conversational anchor; STAGE_BLOCKED does not require an agent message.",

@@ -2,7 +2,7 @@
 
 **Status:** Design baseline
 **Canonical concern ID:** `GW-DOC-WORK-LIFECYCLE`  
-**Versioned concern ID:** `GW-DOC-WORK-LIFECYCLE-V2`  
+**Versioned concern ID:** `GW-DOC-WORK-LIFECYCLE-V3`
 
 ## 1. Principle
 
@@ -14,7 +14,7 @@ The pre-execution pipeline is therefore intentionally more rigorous than the exe
 
 All packages must satisfy the [GW-DOC-SPECIFICATION-STANDARD](specification-standard.md), every agent stage is governed by [GW-DOC-LIFECYCLE-CONTEXT](lifecycle-context.md), and execution cannot reach `CANDIDATE_DONE` except through the [GW-DOC-VALIDATION-STANDARD-V1](validation-standard.md).
 
-No lifecycle transition is valid merely because the producing agent finished or issued a verdict. Each R1/R2/DESIGN/PLAN/R3 stage requires explicit human acceptance of exact output and an admissible typed outcome, followed by current conformance against higher authority. For `CHANGE` and `DEFECT`, R1 findings about disproval, duplication or existing satisfaction are evidence for the operator, not a terminal workflow choice: a provider must not admit a new dismissal completion, and human acceptance of such a proposed dismissal cannot close the WorkItem. The operator may request revision, proceed through conformant accepted output, return where admitted, or explicitly archive. Order internally admits only the lawful successor; exact sign-off remains separate.
+Before implementation, the human owns authoring and every phase decision from IDEA through final approval. Explicit human commands select Research, accept reviewed material and a typed outcome, return to an earlier reached phase, request assistance or archive. AI chat, drafts, assessments, semantic objections, conformance findings, document edits and restart do not choose a phase or create execution authority. An AI Run is optional assistance, never a prerequisite or receipt owner for a human decision. Exact identity, reviewed-byte, concurrent-effect and publication-custody checks protect the requested action; they do not grant a model a substantive veto. For `CHANGE`/`DEFECT`, the human may advance R1 with `CONFIRMED`, revise, return or archive; kind-valid analysis closure remains explicit human action. Final approval of the exact executable package alone starts automated implementation and QA. `GW-DOC-CANONICAL-CONTRACTS` owns command, receipt and persistence details.
 
 ## 2. Canonical stages
 
@@ -48,7 +48,7 @@ R1 completion values are kind-gated by the pinned WorkItem schema under `GW-DOC-
 
 For `CHANGE` and `DEFECT`:
 
-- the only newly admissible successful R1 completion is `CONFIRMED`, which requires exact human acceptance and conformance to progress to R2;
+- the only newly admissible successful R1 completion is the human-selected `CONFIRMED`, which advances to R2;
 - findings that the original claim appears disproven, duplicate or already satisfied belong in the R1 evidence and human dialogue. They do **not** authorize a new `DISPROVEN`, `DUPLICATE` or `ALREADY_SATISFIED` terminal completion or an agent-selected decision to abandon the WorkItem. The operator retains the existing revision, lawful return and explicit archive controls. Previously recorded completions retain their original historical meaning.
 
 For `INVESTIGATION`:
@@ -88,7 +88,7 @@ It closes:
 
 The acceptance criteria established here are later consumed by readiness and verification. Implementation may not rewrite them to fit the resulting code.
 
-R2 promotion is governed by [GW-DOC-LIFECYCLE-CONTEXT](lifecycle-context.md). Missing required product intent is not resolved by agent invention.
+R2 assessment obligations are governed by `GW-DOC-LIFECYCLE-CONTEXT`. Missing product intent is exposed to the human and never resolved by agent invention.
 
 ### DESIGN
 
@@ -113,7 +113,7 @@ It establishes, as applicable:
 
 An implementation worker must not be required to choose among material architectural alternatives.
 
-The design must satisfy the target project's applicable governance and the [GW-DOC-MINIMUM-CHANGE-V1](../governance/minimum-change.md). Design promotion is governed by [GW-DOC-LIFECYCLE-CONTEXT](lifecycle-context.md).
+The design must satisfy the target project's applicable governance and `GW-DOC-MINIMUM-CHANGE-V1`. Its assessment obligations are governed by `GW-DOC-LIFECYCLE-CONTEXT`.
 
 ### PLAN
 
@@ -141,7 +141,7 @@ A plan task without an upstream justification is presumed scope creep.
 
 A requirement without plan coverage means the implementation is incomplete.
 
-The plan also records the expected semantic change surface and required validation gates. Plan promotion is governed by [GW-DOC-LIFECYCLE-CONTEXT](lifecycle-context.md).
+The plan also records the expected semantic change surface and required validation gates. Its assessment obligations are governed by `GW-DOC-LIFECYCLE-CONTEXT`.
 
 ### R3 — Readiness Review
 
@@ -149,7 +149,7 @@ Question:
 
 > Can an implementation worker execute this package correctly without making a material interpretation or design decision?
 
-R3 is an independent adversarial review. It treats R1, R2, Design, and Plan as untrusted.
+R3 is human-owned readiness review. The human may request an independent adversarial assessment of R1, R2, Design and Plan; that assessment is evidence for the human's decision, not phase authority or a mandatory AI turn.
 
 R3 verifies at least:
 
@@ -172,16 +172,13 @@ The final adversarial question is:
 
 > What could still make this fail in production, violate a binding contract, force the implementer to guess, or cause unnecessary code/architecture to be introduced?
 
-R3 outcomes:
+Human readiness actions:
 
 - `READY_FOR_SIGNOFF`;
-- `RETURN_TO_RESEARCH`;
-- `RETURN_TO_REQUIREMENTS`;
-- `RETURN_TO_DESIGN`;
-- `RETURN_TO_PLAN`;
-- `BLOCKED`.
+- explicit Return to an earlier reached authoring phase;
+- revise the readiness document or request advisory assessment.
 
-There is no "mostly ready" state.
+Historical readiness verdicts remain evidence. The human's selected action owns progression.
 
 ### 2.1 Canonical lifecycle state-transition model
 
@@ -195,31 +192,31 @@ The state notation below is `STAGE / WorkStatus`. `BLOCKED` is an operational co
                                   |
 IDEA / ACTIVE -- Start Research --> R1 / ACTIVE
                                       |
-                                      | human accepts CONFIRMED + conformance passed
+                                      | human accepts CONFIRMED
                                       v
                                   R2 / ACTIVE
                                       |
-                                      | human accepts requirements + conformance passed
+                                      | human accepts requirements
                                       v
                                  DESIGN / ACTIVE
                                       |
-                                      | human accepts design + conformance passed
+                                      | human accepts design
                                       v
                                   PLAN / ACTIVE
                                       |
-                                      | human accepts plan + conformance passed
+                                      | human accepts plan
                                       v
                                    R3 / ACTIVE
                  +--------------------+---------------------+---------------------+
                  |                    |                     |                     |
- RETURN_TO_RESEARCH       RETURN_TO_REQUIREMENTS     RETURN_TO_DESIGN       RETURN_TO_PLAN
+ human Return to R1       human Return to R2         human Return to DESIGN human Return to PLAN
                  |                    |                     |                     |
                  v                    v                     v                     v
              R1 / ACTIVE          R2 / ACTIVE          DESIGN / ACTIVE        PLAN / ACTIVE
 
                                    R3 / ACTIVE
                                        |
-                                       | READY_FOR_SIGNOFF + conformance passed
+                                       | human selects READY_FOR_SIGNOFF
                                        v
                               AWAITING_SIGNOFF / ACTIVE
                                        |
@@ -234,46 +231,36 @@ IDEA / ACTIVE -- Start Research --> R1 / ACTIVE
                                   |                          | exact independent verification -> COMPLETE / COMPLETE
                                   |<-------------------------+ independently established signed QA correction
                                   |
-                                  +---- classified return to owning upstream stage
-                                        R1 | R2 | DESIGN | PLAN | R3
+                                  +---- actual need for upstream work: pause delivery
+                                        then human selects R1 | R2 | DESIGN | PLAN | R3
 ```
 
-For each R1/R2/DESIGN/PLAN/R3/AWAITING_SIGNOFF owner, a canonical blocker is represented as S / BLOCKED; explicit Resume after resolution restores S / ACTIVE without advancing the stage and continues the entitled operation under GW-DOC-CANONICAL-CONTRACTS §18. EXECUTION follows its current Approval aggregate; AWAITING_ACCEPTANCE uses only its exact hold-consumption transition below, not the generic pre-signoff Resume.
+Before approval, an unavailable AI operation is an attempt/operation diagnostic, not a model judgment blocking human authoring. Retained BLOCKED history remains inspectable; a safe explicit human decision can restore ACTIVE without model approval. EXECUTION and AWAITING_ACCEPTANCE retain their actual signed delivery/QA hold and Resume laws under `GW-DOC-CANONICAL-CONTRACTS`.
 
-A failed or cancelled pre-signoff Run does not advance the WorkItem. Normal continuation, conformance and successor admission are internal. Interrupted accepted work remains recoverable without repeated consent or rewriting history when retained records prove one governing accepted obligation, including redundant consent recorded by an older implementation. Conflicting or unproved ownership remains nonproductive. GW-DOC-CANONICAL-CONTRACTS §§11.1/18/21 owns exact reconciliation, recovery and deliberate independent-attempt admission; abandoned history does not become a linked predecessor.
+A failed, cancelled or completed assistance Run does not select a phase. Recovery may settle exact admitted publication or continue an already requested same-phase operation; it cannot infer another human decision, replay old acceptance into a new phase entry, or start assistance after a signed delivery handback. `GW-DOC-CANONICAL-CONTRACTS` owns exact receipts, history and recovery.
 
 ### 2.2 Cross-step transition closure
 
-The following table is exhaustive for WorkItem-stage changes. A command/event not admitted by a row below does not change lifecycle stage. Same-owner authoring, accepted publication, conformance rejection/clarification, linked replacement and resolved recovery retain the owner unless an independently admitted return applies. An unaccepted draft or required question is not a WorkItem blocker. Each committed transition requiring fresh productive owner entry automatically admits exactly its entitled initial turn, or exposes the actual unresolved prerequisite with exact recovery; apply GW-DOC-CANONICAL-CONTRACTS §§10/18/21 for causal consumption. Routine linked replacement is not a new entry.
+The following table is exhaustive for phase changes. Human commands commit the selected phase directly; they do not request another AI conformance verdict or start assistance in the next phase. Content changes invalidate affected material while preserving the selected phase. Operational failures refuse or pause the actual effect and remain actionable without becoming an AI decision about the human's work. `GW-DOC-CANONICAL-CONTRACTS` owns exact command admission and recovery.
 
 | Current stage | Admitted functional event | Result |
 |---|---|---|
 | IDEA | save/edit Work request only | remain IDEA / ACTIVE |
 | IDEA | explicit Start Research | R1 / ACTIVE |
 | R1/R2/DESIGN/PLAN/R3 | productive turn, draft/revision, proposed outcome or exact required input | remain current / ACTIVE; no promotion |
-| R1/R2/DESIGN/PLAN/R3 | exact human ACCEPT; publication or unchanged-byte proof and conformance pending | remain current / ACTIVE until conformance settles |
-| R1 | human-accepted schema-valid `CONFIRMED` + conformance passed | R2 / ACTIVE; internal initial turn |
-| R1 (`INVESTIGATION`/`AUDIT` only) | human-accepted kind-valid terminal analysis outcome + conformance passed | COMPLETE / COMPLETE with that WorkOutcome; not an authorization to terminate CHANGE/DEFECT |
-| R2 | human-accepted output + conformance passed | DESIGN / ACTIVE; internal initial turn |
-| DESIGN | human-accepted output + conformance passed | PLAN / ACTIVE; internal initial turn |
-| PLAN | human-accepted output + conformance passed | R3 / ACTIVE; internal initial turn |
-| R3 | human-accepted `READY_FOR_SIGNOFF` + conformance passed | AWAITING_SIGNOFF / ACTIVE |
-| R3 | human-accepted conformant `RETURN_TO_RESEARCH` | R1 / ACTIVE; internal initial turn |
-| R3 | human-accepted conformant `RETURN_TO_REQUIREMENTS` | R2 / ACTIVE; internal initial turn |
-| R3 | human-accepted conformant `RETURN_TO_DESIGN` | DESIGN / ACTIVE; internal initial turn |
-| R3 | human-accepted conformant `RETURN_TO_PLAN` | PLAN / ACTIVE; internal initial turn |
-| R1/R2/DESIGN/PLAN/R3 or AWAITING_SIGNOFF | explicit human Return to exact reached earlier owner | that owner / ACTIVE; affected proof invalidated; internal owner admission |
-| any progressed pre-signoff stage or AWAITING_SIGNOFF | accepted Work request mutation/reconciliation changing source authority | R1 / ACTIVE; internal owner admission |
-| R1/R2/DESIGN/PLAN/R3 or AWAITING_SIGNOFF | accepted direct edit of already-reached editable lifecycle artifact | that artifact's owner / ACTIVE; internal owner admission; not stage acceptance |
-| current pre-signoff stage | separate permanent-authority adoption or lifecycle output publication | same owner pending re-resolution (publication alone is not acceptance or promotion), or exact earliest affected owner on proved authority change; internal re-entry if invalidation requires it |
+| R1 | human accepts reviewed material and `CONFIRMED` | R2 / ACTIVE |
+| R1 (`INVESTIGATION`/`AUDIT` only) | human accepts kind-valid terminal analysis outcome | COMPLETE / COMPLETE with that WorkOutcome |
+| R2 | human accepts reviewed material and `ACCEPTED` | DESIGN / ACTIVE |
+| DESIGN | human accepts reviewed material and `ACCEPTED` | PLAN / ACTIVE |
+| PLAN | human accepts reviewed material and `ACCEPTED` | R3 / ACTIVE |
+| R3 | human selects `READY_FOR_SIGNOFF` for reviewed readiness | AWAITING_SIGNOFF / ACTIVE |
+| R1/R2/DESIGN/PLAN/R3 or AWAITING_SIGNOFF | explicit human Return to an earlier reached owner | selected owner / ACTIVE; affected proof invalidated |
+| any pre-signoff stage or AWAITING_SIGNOFF | source/artifact Save, reconciliation, publication or authority drift | preserve selected phase; update bytes/identity and invalidate affected proof |
 | AWAITING_SIGNOFF | inspect/read current or stale package | no transition |
-| R1/R2/DESIGN/PLAN/R3 or AWAITING_SIGNOFF | proved material authority stale under GW-DOC-CANONICAL-CONTRACTS §18 | exact earliest affected owner / ACTIVE after custody settlement; internal re-resolution |
+| R1/R2/DESIGN/PLAN/R3 or AWAITING_SIGNOFF | AI completion, block, recommendation, conformance finding or restart | no phase decision; preserve human control |
 | AWAITING_SIGNOFF | explicit sign-off of exact current package | EXECUTION / ACTIVE |
-| EXECUTION or AWAITING_ACCEPTANCE (ACTIVE or BLOCKED) | independently established `SPEC_INVALID`, reauthorization-requiring `SCOPE_BREACH`, irrecoverable proof or binding no-op challenge | PLAN / ACTIVE; retire old Approval and carry unresolved obligations |
-| EXECUTION or AWAITING_ACCEPTANCE (ACTIVE or BLOCKED) | `GOVERNANCE_BREACH` requiring redesign | DESIGN / ACTIVE |
-| EXECUTION or AWAITING_ACCEPTANCE (ACTIVE or BLOCKED) | `BLOCKED_FOR_REANALYSIS` with exact returnTo | declared R1/R2/DESIGN/PLAN / ACTIVE |
-| EXECUTION or AWAITING_ACCEPTANCE (ACTIVE or BLOCKED) | `APPROVAL_STALE` or proved earlier authority change | earliest changed owner among R1/R2/DESIGN/PLAN/R3 / ACTIVE |
-| EXECUTION or AWAITING_ACCEPTANCE / BLOCKED | exhausted entitlement reauthorization under P6 | PLAN / ACTIVE after effects drain; old Approval retired |
+| EXECUTION or AWAITING_ACCEPTANCE | independently proved need for upstream work, stale approval, irrecoverable proof or exhausted entitlement | retain signed phase / BLOCKED; pause unauthorized delivery and expose findings/recommended owner |
+| EXECUTION or AWAITING_ACCEPTANCE / BLOCKED | explicit human return/reconciliation after exact Approval and effect-drain proof | human-selected reached authoring phase / ACTIVE; no automatic authoring Run; fresh final approval required for delivery |
 | EXECUTION | all approved tasks successful, exact independent all-no-op proof | COMPLETE / COMPLETE / ALREADY_SATISFIED |
 | EXECUTION | all approved tasks successful, at least one CANDIDATE_DONE | AWAITING_ACCEPTANCE / ACTIVE; exact round opened/replaced |
 | AWAITING_ACCEPTANCE / ACTIVE | admitted exact independent QA correction request begins for current member | EXECUTION / ACTIVE; bounded independent replay/review/repair/retest |
@@ -410,7 +397,7 @@ The following are the stable R2/P3 functional requirement identities for the alr
 
 **Required behavior:** work progresses only through the canonical IDEA → R1 → R2 → DESIGN → PLAN → R3 → explicit sign-off → execution lifecycle, with each stage constrained to its own decision boundary.
 
-**Acceptance criterion:** no R1/R2/DESIGN/PLAN/R3 promotion or R1 terminal result without exact human acceptance and conformance; no execution task before an exact package passes R3 and explicit sign-off. Normal successors start internally; invalid/incomplete stages clarify, return or genuinely block.
+**Acceptance criterion:** phase selection, advancement, return and kind-valid analysis closure require the exact human command even when no AI Run exists. Chat, model verdicts, edits, freshness and recovery never supply that command. Explicit final approval alone materializes execution authority; signed implementation, independent correction and QA then run automatically.
 
 **Failure/negative behavior:** conversation, agent completion, or scheduler activity alone must never create execution authority or skip a lifecycle stage.
 

@@ -14,7 +14,7 @@ import { startStageRun, submitStageDecision } from "../src/daemon/stage.ts";
 import { createWorkItemFromSource } from "../src/daemon/work-item-source.ts";
 import { readAgentInstructionsState, writeAgentInstructionsExpected } from "../src/shell/agent-instructions-config.ts";
 import { writeOrderConfig } from "../src/shell/config.ts";
-import { initializeSchema, loadRun, loadRunEvents, loadRunsForWorkItem, loadWorkItem, storeRun, updateWorkItemLifecycle } from "../src/shell/sqlite.ts";
+import { initializeSchema, loadRun, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItemDecisions, storeRun, updateWorkItemLifecycle } from "../src/shell/sqlite.ts";
 
 type Variant = "complete" | "outcome" | "block" | "old-consent";
 const fixtures: { root: string; runtime: CoordinatorRuntime; restore: () => void }[] = [];
@@ -65,8 +65,9 @@ const fixture = async (variant: Variant) => {
   }, { preconnect: () => { throw new Error("Unexpected external preconnect"); } }));
   fixtures.push({ root, runtime, restore: () => network.mockRestore() });
   const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v2", title: "Human control", concernIds: [] }), targetPath = `docs/order/work-items/${item.id}/research.md`;
+  await submitStageDecision(runtime, item.id, { expectedStage: "IDEA", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceSha256: item.sourceSha256, expectedRunId: null, expectedRunEventSequence: 0, decision: { tag: "START_RESEARCH" } });
   writeFileSync(join(project, targetPath), stageTemplateForSchema("change-v2", "R1")!); artifactId = (await currentFileArtifact(runtime, item, targetPath, "R1", null)).id;
-  let run: Run | undefined;
+  let run: Run | undefined, beforeAssistance = 0;
   if (variant === "old-consent") {
     const baselineCommit = Bun.spawnSync(["git", "-C", project, "rev-parse", "HEAD"]).stdout.toString().trim(), time = "2026-12-16T00:00:00.000Z", hash = `sha256:${"0".repeat(64)}`;
     const prior = RunSchema.parse({ id: "run_00000000-0000-4000-8000-000000000001", workItemId: item.id, executionTaskId: null, stage: "R1", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null, status: "COMPLETED", attempt: 1, baselineCommit, contextHash: hash, providerSessionId: null, terminalClassification: null, startedAt: time, endedAt: time }); storeRun(database, prior);
@@ -78,25 +79,25 @@ const fixture = async (variant: Variant) => {
     const requirements = RunSchema.parse({ ...prior, id: "run_00000000-0000-4000-8000-000000000002", stage: "R2", status: "RUNNING", endedAt: null }); storeRun(database, requirements);
     appendRunEvent(runtime, requirements.id, { tag: "STAGE_STARTED", stage: "R2", mode: "INTERACTIVE", contextHash: hash, entryEventId: entry.id, initialEntry: true }); appendRunEvent(runtime, requirements.id, { tag: "AGENT_MESSAGE_FINAL", text: "Human may return to Research", evidence: [] });
     updateWorkItemLifecycle(database, item.id, { stage: "R2", status: "ACTIVE", outcome: null });
-    await submitStageDecision(runtime, item.id, { expectedStage: "R2", expectedRunId: requirements.id, expectedRunEventSequence: 2, decision: { tag: "RETURN", returnTo: "R1", reason: "Human requests a new Research review" } });
-    run = loadRunsForWorkItem(database, item.id).find(value => value.stage === "R1" && value.id !== prior.id);
+    await submitStageDecision(runtime, item.id, { expectedStage: "R2", expectedApprovalId: null, expectedDecisionSequence: 1, expectedSourceSha256: item.sourceSha256, expectedRunId: requirements.id, expectedRunEventSequence: 2, decision: { tag: "RETURN", returnTo: "R1", reason: "Human requests a new Research review" } });
+    beforeAssistance = loadRunsForWorkItem(database, item.id).length; run = await startStageRun(runtime, item.id, { mode: "INTERACTIVE" });
   } else run = await startStageRun(runtime, item.id, { mode: "INTERACTIVE" });
   const deadline = Date.now() + 5_000;
   while (run && stageRunInteraction(loadRun(database, run.id), loadRunEvents(database, run.id)).tag === "PROCESSING" && Date.now() < deadline) await Bun.sleep(5);
-  return { runtime, item, run };
+  return { runtime, item, run, beforeAssistance };
 };
 
 test("LC-B03 conformance settles only the exact accepted output", async () => {
   const observed = [];
   for (const variant of ["complete", "outcome", "block", "old-consent"] as const) {
-    const { runtime, item, run } = await fixture(variant); await stopCoordinatorScheduler(runtime);
+    const { runtime, item, run, beforeAssistance } = await fixture(variant); await stopCoordinatorScheduler(runtime);
     const owner = loadWorkItem(runtime.database, item.id), events = run ? loadRunEvents(runtime.database, run.id) : [];
-    observed.push({ variant, stage: owner.stage, status: owner.status, humanDecisions: events.filter(({ event }) => event.tag === "STAGE_DECISION_RECORDED").length, entries: events.filter(({ event }) => event.tag === "STAGE_ENTRY_RECORDED").length });
+    observed.push({ variant, stage: owner.stage, status: owner.status, humanDecisions: events.filter(({ event }) => event.tag === "STAGE_DECISION_RECORDED").length, receipts: loadWorkItemDecisions(runtime.database, item.id).length, beforeAssistance, entries: events.filter(({ event }) => event.tag === "STAGE_ENTRY_RECORDED").length });
   }
   expect(observed).toEqual([
-    { variant: "complete", stage: "R1", status: "ACTIVE", humanDecisions: 0, entries: 0 },
-    { variant: "outcome", stage: "R1", status: "ACTIVE", humanDecisions: 0, entries: 0 },
-    { variant: "block", stage: "R1", status: "ACTIVE", humanDecisions: 0, entries: 0 },
-    { variant: "old-consent", stage: "R1", status: "ACTIVE", humanDecisions: 0, entries: 0 },
+    { variant: "complete", stage: "R1", status: "ACTIVE", humanDecisions: 0, receipts: 1, beforeAssistance: 0, entries: 0 },
+    { variant: "outcome", stage: "R1", status: "ACTIVE", humanDecisions: 0, receipts: 1, beforeAssistance: 0, entries: 0 },
+    { variant: "block", stage: "R1", status: "ACTIVE", humanDecisions: 0, receipts: 1, beforeAssistance: 0, entries: 0 },
+    { variant: "old-consent", stage: "R1", status: "ACTIVE", humanDecisions: 0, receipts: 2, beforeAssistance: 2, entries: 0 },
   ]);
 }, 30_000);

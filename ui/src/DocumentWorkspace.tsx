@@ -8,7 +8,7 @@ import {
   type WorkItemSchemaCatalogEntry,
 } from "../../src/core/contracts.ts";
 import { admitSignedTaskBlockForSchema, parseSignedTaskBlockFromPlan } from "../../src/core/execution.ts";
-import { artifactDirectEditIsAllowed, artifactReturnOwner } from "../../src/core/lifecycle.ts";
+import { artifactDirectEditIsAllowed } from "../../src/core/lifecycle.ts";
 import type { SettledStageWriteFence } from "../../src/core/stage-admission";
 import type { MaterialPresentationState } from "../../src/core/workflow-observation";
 import {
@@ -29,11 +29,7 @@ import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchStatus, type WorkbenchStatusTone } from "./primitives/WorkbenchStatus.tsx";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
-import {
-  lifecycleArtifactLabel,
-  materialPresentationStateLabel,
-  workflowPresentation,
-} from "./workbench-presentation.ts";
+import { lifecycleArtifactLabel, materialPresentationStateLabel } from "./workbench-presentation.ts";
 
 // The accepted-save toast is document-local and out of flow: its anchor and
 // overlay positions use inline geometry so the source body never shifts when
@@ -269,7 +265,7 @@ export const SourceDocumentMaterial = ({
               saveConsequence={
                 workItem.stage === "IDEA"
                   ? undefined
-                  : "Saving a changed Work request returns workflow ownership to Research and invalidates affected downstream conformance. Prior material remains available for inspection."
+                  : "Saving changes preserves your selected phase and invalidates affected material and approval. Prior material remains available for inspection."
               }
               onDirtyChange={(value) => {
                 setDirty(value);
@@ -464,7 +460,6 @@ export const LifecycleDocumentMaterial = ({
     historicalArtifact !== undefined ||
     retainingDirtyDocument ||
     materialState === null ||
-    materialState?.tag === "DRAFT" ||
     materialState?.tag === "HISTORICAL" ||
     materialState?.tag === "SIGNED_LOCKED" ||
     !artifactDirectEditIsAllowed(workItem, selectedArtifact);
@@ -512,11 +507,7 @@ export const LifecycleDocumentMaterial = ({
           readOnly={artifactReadOnly}
           saveDisabled={mutationsDisabled || retainingDirtyDocument}
           currentReadbackUnavailable={retainingDirtyDocument}
-          saveConsequence={
-            "Saving a changed document returns workflow ownership to " +
-            workflowPresentation(artifactReturnOwner(selectedArtifact)).label +
-            " and invalidates affected downstream conformance. Prior material remains available for inspection."
-          }
+          saveConsequence="Saving changes preserves your selected phase and invalidates affected material and approval. Prior material remains available for inspection."
           onDirtyChange={(value) => {
             setDirty(value);
             onDirtyChange(value);

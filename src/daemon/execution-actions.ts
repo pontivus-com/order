@@ -50,7 +50,7 @@ import {
   priorSemanticRepairClassifications,
   runHistoryForTask,
 } from "./execution-history.ts";
-import { blockOldApprovalAndReturn, markTaskState } from "./execution-settlement.ts";
+import { pauseOldApprovalForHuman, markTaskState } from "./execution-settlement.ts";
 import { listRunEvents, listRuns } from "./run.ts";
 import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
 import { revalidateWorkItemSource } from "./work-item-source.ts";
@@ -350,7 +350,7 @@ type ExecutionTaskActionContext = Readonly<{
   active: boolean;
 }>;
 
-const assertIdleApprovalEffects = (runtime: CoordinatorRuntime, approval: Approval): void => {
+export const assertIdleApprovalEffects = (runtime: CoordinatorRuntime, approval: Approval): void => {
   const taskIds = new Set(loadTaskStatesForApproval(runtime.database, approval.id).map(([id]) => id));
   if (
     [...taskIds].some((id) => runtime.executionDrives.has(id)) ||
@@ -578,7 +578,6 @@ export const reconcileExecutionAuthority = (
         review: loadCandidateReviewEvents(runtime.database, approval.id),
       });
     const before = snapshot();
-    let staleProof: string | null = null;
     if ("reason" in command) {
       await observeExecutionTaskActionEligibility(
         runtime,
@@ -595,20 +594,12 @@ export const reconcileExecutionAuthority = (
         throw new TypeError("execution authority is current");
       } catch (error) {
         if (staleAuthorityOwnerForFailure(error) !== command.expectedOwner) throw error;
-        staleProof = error instanceof Error ? error.message : String(error);
       }
     }
     return withTransaction(runtime.database, () => {
       assertIdleApprovalEffects(runtime, approval);
       if (snapshot() !== before) throw new TypeError("execution reconciliation owner changed during proof");
-      blockOldApprovalAndReturn(
-        runtime,
-        approval,
-        "reason" in command ? "PLAN" : command.expectedOwner,
-        "reason" in command ? "EXHAUSTED_ENTITLEMENT" : "APPROVAL_STALE",
-        null,
-        { command, identity: JSON.parse(before), staleProof },
-      );
+      pauseOldApprovalForHuman(runtime, approval);
       return getWorkItem(runtime, workItemId);
     });
   });

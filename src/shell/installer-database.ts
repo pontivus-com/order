@@ -45,8 +45,10 @@ import {
   requireV4ReviewSchema,
   requireV5ArtifactSchema,
   requireV6ProvenanceSchema,
+  requireV7DecisionSchema,
   userVersion,
   verifyCapabilities,
+  workItemDecisionsSchemaSql,
 } from "./sqlite.ts";
 
 type InstallerDatabaseFileIdentity = Readonly<{ device: bigint; inode: bigint }>;
@@ -73,7 +75,7 @@ const requireInstallerDatabaseRoot = (archive: InstallerDatabaseCustody): void =
 };
 
 // Invocation-local filesystem custody is independent of rollback-archive
-// policy. A current v6 or absent database has no archive to restore.
+// policy. A current v7 or absent database has no archive to restore.
 export type InstallerDatabaseCustody = Readonly<{
   stateRoot: string;
   rootIdentity: InstallerDatabaseRootIdentity;
@@ -180,7 +182,7 @@ export const readLegacyWorkItemRepositoryRootsForInstall = (
     originals,
     (database) => {
       const version = userVersion(database);
-      if (version === 6 || version === 5 || version === 4 || version === 3 || version === 2) return [];
+      if (version === 7 || version === 6 || version === 5 || version === 4 || version === 3 || version === 2) return [];
       if (version !== 1) {
         throw new TypeError(`unsupported Order SQLite schema version during update: ${version}`);
       }
@@ -397,7 +399,8 @@ export const inspectDatabaseForInstall = (
     originals,
     (database) => {
       const version = userVersion(database);
-      if (![1, 2, 3, 4, 5, 6].includes(version)) throw new TypeError("unsupported SQLite version " + version);
+      if (![1, 2, 3, 4, 5, 6, 7].includes(version)) throw new TypeError("unsupported SQLite version " + version);
+      if (version === 7) requireV7DecisionSchema(database);
       if (
         version === 1 &&
         database.query("SELECT name FROM sqlite_master WHERE type='table' AND name='runs'").get() &&
@@ -445,7 +448,7 @@ export const prepareOrderDatabaseForInstall = (
     onIncompleteRestore();
     throw error;
   }
-  if (version === null || version === 6) {
+  if (version === null || version === 7) {
     const preparedCandidates = new Map<string, InstallerDatabaseFileIdentity>();
     for (const original of originals) {
       if (original.identity !== null) preparedCandidates.set(original.path, original.identity);
@@ -466,7 +469,7 @@ export const prepareOrderDatabaseForInstall = (
     }
     return null;
   }
-  if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5) {
+  if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6) {
     throw new TypeError(`unsupported Order SQLite schema version during update: ${version}`);
   }
 
@@ -490,7 +493,7 @@ export const prepareOrderDatabaseForInstall = (
       effects.rename(original.path, original.path + suffix);
       moved.push(original);
     }
-    if (version === 2 || version === 3 || version === 4 || version === 5) {
+    if (version === 2 || version === 3 || version === 4 || version === 5 || version === 6) {
       for (const original of moved) {
         requireInstallerDatabaseRoot(archive);
         copyInstallerDatabaseOriginal(original, original.path + suffix, original.path, effects, (identity) => {
@@ -1146,6 +1149,61 @@ export const migrateOrderDatabaseV5ToV6 = (
         throw new TypeError("v5→v6 integrity verification failed");
       database.exec("PRAGMA user_version = 6;");
       if (userVersion(database) !== 6) throw new TypeError("v5→v6 failed to establish schema version");
+    })();
+  } finally {
+    database.close();
+  }
+};
+
+/** Stopped-only additive migration; old authority and Run evidence remain byte-identical. */
+export const migrateOrderDatabaseV6ToV7 = (
+  archive: LegacyDatabaseArchive,
+  candidates: ReadonlyMap<string, InstallerDatabaseCandidate | null>,
+): void => {
+  const path = statePaths(archive.stateRoot).database;
+  if (!archive.preparedCandidates.has(path))
+    throw new TypeError("v6→v7 requires archived original and verified migration candidate");
+  requireInstallerDatabaseCandidates(archive, candidates, false);
+  const database = new Database(path, { create: false, strict: true });
+  try {
+    configureDatabase(database);
+    verifyCapabilities(database);
+    if (userVersion(database) !== 6) throw new TypeError("v6→v7 requires exact schema version 6");
+    requireV4ReviewSchema(database);
+    requireV5ArtifactSchema(database);
+    requireV6ProvenanceSchema(database);
+    const tables = database
+      .query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name;")
+      .all()
+      .map((row) => recordRow(row).name);
+    if (tables.some((name) => typeof name !== "string") || tables.includes("workItemDecisions"))
+      throw new TypeError("v6 schema table membership is inconsistent");
+    const snapshot = (): string =>
+      canonicalJson(
+        tables.map((name) => {
+          if (typeof name !== "string") throw new TypeError("invalid table name");
+          return [
+            name,
+            database
+              .query(`SELECT * FROM "${name.replaceAll('"', '""')}"`)
+              .all()
+              .map((row) => canonicalJson(recordRow(row)))
+              .sort(),
+          ];
+        }),
+      );
+    database.transaction(() => {
+      const before = snapshot();
+      database.exec(workItemDecisionsSchemaSql);
+      requireV7DecisionSchema(database);
+      if (snapshot() !== before) throw new TypeError("v6→v7 changed historical rows");
+      if (
+        database.query("PRAGMA foreign_key_check;").all().length !== 0 ||
+        queryTextScalar(database, "PRAGMA integrity_check;", "integrity_check") !== "ok"
+      )
+        throw new TypeError("v6→v7 integrity verification failed");
+      database.exec("PRAGMA user_version = 7;");
+      if (userVersion(database) !== 7) throw new TypeError("v6→v7 failed to establish schema version");
     })();
   } finally {
     database.close();

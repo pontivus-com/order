@@ -1,6 +1,14 @@
 import type { ReactNode } from "react";
-import type { ArtifactRef, Run, RunEvent, Sha256, WorkItem, WorkStage } from "../../src/core/contracts.ts";
-import type { StageRunInteraction } from "../../src/core/stage-admission";
+import type {
+  ArtifactRef,
+  Run,
+  RunEvent,
+  Sha256,
+  WorkItem,
+  WorkItemDecision,
+  WorkStage,
+} from "../../src/core/contracts.ts";
+import { stageDecisionInputForCurrent, type StageRunInteraction } from "../../src/core/stage-admission";
 import type { CurrentAttentionTag, MaterialPresentationState } from "../../src/core/workflow-observation";
 import { StageRunMaterial } from "./ActivityWorkspace.tsx";
 import {
@@ -52,6 +60,7 @@ const supportingRoles = (stage: SharedPreSignoffStage): readonly ArtifactRef["ro
 
 export const PreSignoffStageWorkspace = ({
   workItem,
+  decisions,
   reachedStages,
   onOpenSourceClarification,
   stage,
@@ -74,6 +83,7 @@ export const PreSignoffStageWorkspace = ({
   activityDraft,
   onActivityDraftChange,
   mutationsDisabled = false,
+  decisionMutationsDisabled = mutationsDisabled,
   authoringMutationsDisabled = false,
   settledWriteFence = null,
   authoringBlockedReason,
@@ -94,6 +104,7 @@ export const PreSignoffStageWorkspace = ({
   onMutationError,
 }: Readonly<{
   workItem: WorkItem;
+  decisions: readonly WorkItemDecision[];
   reachedStages: ReadonlySet<WorkStage>;
   onOpenSourceClarification: (body: string) => void;
   stage: SharedPreSignoffStage;
@@ -116,6 +127,7 @@ export const PreSignoffStageWorkspace = ({
   activityDraft: ActivityDraft | null;
   onActivityDraftChange: ActivityDraftUpdate;
   mutationsDisabled?: boolean;
+  decisionMutationsDisabled?: boolean;
   authoringMutationsDisabled?: boolean;
   settledWriteFence?: import("../../src/core/stage-admission.ts").SettledStageWriteFence | null;
   authoringBlockedReason?: string;
@@ -250,6 +262,7 @@ export const PreSignoffStageWorkspace = ({
         return (
           <StageRunMaterial
             workItem={workItem}
+            decisions={decisions}
             reachedStages={reachedStages}
             stage={stage}
             runs={runs}
@@ -268,6 +281,7 @@ export const PreSignoffStageWorkspace = ({
             stateNotice={stateNotice}
             stateAction={stateAction}
             mutationsDisabled={mutationsDisabled}
+            decisionMutationsDisabled={decisionMutationsDisabled}
             onRequiredInputFocused={onRequiredInputFocused}
             onSelectedRunChange={(runId) => onSelectMaterial({ kind: "STAGE_RUN", runId })}
             onOpenEvidence={onOpenEvidence}
@@ -303,7 +317,6 @@ export const PreSignoffStageWorkspace = ({
         return (
           <SourceDocumentMaterial
             workItem={workItem}
-            readOnly
             settledWriteFence={settledWriteFence}
             mutationsDisabled={authoringMutationsDisabled}
             authoringBlockedReason={authoringBlockedReason}
@@ -331,14 +344,18 @@ export const PreSignoffStageWorkspace = ({
           <ProposalReview
             workItem={workItem}
             selection={{ runId: material.runId, eventId: material.eventId }}
-            draftInput={{
-              workItemId: workItem.id,
-              stage,
-              runs,
-              events: [...runEvents].sort(
-                (left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id),
-              ),
-            }}
+            draftInput={
+              stageDecisionInputForCurrent(
+                workItem,
+                runs.find((run) => run.id === currentRunId) ?? null,
+                runs,
+                runEvents,
+                artifacts,
+                currentArtifactRefId ?? null,
+                reachedStages,
+                decisions,
+              )?.draftInput ?? null
+            }
             currentRunId={workItem.stage === stage ? currentRunId : null}
             currentInteraction={workItem.stage === stage ? currentInteraction : null}
             mutationsDisabled={mutationsDisabled}
@@ -356,7 +373,7 @@ export const PreSignoffStageWorkspace = ({
             <WorkbenchState
               kind="empty"
               title="This workflow step is ready"
-              description="Use the current step action to start work."
+              description="Create or edit the document, then choose your phase decision. AI assistance is optional."
               action={stateAction}
             />
           </>
@@ -378,6 +395,7 @@ export const PreSignoffStageWorkspace = ({
     return (
       <>
         {historicalReturn === undefined ? null : <div className="order-inline-actions">{historicalReturn}</div>}
+        {documentAttention}
         {primary}
       </>
     );

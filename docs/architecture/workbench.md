@@ -32,6 +32,7 @@ The existing canonical domain owners remain sufficient:
 
 ```text
 WorkItem
+WorkItemDecision
 Run
 RunEvent
 ArtifactRef
@@ -72,25 +73,15 @@ Every daemon mutation of `WorkItem.stage`, `WorkItem.status` or `WorkItem.outcom
 
 The owner retains/refines the existing transition functions rather than introducing a generic state-machine dependency:
 
-- stage completion/promotion and R3 returns;
-- Work request/source-change return;
-- lifecycle-artifact-edit return;
+- human phase selection/acceptance/Return;
+- phase-preserving source/artifact invalidation;
 - current-stage block;
 - current-stage resume;
 - explicit sign-off transition;
-- classified execution return;
+- signed delivery pause and explicit human handback;
 - aggregate execution completion.
 
-The source-change rule is corrected to the P3 state model:
-
-```text
-IDEA source save                  -> IDEA / ACTIVE
-progressed pre-signoff source save -> R1 / ACTIVE
-AWAITING_SIGNOFF source change     -> R1 / ACTIVE
-COMPLETE source observation        -> COMPLETE / COMPLETE
-```
-
-Only explicit Start Research crosses IDEA -> R1.
+GW-DOC-WORK-LIFECYCLE owns phase selection and edit/invalidation consequences; GW-DOC-CANONICAL-CONTRACTS §11.1 owns exact human receipt/command admission. Workbench consumes those pure decisions and persisted receipts. AI Run controls and stale-material diagnostics do not select an authoring phase. Only the explicit human Start Research decision crosses IDEA → R1; requesting AI is separate.
 
 ### 4.2 Derived STAGE Run interaction
 
@@ -519,21 +510,21 @@ Cancel interrupts/stops the active provider effect first, then enters a transact
 
 ### 5.6 Proposal disposition
 
-Apply P6 §§10–12/18 exact draft, human decision, publication and linked continuation through existing pure admission and serialized stage effects. Acceptance binds exact output/outcome, existing publication or unchanged-byte proof and current conformance. Separate governance consent remains distinct. No parallel proposal state, publication owner or trigger; linked STAGE_STARTED carries accepted decision for fresh conformance. Publication is not promotion.
+Consume GW-DOC-CANONICAL-CONTRACTS §§10–12/18 for exact proposal identity, WorkItem-owned human receipt and serialized publication settlement. Reobserve the committed receipt/phase and any technical effect diagnostic; optional AI assistance is separate. Separate governance consent remains distinct. No browser-owned consent, publication state, conformance gate or phase replay.
 
 ### 5.7 Direct Markdown/source mutations
 
 Source/title/body and lifecycle-artifact Save:
 
 - execute under the per-WorkItem operator-mutation guard;
-- reject processing, unresolved questions and accepted/undrained effects; only P6 §18's settled authoring source/body or editable artifact Save exception may retire the exact active attempt;
+- consume P6 §18's exact settled-turn, hash and physical-custody admission; historical assistance holds do not become a second human-authoring policy;
 - use existing expected-hash compare/write semantics;
 - use the P6 §10 request admission, sequence and target fence for progressed changed-byte Save, rechecking the exact current owner immediately before effect;
 - read back/hash the exact written bytes;
-- persist the projection plus the pure lifecycle transition and its P6 §10 entry/custody settlement;
+- persist the exact projection/snapshot and P6 §10 write-custody settlement, then reobserve invalidation at the retained human phase; no new StageEntry or AI wake;
 - on uncertain publication or failed post-effect persistence, apply P6 §34.5's exact settlement and typed recovery contract before returning.
 
-IDEA Work request Save remains IDEA. Progressed source mutation returns to R1. Lifecycle-artifact Save returns to the already-reached artifact owner.
+Save preserves the selected phase and exposes freshness consequences under `GW-DOC-WORK-LIFECYCLE`; it does not infer a new human command.
 
 All direct source/document/marker mutations consume P6 §§32.3/34.5 at their existing command and feedback owners. A settlement-required response retains the submitted identity, exact target and editor/confirmation context, suppresses repeat mutation and exposes the applicable explicit recovery. Resolve an outstanding Save request from the existing canonical Run histories using shared pure admission/observation; bind its exact id to the §18 scoped settlement command even if its fenced predecessor remains active. No new browser workflow state or inferred request identity; unproved observation disables mutation. Refresh active/archived queue, diagnostics, relevant source/artifact/currentness/selected-WorkItem and readiness observations. Only coherent readback of the exact affected target and lifecycle settlement permits clearing the accepted draft or success navigation; otherwise retain the buffer and actual diagnostic, permit explicit discard/reload and only a newly admitted deliberate edit after recovery. Transport uncertainty is not a refusal; refresh/reconcile before a deliberate new creation or write. No read-side reconciliation or request-level idempotence claim.
 

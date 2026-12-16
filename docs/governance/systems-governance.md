@@ -528,7 +528,7 @@ The manifest references project authority; it does not duplicate the rule text. 
 
 The pyramid is enforced continuously through [GW-DOC-LIFECYCLE-CONTEXT](../requirements/lifecycle-context.md).
 
-Every agent stage receives the minimum sufficient projection of applicable higher authority, operates inside an explicit decision boundary, and must pass the conformance rule owned by [GW-DOC-LIFECYCLE-CONTEXT](../requirements/lifecycle-context.md) before promotion.
+Every requested agent operation receives the minimum sufficient projection of applicable higher authority and operates inside its decision boundary under `GW-DOC-LIFECYCLE-CONTEXT`. Human authoring and phase authority are owned by `GW-DOC-WORK-LIFECYCLE`; conformance evidence does not replace that authority. Signed execution enforces its approved scope and validation obligations.
 
 Validation therefore proceeds both top-down and bottom-up.
 
@@ -550,7 +550,7 @@ P6 contracts/specification
 P7 plan
 ```
 
-R3 proves there are no material contradictions or missing decisions.
+Readiness review exposes material contradictions and missing decisions for the human's approval decision under `GW-DOC-WORK-LIFECYCLE`.
 
 ### Bottom-up after implementation
 

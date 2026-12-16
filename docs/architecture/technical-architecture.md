@@ -2,7 +2,7 @@
 
 **Status:** Binding technical design standard
 **Canonical concern ID:** `GW-DOC-TECHNICAL-ARCHITECTURE`  
-**Versioned concern ID:** `GW-DOC-TECHNICAL-ARCHITECTURE-V3`  
+**Versioned concern ID:** `GW-DOC-TECHNICAL-ARCHITECTURE-V4`
 
 ## 1. Purpose
 
@@ -424,6 +424,7 @@ The initial top-level semantic concepts are:
 - `ExecutionTask`;
 - `Run`;
 - `RunEvent`.
+- `WorkItemDecision`, the human phase-decision stream defined by `GW-DOC-CANONICAL-CONTRACTS` §11.1, independent of assistance Runs.
 
 Nested value types may exist where they represent part of one of those concepts, but they do not create parallel owners.
 
@@ -532,7 +533,7 @@ Material uncommitted project authority or missing/corrupt admitted Order authori
 
 ## 13. Interactive stage runs
 
-IDEA, R1, R2, DESIGN and PLAN may be interactive. R3 may also accept human navigation/inspection, but its readiness judgment remains independent.
+The human selects authoring phases through approval under `GW-DOC-WORK-LIFECYCLE`. Explicitly requested R1/R2/DESIGN/PLAN/R3 assistance is optional; R3 AI judgment is advisory. Canonical WorkItem decisions and assistance Runs have separate lifetimes under `GW-DOC-CANONICAL-CONTRACTS` §§10–12/18.
 
 Interactive execution does not create a second workflow.
 
@@ -544,7 +545,7 @@ Conversation is evidence and collaboration, not hidden authority.
 
 A human statement may be an investigation lead, evidence, a stage-local preference allowed by the current stage, or a higher-layer authority decision.
 
-Where an interactive Run statement changes canonical authority, Order creates an explicit artifact proposal and requires adoption before treating it as authority. The governed Markdown workbench is the separate explicit human-authoring ingress defined by `GW-DOC-MARKDOWN-WORKBENCH-V1`: direct Save of an authorized WorkItem/R1/R2/DESIGN/PLAN Markdown document writes canonical bytes through the guarded mutation path, invalidates downstream conformance and returns ownership to the edited stage without creating a synthetic proposal.
+Where an interactive statement proposes changed authority, the existing artifact proposal/adoption boundary applies. Direct human Markdown authoring uses `GW-DOC-MARKDOWN-WORKBENCH-V1`; Save preserves the selected phase and invalidates affected proof under the canonical P6 write-custody contract. Neither path automatically starts another assistance Run.
 
 ## 14. Artifact proposals
 
@@ -560,7 +561,7 @@ The proposal is an `ARTIFACT_PROPOSAL_CREATED` `RunEvent` containing:
 
 The event id is the proposal identity.
 
-The UI exposes only **Adopt** and **Reject** in v1. Editing a proposal is not a second mutation path: the user rejects the old proposal and a different patch is produced as a new proposal event.
+Lifecycle publication consumes the exact WorkItem-owned human receipt under `GW-DOC-CANONICAL-CONTRACTS` §11.1; permanent-governance Adopt remains separate. Reject discards the exact unaccepted head. Refinement uses the same proposal/supersession owner, not a second patch writer.
 
 Adoption:
 
@@ -737,9 +738,9 @@ Gate results become typed evidence for [GW-DOC-VALIDATION-STANDARD-V1](../requir
 
 Order does not use an event bus.
 
-`RunEvent` is the canonical persisted semantic event boundary.
+`RunEvent` carries assistance/execution evidence; `WorkItemDecision` independently carries human phase decisions. Exact carrier ownership is `GW-DOC-CANONICAL-CONTRACTS` §§10–12/16–18.
 
-Pure reaction policy maps current state + admitted RunEvent/turn batch + governing policy to promotion, return, invalidation, bounded remediation, operational retry, linked IDEA creation or block. For STAGE Runs, the complete provider-result batch is validated before persistence and the provider batch plus coordinator reaction is committed atomically when no filesystem effect intervenes.
+Pure reaction policy consumes canonical facts at the appropriate owner. Human authoring progression uses the WorkItem decision transaction; STAGE batches settle assistance only. Signed task/QA remediation, retry and proof settlement remain automatic within the approved boundary. Validate complete provider batches before atomic persistence; filesystem effects retain their explicit readback/settlement boundary.
 
 The exact event union is defined in [GW-DOC-CANONICAL-CONTRACTS](../contracts/canonical-contracts.md).
 
@@ -749,9 +750,9 @@ Artifact dependencies are explicit and machine-resolvable.
 
 When a material artifact changes, Order invalidates only its recorded downstream dependents.
 
-Pre-signoff, work returns to the earliest owning stage whose conformance is stale.
+Before approval, invalidation retains the human-selected phase and exposes affected proof/currentness.
 
-Post-signoff, material authority drift yields `APPROVAL_STALE`.
+After approval, material authority drift yields APPROVAL_STALE and pauses the existing signed owner; human handback uses the one canonical Return command in `GW-DOC-CANONICAL-CONTRACTS` §11.1. Diagnostics do not choose the authoring destination.
 
 ## 24. Candidate handoff
 
@@ -870,7 +871,7 @@ v1 does not add:
 - global client-state store;
 - generic provider/persistence/scheduler/transport abstraction for a single implementation;
 - generic Markdown/document platform or arbitrary repository file editor;
-- direct R3 rewriting or code/test/config/candidate/evidence/runtime-state editing;
+- code/test/config/candidate/evidence/runtime-state editing through the Markdown workspace;
 - semantic-diff materiality heuristics, automatic Markdown merge/rebase or filesystem watcher;
 - Markdown AST/rendering/editor, YAML/frontmatter, diff or Git-library dependency for this feature;
 - database migration or legacy-compatibility path for this feature; the source-backed implementation materializes only the current productive schema.
@@ -1108,7 +1109,7 @@ Existing WorkItem/artifact/run/task/signoff keys remain canonical.
 Successful mutations invalidate only affected keys:
 
 - source reconcile -> workItems + selected WorkItem + sourceDiagnostics + affected source/lifecycle-artifact keys; exact Acceptance return also reobserves affected Approval/tasks/Runs/events and QA history/current-proof keys as required by P6 §38.3;
-- Approval authority reconcile -> workItems + selected WorkItem + runs/tasks/lifecycleArtifacts/artifacts/source/signoff/sourceDiagnostics observation keys for that WorkItem; this command changes lifecycle ownership only and never routes through source reconciliation;
+- authority reconcile -> affected WorkItem/Run/task/artifact/package/diagnostic queries; reconciliation observes/pauses under P6 and never chooses an authoring destination;
 - create -> workItems + sourceDiagnostics; select created item/source;
 - WorkItem source save -> workItems + selected WorkItem + selected source + lifecycleArtifacts + runs/artifacts/signoff package for that WorkItem;
 - lifecycle Markdown save -> workItems + selected WorkItem + lifecycleArtifacts + artifacts + runs/signoff package for that WorkItem;
@@ -1171,17 +1172,17 @@ The inspection reads only the affected source; it does not rescan the full queue
 
 External source edits while the daemon is running are therefore observed by diagnostics/read-only productive inspection and become canonical workflow transitions only through explicit reconcile/save.
 
-During `EXECUTION`, reconciliation may update the current source projection but cannot authorize continued work: the approval/source comparison yields `APPROVAL_STALE` and returns to the earliest changed-material owner before another productive execution Run. Direct browser source/artifact editing remains disabled in EXECUTION. In AWAITING_ACCEPTANCE it likewise remains disabled; current source/authority inspection is observational and a stale source blocks QA-review admission and VERIFIED. The exact classified coordinator return or selected source reconciliation with current Approval/sequence returns R1 under P6 §38.3; ordinary bulk/startup/configuration retain their no-implicit-return boundary. A valid source change adopts only its admitted projection; invalid-source invalidation does not adopt invalid bytes or alter the rejected classification. No implicit write, continuing signed work, or verification on drift.
+In EXECUTION/QA, actual source/material drift prevents further signed work and pauses the current owner under `GW-DOC-CANONICAL-CONTRACTS` §§21/38.3. Direct source/artifact editing remains read-only; targeted external-source reconciliation retains exact custody and never adopts invalid bytes/classification. Signed package snapshots remain immutable. Only the WorkItem human Return command selects a reached authoring phase after exact Approval/effect drainage; diagnostics/reconciliation do not choose it. Missing source preserves persisted metadata and human Return while source-dependent publication/provider/sign-off proof remains unavailable.
 
 For a WorkItem already in `COMPLETE`, inspection/reconciliation does not reinterpret or reopen the historical lifecycle result. If source bytes change or disappear, Order preserves the completed runtime projection and reports `COMPLETED_SOURCE_CHANGED` or `COMPLETED_SOURCE_MISSING`. The operator must create a new WorkItem for new/changed intent rather than repurpose the completed stable id.
 
 #### Direct operator Markdown save versus artifact proposal
 
-Agent-proposed repository-authority mutations follow GW-DOC-CANONICAL-CONTRACTS §§10–12/18. Lifecycle draft refinement coexists with dialogue; exact human stage acceptance authorizes publication, current conformance and internal successor admission. Permanent authority consent remains distinct. Existing stage/run/authority/repository owners realize one guarded effect path; no new state store or publication mechanism.
+Agent proposals use the existing publication owner under GW-DOC-CANONICAL-CONTRACTS §§10–12/18. Current lifecycle acceptance is a WorkItem-owned human receipt; proposal publication settles its exact reviewed effect independently of the selected phase. Permanent authority consent remains distinct. Existing file-publication/transaction owners are reused, with no second proposal state or writer.
 
 A direct human edit made through the Markdown workspace is a different ingress: the operator is explicitly authoring the canonical lifecycle Markdown and presses Save against an exact expected hash. That Save is the explicit human mutation action; no synthetic agent proposal RunEvent is created.
 
-The save does not confer conformance. It returns the WorkItem to the document's owning stage and requires the normal stage conformance path before progression.
+Save does not confer human phase acceptance or conformance. Its phase-preserving invalidation and exact write settlement are owned by `GW-DOC-CANONICAL-CONTRACTS` §§10–12/18.
 
 Interactive chat text still cannot mutate authority directly. If a chat clarification changes durable intent, the operator must make the corresponding explicit Markdown/authority edit before progression.
 
@@ -1189,7 +1190,7 @@ Interactive chat text still cannot mutate authority directly. If a chat clarific
 
 The sign-off view is a read-only composition of canonical source/package state plus the existing explicit sign-off command.
 
-Opening an editable pre-signoff document from sign-off exits the ready package state through normal save/invalidation semantics; the old package hash cannot be reused.
+Editing a reached document invalidates the prospective package without selecting a different phase; final approval must reprove the current exact package and hash.
 
 EXECUTION/AWAITING_ACCEPTANCE/COMPLETE views expose no Markdown mutation action for signed package artifacts or production outcomes. Existing signed material remains inspectable, but editing it requires returning through the canonical upstream lifecycle rather than changing bytes under active approval.
 
@@ -1226,16 +1227,15 @@ The source/document implementation preserves these boundary obligations:
 - source hash participates in context identity;
 - source edit during active daemon invalidates promotion/approval as required;
 - source-bound sign-off/V0/V1 freshness with required non-null Approval source binding;
-- fresh SQLite initialization creates the complete current schema with `user_version = 6`, including the nullable read-only `runs.historicalProvenanceSha256` history anchor; ordinary daemon startup accepts only v6 and never upgrades v5;
+- SQLite initialization/current-only opening and stopped installer transitions obey `GW-DOC-CANONICAL-CONTRACTS` §§15–16/35.12; historical rows and evidence remain immutable;
 - ordinary startup rejects unsupported versions; only stopped-daemon installer migrates supported predecessors under P6 §§32/38;
 - current lifecycle-artifact query selects only canonical current role snapshots and excludes superseded history;
-- direct R1/R2/DESIGN/PLAN Markdown save is hash-guarded and returns to owner;
-- R3 direct write rejected;
+- reached R1/R2/DESIGN/PLAN/R3 Markdown Save is hash-guarded and retains the selected human phase;
 - arbitrary repository artifact direct write rejected;
 - downstream historical lifecycle artifact edit rejected while an earlier stage owns the WorkItem;
 - human-edited current stage draft is supplied for reconformance.
-- every promotable R1/R2/DESIGN/PLAN/R3 completion passes the functional-core `evaluateStageConformance` decision for exactly one current deterministic output before coordinator-owned `CONFORMANCE_PASSED` and lifecycle transition;
-- PLAN completion additionally parses exactly one canonical `order-tasks` block from those exact current PLAN bytes before promotion; prompt wording or a section heading alone is not task-contract conformance;
+- human progression consumes exactly the reviewed role/path/material and typed completion under the P6 decision owner, independently of AI outcomes/conformance;
+- final sign-off proves exactly one canonical executable task block from the current PLAN bytes; prompt wording or a section heading is not task-contract proof;
 - R3 `READY_FOR_SIGNOFF` additionally validates that the current PLAN task definitions resolve every signed gate, concern and authority/acceptance ref, include concern-required gates, keep each change-surface path inside signed scope/outside exclusions, and do not mutate the current material authority closure; a return-to-* R3 outcome remains available when PLAN is defective;
 - delivery-schema v2 stage Markdown satisfies its pinned ordered structural template before promotion; v2 R2 additionally has a non-empty `REFERENCE | DELTA | LOCAL` authority-disposition ledger with canonical `GW-*` owners where required; historical v1 schema pins retain their original structural semantics.
 - repository v2 WorkItem documents must not declare canonical concern ownership, introduce the retired `WF-FR-*` namespace, or leave the R2 authority ledger absent or structurally empty; this is a semantic hygiene proposition established by review and applicable content validation, not by a source-topology sensor.
@@ -1247,8 +1247,8 @@ The source/document implementation preserves these boundary obligations:
 - lifecycle document navigation in order;
 - exact Markdown source editor Save/Cancel/dirty behavior;
 - stale save conflict does not overwrite;
-- source/lifecycle edit visibly changes owning lifecycle state;
-- R3 is read-only;
+- source/lifecycle editing visibly invalidates affected proof while preserving phase;
+- readiness Markdown is human editable and optional AI review is advisory;
 - sign-off shows source freshness/package/task/hash and becomes unavailable after edit;
 - investigation/audit terminal view and same-project linked-remediation creation;
 - execution candidate/code/evidence surfaces have no editing action;
@@ -2324,7 +2324,7 @@ For productive OrderConfig **v5** (historical v4 remains migration input):
 - model preflight applies only to the exact Project/assignment model selected for the affected new productive Run; never substitute another Project or v4 model;
 - productive Run start/tick commands enforce readiness and return a canonical configuration blocker instead of crashing startup.
 
-The installer/update path reuses the same config owner. Its stopped-only SQLite transition **v5→v6** adds only the nullable SHA-256 historical-provenance anchor on the existing Run table, with original Run/RunEvent/Approval rows otherwise unchanged. The tool materializes exact immutable `instructions/historical-provenance.v1.json` inside each converted Run's existing evidence directory, verifies its byte SHA against the Run-row anchor and retains exact older source evidence as opaque hash-verified originals. Current-only runtime reads the canonical P6 §35.12 historical branch through the existing authenticated model-selection inspection endpoint; it neither decodes old payloads nor uses a historic Run to authorize continuation. A current v5/v3 installation with no old history still gets structural v6 migration without any inferred former model. No new table, general evidence store, shadow Run state or retrospective event.
+The installer/update path reuses the same config and archived-original/candidate custody owners. P6 §§15–16/35.12 owns the stopped predecessor migration chain, exact historical-provenance carrier/Run anchor and additive empty WorkItem-decision table. Current runtime opens only schema7; installer v6→v7 neither rewrites old facts nor generates retrospective human receipts. The immutable anchored history remains inspection-only through the existing authenticated model-selection reader, with no historical decoder in productive admission. Failed migration/activation uses the existing reverse-order rollback and physical custody proof.
 
 Update from 0.2.0/v3:
 
@@ -2338,7 +2338,7 @@ Update from 0.2.0/v3:
 
 Fresh installer admission consumes `GW-FR-007-GUIDED-PRODUCTIVE-BOOTSTRAP` and `GW-FR-079-PRODUCTIVE-INSTALLATION-READINESS` (including §2 historical ambiguity). Resolve one invocation-local established-installation decision before migration or staging. Inspect only the exact current or supported predecessor install root and its corresponding launcher/unit: regular readable `SOURCE_COMMIT` containing one lowercase 40-hex commit plus newline, `app/src/cli.ts`, `app/dist/index.html`, executable `runtime/bun/bin/bun`, executable launcher and regular user-service unit. Do not follow symlinks as proof or combine parts across roots; existing conflict checks remain authoritative. A complete footprint identifies a candidate deployment, not completed installation history: v0.2.0–v0.5.0 publish the identical marker before completion and its bytes cannot distinguish historical or newer publication semantics. Use the existing terminal-question boundary for every otherwise complete footprint, identifying its exact install root and asking whether installation admission previously completed (ordinary successful installation/update or explicitly reported committed with finalization incomplete) [y/N]. Only explicit y/yes, case-insensitive after trimming, confirms the established exemption; n/no, blank or unknown means fresh/unproven, other input is rejected and re-prompted, and cancellation/EOF/unavailable input stops before mutation. This consumes the history disposition owned by P3 §2, not a new current readiness test. Do not infer prior completion from liveness, marker, version, timestamps, config, account or database residue. Missing/malformed/partial footprint takes fresh/unproven admission or explicit recovery if existing conflict prevents safe continuation. Preserve valid retained configuration and private provider state; keep legacy migration permission independent of this decision. Use the resolved decision consistently for guided setup, readiness gating and operator-facing start/completion classification; broad footprint detection is restricted to migration/conflict/rollback. Fresh/unproven attempts consume the existing daemon-owned readiness query (P6 §35.3) after service activation and liveness; blocked or unproven observation fails the reversible transaction. Established update/recovery does not require productive readiness. Remove source-marker publication from staging for all attempts; the unchanged marker bytes are published only at the §2 installation commit boundary, not as retrospective proof of previous completion. No new installation-history marker, schema, alternate setup flow, CLI command or readiness owner; invocation custody is owned by §21.
 
-Migration preserves exact historical v4 configuration and v1/v2 instruction preimage bytes/SHA, current SQLite v6 history-anchor/immutable-carrier proof, current v5/v3 Project settings with **no automatic global model, workflow or reference grant copy**, retained OpenCode state, explicit per-Project Settings adoption and readiness without daemon startup refusal.
+Migration preserves exact historical v4 configuration and v1/v2 instruction preimages, the immutable history-anchor proof, current v5/v3 Project settings with no automatic global choice copy, retained OpenCode state and explicit per-Project adoption. Persistence version transitions follow P6 §§15–16 rather than a parallel architecture schema contract.
 
 #### GW-TR-070-CONFIGURATION-CAPABLE-DAEMON-BOOT
 
@@ -2406,7 +2406,7 @@ An adopted permanent-authority proposal creates the ordinary immutable `GOVERNAN
 
 ### 35.3 Durable-decision human input remains input, never authority
 
-GW-DOC-CANONICAL-CONTRACTS §37.3 owns input categories and decision-closure admission. The pure core validates canonical batch grammar, exact input/attempt lineage and required rationale presence; the existing daemon stage owner resolves selected current material and verifies the same-turn evidence and completion binding before the §12 conformance transaction. `src/daemon/run.ts` retains the actual prepared/confirmed request evidence; `src/daemon/authority.ts` selects the exact admitted upstream conformance for R3. Do not infer semantic coverage from event chronology, another write or rationale presence. No decision database, second conformance engine or conversational-authority record is added.
+GW-DOC-CANONICAL-CONTRACTS §§11.1/37.3 owns the separation between human phase decisions and conversational input. The pure core validates exact batch/input/epoch lineage; daemon assistance retains prepared/confirmed request and advisory conformance evidence. Human receipt persistence uses the canonical WorkItem decision table, not an AI Run or conversational-authority surrogate. Do not infer semantic coverage from chronology, another write or rationale presence, and do not gate human progression on model review.
 
 ### 35.4 Existing source, queue and Workbench owners are corrected in place
 
@@ -2433,4 +2433,4 @@ No new production module is required.
 - `src/daemon/execution.ts` + `src/daemon/validation.ts`: signed checkpoint request/reaction using the existing verification effect owner.
 - existing Workbench feature renderers remain presentation adapters over canonical values.
 
-If implementation would require another state model, transport shape, persistence table, service/class abstraction, new production module or dependency, it returns to DESIGN before such a change is made.
+Changes outside these resolved boundaries require DESIGN authority. The current human-control realization consumes the WorkItem decision carrier/table and commands owned by GW-DOC-CANONICAL-CONTRACTS §§11.1/15–18; it introduces no parallel workflow state, service/class abstraction or dependency.

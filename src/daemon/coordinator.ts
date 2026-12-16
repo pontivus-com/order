@@ -18,14 +18,15 @@ import {
   loadRunningExecutionTaskLinks,
   loadRunningRuns,
   loadWorkItems,
+  loadWorkItemDecisions,
 } from "../shell/sqlite.ts";
 import { saveArtifactContent as writeArtifactContent, recoverArtifactSaveUnlocked } from "./artifact-commands.ts";
+export { ensureHumanStageDocument, createHumanStageDocument } from "./artifact-commands.ts";
 import { stageSaveTargetPath } from "./stage-save.ts";
 import { signOffWorkItem as commitSignOffWorkItem } from "./approval-authority.ts";
 import {
   currentApprovalForWorkItem,
   currentLifecycleArtifacts,
-  getArtifact,
   getWorkItem,
   staleAuthorityOwnerForFailure,
 } from "./authority.ts";
@@ -42,7 +43,7 @@ import {
 import { recoverInterruptedExecutionRun } from "./execution-settlement.ts";
 import { reconcilePendingArtifactProposals } from "./proposal-publication.ts";
 import { settleCandidateVerification } from "./qa-settlement.ts";
-import { stopActiveProvider } from "./run.ts";
+import { listRunEvents, stopActiveProvider } from "./run.ts";
 import { historicalAnchor } from "./run-evidence.ts";
 import {
   type CoordinatorRuntime,
@@ -55,7 +56,6 @@ import {
 } from "./runtime.ts";
 import { requireSelectedRepositorySourcePaths, workItemSourceDiagnostics } from "./source-observation.ts";
 import { recoverStageContinuation, resumeStageContinuation, settleAbandonedStageSession } from "./stage.ts";
-import { pendingStageEntry, stageEntryHistory } from "./run-history.ts";
 import { commitWorkItemDocumentation, documentationGitStatus } from "./work-item-documentation.ts";
 import {
   createWorkItemFromSource,
@@ -81,6 +81,11 @@ export const listWorkItems = (runtime: CoordinatorRuntime, includeArchived = fal
     )
     .filter((workItem) => includeArchived || !workItem.archived);
 
+export const listWorkItemDecisions = (runtime: CoordinatorRuntime, workItemId: WorkItemId) => {
+  getWorkItem(runtime, workItemId);
+  return loadWorkItemDecisions(runtime.database, workItemId);
+};
+
 export const createWorkItem = (
   runtime: CoordinatorRuntime,
   input: Parameters<typeof createWorkItemFromSource>[1],
@@ -103,50 +108,30 @@ export const listCurrentLifecycleArtifacts = async (
 
 export const getWorkItemSource = currentWorkItemSource;
 export const getWorkItemSourceDiagnostics = workItemSourceDiagnostics;
-export const reconcileSources = async (...args: Parameters<typeof reconcileWorkItemSources>) => {
-  const result = await reconcileWorkItemSources(...args);
-  if (result.updated.length > 0) requestCoalescedRefill(args[0]);
-  return result;
-};
+export const reconcileSources = reconcileWorkItemSources;
 export { requireSelectedRepositorySourcePaths };
-const wakeAfterStageTransition = async <T>(
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-  operation: () => Promise<T>,
-): Promise<T> => {
-  const before = stageEntryHistory(runtime, workItemId).head?.id ?? null;
-  const result = await operation();
-  const entry = pendingStageEntry(runtime, getWorkItem(runtime, workItemId));
-  if (entry !== null && entry.id !== before) requestCoalescedRefill(runtime);
-  return result;
-};
-
-export const reconcileAcceptanceSource = (...args: Parameters<typeof reconcileAcceptanceSourceOwner>) =>
-  wakeAfterStageTransition(args[0], args[1], () => reconcileAcceptanceSourceOwner(...args));
+export const reconcileAcceptanceSource = reconcileAcceptanceSourceOwner;
 
 export const saveSource = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   input: Parameters<typeof saveWorkItemSource>[2],
-) => wakeAfterStageTransition(runtime, workItemId, () => saveWorkItemSource(runtime, workItemId, input));
+) => saveWorkItemSource(runtime, workItemId, input);
 export const saveSourceBody = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   input: Parameters<typeof saveWorkItemSourceBody>[2],
-) => wakeAfterStageTransition(runtime, workItemId, () => saveWorkItemSourceBody(runtime, workItemId, input));
+) => saveWorkItemSourceBody(runtime, workItemId, input);
 export const updateTitle = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   input: Parameters<typeof updateWorkItemTitle>[2],
-) => wakeAfterStageTransition(runtime, workItemId, () => updateWorkItemTitle(runtime, workItemId, input));
+) => updateWorkItemTitle(runtime, workItemId, input);
 export const saveArtifactContent = (
   runtime: CoordinatorRuntime,
   artifactId: ArtifactRefId,
   input: Parameters<typeof writeArtifactContent>[2],
-) =>
-  wakeAfterStageTransition(runtime, getArtifact(runtime, artifactId).workItemId, () =>
-    writeArtifactContent(runtime, artifactId, input),
-  );
+) => writeArtifactContent(runtime, artifactId, input);
 
 export const reconcileStageSave = async (
   runtime: CoordinatorRuntime,
@@ -154,7 +139,6 @@ export const reconcileStageSave = async (
   requestId: RunEventId,
 ) => {
   const item = getWorkItem(runtime, workItemId);
-  const previousEntry = stageEntryHistory(runtime, workItemId).head?.id ?? null;
   const request = pendingStageSave(runtime, workItemId);
   if (!request || request.id !== requestId) throw new TypeError("exact unresolved Save request required");
   try {
@@ -178,9 +162,9 @@ export const reconcileStageSave = async (
   } catch (error) {
     throw sourceSettlementFailure(runtime, item.projectId, item.sourcePath, item.id, error, "stage Save recovery");
   }
-  const entry = pendingStageEntry(runtime, getWorkItem(runtime, workItemId));
-  const changed = entry !== null && entry.id !== previousEntry;
-  if (changed) requestCoalescedRefill(runtime);
+  const changed = listRunEvents(runtime, request.runId).some(
+    (event) => event.event.tag === "STAGE_SAVE_COMPLETED" && event.event.requestEventId === request.id,
+  );
   return {
     registered: [],
     updated: changed ? [workItemId] : [],
@@ -640,7 +624,6 @@ export const resumeWorkItem = (
     if (executionTaskId === undefined && expected === undefined) {
       const held = await resumeStageContinuation(runtime, workItemId);
       if (held !== null) {
-        requestCoalescedRefill(runtime);
         return held;
       }
     }
@@ -654,7 +637,7 @@ export const resumeWorkItem = (
         releaseCoordinatorDecision,
       ),
     );
-    requestCoalescedRefill(runtime);
+    if (resumed.stage === "EXECUTION" || resumed.stage === "AWAITING_ACCEPTANCE") requestCoalescedRefill(runtime);
     return resumed;
   })();
 export const schedulerIntervalMillis = 3_600_000;
@@ -773,14 +756,10 @@ import { reconcileWorkItemAuthority as reconcileWorkItemAuthorityOwner } from ".
 import { reconcileStageAuthority as reconcileStageAuthorityOwner } from "./stage-currentness.ts";
 import { reconcileExecutionAuthority as reconcileExecutionAuthorityOwner } from "./execution-actions.ts";
 import { requestAcceptanceReanalysis as requestAcceptanceReanalysisOwner } from "./qa-settlement.ts";
-export const reconcileWorkItemAuthority = (...args: Parameters<typeof reconcileWorkItemAuthorityOwner>) =>
-  wakeAfterStageTransition(args[0], args[1], () => reconcileWorkItemAuthorityOwner(...args));
-export const reconcileStageAuthority = (...args: Parameters<typeof reconcileStageAuthorityOwner>) =>
-  wakeAfterStageTransition(args[0], args[1], () => reconcileStageAuthorityOwner(...args));
-export const reconcileExecutionAuthority = (...args: Parameters<typeof reconcileExecutionAuthorityOwner>) =>
-  wakeAfterStageTransition(args[0], args[1], () => reconcileExecutionAuthorityOwner(...args));
-export const requestAcceptanceReanalysis = (...args: Parameters<typeof requestAcceptanceReanalysisOwner>) =>
-  wakeAfterStageTransition(args[0], args[1], () => requestAcceptanceReanalysisOwner(...args));
+export const reconcileWorkItemAuthority = reconcileWorkItemAuthorityOwner;
+export const reconcileStageAuthority = reconcileStageAuthorityOwner;
+export const reconcileExecutionAuthority = reconcileExecutionAuthorityOwner;
+export const requestAcceptanceReanalysis = requestAcceptanceReanalysisOwner;
 export {
   acceptanceObservationCodeForFailure,
   observeCandidateReviewEvents,
@@ -813,7 +792,6 @@ export {
   rejectArtifactProposal,
 } from "./proposal-publication.ts";
 export {
-  startAcceptedConformanceRun,
   startStageRun,
   submitRunInput,
   submitStageDecision,

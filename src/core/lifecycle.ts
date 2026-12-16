@@ -10,7 +10,7 @@ import type {
 
 export type { UpstreamReturnStage } from "./contracts.ts";
 
-export const directlyEditableArtifactRoles = ["R1", "R2", "DESIGN", "PLAN"] as const;
+export const directlyEditableArtifactRoles = ["R1", "R2", "DESIGN", "PLAN", "R3"] as const;
 
 export const artifactDirectEditIsAllowed = (
   workItem: Pick<WorkItem, "stage" | "status">,
@@ -23,7 +23,7 @@ export const artifactDirectEditIsAllowed = (
     return false;
   }
   const owner = artifactReturnOwner(artifact);
-  return owner !== "R3" && stageRank(owner) <= stageRank(workItem.stage);
+  return stageRank(owner) <= stageRank(workItem.stage);
 };
 
 export const artifactReturnOwner = (artifact: Pick<ArtifactRef, "role" | "authorityLayer">): UpstreamReturnStage => {
@@ -143,9 +143,11 @@ export const evaluateStageCompletion = (
 const sourceChangeLifecycleState = (workItem: WorkItem): Readonly<Pick<WorkItem, "stage" | "status" | "outcome">> =>
   workItem.stage === "COMPLETE"
     ? { stage: "COMPLETE", status: "COMPLETE", outcome: workItem.outcome }
-    : workItem.stage === "IDEA"
-      ? { stage: "IDEA", status: "ACTIVE", outcome: null }
-      : { stage: "R1", status: "ACTIVE", outcome: null };
+    : {
+        stage: workItem.stage,
+        status: workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE" ? "BLOCKED" : "ACTIVE",
+        outcome: null,
+      };
 
 export const routeValidationFailure = (
   classification: ValidationClassification | "PRECONDITION_FAILED" | "BLOCKED_FOR_REANALYSIS",
@@ -241,13 +243,16 @@ export const transitionWorkItem = (
       ) {
         throw new TypeError("lifecycle artifact owner has not been reached or is not editable");
       }
-      return lifecycleTuple(cause.owner, "ACTIVE", null);
+      return lifecycleTuple(workItem.stage, "ACTIVE", null);
     case "STAGE_RETURN":
       if (
         (workItem.status !== "ACTIVE" && workItem.status !== "BLOCKED") ||
         stageRank(workItem.stage) <= stageRank("IDEA") ||
-        stageRank(workItem.stage) > stageRank("AWAITING_SIGNOFF") ||
-        stageRank(cause.owner) >= stageRank(workItem.stage)
+        workItem.stage === "COMPLETE" ||
+        ((workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE") &&
+          workItem.status !== "BLOCKED") ||
+        stageRank(cause.owner) >= stageRank(workItem.stage) ||
+        stageRank(cause.owner) > stageRank("R3")
       ) {
         throw new TypeError("STAGE_RETURN requires an earlier reached pre-signoff owner");
       }

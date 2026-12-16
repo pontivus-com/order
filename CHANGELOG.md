@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Make authoring through readiness human-directed, with WorkItem-owned decisions, editable readiness and optional AI assistance. Preserve phases during edits/recovery, pause delivery for explicit human handback, and admit automation only after exact package approval. Add schema7 installer conversion preserving historical rows. Release impact: patch; target: `release/v0.6.0`.
+
 - Rewrite the eight explicitly approved human-control behavioral cases: chat and sign-off domain checks pass; six cases expose phase-authority defects, including automatic authoring after a signed delivery return. Production behavior is unchanged. Patch target: `release/v0.6.0`.
 
 - Review the complete lifecycle transition inventory and human-control boundary in the WorkItem investigation, including provider consent/blocking defects, automatic authoring routes, R3 restrictions, recovery, and the handoff to automated implementation/QA. Documentation only; patch target `release/v0.6.0`.

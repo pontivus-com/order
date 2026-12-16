@@ -183,8 +183,7 @@ export const ActivityComposer = ({
       ) : null}
       {durableDecision ? (
         <div className="order-activity-composer-context" data-testid="durable-decision-guidance">
-          Your reply is not itself durable authority. Progression requires adoption of the owning governed artifact or
-          proposal.
+          Your message requests AI assistance. Use Advance with the reviewed document to choose the next phase.
         </div>
       ) : null}
       <form
@@ -220,7 +219,7 @@ export const ActivityComposer = ({
                 : current,
             )
           }
-          placeholder={required ? "Answer and continue" : "Send a message"}
+          placeholder={required ? "Answer or direct the assistant" : "Request assistance or a revision"}
           isDisabled={mutationsDisabled || input.isPending || draft?.sending === true}
         />
         <WorkbenchAction

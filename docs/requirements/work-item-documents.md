@@ -263,7 +263,7 @@ This bounded migration preserves history without retaining model-chosen/legacy p
 
 The WorkItem source participates in lifecycle freshness.
 
-A changed validated source snapshot after downstream artifacts or decisions exist must make affected downstream context stale and return through the existing lifecycle re-resolution mechanism instead of letting implementation continue under old intent.
+A changed validated source snapshot makes dependent material and any signed package stale. Phase consequences are owned by `GW-DOC-WORK-LIFECYCLE`: source reconciliation preserves the human-selected authoring phase; affected signed delivery pauses until the human directs correction and grants fresh approval.
 
 V1 does not ask deterministic code or an agent to decide that changed source bytes are "probably immaterial" to approved intent. Once the canonical P6 snapshot identity changes, source-backed conformance is stale.
 
@@ -296,8 +296,8 @@ The exact validated WorkItem source snapshot is a material root input to pre-sig
 
 If that source snapshot changes:
 
-- an active stage turn must not promote under the previous context identity;
-- previously passed affected stage conformance must become stale through the existing upstream-return mechanism;
+- an active assistance turn must not use the previous context identity productively;
+- affected prior conformance becomes stale while the human-selected phase is preserved under `GW-DOC-WORK-LIFECYCLE`;
 - a resumed provider session must re-resolve the current source/context before productive continuation;
 - downstream stages must not treat unchanged database projection fields as proof that the originating intent is unchanged.
 
@@ -317,7 +317,7 @@ The exact approval-material representation is P6-owned; this functional requirem
 
 Interactive human input remains non-canonical conversation unless it is adopted into a canonical source.
 
-For a source-backed WorkItem, a material human clarification must be explicitly confirmed in the WorkItem source or appropriate project-owned authority before downstream promotion. The existing source Save/authority consent is the durable ingress; GW-DOC-MARKDOWN-WORKBENCH owns its in-dialogue confirmation and GW-DOC-CANONICAL-CONTRACTS its exact settled-owner guard. Re-resolve affected authority and internally admit the resulting owner; transient input alone is not durable intent.
+For a source-backed WorkItem, material intent becomes durable through explicit source Save or appropriate authority consent. `GW-DOC-MARKDOWN-WORKBENCH` owns its confirmation and `GW-DOC-CANONICAL-CONTRACTS` its write/custody guards. Material freshness is independent of human phase selection under `GW-DOC-WORK-LIFECYCLE`; neither transient chat nor source adoption chooses the next phase or starts AI assistance.
 
 Human input that supplies ephemeral evidence, answers an operational question, or selects among choices already authorized by current intent need not rewrite the WorkItem source merely because it occurred during an interactive Run.
 
@@ -385,7 +385,7 @@ This preserves restartability: after provider/session loss, Order must be able t
 
 **Required behavior:** the exact current WorkItem source snapshot participates in pre-signoff context/conformance identity independently of whether its full body is rendered into a particular later-stage prompt.
 
-**Acceptance criterion:** changing the source invalidates every affected prior conformance result and prevents an active/resumed stage Run from promoting under the old source identity.
+**Acceptance criterion:** changing the source invalidates affected prior conformance and prevents productive assistance under the old source identity; it does not select a phase.
 
 **Failure/negative behavior:** unchanged title/project/concern projection fields must not allow downstream stages to remain valid after the source narrative materially changes.
 

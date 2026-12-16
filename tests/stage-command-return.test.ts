@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { ArtifactRefSchema, RunEventSchema, RunSchema, WorkItemSchema, type Run, type RunEventPayload } from "../src/core/contracts.ts";
 import { createCoordinatorRuntime } from "../src/daemon/runtime.ts";
 import { submitStageDecision } from "../src/daemon/stage.ts";
-import { initializeSchema, loadRunEvents, loadRunsForWorkItem, loadWorkItem, storeArtifact, storeRun, storeRunEvent, storeWorkItem } from "../src/shell/sqlite.ts";
+import { initializeSchema, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItemDecisions, storeArtifact, storeRun, storeRunEvent, storeWorkItem } from "../src/shell/sqlite.ts";
 
 const time = "2026-12-16T00:00:00.000Z", hash = `sha256:${"a".repeat(64)}`;
 const fixtures: { root: string; database: Database }[] = [];
@@ -82,12 +82,12 @@ test("LC-P07 signoff Return uses the terminal R3 owner", async () => {
 });
 
 test("LC-P06 Return preserves question history and retires only its owner", async () => {
-  for (const variant of ["OPEN", "QUESTION", "PROCESSING", "ACCEPTED", "STALE", "WRONG_REACH"] as const) {
+  for (const variant of ["OPEN", "QUESTION", "HELD", "PROCESSING", "ACCEPTED", "STALE", "WRONG_REACH"] as const) {
     const f = fixture(false, variant === "STALE" || variant === "WRONG_REACH" ? "OPEN" : variant);
     const before = loadRunEvents(f.database, f.run.id);
-    const command = { expectedStage: "R2", expectedRunId: f.run.id, expectedRunEventSequence: before.length - (variant === "STALE" ? 1 : 0),
+    const command = { expectedStage: "R2", expectedDecisionSequence: 0, expectedSourceSha256: f.item.sourceSha256, expectedRunId: f.run.id, expectedRunEventSequence: before.length - (variant === "STALE" ? 1 : 0),
       decision: { tag: "RETURN", returnTo: variant === "WRONG_REACH" ? "DESIGN" : "R1", reason: "Revisit reached Research" } } as const;
-    if (variant === "OPEN" || variant === "QUESTION" || variant === "ACCEPTED") {
+    if (variant === "OPEN" || variant === "QUESTION" || variant === "HELD" || variant === "ACCEPTED") {
       const returned = await submitStageDecision(f.runtime, f.item.id, command);
       expect(returned.event).toEqual({ tag: "STAGE_DECISION_RECORDED", owningStage: "R2", decision: command.decision });
       const after = loadRunEvents(f.database, f.run.id);
@@ -97,9 +97,10 @@ test("LC-P06 Return preserves question history and retires only its owner", asyn
       expect(loadRunsForWorkItem(f.database, f.item.id)).toContainEqual(expect.objectContaining({ id: f.run.id, status: "CANCELLED" }));
       expect(loadWorkItem(f.database, f.item.id)).toMatchObject({ stage: "R1", status: "ACTIVE" });
       expect(loadRunsForWorkItem(f.database, f.item.id).filter(value => value.stage === "R1")).toEqual([f.plan]);
-      expect(after.filter(({ event }) => event.tag === "STAGE_CONTINUATION_HELD")).toEqual([]);
+      expect(after.filter(({ event }) => event.tag === "STAGE_CONTINUATION_HELD")).toEqual(before.filter(({ event }) => event.tag === "STAGE_CONTINUATION_HELD"));
+      expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual([returned]);
     } else {
-      await expect(submitStageDecision(f.runtime, f.item.id, command)).rejects.toThrow(/sequence is stale|not admitted by the current owner/);
+      await expect(submitStageDecision(f.runtime, f.item.id, command)).rejects.toThrow(/sequence is stale|does not bind its current reviewed owner/);
       expect(loadRunEvents(f.database, f.run.id)).toEqual(before);
       expect(loadWorkItem(f.database, f.item.id)).toEqual(f.item);
     }

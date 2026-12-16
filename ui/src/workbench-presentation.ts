@@ -318,7 +318,7 @@ export const workflowSteps: readonly WorkflowStepPresentation[] = [
   { stage: "R2", label: "Requirements", purpose: "Define the required outcome" },
   { stage: "DESIGN", label: "Solution design", purpose: "Decide the correct technical solution" },
   { stage: "PLAN", label: "Implementation plan", purpose: "Define exactly how the change will be made" },
-  { stage: "R3", label: "Readiness review", purpose: "Independently verify that the work is ready" },
+  { stage: "R3", label: "Readiness review", purpose: "Review readiness and choose whether to advance" },
   { stage: "AWAITING_SIGNOFF", label: "Approval", purpose: "Review and authorize the exact package" },
   { stage: "EXECUTION", label: "Implementation", purpose: "Execute and verify the approved change" },
   {

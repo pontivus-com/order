@@ -1576,7 +1576,7 @@ export const runInstaller = async (
     sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, true);
     const version = configuredSetup.databaseVersion;
     if (
-      version === null || version === 6
+      version === null || version === 7
         ? databaseArchive !== null
         : !databaseArchive?.suffix.startsWith(`.legacy-v${version}.`)
     )
@@ -1617,7 +1617,8 @@ export const runInstaller = async (
       databaseArchive !== null &&
       databaseArchive.preparedCandidates.size > 0 &&
       !databaseArchive.suffix.startsWith(".legacy-v4.") &&
-      !databaseArchive.suffix.startsWith(".legacy-v5.")
+      !databaseArchive.suffix.startsWith(".legacy-v5.") &&
+      !databaseArchive.suffix.startsWith(".legacy-v6.")
     ) {
       if (databaseCandidates === undefined)
         throw new TypeError("database candidate custody unavailable before v4 migration");
@@ -1642,7 +1643,8 @@ export const runInstaller = async (
     if (
       databaseArchive !== null &&
       databaseArchive.preparedCandidates.size > 0 &&
-      !databaseArchive.suffix.startsWith(".legacy-v5.")
+      !databaseArchive.suffix.startsWith(".legacy-v5.") &&
+      !databaseArchive.suffix.startsWith(".legacy-v6.")
     ) {
       if (databaseCandidates === undefined)
         throw new TypeError("database candidate custody unavailable before v5 migration");
@@ -1664,7 +1666,11 @@ export const runInstaller = async (
       sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, false);
       process.stdout.write("Order installer — verified additive SQLite v5 migration\n");
     }
-    if (databaseArchive !== null && databaseArchive.preparedCandidates.size > 0) {
+    if (
+      databaseArchive !== null &&
+      databaseArchive.preparedCandidates.size > 0 &&
+      !databaseArchive.suffix.startsWith(".legacy-v6.")
+    ) {
       if (databaseCandidates === undefined)
         throw new TypeError("database candidate custody unavailable before v6 migration");
       sqliteUpgradeModule.requireInstallerDatabaseCandidates(
@@ -1689,6 +1695,27 @@ export const runInstaller = async (
       );
       sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, false);
       process.stdout.write("Order installer — verified additive SQLite v6 migration\n");
+    }
+    if (databaseArchive !== null && databaseArchive.preparedCandidates.size > 0) {
+      if (databaseCandidates === undefined)
+        throw new TypeError("database candidate custody unavailable before v7 migration");
+      sqliteUpgradeModule.requireInstallerDatabaseCandidates(
+        databaseCustody,
+        databaseCandidates,
+        !databaseCandidateEffectsStarted,
+      );
+      databaseWriterBaseline = databaseCandidates;
+      databaseCandidates = undefined;
+      databaseCandidateEffectsStarted = true;
+      sqliteUpgradeModule.migrateOrderDatabaseV6ToV7(databaseArchive, databaseWriterBaseline);
+      databaseCandidates = sqliteUpgradeModule.observeInstallerDatabaseCandidates(
+        databaseCustody,
+        true,
+        databaseWriterBaseline,
+        true,
+      );
+      sqliteUpgradeModule.requireInstallerDatabaseCandidates(databaseCustody, databaseCandidates, false);
+      process.stdout.write("Order installer — verified additive SQLite v7 human-decision migration\n");
     }
     step("installing and starting user service");
     activateService(

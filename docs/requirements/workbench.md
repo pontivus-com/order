@@ -37,7 +37,7 @@ Work request
   -> Complete
 ~~~
 
-The lifecycle is not strictly monotonic. Readiness, approval freshness and implementation validation may return work to an earlier owning stage. Returning upstream does not erase the fact that downstream stages were previously reached.
+The lifecycle is not strictly monotonic. Phase changes and delivery handback consume `GW-DOC-WORK-LIFECYCLE`; the workbench presents the human's explicit choices and actual delivery diagnostics. Returning upstream preserves reached history.
 
 The browser is a client of canonical Order state. It may select and inspect workflow history, but it does not own lifecycle truth and does not infer mutation eligibility independently.
 

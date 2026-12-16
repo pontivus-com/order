@@ -180,20 +180,15 @@ A non-blocking observation may remain recorded, but it cannot be silently delega
 
 ### S12 — Readiness verdict
 
-R3 records:
-
-- `READY_FOR_SIGNOFF`; or
-- the exact stage to which the package must return.
-
-The readiness record must identify the evidence used to reach the verdict.
+The readiness record identifies the reviewed package, findings and supporting evidence. The human's readiness and Return actions consume `GW-DOC-WORK-LIFECYCLE`; an optional independent assessment does not select a phase.
 
 ### GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW
 
-**Required behavior:** R3 independently reviews the complete P1-P7 authority topology, including canonical-owner uniqueness, WorkItem requirement dispositions, lifecycle-document completeness/currentness and bidirectional traceability, before returning `READY_FOR_SIGNOFF`.
+**Required behavior:** readiness review covers the complete P1-P7 authority topology, including canonical-owner uniqueness, WorkItem requirement dispositions, lifecycle-document completeness/currentness and bidirectional traceability. Requested independent assessment supports the human's decision under `GW-DOC-WORK-LIFECYCLE`.
 
 **Acceptance criterion:** READY_FOR_SIGNOFF requires zero unresolved material authority conflicts, zero unsupported shadow specifications, exactly one current lifecycle artifact for every applicable completed stage, complete upward/downward traceability and evidence supporting the readiness verdict.
 
-**Failure/negative behavior:** R3 must not accept earlier stage completion claims, document volume, green implementation tests or a self-declared package-complete statement as substitutes for current authority-topology proof; on failure it returns the package to the exact defective owning stage without repairing that layer itself.
+**Failure/negative behavior:** earlier completion claims, document volume or green implementation tests do not substitute for authority-topology evidence. Findings identify their owning layer for the human; assessment neither repairs that layer nor commands Return.
 
 ## 3. Traceability law
 

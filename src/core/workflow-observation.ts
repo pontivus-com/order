@@ -19,6 +19,7 @@ import type {
   UpstreamReturnStage,
   ValidationStage,
   WorkItem,
+  WorkItemDecision,
   WorkStage,
 } from "./contracts.ts";
 import {
@@ -31,16 +32,16 @@ import {
 import {
   admittedStageCompletion,
   currentProposedStageDecision,
+  humanStageCompletionOptions,
+  currentStageContinuationHold,
+  currentHumanStageRun,
   currentUnacceptedDraftHead,
   type MaterialCurrentness,
   type ProposalDecision,
   type RecoveryDisposition,
   type StageRunInteraction,
   type StageDecisionInput,
-  stageEntryHead,
   stageProposalDecisionIsCurrent,
-  unfinishedAcceptedDecisionForWorkItem,
-  unfinishedAcceptedStageCustody,
   unresolvedInputRequests,
 } from "./stage-admission.ts";
 
@@ -119,12 +120,26 @@ export const deriveReachedStages = (
   _artifacts: readonly ArtifactRef[],
   approvals: readonly Approval[],
   reviewEvents: readonly CandidateReviewEvent[] = [],
+  decisions: readonly WorkItemDecision[] = [],
+  signedArtifacts: readonly ArtifactRef[] = [],
 ): ReadonlySet<WorkStage> => {
   // The chain and signed causes must be verified against retained canonical
   // Approval/review identity; current artifact presentation may be a subset
   // and is deliberately not treated as the complete historical artifact set.
-  stageEntryHead(workItem, runs, events, undefined, approvals, reviewEvents);
+  void reviewEvents;
   const reached = new Set<WorkStage>(["IDEA", workItem.stage]);
+  for (const receipt of decisions) {
+    if (receipt.workItemId !== workItem.id) continue;
+    reached.add(receipt.event.owningStage);
+    const decision = receipt.event.decision;
+    reached.add(
+      decision.tag === "START_RESEARCH"
+        ? "R1"
+        : decision.tag === "RETURN"
+          ? decision.returnTo
+          : stageCompletionDestination(decision.completion),
+    );
+  }
   const owned = new Set(runs.filter((run) => run.workItemId === workItem.id).map((run) => run.id));
   for (const entry of events) {
     if (!owned.has(entry.runId) || entry.event.tag !== "STAGE_ENTRY_RECORDED") continue;
@@ -155,6 +170,10 @@ export const deriveReachedStages = (
   if (admittedApprovals.length > 0) {
     reached.add("AWAITING_SIGNOFF");
     reached.add("EXECUTION");
+    for (const artifact of signedArtifacts) {
+      const owner = artifactOwnerStage(artifact);
+      if (artifact.workItemId === workItem.id && owner !== null) reached.add(owner);
+    }
   }
   const reviewOpened = admittedApprovals.some((approval) => {
     const history = reviewEvents.filter((entry) => entry.approvalId === approval.id);
@@ -192,8 +211,9 @@ export const deriveMaterialPresentationState = (
   currentness: MaterialCurrentness,
   hasCurrentConformance: boolean,
   signedLocked: boolean,
+  currentAuthoring = false,
 ): MaterialPresentationState => {
-  if (signedLocked) {
+  if (signedLocked && !(currentAuthoring && isCurrentSemanticSnapshot)) {
     if (reach === "UNREACHED") {
       throw new TypeError("signed material must be reached");
     }
@@ -466,41 +486,21 @@ export const deriveRecoveryDisposition = (
   runs: readonly Run[],
   currentness: MaterialCurrentness,
   events: readonly RunEvent[],
+  decisions: readonly WorkItemDecision[] = [],
 ): RecoveryDisposition => {
-  // An unfinished ACCEPT owns conformance even when upstream material is
-  // stale. Staleness cannot authorize a competing authority return.
-  let latest = latestCurrentStageRun(workItem, runs);
-  let accepted: RunEvent | null;
-  try {
-    const stage = workItem.stage;
-    const custody =
-      stage === "R1" || stage === "R2" || stage === "DESIGN" || stage === "PLAN" || stage === "R3"
-        ? unfinishedAcceptedStageCustody({ workItemId: workItem.id, stage, runs, events })
-        : null;
-    accepted = custody?.[0] ?? null;
-    latest = custody?.[1] ?? latest;
-  } catch {
-    // Ambiguous accepted history cannot authorize recovery or reconciliation.
-    // The caller observes the exact coherence error separately.
-    return { tag: "NONE" };
-  }
-  if (currentness.tag === "STALE") return accepted === null ? { tag: "RECONCILE_AUTHORITY" } : { tag: "NONE" };
   if (workItem.stage === "AWAITING_ACCEPTANCE") return { tag: "NONE" };
+  const authoring = ["R1", "R2", "DESIGN", "PLAN", "R3"].includes(workItem.stage);
+  if (authoring) {
+    const hold = currentStageContinuationHold(workItem, runs, events, false, decisions);
+    if (hold !== null) return { tag: "RESUME_CURRENT_OWNER" };
+  }
+  const latest = currentHumanStageRun(workItem, runs, events, decisions);
   if (preSignoffResumeOwnerIsAdmitted(workItem) || (workItem.stage === "EXECUTION" && workItem.status === "BLOCKED"))
     return { tag: "RESUME_CURRENT_OWNER" };
-  if (
-    accepted !== null &&
-    latest !== null &&
-    workItem.status === "ACTIVE" &&
-    (latest.status === "FAILED" || latest.status === "BLOCKED" || latest.status === "CANCELLED")
-  ) {
-    return { tag: "RETRY_CURRENT_STAGE" };
-  }
-  if (latest !== null && workItem.status === "ACTIVE" && (latest.status === "FAILED" || latest.status === "BLOCKED")) {
-    return { tag: "RETRY_CURRENT_STAGE" };
-  }
-  if (latest !== null && workItem.status === "ACTIVE" && latest.status === "CANCELLED") {
-    return { tag: "START_NEW_STAGE_ATTEMPT" };
+  if (latest !== null && workItem.status === "ACTIVE") {
+    if (latest.status === "FAILED" || latest.status === "BLOCKED") return { tag: "RETRY_CURRENT_STAGE" };
+    if (latest.status === "CANCELLED") return { tag: "START_NEW_STAGE_ATTEMPT" };
+    if (authoring && currentness.tag === "STALE") return { tag: "RETRY_CURRENT_STAGE" };
   }
   return { tag: "NONE" };
 };
@@ -520,14 +520,6 @@ export const deriveObservationCoherence = (
   const currentStageRun = latestCurrentStageRun(workItem, ownedRuns);
   if (currentStageRun !== null && active(currentStageRun)) {
     const runEvents = events.filter((event) => event.runId === currentStageRun.id);
-    const completion = runEvents.findLast((event) => event.event.tag === "STAGE_COMPLETED");
-    if (completion?.event.tag === "STAGE_COMPLETED") {
-      return "CONVERGING";
-    }
-    const block = runEvents.findLast((event) => event.event.tag === "STAGE_BLOCKED");
-    if (block?.event.tag === "STAGE_BLOCKED") {
-      return "CONVERGING";
-    }
     const unresolved = unresolvedInputRequests(orderedEvents(currentStageRun, runEvents));
     if ((currentStageRun.status === "WAITING_FOR_INPUT") !== (unresolved.length === 1)) {
       return "CONVERGING";
@@ -591,26 +583,16 @@ export const deriveCurrentAttention = (
   if (input.currentness.tag === "STALE") return "STALE_AUTHORITY";
   if (input.workItem.stage !== "AWAITING_ACCEPTANCE") {
     if (input.proposal.tag === "ADOPTION_IN_PROGRESS") return "PROPOSAL_ADOPTION";
-    // A durable ACCEPT owns conformance during publication/Run handoff.
-    // Its absence from the current provider turn is not an ordinary READY
-    // state or permission to offer a second decision.
-    if (input.stageDecisionInput !== null && input.stageDecisionInput !== undefined && input.recovery.tag === "NONE") {
-      try {
-        const accepted = unfinishedAcceptedDecisionForWorkItem(
-          input.workItem,
-          input.stageDecisionInput.runs,
-          input.stageDecisionInput.events,
-        );
-        if (accepted !== null) return "PROCESSING";
-      } catch {
-        return "CONVERGING";
-      }
-    }
     if (input.stageInteraction?.tag === "REQUIRED_INPUT" && input.recovery.tag === "NONE") return "REQUIRED_INPUT";
     if (input.stageInteraction?.tag === "PROCESSING" && input.recovery.tag === "NONE") return "PROCESSING";
     if (input.stageDecisionInput !== null && input.stageDecisionInput !== undefined) {
       try {
-        if (currentProposedStageDecision(input.stageDecisionInput) !== null) return "PROPOSAL_DECISION";
+        if (
+          humanStageCompletionOptions(input.stageDecisionInput.workItem).some(
+            (completion) => currentProposedStageDecision(input.stageDecisionInput!, completion) !== null,
+          )
+        )
+          return "PROPOSAL_DECISION";
         if (input.proposal.tag === "PENDING") {
           const head = currentUnacceptedDraftHead(input.stageDecisionInput.draftInput);
           if (
@@ -620,7 +602,7 @@ export const deriveCurrentAttention = (
             stageProposalDecisionIsCurrent(
               input.workItem,
               head.run.id,
-              input.stageDecisionInput.run.id,
+              input.stageDecisionInput.run?.id ?? null,
               input.stageInteraction,
               input.proposal,
               head.proposal.id,
