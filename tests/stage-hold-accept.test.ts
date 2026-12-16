@@ -1,22 +1,23 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { selectProjectEffectiveMethod } from "../src/core/agent-instructions.ts";
 import { RunEventSchema, RunSchema, WorkItemSchema, type RunEventPayload } from "../src/core/contracts.ts";
 import { renderWorkItemSourceMarkdown, stageTemplateForSchema } from "../src/core/work-item-source.ts";
 import { stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
+import { reconcilePendingArtifactProposals } from "../src/daemon/proposal-publication.ts";
 import { recordInstructionBinding, toProjectMethod } from "../src/daemon/instruction-binding.ts";
 import { cancelRun } from "../src/daemon/run-control.ts";
 import { createCoordinatorRuntime, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
-import { resumeStageContinuation, startStageRun, submitRunInput, submitStageDecision } from "../src/daemon/stage.ts";
+import { startStageRun, submitRunInput, submitStageDecision } from "../src/daemon/stage.ts";
 import { saveWorkItemSourceBody } from "../src/daemon/work-item-source.ts";
 import { readAgentInstructionsState, writeAgentInstructionsExpected } from "../src/shell/agent-instructions-config.ts";
 import { writeOrderConfig } from "../src/shell/config.ts";
 import { sha256Text } from "../src/shell/runtime.ts";
-import { initializeSchema, loadRunEvents, loadRunsForWorkItem, loadWorkItem, storeRun, storeRunEvent, storeWorkItem } from "../src/shell/sqlite.ts";
+import { initializeSchema, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItemDecisions, storeRun, storeRunEvent, storeWorkItem } from "../src/shell/sqlite.ts";
 
 const workId = "work_00000000-0000-4000-8000-000000000001", runId = "run_00000000-0000-4000-8000-000000000001";
 const time = "2026-12-16T00:00:00.000Z", hash = `sha256:${"0".repeat(64)}`;
@@ -76,23 +77,26 @@ const fixture = () => {
 
 test("LC-H03 accepted preparation hold retains original consent", async () => {
   const f = fixture(), database = f.runtime.database, before = loadRunEvents(database, runId);
-  const decision = await submitStageDecision(f.runtime, workId, { expectedStage: "R1", expectedRunId: runId, expectedRunEventSequence: before.length,
-    decision: { tag: "ACCEPT", outcomeEventId: f.outcome.id, target: { tag: "PROPOSAL", proposalEventId: f.proposal.id } } });
-  const held = loadRunEvents(database, runId), hold = held.at(-1)!;
-  expect(hold.event).toMatchObject({ tag: "STAGE_CONTINUATION_HELD", operation: { tag: "ACCEPT", decisionEventId: decision.id } });
-  expect(loadRunsForWorkItem(database, workId)).toEqual([f.run]);
-  expect(held.filter(({ event }) => event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED")).toHaveLength(0);
-  writeFileSync(f.source, f.markdown);
-  await resumeStageContinuation(f.runtime, workId);
-  const after = loadRunEvents(database, runId), runs = loadRunsForWorkItem(database, workId);
-  expect(after.slice(0, held.length)).toEqual([...held]);
-  expect(after.filter(({ event }) => event.tag === "STAGE_DECISION_RECORDED")).toEqual([decision]);
-  expect(after.filter(({ event }) => event.tag === "STAGE_CONTINUATION_RESUMED").map(({ event }) => event)).toEqual([{ tag: "STAGE_CONTINUATION_RESUMED", holdEventId: hold.id }]);
+  const target = join(f.item.repositoryRoot, f.targetPath); writeFileSync(f.source, f.markdown);
+  chmodSync(dirname(f.source), 0o555);
+  try { await expect(submitStageDecision(f.runtime, workId, { expectedStage: "R1", expectedDecisionSequence: 0,
+    expectedSourceSha256: f.item.sourceSha256, expectedRunId: runId, expectedRunEventSequence: before.length,
+    decision: { tag: "ACCEPT", completion: { stage: "R1", outcome: "CONFIRMED" }, target: { tag: "PROPOSAL", proposalEventId: f.proposal.id } } })).rejects.toThrow(); }
+  finally { chmodSync(dirname(f.source), 0o755); }
+  const receipts = loadWorkItemDecisions(database, workId), retainedRuns = loadRunsForWorkItem(database, workId);
+  expect(receipts).toHaveLength(1);
+  expect(receipts[0]?.event).toEqual({ tag: "STAGE_DECISION_RECORDED", owningStage: "R1", decision: { tag: "ACCEPT", completion: { stage: "R1", outcome: "CONFIRMED" }, target: { tag: "PROPOSAL", proposalEventId: f.proposal.id } } });
+  expect(loadWorkItem(database, workId)).toMatchObject({ stage: "R2", status: "ACTIVE" });
+  expect(existsSync(target)).toBe(false); expect(retainedRuns).toHaveLength(1);
+  await reconcilePendingArtifactProposals(f.runtime); await reconcilePendingArtifactProposals(f.runtime);
+  const after = loadRunEvents(database, runId);
+  expect(after.slice(0, before.length)).toEqual([...before]);
   expect(after.filter(({ event }) => event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED")).toHaveLength(1);
   expect(after.filter(({ event }) => event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED")).toHaveLength(1);
-  expect(runs).toHaveLength(2);
-  const successor = runs.find((run) => run.id !== runId)!;
-  expect(loadRunEvents(database, successor.id).find(({ event }) => event.tag === "STAGE_STARTED")?.event).toMatchObject({ continuedFromRunId: runId, acceptedDecisionEventId: decision.id, initialEntry: false });
+  expect(after.at(-1)?.event).toMatchObject({ tag: "ARTIFACT_PROPOSAL_DISPOSITIONED", disposition: "ADOPTED", proposalEventId: f.proposal.id });
+  expect(readFileSync(target, "utf8")).toBe(`${stageTemplateForSchema("change-v2", "R1")!.trimEnd()}\n`);
+  expect(loadWorkItemDecisions(database, workId)).toEqual(receipts); expect(loadRunsForWorkItem(database, workId)).toEqual(retainedRuns);
+  expect(loadWorkItem(database, workId)).toMatchObject({ stage: "R2", status: "ACTIVE" });
 });
 
 test("LC-H04 accepted hold rejects competing mutation", async () => {

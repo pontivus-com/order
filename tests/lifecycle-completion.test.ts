@@ -109,26 +109,26 @@ test("LC-K03 absent or excluding R1 allowance refuses completion", () => {
 
 test("LC-S02 Return targets preserve strict reach and terminal ownership", () => {
   const base = facts("change-v2", { stage: "R3", outcome: "READY_FOR_SIGNOFF" });
-  const run: Run = { ...base.run, status: "COMPLETED", endedAt: time };
-  const events: RunEvent[] = [
-    { id: startId, runId, sequence: 1, occurredAt: time, event: { tag: "STAGE_STARTED", stage: "R3", mode: "INTERACTIVE", contextHash: hash } },
-    { id: outcomeId, runId, sequence: 2, occurredAt: time, event: { tag: "STAGE_COMPLETED", completion: { stage: "R3", outcome: "READY_FOR_SIGNOFF" }, artifactRefIds: [artifactId] } },
-    { id: finalId, runId, sequence: 3, occurredAt: time, event: { tag: "CONFORMANCE_PASSED", stage: "R3", contextHash: hash, outputArtifactRefIds: [artifactId], evidence: [] } },
-  ];
-  const input: StageDecisionInput = { ...base, workItem: { ...base.workItem, stage: "AWAITING_SIGNOFF" }, run, runs: [run], events,
-    draftInput: { ...base.draftInput, runs: [run], events } };
-  const before = structuredClone(input);
-  const terminal = work("COMPLETE");
-  const terminalBefore = structuredClone(terminal);
-  for (const owner of reached) {
-    const decision = { tag: "RETURN", returnTo: owner, reason: "Revisit this reached owner." } as const;
-    expect(stageReturnIsAdmitted(input, decision)).toBe(true);
-    expect(transitionWorkItem(work("AWAITING_SIGNOFF"), { tag: "STAGE_RETURN", owner })).toEqual({ stage: owner, status: "ACTIVE", outcome: null });
-    expect(stageReturnIsAdmitted({ ...input, reachedStages: reached.filter((stage) => stage !== owner) }, decision)).toBe(false);
-    expect(stageReturnIsAdmitted({ ...input, run: { ...run, workItemId: "work_00000000-0000-4000-8000-000000000002" } }, decision)).toBe(false);
-    expect(stageReturnIsAdmitted({ ...input, workItem: terminal }, decision)).toBe(false);
-    expect(() => transitionWorkItem(terminal, { tag: "STAGE_RETURN", owner })).toThrow();
+  const run: Run = { ...base.runs[0]!, status: "COMPLETED", endedAt: time };
+  const events: RunEvent[] = [{ id: startId, runId, sequence: 1, occurredAt: time, event: { tag: "STAGE_STARTED", stage: "R3", mode: "INTERACTIVE", contextHash: hash } },
+    { id: finalId, runId, sequence: 2, occurredAt: time, event: { tag: "AGENT_MESSAGE_FINAL", text: "Advice only; the human chooses Return.", evidence: [] } }];
+  const terminal = work("COMPLETE"), terminalBefore = structuredClone(terminal);
+  for (const retained of [false, true]) {
+    const input: StageDecisionInput = { ...base, workItem: work("AWAITING_SIGNOFF"), run: retained ? run : null, runs: retained ? [run] : [], events: retained ? events : [],
+      completion: null, expectedRunEventSequence: retained ? 2 : 0, draftInput: { ...base.draftInput, runs: retained ? [run] : [], events: retained ? events : [] } };
+    const before = structuredClone(input);
+    for (const owner of reached) {
+      const decision = { tag: "RETURN", returnTo: owner, reason: "Human requests this reached phase." } as const;
+      expect(stageReturnIsAdmitted(input, decision)).toBe(true);
+      expect(transitionWorkItem(work("AWAITING_SIGNOFF"), { tag: "STAGE_RETURN", owner })).toEqual({ stage: owner, status: "ACTIVE", outcome: null });
+      expect(stageReturnIsAdmitted({ ...input, reachedStages: reached.filter((stage) => stage !== owner) }, decision)).toBe(false);
+      expect(stageReturnIsAdmitted({ ...input, workItem: work(owner), run: null, runs: [], events: [], expectedRunEventSequence: 0, draftInput: { ...input.draftInput, stage: owner, runs: [], events: [] } }, decision)).toBe(false);
+      expect(stageReturnIsAdmitted({ ...input, run: { ...run, id: "run_00000000-0000-4000-8000-000000000002", workItemId: "work_00000000-0000-4000-8000-000000000002" } }, decision)).toBe(false);
+      expect(stageReturnIsAdmitted({ ...input, workItem: terminal }, decision)).toBe(false);
+      expect(() => transitionWorkItem(terminal, { tag: "STAGE_RETURN", owner })).toThrow();
+    }
+    expect(stageReturnIsAdmitted({ ...input, workItem: work("PLAN"), run: null, runs: [], events: [], expectedRunEventSequence: 0, draftInput: { ...input.draftInput, stage: "PLAN", runs: [], events: [] } }, { tag: "RETURN", returnTo: "R3", reason: "Human requests a forward jump." })).toBe(false);
+    expect(input).toEqual(before);
   }
-  expect(input).toEqual(before);
   expect(terminal).toEqual(terminalBefore);
 });

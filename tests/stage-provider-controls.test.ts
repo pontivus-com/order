@@ -3,16 +3,14 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RunEventSchema, RunSchema, type RunEventPayload } from "../src/core/contracts.ts";
-import { stageTemplateForSchema } from "../src/core/work-item-source.ts";
-import { stageRunInteraction } from "../src/core/stage-admission.ts";
+import type { Run, RunEventPayload, WorkItem, WorkItemDecision } from "../src/core/contracts.ts";
 import { stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
 import { createCoordinatorRuntime, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
-import { startStageRun, submitStageDecision, wakePendingStageEntry } from "../src/daemon/stage.ts";
+import { startStageRun, submitStageDecision } from "../src/daemon/stage.ts";
 import { createWorkItemFromSource } from "../src/daemon/work-item-source.ts";
 import { readAgentInstructionsState, writeAgentInstructionsExpected } from "../src/shell/agent-instructions-config.ts";
 import { writeOrderConfig } from "../src/shell/config.ts";
-import { initializeSchema, loadRun, loadRunEvents, loadRunsForWorkItem, loadWorkItem, storeRun, storeRunEvent, updateWorkItemLifecycle } from "../src/shell/sqlite.ts";
+import { initializeSchema, loadRun, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItemDecisions } from "../src/shell/sqlite.ts";
 
 const fixtures: { root: string; runtime: CoordinatorRuntime; restore: () => void }[] = [];
 afterEach(async () => {
@@ -22,7 +20,10 @@ afterEach(async () => {
   }
 });
 
-const fixture = async (mode: "BATCH" | "HOLD" | "LOCAL" | "PROVIDER", batch: readonly RunEventPayload[] = []) => {
+type Fixture = { runtime: CoordinatorRuntime; item: WorkItem; decision: WorkItemDecision };
+function fixture(mode: "BATCH", batch?: readonly RunEventPayload[]): Promise<Fixture & { run: Run }>;
+function fixture(mode: "HOLD" | "LOCAL" | "PROVIDER", batch?: readonly RunEventPayload[]): Promise<Fixture>;
+async function fixture(mode: "BATCH" | "HOLD" | "LOCAL" | "PROVIDER", batch: readonly RunEventPayload[] = []) {
   const root = mkdtempSync(join(tmpdir(), "order-native-input-")), project = join(root, "project"), state = join(root, "state"), sdkTmp = join(root, "sdk-tmp");
   mkdirSync(state, { mode: 0o700 }); mkdirSync(sdkTmp, { mode: 0o700 });
   if (Bun.spawnSync(["git", "init", "-q", project]).exitCode !== 0) throw new Error("fixture Git initialization failed");
@@ -36,7 +37,7 @@ const fixture = async (mode: "BATCH" | "HOLD" | "LOCAL" | "PROVIDER", batch: rea
   if (writeAgentInstructionsExpected(state, instructions.sha256, { ...instructions.configuration, projectSettings: [{ projectId: "fixture", repositoryRoot: project,
     defaultModel: mode === "HOLD" ? null : { providerID: "fixture", id: "fixture" }, assignmentOverrides: [], assignmentModels: [], promptOverrides: [], skillOverrides: [],
   }] }) === null) throw new Error("fixture instruction CAS failed");
-  let permissions: unknown[] = [], idle = 0, promptId = "", session = 0, targetPath = "";
+  let permissions: unknown[] = [], idle = 0, promptId = "", session = 0;
   const network = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const request = new Request(input, init), path = new URL(request.url).pathname, method = request.method;
     switch (`${method} ${path.replace(/\/api\/session\/[^/]+/, "/api/session/:id")}`) {
@@ -50,14 +51,11 @@ const fixture = async (mode: "BATCH" | "HOLD" | "LOCAL" | "PROVIDER", batch: rea
       case "POST /api/session": session++; idle = 0; return Response.json({ data: { id: `fixture-session-${session}` } });
       case "POST /api/session/:id/model": return new Response(null, { status: 204 });
       case "PATCH /api/session/:id": permissions = (await request.json()).permissions; return new Response(null, { status: 204 });
-      case "GET /api/session/:id": return Response.json({ data: { id: path.split("/")[3], model: { providerID: "fixture", id: mode === "LOCAL" && session > 1 ? "wrong-local-binding" : "fixture" }, permissions, time: { idle }, ...(idle > 0 ? { outcome: "succeeded" } : {}) } });
-      case "POST /api/session/:id/prompt": promptId = (await request.json()).id; if (mode === "PROVIDER" && session > 1) return Response.json({ error: { type: "rate_limit_error", message: "Provider rate limited (429)" } }, { status: 429 }); idle++; return Response.json({ data: { id: promptId } });
+      case "GET /api/session/:id": return Response.json({ data: { id: path.split("/")[3], model: { providerID: "fixture", id: mode === "LOCAL" ? "wrong-local-binding" : "fixture" }, permissions, time: { idle }, ...(idle > 0 ? { outcome: "succeeded" } : {}) } });
+      case "POST /api/session/:id/prompt": promptId = (await request.json()).id; if (mode === "PROVIDER") return Response.json({ error: { type: "rate_limit_error", message: "Provider rate limited (429)" } }, { status: 429 }); idle++; return Response.json({ data: { id: promptId } });
       case "GET /api/session/:id/context": {
-        if (mode === "PROVIDER" && session > 1) return Response.json({ data: [] });
-        const lines = stageTemplateForSchema("change-v2", "R1")!.trimEnd().split("\n"), result = mode === "BATCH" ? batch : [
-          { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, targetPath, baseSha256: null, unifiedDiff: `--- /dev/null\n+++ b/${targetPath}\n@@ -0,0 +1,${lines.length} @@\n${lines.map(line => `+${line}`).join("\n")}\n`, rationale: "Research ready", supersedesProposalEventId: null },
-          { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } }, { tag: "AGENT_MESSAGE_FINAL", text: "Review Research", evidence: [] },
-        ];
+        if (mode === "PROVIDER") return Response.json({ data: [] });
+        const result = mode === "BATCH" ? batch : [{ tag: "AGENT_MESSAGE_FINAL", text: "Optional assistance", evidence: [] }];
         return Response.json({ data: [{ type: "user", id: promptId }, { type: "assistant", id: `reply-${idle}`, model: { providerID: "fixture", id: "fixture" }, content: [{ type: "text", text: JSON.stringify(result) }] }] });
       }
       case "POST /api/session/:id/interrupt": return new Response(null, { status: 204 });
@@ -66,21 +64,9 @@ const fixture = async (mode: "BATCH" | "HOLD" | "LOCAL" | "PROVIDER", batch: rea
   }, { preconnect: () => { throw new Error("Unexpected external preconnect"); } }));
   fixtures.push({ root, runtime, restore: () => network.mockRestore() });
   const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v2", title: "Input", concernIds: [] });
-  targetPath = `docs/order/work-items/${item.id}/research.md`;
-  if (mode === "HOLD") {
-    updateWorkItemLifecycle(database, item.id, { stage: "R1", status: "ACTIVE", outcome: null });
-    const run = RunSchema.parse({ id: "run_00000000-0000-4000-8000-000000000001", workItemId: item.id, executionTaskId: null, stage: "R1", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null, status: "CANCELLED", attempt: 1, baselineCommit: Bun.spawnSync(["git", "-C", project, "rev-parse", "HEAD"]).stdout.toString().trim(), contextHash: `sha256:${"0".repeat(64)}`, providerSessionId: null, terminalClassification: null, startedAt: item.createdAt, endedAt: item.createdAt }); storeRun(database, run);
-    storeRunEvent(database, RunEventSchema.parse({ id: "event_00000000-0000-4000-8000-000000000001", runId: run.id, sequence: 1, occurredAt: item.createdAt, event: { tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: run.contextHash, entryEventId: "event_00000000-0000-4000-8000-000000000001", initialEntry: true } }));
-    storeRunEvent(database, RunEventSchema.parse({ id: "event_00000000-0000-4000-8000-000000000002", runId: run.id, sequence: 2, occurredAt: item.createdAt, event: { tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: "event_00000000-0000-4000-8000-000000000001", from: "R1", to: "R1", cause: { tag: "SOURCE_CHANGED", priorSourceSha256: run.contextHash, sourceSha256: item.sourceSha256, saveRequestEventId: null } } }));
-    return { runtime, run, item, decision: null };
-  }
-  const run = await startStageRun(runtime, item.id, { mode: "INTERACTIVE" });
-  if (mode === "BATCH") return { runtime, run, item, decision: null };
-  const deadline = Date.now() + 5_000; while (stageRunInteraction(loadRun(database, run.id)!, loadRunEvents(database, run.id)).tag === "PROCESSING" && Date.now() < deadline) await Bun.sleep(5); await Bun.sleep(5);
-  const events = loadRunEvents(database, run.id), proposal = events.find(value => value.event.tag === "ARTIFACT_PROPOSAL_CREATED")!, outcome = events.find(value => value.event.tag === "STAGE_OUTCOME_PROPOSED")!;
-  const decision = await submitStageDecision(runtime, item.id, { expectedStage: "R1", expectedRunId: run.id, expectedRunEventSequence: events.length, decision: { tag: "ACCEPT", outcomeEventId: outcome.id, target: { tag: "PROPOSAL", proposalEventId: proposal.id } } });
-  return { runtime, run: loadRunsForWorkItem(database, item.id).find(value => value.id !== run.id)!, item, decision };
-};
+  const decision = await submitStageDecision(runtime, item.id, { expectedStage: "IDEA", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceSha256: item.sourceSha256, expectedRunId: null, expectedRunEventSequence: 0, decision: { tag: "START_RESEARCH" } });
+  return mode === "BATCH" ? { runtime, item, decision, run: await startStageRun(runtime, item.id, { mode: "INTERACTIVE" }) } : { runtime, item, decision };
+}
 
 const final: RunEventPayload = { tag: "AGENT_MESSAGE_FINAL", text: "Discuss the output", evidence: [] };
 const question: RunEventPayload = { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Which requirement?" };
@@ -108,23 +94,23 @@ test("LC-B02 stage result arrays reject competing controls atomically", async ()
 
 test("LC-B04 provider and local admission failure retain their actual boundary", async () => {
   for (const mode of ["HOLD", "LOCAL", "PROVIDER"] as const) {
-    const { runtime, run, item, decision } = await fixture(mode), database = runtime.database;
+    const { runtime, item, decision } = await fixture(mode), database = runtime.database;
     if (mode === "HOLD") {
-      expect(await wakePendingStageEntry(runtime, item.id)).toBeNull();
-      expect(loadRunsForWorkItem(database, item.id)).toEqual([run]);
-      expect(loadRunEvents(database, run.id).at(-1)?.event).toMatchObject({ tag: "STAGE_CONTINUATION_HELD", operation: { tag: "ENTRY", entryEventId: "event_00000000-0000-4000-8000-000000000002" } });
+      await expect(startStageRun(runtime, item.id, { mode: "INTERACTIVE" })).rejects.toMatchObject({ orderCode: "PROJECT_MODEL_REQUIRED" });
+      expect(loadRunsForWorkItem(database, item.id)).toEqual([]);
     } else {
+      const run = await startStageRun(runtime, item.id, { mode: "INTERACTIVE" });
       const deadline = Date.now() + 5_000;
       while (loadRun(database, run.id).status === "RUNNING" && Date.now() < deadline) await Bun.sleep(5);
       const events = loadRunEvents(database, run.id), failed = events.find(({ event }) => event.tag === "PROVIDER_FAILED" || event.tag === "PRODUCTIVE_INVOCATION_FAILED");
       expect(loadRun(database, run.id)).toMatchObject({ status: "FAILED", terminalClassification: mode === "LOCAL" ? "PRECONDITION_FAILED" : "PROVIDER_FAILURE" });
       expect(failed?.event).toMatchObject(mode === "LOCAL" ? { tag: "PRODUCTIVE_INVOCATION_FAILED", classification: "PRECONDITION_FAILED" } : { tag: "PROVIDER_FAILED" });
-      expect(events.find(({ event }) => event.tag === "STAGE_STARTED")?.event).toMatchObject({ acceptedDecisionEventId: decision!.id });
-      const original = loadRunsForWorkItem(database, item.id).find(value => value.id !== run.id)!;
-      expect(loadRunEvents(database, original.id).filter(({ event }) => event.tag === "STAGE_DECISION_RECORDED")).toEqual([decision!]);
-      expect(loadRunEvents(database, original.id).filter(({ event }) => event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED")).toHaveLength(1);
-      expect(loadWorkItem(database, item.id)).toEqual({ ...item, stage: "R1" });
+      expect(events.find(({ event }) => event.tag === "STAGE_STARTED")?.event).toMatchObject({ humanDecisionId: decision.id });
+      expect(events.filter(({ event }) => event.tag === "STAGE_DECISION_RECORDED" || event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED")).toEqual([]);
+      expect(loadRunsForWorkItem(database, item.id)).toHaveLength(1);
     }
+    expect(loadWorkItem(database, item.id)).toEqual({ ...item, stage: "R1" });
+    expect(loadWorkItemDecisions(database, item.id)).toEqual([decision]);
     await stopCoordinatorScheduler(runtime);
   }
 }, 30_000);

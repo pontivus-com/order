@@ -491,13 +491,23 @@ export const WorkItemWorkspace = ({
     decisionsQuery.isSuccess &&
     runsQuery.isSuccess &&
     runEventQueries.every((query) => query.isSuccess) &&
+    (currentApproval == null || signedArtifactsQuery.isSuccess) &&
     (signedEntryCauses.length === 0 || approvalsQuery.isSuccess) &&
     qaApprovals.every(
       (approval, index) => !reviewedApprovalIds.has(approval.id) || qaHistories[index]?.isSuccess === true,
     ) &&
     stageEntryProjectionReady(runs, allRunEvents, qaApprovals, allReviewEvents);
   const reachedStages = reachedHistoryReady
-    ? deriveReachedStages(workItem, runs, allRunEvents, artifacts, qaApprovals, allReviewEvents, decisions)
+    ? deriveReachedStages(
+        workItem,
+        runs,
+        allRunEvents,
+        artifacts,
+        qaApprovals,
+        allReviewEvents,
+        decisions,
+        signedArtifacts,
+      )
     : new Set<WorkItem["stage"]>(["IDEA", workItem.stage]);
   const currentStageMaterialRole = workItem.stage === "AWAITING_SIGNOFF" ? "R3" : workItem.stage;
   const currentStageMaterial = artifacts.filter((artifact) => artifact.role === currentStageMaterialRole);
