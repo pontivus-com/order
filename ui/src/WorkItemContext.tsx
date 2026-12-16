@@ -62,6 +62,7 @@ export const WorkItemContext = ({
   const material: WorkflowMaterial = selectedMaterial ?? { kind: "STEP_STATE" };
   const historicalStep = step !== workItem.stage;
   const acceptanceSelected = material.kind === "ACCEPTANCE_REVIEW";
+  const terminalResultSelected = material.kind === "TERMINAL_RESULT" && workItem.stage === "COMPLETE";
   const selectedRunId = workflowMaterialRunId(material);
   const artifactId = selectedContextArtifactId(material, selectedDocument);
   const schemasQuery = useQuery({ queryKey: workbenchQueryKeys.workItemSchemas, queryFn: api.listWorkItemSchemas });
@@ -146,7 +147,10 @@ export const WorkItemContext = ({
     queryKey: workbenchQueryKeys.currentApproval(workItem.id),
     queryFn: () => api.getCurrentApproval(workItem.id),
     enabled:
-      (acceptanceSelected || material.kind === "APPROVAL_PACKAGE" || material.kind === "EXECUTION_TASK") &&
+      (acceptanceSelected ||
+        material.kind === "APPROVAL_PACKAGE" ||
+        material.kind === "EXECUTION_TASK" ||
+        terminalResultSelected) &&
       (workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE" || workItem.stage === "COMPLETE"),
     retry: false,
   });
@@ -174,14 +178,18 @@ export const WorkItemContext = ({
   const selectedApprovalId =
     reviewSelection?.approval?.id ??
     explicitApprovalId ??
+    (terminalResultSelected && finalApprovalQuery.isSuccess ? finalApprovalQuery.data?.id : undefined) ??
     (material.kind === "EXECUTION_TASK" || (material.kind === "APPROVAL_PACKAGE" && material.packageHash === undefined)
       ? finalApprovalQuery.data?.id
       : undefined) ??
     null;
-  const selectedApproval =
-    (approvalsQuery.data ?? []).find(
-      (approval) => approval.id === selectedApprovalId && approval.workItemId === workItem.id,
-    ) ?? null;
+  const selectedApproval = terminalResultSelected
+    ? finalApprovalQuery.isSuccess && finalApprovalQuery.data?.workItemId === workItem.id
+      ? finalApprovalQuery.data
+      : null
+    : ((approvalsQuery.data ?? []).find(
+        (approval) => approval.id === selectedApprovalId && approval.workItemId === workItem.id,
+      ) ?? null);
   const tasksQuery = useQuery({
     queryKey: workbenchQueryKeys.approvalTasks(workItem.id, selectedApprovalId),
     queryFn: () => {
@@ -623,6 +631,13 @@ export const WorkItemContext = ({
             selectedPackage === null) ||
           (material.kind === "APPROVAL_PACKAGE" && finalApprovalQuery.isError) ? (
             <WorkbenchNotice tone="warning" title="Selected approval identity unavailable" />
+          ) : null}
+          {terminalResultSelected && finalApprovalQuery.isPending ? (
+            <WorkbenchNotice tone="info" title="Resolving final Approval identity" />
+          ) : terminalResultSelected &&
+            (finalApprovalQuery.isError ||
+              (workItem.outcome === "CANDIDATE_DONE" && finalApprovalQuery.isSuccess && selectedApproval === null)) ? (
+            <WorkbenchNotice tone="warning" title="Final Approval identity unavailable" />
           ) : null}
           {diagnostics.length > 0 ? (
             <WorkbenchNotice
@@ -1184,15 +1199,15 @@ export const WorkItemContext = ({
           />,
         ]
       : []),
-    ...((material.kind === "APPROVAL_PACKAGE" || selectedTask !== null) &&
+    ...((material.kind === "APPROVAL_PACKAGE" || selectedTask !== null || terminalResultSelected) &&
     (selectedApproval !== null || selectedPackage !== null)
       ? [
           <WorkbenchSection
             key="approval-package"
-            title="Selected approval package identity"
+            title={terminalResultSelected ? "Final signed approval identity" : "Selected approval package identity"}
             content={
               <WorkbenchFacts
-                label="Selected approval package identity"
+                label={terminalResultSelected ? "Final signed approval identity" : "Selected approval package identity"}
                 items={[
                   {
                     id: "package-hash",
