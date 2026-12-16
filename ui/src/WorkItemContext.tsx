@@ -304,6 +304,9 @@ export const WorkItemContext = ({
     },
     enabled: instructionRunId !== null,
   });
+  const historicalInspectionUnavailable =
+    api.isOrderHttpRequestFailure(modelSelectionQuery.error) &&
+    modelSelectionQuery.error.orderError.code === "HISTORICAL_INSPECTION_UNAVAILABLE";
   const selection =
     !modelSelectionQuery.isError &&
     modelSelectionQuery.data?.runId === instructionRunId &&
@@ -720,11 +723,24 @@ export const WorkItemContext = ({
                     },
                   ]}
                 />
-                {modelSelectionQuery.isError || rootBindingQuery.isError ? (
+                {historicalInspectionUnavailable ? (
+                  <WorkbenchNotice
+                    tone="warning"
+                    title="Historical Run inspection unavailable"
+                    description="The daemon could not verify the immutable historical carrier or its original evidence. This Run remains read-only; no current method is inferred."
+                  />
+                ) : modelSelectionQuery.isError ? (
                   <WorkbenchNotice
                     tone="warning"
                     title="Run provenance could not be read"
-                    description="The one authenticated retained-model carrier is unavailable for this Run; no current method is inferred."
+                    description="The one authenticated model-selection response is unavailable for this Run; no current method is inferred."
+                  />
+                ) : null}
+                {rootBindingQuery.isError ? (
+                  <WorkbenchNotice
+                    tone="warning"
+                    title="Root binding evidence unavailable"
+                    description="The retained provenance remains selected, but its original binding bytes could not be read from the exact evidence path."
                   />
                 ) : null}
                 {turnQueries.some((query) => query.isError) ? (
