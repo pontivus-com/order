@@ -183,7 +183,7 @@ export const TerminalResult = ({
           ? "Completion proof unavailable."
           : "Completion provenance unavailable.";
   const historicalAcceptance =
-    accepted !== undefined && accepted.actor !== null
+    verified !== undefined && accepted !== undefined && accepted.actor !== null
       ? `Accepted by ${accepted.actor} · ${new Date(accepted.occurredAt).toLocaleString()}`
       : null;
   const noOpConclusions = (exactProofEvents ?? []).flatMap((event) => {
@@ -239,13 +239,8 @@ export const TerminalResult = ({
               content: (
                 <div data-testid={candidateDone ? "candidate-result-material" : "no-op-result-material"}>
                   <WorkbenchFacts
-                    label="Terminal proof identity"
+                    label="Completion provenance"
                     items={[
-                      {
-                        id: "final-approval",
-                        label: "Final Approval",
-                        value: proofPending ? "Loading final Approval…" : (finalApprovalId ?? "Unavailable"),
-                      },
                       { id: "completion-proof", label: "Completion proof", value: completionProvenance },
                       ...(historicalAcceptance === null
                         ? []
