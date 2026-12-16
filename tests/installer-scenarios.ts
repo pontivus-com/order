@@ -2,7 +2,8 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 
-import { readOrderConfigForUpgrade } from "../src/installer/legacy-conversion.ts";
+import { convertHistoricalConfigForAdoption, readOrderConfigForUpgrade } from "../src/installer/legacy-conversion.ts";
+import { Sha256Schema } from "../src/core/contracts.ts";
 import { readAgentInstructionsState } from "../src/shell/agent-instructions-config.ts";
 import { readOrderConfig } from "../src/shell/config.ts";
 import type { InstallerConfigPublication } from "../src/shell/config.ts";
@@ -325,6 +326,44 @@ const legacyConfigUpgradeBoundary = async (args: ScenarioArgs): Promise<void> =>
     productiveRefused = true;
   }
   console.log(JSON.stringify({ upgraded, productiveRefused }));
+};
+
+const legacyConfigV4Incomplete = async (args: ScenarioArgs): Promise<void> => {
+  const stateRoot = requireArg(args, 0);
+  const repository = requireArg(args, 1);
+  const cfg = await import("../src/shell/config.ts");
+  const path = statePaths(stateRoot).config;
+  writeFileSync(path, JSON.stringify({ version: 4, model: null, repositoryRoots: [], referenceRoots: [] }) + "\n", {
+    mode: 0o600,
+  });
+  const originalBytes = readFileSync(path);
+  const historical = readOrderConfigForUpgrade(stateRoot);
+  let productiveRefused = false;
+  try { readOrderConfig(stateRoot); } catch { productiveRefused = true; }
+  const adoption = convertHistoricalConfigForAdoption(historical);
+  const snapshot = cfg.captureInstallerConfigSnapshot(stateRoot);
+  cfg.writeOrderConfig(stateRoot, adoption.config, { snapshot, onPublished: () => {} });
+  const historicalPreserved = snapshot.recoveryPath !== null &&
+    readFileSync(snapshot.recoveryPath).equals(originalBytes);
+  const current = cfg.readOrderConfigState(stateRoot);
+  const stale = cfg.writeOrderConfigExpected(
+    stateRoot,
+    Sha256Schema.parse("sha256:" + "0".repeat(64)),
+    adoption.config,
+  );
+  const unchangedAfterStale = cfg.readOrderConfigState(stateRoot).sha256 === current.sha256;
+  const replacement = cfg.buildOrderConfig([repository], []);
+  const updated = cfg.writeOrderConfigExpected(stateRoot, current.sha256, replacement);
+  console.log(JSON.stringify({
+    historical,
+    productiveRefused,
+    adopted: adoption.config,
+    historicalPreserved,
+    stale: stale.tag === "STALE",
+    unchangedAfterStale,
+    updated: updated.tag === "UPDATED",
+    replacement: cfg.readOrderConfig(stateRoot),
+  }));
 };
 
 // A real Bun child: commit data while SQLite is open, prove live WAL/SHM
@@ -1120,6 +1159,8 @@ const main = async (): Promise<void> => {
       return configCustody(args);
     case "legacy-config-upgrade-boundary":
       return legacyConfigUpgradeBoundary(args);
+    case "legacy-config-v4-incomplete":
+      return legacyConfigV4Incomplete(args);
     case "wal-fixture":
       return walFixture(args);
     case "transaction": {

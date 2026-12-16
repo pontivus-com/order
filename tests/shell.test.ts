@@ -283,8 +283,8 @@ describe("runtime shell", () => {
     expect(readOrderConfig(state)).toEqual(config);
   });
 
-  it("supports valid incomplete v4 configuration and expected-hash replacement", () => {
-    const state = tempDir("order-config-v4-incomplete-");
+  it("supports incomplete current v5 configuration and expected-hash replacement", () => {
+    const state = tempDir("order-config-v5-incomplete-");
     const incomplete = buildOrderConfig([], []);
     expect(incomplete).toEqual({
       version: 5,

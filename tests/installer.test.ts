@@ -342,6 +342,23 @@ describe("guided productive installer setup", () => {
     });
   });
 
+  it("supports valid incomplete v4 configuration and expected-hash replacement", () => {
+    const state = tempDir("order-installer-v4-incomplete-");
+    const repository = tempDir("order-installer-v4-replacement-");
+    const result = runScenarioProcess("legacy-config-v4-incomplete", [state, repository]);
+    if (result.status !== 0) throw new Error(result.stderr || result.stdout);
+    expect(JSON.parse(result.stdout.trim())).toEqual({
+      historical: { version: 4, model: null, repositoryRoots: [], referenceRoots: [] },
+      productiveRefused: true,
+      adopted: { version: 5, repositoryRoots: [], projectReferences: [] },
+      historicalPreserved: true,
+      stale: true,
+      unchangedAfterStale: true,
+      updated: true,
+      replacement: { version: 5, repositoryRoots: [repository], projectReferences: [] },
+    });
+  });
+
   it("established admission retains unavailable v3 choices and handles proven absent config without provider work", () => {
     const home = tempDir("order-established-home-");
     const stateRoot = tempDir("order-established-state-");
