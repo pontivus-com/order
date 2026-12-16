@@ -148,6 +148,8 @@ export const ModelRuntimeSettings = ({
         exactProject === null ||
         loadedSha === null ||
         conflict ||
+        uncertain ||
+        reloading ||
         state === null ||
         state.sha256 !== loadedSha
       ) {
@@ -409,6 +411,7 @@ export const ModelRuntimeSettings = ({
                       (selection !== "" && !availableModels.some((model) => modelKey(model) === selection)) ||
                       selection === configuredKey ||
                       conflict ||
+                      uncertain ||
                       state === null ||
                       loadedSha === null ||
                       state.sha256 !== loadedSha

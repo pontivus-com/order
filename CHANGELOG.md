@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Require current configuration readback before another Project-model Save after an unconfirmed write; retain the selection and explicit Reload recovery. Release impact: patch; target: `release/v0.6.0`.
+
 - Align repository engineering, targeted verification, agent guidance and delivery gates through their canonical operating, validation and minimum-change owners; retire the former certification workflow. Release impact: patch; target: `release/v0.6.0`.
 
 - Preserve accepted conformance on exact daemon-owned shutdown aborts while retaining unrelated failures; verify fresh-process recovery and keep mounted Workbench current-Run observation active across successor gaps, without exposing controls before linked predecessor history is loaded or resetting historical selection. Release impact: patch; target: `release/v0.6.0`.
