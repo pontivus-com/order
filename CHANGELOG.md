@@ -12,6 +12,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 - Reuse the canonical current artifact when creating or reopening a human phase draft, so readiness opens as editable current material instead of a duplicate historical snapshot. Release impact: patch; target: `release/v0.6.0`.
 
+- Keep current readiness selected after Save using its exact canonical artifact readback, preserving deliberate historical inspection and the human-selected phase. Release impact: patch; target: `release/v0.6.0`.
+
 - Review the complete lifecycle transition inventory and human-control boundary in the WorkItem investigation, including provider consent/blocking defects, automatic authoring routes, R3 restrictions, recovery, and the handoff to automated implementation/QA. Documentation only; patch target `release/v0.6.0`.
 
 - Resolve current Project instructions and model for every new pre-signoff STAGE recovery Run, preserving prior bindings and consent history. Scope Retry's adopted artifact to its exact predecessor or governing ACCEPT so another stage's adoption cannot block recovery. Release impact: patch; target: `release/v0.6.0`.

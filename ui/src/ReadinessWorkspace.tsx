@@ -129,6 +129,7 @@ export const ReadinessWorkspace = ({
   settledWriteFence = null,
   authoringBlockedReason,
   onDirtyChange,
+  onDocumentSaved,
   onRequiredInputFocused,
   onSelectMaterial,
   onOpenArtifactEvidence,
@@ -170,6 +171,7 @@ export const ReadinessWorkspace = ({
   settledWriteFence?: SettledStageWriteFence | null;
   authoringBlockedReason?: string;
   onDirtyChange: (dirty: boolean) => void;
+  onDocumentSaved: (previousArtifactId: ArtifactRef["id"], artifact: ArtifactRef) => void;
   onRequiredInputFocused: (eventId: RunEvent["id"]) => void;
   onSelectMaterial: (material: WorkflowMaterial) => void;
   onOpenArtifactEvidence: (artifactId: ArtifactRef["id"]) => void;
@@ -490,6 +492,12 @@ export const ReadinessWorkspace = ({
             mutationsDisabled={authoringMutationsDisabled}
             authoringBlockedReason={authoringBlockedReason}
             onDirtyChange={onDirtyChange}
+            onSaved={
+              selectedSupportingArtifact.role === "R3" &&
+              currentLifecycleArtifacts.some((artifact) => artifact.id === selectedSupportingArtifact.id)
+                ? (artifact) => onDocumentSaved(selectedSupportingArtifact.id, artifact)
+                : undefined
+            }
             onOpenArtifactEvidence={onOpenArtifactEvidence}
             onContextDocumentChange={onContextDocumentChange}
             onMutationError={onMutationError}

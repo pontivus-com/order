@@ -2229,6 +2229,13 @@ export const WorkItemWorkspace = ({
           <Suspense fallback={<WorkbenchState kind="loading" title="Loading readiness review…" />}>
             <ReadinessWorkspace
               workItem={workItem}
+              onDocumentSaved={(previousArtifactId, artifact) =>
+                setExplicitMaterial((current) =>
+                  current?.kind === "SUPPORTING_DOCUMENT" && current.artifactId === previousArtifactId
+                    ? { ...current, artifactId: artifact.id }
+                    : current,
+                )
+              }
               decisions={decisions}
               reachedStages={reachedStages}
               decisionMutationsDisabled={decisionMutationsDisabled || dirty}

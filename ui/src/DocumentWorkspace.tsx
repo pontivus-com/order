@@ -331,6 +331,7 @@ export const LifecycleDocumentMaterial = ({
   onOpenArtifactEvidence,
   onContextDocumentChange,
   onMutationError,
+  onSaved,
   embeddedReadOnly = false,
   historicalArtifact,
 }: Readonly<{
@@ -347,6 +348,7 @@ export const LifecycleDocumentMaterial = ({
   onOpenArtifactEvidence: (artifactId: ArtifactRef["id"]) => void;
   onContextDocumentChange: (path: string | null, sha256: Sha256 | null, artifactId?: ArtifactRef["id"] | null) => void;
   onMutationError?: (error: unknown) => void;
+  onSaved?: (artifact: ArtifactRef) => void;
 }>) => {
   const queryClient = useQueryClient();
   const [dirty, setDirty] = useState(false);
@@ -513,8 +515,9 @@ export const LifecycleDocumentMaterial = ({
             onDirtyChange(value);
           }}
           onSave={async (expectedSha256, value) => {
+            let result: Awaited<ReturnType<typeof api.saveArtifactContent>>;
             try {
-              return await api.saveArtifactContent(selectedArtifact.id, {
+              result = await api.saveArtifactContent(selectedArtifact.id, {
                 expectedSha256,
                 markdown: value,
                 ...(settledWriteFence ?? {}),
@@ -525,6 +528,23 @@ export const LifecycleDocumentMaterial = ({
             } finally {
               await invalidateWorkbenchMutation(queryClient, workItem.id);
             }
+            if (result.tag === "UPDATED" && onSaved !== undefined) {
+              const savedHash = result.sha256;
+              const current =
+                queryClient.getQueryData<readonly ArtifactRef[]>(workbenchQueryKeys.lifecycleArtifacts(workItem.id)) ??
+                [];
+              const matches = current.filter(
+                (artifact) =>
+                  artifact.workItemId === workItem.id &&
+                  artifact.role === selectedArtifact.role &&
+                  artifact.repositoryPath === selectedArtifact.repositoryPath &&
+                  artifact.authorityLayer === selectedArtifact.authorityLayer &&
+                  artifact.sha256 === savedHash,
+              );
+              if (matches.length !== 1) throw new TypeError("saved document current identity is unavailable");
+              onSaved(matches[0]!);
+            }
+            return result;
           }}
         />
         {artifactReadOnly ? null : <DocumentationGitFeedback projection={git} />}
