@@ -130,7 +130,7 @@ export const ProposalReview = ({
     currentRunId !== null &&
     stageProposalDecisionIsCurrent(
       workItem,
-      currentRunId,
+      selection.runId,
       currentRunId,
       currentInteraction,
       currentDecision,
