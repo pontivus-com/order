@@ -197,11 +197,9 @@ export const SourceDocumentMaterial = ({
     );
   }
 
-  // The Work request identity/currentness is already owned by the two chrome
-  // rows above this material. Suppress only its redundant WorkbenchDocument
-  // header; the canonical Markdown bytes and their real headings are untouched.
-  // Git state is no longer a permanent strip: it is reachable contextually
-  // through the editor toolbar Git action, review and feedback.
+  // The WorkItem title in the merged toolbar identifies the selected work;
+  // this Document header identifies the Work request being read or edited.
+  // Git is one compact document action, never a metadata strip above Markdown.
   return (
     <div
       className="order-document-material"
@@ -210,7 +208,25 @@ export const SourceDocumentMaterial = ({
     >
       <WorkbenchDocument
         title="Work request"
-        omitHeader
+        description={
+          proposedBodyMarkdown === null
+            ? undefined
+            : "Proposed wording from the current conversation. Review the document and save explicitly; no authority has changed."
+        }
+        status={
+          sourceReadOnly ? (
+            <WorkbenchStatus tone="neutral" label="Read-only" />
+          ) : (
+            <span data-testid="document-git-state">
+              <WorkbenchStatus tone={documentationGitTone(dirty, git)} label={git.statusLabel} />
+            </span>
+          )
+        }
+        action={
+          sourceReadOnly ? undefined : (
+            <DocumentationGitAction dirty={dirty} projection={git} mutationsDisabled={mutationsDisabled} />
+          )
+        }
         details={{
           label: "Work request context",
           content: (
@@ -248,24 +264,6 @@ export const SourceDocumentMaterial = ({
         }}
         content={
           <>
-            {sourceReadOnly ? null : <DocumentationGitFeedback projection={git} />}
-            {!readOnly && mutationsDisabled ? (
-              <WorkbenchNotice
-                tone="info"
-                title="Document authoring is unavailable"
-                description={
-                  authoringBlockedReason ??
-                  "Document authoring is unavailable while the current workflow state is reconciled."
-                }
-              />
-            ) : null}
-            {proposedBodyMarkdown === null ? null : (
-              <WorkbenchNotice
-                tone="info"
-                title="Proposed wording from the current conversation"
-                description="Review the exact body below and save it explicitly. Nothing has been written and no authority has changed."
-              />
-            )}
             <MarkdownEditor
               key={`source-${workItem.id}${proposedBodyMarkdown === null ? "" : "-proposed"}`}
               sourceLabel="WorkItem source"
@@ -278,11 +276,6 @@ export const SourceDocumentMaterial = ({
                 workItem.stage === "IDEA"
                   ? undefined
                   : "Saving a changed Work request returns workflow ownership to Research and invalidates affected downstream conformance. Prior material remains available for inspection."
-              }
-              toolbarAccessory={
-                sourceReadOnly ? undefined : (
-                  <DocumentationGitAction dirty={dirty} projection={git} mutationsDisabled={mutationsDisabled} />
-                )
               }
               onDirtyChange={(value) => {
                 setDirty(value);
@@ -314,6 +307,17 @@ export const SourceDocumentMaterial = ({
                 }
               }}
             />
+            {sourceReadOnly ? null : <DocumentationGitFeedback projection={git} />}
+            {!readOnly && mutationsDisabled ? (
+              <WorkbenchNotice
+                tone="info"
+                title="Document authoring is unavailable"
+                description={
+                  authoringBlockedReason ??
+                  "Document authoring is unavailable while the current workflow state is reconciled."
+                }
+              />
+            ) : null}
           </>
         }
       />
@@ -507,7 +511,6 @@ export const LifecycleDocumentMaterial = ({
       />
     ) : (
       <>
-        {artifactReadOnly ? null : <DocumentationGitFeedback projection={git} />}
         <MarkdownEditor
           sourceLabel={title}
           sha256={selectedArtifact.sha256}
@@ -539,6 +542,7 @@ export const LifecycleDocumentMaterial = ({
             }
           }}
         />
+        {artifactReadOnly ? null : <DocumentationGitFeedback projection={git} />}
       </>
     );
 
