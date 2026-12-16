@@ -27,7 +27,7 @@ import {
 } from "../shell/repository.ts";
 import { newArtifactRefId, sha256 } from "../shell/runtime.ts";
 import { loadWorkItemDecisions, storeArtifact, updateWorkItemLifecycle } from "../shell/sqlite.ts";
-import { inspectCurrentFileArtifact, getArtifact, getWorkItem } from "./authority.ts";
+import { currentFileArtifact, getArtifact, getWorkItem } from "./authority.ts";
 import { listRuns, listRunEvents } from "./run.ts";
 import {
   settledStageWriteFenceIsAdmitted,
@@ -77,7 +77,7 @@ export const ensureHumanStageDocument = async (
     if (canonicalJson(validated.workItem) !== canonicalJson(item)) throw new TypeError("human document owner changed");
     if (readWorkingTreeFileIfPresent(item.repositoryRoot, path) === null)
       createRegularFileExclusive(ensureInsideRoot(item.repositoryRoot, path, true), new TextEncoder().encode(template));
-    const artifact = await inspectCurrentFileArtifact(item, path, artifactRoleForStage(expectedStage), null);
+    const artifact = await currentFileArtifact(runtime, item, path, artifactRoleForStage(expectedStage), null);
     const readback = await revalidateWorkItemSource(runtime, item.id);
     requireSelectedRepositorySourcePaths(runtime, item.repositoryRoot, selected.sha256);
     if (
@@ -85,7 +85,6 @@ export const ensureHumanStageDocument = async (
       sha256(readWorkingTreeFile(item.repositoryRoot, path)) !== artifact.sha256
     )
       throw new TypeError("human document owner changed during readback");
-    storeArtifact(runtime.database, artifact);
     return artifact;
   });
 };
