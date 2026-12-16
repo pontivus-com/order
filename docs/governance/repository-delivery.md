@@ -237,7 +237,7 @@ Development-from-`master` instructions, if retained at all, are explicitly marke
 
 ## 10. Permanent CI and release automation
 
-The repository maintains permanent GitHub Actions workflows for:
+The repository maintains the following permanent GitHub Actions workflows. Their verification consumes `GW-DOC-VALIDATION-STANDARD` and the Order repository execution policy in `GW-DOC-AGENT-OPERATING-RULES`.
 
 ### Pull request verification
 
@@ -248,7 +248,7 @@ It validates at minimum:
 - changelog updated;
 - release-impact metadata present/valid;
 - no forbidden version/tag mutation in ordinary work PRs;
-- current manifest delivery gates and existing format/lint checks against the exact current PR merge candidate, under `GW-DOC-AGENT-OPERATING-RULES`. The retired certification and browser-matrix jobs are not required checks.
+- current manifest delivery gates and existing format/lint checks against the exact current PR merge candidate.
 
 A submitted review may provide additional evidence, but review presence or reviewer identity is not a required status gate. A material push invalidates earlier verification evidence because the workflow reruns against the new exact candidate.
 
@@ -257,7 +257,7 @@ A submitted review may provide additional evidence, but review presence or revie
 For repository implementation work, schedule remote PR verification at the relevant implementation/evidence milestones, not at every intermediate commit, correction, or conversational handoff.
 
 - Derive milestones from the governing implementation plan and its mandatory checkpoint, dependency, and acceptance boundaries. For ordinary work without a prescribed sequence, use coherent implementation batches and exact-candidate pre-merge verification. Do not add arbitrary verification stops between those boundaries.
-- Complete related authorized implementation changes as a batch; test changes require the permission owned by `GW-DOC-AGENT-OPERATING-RULES`. Publish coherent fast-forward commit sequences at the governed source/evidence milestones on the authorized working branch; preserve exact scope and attributable audit evidence. For the §2 campaign designation, source publication on the working branch is not an executable verification milestone. The admitted PLAN owns final-only execution, subject to mandatory signed checkpoints.
+- Complete related authorized implementation changes as a batch. Publish coherent fast-forward commit sequences at the governed source/evidence milestones on the authorized working branch; preserve exact scope and attributable audit evidence. For the §2 campaign designation, source publication on the working branch is not an executable verification milestone. The admitted PLAN owns final-only execution, subject to mandatory signed checkpoints.
 - Perform source review, diff/scope checks and available focused local checks during implementation. Do not substitute source review for a required executable check. A mandatory P7 in-task checkpoint or phase-local evidence/acceptance dependency must still be satisfied before the dependent work begins; when remote execution is necessary, that boundary is a valid CI milestone.
 - Do not dispatch or rerun full CI solely to verify every small edit or poll an unfinished run as an implementation activity. Continue independent authorized work while verification runs where the governing dependencies permit. Consolidate related failure analysis and corrections into a single repair batch before rerunning the applicable verification; do not weaken tests or knowingly advance past a failed prerequisite.
 - Retain results against the exact candidate and milestone. Any change invalidating required evidence must be reverified at the next applicable boundary; never carry a stale PASS forward as current proof. Final PR verification, explicit human acceptance where required, and release verification remain mandatory against the exact admitted candidate.
@@ -270,7 +270,7 @@ Triggered only by the merged release-version change on `master` or an equivalent
 
 It:
 
-- runs the current manifest/static delivery checks under `GW-DOC-AGENT-OPERATING-RULES`, without a test campaign;
+- runs the current manifest/static delivery checks;
 - builds/checksums the release bundle;
 - creates/verifies tag;
 - creates/uploads/publishes GitHub Release;

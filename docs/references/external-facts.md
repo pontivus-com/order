@@ -471,7 +471,7 @@ Sources:
 - https://vitest.dev/config/environment
 - https://vitest.dev/guide/environment.html
 
-For an explicitly authorized targeted test, Vitest uses `environment: "node"`; a browser/DOM case uses the pinned Playwright Chromium boundary. `GW-DOC-AGENT-OPERATING-RULES` owns authoring permission and execution limits. P7 does not add `jsdom`, `happy-dom`, `@testing-library/react` or a Vitest browser package.
+Order's tool/runtime choices are owned by `GW-DOC-TECHNICAL-ARCHITECTURE`; the package capabilities above are external evidence for those choices.
 
 ### 4.5 Playwright Test 1.64.1
 
@@ -645,7 +645,7 @@ Sources:
 - https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie
 - https://developer.mozilla.org/en-US/docs/Web/Security/Practical_implementation_guides/Cookies
 
-The recorded v1 browser baseline is the exact Chromium build owned by pinned Playwright Test in §4.5. A different user browser may run Order, but this evidence does not establish compatibility for another engine/version. Extending supported-browser claims requires its own authority and evidence; it does not authorize a testing campaign under `GW-DOC-AGENT-OPERATING-RULES`.
+The recorded browser baseline is the Chromium build supplied by the Playwright version in §4.5. This evidence does not establish compatibility for another engine/version. Supported-browser decisions are owned by `GW-DOC-TECHNICAL-ARCHITECTURE`.
 
 ## 6. Intentional Order-versus-upstream drift
 
@@ -819,7 +819,7 @@ This is a closed v1 dependency surface, not a suggestion. A new direct dependenc
 
 ## 9. Runtime/version certification
 
-Before productive use, Order proves the versions of the dependencies it actually executes. Repository CI verifies its own static/build toolchain; it does not install provider or browser test tooling solely for certification. Test execution remains governed by `GW-DOC-AGENT-OPERATING-RULES`.
+The observations below identify the recorded dependency baseline. Runtime admission is owned by `GW-DOC-CANONICAL-CONTRACTS` §29; repository CI is owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVERY`.
 
 Required exact checks for pinned binary/runtime dependencies:
 
@@ -1043,17 +1043,7 @@ These facts do not authorize:
 
 #### Required capability evidence
 
-The implementation relies on the following host capabilities. Order repository verification is limited by `GW-DOC-AGENT-OPERATING-RULES`; this evidence list does not authorize a certification suite:
-
-- exclusive create fails when the target already exists;
-- final-component symlink write targets are rejected by the owning path boundary/open mode;
-- expected-hash mismatch produces no target replacement;
-- two Order mutation attempts using the same old hash cannot both succeed through the synchronous guarded writer;
-- same-directory replacement yields the exact requested bytes and read-back SHA-256;
-- parent-directory fsync is executed after successful rename;
-- source temporary files do not match WorkItem `.md` discovery.
-
-Evidence about Order's use of these primitives does not establish power-loss durability beyond the documented host/filesystem contract.
+`GW-DOC-TECHNICAL-ARCHITECTURE` owns Order's filesystem integration; `GW-DOC-CANONICAL-CONTRACTS` owns the guarded-write ordering, stale-write refusal, path safety and discovery obligations. `GW-DOC-VALIDATION-STANDARD` owns assessment of implementation evidence. This snapshot supplies the documented host primitive capabilities, which do not establish power-loss durability beyond the cited host/filesystem contract.
 
 ## 15. Public GitHub delivery and Semantic Versioning facts (2026-11-13)
 

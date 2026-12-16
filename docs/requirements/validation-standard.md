@@ -99,7 +99,7 @@ A materially expanded surface is a scope breach until the package is re-reviewed
 
 ## 6. V3 — Mechanical behavior validation
 
-Run the project-authoritative commands/gates prescribed by the task within its current execution permissions. For Order repository development, `GW-DOC-AGENT-OPERATING-RULES` owns test-authoring permission and execution limits; historical test allocations do not authorize new tests or broad final certification.
+Run the project-authoritative commands/gates prescribed by the task within its current execution permissions. Order repository agent permission and execution are owned by `GW-DOC-AGENT-OPERATING-RULES`; this standard owns test design and the meaning of validation evidence.
 
 Mechanical validation may include:
 
@@ -116,9 +116,16 @@ Order records exact command identity, environment, exit status, and bounded rele
 
 The implementation agent cannot replace a prescribed gate with another gate it finds easier to pass.
 
-### 6.1 Verification anti-patterns
+### 6.1 Test design and verification anti-patterns
 
-Verification establishes whether the implementation satisfies current functional-pyramid authority. Tests do not independently prescribe product behavior, implementation topology, internal module boundaries, private execution mechanisms or historical architectural decisions. Verification code complies with the same first principles as production implementation: FCIS, SoC, semantic DRY, strict typing, canonical ownership, explicit data and control flow, and minimum sufficient change. A necessary test import adjustment remains a test-file change and requires the applicable explicit authoring permission; implementation does not grant it implicitly.
+Verification establishes whether implementation satisfies current functional-pyramid authority. Tests do not prescribe product behavior, implementation topology, internal module boundaries or historical architectural decisions. Verification code follows the same engineering principles as production under `GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1` and `GW-DOC-MINIMUM-CHANGE`.
+
+For Order repository tests authorized under `GW-DOC-AGENT-OPERATING-RULES`:
+
+- Test only public entry points, API/CLI/domain boundaries and hard business invariants; never private/internal helpers, internal call counts or implementation structure.
+- Use real code paths and minimal fixtures. Mock only true external boundaries such as network, third-party APIs or clock; never internal modules/services.
+- Limit each test function to 25 lines and each test file to 150 lines. Reuse 1–2 tiny helpers where needed. Do not relocate test bodies into scenario modules, fixture frameworks, subprocess protocols or generated code to evade these limits.
+- Do not generate boilerplate suites, mock trees or speculative edge-case tests.
 
 The following are prohibited. Where an anti-pattern is a case of `Implementation Topology as Architectural Authority`, `GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1` §18 is the owning provision and applies here without restatement.
 

@@ -436,7 +436,7 @@ Examples:
 - task regression -> P7;
 - anti-bloat validation -> P1 minimum-change rule + P7 forecast + actual diff.
 
-A mechanical validator does not need unrelated product or architecture narrative. Order repository execution consumes `GW-DOC-AGENT-OPERATING-RULES` for test-authoring permission and bounded fast checks. The TEST role and signed evidence model do not independently authorize a test campaign or restoration of deleted infrastructure.
+A mechanical validator does not need unrelated product or architecture narrative. Its context includes `GW-DOC-VALIDATION-STANDARD` for test design and `GW-DOC-AGENT-OPERATING-RULES` for Order repository agent permission and execution.
 
 ### INDEPENDENT REVIEW
 

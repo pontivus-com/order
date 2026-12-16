@@ -86,12 +86,12 @@ The Vite, Vitest and Playwright Test builds bound by `GW-DOC-EXTERNAL-FACTS` hav
 
 - **Node**, pinned in `.node-version` to the exact value owned by `GW-DOC-EXTERNAL-FACTS`;
 - Vite build: `node node_modules/vite/bin/vite.js build`;
-- Explicitly authorized targeted Vitest cases use the local Node entry point with an exact file and full-name selector under `GW-DOC-AGENT-OPERATING-RULES`;
+- Vitest uses its local Node entry point with task-specific file and full-name selection;
 - Playwright browser install: `node node_modules/@playwright/test/cli.js install chromium`;
-- Explicitly authorized targeted browser cases use the local Node Playwright entry point with an exact file and case selector under `GW-DOC-AGENT-OPERATING-RULES`;
+- browser cases use the local Node Playwright entry point with task-specific file and case selection;
 - Bun remains package manager and production Order runtime.
 
-These entry points come from the exact pinned package manifests recorded in [GW-DOC-EXTERNAL-FACTS](../references/external-facts.md). Order does not invoke those CLIs through Bun or an ambient/global binary. Tool runtime requirements remain applicable; they do not require installing or executing a test runner for ordinary implementation. Repository verification follows `GW-DOC-AGENT-OPERATING-RULES`.
+These entry points come from the pinned package manifests recorded in `GW-DOC-EXTERNAL-FACTS`. Order does not invoke those CLIs through Bun or an ambient/global binary. Test design is owned by `GW-DOC-VALIDATION-STANDARD`; Order repository agent permission and execution are owned by `GW-DOC-AGENT-OPERATING-RULES`.
 
 ### Productive installation, guided setup and launcher
 
@@ -133,13 +133,13 @@ The user-level systemd unit is a host supervisor only. It starts exactly the ins
 - **Zod** for canonical runtime schemas, exact pin from `GW-DOC-EXTERNAL-FACTS`;
 - **Vitest** and **`@playwright/test`** for UI/integration validation, exact pins from `GW-DOC-EXTERNAL-FACTS`.
 
-The automated v1 browser compatibility target is the exact Playwright-owned Chromium build bound by `GW-DOC-EXTERNAL-FACTS`. P7/CI explicitly installs that browser through the local Playwright CLI; package installation alone is not treated as browser installation. Order does not claim Firefox/WebKit compatibility in v1 without an explicit later certification change.
+The v1 browser compatibility target is the Playwright-owned Chromium build bound by `GW-DOC-EXTERNAL-FACTS`. A browser check requires that binary separately from package installation. Order does not claim Firefox/WebKit compatibility in v1 without an explicit support decision.
 
 The UI is a static client SPA built by Vite and mounted with `react-dom/client.createRoot`; there is no SSR/hydration framework. Limited URL/search state uses the platform `URL`, `URLSearchParams` and History APIs; there is no router dependency.
 
 Vite already transforms TSX; Order does not add `@vitejs/plugin-react` merely for TSX compilation because its additional React Fast Refresh capability is not a v1 requirement. Tailwind integration is exactly one `@tailwindcss/vite` plugin in `vite.config.ts` plus one application stylesheet `@import "tailwindcss";`; no parallel PostCSS/Tailwind build path exists. Order's client-only SPA has no React Server Component consumer for dependency `"use client"` directives. The production build therefore disables only Rolldown's `moduleLevelDirective` diagnostic through Vite's supported `build.rolldownOptions.checks` surface; it does not install a generic warning filter or suppress unrelated build diagnostics.
 
-When a targeted test is explicitly authorized under `GW-DOC-AGENT-OPERATING-RULES`, Vitest uses the Node environment and a browser case uses the existing Playwright Chromium boundary. This does not require suites or automatic browser certification. P7 does not add jsdom, happy-dom, React Testing Library or a Vitest browser package.
+Vitest uses the Node environment; DOM cases use the Playwright Chromium boundary. P7 does not add jsdom, happy-dom, React Testing Library or a Vitest browser package.
 
 The complete permitted direct package set is closed by [GW-DOC-EXTERNAL-FACTS §8](../references/external-facts.md). P7 may not add convenience packages for TOML, UUIDs, hashing, globbing, SQLite, HTTP, scheduling, browser state, routing, DOM emulation/testing or other already-covered facilities.
 
@@ -1195,7 +1195,7 @@ EXECUTION/AWAITING_ACCEPTANCE/COMPLETE views expose no Markdown mutation action 
 
 #### Verification obligations
 
-The affected implementation preserves the following functional boundary obligations. Verification follows `GW-DOC-AGENT-OPERATING-RULES`; these obligations do not allocate permanent test suites:
+The source/document implementation preserves these boundary obligations:
 
 ##### Core
 
@@ -1256,7 +1256,7 @@ The affected implementation preserves the following functional boundary obligati
 
 ##### Architecture
 
-The exact open/rename/fsync semantics used by Markdown writes remain grounded by the current external-facts snapshot. Assess a changed filesystem boundary under `GW-DOC-AGENT-OPERATING-RULES`.
+The open/rename/fsync semantics used by Markdown writes remain grounded by `GW-DOC-EXTERNAL-FACTS`.
 
 Architecture review must:
 
@@ -1889,7 +1889,7 @@ Runtime code must not retain a second literal such as `orderVersion = "0.x.y"`. 
 - release bundle manifest generation;
 - installer/version reporting where required.
 
-These surfaces expose the package version consistently; verification follows `GW-DOC-AGENT-OPERATING-RULES`.
+These surfaces expose the package version consistently.
 
 ### 33.2 PR verification workflow
 
@@ -2252,7 +2252,7 @@ Do not create configuration/repository/account service classes, repositories, ma
 
 ### 34.11 Verification consequences
 
-The Settings implementation preserves these boundary obligations; assess only the affected behavior under `GW-DOC-AGENT-OPERATING-RULES`:
+The Settings implementation preserves these boundary obligations:
 
 - config expected-hash stale rejection;
 - candidate-runtime activation succeeds and requests thereafter observe the new config snapshot;
@@ -2338,7 +2338,7 @@ Update from 0.2.0/v3:
 
 Fresh installer admission consumes `GW-FR-007-GUIDED-PRODUCTIVE-BOOTSTRAP` and `GW-FR-079-PRODUCTIVE-INSTALLATION-READINESS` (including §2 historical ambiguity). Resolve one invocation-local established-installation decision before migration or staging. Inspect only the exact current or supported predecessor install root and its corresponding launcher/unit: regular readable `SOURCE_COMMIT` containing one lowercase 40-hex commit plus newline, `app/src/cli.ts`, `app/dist/index.html`, executable `runtime/bun/bin/bun`, executable launcher and regular user-service unit. Do not follow symlinks as proof or combine parts across roots; existing conflict checks remain authoritative. A complete footprint identifies a candidate deployment, not completed installation history: v0.2.0–v0.5.0 publish the identical marker before completion and its bytes cannot distinguish historical or newer publication semantics. Use the existing terminal-question boundary for every otherwise complete footprint, identifying its exact install root and asking whether installation admission previously completed (ordinary successful installation/update or explicitly reported committed with finalization incomplete) [y/N]. Only explicit y/yes, case-insensitive after trimming, confirms the established exemption; n/no, blank or unknown means fresh/unproven, other input is rejected and re-prompted, and cancellation/EOF/unavailable input stops before mutation. This consumes the history disposition owned by P3 §2, not a new current readiness test. Do not infer prior completion from liveness, marker, version, timestamps, config, account or database residue. Missing/malformed/partial footprint takes fresh/unproven admission or explicit recovery if existing conflict prevents safe continuation. Preserve valid retained configuration and private provider state; keep legacy migration permission independent of this decision. Use the resolved decision consistently for guided setup, readiness gating and operator-facing start/completion classification; broad footprint detection is restricted to migration/conflict/rollback. Fresh/unproven attempts consume the existing daemon-owned readiness query (P6 §35.3) after service activation and liveness; blocked or unproven observation fails the reversible transaction. Established update/recovery does not require productive readiness. Remove source-marker publication from staging for all attempts; the unchanged marker bytes are published only at the §2 installation commit boundary, not as retrospective proof of previous completion. No new installation-history marker, schema, alternate setup flow, CLI command or readiness owner; invocation custody is owned by §21.
 
-Migration preserves exact historical v4 configuration and v1/v2 instruction preimage bytes/SHA, current SQLite v6 history-anchor/immutable-carrier proof, current v5/v3 Project settings with **no automatic global model, workflow or reference grant copy**, retained OpenCode state, explicit per-Project Settings adoption and readiness without daemon startup refusal. Assess the affected migration boundary under `GW-DOC-AGENT-OPERATING-RULES`; this does not require a permanent migration suite.
+Migration preserves exact historical v4 configuration and v1/v2 instruction preimage bytes/SHA, current SQLite v6 history-anchor/immutable-carrier proof, current v5/v3 Project settings with **no automatic global model, workflow or reference grant copy**, retained OpenCode state, explicit per-Project Settings adoption and readiness without daemon startup refusal.
 
 #### GW-TR-070-CONFIGURATION-CAPABLE-DAEMON-BOOT
 

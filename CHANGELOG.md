@@ -6,7 +6,7 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
-- Replace the retired repository certification workflow with explicitly authorized boundary tests and existing fast checks; align agent guidance, current closeout plans and PR/release gates without recreating deleted harnesses. Release impact: patch; target: `release/v0.6.0`.
+- Align repository engineering, targeted verification, agent guidance and delivery gates through their canonical operating, validation and minimum-change owners; retire the former certification workflow. Release impact: patch; target: `release/v0.6.0`.
 
 - Preserve accepted conformance on exact daemon-owned shutdown aborts while retaining unrelated failures; verify fresh-process recovery and keep mounted Workbench current-Run observation active across successor gaps, without exposing controls before linked predecessor history is loaded or resetting historical selection. Release impact: patch; target: `release/v0.6.0`.
 

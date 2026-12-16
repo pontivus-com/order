@@ -166,7 +166,7 @@ The package identifies the exact logical verification gates required to prove:
 4. the diff contains no unauthorized change;
 5. the implementation is minimum-sufficient rather than bloated.
 
-The target project remains authoritative for how those logical gates execute. Order repository plans consume `GW-DOC-AGENT-OPERATING-RULES`: functional implementation and existing fast checks are the default; neither a plan allocation nor a verification gap grants test-authoring permission or a broad certification workload.
+The target project remains authoritative for how those logical gates execute. Order repository plans reference `GW-DOC-VALIDATION-STANDARD` for test design and `GW-DOC-AGENT-OPERATING-RULES` for agent permission and execution.
 
 ### S11 — Open-question ledger
 

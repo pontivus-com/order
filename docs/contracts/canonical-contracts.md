@@ -1585,7 +1585,7 @@ Reusable Order-local primitives live in `ui/src/primitives/` only when they own 
 
 Before `orderd` admits productive effects it validates the applicable deterministic local portion of this certification against [GW-DOC-EXTERNAL-FACTS](../references/external-facts.md): exact Bun pin, §21 physical custody and lock capability, SQLite §15 capabilities and actual engine version, Git binary/version/required commands, and exact OpenCode server/client version/readiness through authenticated server info and configured provider/model availability as applicable. Preserve configuration-capable startup under GW-DOC-TECHNICAL-ARCHITECTURE §34.13; an unavailable model/account/root blocks affected productive work, not authenticated Settings.
 
-The implementation preserves the following boundary invariants. Order repository development assesses only the affected boundary under `GW-DOC-AGENT-OPERATING-RULES`; this list is not an executable test inventory or permission to rebuild certification infrastructure:
+The following boundary invariants constrain implementation. Verification consumes `GW-DOC-VALIDATION-STANDARD`; Order repository agent permission and execution consume `GW-DOC-AGENT-OPERATING-RULES`.
 
 - **State-root/XDG + daemon-token boundary:** an absolute `PONTIVUS_ORDER_STATE_ROOT` wins; relative `PONTIVUS_ORDER_STATE_ROOT` is rejected; absent override uses an absolute `XDG_STATE_HOME/pontivus-order`; absent XDG uses absolute `HOME/.local/state/pontivus-order`; relative XDG/HOME values are rejected rather than resolved against cwd; no usable absolute base fails startup. A missing daemon-token file is created as a non-symlink owner-only file containing exactly one 64-lowercase-hex `secureTokenHex()`; an existing unsafe, symlinked, incorrectly permissioned or malformed token file fails startup rather than being accepted or silently replaced.
 - **OpenCode:** exact `opencode serve --hostname 127.0.0.1 --port 0` foreground bootstrap; bounded parsing of the loopback startup endpoint; 60-second authenticated exact-version readiness against `GW-DOC-EXTERNAL-FACTS`; private HOME/XDG/DB; failure when `/etc/opencode` exists; pinned project/Claude discovery-disable flags; admitted provider-workspace/instruction closure under `GW-DOC-OPENCODE-INTEGRATION-V1`; deny-first role permissions including `.git` and `.git/*` read denial plus mutating signed-scope capability envelopes with final immutable-path/symlink edit denies; multi-resource patch authorization; exact deterministic `msg_` prompt-id derivation; same-session/same-type same-id admission does not create a second user input; strictly advanced `time.idle` plus `succeeded | failed | interrupted`; successful final context retrieval; 3600-second productive-turn bound/interrupt; no `session.active`, experimental wait or event-stream correctness dependency.
@@ -2630,7 +2630,7 @@ Raw source Markdown remains omitted from execution prompts unless independently 
 
 ### 32.12 Required certification
 
-The affected implementation preserves these functional boundary obligations; verification consumes `GW-DOC-AGENT-OPERATING-RULES` without a permanent certification suite:
+The documentation boundary preserves these obligations:
 
 - absent project override resolves to `docs/order/work-items`;
 - deterministic lifecycle Markdown rediscovery creates draft ArtifactRefs without Run/conformance/stage fabrication;
@@ -2915,7 +2915,7 @@ The next productive Run still executes the existing exact model/authentication a
 
 ### 33.11 Required certification
 
-The affected implementation preserves these functional boundary obligations; verification consumes `GW-DOC-AGENT-OPERATING-RULES` without a permanent certification suite:
+The saved-account boundary preserves these obligations:
 
 - three saved OAuth accounts can coexist in the private OpenCode namespace;
 - account query returns all three labels/opaque ids and exactly one active account when an OAuth account is active;
@@ -3192,7 +3192,7 @@ For a provider-successful but admission-rejected turn, the ordinary provider dia
 
 ### 34.7 Required certification
 
-The affected implementation preserves these functional boundary obligations; verification consumes `GW-DOC-AGENT-OPERATING-RULES` without a permanent certification suite:
+The source and diagnostic boundaries preserve these obligations:
 
 - title edit changes only the canonical H1 and uses source expected-hash/freshness behavior;
 - archive creates exactly the marker, default queue hides it, Show archived returns it, restore removes it, and lifecycle/history is unchanged;
@@ -3738,7 +3738,7 @@ The distinction between step 5 and step 8 is normative: permissions that depend 
 
 ### 36.6 External integration certification extension
 
-The §29 productive OpenCode boundary additionally preserves `GW-TR-079-OPENCODE-INSTRUCTION-BOUNDARY-CERTIFICATION`. Assess the changed boundary under `GW-DOC-AGENT-OPERATING-RULES`; the following obligations do not require a complete test matrix:
+The §29 productive OpenCode boundary additionally preserves `GW-TR-079-OPENCODE-INSTRUCTION-BOUNDARY-CERTIFICATION` through these obligations:
 
 - ignored dependency `AGENTS.md` is absent from the provider workspace and cannot be reached by a guessed direct read;
 - non-ignored/tracked nested project `AGENTS.md` is admitted only when resolved P1 bytes match;

@@ -420,19 +420,15 @@ Post-signoff Runs retain their existing immutable baseline + fresh-checkout/cand
 
 ### GW-TR-079-OPENCODE-INSTRUCTION-BOUNDARY-CERTIFICATION
 
-The existing core, shell, daemon and browser owners preserve deterministic admission, Git-visible workspace capture, filesystem containment, provider protocol behavior, persisted failure classification and human-readable recovery. There is one shared productive admission owner. Assess the changed public boundary under `GW-DOC-AGENT-OPERATING-RULES`; these responsibilities are not separate test-suite assignments. A copied algorithm or simulated internal collaboration cannot establish production behavior.
+The existing core, shell, daemon and browser owners preserve deterministic admission, Git-visible workspace capture, filesystem containment, provider protocol behavior, persisted failure classification and human-readable recovery. There is one shared productive admission owner.
 
 #### Provider evidence limits
 
-Evidence about a real OpenCode process must be distinguished from a simulated model. Existing simulation tooling is not a product dependency or a prerequisite for ordinary functional implementation. Any explicitly requested targeted provider check follows `GW-DOC-AGENT-OPERATING-RULES` and exercises the public production boundary; the deleted simulation/certification harness is not restored.
+Provider evidence identifies whether it observed a real OpenCode process or a simulated model. Simulation tooling remains outside the product dependency graph under `GW-DOC-TECHNICAL-ARCHITECTURE`.
 
 An emulated API or version string does not establish actual server readiness, authenticated session creation, model/permission binding, transport, diagnostics or continuation. Record the actual boundary observed and leave other provider behavior unverified.
 
 Deterministic simulation is not evidence for behavior it intentionally replaces. In particular it does not prove remote model availability or quality, OpenCode Console device OAuth/account connectivity, or provider-side policy outside the simulated request/response path. Where those external semantics are separately required, they need their own applicable evidence and must not be inferred from the simulation result.
-
-Temporary workflow history is evidence only for the action it actually executed. `GW-FR-103-OPENCODE-INTEGRATION-CERTIFICATION-COVERAGE` does not require a permanent test/CI system or authorize a test campaign.
-
-
 
 ### GW-TR-080-EFFECTIVE-INSTRUCTION-PREFLIGHT
 
@@ -537,7 +533,7 @@ If an AGENTS.md is legitimate project instruction material but is not declared/r
 
 ### 14.4 Productive boundary obligations
 
-The following rows describe required product behavior. Order repository verification consumes `GW-DOC-AGENT-OPERATING-RULES`; they do not prescribe a test inventory, suite or matrix execution.
+The following rows describe the productive boundary behavior required by `GW-FR-103-OPENCODE-INTEGRATION-CERTIFICATION-COVERAGE`.
 
 #### 14.4.1 Instruction discovery/materialization
 
@@ -641,6 +637,4 @@ The following rows describe required product behavior. Order repository verifica
 
 ### 14.5 Targeted boundary verification
 
-Order repository test-authoring permission and execution limits are owned by `GW-DOC-AGENT-OPERATING-RULES`. The deleted required-case runner, inventory and stage-certification producer are retired. Implement the affected provider boundary using canonical data, strict admission and explicit errors; do not recreate those mechanisms.
-
-Report actual fast-check results and one manual or existing smoke check for the changed public behavior. Preserve the distinction between observed provider behavior, controlled external-boundary evidence and unverified installed behavior. Runtime provider permissions and readiness remain mandatory product admission rules.
+Provider evidence consumes `GW-DOC-VALIDATION-STANDARD`; Order repository agent permission and execution consume `GW-DOC-AGENT-OPERATING-RULES`. Runtime permissions and readiness remain owned by `GW-DOC-CANONICAL-CONTRACTS` §29.

@@ -534,7 +534,7 @@ A compatibility alias may exist only transiently inside one implementation commi
 
 ## 15. Theme conformance
 
-Assess the changed theme or component boundary under `GW-DOC-AGENT-OPERATING-RULES`. The obligations below define implementation conformance; they do not require automated matrices, source scans or new test infrastructure.
+Theme assessment consumes `GW-DOC-VALIDATION-STANDARD`; Order repository agent permission and execution consume `GW-DOC-AGENT-OPERATING-RULES`. The obligations below define theme conformance.
 
 ### 15.1 Token completeness
 
@@ -570,7 +570,7 @@ The same reusable semantic role has consistent computed design values across ser
 - disclosure;
 - confirmation/task panel/overlay.
 
-The same role resolves to the same public foundation text token and comparable computed size/weight/line-height; different roles retain readable hierarchy. The 0.6875rem technical role may never style ordinary productive copy. Correct actual duplicate identity, content clipping or false density from hidden text at its existing owner. A changed surface receives the permitted targeted check, not a cross-service test campaign.
+The same role resolves to the same public foundation text token and comparable computed size/weight/line-height; different roles retain readable hierarchy. The 0.6875rem technical role may never style ordinary productive copy. Correct duplicate identity, content clipping or false density from hidden text at its existing owner.
 
 ### 15.4 Theme parity
 
@@ -592,7 +592,7 @@ This applies to:
 - confirmation/overlay;
 - CodeMirror source editor.
 
-Preserve semantic meaning, legible hierarchy, usable hit targets and visible focus/selection/error distinction. The baseline desktop geometry remains a 40–44px toolbar, 44–56px rail, no second identity band and first Work request content ≤160px; do not conceal text/controls to meet geometry. The former viewport × theme × zoom execution matrix is retired under `GW-DOC-AGENT-OPERATING-RULES`.
+Preserve semantic meaning, legible hierarchy, usable hit targets and visible focus/selection/error distinction. The baseline desktop geometry remains a 40–44px toolbar, 44–56px rail, no second identity band and first Work request content ≤160px; do not conceal text/controls to meet geometry.
 
 Theme changes preserve:
 
@@ -604,7 +604,7 @@ Theme changes preserve:
 
 ### 15.5 Contrast and accessibility
 
-The canonical token pairings used by ordinary text, large text, focus and meaningful boundaries satisfy §9. Correct an actual failing pairing in this canonical theme owner rather than overriding it in a feature. Verification follows `GW-DOC-AGENT-OPERATING-RULES`.
+The canonical token pairings used by ordinary text, large text, focus and meaningful boundaries satisfy §9. Correct a failing pairing in this canonical theme owner rather than overriding it in a feature.
 
 ## 16. Technical requirements
 

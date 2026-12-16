@@ -217,9 +217,9 @@ The canonical design set begins at [docs/README.md](docs/README.md).
 
 ## Repository development
 
-`GW-DOC-AGENT-OPERATING-RULES` owns the engineering and targeted-testing policy in [AGENTS.md](AGENTS.md). Implementation uses existing fast static checks; test authoring requires the exact current user instruction. Deleted certification infrastructure is retired.
+Repository work follows `GW-DOC-AGENT-OPERATING-RULES` ([agent instructions](AGENTS.md)), `GW-DOC-VALIDATION-STANDARD` and `GW-DOC-MINIMUM-CHANGE`.
 
-The root `pontivus-order.toml` defines `dependency-lock`, `typecheck` and `build` delivery gates. `bun run check` runs formatting and lint checks. PR and release workflows retain metadata, build and package-integrity checks without automatic test campaigns. Report one manual or existing smoke check for the changed behavior and identify anything unverified.
+`pontivus-order.toml` supplies the commands for delivery gates owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVERY`. `bun run check` runs formatting and lint checks.
 
 ## Contributing
 

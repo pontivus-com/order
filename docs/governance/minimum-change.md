@@ -8,9 +8,7 @@
 
 Order requires the **minimum sufficient change**.
 
-That means:
-
-> Implement the least new or modified production surface that completely satisfies the approved requirements and all binding architecture/governance constraints.
+Change only the production files required to satisfy the requested feature or fix and binding architecture/governance constraints. Keep the diff deterministic and reviewable without unrelated refactoring. Prefer strict types, canonical schema validation and explicit boundary errors to compensating test infrastructure.
 
 This is not a "fewest lines of code" contest.
 
@@ -72,7 +70,7 @@ A required same-layer decomposition that prevents an existing module from becomi
 
 The minimum-sufficient rule requires enough implementation to satisfy the full lifecycle of any new state or behavior.
 
-If a legitimate new state is introduced, all required producers, persistence/materialization, validation, consumers and terminal/routing behavior must be updated. Order repository test changes require the explicit authorization owned by `GW-DOC-AGENT-OPERATING-RULES`.
+If a legitimate new state is introduced, all required producers, persistence/materialization, validation, consumers and terminal/routing behavior must be updated.
 
 Partial implementation is not "minimal"; it is incomplete.
 
@@ -142,7 +140,7 @@ One targeted reduction pass may be allowed when reduction is mechanically/local 
 
 Tests and documentation are also subject to minimum-sufficient change.
 
-Required tests prove the changed behavior and protect relevant existing behavior.
+`GW-DOC-VALIDATION-STANDARD` owns test design; `GW-DOC-AGENT-OPERATING-RULES` owns Order repository agent permission and execution.
 
 Required documentation changes update authoritative contracts whose meaning changed.
 
@@ -150,10 +148,10 @@ Required documentation changes update authoritative contracts whose meaning chan
 
 Apply minimum-sufficient change to verification and revalidation as well as implementation. Establish the actual delta against the applicable verified baseline, identify the changed propositions and follow their material dependencies through canonical producers, carriers, consumers and effect boundaries. Include transitive consumers, upstream assumptions actually relied upon, shared invariants and observable side effects, including failure, recovery and no-effect paths where applicable. Stop expanding the review when the remaining propositions and their dependencies are demonstrably unaffected; an artifact-wide hash change alone does not establish semantic impact. Architecture-preserving decomposition is governed by semantic necessity, not by historical source constraints: module registrations, filename allowlists, source-location assertions, file counts and preserved physical arrangements prove no engineering proposition and cannot override FCIS, SoC, DRY, strict typing or canonical ownership.
 
-- Use existing fast checks for mechanically decidable propositions. Order repository test authoring and execution are governed by `GW-DOC-AGENT-OPERATING-RULES`; a verification gap does not authorize test generation. A mechanical result proves only the proposition it exercises.
+- A mechanical result proves only the proposition it exercises; apply the verification owners referenced in this section.
 - Retain independently established conclusions for demonstrably unaffected propositions. Rebind their evidence to the current package where required; do not repeat semantic reviews or reconstruct documentation solely because an identity or unrelated input changed. Semantic judgment is reserved for changed or unproven propositions that cannot be decided mechanically.
 - A local defect within existing authority is corrected within the authorized implementation boundary and checked under the applicable project verification policy. Return upstream only when the correction requires an upstream decision or exceeds that boundary. Block affected progression only for a material failed or unresolved obligation, an unbounded/unknown material impact, or a mandatory admission condition; unrelated work may continue where the existing authorization and actual dependencies permit. Non-blocking observations do not acquire blocking status merely by being recorded.
-- This rule does not waive exact signed authority freshness, hard scope/exclusions, mandatory validation, independent review or final acceptance under `GW-DOC-LIFECYCLE-CONTEXT` and the applicable P6/P7 contracts. For Order repository work, final delivery follows `GW-DOC-AGENT-OPERATING-RULES` and `GW-DOC-PUBLIC-REPOSITORY-DELIVERY`; there is no final integrated test campaign. Use existing review records and verification gates; introduce no separate gate, approval, audit ledger or repetitive review cycle for this rule.
+- This rule does not waive exact signed authority freshness, hard scope/exclusions, validation, independent review or final acceptance under `GW-DOC-LIFECYCLE-CONTEXT` and the applicable P6/P7 contracts. `GW-DOC-PUBLIC-REPOSITORY-DELIVERY` owns repository delivery. Use existing records; introduce no separate gate, approval, audit ledger or repetitive review cycle for this rule.
 
 Order does not reward test count, comment count, documentation volume, or generated summaries.
 

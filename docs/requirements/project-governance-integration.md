@@ -261,7 +261,7 @@ At minimum:
 
 **Required behavior:** the productive OpenCode boundary preserves the admitted installed-workspace permissions and instruction isolation for every productive role.
 
-**Acceptance criterion:** assess the changed public provider boundary against its canonical contract using the project-authorized verification. Order repository execution consumes `GW-DOC-AGENT-OPERATING-RULES`; this requirement does not prescribe a permanent multi-suite certification system.
+**Acceptance criterion:** every productive role uses the shared admission boundary and retains its declared permissions and instruction isolation. Evidence is assessed under `GW-DOC-VALIDATION-STANDARD`.
 
 **Failure/negative behavior:** a minimal fixture or a passing check must not be reported as proof of installed-workspace behavior it did not exercise.
 
