@@ -21,6 +21,7 @@ import type {
   ReferenceRootsOutput,
   SignedCriterionOutput,
   SignedMembershipOutput,
+  SignedProjectGuardOutput,
   StageSourceDriftOutput,
 } from "./daemon-readiness-scenarios.ts";
 
@@ -206,6 +207,26 @@ describe("daemon control plane", () => {
     expect(output.bAdmittedWithoutA).toBe(true);
     expect(output.aAbsentFromRegistry).toBe(true);
     expect(output.bRoots).toEqual([repositoryB]);
+  });
+
+  it("IA37 signed-work guards isolate active and held QA and idle execution to Project A", async () => {
+    const repositoryA = createRepository("project-a");
+    const repositoryB = createRepository("project-b");
+    const state = tempDir("order-daemon-signed-project-guards-");
+    const { rows } = await runScenario<SignedProjectGuardOutput>(
+      "signed-project-guards", [repositoryA, repositoryB, state],
+    );
+    expect(rows.map(({ stage, status }) => [stage, status])).toEqual([
+      ["AWAITING_ACCEPTANCE", "ACTIVE"],
+      ["AWAITING_ACCEPTANCE", "BLOCKED"],
+      ["EXECUTION", "ACTIVE"],
+    ]);
+    for (const row of rows) {
+      expect(row.refused).toEqual([true, true, true, true]);
+      expect(row.aUnchanged).toBe(true);
+      expect(row.bSourceUpdated && row.bTitleUpdated && row.bArchiveRoundTrip).toBe(true);
+      expect(row.configUnchanged).toBe(true);
+    }
   });
 
   it("S-UAT-04 selected Research model works despite an unrelated Reviewer failure", async () => {

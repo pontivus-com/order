@@ -38,6 +38,7 @@ import { currentFileArtifact, getWorkItem } from "../src/daemon/authority.ts";
 import {
   createCoordinatorRuntime,
   createWorkItem,
+  getWorkItemSource,
   getRun,
   getWorkItem as coordinatorGetWorkItem,
   listExecutionTasks,
@@ -45,9 +46,12 @@ import {
   observeApprovalArtifacts,
   observeApprovalHistory,
   observeCurrentApproval,
+  saveSource,
+  setArchived,
   startStageRun,
+  updateTitle,
 } from "../src/daemon/coordinator.ts";
-import { agentInstructionsModelReadiness } from "../src/daemon/settings.ts";
+import { agentInstructionsModelReadiness, disconnectRepository } from "../src/daemon/settings.ts";
 import { classifyHttpFailure, resolveDaemonBind } from "../src/daemon/server.ts";
 import {
   connectedRepositoryStates,
@@ -63,7 +67,7 @@ import {
   readAgentInstructionsState,
   writeAgentInstructionsExpected,
 } from "../src/shell/agent-instructions-config.ts";
-import { buildOrderConfig, writeOrderConfig } from "../src/shell/config.ts";
+import { buildOrderConfig, readOrderConfigState, writeOrderConfig } from "../src/shell/config.ts";
 import { loadOrCreateDaemonToken, newRunEventId, newRunId, sha256Text } from "../src/shell/runtime.ts";
 import { resolveHeadCommit } from "../src/shell/repository.ts";
 import {
@@ -915,6 +919,86 @@ const projectReadinessIsolation = async (args: readonly string[]): Promise<void>
   }
 };
 
+const SignedProjectGuardOutputSchema = z.object({ rows: z.array(z.object({
+  stage: z.string(),
+  status: z.string(),
+  refused: z.array(z.boolean()),
+  aUnchanged: z.boolean(),
+  bSourceUpdated: z.boolean(),
+  bTitleUpdated: z.boolean(),
+  bArchiveRoundTrip: z.boolean(),
+  configUnchanged: z.boolean(),
+})) });
+export type SignedProjectGuardOutput = z.infer<typeof SignedProjectGuardOutputSchema>;
+
+/** Real source and Settings effects over two persisted Projects. Stage rows are
+ * placed at each signed-work guard boundary; the full signed QA lineage is
+ * proved by the separate IA37 settlement/recovery scenarios. */
+const signedProjectGuards = async (args: readonly string[]): Promise<void> => {
+  const repositoryRootA = requireArg(args, 0);
+  const repositoryRootB = requireArg(args, 1);
+  const stateRoot = requireArg(args, 2);
+  const database = openOrderDatabase(stateRoot);
+  try {
+    const fixtures = buildProjectScopedFixtures({ repositoryRootA, repositoryRootB });
+    writeProjectScopedFixtureState(stateRoot, fixtures);
+    const runtime = createCoordinatorRuntime(database, stateRoot, process.env, fixtures.orderConfig);
+    const owner = createCoordinatorRuntimeOwner(runtime);
+    const a = await createWorkItem(runtime,
+      { projectId: FIXTURE_PROJECT_A_ID, schemaId: "change-v1", title: "A signed guard", concernIds: [] },
+      [repositoryRootA]);
+    const b = await createWorkItem(runtime,
+      { projectId: FIXTURE_PROJECT_B_ID, schemaId: "change-v1", title: "B independent", concernIds: [] },
+      [repositoryRootB]);
+    const rows: SignedProjectGuardOutput["rows"] = [];
+    for (const [index, [stage, status]] of ([
+      ["AWAITING_ACCEPTANCE", "ACTIVE"],
+      ["AWAITING_ACCEPTANCE", "BLOCKED"],
+      ["EXECUTION", "ACTIVE"],
+    ] as const).entries()) {
+      updateWorkItemLifecycle(database, a.id, { stage, status, outcome: null });
+      const sourceA = await getWorkItemSource(runtime, a.id);
+      const beforeA = JSON.stringify(getWorkItem(runtime, a.id));
+      const bytesA = readFileSync(join(repositoryRootA, a.sourcePath), "utf8");
+      const configBefore = readOrderConfigState(stateRoot);
+      const changedA = sourceA.markdown.replace("## Requested outcome", "## Requested outcome\n\nForbidden A edit.");
+      const sourceFailure = await failureOf(() => saveSource(runtime, a.id,
+        { expectedSha256: sourceA.sha256, markdown: changedA }));
+      const titleFailure = await failureOf(() => updateTitle(runtime, a.id,
+        { expectedSourceSha256: sourceA.sha256, title: "Forbidden A title" }));
+      const archiveFailure = await failureOf(() => setArchived(runtime, a.id,
+        { expectedArchived: false, archived: true }));
+      const disconnectFailure = await failureOf(() => disconnectRepository(owner,
+        { expectedConfigSha256: configBefore.sha256, repositoryRoot: repositoryRootA }));
+      const refused = [
+        sourceFailure?.includes("read-only") === true,
+        titleFailure?.includes("read-only") === true,
+        archiveFailure?.includes("may not be archived") === true,
+        disconnectFailure?.includes("blocked by signed work") === true,
+      ];
+      const sourceB = await getWorkItemSource(runtime, b.id);
+      const changedB = sourceB.markdown.replace("## Requested outcome",
+        `## Requested outcome\n\nIndependent B edit ${index}.`);
+      const bSourceUpdated = (await saveSource(runtime, b.id,
+        { expectedSha256: sourceB.sha256, markdown: changedB })).tag === "UPDATED";
+      const afterSourceB = await getWorkItemSource(runtime, b.id);
+      const bTitleUpdated = (await updateTitle(runtime, b.id,
+        { expectedSourceSha256: afterSourceB.sha256, title: `B independent ${index}` })).tag === "UPDATED";
+      const archived = await setArchived(runtime, b.id, { expectedArchived: false, archived: true });
+      const restored = await setArchived(runtime, b.id, { expectedArchived: true, archived: false });
+      const aUnchanged = JSON.stringify(getWorkItem(runtime, a.id)) === beforeA &&
+        readFileSync(join(repositoryRootA, a.sourcePath), "utf8") === bytesA;
+      rows.push({ stage, status, refused, aUnchanged,
+        bSourceUpdated, bTitleUpdated,
+        bArchiveRoundTrip: archived.archived && !restored.archived,
+        configUnchanged: readOrderConfigState(stateRoot).sha256 === configBefore.sha256 });
+    }
+    console.log(JSON.stringify(SignedProjectGuardOutputSchema.parse({ rows })));
+  } finally {
+    database.close();
+  }
+};
+
 const RoleAdmissionOutputSchema = z.object({
   researchAdmitted: z.boolean(),
   reviewerModelInvalid: z.boolean(),
@@ -1049,6 +1133,7 @@ type ScenarioName =
   | "signed-membership"
   | "stage-reference-roots"
   | "project-readiness-isolation"
+  | "signed-project-guards"
   | "project-role-admission"
   | "worker-state"
   | "cli-grammar";
@@ -1073,6 +1158,8 @@ const main = async (): Promise<void> => {
       return referenceRoots(args);
     case "project-readiness-isolation":
       return projectReadinessIsolation(args);
+    case "signed-project-guards":
+      return signedProjectGuards(args);
     case "project-role-admission":
       return projectRoleAdmission(args);
     case "worker-state":
