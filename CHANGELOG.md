@@ -6,7 +6,11 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
-- Recover causally proved equivalent retained stage consents through their original accepted branch, preserving history, exact holds and current Workbench ownership; keep conflicting consent nonproductive. Release impact: patch; target: `release/v0.6.0`.
+- Recover causally proved equivalent retained stage consents through their original accepted branch, including operationally failed attempts; preserve history, exact holds, the governing completion proof and current Workbench ownership. Expose Resume for the exact held predecessor after coherent history loads; keep conflicting consent nonproductive. Release impact: patch; target: `release/v0.6.0`.
+
+- Classify a newly created OpenCode session's model or permission readback mismatch as a local productive-admission failure before prompt submission, retaining actual provider failures separately. Release impact: patch; target: `release/v0.6.0`.
+
+- Refuse sign-off authority reconciliation while owned effects remain active or draining, rechecking drainage inside the return transaction. Release impact: patch; target: `release/v0.6.0`.
 
 - Show the selected Acceptance finding's exact independent QA verdict, rationale and Reviewer evidence for the selected current or historical candidate; report unavailable assessment proof explicitly. Release impact: patch; target: `release/v0.6.0`.
 

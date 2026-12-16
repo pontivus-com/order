@@ -39,7 +39,7 @@ import {
   resolveSourceAwareAuthorityRefs,
   sortedMaterialProjection,
 } from "../core/governance.ts";
-import { admittedStageCompletion } from "../core/stage-admission";
+import { admittedStageCompletion, currentStageConformanceRun } from "../core/stage-admission";
 import {
   allowedR1CompletionsForSchema,
   authorityDispositionOwnerRefs,
@@ -858,15 +858,17 @@ const resolveStageConformanceStateWithMemo = async (
   memo: Map<PreSignoffStage, StageConformanceResolution>,
   catalog: OrderAuthorityCatalog,
 ): Promise<StageConformanceResolution> => {
-  const latestRun = [...listRuns(runtime, workItem.id)]
-    .reverse()
-    .find((run) => run.role === "STAGE" && run.stage === stage);
+  const runs = listRuns(runtime, workItem.id);
+  const latestRun = currentStageConformanceRun(
+    workItem,
+    stage,
+    runs,
+    runs.flatMap((run) => listRunEvents(runtime, run.id)),
+  );
   const completion =
-    latestRun === undefined
-      ? null
-      : admittedStageCompletion(workItem.id, latestRun, listRunEvents(runtime, latestRun.id));
+    latestRun === null ? null : admittedStageCompletion(workItem.id, latestRun, listRunEvents(runtime, latestRun.id));
   const conformanceEvent =
-    latestRun === undefined
+    latestRun === null
       ? null
       : (listRunEvents(runtime, latestRun.id).findLast(
           (event) => event.event.tag === "CONFORMANCE_PASSED" && event.event.stage === stage,
@@ -932,7 +934,7 @@ const resolveStageConformanceStateWithMemo = async (
   }
   if (
     completion === null ||
-    latestRun === undefined ||
+    latestRun === null ||
     latestRun.contextHash !== state.context.contextHash ||
     (stage === "R1" &&
       completion.completion.stage === "R1" &&

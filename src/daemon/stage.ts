@@ -1740,11 +1740,14 @@ export const recoverStageContinuation = (runtime: CoordinatorRuntime, workItemId
     ) {
       return continueAcceptedStageUnlocked(runtime, decision);
     }
-    // A previously cancelled accepted conformance is an unfinished durable
-    // decision, not permission to begin independent Research. Once physical
-    // effects are drained, re-enter the same exact accepted lineage.
+    // An operationally retired accepted conformance retains its durable
+    // decision. Once physical effects are drained, re-enter that exact lineage.
     const accepted = custody?.[0] ?? null;
-    if (run.status === "CANCELLED" && accepted !== null && acceptedIdForRun(runtime, run) === accepted.id) {
+    if (
+      ["CANCELLED", "FAILED", "BLOCKED"].includes(run.status) &&
+      accepted !== null &&
+      acceptedIdForRun(runtime, run) === accepted.id
+    ) {
       try {
         return await startStageRunUnlocked(
           runtime,

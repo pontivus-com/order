@@ -930,7 +930,11 @@ const createBoundOpenCodeSession = async (
     { signal },
   );
   const rebound = await server.client.session.get({ sessionID: created.id }, { signal });
-  requireSessionBinding(rebound, server.model, permissions);
+  try {
+    requireSessionBinding(rebound, server.model, permissions);
+  } catch (error) {
+    throw productiveInvocationFailure("PRECONDITION_FAILED", error);
+  }
   return created.id;
 };
 

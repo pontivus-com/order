@@ -422,6 +422,7 @@ export const WorkItemWorkspace = ({
   let pendingSave: ReturnType<typeof unresolvedStageSaveRequest> = null;
   let continuationHold: ReturnType<typeof currentStageContinuationHold> = null;
   let resumedContinuation: ReturnType<typeof currentStageContinuationHold> = null;
+  let resumeCommand: ReturnType<typeof selectAdmittedResumeCommand> = null;
   try {
     semanticCoherence = deriveObservationCoherence(workItem, runs, allRunEvents, coherenceTasks);
     if (runEventQueries.every((query) => query.isSuccess)) {
@@ -448,6 +449,8 @@ export const WorkItemWorkspace = ({
       pendingSave = unresolvedStageSaveRequest(allRunEvents);
       continuationHold = currentStageContinuationHold(workItem, runs, allRunEvents);
       resumedContinuation = currentStageContinuationHold(workItem, runs, allRunEvents, true);
+      if (semanticCoherence === "COHERENT")
+        resumeCommand = selectAdmittedResumeCommand({ workItem, runs, events: allRunEvents });
       settledWriteFence =
         continuationHold === null && resumedContinuation === null && pendingSave === null
           ? currentSettledStageWriteFence(workItem, runs, allRunEvents)
@@ -1175,7 +1178,6 @@ export const WorkItemWorkspace = ({
     commitSelection(next, nextReturnSelection);
   };
 
-  const resumeCommand = selectAdmittedResumeCommand({ workItem, runs });
   // Core alone decides domain eligibility. These local checks may only suppress
   // the already-admitted command for dirty/pending/stale/confirmation safety.
   const canResume =

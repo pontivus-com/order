@@ -16,7 +16,7 @@ import {
   requireCurrentAcceptanceIdentity,
   requireCurrentAcceptanceSignedMembership,
 } from "./candidate-proof.ts";
-import { listRunEvents } from "./run.ts";
+import { activeRunStatuses, listRunEvents, listRuns } from "./run.ts";
 import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
 import { recordStageEntry, stageEntryAnchor, writeStageEntryEvidence } from "./run-history.ts";
 
@@ -26,6 +26,23 @@ const reconcileWorkItemAuthorityUnlocked = async (
   expectedOwner: UpstreamReturnStage,
 ): Promise<WorkItem> => {
   const expected = UpstreamReturnStageSchema.parse(expectedOwner);
+  const assertDrained = (): void => {
+    if (
+      runtime.schedulerStopped ||
+      runtime.unprovedProcessSettlement !== null ||
+      listRuns(runtime, workItemId).some(
+        (run) =>
+          activeRunStatuses.has(run.status) ||
+          runtime.stageTurnTasks.has(run.id) ||
+          runtime.activeProviders.has(run.id) ||
+          runtime.activeProviderDrains.has(run.id) ||
+          runtime.executionGateAborts.has(run.id) ||
+          (run.executionTaskId !== null && runtime.executionDrives.has(run.executionTaskId)),
+      )
+    )
+      throw new TypeError("sign-off authority return requires drained effects");
+  };
+  assertDrained();
   const inspectedOwner = await inspectStaleSignoffAuthorityOwner(runtime, workItemId);
   if (inspectedOwner === null) {
     throw new TypeError("approval authority is current; reconciliation is not required");
@@ -43,6 +60,7 @@ const reconcileWorkItemAuthorityUnlocked = async (
   }
 
   return withTransaction(runtime.database, () => {
+    assertDrained();
     const current = getWorkItem(runtime, workItemId);
     const transition = transitionWorkItem(current, {
       tag: "RECONCILE_AUTHORITY",

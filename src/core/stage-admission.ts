@@ -1500,6 +1500,27 @@ export const admittedStageCompletion = (
     return null;
   return completion.event;
 };
+/** A committed promotion names its conformance owner even when retained aliases
+ * have later attempt numbers. Re-entry leaves the new stage attempt in control. */
+export const currentStageConformanceRun = (
+  workItem: Pick<WorkItem, "id" | "schemaId">,
+  stage: AdmittedDraftStage,
+  runs: readonly Run[],
+  events: readonly RunEvent[],
+): Run | null => {
+  let entry = stageEntryHead(workItem, runs, events);
+  while (entry?.event.tag === "STAGE_ENTRY_RECORDED") {
+    if (entry.event.from === stage && entry.event.cause.tag === "CONFORMANCE") {
+      const ownerId = entry.runId;
+      return runs.find((run) => run.id === ownerId && run.workItemId === workItem.id && run.stage === stage) ?? null;
+    }
+    if (entry.event.to === stage) break;
+    const previous = entry.event.previousEntryEventId;
+    entry = previous === null ? null : (events.find((event) => event.id === previous) ?? null);
+  }
+  return latestCurrentStageRun({ id: workItem.id, stage }, runs);
+};
+
 // Terminal R1 is absorbing. A historical Approval is not evidence against
 // a later admitted terminal R1, but two admitted terminal origins are inconsistent.
 export const admittedTerminalR1Artifact = (
@@ -2157,11 +2178,16 @@ export const stageRecoveryStartIsAdmitted = (
   return false;
 };
 export const nonExecutionResumeIsAdmitted = (
-  workItem: Pick<WorkItem, "id" | "stage" | "status">,
+  workItem: Pick<WorkItem, "id" | "stage" | "status" | "schemaId">,
   runs: readonly Run[],
-): boolean =>
-  preSignoffResumeOwnerIsAdmitted(workItem) &&
-  !runs.some((run) => run.workItemId === workItem.id && activeLifecycleRun(run));
+  events?: readonly RunEvent[],
+): boolean => {
+  if (!preSignoffResumeOwnerIsAdmitted(workItem)) return false;
+  const hold = events === undefined ? null : currentStageContinuationHold(workItem, runs, events);
+  // Durable active status is permitted only for the exact held predecessor.
+  // Physical drainage and resolution remain native Resume admission checks.
+  return !runs.some((run) => run.workItemId === workItem.id && activeLifecycleRun(run) && run.id !== hold?.runId);
+};
 export const authorityReturnIsAdmitted = (
   workItem: Pick<WorkItem, "id" | "stage">,
   runs: readonly Run[],
@@ -2280,10 +2306,11 @@ export const selectAdmittedStartCommand = (
  * execution Resume belongs to a distinct owner and is never selected here. */
 export const selectAdmittedResumeCommand = (
   input: Readonly<{
-    workItem: Pick<WorkItem, "id" | "stage" | "status">;
+    workItem: Pick<WorkItem, "id" | "stage" | "status" | "schemaId">;
     runs: readonly Run[];
+    events: readonly RunEvent[];
   }>,
-): ResumeWorkItem | null => (nonExecutionResumeIsAdmitted(input.workItem, input.runs) ? {} : null);
+): ResumeWorkItem | null => (nonExecutionResumeIsAdmitted(input.workItem, input.runs, input.events) ? {} : null);
 
 /** Select the existing source-reconciliation command, prioritizing an exact pending Save.
  * Never widen an unresolved Save request into project-wide source reconciliation. */
