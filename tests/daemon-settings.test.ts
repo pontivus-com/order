@@ -26,6 +26,7 @@ import type {
   LibrarySaveOutput,
   ModelPreflightOutput,
   ModelSelectionOutput,
+  ProjectModelCasHttpOutput,
   ProviderUnavailableOutput,
   SharedSkillOutput,
   StructuralRecoveryOutput,
@@ -332,6 +333,32 @@ describe("daemon control plane", () => {
   });
 });
 describe("settings model-selection persistence (D06.1)", () => {
+  it("S-03 authenticates Project A/B model CAS and refuses stale, unavailable and foreign writes before effects", async () => {
+    const state = tempDir("order-settings-project-model-cas-http-");
+    const binary = createFakeOpenCode();
+    const output = await runScenario<ProjectModelCasHttpOutput>(
+      "project-model-cas-http",
+      [state],
+      providerEnvironment(binary, state),
+    );
+    expect(output.initialSha).not.toBe(output.savedSha);
+    expect(output.savedSha).not.toBe(output.competingSha);
+    expect(output.competingSha).not.toBe(output.recoveredSha);
+    expect(output.staleStatus).toBe(409);
+    expect(output.staleCode).toBe("CURRENT_STATE_CONFLICT");
+    expect(output.unavailableStatus).toBe(409);
+    expect(output.unavailableCode).toBe("CURRENT_STATE_CONFLICT");
+    expect(output.foreignStatus).toBe(409);
+    expect(output.foreignCode).toBe("CURRENT_STATE_CONFLICT");
+    expect(output.missingModelCode).toBe("PROJECT_MODEL_REQUIRED");
+    expect(output.staleBytesUnchanged).toBe(true);
+    expect(output.refusalBytesUnchanged).toBe(true);
+    expect(output.projectBUnchanged).toBe(true);
+    expect(output.historicalRunUnchanged).toBe(true);
+    expect(output.readbackCurrent).toBe(true);
+    expect(output.recoveredModel).toBe(true);
+  });
+
   it("saves a modelSelection edit with a fresh whole-config SHA and fails closed on a stale hash", async () => {
     const state = tempDir("order-settings-model-selection-");
     const binary = createFakeOpenCode();

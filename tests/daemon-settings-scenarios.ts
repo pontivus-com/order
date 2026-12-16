@@ -1,4 +1,4 @@
-import { serveScenarios } from "./daemon-fixtures.ts";
+import { openAuthenticatedDaemon, serveScenarios } from "./daemon-fixtures.ts";
 /**
  * Bun-only scenario child for daemon Settings proofs. Every value printed as
  * JSON is a canonical fact or id read back from production storage; no
@@ -28,6 +28,7 @@ import {
   type InstallationReadiness,
   InstallationReadinessSchema,
   type OpenCodeModelRef,
+  OrderHttpErrorSchema,
   type OrderConfigV5,
   InstructionSkillV2Schema,
   type ProjectWorkflowSettings,
@@ -87,6 +88,7 @@ import { resolveHeadCommit } from "../src/shell/repository.ts";
 import { newRunId, sha256Text } from "../src/shell/runtime.ts";
 import {
   loadWorkItems,
+  loadRunsForWorkItem,
   openOrderDatabase,
   storeRun,
   updateWorkItemLifecycle,
@@ -1278,6 +1280,211 @@ const modelSelectionScenario = async (args: ScenarioArgs): Promise<void> => {
   }
 };
 
+const ProjectModelCasHttpSchema = z.strictObject({
+  initialSha: z.string(),
+  savedSha: z.string(),
+  competingSha: z.string(),
+  recoveredSha: z.string(),
+  staleStatus: z.number(),
+  staleCode: z.string(),
+  unavailableStatus: z.number(),
+  unavailableCode: z.string(),
+  foreignStatus: z.number(),
+  foreignCode: z.string(),
+  missingModelCode: z.string().nullable(),
+  staleBytesUnchanged: z.boolean(),
+  refusalBytesUnchanged: z.boolean(),
+  projectBUnchanged: z.boolean(),
+  historicalRunUnchanged: z.boolean(),
+  readbackCurrent: z.boolean(),
+  recoveredModel: z.boolean(),
+});
+export type ProjectModelCasHttpOutput = z.infer<typeof ProjectModelCasHttpSchema>;
+
+/** Real authenticated Settings ingress: one exact Project A/B CAS, stale
+ * refusal, explicit readback and deliberate resave. No HTTP response is
+ * invented from classifyHttpFailure or a test-only mutation handler. */
+const projectModelCasHttpScenario = async (args: ScenarioArgs): Promise<void> => {
+  const stateRoot = requireArg(args, 0);
+  const repositoryA = createRepository("project-a");
+  const repositoryB = createRepository("project-b");
+  const config = buildOrderConfig([repositoryA, repositoryB], []);
+  writeOrderConfig(stateRoot, config);
+  const database = openDatabase(stateRoot);
+  try {
+    const runtime = runtimeFor(database, stateRoot, process.env, config);
+    runtime.schedulerStopped = true;
+    const initial = readAgentInstructionsState(stateRoot);
+    const a = { ...projectRow("project-a", repositoryA), defaultModel: null };
+    const b = projectRow("project-b", repositoryB);
+    const adopted = writeAgentInstructionsExpected(
+      stateRoot,
+      initial.sha256,
+      AgentInstructionsConfigV3Schema.parse({
+        ...initial.configuration,
+        projectSettings: [a, b],
+      }),
+    );
+    if (adopted === null) throw new TypeError("initial Project rows were not saved");
+    const work = await createWorkItem(runtime, {
+      projectId: "project-a",
+      schemaId: "change-v1",
+      title: "Retain model Save history",
+      concernIds: ["shell"],
+    });
+    storeRun(database, {
+      id: newRunId(),
+      workItemId: work.id,
+      executionTaskId: null,
+      stage: "R1",
+      mode: "INTERACTIVE",
+      role: "STAGE",
+      triggerEventId: null,
+      status: "CANCELLED",
+      attempt: 1,
+      baselineCommit: await resolveHeadCommit(repositoryA),
+      contextHash: shaOf("a"),
+      providerSessionId: null,
+      terminalClassification: null,
+      startedAt: "2026-11-13T08:00:00.000Z",
+      endedAt: "2026-11-13T08:00:01.000Z",
+    });
+    const retainedRun = JSON.stringify(loadRunsForWorkItem(database, work.id));
+    const readinessOwner = createCoordinatorRuntimeOwner(runtime);
+    let missingModelCode: string | null = null;
+    try {
+      await requireStageRunReadiness(readinessOwner, work.id);
+    } catch (error) {
+      missingModelCode =
+        typeof error === "object" && error !== null && "orderCode" in error && typeof error.orderCode === "string"
+          ? error.orderCode
+          : null;
+    }
+
+    const daemon = await openAuthenticatedDaemon(runtime);
+    try {
+      const read = async () => {
+        const response = await daemon.send(
+          "GET",
+          "/api/settings/agent-instructions?" +
+            new URLSearchParams({ projectId: "project-a", repositoryRoot: repositoryA }).toString(),
+        );
+        if (!response.ok) throw new TypeError("authenticated Project Settings read failed");
+        return z.object({
+          configuration: AgentInstructionsConfigV3Schema,
+          sha256: z.string(),
+        }).parse(await response.json());
+      };
+      const put = (configuration: AgentInstructionsConfigV3, expectedSha256: string) =>
+        daemon.send("PUT", "/api/settings/agent-instructions", { configuration, expectedSha256 });
+      const first = await read();
+      const aWithModel = AgentInstructionsConfigV3Schema.parse({
+        ...first.configuration,
+        projectSettings: first.configuration.projectSettings.map((row) =>
+          row.projectId === "project-a" ? { ...row, defaultModel: AVAILABLE_MODEL } : row,
+        ),
+      });
+      const savedResponse = await put(aWithModel, first.sha256);
+      if (!savedResponse.ok) throw new TypeError("authenticated Project A model Save failed");
+      const saved = await read();
+      const bAfterSave = saved.configuration.projectSettings.find((row) => row.projectId === "project-b");
+
+      // A second writer changes only A's prompt; the first editor still sends
+      // the old whole-document SHA. The server must refuse before any effect.
+      const competing = writeAgentInstructionsExpected(
+        stateRoot,
+        saved.sha256,
+        AgentInstructionsConfigV3Schema.parse({
+          ...saved.configuration,
+          projectSettings: saved.configuration.projectSettings.map((row) =>
+            row.projectId === "project-a"
+              ? { ...row, promptOverrides: [{ id: "change-r1", markdown: "# Competing A edit\n" }] }
+              : row,
+          ),
+        }),
+      );
+      if (competing === null) throw new TypeError("competing Project A Save failed");
+      const staleCandidate = AgentInstructionsConfigV3Schema.parse({
+        ...saved.configuration,
+        projectSettings: saved.configuration.projectSettings.map((row) =>
+          row.projectId === "project-a"
+            ? { ...row, assignmentModels: [{
+                kind: "CHANGE", stage: "EXECUTION", role: "BUILDER", qa: false, model: AVAILABLE_MODEL,
+              }] }
+            : row,
+        ),
+      });
+      const beforeStale = readFileSync(join(stateRoot, "agent-instructions.json"));
+      const staleResponse = await put(staleCandidate, saved.sha256);
+      const staleError = OrderHttpErrorSchema.parse(await staleResponse.json());
+      const staleBytesUnchanged =
+        beforeStale.equals(readFileSync(join(stateRoot, "agent-instructions.json")));
+
+      const current = await read();
+      const recoveredCandidate = AgentInstructionsConfigV3Schema.parse({
+        ...current.configuration,
+        projectSettings: current.configuration.projectSettings.map((row) =>
+          row.projectId === "project-a"
+            ? { ...row, assignmentModels: [{
+                kind: "CHANGE", stage: "EXECUTION", role: "BUILDER", qa: false, model: AVAILABLE_MODEL,
+              }] }
+            : row,
+        ),
+      });
+      const recoveredResponse = await put(recoveredCandidate, current.sha256);
+      if (!recoveredResponse.ok) throw new TypeError("explicit current-SHA Project A resave failed");
+      const recovered = await read();
+
+      const unavailableCandidate = AgentInstructionsConfigV3Schema.parse({
+        ...recovered.configuration,
+        projectSettings: recovered.configuration.projectSettings.map((row) =>
+          row.projectId === "project-a"
+            ? { ...row, defaultModel: { providerID: "opencode", id: "fixture-model-unavailable" } }
+            : row,
+        ),
+      });
+      const beforeRefusals = readFileSync(join(stateRoot, "agent-instructions.json"));
+      const unavailableResponse = await put(unavailableCandidate, recovered.sha256);
+      const unavailableError = OrderHttpErrorSchema.parse(await unavailableResponse.json());
+      const foreignCandidate = AgentInstructionsConfigV3Schema.parse({
+        ...recovered.configuration,
+        projectSettings: recovered.configuration.projectSettings.map((row) =>
+          row.projectId === "project-a" ? { ...row, repositoryRoot: repositoryB } : row,
+        ),
+      });
+      const foreignResponse = await put(foreignCandidate, recovered.sha256);
+      const foreignError = OrderHttpErrorSchema.parse(await foreignResponse.json());
+      const after = readAgentInstructionsState(stateRoot);
+      const output = ProjectModelCasHttpSchema.parse({
+        initialSha: first.sha256,
+        savedSha: saved.sha256,
+        competingSha: competing.sha256,
+        recoveredSha: recovered.sha256,
+        staleStatus: staleResponse.status,
+        staleCode: staleError.code,
+        unavailableStatus: unavailableResponse.status,
+        unavailableCode: unavailableError.code,
+        foreignStatus: foreignResponse.status,
+        foreignCode: foreignError.code,
+        missingModelCode,
+        staleBytesUnchanged,
+        refusalBytesUnchanged: beforeRefusals.equals(readFileSync(join(stateRoot, "agent-instructions.json"))),
+        projectBUnchanged: JSON.stringify(bAfterSave) ===
+          JSON.stringify(after.configuration.projectSettings.find((row) => row.projectId === "project-b")),
+        historicalRunUnchanged: retainedRun === JSON.stringify(loadRunsForWorkItem(database, work.id)),
+        readbackCurrent: current.sha256 === competing.sha256,
+        recoveredModel: after.configuration.projectSettings.find((row) => row.projectId === "project-a")
+          ?.assignmentModels[0]?.model.id === AVAILABLE_MODEL.id,
+      });
+      process.stdout.write(JSON.stringify(output) + "\n");
+    } finally {
+      await daemon.stop();
+    }
+  } finally {
+    database.close();
+  }
+};
+
 /* ------------------------------------------------------------------------- *
  * Conditional selector validity survives model-selection edits.
  * ------------------------------------------------------------------------- */
@@ -1491,6 +1698,8 @@ const main = async (): Promise<void> => {
       return librarySaveConflictScenario(args);
     case "model-selection":
       return modelSelectionScenario(args);
+    case "project-model-cas-http":
+      return projectModelCasHttpScenario(args);
     case "shared-skill-unrelated-project":
       return sharedSkillUnrelatedProjectScenario(args);
     case "conditional-selectors":
