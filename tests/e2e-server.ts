@@ -7,13 +7,21 @@
  * The sole stdout line is the authenticated daemon origin for the Playwright
  * consumer. Browser authentication still uses the production /connect route.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
+import { allowedR1CompletionsForSchema, stageTemplateForSchema, workItemDocumentPath } from "../src/core/work-item-source.ts";
+import { transitionWorkItem } from "../src/core/lifecycle.ts";
 import { currentFileArtifact } from "../src/daemon/authority.ts";
+import { getWorkItem, resolveStageContextState } from "../src/daemon/authority.ts";
+import { createWorkItem } from "../src/daemon/coordinator.ts";
+import { appendRunEvent, insertRun, nextAttempt } from "../src/daemon/run.ts";
 import { createCoordinatorRuntime } from "../src/daemon/runtime.ts";
+import { resolveHeadCommit } from "../src/shell/repository.ts";
+import { newRunId, sha256Text } from "../src/shell/runtime.ts";
 import { closeOrderDatabase, openOrderDatabase } from "../src/shell/sqlite.ts";
+import { storeArtifactDependency, updateWorkItemLifecycle, withTransaction } from "../src/shell/sqlite.ts";
 import { writeOrderConfig } from "../src/shell/config.ts";
 import {
   conformStage,
@@ -27,6 +35,7 @@ import { createFakeOpenCode, createRepository, fixturePlan, providerEnvironment 
 
 const run = async (): Promise<void> => {
   const repositoryRoot = createRepository();
+  const emptyRepositoryRoot = createRepository("empty");
   const stateRoot = mkdtempSync(join(tmpdir(), "order-ia26-state-"));
   const binary = createFakeOpenCode();
   Object.assign(process.env, providerEnvironment(binary, stateRoot));
@@ -34,8 +43,11 @@ const run = async (): Promise<void> => {
 
   const config = {
     version: 5 as const,
-    repositoryRoots: [repositoryRoot],
-    projectReferences: [{ projectId: "fixture" as const, repositoryRoot, referenceRoots: [] }],
+    repositoryRoots: [repositoryRoot, emptyRepositoryRoot],
+    projectReferences: [
+      { projectId: "fixture" as const, repositoryRoot, referenceRoots: [] },
+      { projectId: "empty" as const, repositoryRoot: emptyRepositoryRoot, referenceRoots: [] },
+    ],
   };
   writeOrderConfig(stateRoot, config);
   ensureFixtureProjectSettings(stateRoot, repositoryRoot);
@@ -57,12 +69,116 @@ const run = async (): Promise<void> => {
       ["R3", "docs/r3.md", "P7"],
     ] as const) {
       const artifact = await currentFileArtifact(runtime, work, path, stage, layer);
-      await conformStage(runtime, work.id, stage, artifact);
+      if (stage !== "R3") {
+        await conformStage(runtime, work.id, stage, artifact);
+        continue;
+      }
+      // The R3 proposal is an actual persisted Run event and exact document
+      // change. Its rejected disposition keeps sign-off bound to the original
+      // R3 artifact while leaving a real Proposal/Context inspection surface.
+      const resolved = await resolveStageContextState(runtime, work, "R3", true, artifact);
+      if (resolved.staleStage !== null) throw new TypeError("fixture R3 context stale");
+      const run = insertRun(runtime, {
+        id: newRunId(), workItemId: work.id, executionTaskId: null,
+        stage: "R3", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null,
+        status: "COMPLETED", attempt: nextAttempt(runtime, work.id, "R3", null),
+        baselineCommit: await resolveHeadCommit(repositoryRoot), contextHash: resolved.context.contextHash,
+        providerSessionId: null, terminalClassification: null,
+        startedAt: "2026-11-11T04:00:00.000Z", endedAt: "2026-11-11T04:00:00.000Z",
+      });
+      withTransaction(runtime.database, () => {
+        for (const dependency of resolved.context.artifacts)
+          if (dependency.id !== artifact.id) storeArtifactDependency(runtime.database, artifact.id, dependency.id);
+        appendRunEvent(runtime, run.id, { tag: "STAGE_STARTED", stage: "R3", mode: "INTERACTIVE",
+          contextHash: run.contextHash });
+        appendRunEvent(runtime, run.id, { tag: "AGENT_MESSAGE_FINAL",
+          text: "Proposed readiness wording requires explicit review.", evidence: [] });
+        const proposal = appendRunEvent(runtime, run.id, {
+          tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: "docs/r3.md",
+          baseSha256: sha256Text("# READY_FOR_SIGNOFF\n"), role: "R3", authorityLayer: null,
+          unifiedDiff: "--- a/docs/r3.md\n+++ b/docs/r3.md\n@@ -1 +1 @@\n-# READY_FOR_SIGNOFF\n+# Proposed readiness wording\n",
+          rationale: "Inspect the exact proposed document change", supersedesProposalEventId: null,
+        });
+        appendRunEvent(runtime, run.id, { tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
+          proposalEventId: proposal.id, disposition: "REJECTED", adoptedArtifactRefId: null });
+        appendRunEvent(runtime, run.id, { tag: "STAGE_COMPLETED",
+          completion: { stage: "R3", outcome: "READY_FOR_SIGNOFF" }, artifactRefIds: [artifact.id] });
+        appendRunEvent(runtime, run.id, { tag: "CONFORMANCE_PASSED", stage: "R3",
+          outputArtifactRefIds: [artifact.id], contextHash: run.contextHash, evidence: [] });
+      });
     }
     const approval = await signOffFixture(runtime, work.id, "fixture operator");
     await seedCandidateFixture(runtime, work, approval, {
       repositoryRoot, realPatch: true, criterionRef: criterion,
     });
+    // A second, canonical source reaches Audit Complete through its own R1
+    // Run and completion event. This is a UI fixture, never provider proof.
+    const audit = await createWorkItem(runtime, {
+      projectId: "fixture", schemaId: "audit-v2", title: "Fixture completed audit", concernIds: ["shell"],
+    });
+    updateWorkItemLifecycle(runtime.database, audit.id,
+      transitionWorkItem(audit, { tag: "START_RESEARCH" }));
+    const auditDocument = workItemDocumentPath("docs/order/work-items", audit.id, "R1");
+    const auditTemplate = stageTemplateForSchema("audit-v2", "R1");
+    if (auditTemplate === null) throw new TypeError("Audit Research template missing");
+    mkdirSync(dirname(join(repositoryRoot, auditDocument)), { recursive: true });
+    writeFileSync(join(repositoryRoot, auditDocument), auditTemplate);
+    const add = Bun.spawnSync(["git", "add", "--", audit.sourcePath, auditDocument], { cwd: repositoryRoot });
+    if (add.exitCode !== 0) throw new TypeError("Audit fixture Git add failed");
+    const commit = Bun.spawnSync(["git", "commit", "-qm", "seed completed Audit source and R1"], { cwd: repositoryRoot });
+    if (commit.exitCode !== 0) throw new TypeError("Audit fixture Git commit failed");
+    const auditAtR1 = getWorkItem(runtime, audit.id);
+    const artifact = await currentFileArtifact(runtime, auditAtR1, auditDocument, "R1", null);
+    const context = await resolveStageContextState(runtime, auditAtR1, "R1", true, artifact);
+    if (context.staleStage !== null) throw new TypeError("Audit fixture context stale");
+    const run = insertRun(runtime, {
+      id: newRunId(), workItemId: audit.id, executionTaskId: null, stage: "R1",
+      mode: "INTERACTIVE", role: "STAGE", triggerEventId: null, status: "COMPLETED",
+      attempt: nextAttempt(runtime, audit.id, "R1", null),
+      baselineCommit: await resolveHeadCommit(repositoryRoot), contextHash: context.context.contextHash,
+      providerSessionId: null, terminalClassification: null,
+      startedAt: "2026-11-11T04:00:00.000Z", endedAt: "2026-11-11T04:00:00.000Z",
+    });
+    appendRunEvent(runtime, run.id, { tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE",
+      contextHash: run.contextHash });
+    const completion = { stage: "R1" as const, outcome: "AUDIT_COMPLETE" as const };
+    appendRunEvent(runtime, run.id, { tag: "STAGE_OUTCOME_PROPOSED", completion });
+    appendRunEvent(runtime, run.id, { tag: "STAGE_COMPLETED", completion, artifactRefIds: [artifact.id] });
+    appendRunEvent(runtime, run.id, { tag: "CONFORMANCE_PASSED", stage: "R1",
+      outputArtifactRefIds: [artifact.id], contextHash: run.contextHash, evidence: [] });
+    updateWorkItemLifecycle(runtime.database, audit.id, transitionWorkItem(auditAtR1,
+      { tag: "STAGE_COMPLETED", completion }, allowedR1CompletionsForSchema(audit.schemaId)));
+    const blocked = await createWorkItem(runtime, {
+      projectId: "fixture", schemaId: "change-v2", title: "Fixture blocked work", concernIds: ["shell"],
+    });
+    const blockedAdd = Bun.spawnSync(["git", "add", "--", blocked.sourcePath], { cwd: repositoryRoot });
+    if (blockedAdd.exitCode !== 0) throw new TypeError("Blocked fixture Git add failed");
+    const blockedCommit = Bun.spawnSync(["git", "commit", "-qm", "seed blocked WorkItem source"], { cwd: repositoryRoot });
+    if (blockedCommit.exitCode !== 0) throw new TypeError("Blocked fixture Git commit failed");
+    updateWorkItemLifecycle(runtime.database, blocked.id,
+      transitionWorkItem(blocked, { tag: "START_RESEARCH" }));
+    const blockedAtR1 = getWorkItem(runtime, blocked.id);
+    const blockedContext = await resolveStageContextState(runtime, blockedAtR1, "R1", true, null);
+    if (blockedContext.staleStage !== null) throw new TypeError("Blocked fixture context stale");
+    const blockedRun = insertRun(runtime, {
+      id: newRunId(), workItemId: blocked.id, executionTaskId: null, stage: "R1",
+      mode: "INTERACTIVE", role: "STAGE", triggerEventId: null, status: "BLOCKED",
+      attempt: nextAttempt(runtime, blocked.id, "R1", null),
+      baselineCommit: await resolveHeadCommit(repositoryRoot), contextHash: blockedContext.context.contextHash,
+      providerSessionId: null, terminalClassification: null,
+      startedAt: "2026-11-11T04:00:00.000Z", endedAt: "2026-11-11T04:00:00.000Z",
+    });
+    appendRunEvent(runtime, blockedRun.id, { tag: "STAGE_STARTED", stage: "R1",
+      mode: "INTERACTIVE", contextHash: blockedRun.contextHash });
+    appendRunEvent(runtime, blockedRun.id, { tag: "STAGE_BLOCKED", owningStage: "R1",
+      reason: "Required Research authority is unavailable" });
+    updateWorkItemLifecycle(runtime.database, blocked.id,
+      transitionWorkItem(blockedAtR1, { tag: "BLOCK_CURRENT_OWNER" }));
+    // A malformed repository source is a real queue diagnostic. It is never
+    // inserted as a WorkItem or used to manufacture a lifecycle state.
+    const invalid = join(repositoryRoot, "docs/order/work-items/work_22222222-2222-4222-8222-222222222222");
+    mkdirSync(invalid, { recursive: true });
+    writeFileSync(join(invalid, "work-request.md"), "invalid source fixture\n");
     const daemon = await openAuthenticatedDaemon(runtime);
     try {
       // stdout is solely the loopback address; all authoritative fixture
@@ -79,6 +195,7 @@ const run = async (): Promise<void> => {
     await closeOrderDatabase(stateRoot, database);
     rmSync(stateRoot, { recursive: true, force: true });
     rmSync(repositoryRoot, { recursive: true, force: true });
+    rmSync(emptyRepositoryRoot, { recursive: true, force: true });
   }
 };
 

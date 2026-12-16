@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { WorkItemSchema } from "../src/core/contracts.ts";
 
 const phaseSurfaceIds = {
@@ -315,9 +315,301 @@ const authenticate = async (page: Page): Promise<string> => {
   return work.id;
 };
 
+type ShellCaptureState = Readonly<{ surface: typeof phaseSurfaceIds.IA27_28[number]; state: string }>;
+const shellCaptureStates = (): readonly ShellCaptureState[] => {
+  const declared = items.map((value: unknown) => record(value, "SURF"));
+  return phaseSurfaceIds.IA27_28.flatMap((surface) => {
+    const entry = declared.find((item) => item.id === surface);
+    if (entry === undefined || !Array.isArray(entry.states))
+      throw new TypeError("IA27/28 SURF or states missing: " + surface);
+    return entry.states.map((state: unknown) => {
+      if (typeof state !== "string") throw new TypeError("IA27/28 state is not a string");
+      return { surface, state };
+    });
+  });
+};
+const shellStageLabel = (stage: string): string => ({
+  R1: "Research", R2: "Requirements", DESIGN: "Solution design", PLAN: "Implementation plan",
+  R3: "Readiness review", AWAITING_SIGNOFF: "Approval", EXECUTION: "Implementation",
+  AWAITING_ACCEPTANCE: "Acceptance", COMPLETE: "Complete",
+} as Record<string, string>)[stage] ?? stage;
+
+const prepareShellState = async (
+  page: Page,
+  workItemId: string,
+  auditId: string,
+  blockedId: string,
+  requested: ShellCaptureState,
+): Promise<Readonly<{ fixture: string; route: string; root: Locator; current: string; selected: string;
+  workItemId: string | null }>> => {
+  if (origin === undefined) throw new TypeError("real daemon fixture is unavailable");
+  const queue = async (project: "fixture" | "empty" = "fixture"): Promise<void> => {
+    await page.goto(origin + "/?project=" + project);
+    await expect(page.getByTestId("work-item-queue")).toBeVisible();
+    await expect(page.getByTestId("work-item-toolbar-identity")).toHaveCount(0);
+  };
+  const workItem = async (): Promise<void> => {
+    await page.goto(origin + "/?workItem=" + workItemId);
+    await expect(page.getByTestId("work-item-toolbar-identity")).toBeVisible();
+    await expect(page.getByTestId("work-item-heading")).toHaveText("fixture");
+  };
+  const shell = page.getByTestId("workbench-app-shell");
+  const toolbar = page.getByTestId("workbench-toolbar");
+  let selected = "NONE";
+  switch (requested.surface + "/" + requested.state) {
+    case "SURF-APP-001/default":
+    case "SURF-APP-001/toolbar-queue":
+    case "SURF-QUEUE-001/populated":
+    case "SURF-QUEUE-001/source-diagnostic":
+    case "SURF-QUEUE-001/acceptance-pending":
+      await queue();
+      if (requested.state === "source-diagnostic")
+        await expect(page.getByTestId("source-diagnostics")).toBeVisible();
+      else if (requested.state === "acceptance-pending")
+        await expect(page.getByTestId("work-item-row-" + workItemId)).toBeVisible();
+      break;
+    case "SURF-APP-001/readiness-blocked":
+      await queue("empty");
+      await expect(page.getByTestId("installation-readiness")).toBeVisible();
+      break;
+    case "SURF-QUEUE-001/empty":
+      await queue("empty");
+      await expect(page.getByText("No work items", { exact: true })).toBeVisible();
+      break;
+    case "SURF-QUEUE-001/no-match":
+      await queue();
+      await page.getByPlaceholder("Search work items").fill("no-such-workitem-ia27-28");
+      await expect(page.getByText("No matching work items", { exact: true })).toBeVisible();
+      break;
+    case "SURF-APP-001/toolbar-workitem":
+    case "SURF-WI-001/default":
+    case "SURF-WI-001/current-action":
+    case "SURF-WI-001/acceptance-current":
+      await workItem();
+      await expect(page.getByRole("heading", { name: "Acceptance", exact: true })).toBeVisible();
+      selected = "AWAITING_ACCEPTANCE";
+      break;
+    case "SURF-APP-001/toolbar-settings":
+      await page.goto(origin + "/settings/repositories");
+      await expect(toolbar.getByText("Settings", { exact: true })).toBeVisible();
+      break;
+    case "SURF-CREATE-001/ordinary":
+      await queue();
+      await page.getByRole("button", { name: "New work item", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "Create work item", exact: true })).toBeVisible();
+      await expect(page.getByTestId("create-work-item-location")).toBeVisible();
+      await expect(page.getByLabel("Linked remediation parent")).toHaveCount(0);
+      break;
+    case "SURF-CREATE-001/linked-remediation":
+      await page.goto(origin + "/?workItem=" + auditId);
+      await expect(page.getByTestId("work-item-heading")).toHaveText("Fixture completed audit");
+      await page.getByRole("button", { name: "Create linked remediation", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "Create linked remediation", exact: true })).toBeVisible();
+      await expect(page.getByLabel("Linked remediation parent")).toContainText("Fixture completed audit");
+      await expect(page.getByTestId("linked-remediation-project")).toContainText("fixture");
+      selected = "COMPLETE";
+      break;
+    case "SURF-WI-001/blocked":
+      await page.goto(origin + "/?workItem=" + blockedId);
+      await expect(page.getByTestId("work-item-heading")).toHaveText("Fixture blocked work");
+      await expect(page.getByRole("button", { name: "Inspect Research", exact: true }))
+        .toHaveAttribute("aria-current", "step");
+      selected = "R1";
+      break;
+    case "SURF-WI-CONTEXT-001/document":
+      await workItem();
+      await page.getByRole("button", { name: "Inspect Research", exact: true }).click();
+      await page.getByTestId("workitem-context-toggle").click();
+      await expect(page.getByTestId("selected-view-context"))
+        .toContainText("Research ·");
+      selected = "R1";
+      break;
+    case "SURF-WI-CONTEXT-001/run":
+      await workItem();
+      await page.getByRole("button", { name: "Inspect Research", exact: true }).click();
+      await page.getByRole("button", { name: /Attempt 1/ }).first().click();
+      await expect(page.getByTestId("selected-run-header")).toBeVisible();
+      await page.getByTestId("workitem-context-toggle").click();
+      await expect(page.getByTestId("selected-view-context"))
+        .toContainText("Research ·");
+      await expect(page.getByText("Historical Run inspection unavailable", { exact: true })).toHaveCount(0);
+      selected = "R1";
+      break;
+    case "SURF-WI-CONTEXT-001/proposal":
+      await workItem();
+      await page.getByRole("button", { name: "Inspect Readiness review", exact: true }).click();
+      await page.getByRole("button", { name: /Attempt 1/ }).first().click();
+      await page.getByTestId("inspect-proposed-document-change").first().click();
+      await page.getByTestId("workitem-context-toggle").click();
+      await expect(page.getByTestId("selected-view-context"))
+        .toContainText("Readiness review ·");
+      selected = "R3";
+      break;
+    case "SURF-WI-CONTEXT-001/approval":
+      await workItem();
+      await page.getByRole("button", { name: "Inspect Approval", exact: true }).click();
+      await page.getByTestId("workitem-context-toggle").click();
+      await expect(page.getByTestId("selected-view-context"))
+        .toContainText("Approval ·");
+      selected = "AWAITING_SIGNOFF";
+      break;
+    case "SURF-WI-CONTEXT-001/task":
+      await workItem();
+      await page.getByRole("button", { name: "Inspect Implementation", exact: true }).click();
+      await page.getByTestId("workitem-context-toggle").click();
+      await expect(page.getByTestId("selected-view-context"))
+        .toContainText("Implementation ·");
+      selected = "EXECUTION";
+      break;
+    case "SURF-WI-CONTEXT-001/acceptance":
+      await workItem();
+      await page.getByTestId("workitem-context-toggle").click();
+      await expect(page.getByRole("heading", { name: "Technical context", exact: true })).toBeVisible();
+      await expect(page.getByTestId("selected-view-context"))
+        .toContainText("Acceptance ·");
+      selected = "AWAITING_ACCEPTANCE";
+      break;
+    default:
+      throw new TypeError("IA27/28 state lacks actual runtime dispatch: " + requested.surface + "/" + requested.state);
+  }
+  const root = requested.surface === "SURF-APP-001" && requested.state.startsWith("toolbar-")
+    ? toolbar
+    : requested.surface === "SURF-WI-001"
+      ? page.getByTestId("work-item-toolbar-identity")
+      : shell;
+  await expect(root).toBeVisible();
+  const selectedWorkItem = selected !== "NONE";
+  const current = !selectedWorkItem ? "NONE" : requested.state === "blocked" ? "R1" :
+    requested.state === "linked-remediation" ? "COMPLETE" : "AWAITING_ACCEPTANCE";
+  return {
+    fixture: requested.state === "linked-remediation" ? "terminal-audit-r1-run" :
+      requested.state === "blocked" ? "blocked-research-run" :
+        selectedWorkItem ? "signed-qa-sqlite-history" : "project-source-git-sqlite",
+    route: new URL(page.url()).pathname + new URL(page.url()).search,
+    root, current, selected,
+    workItemId: !selectedWorkItem ? null : requested.state === "blocked" ? blockedId :
+      requested.state === "linked-remediation" ? auditId : workItemId,
+  };
+};
+
 test.describe("rendered acceptance IA26 captures downstream Workbench", () => {
   test.beforeAll(async () => { origin = await startFixture(); });
   test.afterAll(async () => { await stopFixture(); });
+
+  test("captures IA27/28 shell Queue Create WorkItem and Context from authenticated persisted state", async ({ page }) => {
+    test.skip(phase !== "IA27_28", "this exact producer belongs to signed IA27/28 only");
+    test.setTimeout(180_000);
+    if (origin === undefined) throw new TypeError("real daemon fixture is unavailable");
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const workItemId = await authenticate(page);
+    const workResponse = await page.request.get(origin + "/api/work-items/" + workItemId);
+    expect(workResponse.ok()).toBe(true);
+    const work = WorkItemSchema.parse(await workResponse.json());
+    const allResponse = await page.request.get(origin + "/api/work-items");
+    expect(allResponse.ok()).toBe(true);
+    const works = WorkItemSchema.array().parse(await allResponse.json());
+    const audit = works.find((item) =>
+      item.schemaId === "audit-v2" && item.stage === "COMPLETE" && item.outcome === "AUDIT_COMPLETE");
+    if (audit === undefined) throw new TypeError("persisted terminal Audit fixture missing");
+    const blocked = works.find((item) =>
+      item.schemaId === "change-v2" && item.stage === "R1" && item.status === "BLOCKED");
+    if (blocked === undefined) throw new TypeError("persisted blocked WorkItem fixture missing");
+    const candidateSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const outputRoot = resolve(process.env.IA26_EVIDENCE_DIR ?? "test-results/ia26");
+    mkdirSync(outputRoot, { recursive: true });
+    const captures: Array<Record<string, unknown>> = [];
+    const required = shellCaptureStates();
+    expect(required).toHaveLength(22);
+    for (const requested of required) {
+      // The 1000px P4 medium comparison is required for every owned state.
+      // Boundary probes belong to the app shell and do not inflate state coverage.
+      const dimensions = requested.surface === "SURF-APP-001" && requested.state === "default"
+        ? [[1000, 800], [799, 900], [800, 900], [1279, 900], [1280, 900], [1440, 900], [760, 900]]
+        : [[1000, 800]];
+      for (const [width, height] of dimensions) {
+        const viewportClass = width >= 1280 ? "wide" : width >= 800 ? "medium" : "narrow";
+        for (const theme of width === 1000 && requested.state === "default"
+          ? ["light", "dark", "system"] as const : ["light"] as const) {
+          await page.setViewportSize({ width, height });
+          await page.emulateMedia({ colorScheme: theme === "dark" ? "dark" : "light" });
+          await page.goto(origin + "/?project=fixture");
+          await page.evaluate((mode) => {
+            if (mode === "system") localStorage.removeItem("pontivus-order-theme");
+            else localStorage.setItem("pontivus-order-theme", mode);
+          }, theme);
+          const actual = await prepareShellState(page, workItemId, audit.id, blocked.id, requested);
+          const surface = items.map((value: unknown) => record(value, "SURF"))
+            .find((entry) => entry.id === requested.surface);
+          if (surface === undefined) throw new TypeError("IA27/28 surface disappeared from reference manifest");
+          const stateScopes = surface.stateCaptureScopes === undefined ? null :
+            record(surface.stateCaptureScopes, "state scopes");
+          const captureScope = stateScopes?.[requested.state] ?? surface.captureScope;
+          if (typeof captureScope !== "string") throw new TypeError("IA27/28 capture scope missing");
+          const id = [requested.surface, requested.state, width, height, theme].join("-");
+          const actualPath = id + "-actual.png";
+          const referencePath = id + "-reference.png";
+          const screenshot = captureScope === "full-workbench" ? page : actual.root;
+          await screenshot.screenshot({ path: join(outputRoot, actualPath) });
+          const reference = await page.context().newPage();
+          try {
+            await reference.setViewportSize({ width, height });
+            await reference.emulateMedia({ colorScheme: theme === "dark" ? "dark" : "light" });
+            const url = pathToFileURL(resolve("docs/references/workbench-ui/reference-atlas.html"));
+            url.searchParams.set("surf", requested.surface);
+            url.searchParams.set("state", requested.state);
+            url.searchParams.set("theme", theme);
+            url.searchParams.set("kind", "CHANGE");
+            url.searchParams.set("step", shellStageLabel(actual.selected));
+            url.searchParams.set("current", shellStageLabel(actual.current));
+            url.searchParams.set("reached", ["Work request", "Research", "Requirements", "Solution design",
+              "Implementation plan", "Readiness review", "Approval", "Implementation"].join("|"));
+            await reference.goto(url.toString());
+            const screen = reference.locator('[data-surf="' + requested.surface + '"].active');
+            await expect(screen).toBeVisible();
+            await expect(screen).toHaveAttribute("data-state", requested.state);
+            const crop = requested.surface === "SURF-WI-001" ? screen.locator(".toolbar-workitem") :
+              requested.surface === "SURF-APP-001" && requested.state.startsWith("toolbar-")
+                ? screen.locator(".toolbar") : screen;
+            if (captureScope === "full-workbench") await reference.screenshot({ path: join(outputRoot, referencePath) });
+            else await crop.screenshot({ path: join(outputRoot, referencePath) });
+          } finally {
+            await reference.close();
+          }
+          const selection = {
+            current: shellStageLabel(actual.current), selected: shellStageLabel(actual.selected),
+            reached: actual.current === "NONE" ? [] : ["Work request", "Research", "Requirements",
+              "Solution design", "Implementation plan", "Readiness review", "Approval", "Implementation"],
+          };
+          captures.push({
+            id, candidateSha, fixture: actual.fixture, runtimeRoute: actual.route,
+            workItemKind: requested.state === "linked-remediation" ? "AUDIT" : "CHANGE",
+            workItemId: actual.workItemId,
+            workItemStage: actual.current, surface: requested.surface, state: requested.state,
+            viewportClass, viewport: { width, height }, referenceViewport: { width, height },
+            theme, effectiveTheme: theme === "dark" ? "dark" : "light",
+            referenceTheme: theme, referenceEffectiveTheme: theme === "dark" ? "dark" : "light",
+            captureScope, referenceCaptureScope: captureScope,
+            selection, referenceSelection: selection,
+            currentness: actual.selected === actual.current ? "CURRENT" : "HISTORICAL",
+            referenceCurrentness: actual.selected === actual.current ? "CURRENT" : "HISTORICAL",
+            referenceManifestStatus: manifest.status, actualPath, referencePath,
+            schema_information: "UNREVIEWED", ux_interaction: "UNREVIEWED", visual_ui: "UNREVIEWED",
+          });
+        }
+      }
+    }
+    expect(errors).toEqual([]);
+    writeFileSync(join(outputRoot, "manifest.json"), JSON.stringify({
+      candidateSha, authority: manifest.authority, phase: "IA27_28",
+      referenceStatus: manifest.status, evidenceOnly: true, captures,
+    }, null, 2) + "\n");
+    writeFileSync(join(outputRoot, "comparison-index.json"), JSON.stringify(captures.map((entry) => ({
+      id: entry.id, runtime: entry.actualPath, reference: entry.referencePath,
+      scope: entry.captureScope, viewport: entry.viewport, effectiveTheme: entry.effectiveTheme,
+    })), null, 2) + "\n");
+    expect(new Set(captures.map((row) => row.surface + "/" + row.state)).size).toBe(required.length);
+  });
 
   test("captures current automatic QA from real SQLite and authenticated Chromium", async ({ page }) => {
     test.skip(phase !== null && phase !== "IA38" && phase !== "IA39",
