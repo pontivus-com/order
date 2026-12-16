@@ -37,10 +37,10 @@ import {
   materialPresentationStateLabel,
   type ProjectRecoveryTarget,
   type ProposalSelection,
+  projectReadinessBlockers,
   type ReadinessRecoveryDestination,
   type RunEventDetailSelection,
   readinessOutcomeLabel,
-  projectReadinessBlockers,
   readinessRecoveryDestination,
   runIsActive,
   runStatusLabel,
@@ -643,16 +643,27 @@ export const ReadinessWorkspace = ({
                   }
                 />
               ) : (
-                <WorkbenchAction
-                  label="Read readiness review"
-                  icon={<WorkbenchIcon name="document" />}
-                  tone="secondary"
-                  onClick={() =>
-                    onSelectMaterial({
-                      kind: "SUPPORTING_DOCUMENT",
-                      artifactId: readinessArtifact.id,
-                    })
-                  }
+                <WorkbenchResourceList
+                  items={[
+                    {
+                      id: `governed-review-${readinessArtifact.id}`,
+                      label: "Readiness review document",
+                      detail: "Governed findings and decision basis",
+                      action: (
+                        <WorkbenchAction
+                          label="Read readiness review"
+                          icon={<WorkbenchIcon name="document" />}
+                          tone="secondary"
+                          onClick={() =>
+                            onSelectMaterial({
+                              kind: "SUPPORTING_DOCUMENT",
+                              artifactId: readinessArtifact.id,
+                            })
+                          }
+                        />
+                      ),
+                    },
+                  ]}
                 />
               ),
           },

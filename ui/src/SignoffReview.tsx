@@ -34,10 +34,11 @@ type ApprovalSelection = Extract<WorkflowMaterial, { kind: "APPROVAL_PACKAGE" }>
 
 const packageDocumentRoles = new Set<ArtifactRef["role"]>(["R1", "R2", "DESIGN", "PLAN", "R3"]);
 
-const resourceItems = (prefix: string, values: readonly string[]) =>
+const resourceItems = (prefix: string, label: string, values: readonly string[]) =>
   values.map((value, index) => ({
     id: `${prefix}:${index}`,
     label: value,
+    detail: label,
   }));
 
 const taskStateLabel = (task: SignedTaskDefinition | ExecutionTask): string | null => {
@@ -56,17 +57,6 @@ const taskStateLabel = (task: SignedTaskDefinition | ExecutionTask): string | nu
   }
 };
 
-const signedValues = (values: readonly string[]): ReactNode =>
-  values.length === 0 ? (
-    "None"
-  ) : (
-    <ul>
-      {values.map((value, index) => (
-        <li key={index}>{value}</li>
-      ))}
-    </ul>
-  );
-
 const taskDetailSections = (task: SignedTaskDefinition | ExecutionTask) =>
   [
     {
@@ -74,13 +64,14 @@ const taskDetailSections = (task: SignedTaskDefinition | ExecutionTask) =>
       title: "Scope and boundaries",
       description: "The authorized scope and exclusions govern implementation.",
       content: (
-        <WorkbenchFacts
-          label="Task boundaries"
+        <WorkbenchResourceList
+          label="Signed task boundaries"
           items={[
-            { id: "scope", label: "Scope", value: signedValues(task.scope), emphasis: "strong" },
-            { id: "exclusions", label: "Exclusions", value: signedValues(task.exclusions) },
-            { id: "dependencies", label: "Dependencies", value: signedValues(task.dependsOn) },
+            ...resourceItems("scope", "Scope", task.scope),
+            ...resourceItems("exclusion", "Exclusion", task.exclusions),
+            ...resourceItems("dependency", "Dependency", task.dependsOn),
           ]}
+          empty={<WorkbenchFacts items={[{ id: "boundaries", label: "Boundaries", value: "None" }]} />}
         />
       ),
     },
@@ -88,14 +79,15 @@ const taskDetailSections = (task: SignedTaskDefinition | ExecutionTask) =>
       id: "verification",
       title: "Acceptance and authority",
       content: (
-        <WorkbenchFacts
-          label="Verification and traceability"
+        <WorkbenchResourceList
+          label="Signed acceptance and authority"
           items={[
-            { id: "acceptance", label: "Acceptance", value: signedValues(task.acceptanceRefs) },
-            { id: "gates", label: "Gates", value: signedValues(task.gateIds) },
-            { id: "authority", label: "Authority", value: signedValues(task.authorityRefs) },
-            { id: "concerns", label: "Concerns", value: signedValues(task.concernIds) },
+            ...resourceItems("acceptance", "Acceptance", task.acceptanceRefs),
+            ...resourceItems("gate", "Gate", task.gateIds),
+            ...resourceItems("authority", "Authority", task.authorityRefs),
+            ...resourceItems("concern", "Concern", task.concernIds),
           ]}
+          empty={<WorkbenchFacts items={[{ id: "verification", label: "Verification", value: "None" }]} />}
         />
       ),
     },
@@ -103,14 +95,13 @@ const taskDetailSections = (task: SignedTaskDefinition | ExecutionTask) =>
       id: "change-surface",
       title: "Expected change surface",
       description: "Physical change forecast, not an additional scope boundary.",
-      content:
-        task.changeSurface.length === 0 ? (
-          <WorkbenchFacts items={[{ id: "forecast", label: "Forecast", value: "None" }]} />
-        ) : task.changeSurface.length === 1 ? (
-          <WorkbenchFacts items={[{ id: "forecast", label: "Forecast", value: task.changeSurface[0] }]} />
-        ) : (
-          <WorkbenchResourceList items={resourceItems("change", task.changeSurface)} />
-        ),
+      content: (
+        <WorkbenchResourceList
+          label="Expected change surface"
+          items={resourceItems("change", "Forecast", task.changeSurface)}
+          empty={<WorkbenchFacts items={[{ id: "forecast", label: "Forecast", value: "None" }]} />}
+        />
+      ),
     },
   ] as const;
 
@@ -349,26 +340,30 @@ export const SignoffReview = ({
     );
   }
 
-  const taskItems = (prospectiveSelection ? currentTasks : tasks).map((task, index) => ({
-    id: `task:${task.id}`,
-    label: task.objective,
-    detail:
-      task.scope.length +
-      " scope item" +
-      (task.scope.length === 1 ? "" : "s") +
-      " · " +
-      task.gateIds.length +
-      " gate" +
-      (task.gateIds.length === 1 ? "" : "s"),
-    action: (
-      <WorkbenchAction
-        label={`View task ${index + 1}`}
-        icon={<WorkbenchIcon name="execution" />}
-        tone="secondary"
-        onClick={() => selectDetail({ taskId: task.id })}
-      />
-    ),
-  }));
+  const taskItems = (prospectiveSelection ? currentTasks : tasks).map((task, index) => {
+    const state = taskStateLabel(task);
+    return {
+      id: `task:${task.id}`,
+      label: task.objective,
+      detail:
+        (state === null ? "" : `${state} · `) +
+        task.scope.length +
+        " scope item" +
+        (task.scope.length === 1 ? "" : "s") +
+        " · " +
+        task.gateIds.length +
+        " gate" +
+        (task.gateIds.length === 1 ? "" : "s"),
+      action: (
+        <WorkbenchAction
+          label={`View task ${index + 1}`}
+          icon={<WorkbenchIcon name="execution" />}
+          tone="secondary"
+          onClick={() => selectDetail({ taskId: task.id })}
+        />
+      ),
+    };
+  });
 
   const documentItems = packageArtifacts.map((artifact) => ({
     id: `artifact:${artifact.id}`,
@@ -465,24 +460,13 @@ export const SignoffReview = ({
               : currentApproval
                 ? "Signed tasks"
                 : "Approved tasks",
-            content:
-              taskItems.length === 1 ? (
-                <>
-                  <WorkbenchFacts
-                    label="Signed task"
-                    items={[
-                      { id: "objective", label: "Objective", value: taskItems[0]?.label, emphasis: "strong" },
-                      { id: "scope-gates", label: "Authorization", value: taskItems[0]?.detail },
-                    ]}
-                  />
-                  <div className="order-inline-actions">{taskItems[0]?.action}</div>
-                </>
-              ) : (
-                <WorkbenchResourceList
-                  items={taskItems}
-                  empty={<WorkbenchState kind="empty" title="No signed tasks" />}
-                />
-              ),
+            content: (
+              <WorkbenchResourceList
+                label="Authorized tasks"
+                items={taskItems}
+                empty={<WorkbenchState kind="empty" title="No signed tasks" />}
+              />
+            ),
           },
           {
             id: "documents",
