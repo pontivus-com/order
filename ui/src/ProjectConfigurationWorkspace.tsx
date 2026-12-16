@@ -9,6 +9,7 @@ import { ProjectReferenceSettings } from "./ProjectReferenceSettings.tsx";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchSection } from "./primitives/WorkbenchSection.tsx";
+import { WorkbenchSectionHeader } from "./primitives/WorkbenchSectionHeader.tsx";
 import { WorkbenchSettingsLayout } from "./primitives/WorkbenchSettingsLayout.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchUtilityLink } from "./primitives/WorkbenchUtilityLink.tsx";
@@ -257,6 +258,7 @@ export const ProjectConfigurationWorkspace = ({
                 }
               />
             ) : null}
+            <WorkbenchSectionHeader level={2} title={sectionLabels[section]} />
             {readiness}
             {content}
             <div aria-label="Settings diagnostics">
