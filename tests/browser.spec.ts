@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { WorkItemSchema } from "../src/core/contracts.ts";
+import { RunSchema, type WorkItem, WorkItemSchema } from "../src/core/contracts.ts";
 
 const phaseSurfaceIds = {
   IA27_28: ["SURF-APP-001", "SURF-QUEUE-001", "SURF-CREATE-001", "SURF-WI-001", "SURF-WI-CONTEXT-001"],
@@ -329,10 +329,17 @@ const shellCaptureStates = (): readonly ShellCaptureState[] => {
   });
 };
 const shellStageLabel = (stage: string): string => ({
-  R1: "Research", R2: "Requirements", DESIGN: "Solution design", PLAN: "Implementation plan",
+  IDEA: "Work request", R1: "Research", R2: "Requirements", DESIGN: "Solution design", PLAN: "Implementation plan",
   R3: "Readiness review", AWAITING_SIGNOFF: "Approval", EXECUTION: "Implementation",
   AWAITING_ACCEPTANCE: "Acceptance", COMPLETE: "Complete",
 } as Record<string, string>)[stage] ?? stage;
+const reachedStageLabels = (stage: WorkItem["stage"]): readonly string[] => {
+  const stages = ["IDEA", "R1", "R2", "DESIGN", "PLAN", "R3", "AWAITING_SIGNOFF",
+    "EXECUTION", "AWAITING_ACCEPTANCE", "COMPLETE"] as const;
+  const index = stages.indexOf(stage);
+  if (index < 0) throw new TypeError("capture WorkItem stage is not declared: " + stage);
+  return stages.slice(0, index + 1).map(shellStageLabel);
+};
 
 const prepareShellState = async (
   page: Page,
@@ -516,7 +523,7 @@ const prepareDocumentState = async (
   page: Page,
   work: Readonly<Record<"idea" | "document" | "staleSource" | "staleDocument" | "signed" | "audit", string>>,
   requested: DocumentCaptureState,
-): Promise<Readonly<{ fixture: string; root: Locator; current: string; selected: string; workItemId: string }>> => {
+): Promise<Readonly<{ fixture: string; root: Locator; current: WorkItem["stage"]; selected: string; workItemId: string }>> => {
   if (origin === undefined) throw new TypeError("real daemon fixture is unavailable");
   const key = requested.surface + "/" + requested.state;
   const source = requested.surface === "SURF-STEP-WR-001" ||
@@ -529,6 +536,9 @@ const prepareDocumentState = async (
   const readOnlySource = key === "SURF-STEP-WR-001/read-only";
   const id = stale ? (source ? work.staleSource : work.staleDocument) :
     historical || readOnlySource ? work.signed : source ? work.idea : work.document;
+  const itemResponse = await page.request.get(origin + "/api/work-items/" + id);
+  expect(itemResponse.ok()).toBe(true);
+  const item = WorkItemSchema.parse(await itemResponse.json());
   await page.goto(origin + "/?workItem=" + id);
   await expect(page.getByTestId("work-item-toolbar-identity")).toBeVisible();
   const select = async (name: string): Promise<void> => {
@@ -667,10 +677,110 @@ const prepareDocumentState = async (
   return {
     fixture: stale ? "persisted-document-with-external-repository-change" :
       historical ? "signed-qa-sqlite-history" : "editable-git-sqlite-document",
-    root, current: historical || readOnlySource ? "AWAITING_ACCEPTANCE" : source ? "IDEA" : "R1",
+    root, current: item.stage,
     selected: readOnlySource ? "IDEA" : historical ? requested.state === "signed-acceptance" ? "R3" : "R1" :
       source ? "IDEA" : "R1",
     workItemId: id,
+  };
+};
+
+type ProductiveCaptureState = Readonly<{ surface: typeof phaseSurfaceIds.IA30[number]; state: string }>;
+const productiveCaptureStates = (): readonly ProductiveCaptureState[] =>
+  phaseSurfaceIds.IA30.flatMap((surface) => {
+    const entry = items.map((value: unknown) => record(value, "SURF")).find((row) => row.id === surface);
+    if (entry === undefined || !Array.isArray(entry.states))
+      throw new TypeError("IA30 surface or states missing: " + surface);
+    return entry.states.map((state: unknown) => {
+      if (typeof state !== "string") throw new TypeError("IA30 state is not a string");
+      return { surface, state };
+    });
+  });
+
+const prepareProductiveState = async (
+  page: Page,
+  ids: Readonly<Record<string, string>>,
+  requested: ProductiveCaptureState,
+): Promise<Readonly<{ fixture: string; current: WorkItem["stage"]; selected: string; workItemId: string }>> => {
+  if (origin === undefined) throw new TypeError("real daemon fixture is unavailable");
+  const activity = requested.surface === "SURF-MAT-ACTIVITY-001";
+  const stage = activity ? "R1" :
+    requested.surface === "SURF-STEP-R1-001" ? "R1" :
+      requested.surface === "SURF-STEP-R2-001" ? "R2" :
+        requested.surface === "SURF-STEP-DESIGN-001" ? "DESIGN" : "PLAN";
+  const variant = requested.state === "closed" ? "signed-closed" :
+    requested.state === "read-only" ? "signed-read-only" :
+      requested.state === "document" ? "open" : requested.state;
+  const fixture = variant.startsWith("signed-") ? "fixture" :
+    stage === "R1" && variant === "blocked" ? "Fixture blocked work" :
+      "Fixture IA30 " + stage + " " + variant;
+  const id = ids[fixture];
+  if (id === undefined) throw new TypeError("IA30 persisted fixture is absent: " + fixture);
+  const itemResponse = await page.request.get(origin + "/api/work-items/" + id);
+  expect(itemResponse.ok()).toBe(true);
+  const item = WorkItemSchema.parse(await itemResponse.json());
+  const runResponse = await page.request.get(origin + "/api/work-items/" + id + "/runs");
+  expect(runResponse.ok()).toBe(true);
+  const runs = RunSchema.array().parse(await runResponse.json());
+  const run = runs.find((candidate) => candidate.stage === stage && candidate.role === "STAGE");
+  const expectedStatus = variant === "required-input" ? "WAITING_FOR_INPUT" :
+    variant === "blocked" ? "BLOCKED" :
+      variant === "processing" ? "RUNNING" :
+        variant === "open" ? "RUNNING" :
+          variant === "signed-closed" ? "COMPLETED" : null;
+  if (expectedStatus !== null && run?.status !== expectedStatus)
+    throw new TypeError("IA30 persisted Run status differs from selected fixture: " + fixture);
+  if (requested.state === "required-input" && run !== undefined) {
+    const eventsPath = origin + "/api/runs/" + run.id + "/events?afterSequence=0";
+    const before = await page.request.get(eventsPath);
+    expect(before.ok()).toBe(true);
+    const original = await before.text();
+    const refused = await page.request.post(origin + "/api/runs/" + run.id + "/input", {
+      headers: { origin }, data: {
+        text: "An answer bound to another request must have no effect",
+        requestEventId: "event_00000000-0000-4000-8000-000000000000",
+      },
+    });
+    expect(refused.ok(), "a foreign required-input identity must be refused").toBe(false);
+    const after = await page.request.get(eventsPath);
+    expect(after.ok()).toBe(true);
+    expect(await after.text()).toBe(original);
+  }
+  await page.goto(origin + "/?workItem=" + id);
+  await expect(page.getByTestId("work-item-toolbar-identity")).toBeVisible();
+  if (item.stage !== stage)
+    await page.getByRole("button", { name: "Inspect " + shellStageLabel(stage), exact: true }).click();
+  const wantsActivity = activity || ["open", "required-input", "processing", "blocked"].includes(requested.state);
+  if (wantsActivity) {
+    const material = page.getByTestId("stage-run-material");
+    if (!(await material.isVisible()))
+      await page.getByRole("button", { name: /View Attempt 1/ }).first().click();
+    await expect(material).toBeVisible();
+    await expect(material.getByTestId("selected-run-header")).toContainText("Attempt 1");
+    if (requested.state === "required-input") {
+      await expect(material.getByText("Which exact " + stage + " detail should be used?", { exact: true }))
+        .toBeVisible();
+      await expect(material.getByRole("textbox")).toBeVisible();
+    } else if (requested.state === "open") {
+      await expect(material.getByText(fixture + " exact preceding agent turn.", { exact: true }))
+        .toBeVisible();
+    } else if (requested.state === "blocked") {
+      await expect(material.getByText(/Required .* authority is unavailable/).first()).toBeVisible();
+    }
+  } else {
+    const document = page.getByTestId("lifecycle-document-material");
+    if (!(await document.isVisible()))
+      await page.getByRole("button", { name: "View " + shellStageLabel(stage) + " document", exact: true })
+        .click();
+    await expect(document).toBeVisible();
+    if (requested.state === "stale")
+      await expect(document.getByTestId("document-maturity").getByText("Stale", { exact: true })).toBeVisible();
+    if (requested.state === "read-only")
+      await expect(document.getByTestId("markdown-document-readonly")).toBeVisible();
+  }
+  return {
+    fixture: variant.startsWith("signed-") ? "signed-qa-sqlite-history" :
+      "ia30-" + stage.toLowerCase() + "-" + variant + "-git-sqlite-run",
+    current: item.stage, selected: stage, workItemId: id,
   };
 };
 
@@ -838,6 +948,7 @@ test.describe("rendered acceptance IA26 captures downstream Workbench", () => {
             else localStorage.setItem("pontivus-order-theme", mode);
           }, theme);
           const actual = await prepareDocumentState(page, work, requested);
+          const reached = reachedStageLabels(actual.current);
           const surface = items.map((value: unknown) => record(value, "SURF"))
             .find((entry) => entry.id === requested.surface);
           if (surface === undefined) throw new TypeError("IA29 SURF missing at capture");
@@ -864,9 +975,7 @@ test.describe("rendered acceptance IA26 captures downstream Workbench", () => {
             url.searchParams.set("kind", "CHANGE");
             url.searchParams.set("step", shellStageLabel(actual.selected));
             url.searchParams.set("current", shellStageLabel(actual.current));
-            url.searchParams.set("reached", ["Work request", "Research", "Requirements",
-              "Solution design", "Implementation plan", "Readiness review", "Approval",
-              "Implementation"].join("|"));
+            url.searchParams.set("reached", reached.join("|"));
             await reference.goto(url.toString());
             const screen = reference.locator('[data-surf="' + requested.surface + '"].active');
             await expect(screen).toBeVisible();
@@ -880,10 +989,7 @@ test.describe("rendered acceptance IA26 captures downstream Workbench", () => {
           }
           const selection = {
             current: shellStageLabel(actual.current), selected: shellStageLabel(actual.selected),
-            reached: actual.current === "IDEA" ? ["Work request"] :
-              actual.current === "R1" ? ["Work request", "Research"] :
-                ["Work request", "Research", "Requirements", "Solution design",
-                  "Implementation plan", "Readiness review", "Approval", "Implementation"],
+            reached,
           };
           const currentness = actual.current === actual.selected ? "CURRENT" : "HISTORICAL";
           captures.push({
@@ -905,6 +1011,102 @@ test.describe("rendered acceptance IA26 captures downstream Workbench", () => {
     expect(errors).toEqual([]);
     writeFileSync(join(outputRoot, "manifest.json"), JSON.stringify({
       candidateSha, authority: manifest.authority, phase: "IA29",
+      referenceStatus: manifest.status, evidenceOnly: true, captures,
+    }, null, 2) + "\n");
+    writeFileSync(join(outputRoot, "comparison-index.json"), JSON.stringify(captures.map((entry) => ({
+      id: entry.id, runtime: entry.actualPath, reference: entry.referencePath,
+      scope: entry.captureScope, viewport: entry.viewport, effectiveTheme: entry.effectiveTheme,
+    })), null, 2) + "\n");
+    expect(new Set(captures.map((row) => row.surface + "/" + row.state)).size).toBe(required.length);
+  });
+
+  test("captures IA30 productive stages and Activity from authenticated persisted Runs", async ({ page }) => {
+    test.skip(phase !== "IA30", "this exact producer belongs to signed IA30 only");
+    test.setTimeout(180_000);
+    if (origin === undefined) throw new TypeError("real daemon fixture is unavailable");
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await authenticate(page);
+    const response = await page.request.get(origin + "/api/work-items");
+    expect(response.ok()).toBe(true);
+    const works = WorkItemSchema.array().parse(await response.json());
+    const ids = Object.fromEntries(works.map((item) => [item.title, item.id]));
+    if (Object.keys(ids).length !== works.length) throw new TypeError("IA30 fixture titles are duplicated");
+    const candidateSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const outputRoot = resolve(process.env.IA26_EVIDENCE_DIR ?? "test-results/ia26");
+    mkdirSync(outputRoot, { recursive: true });
+    const required = productiveCaptureStates();
+    expect(required).toHaveLength(20);
+    const captures: Array<Record<string, unknown>> = [];
+    for (const requested of required) {
+      const dimensions = requested.surface === "SURF-STEP-R1-001" && requested.state === "open"
+        ? [[1000, 800], [799, 900], [800, 900], [1279, 900], [1280, 900], [1440, 900], [760, 900]]
+        : [[1000, 800]];
+      for (const [width, height] of dimensions) {
+        const viewportClass = width >= 1280 ? "wide" : width >= 800 ? "medium" : "narrow";
+        for (const theme of width === 1000 && requested.state === "open"
+          ? ["light", "dark", "system"] as const : ["light"] as const) {
+          await page.setViewportSize({ width, height });
+          await page.emulateMedia({ colorScheme: theme === "dark" ? "dark" : "light" });
+          await page.goto(origin + "/?project=fixture");
+          await page.evaluate((mode) => {
+            if (mode === "system") localStorage.removeItem("pontivus-order-theme");
+            else localStorage.setItem("pontivus-order-theme", mode);
+          }, theme);
+          const actual = await prepareProductiveState(page, ids, requested);
+          const reached = reachedStageLabels(actual.current);
+          const surface = items.map((value: unknown) => record(value, "SURF"))
+            .find((entry) => entry.id === requested.surface);
+          if (surface === undefined || surface.captureScope !== "full-workbench")
+            throw new TypeError("IA30 full-workbench surface/scope is undeclared");
+          const id = [requested.surface, requested.state, width, height, theme].join("-");
+          const actualPath = id + "-actual.png";
+          const referencePath = id + "-reference.png";
+          await page.screenshot({ path: join(outputRoot, actualPath) });
+          const reference = await page.context().newPage();
+          try {
+            await reference.setViewportSize({ width, height });
+            await reference.emulateMedia({ colorScheme: theme === "dark" ? "dark" : "light" });
+            const url = pathToFileURL(resolve("docs/references/workbench-ui/reference-atlas.html"));
+            url.searchParams.set("surf", requested.surface);
+            url.searchParams.set("state", requested.state);
+            url.searchParams.set("theme", theme);
+            url.searchParams.set("kind", "CHANGE");
+            url.searchParams.set("step", shellStageLabel(actual.selected));
+            url.searchParams.set("current", shellStageLabel(actual.current));
+            url.searchParams.set("reached", reached.join("|"));
+            await reference.goto(url.toString());
+            const screen = reference.locator('[data-surf="' + requested.surface + '"].active');
+            await expect(screen).toBeVisible();
+            await expect(screen).toHaveAttribute("data-state", requested.state);
+            await reference.screenshot({ path: join(outputRoot, referencePath) });
+          } finally {
+            await reference.close();
+          }
+          const selection = {
+            current: shellStageLabel(actual.current), selected: shellStageLabel(actual.selected),
+            reached,
+          };
+          const currentness = actual.current === actual.selected ? "CURRENT" : "HISTORICAL";
+          captures.push({
+            id, candidateSha, fixture: actual.fixture,
+            runtimeRoute: new URL(page.url()).pathname + new URL(page.url()).search,
+            workItemKind: "CHANGE", workItemId: actual.workItemId, workItemStage: actual.current,
+            surface: requested.surface, state: requested.state,
+            viewportClass, viewport: { width, height }, referenceViewport: { width, height },
+            theme, effectiveTheme: theme === "dark" ? "dark" : "light",
+            referenceTheme: theme, referenceEffectiveTheme: theme === "dark" ? "dark" : "light",
+            captureScope: "full-workbench", referenceCaptureScope: "full-workbench",
+            selection, referenceSelection: selection, currentness, referenceCurrentness: currentness,
+            referenceManifestStatus: manifest.status, actualPath, referencePath,
+            schema_information: "UNREVIEWED", ux_interaction: "UNREVIEWED", visual_ui: "UNREVIEWED",
+          });
+        }
+      }
+    }
+    expect(errors).toEqual([]);
+    writeFileSync(join(outputRoot, "manifest.json"), JSON.stringify({
+      candidateSha, authority: manifest.authority, phase: "IA30",
       referenceStatus: manifest.status, evidenceOnly: true, captures,
     }, null, 2) + "\n");
     writeFileSync(join(outputRoot, "comparison-index.json"), JSON.stringify(captures.map((entry) => ({

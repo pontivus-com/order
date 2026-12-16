@@ -456,6 +456,80 @@ describe("IA29 signed document and confirmation producer index", () => {
   });
 });
 
+describe("IA30 signed productive-stage producer index", () => {
+  const certify = captureValidator();
+  const owned = ["SURF-STEP-R1-001", "SURF-STEP-R2-001", "SURF-STEP-DESIGN-001",
+    "SURF-STEP-PLAN-001", "SURF-MAT-ACTIVITY-001"];
+  it("projects the exact reached stages through current Acceptance", () => {
+    const source = readFileSync("tests/browser.spec.ts", "utf8");
+    const start = source.indexOf("const shellStageLabel =");
+    const end = source.indexOf("const prepareShellState =", start);
+    if (start < 0 || end < 0) throw new TypeError("capture stage projection declaration missing");
+    const reached = runInNewContext(
+      transpileIsolatedDeclaration(source.slice(start, end)) + "\nreachedStageLabels",
+    ) as (stage: string) => readonly string[];
+    const labels = ["Work request", "Research", "Requirements", "Solution design",
+      "Implementation plan", "Readiness review", "Approval", "Implementation", "Acceptance"];
+    for (const [stage, count] of [
+      ["IDEA", 1], ["R1", 2], ["R2", 3], ["DESIGN", 4], ["PLAN", 5],
+      ["AWAITING_ACCEPTANCE", 9],
+    ] as const) expect([...reached(stage)]).toEqual(labels.slice(0, count));
+  });
+  const sample = () => {
+    const baseline = syntheticPhaseIndex();
+    const surfaces = (baseline.reference.surfaces as unknown[]).map((item) => object(item, "SURF"))
+      .filter((item) => owned.includes(string(item.id, "SURF id")));
+    const captures = surfaces.flatMap((surface) => strings(surface.states, "SURF states").map((state) => {
+      const id = string(surface.id, "SURF id") + "-" + state;
+      const selection = { current: "R1", selected: "R1", reached: ["Work request", "Research"] };
+      return {
+        id, candidateSha: baseline.candidateSha, fixture: "synthetic-index-only",
+        runtimeRoute: "/?workItem=work_synthetic", workItemKind: "CHANGE",
+        surface: surface.id, state, viewportClass: "medium",
+        viewport: { width: 1000, height: 800 }, referenceViewport: { width: 1000, height: 800 },
+        theme: "light", effectiveTheme: "light", referenceTheme: "light", referenceEffectiveTheme: "light",
+        captureScope: surface.captureScope, referenceCaptureScope: surface.captureScope,
+        selection, referenceSelection: structuredClone(selection),
+        currentness: "CURRENT", referenceCurrentness: "CURRENT",
+        referenceManifestStatus: baseline.reference.status,
+        actualPath: id + "-actual.png", referencePath: id + "-reference.png",
+      };
+    }));
+    const comparisons = captures.map((row) => ({
+      id: row.id, runtime: row.actualPath, reference: row.referencePath,
+      scope: row.captureScope, viewport: row.viewport, effectiveTheme: row.effectiveTheme,
+    }));
+    return { ...baseline, evidence: {
+      phase: "IA30", candidateSha: baseline.candidateSha, authority: baseline.reference.authority,
+      referenceStatus: baseline.reference.status, evidenceOnly: true, captures,
+    }, comparisons };
+  };
+  it("accepts exactly 20 declared IA30 states with 1000px medium comparisons", () => {
+    const value = sample();
+    expect(certify(value.reference, value.evidence, value.comparisons,
+      "IA30", value.candidateSha, value.blobs)).toEqual({ requiredStates: 20, captures: 20 });
+  });
+  it("refuses missing, duplicated, wrong-state and wrong-scope IA30 comparisons", () => {
+    const missing = sample();
+    missing.evidence.captures.pop(); missing.comparisons.pop();
+    expect(() => certify(missing.reference, missing.evidence, missing.comparisons,
+      "IA30", missing.candidateSha, missing.blobs)).toThrow(/required signed state missing/);
+    const duplicate = sample();
+    duplicate.evidence.captures.push({ ...duplicate.evidence.captures[0]! });
+    duplicate.comparisons.push({ ...duplicate.comparisons[0]! });
+    expect(() => certify(duplicate.reference, duplicate.evidence, duplicate.comparisons,
+      "IA30", duplicate.candidateSha, duplicate.blobs)).toThrow(/comparison index is missing or duplicated/);
+    const wrongState = sample();
+    wrongState.evidence.captures[0]!.state = "fabricated";
+    expect(() => certify(wrongState.reference, wrongState.evidence, wrongState.comparisons,
+      "IA30", wrongState.candidateSha, wrongState.blobs)).toThrow(/state is not declared/);
+    const wrongScope = sample();
+    wrongScope.evidence.captures[0]!.captureScope = "component-reference";
+    expect(() => certify(wrongScope.reference, wrongScope.evidence, wrongScope.comparisons,
+      "IA30", wrongScope.candidateSha, wrongScope.blobs)).toThrow(/scopes differ/);
+  });
+});
+
 describe("IA26 capture PNG geometry certification", () => {
   const certify = captureGeometryValidator();
   it.each(["primary-composition", "component-reference"])(

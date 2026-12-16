@@ -234,6 +234,90 @@ const run = async (): Promise<void> => {
     const staleDocumentSourceBytes = await Bun.file(staleDocumentSourceFile).text();
     writeFileSync(staleDocumentSourceFile,
       staleDocumentSourceBytes + "\nExternal Work request change before Research review.\n");
+    // IA30 phase fixtures retain real WorkItems, upstream conformance,
+    // documents, Runs and causal RunEvents for each productive state. Each
+    // current state has its own identity so capture order cannot manufacture
+    // a lifecycle transition.
+    const seedProductiveStage = async (
+      target: "R1" | "R2" | "DESIGN" | "PLAN",
+      variant: "open" | "required-input" | "processing" | "blocked" | "active" | "stale",
+    ): Promise<void> => {
+      const title = "Fixture IA30 " + target + " " + variant;
+      const item = await createWorkItem(runtime, {
+        projectId: "fixture", schemaId: "change-v2", title, concernIds: ["productive"],
+      });
+      const stages = ["R1", "R2", "DESIGN", "PLAN"] as const;
+      const through = stages.slice(0, stages.indexOf(target) + 1);
+      const paths = through.map((stage) => {
+        const path = workItemDocumentPath("docs/order/work-items", item.id, stage);
+        const template = stage === "PLAN" ? fixturePlan : stageTemplateForSchema("change-v2", stage);
+        if (template === null) throw new TypeError("IA30 stage template missing: " + stage);
+        mkdirSync(dirname(join(repositoryRoot, path)), { recursive: true });
+        writeFileSync(join(repositoryRoot, path), template);
+        return { stage, path };
+      });
+      const added = Bun.spawnSync(["git", "add", "--", item.sourcePath, ...paths.map((row) => row.path)],
+        { cwd: repositoryRoot });
+      if (added.exitCode !== 0) throw new TypeError("IA30 fixture Git add failed: " + title);
+      const committed = Bun.spawnSync(["git", "commit", "-qm", "seed " + title], { cwd: repositoryRoot });
+      if (committed.exitCode !== 0) throw new TypeError("IA30 fixture Git commit failed: " + title);
+      updateWorkItemLifecycle(runtime.database, item.id,
+        transitionWorkItem(item, { tag: "START_RESEARCH" }));
+      for (const { stage, path } of paths) {
+        const current = getWorkItem(runtime, item.id);
+        const stageArtifact = await currentFileArtifact(runtime, current, path, stage, null);
+        if (stage === target) {
+          if (variant === "stale") {
+            const sourceFile = join(repositoryRoot, item.sourcePath);
+            writeFileSync(sourceFile, (await Bun.file(sourceFile).text()) + "\nIA30 external source change.\n");
+          }
+          if (variant === "active" || variant === "stale") return;
+          const context = await resolveStageContextState(runtime, current, stage, true, stageArtifact);
+          if (context.staleStage !== null) throw new TypeError("IA30 fixture stage context stale: " + title);
+          const status = variant === "required-input" ? "WAITING_FOR_INPUT" :
+            variant === "blocked" ? "BLOCKED" : "RUNNING";
+          const run = insertRun(runtime, {
+            id: newRunId(), workItemId: item.id, executionTaskId: null,
+            stage, mode: "INTERACTIVE", role: "STAGE", triggerEventId: null,
+            status, attempt: nextAttempt(runtime, item.id, stage, null),
+            baselineCommit: await resolveHeadCommit(repositoryRoot),
+            contextHash: context.context.contextHash, providerSessionId: null,
+            terminalClassification: null,
+            startedAt: "2026-11-11T04:00:00.000Z",
+            endedAt: variant === "blocked" ? "2026-11-11T04:00:00.000Z" : null,
+          });
+          appendRunEvent(runtime, run.id, { tag: "STAGE_STARTED", stage,
+            mode: "INTERACTIVE", contextHash: run.contextHash });
+          if (variant === "open" || variant === "required-input" || variant === "blocked")
+            appendRunEvent(runtime, run.id, { tag: "AGENT_MESSAGE_FINAL",
+              text: title + " exact preceding agent turn.", evidence: [] });
+          if (variant === "required-input")
+            appendRunEvent(runtime, run.id, { tag: "HUMAN_INPUT_REQUESTED",
+              category: "INFORMATION", question: "Which exact " + stage + " detail should be used?" });
+          if (variant === "blocked") {
+            appendRunEvent(runtime, run.id, { tag: "STAGE_BLOCKED", owningStage: stage,
+              reason: "Required " + stage + " authority is unavailable" });
+            updateWorkItemLifecycle(runtime.database, item.id,
+              transitionWorkItem(current, { tag: "BLOCK_CURRENT_OWNER" }));
+          }
+          return;
+        }
+        await conformStage(runtime, item.id, stage, stageArtifact);
+        const completion = stage === "R1" ?
+          { stage: "R1" as const, outcome: "CONFIRMED" as const } :
+          { stage, outcome: "ACCEPTED" as const };
+        updateWorkItemLifecycle(runtime.database, item.id,
+          transitionWorkItem(current, { tag: "STAGE_COMPLETED", completion },
+            stage === "R1" ? allowedR1CompletionsForSchema(item.schemaId) : undefined));
+      }
+    };
+    for (const variant of ["open", "required-input", "processing"] as const)
+      await seedProductiveStage("R1", variant);
+    for (const variant of ["open", "required-input", "processing", "blocked"] as const)
+      await seedProductiveStage("R2", variant);
+    for (const stage of ["DESIGN", "PLAN"] as const)
+      for (const variant of ["active", "stale"] as const)
+        await seedProductiveStage(stage, variant);
     // A malformed repository source is a real queue diagnostic. It is never
     // inserted as a WorkItem or used to manufacture a lifecycle state.
     const invalid = join(repositoryRoot, "docs/order/work-items/work_22222222-2222-4222-8222-222222222222");
