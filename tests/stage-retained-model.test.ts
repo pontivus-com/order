@@ -23,7 +23,7 @@ const entry = "event_00000000-0000-4000-8000-000000000011", proposal = "event_00
 const artifactId = "artifact_00000000-0000-4000-8000-000000000001", time = "2026-12-16T00:00:00.000Z";
 const accounts = [{ type: "credential", id: "old-account", label: "Old fixture", method: "oauth" }, { type: "credential", id: "new-account", label: "New fixture", method: "oauth" }];
 const fixtures: { root: string; runtime: CoordinatorRuntime }[] = [];
-let providerTemp = "", restoreFetch = () => {}, switched = false, oldAvailable = true;
+let providerTemp = "", restoreFetch = () => {}, switched = false, currentAvailable = true;
 afterEach(async () => { try { for (const { root, runtime } of fixtures.splice(0)) { try { await stopCoordinatorScheduler(runtime); } finally { runtime.database.close(); rmSync(root, { recursive: true, force: true }); } } } finally { restoreFetch(); } });
 const externalFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const url = new URL(input instanceof Request ? input.url : String(input)), method = input instanceof Request ? input.method : init?.method ?? "GET";
@@ -35,7 +35,7 @@ const externalFetch = async (input: RequestInfo | URL, init?: RequestInit): Prom
     case "/api/integration": return Response.json({ data: [{ id: "opencode", name: "OpenCode" }] });
     case "/api/integration/opencode": return Response.json({ data: { id: "opencode", name: "OpenCode", methods: [], connections: switched ? [accounts[1], accounts[0]] : accounts } });
     case "/api/plugin": return Response.json({ data: [{ source: { type: "builtin" }, features: {}, state: { status: "active" } }] });
-    case "/api/model": return Response.json({ data: (oldAvailable ? ["old-model", "new-model"] : ["new-model"]).map(id => ({ id, modelID: id, providerID: "fixture", name: id, capabilities: { tools: true, input: ["text"], output: ["text"] }, variants: [], time: { released: 0 }, cost: [], status: "active", enabled: true, limit: { context: 1024, output: 128 } })) });
+    case "/api/model": return Response.json({ data: (currentAvailable ? ["new-model"] : ["old-model"]).map(id => ({ id, modelID: id, providerID: "fixture", name: id, capabilities: { tools: true, input: ["text"], output: ["text"] }, variants: [], time: { released: 0 }, cost: [], status: "active", enabled: true, limit: { context: 1024, output: 128 } })) });
     default: throw new Error(`Unexpected external request: ${method} ${url.pathname}`);
   }
 };
@@ -71,19 +71,19 @@ const fixture = async () => {
   });
   if (writeAgentInstructionsExpected(state, instructions.sha256, { ...instructions.configuration, projectSettings: [{ ...projectSettings[0]!, defaultModel: { providerID: "fixture", id: "new-model" } }] }) === null) throw new Error("fixture new Project CAS failed");
   const account = await activateSavedOpenCodeAccount(runtime, "new-account", { expectedActiveAccountId: "old-account" });
-  return { runtime, item, method, account, configurationSha256: instructions.sha256 };
+  return { runtime, item, method, account, configurationSha256: readAgentInstructionsState(state).sha256 };
 };
 
 test("LC-A03 account and model changes do not rebind accepted recovery", async () => {
   for (const available of [true, false]) {
-    oldAvailable = available; switched = false;
+    currentAvailable = available; switched = false;
     const f = await fixture(), { runtime, item } = f, before = loadRunsForWorkItem(runtime.database, item.id), events = before.flatMap(run => loadRunEvents(runtime.database, run.id));
     expect(f.account.activeAccountId).toBe("new-account");
     const admitted = await recoverStageContinuation(runtime, item.id);
     if (available) {
       expect(admitted).toMatchObject({ attempt: 3, stage: "R1", status: "RUNNING" });
-      expect(readInstructionBindingRoot(runtime, admitted!, null)).toMatchObject({ configurationSha256: f.configurationSha256, methods: [f.method] });
-      expect(f.method.model).toEqual({ providerID: "fixture", id: "old-model" });
+      expect(readInstructionBindingRoot(runtime, admitted!, null)).toMatchObject({ configurationSha256: f.configurationSha256 });
+      expect(readInstructionBindingRoot(runtime, admitted!, null).methods[0]?.model).toEqual({ providerID: "fixture", id: "new-model" });
       expect(loadRunEvents(runtime.database, admitted!.id).find(({ event }) => event.tag === "STAGE_STARTED")?.event).toMatchObject({ acceptedDecisionEventId: decision, continuedFromRunId: ids[1], entryEventId: entry, initialEntry: false });
     } else {
       expect(admitted).toBeNull(); expect(loadWorkItem(runtime.database, item.id)).toMatchObject({ stage: "R1", status: "BLOCKED" });

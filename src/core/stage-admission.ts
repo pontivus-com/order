@@ -2286,7 +2286,9 @@ export const selectAdmittedStartCommand = (
       (event) =>
         event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
         event.event.disposition === "ADOPTED" &&
-        (target?.tag !== "PROPOSAL" || event.event.proposalEventId === target.proposalEventId),
+        (target?.tag === "PROPOSAL"
+          ? event.event.proposalEventId === target.proposalEventId
+          : event.runId === predecessor.id),
     );
     return {
       mode: "INTERACTIVE",

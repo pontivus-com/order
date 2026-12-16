@@ -1021,6 +1021,8 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
       throw new TypeError("WorkItem changed during stage Start preparation");
     if (pendingStageSave(runtime, workItem.id) !== null)
       throw new TypeError("stage Start cannot bypass a pending Save at commit");
+    if (readAgentInstructionsState(runtime.stateRoot).sha256 !== configurationSha256)
+      throw new TypeError("Project instructions changed during stage admission");
     if (input.acceptedRecoveryHistory !== null) {
       const currentRuns = listRuns(runtime, workItem.id);
       if (
@@ -1091,7 +1093,7 @@ export const requireStageMethodAvailable = async (
   await requireAvailableProjectModel(runtime, method.model);
 };
 
-/** Resolve the ordinary non-linked stage method, including an anchorless Save successor. */
+/** Resolve the current Project method for a new STAGE Run, including recovery. */
 export const resolveAnchorlessStageBinding = (
   runtime: CoordinatorRuntime,
   workItem: WorkItem,
@@ -1267,9 +1269,8 @@ const prepareStageRunUnlocked = async (
       ? null
       : canonicalJson([acceptedRuns, acceptedRuns.flatMap((run) => listRunEvents(runtime, run.id))]);
   stageStartEntry(runtime, storedWorkItem, predecessor, requestedEntryEventId);
-  const retainedBinding =
-    linked && predecessor !== null ? readInstructionBindingRoot(runtime, predecessor, null) : null;
-
+  // Verify productive predecessor provenance without inheriting its selection.
+  if (linked && predecessor !== null) readInstructionBindingRoot(runtime, predecessor, null);
   const producingOutput =
     targetStage === "R3"
       ? linked && predecessor !== null
@@ -1291,33 +1292,15 @@ const prepareStageRunUnlocked = async (
   const context = observation.context;
   const currentWorkItem = getWorkItem(runtime, workItem.id);
   const baselineCommit = await resolveHeadCommit(currentWorkItem.repositoryRoot);
-  const stageKey = {
-    kind: workItemKindForSchema(workItem.schemaId),
-    stage: targetStage,
-    role: "STAGE" as const,
-    qa: false as const,
-  };
-  // The one immutable v3 Project selection is either retained from the linked
-  // predecessor's root binding or resolved once by S-01's pure selector for the
-  // exact READY ProjectId + canonical Git root. No global model/default is
-  // copied into a new Run.
-  const binding =
-    retainedBinding !== null && predecessor !== null
-      ? {
-          configurationSha256: retainedBinding.configurationSha256,
-          // Consume the predecessor's immutable recorded method bytes and model.
-          boundMethod: resolveBoundInstructionMethod(runtime, predecessor, null, stageKey),
-        }
-      : resolveAnchorlessStageBinding(runtime, workItem, targetStage);
+  // Lineage preserves the entitled operation; each new Run selects current
+  // Project configuration and records its own immutable admission evidence.
+  const binding = resolveAnchorlessStageBinding(runtime, workItem, targetStage);
   await requireStageMethodAvailable(runtime, workItem, binding.boundMethod);
   return async () => {
     const contextState = await resolveStageContextState(runtime, workItem, targetStage, true, producingOutput);
     if (contextState.staleStage !== null || contextState.context.contextHash !== context.contextHash)
       throw new TypeError("stage authority changed during Start preparation");
-    if (
-      retainedBinding === null &&
-      readAgentInstructionsState(runtime.stateRoot).sha256 !== binding.configurationSha256
-    )
+    if (readAgentInstructionsState(runtime.stateRoot).sha256 !== binding.configurationSha256)
       throw new TypeError("Project instructions changed during stage admission");
     if (hold !== null)
       withTransaction(runtime.database, () => {

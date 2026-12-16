@@ -91,7 +91,7 @@ Order never relies on OpenCode's default-model fallback. Every productive invoca
 
 For every new or replacement session Order creates the session for the exact workspace, calls V2 `switchModel` with the configured provider/model, reads session state back, proves the selected model exactly matches, installs permissions, and only then admits a prompt.
 
-The productive provider/model is resolved **for the Run's exact registered READY Project** from that Project's explicit default or exact assignment-specific selection, then frozen in the existing binding. The provider catalog and active saved account are installation-wide capabilities, **not** globally effective model choices. There is no internal Order Project, implicit default model, cross-Project fallback or dynamic model guess; a Project without a selected usable model blocks its new productive admission while other READY Projects continue. Legacy retained bindings use their recorded model and never current Settings. `PONTIVUS_ORDER_OPENCODE_MODEL` is not a productive configuration source.
+Run admission and binding lifetime are owned by `GW-DOC-CANONICAL-CONTRACTS` §35.12. The provider shell binds the exact model recorded for the admitted Run; a newly admitted STAGE recovery supplies its own current Project selection. Provider catalog and saved-account observations are installation-wide capabilities, not Project model choices. The shell must not infer a model, borrow another Project's choice or substitute a predecessor binding. Converted historical bindings remain inspection-only. `PONTIVUS_ORDER_OPENCODE_MODEL` is not a productive configuration source.
 
 ## 6. Permission profiles
 

@@ -78,8 +78,7 @@ test("LC-P02 linked Retry retains exact predecessor and binding", async () => {
   const { runtime, item, initial, terminal } = await fixture();
   const predecessor = { ...terminal, status: "FAILED" as const, terminalClassification: "PROVIDER_FAILURE" as const };
   updateStoredRun(runtime.database, predecessor);
-  const targetPath = `docs/order/work-items/${item.id}/research.md`;
-  writeFileSync(join(item.repositoryRoot, targetPath), research);
+  const targetPath = `docs/order/work-items/${item.id}/research.md`; writeFileSync(join(item.repositoryRoot, targetPath), research);
   const artifact = await currentFileArtifact(runtime, item, targetPath, "R1", null);
   const proposal = appendRunEvent(runtime, initial.id, { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, targetPath,
     baseSha256: null, unifiedDiff: `--- /dev/null\n+++ b/${targetPath}\n@@ -0,0 +1,${research.trimEnd().split("\n").length} @@\n${patchBody}\n`, rationale: "Research", supersedesProposalEventId: null });
@@ -91,7 +90,9 @@ test("LC-P02 linked Retry retains exact predecessor and binding", async () => {
   const command = { mode: "INTERACTIVE" as const, continueFromRunId: initial.id, expectedAdoptedArtifactRefId: artifact.id };
   await expect(startStageRun(runtime, item.id, { ...command, expectedAdoptedArtifactRefId: null })).rejects.toThrow("adopted artifact predecessor is stale");
   const linked = await startStageRun(runtime, item.id, command);
-  expect(readInstructionBindingRoot(runtime, linked, null).methods).toEqual(binding.methods);
+  expect(readInstructionBindingRoot(runtime, linked, null)).toMatchObject({ configurationSha256: readAgentInstructionsState(runtime.stateRoot).sha256 });
+  expect(readInstructionBindingRoot(runtime, linked, null).methods[0]?.model).toEqual({ providerID: "fixture", id: "changed" });
+  expect(readInstructionBindingRoot(runtime, predecessor, null)).toEqual(binding);
   expect(loadRunEvents(runtime.database, linked.id).find(value => value.event.tag === "STAGE_STARTED")?.event).toMatchObject({ continuedFromRunId: initial.id, initialEntry: false });
   expect(loadRun(runtime.database, initial.id)).toEqual(predecessor);
   await expect(startStageRun(runtime, item.id, command)).rejects.toThrow();
