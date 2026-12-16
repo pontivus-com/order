@@ -846,6 +846,7 @@ export const buildProjectScopedFixtures = (
 // Uncommitted source must run in place so tests never exercise stale HEAD.
 const preparedScenario = (modulePath: string): string => {
   const source = process.cwd();
+  ensureFixtureDist();
   if (runGit(source, "status", "--porcelain", "--untracked-files=normal") !== "") return modulePath;
   const commit = runGit(source, "rev-parse", "HEAD");
   const root = join(fixtureCache(), commit);
@@ -856,6 +857,7 @@ const preparedScenario = (modulePath: string): string => {
       execFileSync("git", ["archive", "--format=tar", "--output=" + archive, commit]);
       execFileSync("tar", ["-xf", archive, "-C", staging]);
       symlinkSync(join(source, "node_modules"), join(staging, "node_modules"), "dir");
+      cpSync(join(source, "dist"), join(staging, "dist"), { recursive: true, verbatimSymlinks: true });
       execFileSync("bun", ["scripts/generate-authority-catalog.ts", "generate", source, staging, commit]);
       execFileSync("bun", ["scripts/generate-authority-catalog.ts", "verify", staging, commit]);
       if (runGit(source, "rev-parse", "HEAD") !== commit) throw new Error("Scenario candidate changed during setup");
