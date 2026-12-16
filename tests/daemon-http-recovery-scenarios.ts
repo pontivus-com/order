@@ -23,6 +23,7 @@ import { createExecutionRun, prepareExecutionBinding } from "../src/daemon/execu
 import { recordInstructionBinding } from "../src/daemon/instruction-binding.ts";
 import { settleCandidateVerification } from "../src/daemon/qa-settlement.ts";
 import { cancelRun } from "../src/daemon/run-control.ts";
+import { wakePendingStageEntry } from "../src/daemon/stage.ts";
 import { writeRunEvidence } from "../src/daemon/run-evidence.ts";
 import { appendRunEvent, insertRun, stopActiveProvider, updateRun } from "../src/daemon/run.ts";
 import { createCoordinatorRuntime, createCoordinatorRuntimeOwner, type CoordinatorRuntime, withWorkItemOperatorMutation } from "../src/daemon/runtime.ts";
@@ -335,6 +336,7 @@ export type ApiT04Output = {
   attentionAfter: boolean;
   source: string;
   pendingStartRefused: boolean;
+  pendingStartError: string | null;
   pendingStartUnchanged: boolean;
 };
 
@@ -1753,7 +1755,7 @@ const apiT02 = async (repository: string, state: string, binary: string): Promis
 const apiT04Authority = async (
   repository: string,
   state: string,
-  mode: "PENDING" | "NONE" | "ADOPTION" | "UNSETTLED" | "RESTORED",
+  mode: "PENDING" | "NONE" | "ADOPTION" | "UNSETTLED" | "RESTORED" | "SAVE" | "ACCEPT" | "SOURCE" | "UNDRAINED",
 ): Promise<void> => {
   const { database, runtime } = openRuntime(repository, state);
   try {
@@ -1791,38 +1793,85 @@ const apiT04Authority = async (
     }
     if (mode !== "UNSETTLED")
       appendRunEvent(runtime, run.id, { tag: "AGENT_MESSAGE_FINAL", text: "Requirements are ready.", evidence: [] });
+    if (mode === "SAVE") {
+      const prefix = listRunEvents(runtime, run.id).at(-1)?.sequence;
+      if (prefix === undefined || headId === null) throw new TypeError("pending Save lacks exact draft head");
+      appendRunEvent(runtime, run.id, {
+        tag: "STAGE_SAVE_REQUESTED", entryEventId: null, owningStage: "R2",
+        target: { tag: "SOURCE" }, baseSha256: owner.sourceSha256,
+        postimageSha256: sha256Text("pending source postimage"),
+        expectedRunId: run.id, expectedRunEventSequence: prefix,
+        discardProposalEventId: headId,
+      });
+    }
+    if (mode === "ACCEPT") {
+      if (headId === null) throw new TypeError("accepted decision lacks exact draft head");
+      const outcome = appendRunEvent(runtime, run.id, {
+        tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R2", outcome: "ACCEPTED" },
+      });
+      appendRunEvent(runtime, run.id, {
+        tag: "STAGE_DECISION_RECORDED", owningStage: "R2",
+        decision: { tag: "ACCEPT", outcomeEventId: outcome.id,
+          target: { tag: "PROPOSAL", proposalEventId: headId } },
+      });
+    }
     const researchPath = join(repository, research.repositoryPath);
     const previousBytes = readFileSync(researchPath);
     writeFileSync(researchPath, Buffer.concat([previousBytes, Buffer.from("\nStale R1 revision.\n")]));
     const initiallyStale = (await resolveStageContextState(runtime, owner, "R2", false)).staleStage;
     if (mode === "RESTORED") writeFileSync(researchPath, previousBytes);
+    const sourcePath = join(repository, owner.sourcePath);
+    if (mode === "SOURCE") writeFileSync(sourcePath, readFileSync(sourcePath, "utf8") + "\n");
     const snapshot = (): string => JSON.stringify({
       item: getWorkItem(runtime, owner.id), runs: listRuns(runtime, owner.id),
       events: listRuns(runtime, owner.id).flatMap((member) => listRunEvents(runtime, member.id)),
       bytes: readFileSync(researchPath).toString("base64"),
+      source: readFileSync(sourcePath).toString("base64"),
     });
     const before = snapshot();
     const daemon = await openAuthenticatedDaemon(runtime);
     try {
       const command = { expectedOwner: "R1", expectedStage: "R2", expectedRunId: run.id };
       const path = `/api/work-items/${owner.id}/reconcile-authority`;
+      const wrongOwner = (await daemon.send("POST", path, { ...command, expectedOwner: "DESIGN" })).status;
+      const wrongStage = (await daemon.send("POST", path, { ...command, expectedStage: "PLAN" })).status;
+      const wrongRun = (await daemon.send("POST", path, { ...command, expectedRunId: newRunId() })).status;
+      const preflightUnchanged = snapshot() === before;
+      if (mode === "UNDRAINED") runtime.activeProviderDrains.set(run.id, Promise.resolve());
       const response = await daemon.send("POST", path, command);
+      if (mode === "UNDRAINED") runtime.activeProviderDrains.delete(run.id);
       const refusedUnchanged = response.status !== 200 ? snapshot() === before : true;
       const events = listRunEvents(runtime, run.id);
       const current = getWorkItem(runtime, owner.id);
       const status = getRun(runtime, run.id).status;
+      const disposition = events.filter((event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+        event.event.proposalEventId === headId && event.event.disposition === "REJECTED");
+      const entries = events.filter((event) => event.event.tag === "STAGE_ENTRY_RECORDED" &&
+        event.event.cause.tag === "AUTHORITY_CHANGED" && event.event.to === "R1");
       const after = snapshot();
       const duplicate = response.status === 200 ? (await daemon.send("POST", path, command)).status : null;
+      const duplicateUnchanged = duplicate === null || snapshot() === after;
+      const wake = response.status === 200 ? await wakePendingStageEntry(runtime, owner.id) : null;
+      const repeatWake = response.status === 200 ? await wakePendingStageEntry(runtime, owner.id) : null;
+      const wakeStarts = entries.flatMap((entry) => listRuns(runtime, owner.id).flatMap((member) =>
+        listRunEvents(runtime, member.id).filter((event) => event.event.tag === "STAGE_STARTED" &&
+          "entryEventId" in event.event && event.event.entryEventId === entry.id && event.event.initialEntry === true)));
       console.log(JSON.stringify({
         mode, initiallyStale, status: response.status, refusedUnchanged,
+        preflightRefusals: [wrongOwner, wrongStage, wrongRun], preflightUnchanged,
         stage: current.stage, runStatus: status,
-        rejectedCurrentHead: events.filter((event) =>
-          event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-          event.event.proposalEventId === headId && event.event.disposition === "REJECTED").length,
-        authorityEntries: events.filter((event) =>
-          event.event.tag === "STAGE_ENTRY_RECORDED" && event.event.cause.tag === "AUTHORITY_CHANGED" &&
-          event.event.to === "R1").length,
-        duplicate, duplicateUnchanged: duplicate === null || snapshot() === after,
+        rejectedCurrentHead: disposition.length,
+        dispositionOnCreatingRun: disposition.every((event) => event.runId === run.id),
+        authorityEntries: entries.length,
+        causalEntryOnCreatingRun: entries.every((event) => event.runId === run.id &&
+          event.event.tag === "STAGE_ENTRY_RECORDED" && event.event.from === "R2" &&
+          event.event.cause.tag === "AUTHORITY_CHANGED"),
+        sourceUnchanged: readFileSync(sourcePath).toString("base64") === JSON.parse(before).source,
+        duplicate, duplicateUnchanged,
+        wakeRunId: wake?.id ?? null,
+        wakeStarts: wakeStarts.length,
+        wakeBindsEntry: wakeStarts.length === 1 && wakeStarts[0]?.runId === wake?.id,
+        repeatWakeRefused: repeatWake === null,
       } satisfies ApiT04AuthorityOutput));
     } finally { await daemon.stop(); }
   } finally { database.close(); }
@@ -1988,13 +2037,15 @@ const apiT04 = async (repository: string, state: string): Promise<void> => {
       });
       const beforePendingStart = pendingSnapshot();
       let pendingStartRefused = false;
+      let pendingStartError: string | null = null;
       try {
         await startStageRun(runtime, pending.work, {
           mode: "INTERACTIVE", continueFromRunId: pending.run.id,
           expectedAdoptedArtifactRefId: null,
         });
       } catch (error) {
-        pendingStartRefused = error instanceof TypeError && error.message.includes("pending Save");
+        pendingStartError = error instanceof Error ? error.message : String(error);
+        pendingStartRefused = error instanceof TypeError && error.message === "WORKITEM_SAVE_INTENT_IN_PROGRESS";
       }
       const pendingStartUnchanged = pendingSnapshot() === beforePendingStart;
       const output: ApiT04Output = {
@@ -2020,6 +2071,7 @@ const apiT04 = async (repository: string, state: string): Promise<void> => {
         attentionAfter,
         source: updatedSource,
         pendingStartRefused,
+        pendingStartError,
         pendingStartUnchanged,
       };
       console.log(JSON.stringify(output));
@@ -2357,12 +2409,21 @@ export type ApiT04AuthorityOutput = {
   initiallyStale: string | null;
   status: number;
   refusedUnchanged: boolean;
+  preflightRefusals: number[];
+  preflightUnchanged: boolean;
   stage: string;
   runStatus: string;
   rejectedCurrentHead: number;
+  dispositionOnCreatingRun: boolean;
   authorityEntries: number;
+  causalEntryOnCreatingRun: boolean;
+  sourceUnchanged: boolean;
   duplicate: number | null;
   duplicateUnchanged: boolean;
+  wakeRunId: string | null;
+  wakeStarts: number;
+  wakeBindsEntry: boolean;
+  repeatWakeRefused: boolean;
 };
 
 export type ReadinessObservationOutput = {
@@ -2510,7 +2571,8 @@ const main = async (): Promise<void> => {
       return apiT04(requireArg(args, 0), requireArg(args, 1));
     case "api-t04-authority": {
       const mode = requireArg(args, 2);
-      if (mode !== "PENDING" && mode !== "NONE" && mode !== "ADOPTION" && mode !== "UNSETTLED" && mode !== "RESTORED")
+      if (mode !== "PENDING" && mode !== "NONE" && mode !== "ADOPTION" && mode !== "UNSETTLED" &&
+        mode !== "RESTORED" && mode !== "SAVE" && mode !== "ACCEPT" && mode !== "SOURCE" && mode !== "UNDRAINED")
         throw new TypeError("unknown authority return fixture variant");
       return apiT04Authority(requireArg(args, 0), requireArg(args, 1), mode);
     }

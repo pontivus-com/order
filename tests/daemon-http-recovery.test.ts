@@ -359,11 +359,12 @@ describe("daemon control plane", () => {
     });
     expect(output.attentionAfter).toBe(output.attentionBefore);
     expect(output.source).toContain("Changed research outcome.");
-    expect(output.pendingStartRefused).toBe(true);
+    expect(output.pendingStartRefused, JSON.stringify(output)).toBe(true);
+    expect(output.pendingStartError).toBe("WORKITEM_SAVE_INTENT_IN_PROGRESS");
     expect(output.pendingStartUnchanged).toBe(true);
   });
 
-  it.each(["PENDING", "NONE", "ADOPTION", "UNSETTLED", "RESTORED"] as const)(
+  it.each(["PENDING", "NONE", "ADOPTION", "UNSETTLED", "RESTORED", "SAVE", "ACCEPT", "SOURCE", "UNDRAINED"] as const)(
     "API-T04 reconciles stale R2 authority with %s exact draft custody",
     async (mode) => {
       const repository = createRepository();
@@ -378,12 +379,21 @@ describe("daemon control plane", () => {
       expect(output.initiallyStale).toBe("R1");
       expect(output.status).toBe(admitted ? 200 : 409);
       expect(output.refusedUnchanged).toBe(true);
+      expect(output.preflightRefusals).toEqual([409, 409, 409]);
+      expect(output.preflightUnchanged).toBe(true);
       expect(output.stage).toBe(admitted ? "R1" : "R2");
       expect(output.runStatus).toBe(admitted ? "CANCELLED" : "RUNNING");
       expect(output.rejectedCurrentHead).toBe(mode === "PENDING" ? 1 : 0);
+      expect(output.dispositionOnCreatingRun).toBe(true);
       expect(output.authorityEntries).toBe(admitted ? 1 : 0);
+      expect(output.causalEntryOnCreatingRun).toBe(true);
+      expect(output.sourceUnchanged).toBe(true);
       expect(output.duplicate).toBe(admitted ? 409 : null);
       expect(output.duplicateUnchanged).toBe(true);
+      expect(output.wakeRunId === null).toBe(!admitted);
+      expect(output.wakeStarts).toBe(admitted ? 1 : 0);
+      expect(output.wakeBindsEntry).toBe(admitted);
+      expect(output.repeatWakeRefused).toBe(true);
     },
   );
 
