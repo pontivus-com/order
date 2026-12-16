@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Review the complete lifecycle transition inventory and human-control boundary in the WorkItem investigation, including provider consent/blocking defects, automatic authoring routes, R3 restrictions, recovery, and the handoff to automated implementation/QA. Documentation only; patch target `release/v0.6.0`.
+
 - Resolve current Project instructions and model for every new pre-signoff STAGE recovery Run, preserving prior bindings and consent history. Scope Retry's adopted artifact to its exact predecessor or governing ACCEPT so another stage's adoption cannot block recovery. Release impact: patch; target: `release/v0.6.0`.
 
 - Recover causally proved equivalent retained stage consents through their original accepted branch, including operationally failed attempts; preserve history, exact holds, the governing completion proof and current Workbench ownership. Expose Resume for the exact held predecessor after coherent history loads; keep conflicting consent nonproductive. Release impact: patch; target: `release/v0.6.0`.
