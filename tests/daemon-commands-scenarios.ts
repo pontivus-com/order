@@ -60,6 +60,7 @@ import {
 } from "../src/shell/work-item-source.ts";
 import {
   conformStage,
+  ensureFixtureProjectSettings,
   prepareSignoffFixture,
   signOffFixture,
 } from "./daemon-fixtures.ts";
@@ -272,9 +273,9 @@ const openRuntime = (
   process.env.PONTIVUS_ORDER_STATE_ROOT = stateRoot;
   if (binary !== undefined) {
     process.env.PONTIVUS_ORDER_OPENCODE_BIN = binary;
-    process.env.PONTIVUS_ORDER_OPENCODE_MODEL = "opencode/glm-5.3-flash-free";
   }
   const database = openOrderDatabase(stateRoot);
+  ensureFixtureProjectSettings(stateRoot, repositoryRoot);
   const runtime = createCoordinatorRuntime(database, stateRoot, process.env, {
     version: 5,
     repositoryRoots: [repositoryRoot],
