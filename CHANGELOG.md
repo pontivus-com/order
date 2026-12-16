@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Define history-preserving recovery of causally proved equivalent retained stage consents at the existing lifecycle/contract owners; replace repeated assessments with bounded implementation handoffs. Release impact: patch; target: `release/v0.6.0`.
+
 - Show the selected Acceptance finding's exact independent QA verdict, rationale and Reviewer evidence for the selected current or historical candidate; report unavailable assessment proof explicitly. Release impact: patch; target: `release/v0.6.0`.
 
 - Remove the redundant Work request document header and place its Git action beside the Markdown controls, retaining source editing, contextual guidance and explicit Git review. Release impact: patch; target: `release/v0.6.0`.

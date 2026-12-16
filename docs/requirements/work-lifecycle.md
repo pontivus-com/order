@@ -240,7 +240,7 @@ IDEA / ACTIVE -- Start Research --> R1 / ACTIVE
 
 For each R1/R2/DESIGN/PLAN/R3/AWAITING_SIGNOFF owner, a canonical blocker is represented as S / BLOCKED; explicit Resume after resolution restores S / ACTIVE without advancing the stage and continues the entitled operation under GW-DOC-CANONICAL-CONTRACTS §18. EXECUTION follows its current Approval aggregate; AWAITING_ACCEPTANCE uses only its exact hold-consumption transition below, not the generic pre-signoff Resume.
 
-A failed or cancelled pre-signoff Run does not advance the WorkItem. Normal continuation, conformance and successor admission are internal. Genuine failure/interruption/cancellation retains only exact lawful recovery or deliberate independent attempt under GW-DOC-CANONICAL-CONTRACTS §18; abandoned history does not become a linked predecessor.
+A failed or cancelled pre-signoff Run does not advance the WorkItem. Normal continuation, conformance and successor admission are internal. Interrupted accepted work remains recoverable without repeated consent or rewriting history when retained records prove one governing accepted obligation, including redundant consent recorded by an older implementation. Conflicting or unproved ownership remains nonproductive. GW-DOC-CANONICAL-CONTRACTS §§11.1/18/21 owns exact reconciliation, recovery and deliberate independent-attempt admission; abandoned history does not become a linked predecessor.
 
 ### 2.2 Cross-step transition closure
 
