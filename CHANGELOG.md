@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Define three bounded sub-agent work sets, source custody, corrective handoffs and minimal confirming checks in the existing closure plan; make the S/W/LEG index consume that dispatch owner. Documentation only; patch target `release/v0.6.0`.
+
 - Require current configuration readback before another Project-model Save after an unconfirmed write; retain the selection and explicit Reload recovery. Release impact: patch; target: `release/v0.6.0`.
 
 - Align repository engineering, targeted verification, agent guidance and delivery gates through their canonical operating, validation and minimum-change owners; retire the former certification workflow. Release impact: patch; target: `release/v0.6.0`.
