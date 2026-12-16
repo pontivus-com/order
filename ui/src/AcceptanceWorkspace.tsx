@@ -7,6 +7,7 @@ import {
   candidateTestCopyIsAdmitted,
   type deriveAcceptanceDecision,
   reconstructCandidateRounds,
+  retainedFindingAssessmentForProof,
 } from "../../src/core/candidate-verification";
 import type {
   Approval,
@@ -144,12 +145,13 @@ export const AcceptanceWorkspace = ({
   const artifacts = approval?.id === input.approval?.id ? signedArtifacts : (artifactsQuery.data ?? []);
   const tasks = input.tasks.filter((task) => task.approvalId === approval?.id);
 
+  let rounds: ReturnType<typeof reconstructCandidateRounds> = new Map();
   let members: readonly (readonly [string, string])[] = [];
   let dispositions: ReturnType<typeof candidateFindingReviewStates> = new Map();
   let observationError = false;
   if (approval !== null && round !== undefined) {
     try {
-      const rounds = reconstructCandidateRounds(approval, input.tasks, input.runs, input.runEvents, history);
+      rounds = reconstructCandidateRounds(approval, input.tasks, input.runs, input.runEvents, history);
       members = rounds.get(round.id) ?? [];
       dispositions = candidateFindingReviewStates(visibleHistory, rounds, input.tasks, input.runs, input.runEvents);
     } catch {
@@ -589,6 +591,27 @@ export const AcceptanceWorkspace = ({
   const acceptanceRefreshFailures = Math.max(refreshFailures, retainedRefreshFailureCount(artifactsQuery));
   const reports = visibleHistory.filter((entry) => entry.event.tag === "REPORT");
   const selectedReport = reports.find((entry) => entry.id === selectedFinding) ?? null;
+  const selectedAssessment = (() => {
+    if (approval === null || selectedReport?.event.tag !== "REPORT" || !proofMatches || observationError) return null;
+    try {
+      const binding = retainedFindingAssessmentForProof(
+        {
+          approval,
+          history: visibleHistory,
+          rounds,
+          tasks: input.tasks,
+          runs: input.runs,
+          runEvents: input.runEvents,
+        },
+        selectedReport.id,
+      );
+      if (binding === null) return null;
+      const assessmentEvent = input.runEvents.find((entry) => entry.id === binding.assessmentEventId);
+      return assessmentEvent === undefined ? null : { ...binding.assessment, runId: assessmentEvent.runId };
+    } catch {
+      return null;
+    }
+  })();
 
   return (
     <>
@@ -798,7 +821,7 @@ export const AcceptanceWorkspace = ({
                         {
                           id: entry.id,
                           label: event.observed,
-                          detail: `${event.taskId} · ${dispositions.get(entry.id) ?? "Recorded finding"}`,
+                          detail: `${tasks.find((task) => task.id === event.taskId)?.objective ?? "Signed task unavailable"} · ${dispositions.get(entry.id) ?? "Recorded finding"}`,
                           meta: (
                             <WorkbenchStatus tone="neutral" label={String(dispositions.get(entry.id) ?? "Recorded")} />
                           ),
@@ -831,6 +854,86 @@ export const AcceptanceWorkspace = ({
                         },
                       ]}
                     />
+                    {selectedAssessment === null ? (
+                      <WorkbenchNotice
+                        tone="info"
+                        title="Independent assessment unavailable"
+                        description={
+                          proofMatches
+                            ? "No QA-linked assessment is proved for this selected candidate member."
+                            : "Exact review history is still resolving."
+                        }
+                      />
+                    ) : (
+                      <>
+                        <WorkbenchFacts
+                          label="Independent QA assessment"
+                          items={[
+                            {
+                              id: "assessed-member",
+                              label: "Candidate member",
+                              value: current ? "Current signed candidate" : "Selected historical round candidate",
+                            },
+                            {
+                              id: "assessment-verdict",
+                              label: "Independent QA verdict",
+                              value: (
+                                <WorkbenchStatus
+                                  tone={
+                                    selectedAssessment.verdict === "SATISFIED" ||
+                                    selectedAssessment.verdict === "NOT_REPRODUCED"
+                                      ? "success"
+                                      : "warning"
+                                  }
+                                  label={
+                                    selectedAssessment.verdict === "SATISFIED"
+                                      ? "Satisfied"
+                                      : selectedAssessment.verdict === "NOT_REPRODUCED"
+                                        ? "Not reproduced"
+                                        : selectedAssessment.verdict === "FAIL_REPAIRABLE"
+                                          ? "Correction required"
+                                          : "Upstream reanalysis required"
+                                  }
+                                />
+                              ),
+                            },
+                            {
+                              id: "assessment-rationale",
+                              label: "Reviewer rationale",
+                              value: selectedAssessment.rationale,
+                            },
+                          ]}
+                        />
+                        <WorkbenchResourceList
+                          label="Independent review evidence"
+                          items={selectedAssessment.evidence.map((ref, index) => {
+                            const focusId = `qa-assessment-evidence:${selectedReport.id}:${index}`;
+                            return {
+                              id: focusId,
+                              label: `Reviewer evidence ${index + 1}`,
+                              detail: ref.mediaType,
+                              action: (
+                                <WorkbenchAction
+                                  label={`Inspect reviewer evidence ${index + 1}`}
+                                  testId={focusId}
+                                  onClick={() =>
+                                    onOpenEvidence(
+                                      {
+                                        kind: "EVIDENCE",
+                                        runId: selectedAssessment.runId,
+                                        relativePath: ref.relativePath,
+                                      },
+                                      focusId,
+                                    )
+                                  }
+                                />
+                              ),
+                            };
+                          })}
+                          empty={<p>No independent review evidence was recorded.</p>}
+                        />
+                      </>
+                    )}
                     <WorkbenchResourceList
                       items={evidenceActions(
                         input.runEvents.filter(
