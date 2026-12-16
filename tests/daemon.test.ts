@@ -23,7 +23,7 @@ import type {
   DaemonHttpOutput,
   DriftConfigOutput,
   DriftReconnectOutput,
-  EmptyV4Output,
+  EmptyV5Output,
   MigrationOutput,
   RollbackOutput,
   SettingsHttpSwapOutput,
@@ -59,13 +59,13 @@ const runScenario = <T>(
 };
 
 describe("daemon control plane", () => {
-  it("boots with valid incomplete v4 configuration and with a drifted configured repository", () => {
+  it("boots with valid incomplete v5 configuration and with a drifted configured repository", () => {
     ensureFixtureDist();
     const binary = createFakeOpenCode();
 
-    const emptyState = tempDir("order-daemon-empty-v4-");
-    const empty = runScenario<EmptyV4Output>(
-      "empty-v4",
+    const emptyState = tempDir("order-daemon-empty-v5-");
+    const empty = runScenario<EmptyV5Output>(
+      "empty-v5",
       [emptyState, binary],
       providerEnvironment(binary, emptyState),
     );
@@ -79,7 +79,7 @@ describe("daemon control plane", () => {
     expect(empty.readiness.blockers).toEqual(["REPOSITORY_REQUIRED"]);
 
     const repository = createRepository("drifted");
-    const driftState = tempDir("order-daemon-drift-v4-");
+    const driftState = tempDir("order-daemon-drift-v5-");
     const driftConfig = runScenario<DriftConfigOutput>("drift-config", [driftState, repository]);
     expect(driftConfig.version).toBe(5);
     rmSync(repository, { recursive: true, force: true });

@@ -113,7 +113,7 @@ const RepositoryStateSchema = z.object({
 });
 const TagSchema = z.object({ tag: z.string(), sha256: z.string() });
 
-const EmptyV4OutputSchema = z.object({
+const EmptyV5OutputSchema = z.object({
   config: z.object({
     version: z.number(),
     repositoryRoots: z.array(z.string()),
@@ -122,12 +122,12 @@ const EmptyV4OutputSchema = z.object({
   schedulerStopped: z.boolean(),
   readiness: ReadinessSchema,
 });
-export type EmptyV4Output = z.infer<typeof EmptyV4OutputSchema>;
+export type EmptyV5Output = z.infer<typeof EmptyV5OutputSchema>;
 
 /** Strict v5 incomplete configuration boots into an incomplete-but-valid
  * readiness state. The original v4 preimage is converter-only under the
  * installer owner and is never constructed by an ordinary daemon scenario. */
-const emptyV4 = async (args: readonly string[]): Promise<void> => {
+const emptyV5 = async (args: readonly string[]): Promise<void> => {
   const emptyState = requireArg(args, 0);
   const binary = requireArg(args, 1);
   claimStateRootCustody(emptyState);
@@ -930,7 +930,7 @@ const sourceBodySave = async (args: readonly string[]): Promise<void> => {
 };
 
 type ScenarioName =
-  | "empty-v4"
+  | "empty-v5"
   | "drift-config"
   | "drift-reconnect"
   | "account-removal"
@@ -945,8 +945,8 @@ const main = async (): Promise<void> => {
   const name = process.argv[2];
   const args = process.argv.slice(3);
   switch (name) {
-    case "empty-v4":
-      return emptyV4(args);
+    case "empty-v5":
+      return emptyV5(args);
     case "drift-config":
       return driftConfig(args);
     case "drift-reconnect":

@@ -48,10 +48,6 @@ import {
   type StageDecision,
   type WorkItem,
 } from "../src/core/contracts.ts";
-// Historical v1-v4 config grammar lives only in the stopped installer codec.
-// This suite uses it solely as an opaque converter input, never as a
-// productive/default schema.
-import { OrderConfigSchema } from "../src/installer/legacy-codecs.ts";
 import {
   buildApprovalPackageProjection,
   canonicalApprovalPackageJson,
@@ -290,24 +286,25 @@ const baseRun = (overrides: Partial<Run> = {}): Run =>
 
 describe("productive configuration policy", () => {
   it("keeps configuration strict and path containment component-safe", () => {
-    expect(OrderConfigSchema.safeParse({
-      version: 4,
-      model: { providerID: "opencode", id: "glm-5.3-flash-free" },
+    expect(OrderConfigV5Schema.safeParse({
+      version: 5,
       repositoryRoots: ["/home/test/projects"],
-      referenceRoots: [],
+      projectReferences: [{
+        projectId: "fixture",
+        repositoryRoot: "/home/test/projects",
+        referenceRoots: [],
+      }],
     }).success).toBe(true);
-    expect(OrderConfigSchema.safeParse({
-      version: 4,
-      model: null,
+    expect(OrderConfigV5Schema.safeParse({
+      version: 5,
       repositoryRoots: [],
-      referenceRoots: [],
+      projectReferences: [],
     }).success).toBe(true);
-    expect(OrderConfigSchema.safeParse({
-      version: 2,
+    expect(OrderConfigV5Schema.safeParse({
+      version: 5,
       model: { providerID: "opencode", id: "glm-5.3-flash-free" },
       repositoryRoots: ["/home/test/projects"],
-      referenceRoots: [],
-      workItemRoot: "/home/test/work-items",
+      projectReferences: [],
     }).success).toBe(false);
     expect(
       canonicalAbsolutePathIsWithinRoot(

@@ -22,18 +22,21 @@ describe("productive invocation failure origin", () => {
       const coord = await import("./src/daemon/coordinator.ts");
       const runStore = await import("./src/daemon/run.ts");
       const shellRuntime = await import("./src/shell/runtime.ts");
+      const config = await import("./src/shell/config.ts");
+      const fixtures = await import("./tests/daemon-fixtures.ts");
 
       const database = sql.openOrderDatabase(${JSON.stringify(state)});
       const repositoryRoot = ${JSON.stringify(repository)};
+      fixtures.ensureFixtureProjectSettings(${JSON.stringify(state)}, repositoryRoot);
       const runtime = rt.createCoordinatorRuntime(
         database,
         ${JSON.stringify(state)},
         process.env,
-        {
-          version: 5,
-          repositoryRoots: [repositoryRoot],
-          projectReferences: [],
-        },
+        config.buildOrderConfig([repositoryRoot], [{
+          projectId: "fixture",
+          repositoryRoot,
+          referenceRoots: [],
+        }]),
       );
       const workItem = await coord.createWorkItem(runtime, {
         projectId: "fixture",
@@ -112,18 +115,21 @@ var runFailure = runFailure ?? await import("./src/daemon/run-failure.ts");
       const coord = await import("./src/daemon/coordinator.ts");
       const runStore = await import("./src/daemon/run.ts");
       const shellRuntime = await import("./src/shell/runtime.ts");
+      const config = await import("./src/shell/config.ts");
+      const fixtures = await import("./tests/daemon-fixtures.ts");
 
       const database = sql.openOrderDatabase(${JSON.stringify(state)});
       const repositoryRoot = ${JSON.stringify(repository)};
+      fixtures.ensureFixtureProjectSettings(${JSON.stringify(state)}, repositoryRoot);
       const runtime = rt.createCoordinatorRuntime(
         database,
         ${JSON.stringify(state)},
         process.env,
-        {
-          version: 5,
-          repositoryRoots: [repositoryRoot],
-          projectReferences: [],
-        },
+        config.buildOrderConfig([repositoryRoot], [{
+          projectId: "fixture",
+          repositoryRoot,
+          referenceRoots: [],
+        }]),
       );
       const workItem = await coord.createWorkItem(runtime, {
         projectId: "fixture",
@@ -284,18 +290,21 @@ describe("bounded agent activity persistence", () => {
       const coord = await import("./src/daemon/coordinator.ts");
       const runStore = await import("./src/daemon/run.ts");
       const shellRuntime = await import("./src/shell/runtime.ts");
+      const config = await import("./src/shell/config.ts");
+      const fixtures = await import("./tests/daemon-fixtures.ts");
 
       const database = sql.openOrderDatabase(${JSON.stringify(state)});
       const repositoryRoot = ${JSON.stringify(repository)};
+      fixtures.ensureFixtureProjectSettings(${JSON.stringify(state)}, repositoryRoot);
       const runtime = rt.createCoordinatorRuntime(
         database,
         ${JSON.stringify(state)},
         process.env,
-        {
-          version: 5,
-          repositoryRoots: [repositoryRoot],
-          projectReferences: [],
-        },
+        config.buildOrderConfig([repositoryRoot], [{
+          projectId: "fixture",
+          repositoryRoot,
+          referenceRoots: [],
+        }]),
       );
       const workItem = await coord.createWorkItem(runtime, {
         projectId: "fixture",
