@@ -14,9 +14,11 @@ import {
   ArtifactRefSchema,
   ApprovalSchema,
   CandidateReviewEventSchema,
+  ConnectedRepositoryStateSchema,
   ExecutionTaskSchema,
   HistoricalRunProvenanceV1Schema,
   InstructionModelReadinessChainSchema,
+  OrderConfigV5Schema,
   RunEventSchema,
   RunInstructionProvenanceSchema,
   RunSchema,
@@ -84,6 +86,7 @@ import {
   type ProposalChangeRun,
   type ProposalChangeSegment,
 } from "../ui/src/document-change-presentation.ts";
+import { exactInstalledProject, installedProjects } from "../ui/src/settings-queries.ts";
 
 const uuidA = "11111111-1111-4111-8111-111111111111";
 const uuidB = "22222222-2222-4222-8222-222222222222";
@@ -108,6 +111,34 @@ const reachedAll = new Set<WorkItem["stage"]>([
   "EXECUTION",
   "COMPLETE",
 ]);
+
+it("S-05 retains a disconnected Project grant beside a same-ID connected foreign root", () => {
+  const config = OrderConfigV5Schema.parse({
+    version: 5,
+    repositoryRoots: ["/repo/a", "/repo/b"],
+    projectReferences: [{ projectId: "order", repositoryRoot: "/repo/a", referenceRoots: ["/references/a"] }],
+  });
+  const foreignRoot = ConnectedRepositoryStateSchema.parse({
+    repositoryRoot: "/repo/b",
+    status: "READY",
+    projectId: "order",
+    workItemsRoot: "docs/order/work-items",
+    manifestSha256: hash,
+    gitIdentity: null,
+    bootstrapManifestSha256: null,
+    attention: [],
+  });
+
+  expect(installedProjects(config, [foreignRoot])).toEqual([
+    { projectId: "order", repositoryRoot: "/repo/b", status: "READY", workItemsRoot: "docs/order/work-items", manifestSha256: hash },
+    { projectId: "order", repositoryRoot: "/repo/a", status: "DISCONNECTED", workItemsRoot: null, manifestSha256: null },
+  ]);
+  expect(exactInstalledProject(config, [foreignRoot], "order", "/repo/a")?.status).toBe("DISCONNECTED");
+  expect(exactInstalledProject(config, [foreignRoot], "order", "/repo/b")?.status).toBe("READY");
+  expect(config.projectReferences).toEqual([
+    { projectId: "order", repositoryRoot: "/repo/a", referenceRoots: ["/references/a"] },
+  ]);
+});
 
 const workItem = (
   stage: WorkItem["stage"],

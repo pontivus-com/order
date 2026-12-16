@@ -3,8 +3,8 @@ import {
   type AbsoluteDirectoryPath,
   type ConnectedRepositoryState,
   type OrderConfigV5,
-  ProjectIdSchema,
   type ProjectId,
+  ProjectIdSchema,
   type RepositoryPath,
   type Sha256,
 } from "../../src/core/contracts.ts";
@@ -112,11 +112,16 @@ export const installedProjects = (
       workItemsRoot: row.workItemsRoot,
       manifestSha256: row.manifestSha256,
     }));
-  const connectedIds = new Set<string>(connected.map((row) => row.projectId));
   // A retained grant whose repository has disconnected stays visible for
   // recovery only. Its id/root pair is read from OrderConfig, never guessed.
   const disconnected: InstalledProject[] = config.projectReferences
-    .filter((row) => configuredRoots.has(row.repositoryRoot) && !connectedIds.has(row.projectId))
+    .filter(
+      (row) =>
+        configuredRoots.has(row.repositoryRoot) &&
+        !connected.some(
+          (candidate) => candidate.projectId === row.projectId && candidate.repositoryRoot === row.repositoryRoot,
+        ),
+    )
     .map((row) => ({
       projectId: row.projectId,
       repositoryRoot: row.repositoryRoot,
