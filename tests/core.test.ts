@@ -3650,6 +3650,23 @@ describe("closed Workbench workflow-state kernel", () => {
       reachedStages: new Set(["R1", "R2", "DESIGN", "PLAN"]),
     };
     expect(stageReturnIsAdmitted(pending, { tag: "RETURN", returnTo: "R2", reason: "Correct requirements" })).toBe(true);
+    for (const role of ["BUILDER", "REVIEWER"] as const) {
+      const terminalExecution = RunSchema.parse({
+        ...predecessor,
+        stage: "EXECUTION",
+        mode: "UNATTENDED",
+        role,
+        executionTaskId: `task_${uuidA}`,
+        triggerEventId: role === "REVIEWER" ? `event_${uuidA}` : null,
+      });
+      expect(stageReturnIsAdmitted({ ...pending, run: terminalExecution, runs: [terminalExecution] }, {
+        tag: "RETURN", returnTo: "R2", reason: "Execution Run cannot control pending stage entry",
+      })).toBe(false);
+    }
+    const foreignControllingRun = RunSchema.parse({ ...predecessor, workItemId: `work_${uuidC}` });
+    expect(stageReturnIsAdmitted({ ...pending, run: foreignControllingRun, runs: [foreignControllingRun] }, {
+      tag: "RETURN", returnTo: "R2", reason: "Foreign WorkItem cannot control pending stage entry",
+    })).toBe(false);
     expect(stageReturnIsAdmitted({ ...pending, expectedRunEventSequence: 2 }, {
       tag: "RETURN", returnTo: "R2", reason: "Stale sequence",
     })).toBe(false);

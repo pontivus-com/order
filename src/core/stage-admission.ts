@@ -688,11 +688,10 @@ const unconsumedStageDecisionEntry = (input: StageDecisionInput): RunEvent | nul
 };
 
 const owningStageRun = (input: StageDecisionInput): boolean => {
+  if (input.run.role !== "STAGE" || input.run.workItemId !== input.workItem.id) return false;
   if (
-    input.run.role !== "STAGE" ||
-    input.run.workItemId !== input.workItem.id ||
-    (input.run.stage !== input.workItem.stage &&
-      !(input.workItem.stage === "AWAITING_SIGNOFF" && input.run.stage === "R3"))
+    input.run.stage !== input.workItem.stage &&
+    !(input.workItem.stage === "AWAITING_SIGNOFF" && input.run.stage === "R3")
   ) {
     const pending = unconsumedStageDecisionEntry(input);
     return pending !== null && pending.runId === input.run.id;
