@@ -197,9 +197,8 @@ export const SourceDocumentMaterial = ({
     );
   }
 
-  // The WorkItem title in the merged toolbar identifies the selected work;
-  // this Document header identifies the Work request being read or edited.
-  // Git is one compact document action, never a metadata strip above Markdown.
+  // The merged toolbar owns identity; source Git controls stay beside the
+  // Markdown controls instead of creating another persistent header.
   return (
     <div
       className="order-document-material"
@@ -208,31 +207,14 @@ export const SourceDocumentMaterial = ({
     >
       <WorkbenchDocument
         title="Work request"
-        description={
-          proposedBodyMarkdown === null
-            ? undefined
-            : "Proposed wording from the current conversation. Review the document and save explicitly; no authority has changed."
-        }
-        status={
-          sourceReadOnly ? (
-            <WorkbenchStatus tone="neutral" label="Read-only" />
-          ) : (
-            <span data-testid="document-git-state">
-              <WorkbenchStatus tone={documentationGitTone(dirty, git)} label={git.statusLabel} />
-            </span>
-          )
-        }
-        action={
-          sourceReadOnly ? undefined : (
-            <DocumentationGitAction dirty={dirty} projection={git} mutationsDisabled={mutationsDisabled} />
-          )
-        }
+        omitHeader
         details={{
           label: "Work request context",
           content: (
             <WorkbenchFacts
               label="Work request context"
               items={[
+                ...(sourceReadOnly ? [{ id: "access", label: "Access", value: "Read-only" }] : []),
                 {
                   id: "work-type",
                   label: "Work type",
@@ -264,12 +246,24 @@ export const SourceDocumentMaterial = ({
         }}
         content={
           <>
+            {proposedBodyMarkdown === null ? null : (
+              <WorkbenchNotice
+                tone="info"
+                title="Proposed wording from the current conversation"
+                description="Review the document and save explicitly; no authority has changed."
+              />
+            )}
             <MarkdownEditor
               key={`source-${workItem.id}${proposedBodyMarkdown === null ? "" : "-proposed"}`}
               sourceLabel="WorkItem source"
               sha256={source.sha256}
               markdown={proposedBodyMarkdown ?? source.bodyMarkdown}
               readOnly={sourceReadOnly}
+              toolbarAccessory={
+                sourceReadOnly ? undefined : (
+                  <DocumentationGitAction dirty={dirty} projection={git} mutationsDisabled={mutationsDisabled} />
+                )
+              }
               saveDisabled={mutationsDisabled || git.sourceQuery.isError}
               currentReadbackUnavailable={git.sourceQuery.isError}
               saveConsequence={

@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Remove the redundant Work request document header and place its Git action beside the Markdown controls, retaining source editing, contextual guidance and explicit Git review. Release impact: patch; target: `release/v0.6.0`.
+
 - Define three bounded sub-agent work sets, source custody, corrective handoffs and minimal confirming checks in the existing closure plan; make the S/W/LEG index consume that dispatch owner. Documentation only; patch target `release/v0.6.0`.
 
 - Require current configuration readback before another Project-model Save after an unconfirmed write; retain the selection and explicit Reload recovery. Release impact: patch; target: `release/v0.6.0`.
