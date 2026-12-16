@@ -45,6 +45,7 @@ import { captureCandidate, discardCandidateTestCopy } from "../src/shell/candida
 import { createFreshCheckout, resolveHeadCommit } from "../src/shell/repository.ts";
 import {
   newArtifactRefId,
+  newApprovalId,
   newCandidateReviewEventId,
   newRunId,
   nowIsoDateTime,
@@ -156,6 +157,15 @@ export type ApiT05Output = {
 };
 
 export type ApiT05HeldOutput = {
+  qaResumeRefusals: number[];
+  qaResumeUnchanged: boolean;
+  changedMemberRefusal: number;
+  changedMemberUnchanged: boolean;
+  changedStatusRefusal: number;
+  changedStatusUnchanged: boolean;
+  proofLossResumeRefusal: number;
+  proofLossResumeCode: string;
+  proofLossResumeUnchanged: boolean;
   drainRefusal: number;
   drainUnchanged: boolean;
   staleSequenceRefusal: number;
@@ -166,11 +176,30 @@ export type ApiT05HeldOutput = {
   retainedHold: boolean;
   returned: boolean;
   successfulTasksRetained: boolean;
+  approvalCount: number;
+  returnEventCount: number;
+  runCountUnchanged: boolean;
   duplicate: number;
   duplicateUnchanged: boolean;
 };
 
+export type ApiT05HeldResumeOutput = {
+  accepted: number;
+  retainedHold: boolean;
+  priorHistoryRetained: boolean;
+  exactResume: boolean;
+  resumedCount: number;
+  approvalCount: number;
+  workItemIdUnchanged: boolean;
+  sourceUnchanged: boolean;
+  successfulTasksRetained: boolean;
+};
+
 export type ApiT05StaleOutput = {
+  proofLossBeforeStaleRefusal: number;
+  proofLossBeforeStaleCode: string;
+  proofLossBeforeStaleOwner: string | null;
+  proofLossBeforeStaleUnchanged: boolean;
   wrongOwner: number;
   wrongOwnerUnchanged: boolean;
   accepted: number;
@@ -913,6 +942,8 @@ const apiT05Held = async (repository: string, state: string): Promise<void> => {
   try {
     const { work, approval } = await seedSignedFixture(runtime, repository);
     const fixture = await seedCandidateFixture(runtime, work, approval, { realPatch: true, repositoryRoot: repository });
+    const task = (await listExecutionTasks(runtime, work.id))[0];
+    if (task === undefined) throw new TypeError("held Acceptance fixture lacks a signed task");
     const hold = CandidateReviewEventSchema.parse({
       id: newCandidateReviewEventId(), approvalId: approval.id, sequence: 2, occurredAt: nowIsoDateTime(),
       actor: null, event: { tag: "VERIFICATION_HELD", roundEventId: fixture.openedEventId,
@@ -922,21 +953,57 @@ const apiT05Held = async (repository: string, state: string): Promise<void> => {
     updateWorkItemLifecycle(database, work.id, { stage: "AWAITING_ACCEPTANCE", status: "BLOCKED", outcome: null });
     const snapshot = (): string => JSON.stringify({
       item: getWorkItem(runtime, work.id), history: loadCandidateReviewEvents(database, approval.id),
+      approvals: loadApprovals(database),
       tasks: loadTaskStatesForApproval(database, approval.id), runs: listRuns(runtime, work.id),
       events: listRuns(runtime, work.id).flatMap((run) => listRunEvents(runtime, run.id)),
+      source: readFileSync(join(repository, work.sourcePath), "utf8"),
+      patchPresent: existsSync(fixture.patchPath),
     });
     const before = snapshot();
+    const beforeRunCount = listRuns(runtime, work.id).length;
     const daemon = await openAuthenticatedDaemon(runtime);
     try {
       const path = `/api/work-items/${work.id}/approvals/${approval.id}/qa/reanalysis`;
       const command = { expectedCandidateHash: null, expectedReviewSequence: 2, actor: "human",
         reason: "CANDIDATE_PROOF_UNAVAILABLE", findingIds: [], owner: "PLAN", rationale: "Exact candidate patch unavailable" };
+      const qaCommand = { expectedApprovalId: approval.id, expectedCandidateHash: fixture.candidateHash,
+        expectedReviewSequence: 2, expectedRunEventSequence: listRuns(runtime, work.id).flatMap((member) =>
+          listRunEvents(runtime, member.id)).reduce((max, event) => Math.max(max, event.sequence), 0),
+        roundEventId: fixture.openedEventId, holdEventId: hold.id };
+      const qaResumeRefusals = [
+        { ...qaCommand, expectedApprovalId: newApprovalId() },
+        { ...qaCommand, expectedReviewSequence: 1 },
+        { ...qaCommand, roundEventId: hold.id },
+        { ...qaCommand, holdEventId: fixture.openedEventId },
+        { ...qaCommand, expectedCandidateHash: sha256Text("foreign round") },
+        { ...qaCommand, expectedRunEventSequence: qaCommand.expectedRunEventSequence + 1 },
+      ];
+      const qaResumeStatuses: number[] = [];
+      for (const variant of qaResumeRefusals) {
+        qaResumeStatuses.push((await daemon.send("POST", `/api/work-items/${work.id}/resume`, variant)).status);
+        if (snapshot() !== before) throw new TypeError("wrong QA Resume identity changed held Acceptance");
+      }
+      const qaResumeUnchanged = snapshot() === before;
+      setExecutionTaskState(database, task.id, "RUNNING");
+      const changedMember = snapshot();
+      const changedMemberRefusal = (await daemon.send("POST", `/api/work-items/${work.id}/resume`, qaCommand)).status;
+      const changedMemberUnchanged = snapshot() === changedMember;
+      setExecutionTaskState(database, task.id, "CANDIDATE_DONE");
+      updateWorkItemLifecycle(database, work.id, { stage: "AWAITING_ACCEPTANCE", status: "ACTIVE", outcome: null });
+      const changedStatus = snapshot();
+      const changedStatusRefusal = (await daemon.send("POST", `/api/work-items/${work.id}/resume`, qaCommand)).status;
+      const changedStatusUnchanged = snapshot() === changedStatus;
+      updateWorkItemLifecycle(database, work.id, { stage: "AWAITING_ACCEPTANCE", status: "BLOCKED", outcome: null });
+      if (snapshot() !== before) throw new TypeError("QA Resume refusal fixture did not restore exact held owner");
       runtime.activeProviderDrains.set(fixture.reviewerRunId, Promise.resolve());
       const drainRefusal = (await daemon.send("POST", path, command)).status;
       const drainUnchanged = snapshot() === before;
       runtime.activeProviderDrains.delete(fixture.reviewerRunId);
       unlinkSync(fixture.patchPath);
       const withoutPatch = snapshot();
+      const proofLossResponse = await daemon.send("POST", `/api/work-items/${work.id}/resume`, qaCommand);
+      const proofLossBody = OrderHttpErrorSchema.parse(await proofLossResponse.json());
+      const proofLossResumeUnchanged = snapshot() === withoutPatch;
       const staleSequenceRefusal = (await daemon.send("POST", path, { ...command, expectedReviewSequence: 1 })).status;
       const staleSequenceUnchanged = snapshot() === withoutPatch;
       const accepted = (await daemon.send("POST", path, command)).status;
@@ -944,13 +1011,63 @@ const apiT05Held = async (repository: string, state: string): Promise<void> => {
       const current = getWorkItem(runtime, work.id);
       const after = snapshot();
       const duplicate = (await daemon.send("POST", path, command)).status;
-      console.log(JSON.stringify({ drainRefusal, drainUnchanged, staleSequenceRefusal, staleSequenceUnchanged,
+      console.log(JSON.stringify({ qaResumeRefusals: qaResumeStatuses, qaResumeUnchanged,
+        changedMemberRefusal, changedMemberUnchanged, changedStatusRefusal, changedStatusUnchanged,
+        proofLossResumeRefusal: proofLossResponse.status, proofLossResumeCode: proofLossBody.code,
+        proofLossResumeUnchanged, drainRefusal, drainUnchanged, staleSequenceRefusal, staleSequenceUnchanged,
         accepted, stage: current.stage, status: current.status,
         retainedHold: history.some((event) => event.id === hold.id && event.event.tag === "VERIFICATION_HELD"),
         returned: history.some((event) => event.event.tag === "REANALYSIS_REQUESTED" && event.sequence === 3),
         successfulTasksRetained: loadTaskStatesForApproval(database, approval.id).every(([, state]) =>
           state === "CANDIDATE_DONE" || state === "ALREADY_SATISFIED"),
+        approvalCount: loadApprovals(database).length,
+        returnEventCount: history.filter((event) => event.event.tag === "REANALYSIS_REQUESTED").length,
+        runCountUnchanged: listRuns(runtime, work.id).length === beforeRunCount,
         duplicate, duplicateUnchanged: snapshot() === after } satisfies ApiT05HeldOutput));
+    } finally {
+      await daemon.stop();
+    }
+  } finally {
+    database.close();
+  }
+};
+
+const apiT05HeldResume = async (repository: string, state: string): Promise<void> => {
+  const { database, runtime } = openRuntime(repository, state);
+  try {
+    const { work, approval } = await seedSignedFixture(runtime, repository);
+    const fixture = await seedCandidateFixture(runtime, work, approval, { realPatch: true, repositoryRoot: repository });
+    const hold = CandidateReviewEventSchema.parse({
+      id: newCandidateReviewEventId(), approvalId: approval.id, sequence: 2, occurredAt: nowIsoDateTime(),
+      actor: null, event: { tag: "VERIFICATION_HELD", roundEventId: fixture.openedEventId,
+        candidateHash: fixture.candidateHash, cause: "CANDIDATE_PROOF_UNAVAILABLE", detail: "retained proof needs recheck" },
+    });
+    storeCandidateReviewEvent(database, hold);
+    updateWorkItemLifecycle(database, work.id, { stage: "AWAITING_ACCEPTANCE", status: "BLOCKED", outcome: null });
+    const previous = loadCandidateReviewEvents(database, approval.id);
+    const sourceBytes = readFileSync(join(repository, work.sourcePath), "utf8");
+    const command = { expectedApprovalId: approval.id, expectedCandidateHash: fixture.candidateHash,
+      expectedReviewSequence: 2, expectedRunEventSequence: listRuns(runtime, work.id).flatMap((member) =>
+        listRunEvents(runtime, member.id)).reduce((max, event) => Math.max(max, event.sequence), 0),
+      roundEventId: fixture.openedEventId, holdEventId: hold.id };
+    const daemon = await openAuthenticatedDaemon(runtime);
+    try {
+      const accepted = (await daemon.send("POST", `/api/work-items/${work.id}/resume`, command)).status;
+      const history = loadCandidateReviewEvents(database, approval.id);
+      const resumed = history.filter((event) => event.event.tag === "VERIFICATION_RESUMED");
+      const exact = resumed[0];
+      const exactResume = exact?.event.tag === "VERIFICATION_RESUMED" &&
+        exact.sequence === 3 && exact.approvalId === approval.id && exact.actor === null &&
+        exact.event.roundEventId === fixture.openedEventId &&
+        exact.event.candidateHash === fixture.candidateHash && exact.event.holdEventId === hold.id;
+      console.log(JSON.stringify({ accepted,
+        retainedHold: history.some((event) => event.id === hold.id && event.event.tag === "VERIFICATION_HELD"),
+        priorHistoryRetained: JSON.stringify(history.slice(0, previous.length)) === JSON.stringify(previous),
+        exactResume, resumedCount: resumed.length, approvalCount: loadApprovals(database).length,
+        workItemIdUnchanged: getWorkItem(runtime, work.id).id === work.id,
+        sourceUnchanged: readFileSync(join(repository, work.sourcePath), "utf8") === sourceBytes,
+        successfulTasksRetained: loadTaskStatesForApproval(database, approval.id).every(([, member]) =>
+          member === "CANDIDATE_DONE" || member === "ALREADY_SATISFIED") } satisfies ApiT05HeldResumeOutput));
     } finally {
       await daemon.stop();
     }
@@ -977,14 +1094,24 @@ const apiT05Stale = async (repository: string, state: string): Promise<void> => 
     writeFileSync(planPath, readFileSync(planPath, "utf8") + "\nExternal PLAN material change.\n");
     const snapshot = (): string => JSON.stringify({
       item: getWorkItem(runtime, work.id), history: loadCandidateReviewEvents(database, approval.id),
+      approvals: loadApprovals(database),
       tasks: loadTaskStatesForApproval(database, approval.id), runs: listRuns(runtime, work.id),
       events: listRuns(runtime, work.id).flatMap((run) => listRunEvents(runtime, run.id)),
+      source: readFileSync(join(repository, work.sourcePath), "utf8"),
+      plan: readFileSync(planPath, "utf8"),
     });
     const before = snapshot();
     const daemon = await openAuthenticatedDaemon(runtime);
     try {
       const path = `/api/work-items/${work.id}/reconcile-authority`;
       const command = { expectedOwner: "PLAN", expectedApprovalId: approval.id, expectedReviewSequence: 2 };
+      const proofLossBeforeStale = await daemon.send("POST",
+        `/api/work-items/${work.id}/approvals/${approval.id}/qa/reanalysis`,
+        { expectedCandidateHash: null, expectedReviewSequence: 2, actor: "human",
+          reason: "CANDIDATE_PROOF_UNAVAILABLE", findingIds: [], owner: "PLAN",
+          rationale: "Attempt to bypass stale signed PLAN with a held proof-loss return" });
+      const proofLossBeforeStaleBody = OrderHttpErrorSchema.parse(await proofLossBeforeStale.json());
+      const proofLossBeforeStaleUnchanged = snapshot() === before;
       const wrongOwner = (await daemon.send("POST", path, { ...command, expectedOwner: "DESIGN" })).status;
       const wrongOwnerUnchanged = snapshot() === before;
       const accepted = (await daemon.send("POST", path, command)).status;
@@ -996,7 +1123,11 @@ const apiT05Stale = async (repository: string, state: string): Promise<void> => 
         event.event.cause.reason === "APPROVAL_STALE" && event.event.to === "PLAN");
       const after = snapshot();
       const duplicate = (await daemon.send("POST", path, command)).status;
-      console.log(JSON.stringify({ wrongOwner, wrongOwnerUnchanged, accepted, stage: current.stage,
+      console.log(JSON.stringify({ proofLossBeforeStaleRefusal: proofLossBeforeStale.status,
+        proofLossBeforeStaleCode: proofLossBeforeStaleBody.code,
+        proofLossBeforeStaleOwner: proofLossBeforeStaleBody.staleAuthorityOwner,
+        proofLossBeforeStaleUnchanged,
+        wrongOwner, wrongOwnerUnchanged, accepted, stage: current.stage,
         status: current.status, retainedHold: history.some((event) => event.id === hold.id), signedReturn,
         successfulTasksRetained: loadTaskStatesForApproval(database, approval.id).every(([, state]) =>
           state === "CANDIDATE_DONE" || state === "ALREADY_SATISFIED"),
@@ -2328,6 +2459,7 @@ type ScenarioName =
   | "orphan-candidate"
   | "api-t05"
   | "api-t05-held"
+  | "api-t05-held-resume"
   | "api-t05-stale"
   | "api-t05-source"
   | "stage-start-visibility"
@@ -2360,6 +2492,8 @@ const main = async (): Promise<void> => {
       return apiT05(requireArg(args, 0), requireArg(args, 1));
     case "api-t05-held":
       return apiT05Held(requireArg(args, 0), requireArg(args, 1));
+    case "api-t05-held-resume":
+      return apiT05HeldResume(requireArg(args, 0), requireArg(args, 1));
     case "api-t05-stale":
       return apiT05Stale(requireArg(args, 0), requireArg(args, 1));
     case "api-t05-source":

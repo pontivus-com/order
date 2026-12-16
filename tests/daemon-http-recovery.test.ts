@@ -19,6 +19,7 @@ import type {
   ApiT04AuthorityOutput,
   ApiT05Output,
   ApiT05HeldOutput,
+  ApiT05HeldResumeOutput,
   ApiT05StaleOutput,
   ApiT05SourceOutput,
   ApiT06Output,
@@ -169,12 +170,30 @@ describe("daemon control plane", () => {
       "api-t05-held", [repository, state], providerEnvironment(createFakeOpenCode("fix"), state),
     );
     expect(output).toEqual({
+      qaResumeRefusals: [404, 409, 409, 409, 409, 409], qaResumeUnchanged: true,
+      changedMemberRefusal: 409, changedMemberUnchanged: true,
+      changedStatusRefusal: 409, changedStatusUnchanged: true,
+      proofLossResumeRefusal: 409, proofLossResumeCode: "CANDIDATE_PROOF_UNAVAILABLE",
+      proofLossResumeUnchanged: true,
       drainRefusal: 409, drainUnchanged: true,
       staleSequenceRefusal: 409, staleSequenceUnchanged: true,
       accepted: 200, stage: "PLAN", status: "ACTIVE",
       retainedHold: true, returned: true, successfulTasksRetained: true,
+      approvalCount: 1, returnEventCount: 1, runCountUnchanged: true,
       duplicate: 409, duplicateUnchanged: true,
     });
+  });
+
+  it("API-T05 exact held QA Resume preserves its one Approval, round and historical hold", async () => {
+    const repository = createRepository();
+    const state = tempDir("order-http-qa-held-resume-");
+    ensureFixtureDist();
+    const output = await runScenario<ApiT05HeldResumeOutput>(
+      "api-t05-held-resume", [repository, state], providerEnvironment(createFakeOpenCode("fix"), state),
+    );
+    expect(output).toEqual({ accepted: 200, retainedHold: true, priorHistoryRetained: true,
+      exactResume: true, resumedCount: 1, approvalCount: 1, workItemIdUnchanged: true,
+      sourceUnchanged: true, successfulTasksRetained: true });
   });
 
   it("API-T05 held Acceptance stale authority reconciles its exact earlier owner", async () => {
@@ -184,7 +203,9 @@ describe("daemon control plane", () => {
     const output = await runScenario<ApiT05StaleOutput>(
       "api-t05-stale", [repository, state], providerEnvironment(createFakeOpenCode("fix"), state),
     );
-    expect(output).toEqual({ wrongOwner: 409, wrongOwnerUnchanged: true, accepted: 200,
+    expect(output).toEqual({ proofLossBeforeStaleRefusal: 409, proofLossBeforeStaleCode: "STALE_AUTHORITY",
+      proofLossBeforeStaleOwner: "PLAN", proofLossBeforeStaleUnchanged: true,
+      wrongOwner: 409, wrongOwnerUnchanged: true, accepted: 200,
       stage: "PLAN", status: "ACTIVE", retainedHold: true, signedReturn: true,
       successfulTasksRetained: true, duplicate: 409, duplicateUnchanged: true });
   });
