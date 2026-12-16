@@ -192,7 +192,9 @@ describe("daemon control plane", () => {
     const output = await runScenario<ApiT05HeldResumeOutput>(
       "api-t05-held-resume", [repository, state], providerEnvironment(createFakeOpenCode("fix"), state),
     );
-    expect(output).toEqual({ accepted: 200, retainedHold: true, priorHistoryRetained: true,
+    expect(output).toEqual({ historicalGet: 200, currentGet: 200, staleGet: 409,
+      foreignGet: 404, malformedGet: 400, readOnly: true,
+      accepted: 200, retainedHold: true, priorHistoryRetained: true,
       exactResume: true, resumedCount: 1, approvalCount: 1, workItemIdUnchanged: true,
       sourceUnchanged: true, successfulTasksRetained: true });
   });

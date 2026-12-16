@@ -185,6 +185,12 @@ export type ApiT05HeldOutput = {
 };
 
 export type ApiT05HeldResumeOutput = {
+  historicalGet: number;
+  currentGet: number;
+  staleGet: number;
+  foreignGet: number;
+  malformedGet: number;
+  readOnly: boolean;
   accepted: number;
   retainedHold: boolean;
   priorHistoryRetained: boolean;
@@ -1059,6 +1065,23 @@ const apiT05HeldResume = async (repository: string, state: string): Promise<void
       roundEventId: fixture.openedEventId, holdEventId: hold.id };
     const daemon = await openAuthenticatedDaemon(runtime);
     try {
+      const qaPath = `/api/work-items/${work.id}/approvals/${approval.id}/qa-events`;
+      const readSnapshot = (): string => JSON.stringify({
+        workItem: getWorkItem(runtime, work.id),
+        history: loadCandidateReviewEvents(database, approval.id),
+        tasks: loadTaskStatesForApproval(database, approval.id),
+        runs: listRuns(runtime, work.id),
+        events: listRuns(runtime, work.id).flatMap((run) => listRunEvents(runtime, run.id)),
+      });
+      const beforeReads = readSnapshot();
+      const historical = await daemon.send("GET", qaPath);
+      const current = await daemon.send("GET", qaPath + "?expectedReviewSequence=2");
+      const stale = await daemon.send("GET", qaPath + "?expectedReviewSequence=1");
+      const foreign = await daemon.send("GET", `/api/work-items/${work.id}/approvals/${newApprovalId()}/qa-events`);
+      const malformed = await daemon.send("GET", qaPath + "?expectedReviewSequence=02");
+      const readOnly = readSnapshot() === beforeReads &&
+        JSON.stringify(await historical.json()) === JSON.stringify(previous) &&
+        JSON.stringify(await current.json()) === JSON.stringify(previous);
       const accepted = (await daemon.send("POST", `/api/work-items/${work.id}/resume`, command)).status;
       const history = loadCandidateReviewEvents(database, approval.id);
       const resumed = history.filter((event) => event.event.tag === "VERIFICATION_RESUMED");
@@ -1067,7 +1090,8 @@ const apiT05HeldResume = async (repository: string, state: string): Promise<void
         exact.sequence === 3 && exact.approvalId === approval.id && exact.actor === null &&
         exact.event.roundEventId === fixture.openedEventId &&
         exact.event.candidateHash === fixture.candidateHash && exact.event.holdEventId === hold.id;
-      console.log(JSON.stringify({ accepted,
+      console.log(JSON.stringify({ historicalGet: historical.status, currentGet: current.status,
+        staleGet: stale.status, foreignGet: foreign.status, malformedGet: malformed.status, readOnly, accepted,
         retainedHold: history.some((event) => event.id === hold.id && event.event.tag === "VERIFICATION_HELD"),
         priorHistoryRetained: JSON.stringify(history.slice(0, previous.length)) === JSON.stringify(previous),
         exactResume, resumedCount: resumed.length, approvalCount: loadApprovals(database).length,
