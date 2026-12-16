@@ -12,6 +12,7 @@ import { z } from "zod";
 
 import {
   AgentInstructionsConfigV3Schema,
+  ProviderDiagnosticRecordSchema,
   RunSchema,
   ProjectIdSchema,
   ProjectWorkflowSettingsSchema,
@@ -34,6 +35,7 @@ import {
   stopCoordinatorScheduler,
 } from "../../src/daemon/coordinator.ts";
 import { recordInstructionBinding } from "../../src/daemon/instruction-binding.ts";
+import { readReferencedEvidence } from "../../src/daemon/run-evidence.ts";
 import { stageCompletionOutcomes } from "../../src/daemon/stage-prompt.ts";
 import { adoptArtifactProposalUnlocked } from "../../src/daemon/proposal-publication.ts";
 import { submitStageDecisionUnlocked } from "../../src/daemon/stage-settlement.ts";
@@ -185,6 +187,35 @@ const PostLinkedRecoverySchema = z.strictObject({
   falseCompletion: z.boolean(),
 });
 export type PostLinkedRecoveryOutput = z.infer<typeof PostLinkedRecoverySchema>;
+
+const TerminalPrecommitCrashMarkerSchema = z.strictObject({
+  workItemId: z.string(),
+  acceptedDecisionId: z.string(),
+  predecessorRunId: z.string(),
+  linkedRunId: z.string(),
+  adoptedArtifactRefId: z.string(),
+  targetPath: z.string(),
+});
+
+const TerminalPrecommitRecoverySchema = z.strictObject({
+  beforeStage: z.string(),
+  beforeStatus: z.string(),
+  classifiedStatus: z.string(),
+  classifiedReason: z.string().nullable(),
+  afterStage: z.string(),
+  acceptedCount: z.number().int(),
+  adoptedCount: z.number().int(),
+  linkedCount: z.number().int(),
+  completionCount: z.number().int(),
+  conformanceCount: z.number().int(),
+  entryCount: z.number().int(),
+  repeatEntryCount: z.number().int(),
+  successorCount: z.number().int(),
+  repeatSuccessorCount: z.number().int(),
+  entryPending: z.boolean(),
+  independentStartRefused: z.boolean(),
+});
+export type TerminalPrecommitRecoveryOutput = z.infer<typeof TerminalPrecommitRecoverySchema>;
 
 const TerminalSettlementSchema = z.strictObject({
   acceptedDecisionId: z.string(),
@@ -656,7 +687,7 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
           } : undefined,
         )
       : await submitStageDecisionUnlocked(runtime, work.id, command, async () => null);
-    if (args[5] === "settlement-restart") {
+    if (args[5] === "settlement-restart" || args[5] === "terminal-precommit-crash") {
       const adopted = listRunEvents(runtime, draft.runId).find(
         (event) =>
           event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
@@ -666,6 +697,72 @@ const acceptLinkedScenario = async (args: ScenarioArgs): Promise<void> => {
       if (adopted?.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
         adopted.event.adoptedArtifactRefId === null)
         throw new TypeError("settlement requires the exact committed adopted output");
+      if (args[5] === "terminal-precommit-crash") {
+        const linked = listRuns(runtime, work.id).find((member) =>
+          listRunEvents(runtime, member.id).some((event) => event.event.tag === "STAGE_STARTED" &&
+            "acceptedDecisionEventId" in event.event && event.event.acceptedDecisionEventId === recorded.id));
+        if (linked === undefined) throw new TypeError("accepted settlement lacks linked conformance Run");
+        const marker = TerminalPrecommitCrashMarkerSchema.parse({
+          workItemId: work.id,
+          acceptedDecisionId: recorded.id,
+          predecessorRunId: run.id,
+          linkedRunId: linked.id,
+          adoptedArtifactRefId: adopted.event.adoptedArtifactRefId,
+          targetPath: target,
+        });
+        const originalQuery = database.query.bind(database);
+        let fired = false;
+        Error.stackTraceLimit = 50;
+        database.query = ((statement: string) => {
+          const stack = new Error().stack ?? "";
+          if (!fired && stack.includes("at assertOwner") &&
+            stack.includes("/src/daemon/stage-settlement.ts:") && !stack.includes("withTransaction")) {
+            fired = true;
+            try {
+              assert.equal(database.inTransaction, false, "terminal interruption entered a SQLite transaction");
+              const cold = openOrderDatabase(state);
+              try {
+                const observer = createCoordinatorRuntime(cold, state, process.env, runtime.config);
+                const members = listRuns(observer, work.id);
+                const history = members.flatMap((member) => listRunEvents(observer, member.id));
+                const accepted = history.filter((event) => event.event.tag === "STAGE_DECISION_RECORDED" &&
+                  event.event.decision.tag === "ACCEPT");
+                const adoptedEvents = history.filter((event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+                  event.event.disposition === "ADOPTED" &&
+                  event.event.adoptedArtifactRefId === marker.adoptedArtifactRefId);
+                assert.equal(accepted.length, 1);
+                assert.equal(accepted[0]?.id, marker.acceptedDecisionId);
+                assert.equal(adoptedEvents.length, 1);
+                assert.equal(loadArtifact(cold, marker.adoptedArtifactRefId).id, marker.adoptedArtifactRefId);
+                assert.equal(members.length, 3);
+                assert.equal(members.filter((member) => member.id === linked.id).length, 1);
+                assert.equal(getRun(observer, linked.id).status, "RUNNING");
+                assert.equal(getWorkItem(observer, work.id).stage, "R1");
+                assert.equal(history.filter((event) => event.event.tag === "STAGE_COMPLETED" ||
+                  event.event.tag === "CONFORMANCE_PASSED" ||
+                  event.event.tag === "STAGE_ENTRY_RECORDED").length, 0);
+                const diagnosticRef = listRunEvents(observer, linked.id).flatMap((event) =>
+                  event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED" ? event.event.evidence : []).findLast((ref) =>
+                    ref.relativePath.endsWith("/diagnostic.json"));
+                if (diagnosticRef === undefined) throw new TypeError("terminal provider diagnostic is missing");
+                const diagnostic = ProviderDiagnosticRecordSchema.parse(JSON.parse(new TextDecoder().decode(
+                  readReferencedEvidence(observer, linked.id, diagnosticRef.relativePath))));
+                assert.equal(diagnostic.outcome, "SUCCEEDED");
+                assert.equal(existsSync(join(dirname(binary), "provider-started")), true);
+                assert.equal(readFileSync(join(repository, target), "utf8"), "# R1 accepted\n");
+                writeFileSync(join(state, "terminal-precommit-crash.json"), JSON.stringify(marker));
+              } finally {
+                cold.close();
+              }
+              process.kill(process.pid, "SIGKILL");
+            } catch (error) {
+              console.error(error);
+              process.exit(2);
+            }
+          }
+          return originalQuery(statement);
+        }) as typeof database.query;
+      }
       // The real provider is paused at its productive prompt until the exact
       // adopted ArtifactRef is known. The production settlement and wake
       // paths remain unchanged.
@@ -1251,6 +1348,127 @@ const postLinkedRecoveryScenario = async (args: ScenarioArgs): Promise<void> => 
   }
 };
 
+const terminalPrecommitRecoveryScenario = async (args: ScenarioArgs): Promise<void> => {
+  const repository = requireArg(args, 0);
+  const state = requireArg(args, 1);
+  const binary = requireArg(args, 2);
+  const marker = TerminalPrecommitCrashMarkerSchema.parse(
+    JSON.parse(readFileSync(join(state, "terminal-precommit-crash.json"), "utf8")),
+  );
+  process.env.PONTIVUS_ORDER_STATE_ROOT = state;
+  process.env.PONTIVUS_ORDER_OPENCODE_BIN = binary;
+  const database = openOrderDatabase(state);
+  const runtime = createCoordinatorRuntime(database, state, process.env, readOrderConfig(state));
+  try {
+    const beforeStage = getWorkItem(runtime, marker.workItemId).stage;
+    const beforeStatus = getRun(runtime, marker.linkedRunId).status;
+    assert.equal(beforeStage, "R1");
+    assert.equal(beforeStatus, "RUNNING");
+    await recoverInterruptedRuns(runtime);
+    const classified = getRun(runtime, marker.linkedRunId);
+    assert.equal(classified.status, "FAILED");
+    assert.equal(classified.terminalClassification, "COORDINATOR_INTERRUPTED");
+    const snapshot = () => {
+      const owner = getWorkItem(runtime, marker.workItemId);
+      const runs = listRuns(runtime, marker.workItemId);
+      const history = runs.flatMap((member) => listRunEvents(runtime, member.id));
+      return { owner, runs, history, bytes: readFileSync(join(repository, marker.targetPath), "utf8") };
+    };
+    const classifiedSnapshot = snapshot();
+    assert.equal(classifiedSnapshot.history.filter((event) => event.event.tag === "STAGE_COMPLETED" ||
+      event.event.tag === "CONFORMANCE_PASSED" || event.event.tag === "STAGE_ENTRY_RECORDED").length, 0);
+    let independentStartRefused = false;
+    try {
+      await startStageRun(runtime, marker.workItemId, "INTERACTIVE");
+    } catch {
+      independentStartRefused = true;
+      assert.deepEqual(snapshot(), classifiedSnapshot);
+    }
+    assert.equal(independentStartRefused, true, "interrupted ACCEPT admitted independent Research Start");
+    const retry = await startStageRun(runtime, marker.workItemId, {
+      mode: "INTERACTIVE",
+      continueFromRunId: marker.linkedRunId,
+      expectedAdoptedArtifactRefId: marker.adoptedArtifactRefId,
+    });
+    const retryStart = listRunEvents(runtime, retry.id).find((event) => event.event.tag === "STAGE_STARTED");
+    assert.equal(retryStart?.event.tag, "STAGE_STARTED");
+    if (retryStart?.event.tag !== "STAGE_STARTED") throw new TypeError("exact retry has no Start");
+    assert.equal(retryStart.event.continuedFromRunId, marker.linkedRunId);
+    assert.ok("acceptedDecisionEventId" in retryStart.event);
+    assert.equal(retryStart.event.acceptedDecisionEventId, marker.acceptedDecisionId);
+    await Promise.all([...runtime.stageTurnTasks.values()]);
+    const settled = snapshot();
+    const terminal = listRunEvents(runtime, retry.id);
+    const completion = terminal.find((event) => event.event.tag === "STAGE_COMPLETED");
+    const conformance = terminal.find((event) => event.event.tag === "CONFORMANCE_PASSED");
+    const entry = terminal.find((event) => event.event.tag === "STAGE_ENTRY_RECORDED" &&
+      event.event.cause.tag === "CONFORMANCE");
+    assert.equal(completion?.event.tag, "STAGE_COMPLETED");
+    assert.equal(conformance?.event.tag, "CONFORMANCE_PASSED");
+    assert.equal(entry?.event.tag, "STAGE_ENTRY_RECORDED");
+    if (entry?.event.tag !== "STAGE_ENTRY_RECORDED" || entry.event.cause.tag !== "CONFORMANCE")
+      throw new TypeError("successful retry lacks exact conformance entry");
+    assert.equal(entry.event.cause.completionEventId, completion?.id);
+    assert.equal(entry.event.cause.conformanceEventId, conformance?.id);
+    assert.equal(getRun(runtime, retry.id).status, "COMPLETED");
+    assert.equal(settled.owner.stage, "R2");
+    assert.equal(listRunEvents(runtime, marker.linkedRunId).some((event) =>
+      event.event.tag === "STAGE_COMPLETED" || event.event.tag === "CONFORMANCE_PASSED"), false);
+    await runCoordinatorTick(runtime);
+    const after = snapshot();
+    const successors = (history: readonly RunEvent[]) => history.filter((event) =>
+      event.event.tag === "STAGE_STARTED" &&
+      "entryEventId" in event.event && event.event.entryEventId === entry.id && event.event.initialEntry === true);
+    const firstSuccessors = successors(after.history);
+    const firstEntries = after.history.filter((event) => event.event.tag === "STAGE_ENTRY_RECORDED" &&
+      event.event.cause.tag === "CONFORMANCE");
+    assert.equal(firstEntries.length, 1);
+    assert.ok(firstSuccessors.length <= 1);
+    await runCoordinatorTick(runtime);
+    const repeated = snapshot();
+    assert.equal(successors(repeated.history).length, firstSuccessors.length);
+    assert.equal(repeated.runs.length, 4 + successors(repeated.history).length);
+    if (firstSuccessors.length === 0) assert.equal(pendingStageEntry(runtime, repeated.owner)?.id, entry.id);
+    const linked = repeated.history.filter((event) => event.event.tag === "STAGE_STARTED" &&
+      "acceptedDecisionEventId" in event.event && event.event.acceptedDecisionEventId === marker.acceptedDecisionId);
+    assert.equal(linked.length, 2);
+    assert.equal(repeated.history.filter((event) => event.event.tag === "STAGE_DECISION_RECORDED" &&
+      event.event.decision.tag === "ACCEPT").length, 1);
+    assert.equal(repeated.history.filter((event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+      event.event.disposition === "ADOPTED" && event.event.adoptedArtifactRefId === marker.adoptedArtifactRefId).length, 1);
+    assert.equal(repeated.history.filter((event) => event.event.tag === "STAGE_COMPLETED").length, 1);
+    assert.equal(repeated.history.filter((event) => event.event.tag === "CONFORMANCE_PASSED").length, 1);
+    assert.equal(repeated.history.filter((event) => event.event.tag === "STAGE_ENTRY_RECORDED" &&
+      event.event.cause.tag === "CONFORMANCE").length, 1);
+    assert.equal(repeated.owner.stage, "R2");
+    assert.equal(repeated.bytes, "# R1 accepted\n");
+    console.log(JSON.stringify(TerminalPrecommitRecoverySchema.parse({
+      beforeStage,
+      beforeStatus,
+      classifiedStatus: classified.status,
+      classifiedReason: classified.terminalClassification,
+      afterStage: repeated.owner.stage,
+      acceptedCount: repeated.history.filter((event) => event.event.tag === "STAGE_DECISION_RECORDED" &&
+        event.event.decision.tag === "ACCEPT").length,
+      adoptedCount: repeated.history.filter((event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+        event.event.disposition === "ADOPTED" && event.event.adoptedArtifactRefId === marker.adoptedArtifactRefId).length,
+      linkedCount: linked.length,
+      completionCount: repeated.history.filter((event) => event.event.tag === "STAGE_COMPLETED").length,
+      conformanceCount: repeated.history.filter((event) => event.event.tag === "CONFORMANCE_PASSED").length,
+      entryCount: firstEntries.length,
+      repeatEntryCount: repeated.history.filter((event) => event.event.tag === "STAGE_ENTRY_RECORDED" &&
+        event.event.cause.tag === "CONFORMANCE").length,
+      successorCount: firstSuccessors.length,
+      repeatSuccessorCount: successors(repeated.history).length,
+      entryPending: pendingStageEntry(runtime, repeated.owner)?.id === entry.id,
+      independentStartRefused,
+    })));
+  } finally {
+    await stopCoordinatorScheduler(runtime);
+    database.close();
+  }
+};
+
 const returnScenario = async (args: ScenarioArgs): Promise<void> => {
   const repository = requireArg(args, 0);
   const state = requireArg(args, 1);
@@ -1551,7 +1769,7 @@ const apiT03Scenario = async (args: ScenarioArgs): Promise<void> => {
   }
 };
 
-type ScenarioName = "accept-linked" | "post-linked-recovery" | "reject-negative-r1" | "return" | "api-t03";
+type ScenarioName = "accept-linked" | "post-linked-recovery" | "terminal-precommit-recovery" | "reject-negative-r1" | "return" | "api-t03";
 
 const main = async (): Promise<void> => {
   const name = process.argv[2];
@@ -1563,6 +1781,9 @@ const main = async (): Promise<void> => {
       return;
     case "post-linked-recovery":
       await postLinkedRecoveryScenario(args);
+      return;
+    case "terminal-precommit-recovery":
+      await terminalPrecommitRecoveryScenario(args);
       return;
     case "return":
       await returnScenario(args);

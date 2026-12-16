@@ -23,13 +23,14 @@ import type {
   ShutdownAcceptedOutput,
   HumanLedR1Refusal,
   PostLinkedRecoveryOutput,
+  TerminalPrecommitRecoveryOutput,
   ReturnScenarioOutput,
 } from "./s9-daemon-decision-scenarios.ts";
 
 registerDaemonCleanup();
 
 const scenarioModule = "tests/core/s9-daemon-decision-scenarios.ts";
-type ScenarioName = "accept-linked" | "post-linked-recovery" | "reject-negative-r1" | "return" | "api-t03";
+type ScenarioName = "accept-linked" | "post-linked-recovery" | "terminal-precommit-recovery" | "reject-negative-r1" | "return" | "api-t03";
 
 const runScenario = <T>(
   name: ScenarioName,
@@ -121,6 +122,44 @@ describe("§9 operator stage decision at the daemon owner", () => {
 });
 
 describe("§9 terminal conformance settlement and restart-safe stage advancement", () => {
+  it("recovers one ACCEPT after a real terminal provider turn crashes before atomic R1 settlement", () => {
+    const repository = createRepository();
+    const state = tempDir("order-s9-terminal-precommit-crash-");
+    ensureFixtureDist();
+    const binary = createFakeOpenCode("stage-accepted-settlement");
+    const environment = providerEnvironment(binary, state);
+    const crashed = spawnSync(
+      "bun",
+      [scenarioModule, "accept-linked", repository, state, binary, "change-v1", "CONFIRMED", "terminal-precommit-crash"],
+      { cwd: process.cwd(), encoding: "utf8", env: { ...process.env, ...environment } },
+    );
+    expect(crashed.signal, crashed.stderr || crashed.stdout).toBe("SIGKILL");
+    expect(crashed.status).toBeNull();
+    const output = runScenario<TerminalPrecommitRecoveryOutput>(
+      "terminal-precommit-recovery",
+      [repository, state, binary],
+      environment,
+    );
+    expect(output).toMatchObject({
+      beforeStage: "R1",
+      beforeStatus: "RUNNING",
+      classifiedStatus: "FAILED",
+      classifiedReason: "COORDINATOR_INTERRUPTED",
+      afterStage: "R2",
+      acceptedCount: 1,
+      adoptedCount: 1,
+      linkedCount: 2,
+      completionCount: 1,
+      conformanceCount: 1,
+      entryCount: 1,
+      repeatEntryCount: 1,
+      independentStartRefused: true,
+    });
+    expect(output.successorCount).toBeLessThanOrEqual(1);
+    expect(output.repeatSuccessorCount).toBe(output.successorCount);
+    expect(output.entryPending).toBe(output.repeatSuccessorCount === 0);
+  });
+
   it("commits accepted R1 completion, conformance and R2 entry together and admits only one successor after restart", () => {
     const repository = createRepository();
     const state = tempDir("order-s9-accepted-settlement-");
