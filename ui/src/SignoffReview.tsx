@@ -212,11 +212,13 @@ export const SignoffReview = ({
         ? "No exact package observation is available."
         : !signoffPackageIsAdmitted(workItem, selection.packageHash, packageValue.packageHash)
           ? "The selected package identity changed."
-          : artifacts.length === 0
-            ? "The exact package closure is unavailable."
+          : packageError !== null
+            ? "Current package observation failed."
             : artifactsError !== null
               ? "Package artifact proof failed."
-              : null;
+              : artifacts.length === 0
+                ? "The exact package closure is unavailable."
+                : null;
   const signoff = useMutation({
     mutationFn: () => {
       if (

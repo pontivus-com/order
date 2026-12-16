@@ -56,29 +56,42 @@ const decodeCanonicalMarkdown = (bytes: Uint8Array): string | null => {
   }
 };
 
-// The typed Run verdict owns the Review verdict. Keep every remaining
-// governed section rather than selecting findings by a title whitelist.
+// The typed Run owns the verdict. Project only the governed findings into the
+// Findings section; the complete document stays available through its resource.
 const readinessFindingsMarkdown = (markdown: string): string | null => {
   const selected: string[] = [];
-  let excludedHeadingLevel: number | null = null;
+  let findingsHeadingLevel: number | null = null;
   let fence: string | null = null;
   for (const line of markdown.split("\n")) {
     const fenceMatch = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1] ?? null;
     if (fenceMatch !== null) {
       if (fence === null) fence = fenceMatch;
       else if (fence[0] === fenceMatch[0] && fenceMatch.length >= fence.length) fence = null;
-      if (excludedHeadingLevel === null) selected.push(line);
+      if (findingsHeadingLevel !== null) selected.push(line);
       continue;
     }
     const heading = fence === null ? /^(#{1,6})\s+(.+?)\s*$/.exec(line) : null;
     if (heading !== null) {
-      const level = heading[1]?.length;
+      const level = heading[1]!.length;
       const label = heading[2]?.trim().toLowerCase();
-      if (excludedHeadingLevel !== null && level > excludedHeadingLevel) continue;
-      excludedHeadingLevel = label === "readiness verdict" || label === "verdict" ? level : null;
-      if (excludedHeadingLevel !== null || level === 1) continue;
+      if (findingsHeadingLevel !== null && level > findingsHeadingLevel) {
+        selected.push(line);
+        continue;
+      }
+      findingsHeadingLevel =
+        level >= 2 &&
+        (label === "adversarial findings" ||
+          label === "adversarial r3 evaluation" ||
+          label === "exact defective layer/return stage when not ready" ||
+          label === "findings and return owner")
+          ? level
+          : null;
+      if (findingsHeadingLevel !== null && label === "exact defective layer/return stage when not ready") {
+        selected.push("**Defective owner and return stage**");
+      }
+      continue;
     }
-    if (excludedHeadingLevel === null) selected.push(line);
+    if (findingsHeadingLevel !== null) selected.push(line);
   }
   const value = selected.join("\n").trim();
   return value.length === 0 ? null : value;
@@ -309,6 +322,11 @@ export const ReadinessWorkspace = ({
     enabled: matchingApproval !== null,
     retry: false,
   });
+  // The prospective hash belongs only to the latest R3 attempt at the
+  // current sign-off stage. Earlier selected attempts use their exact signed
+  // Approval membership, even while a newer package is awaiting sign-off.
+  const currentProspectiveReview =
+    workItem.stage === "AWAITING_SIGNOFF" && selectedRun !== null && selectedRun.id === latestRun?.id;
   // Before any review has established a verdict, current upstream documents
   // are inspection inputs, not a claim about a reviewed dependency closure.
   const beforeReview = workItem.stage === "R3" && latestRun === null;
@@ -320,18 +338,19 @@ export const ReadinessWorkspace = ({
       )
     : readinessArtifact === null
       ? null
-      : ((prospectiveHash !== null && prospectiveClosureQuery.isSuccess && !prospectiveClosureQuery.isFetching
+      : currentProspectiveReview
+        ? prospectiveHash !== null && prospectiveClosureQuery.isSuccess && !prospectiveClosureQuery.isFetching
           ? exactReadinessPackageDocuments(readinessArtifact, prospectiveClosureQuery.data)
-          : null) ??
-        (matchingApproval !== null && signedClosureQuery.isSuccess && !signedClosureQuery.isFetching
+          : null
+        : matchingApproval !== null && signedClosureQuery.isSuccess && !signedClosureQuery.isFetching
           ? exactReadinessPackageDocuments(readinessArtifact, signedClosureQuery.data)
-          : null));
+          : null;
   const packagePending =
     readinessArtifact !== null &&
     (approvalHistoryQuery.isFetching ||
-      (workItem.stage === "AWAITING_SIGNOFF" && prospectivePackageQuery.isFetching) ||
-      (prospectiveHash !== null && prospectiveClosureQuery.isFetching) ||
-      (matchingApproval !== null && signedClosureQuery.isFetching));
+      (currentProspectiveReview
+        ? prospectivePackageQuery.isFetching || (prospectiveHash !== null && prospectiveClosureQuery.isFetching)
+        : matchingApproval !== null && signedClosureQuery.isFetching));
 
   const selectedSupportingArtifact =
     material.kind === "SUPPORTING_DOCUMENT"
