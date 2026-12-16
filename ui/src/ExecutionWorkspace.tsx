@@ -1,5 +1,5 @@
 import { type UseQueryResult, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { executionTaskRuns } from "../../src/core/canonical";
 import type {
   Approval,
@@ -100,11 +100,15 @@ const runTone = (run: Run): "danger" | "warning" | "success" | "info" | "neutral
           : "neutral";
 
 const latestValidationEvent = (events: readonly RunEvent[], stage: ValidationStage): RunEvent | null =>
-  events.findLast(
-    (event) =>
+  events.reduce<RunEvent | null>(
+    (latest, event) =>
       (event.event.tag === "VALIDATION_PASSED" || event.event.tag === "VALIDATION_FAILED") &&
-      event.event.stage === stage,
-  ) ?? null;
+      event.event.stage === stage &&
+      (latest === null || event.sequence > latest.sequence)
+        ? event
+        : latest,
+    null,
+  );
 
 const validationRows = (events: readonly RunEvent[], stages: readonly ValidationStage[]) =>
   stages.map((stage) => {
@@ -192,18 +196,9 @@ const ValidationSummary = ({
   );
 };
 
-const values = (items: readonly string[]): ReactNode =>
-  items.length === 0 ? (
-    "None"
-  ) : (
-    <ul>
-      {items.map((item, index) => (
-        <li key={index}>
-          <code>{item}</code>
-        </li>
-      ))}
-    </ul>
-  );
+const contractResources = (items: readonly string[]) => (
+  <WorkbenchResourceList items={items.map((item, index) => ({ id: `${index}-${item}`, label: item }))} empty="None" />
+);
 
 const TaskContract = ({ task }: Readonly<{ task: ExecutionTask }>) => (
   <WorkbenchSection
@@ -212,7 +207,7 @@ const TaskContract = ({ task }: Readonly<{ task: ExecutionTask }>) => (
       <>
         <WorkbenchFacts
           label="Authorized scope"
-          items={[{ id: "scope", label: "Authorized scope", value: values(task.scope), emphasis: "strong" }]}
+          items={[{ id: "scope", label: "Authorized scope", value: contractResources(task.scope), emphasis: "strong" }]}
         />
         <WorkbenchDisclosure
           label="Signed task details"
@@ -220,13 +215,13 @@ const TaskContract = ({ task }: Readonly<{ task: ExecutionTask }>) => (
             <WorkbenchFacts
               label="Signed task contract"
               items={[
-                { id: "exclusions", label: "Exclusions", value: values(task.exclusions) },
-                { id: "acceptance", label: "Acceptance", value: values(task.acceptanceRefs) },
-                { id: "authority", label: "Authority", value: values(task.authorityRefs) },
-                { id: "concerns", label: "Concerns", value: values(task.concernIds) },
-                { id: "gates", label: "Gates", value: values(task.gateIds) },
-                { id: "dependencies", label: "Dependencies", value: values(task.dependsOn) },
-                { id: "forecast", label: "Change surface forecast", value: values(task.changeSurface) },
+                { id: "exclusions", label: "Exclusions", value: contractResources(task.exclusions) },
+                { id: "acceptance", label: "Acceptance", value: contractResources(task.acceptanceRefs) },
+                { id: "authority", label: "Authority", value: contractResources(task.authorityRefs) },
+                { id: "concerns", label: "Concerns", value: contractResources(task.concernIds) },
+                { id: "gates", label: "Gates", value: contractResources(task.gateIds) },
+                { id: "dependencies", label: "Dependencies", value: contractResources(task.dependsOn) },
+                { id: "forecast", label: "Change surface forecast", value: contractResources(task.changeSurface) },
               ]}
             />
           }
@@ -291,8 +286,8 @@ export const ExecutionWorkspace = ({
 }>) => {
   const queryClient = useQueryClient();
 
-  // deriveExecutionOwner is the current-attention/default selector only; it
-  // must not hide or retarget any other task's own observation or control.
+  // Current attention and commands follow the canonical execution owner;
+  // task and attempt selection only changes the inspected detail.
   const currentOwnerTask =
     executionOwner.tag === "NONE" ? null : (tasks.find((task) => task.id === executionOwner.taskId) ?? null);
   const taskStates = deriveExecutionTaskStates(tasks, runs);
@@ -314,10 +309,13 @@ export const ExecutionWorkspace = ({
     material.kind === "EXECUTION_TASK" && material.runId !== null
       ? materialRun
       : (materialRun ?? activeTaskRun ?? latestSelectedTaskRun ?? null);
+  const attentionTask = currentOwnerTask;
+  const attentionState = attentionTask === null ? null : (stateByTaskId.get(attentionTask.id) ?? null);
+  const attentionRuns = attentionTask === null ? [] : executionTaskRuns(attentionTask.id, runs);
+  const latestAttentionRun = attentionRuns.at(-1) ?? null;
+  const activeAttentionRun = attentionRuns.find((run) => runIsActive(run)) ?? null;
 
-  const selectedTaskIdRef = useRef<ExecutionTaskId | null>(selectedTask?.id ?? null);
   const selectedRunIdRef = useRef<RunId | null>(selectedRun?.id ?? null);
-  selectedTaskIdRef.current = selectedTask?.id ?? null;
   selectedRunIdRef.current = selectedRun?.id ?? null;
 
   useEffect(() => {
@@ -371,12 +369,12 @@ export const ExecutionWorkspace = ({
 
   const cancel = useMutation({
     mutationFn: (runId: RunId) => {
-      if (!canCancel || activeTaskRun?.id !== runId) throw new TypeError("current task Cancel is not admitted");
+      if (!canCancel || activeAttentionRun?.id !== runId) throw new TypeError("current task Cancel is not admitted");
       return api.cancelRun(runId);
     },
     onSuccess: invalidate,
     onError: (error, runId) => {
-      if (selectedRunIdRef.current !== runId) return;
+      if (runs.find((run) => run.id === runId)?.executionTaskId !== attentionTask?.id) return;
       void reportError(error);
     },
   });
@@ -384,18 +382,18 @@ export const ExecutionWorkspace = ({
     mutationFn: (taskId: ExecutionTaskId) => {
       if (
         !canResume ||
-        selectedTask?.id !== taskId ||
+        attentionTask?.id !== taskId ||
         currentApprovalId === null ||
-        latestSelectedTaskRun === null ||
-        latestSelectedTaskRun.executionTaskId !== taskId
+        latestAttentionRun === null ||
+        latestAttentionRun.executionTaskId !== taskId
       ) {
         throw new TypeError("exact Resume predecessor required");
       }
-      return api.resumeExecutionTask(workItem.id, taskId, currentApprovalId, latestSelectedTaskRun.id);
+      return api.resumeExecutionTask(workItem.id, taskId, currentApprovalId, latestAttentionRun.id);
     },
     onSuccess: invalidate,
     onError: (error, taskId) => {
-      if (selectedTaskIdRef.current !== taskId) return;
+      if (attentionTask?.id !== taskId) return;
       void reportError(error);
     },
   });
@@ -404,35 +402,43 @@ export const ExecutionWorkspace = ({
     workItem.stage === "EXECUTION" &&
     currentApprovalId !== null &&
     selectedApprovalId === currentApprovalId &&
-    selectedTask?.approvalId === currentApprovalId &&
+    attentionTask?.approvalId === currentApprovalId &&
     !statePending &&
-    stateError === null &&
-    selectedRun?.id === latestSelectedTaskRun?.id;
+    stateError === null;
   // Signed tasks are admitted by the scheduler automatically. There is no
   // browser Start action; only genuine blocked-task Resume remains a human
   // recovery route.
   const actionKind: ExecutionTaskAction | null =
-    !observationReady || selectedTask === null
+    !observationReady || attentionTask === null
       ? null
-      : executionTaskActionIsAdmitted(workItem, selectedTask, "RESUME", latestSelectedTaskRun, activeTaskRun !== null)
+      : executionTaskActionIsAdmitted(
+            workItem,
+            attentionTask,
+            "RESUME",
+            latestAttentionRun,
+            activeAttentionRun !== null,
+          )
         ? "RESUME"
         : null;
-  const sequence = runEvents.filter((event) => event.runId === latestSelectedTaskRun?.id).at(-1)?.sequence ?? 0;
-  const selectedEligibility = useQuery({
+  const sequence = runEvents.reduce(
+    (latest, event) => (event.runId === latestAttentionRun?.id ? Math.max(latest, event.sequence) : latest),
+    0,
+  );
+  const currentEligibility = useQuery({
     queryKey: workbenchQueryKeys.taskAction(
       workItem.id,
-      selectedTask,
+      attentionTask,
       actionKind,
-      latestSelectedTaskRun?.id ?? null,
+      latestAttentionRun?.id ?? null,
       sequence,
     ),
     queryFn: () => {
-      if (selectedTask === null || actionKind === null) throw new TypeError("exact task action required");
+      if (attentionTask === null || actionKind === null) throw new TypeError("exact task action required");
       return api.observeExecutionTaskActionEligibility(
         workItem.id,
-        selectedTask,
+        attentionTask,
         actionKind,
-        latestSelectedTaskRun?.id ?? null,
+        latestAttentionRun?.id ?? null,
         sequence,
       );
     },
@@ -442,32 +448,32 @@ export const ExecutionWorkspace = ({
   const exhaustedEligibility = useQuery({
     queryKey: workbenchQueryKeys.taskAction(
       workItem.id,
-      selectedTask,
+      attentionTask,
       "RETURN_EXHAUSTED",
-      latestSelectedTaskRun?.id ?? null,
+      latestAttentionRun?.id ?? null,
       sequence,
     ),
     queryFn: () => {
-      if (selectedTask === null || latestSelectedTaskRun === null)
+      if (attentionTask === null || latestAttentionRun === null)
         throw new TypeError("exact exhausted predecessor required");
       return api.observeExecutionTaskActionEligibility(
         workItem.id,
-        selectedTask,
+        attentionTask,
         "RETURN_EXHAUSTED",
-        latestSelectedTaskRun.id,
+        latestAttentionRun.id,
         sequence,
       );
     },
     enabled:
       observationReady &&
       !mutationsDisabled &&
-      selectedTask !== null &&
+      attentionTask !== null &&
       executionTaskActionIsAdmitted(
         workItem,
-        selectedTask,
+        attentionTask,
         "RETURN_EXHAUSTED",
-        latestSelectedTaskRun,
-        activeTaskRun !== null,
+        latestAttentionRun,
+        activeAttentionRun !== null,
       ),
     retry: false,
   });
@@ -479,70 +485,70 @@ export const ExecutionWorkspace = ({
     onSuccess: invalidate,
     onError: reportError,
   });
-  const runningEligibility = selectedTask === null ? undefined : runningActionObservations.get(selectedTask.id);
+  const runningEligibility = attentionTask === null ? undefined : runningActionObservations.get(attentionTask.id);
   const refreshDegraded = connectivityNoticeRequired(
     retainedRefreshFailureCount(
       eventsQuery,
-      selectedEligibility,
+      currentEligibility,
       exhaustedEligibility,
       ...[...runningActionObservations.values()],
     ),
   );
   const admitted =
-    observationReady && !mutationsDisabled && selectedEligibility.isSuccess && !selectedEligibility.isFetching;
+    observationReady && !mutationsDisabled && currentEligibility.isSuccess && !currentEligibility.isFetching;
   const canResume = admitted && actionKind === "RESUME";
   const canCancel =
     observationReady &&
     !mutationsDisabled &&
-    selectedTask !== null &&
-    executionTaskActionIsAdmitted(workItem, selectedTask, "CANCEL", latestSelectedTaskRun, activeTaskRun !== null) &&
+    attentionTask !== null &&
+    executionTaskActionIsAdmitted(workItem, attentionTask, "CANCEL", latestAttentionRun, activeAttentionRun !== null) &&
     runningEligibility?.isSuccess === true &&
     !runningEligibility.isFetching;
   const canReturnExhausted =
     observationReady &&
     !mutationsDisabled &&
-    selectedTask !== null &&
+    attentionTask !== null &&
     executionTaskActionIsAdmitted(
       workItem,
-      selectedTask,
+      attentionTask,
       "RETURN_EXHAUSTED",
-      latestSelectedTaskRun,
-      activeTaskRun !== null,
+      latestAttentionRun,
+      activeAttentionRun !== null,
     ) &&
     exhaustedEligibility.isSuccess &&
     !exhaustedEligibility.isFetching;
   const eligibilityError =
-    (observationReady && selectedState?.tag === "RUNNING_WITH_ACTIVE_RUN") ||
-    (observationReady && selectedState?.tag === "RUNNING_BETWEEN_ROLES")
+    (observationReady && attentionState?.tag === "RUNNING_WITH_ACTIVE_RUN") ||
+    (observationReady && attentionState?.tag === "RUNNING_BETWEEN_ROLES")
       ? (runningEligibility?.error ?? null)
       : actionKind !== null
-        ? selectedEligibility.error
+        ? currentEligibility.error
         : null;
   const eligibilityPending =
     observationReady &&
     (actionKind !== null
-      ? selectedEligibility.isPending || selectedEligibility.isFetching
-      : selectedTask?.state === "RUNNING" &&
+      ? currentEligibility.isPending || currentEligibility.isFetching
+      : attentionTask?.state === "RUNNING" &&
         (runningEligibility === undefined || runningEligibility.isPending || runningEligibility.isFetching));
 
-  const selectedAction =
-    canCancel && activeTaskRun !== null ? (
+  const currentAction =
+    canCancel && activeAttentionRun !== null ? (
       <WorkbenchAction
-        label={`Cancel attempt ${activeTaskRun.attempt}`}
+        label={`Cancel attempt ${activeAttentionRun.attempt}`}
         tone="destructive"
-        loading={cancel.isPending && cancel.variables === activeTaskRun.id}
-        disabled={mutationsDisabled || (cancel.isPending && cancel.variables === activeTaskRun.id)}
-        onClick={() => cancel.mutate(activeTaskRun.id)}
+        loading={cancel.isPending && cancel.variables === activeAttentionRun.id}
+        disabled={mutationsDisabled || (cancel.isPending && cancel.variables === activeAttentionRun.id)}
+        onClick={() => cancel.mutate(activeAttentionRun.id)}
       />
-    ) : canResume && selectedTask !== null ? (
+    ) : canResume && attentionTask !== null ? (
       <WorkbenchAction
-        label="Resume resolved blocker for selected task"
+        label="Resume resolved blocker for current task"
         tone="primary"
-        loading={resume.isPending && resume.variables === selectedTask.id}
-        disabled={mutationsDisabled || (resume.isPending && resume.variables === selectedTask.id)}
-        onClick={() => resume.mutate(selectedTask.id)}
+        loading={resume.isPending && resume.variables === attentionTask.id}
+        disabled={mutationsDisabled || (resume.isPending && resume.variables === attentionTask.id)}
+        onClick={() => resume.mutate(attentionTask.id)}
       />
-    ) : canReturnExhausted && selectedTask !== null && latestSelectedTaskRun !== null ? (
+    ) : canReturnExhausted && attentionTask !== null && latestAttentionRun !== null ? (
       <WorkbenchAction
         label="Return to PLAN — recovery budget exhausted"
         tone="primary"
@@ -551,47 +557,47 @@ export const ExecutionWorkspace = ({
         onClick={() =>
           returnExhausted.mutate({
             reason: "RECOVERY_BUDGET_EXHAUSTED",
-            expectedApprovalId: selectedTask.approvalId,
-            executionTaskId: selectedTask.id,
-            expectedRunId: latestSelectedTaskRun.id,
+            expectedApprovalId: attentionTask.approvalId,
+            executionTaskId: attentionTask.id,
+            expectedRunId: latestAttentionRun.id,
           })
         }
       />
     ) : undefined;
 
   const mutationError =
-    cancel.error !== null && cancel.variables === selectedRun?.id
+    cancel.error !== null && runs.find((run) => run.id === cancel.variables)?.executionTaskId === attentionTask?.id
       ? cancel.error
-      : resume.error !== null && resume.variables === selectedTask?.id
+      : resume.error !== null && resume.variables === attentionTask?.id
         ? resume.error
-        : returnExhausted.error !== null && returnExhausted.variables?.executionTaskId === selectedTask?.id
+        : returnExhausted.error !== null && returnExhausted.variables?.executionTaskId === attentionTask?.id
           ? returnExhausted.error
           : null;
   const continuationFailure =
-    selectedTask?.state === "BLOCKED" && latestSelectedTaskRun !== null
+    attentionTask?.state === "BLOCKED" && latestAttentionRun !== null
       ? (runEvents.findLast(
-          (event) => event.runId === latestSelectedTaskRun.id && event.event.tag === "EXECUTION_CONTINUATION_FAILED",
+          (event) => event.runId === latestAttentionRun.id && event.event.tag === "EXECUTION_CONTINUATION_FAILED",
         ) ?? null)
       : null;
   const ownerFailure =
     continuationFailure ??
-    (latestSelectedTaskRun === null ? null : terminalExecutionFailureEvent(latestSelectedTaskRun, runEvents));
+    (latestAttentionRun === null ? null : terminalExecutionFailureEvent(latestAttentionRun, runEvents));
   const blockerReason =
     ownerFailure !== null
       ? runEventPresentation(ownerFailure).detail
-      : latestSelectedTaskRun === null
-        ? "The selected task is blocked."
-        : runTerminalClassificationLabel(latestSelectedTaskRun.terminalClassification);
+      : latestAttentionRun === null
+        ? "The current task is blocked."
+        : runTerminalClassificationLabel(latestAttentionRun.terminalClassification);
   const attention =
     mutationError !== null ? (
       <WorkbenchAttention
         title="Implementation action failed"
         description={mutationError instanceof Error ? mutationError.message : String(mutationError)}
-        action={selectedAction}
+        action={currentAction}
       />
-    ) : selectedState?.tag === "BLOCKED" ? (
+    ) : attentionState?.tag === "BLOCKED" ? (
       <WorkbenchAttention
-        title={selectedTask === null ? "Implementation is blocked" : `${selectedTask.objective} is blocked`}
+        title={attentionTask === null ? "Implementation is blocked" : `${attentionTask.objective} is blocked`}
         description={
           blockerReason +
           (canReturnExhausted
@@ -600,33 +606,35 @@ export const ExecutionWorkspace = ({
               ? ` ${eligibilityError.message}`
               : eligibilityPending
                 ? " Checking current recovery prerequisites."
-                : " Resolve this blocker before resuming the selected task.")
+                : " Resolve this blocker before resuming the current task.")
         }
-        action={selectedAction}
+        action={currentAction}
       />
     ) : eligibilityError !== null ? (
       <WorkbenchAttention
-        title="Selected task action unavailable"
+        title="Current task action unavailable"
         description={eligibilityError instanceof Error ? eligibilityError.message : String(eligibilityError)}
       />
     ) : eligibilityPending ? (
-      <WorkbenchAttention title="Checking selected task admission" />
-    ) : observationReady && selectedState?.tag === "RUNNING_BETWEEN_ROLES" && runningEligibility?.isSuccess === true ? (
+      <WorkbenchAttention title="Checking current task admission" />
+    ) : observationReady &&
+      attentionState?.tag === "RUNNING_BETWEEN_ROLES" &&
+      runningEligibility?.isSuccess === true ? (
       <WorkbenchAttention
         title="Continuation eligible"
         description="Awaiting coordinator admission of the exact successor."
       />
-    ) : selectedAction === undefined ? undefined : (
+    ) : currentAction === undefined ? undefined : (
       <WorkbenchAttention
-        title={canCancel ? "Selected task attempt is active" : "Selected task action available"}
+        title={canCancel ? "Current task attempt is active" : "Current task action available"}
         description={
-          selectedTask === null
+          attentionTask === null
             ? undefined
             : canCancel
-              ? `${selectedTask.objective} — cancel the exact active attempt.`
-              : selectedTask.objective
+              ? `${attentionTask.objective} — cancel the exact active attempt.`
+              : attentionTask.objective
         }
-        action={selectedAction}
+        action={currentAction}
       />
     );
 
