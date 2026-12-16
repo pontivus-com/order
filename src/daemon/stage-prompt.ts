@@ -228,7 +228,7 @@ const stageConformanceQuestions: Record<PreSignoffStage, readonly string[]> = {
     "Does the output avoid product, architecture and implementation decisions?",
   ],
   R2: [
-    "Is supplied P2 intent sufficient, with missing product intent blocked rather than inferred?",
+    "Is missing or ambiguous P2 intent sent for exact human clarification when possible, with BLOCKED or NEEDS_DECISION reserved for genuine unresolved prerequisites or authority conflicts and no product behavior inferred?",
     "Does every material functional requirement identify its relationship to existing canonical P3 authority as REFERENCE, DELTA or LOCAL?",
     "Does any LOCAL requirement duplicate an existing canonical concern or any DELTA silently weaken an existing owner?",
     "Are acceptance, failure/negative behavior, scope/exclusions and open product/authority questions closed?",
