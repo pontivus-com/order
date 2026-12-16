@@ -86,6 +86,7 @@ import { materializeExecutionTasks, parseSignedTaskBlockFromPlan } from "../src/
 import { transitionWorkItem } from "../src/core/lifecycle.ts";
 import {
   approvalContext,
+  approvalContextForRun,
   canonicalTasksForApproval,
   computeSignoffPackage,
   rematerializeCommittedApprovalClosure,
@@ -896,6 +897,114 @@ const qaRepairScenario = async (args: ScenarioArgs): Promise<void> => {
       history: qaHistory.map((value) => value.event.tag),
       final: { stage: final.stage, status: final.status, outcome: final.outcome },
     })));
+  } finally {
+    database.close();
+  }
+};
+
+const retainedRetestContextScenario = async (args: ScenarioArgs): Promise<void> => {
+  const repositoryRoot = requireArg(args, 0);
+  const stateRoot = requireArg(args, 1);
+  const binary = requireArg(args, 2);
+  const plan = requireArg(args, 3);
+  const criterion = requireArg(args, 4);
+  const { database, runtime } = openRuntime(repositoryRoot, stateRoot, binary);
+  try {
+    const { work, approval } = await seedSignedFixture(runtime, repositoryRoot, { planMarkdown: plan });
+    const first = await startEligibleTask(runtime);
+    if (first?.run.role !== "BUILDER") throw new Error("initial builder not admitted");
+    await executePostSignoffRun(runtime, first.run, first.task, first.approval);
+    const task = (await listExecutionTasks(runtime, work.id))[0];
+    if (task === undefined) throw new Error("signed task missing");
+    const originalReviewer = await continuationForRunningTask(runtime, getWorkItem(runtime, work.id), task, approval);
+    if (originalReviewer?.role !== "REVIEWER") throw new Error("initial reviewer not admitted");
+    await executePostSignoffRun(runtime, originalReviewer, task, approval);
+    const opened = loadCandidateReviewEvents(database, approval.id)[0];
+    const reviewerEvents = listRunEvents(runtime, originalReviewer.id);
+    const member = reviewerEvents.find((entry) => entry.event.tag === "CANDIDATE_RECORDED");
+    const evidence = reviewerEvents.find((entry) => entry.event.tag === "REVIEW_PASSED");
+    if (opened?.event.tag !== "OPENED" || member === undefined || evidence === undefined)
+      throw new Error(`initial candidate proof missing: ${JSON.stringify({ opened: opened?.event.tag,
+        events: reviewerEvents.map((entry) => entry.event.tag), role: originalReviewer.role,
+        status: getRun(runtime, originalReviewer.id).status, stage: getWorkItem(runtime, work.id).stage })}`);
+    const report = CandidateReviewEventSchema.parse({
+      id: newCandidateReviewEventId(), approvalId: approval.id, sequence: 2,
+      occurredAt: "2026-11-11T04:00:00.000Z", actor: "legacy human",
+      event: { tag: "REPORT", candidateHash: opened.event.candidateHash, taskId: task.id,
+        candidateEventId: member.id, acceptanceRefs: [criterion], expected: "fixed behavior",
+        observed: "candidate behavior", reproduction: "inspect signed target", impact: "signed criterion",
+        evidence: [evidence.id] },
+    });
+    storeCandidateReviewEvent(database, report);
+    const submitted = CandidateReviewEventSchema.parse({
+      id: newCandidateReviewEventId(), approvalId: approval.id, sequence: 3,
+      occurredAt: "2026-11-11T04:01:00.000Z", actor: "legacy human",
+      event: { tag: "SUBMIT", candidateHash: opened.event.candidateHash, findingIds: [report.id] },
+    });
+    storeCandidateReviewEvent(database, submitted);
+    for (let pass = 0; pass < 5; pass += 1) {
+      if (loadCandidateReviewEvents(database, approval.id).some((entry) => entry.event.tag === "REVIEW_COMPLETED")) break;
+      await runCoordinatorTick(runtime);
+      await waitForExecutionDrains(runtime);
+    }
+    const corrected = loadCandidateReviewEvents(database, approval.id).findLast((entry) => entry.event.tag === "REVIEW_COMPLETED");
+    if (corrected?.event.tag !== "REVIEW_COMPLETED") throw new Error("submitted correction did not complete");
+    const correctedEventId = corrected.event.candidateEventId;
+    const retest = CandidateReviewEventSchema.parse({
+      id: newCandidateReviewEventId(), approvalId: approval.id, sequence: corrected.sequence + 1,
+      occurredAt: "2026-11-11T04:02:00.000Z", actor: "legacy human",
+      event: { tag: "RETEST_FAILED", candidateHash: corrected.event.candidateHash,
+        findingId: report.id, observed: "failure remains after correction",
+        rationale: "independent retest reproduced the signed criterion failure", evidence: [evidence.id] },
+    });
+    storeCandidateReviewEvent(database, retest);
+    const resubmitted = CandidateReviewEventSchema.parse({
+      id: newCandidateReviewEventId(), approvalId: approval.id, sequence: retest.sequence + 1,
+      occurredAt: "2026-11-11T04:03:00.000Z", actor: "legacy human",
+      event: { tag: "SUBMIT", candidateHash: corrected.event.candidateHash, findingIds: [report.id] },
+    });
+    storeCandidateReviewEvent(database, resubmitted);
+    await runCoordinatorTick(runtime);
+    await waitForExecutionDrains(runtime);
+    const linked = listRuns(runtime, work.id).findLast((run) =>
+      run.role === "REVIEWER" && run.executionTaskId === task.id && run.triggerEventId === correctedEventId);
+    if (linked === undefined) throw new Error("resubmitted reviewer not admitted");
+    const currentTask = (await listExecutionTasks(runtime, work.id))[0];
+    if (currentTask === undefined) throw new Error("signed task disappeared");
+    const context = await approvalContextForRun(runtime, approval, currentTask, linked);
+    const repeated = await approvalContextForRun(runtime, approval, currentTask, linked);
+    const beforeRefusal = loadCandidateReviewEvents(database, approval.id).map((entry) => entry.id);
+    let foreignTriggerRefused = false;
+    try {
+      await approvalContext(runtime, approval, currentTask, "REVIEWER", {
+        submissionId: resubmitted.id, triggerEventId: member.id,
+      });
+    } catch (error) {
+      foreignTriggerRefused = messageOf(error).includes("outside the exact submission lineage");
+    }
+    const refusalNoEffect = JSON.stringify(beforeRefusal) === JSON.stringify(
+      loadCandidateReviewEvents(database, approval.id).map((entry) => entry.id),
+    );
+    const restarted = openRuntime(repositoryRoot, stateRoot, binary);
+    let restartHash: string;
+    try {
+      const restartedTask = (await listExecutionTasks(restarted.runtime, work.id))[0];
+      if (restartedTask === undefined) throw new Error("restarted signed task missing");
+      restartHash = (await approvalContextForRun(
+        restarted.runtime, approval, restartedTask, getRun(restarted.runtime, linked.id),
+      )).contextHash;
+    } finally {
+      restarted.database.close();
+    }
+    console.log(JSON.stringify({
+      inputTags: context.qa?.events.map((entry) => entry.event.tag) ?? [],
+      inputIds: context.qa?.events.map((entry) => entry.id) ?? [],
+      expectedIds: [resubmitted.id, report.id, retest.id],
+      originalSubmissionExcluded: !context.qa?.events.some((entry) => entry.id === submitted.id),
+      exactTrigger: context.qa?.triggerEventId === correctedEventId,
+      storedHash: linked.contextHash, reconstructedHash: context.contextHash,
+      repeatHash: repeated.contextHash, restartHash, foreignTriggerRefused, refusalNoEffect,
+    }));
   } finally {
     database.close();
   }
@@ -2395,6 +2504,7 @@ type ScenarioName =
   | "u2-c07-02" | "approval-membership" | "explicit-noop-accepted" | "silent-noop-rejected"
   | "concurrent-admission" | "refill-wake" | "capacity-refill" | "exact-rejection"
   | "qa-repair" | "execution-v0-v7" | "checkpoint" | "missing-evidence" | "late-evidence"
+  | "retained-retest-context"
   | "checkpoint-unsigned" | "checkpoint-fail" | "checkpoint-scope" | "governance-breach"
   | "change-bloat" | "repair-exhaustion" | "operational-replace" | "operational-block"
   | "cancel-resume" | "cancel-isolation" | "failure-isolation" | "refill-order"
@@ -2425,6 +2535,8 @@ const main = async (): Promise<void> => {
       return exactRejectionScenario(args);
     case "qa-repair":
       return qaRepairScenario(args);
+    case "retained-retest-context":
+      return retainedRetestContextScenario(args);
     case "execution-v0-v7":
       return executionV0V7Scenario(args);
     case "checkpoint":

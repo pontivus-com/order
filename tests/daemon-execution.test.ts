@@ -68,6 +68,7 @@ type ScenarioName =
   | "u2-c07-02" | "approval-membership" | "explicit-noop-accepted" | "silent-noop-rejected"
   | "concurrent-admission" | "refill-wake" | "capacity-refill" | "exact-rejection"
   | "qa-repair" | "execution-v0-v7" | "checkpoint" | "missing-evidence" | "late-evidence"
+  | "retained-retest-context"
   | "checkpoint-unsigned" | "checkpoint-fail" | "checkpoint-scope" | "governance-breach"
   | "change-bloat" | "repair-exhaustion" | "operational-replace" | "operational-block"
   | "cancel-resume" | "cancel-isolation" | "failure-isolation" | "refill-order"
@@ -316,6 +317,29 @@ describe("daemon control plane", () => {
       failed:true,exactRepair:true,exactRequest:true,positive:true,
       history:["OPENED","REPORT","QA_REVIEW_REQUESTED","REVIEW_STARTED","REVIEW_COMPLETED","VERIFIED"],
       final:{stage:"COMPLETE",status:"COMPLETE",outcome:"CANDIDATE_DONE"}});
+  });
+
+  it("IA39 retains the latest preceding failed retest in resubmitted QA reviewer context", () => {
+    const repository = createRepository();
+    const state = tempDir("order-daemon-ia39-retest-context-");
+    const binary = createFakeOpenCode("qa-repair");
+    const criterion = "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW";
+    const plan = fixturePlan.replace('"acceptanceRefs":[]', `"acceptanceRefs":["${criterion}"]`);
+    const result = runScenario(z.strictObject({
+      inputTags: z.array(z.string()), inputIds: z.array(z.string()), expectedIds: z.array(z.string()),
+      originalSubmissionExcluded: z.boolean(), exactTrigger: z.boolean(),
+      storedHash: z.string(), reconstructedHash: z.string(), repeatHash: z.string(),
+      restartHash: z.string(), foreignTriggerRefused: z.boolean(), refusalNoEffect: z.boolean(),
+    }), "retained-retest-context", [repository, state, binary, plan, criterion], providerEnvironment(binary, state));
+    expect(result.inputTags).toEqual(["SUBMIT", "REPORT", "RETEST_FAILED"]);
+    expect(result.inputIds).toEqual(result.expectedIds);
+    expect(result.originalSubmissionExcluded).toBe(true);
+    expect(result.exactTrigger).toBe(true);
+    expect(result.reconstructedHash).toBe(result.storedHash);
+    expect(result.repeatHash).toBe(result.storedHash);
+    expect(result.restartHash).toBe(result.storedHash);
+    expect(result.foreignTriggerRefused).toBe(true);
+    expect(result.refusalNoEffect).toBe(true);
   });
 
   it("L-10 REVIEWER Drive claim recovers its exact signed task and settles once after restart", () => {
