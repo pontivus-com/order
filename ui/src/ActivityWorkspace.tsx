@@ -117,7 +117,6 @@ export const StageDecisionRegion = ({
   currentArtifactRefId = null,
   reachedStages,
   currentRunId,
-  currentInteraction,
   currentAttention,
   mutationsDisabled = false,
   onMutationRefresh,
@@ -205,12 +204,7 @@ export const StageDecisionRegion = ({
   // The same pure decision input governs current attention and this
   // consent/Return surface; only the command owner performs effects.
   const isCurrent = (run?.id ?? null) === currentRunId && expectedStage !== null && decisionsQuery.isSuccess;
-  const canDecide =
-    !returnOnly &&
-    isCurrent &&
-    currentInteraction?.tag !== "PROCESSING" &&
-    !mutationsDisabled &&
-    currentAttention !== "MUTATION_CONFLICT";
+  const canDecide = !returnOnly && isCurrent && !mutationsDisabled && currentAttention !== "MUTATION_CONFLICT";
   const proposalProof = useQuery({
     queryKey: workbenchQueryKeys.proposalEligibility(currentProposalId, run?.id ?? null, latestSequence),
     queryFn: () => {

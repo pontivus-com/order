@@ -1033,10 +1033,10 @@ export const humanStageCompletionOptions = (
   }
 };
 
-const humanStageTurnIsSettled = (input: StageDecisionInput): boolean => {
-  if (input.run === null || !activeLifecycleRun(input.run)) return true;
-  if (stageRunInteraction(input.run, input.events).tag !== "PROCESSING") return true;
-  const start = startForRun(input.events, input.run.id)?.event;
+export const humanStageTurnAllowsMutation = (run: Run | null, events: readonly RunEvent[]): boolean => {
+  if (run === null || !activeLifecycleRun(run)) return true;
+  if (stageRunInteraction(run, events).tag !== "PROCESSING") return true;
+  const start = startForRun(events, run.id)?.event;
   // Old semantic-conformance entitlement does not veto a human command.
   // The daemon still proves physical drainage and exact publication custody.
   return (
@@ -1054,7 +1054,7 @@ export const stageDecisionIsAdmitted = (
   if (unsettledHumanStagePublications(input.decisions ?? [], input.events).length !== 0) return false;
   if (decision.tag === "RETURN") return stageReturnIsAdmitted(input, decision);
   if (!owningStageRun(input) || !exactLatestSequence(input)) return false;
-  if (!humanStageTurnIsSettled(input)) return false;
+  if (!humanStageTurnAllowsMutation(input.run, input.events)) return false;
   if (decision.tag === "START_RESEARCH") return input.workItem.stage === "IDEA" && input.workItem.status === "ACTIVE";
   if (input.workItem.status !== "ACTIVE" && input.workItem.status !== "BLOCKED") return false;
   if (unresolvedStageSaveRequest(input.events) !== null) return false;
@@ -1101,7 +1101,7 @@ export const stageReturnIsAdmitted = (
 ): boolean => {
   if (unsettledHumanStagePublications(input.decisions ?? [], input.events).length !== 0) return false;
   if (!owningStageRun(input) || !exactLatestSequence(input)) return false;
-  if (!humanStageTurnIsSettled(input)) return false;
+  if (!humanStageTurnAllowsMutation(input.run, input.events)) return false;
   if (input.workItem.status !== "ACTIVE" && input.workItem.status !== "BLOCKED") return false;
   if (stageRank(decision.returnTo) >= stageRank(input.workItem.stage)) return false;
   if (![...input.reachedStages].includes(decision.returnTo)) return false;
@@ -2158,8 +2158,7 @@ export const settledStageWriteFenceIsAdmitted = (
       events.filter((event) => event.runId === run.id),
     );
     if (!activeLifecycleRun(run)) return false;
-    const interaction = stageRunInteraction(run, own);
-    if ((own.at(-1)?.sequence ?? 0) !== fence.expectedRunEventSequence || interaction.tag === "PROCESSING")
+    if ((own.at(-1)?.sequence ?? 0) !== fence.expectedRunEventSequence || !humanStageTurnAllowsMutation(run, own))
       return false;
     const draft = { workItemId: workItem.id, stage: fence.expectedStage, runs, events };
     const decision = deriveProposalDecision(draft);
@@ -2168,19 +2167,7 @@ export const settledStageWriteFenceIsAdmitted = (
       (decision.tag === "PENDING" ? decision.proposalEventId : null) !== fence.discardProposalEventId
     )
       return false;
-    const trigger = own.findLast(
-      (event) => event.event.tag === "STAGE_STARTED" || event.event.tag === "HUMAN_INPUT_RECEIVED",
-    );
-    return (
-      interaction.tag === "REQUIRED_INPUT" ||
-      (trigger !== undefined &&
-        own.some(
-          (event) =>
-            event.sequence > trigger.sequence &&
-            event.event.tag === "AGENT_MESSAGE_FINAL" &&
-            event.event.text.trim().length > 0,
-        ))
-    );
+    return true;
   } catch {
     return false;
   }

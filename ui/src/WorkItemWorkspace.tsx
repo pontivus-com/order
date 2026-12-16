@@ -32,6 +32,7 @@ import {
   stageEntryProjectionReady,
   stageRunCancellationIsAdmitted,
   stageRunInteraction,
+  humanStageTurnAllowsMutation,
   unsettledHumanStagePublications,
   unresolvedStageSaveRequest,
 } from "../../src/core/stage-admission";
@@ -766,7 +767,7 @@ export const WorkItemWorkspace = ({
   // source write. Only a turn actually processing owns authoring; polling or
   // an internal linked replacement does not silently lock the editor.
   const activeProcessingOwnsAuthoring = runs.some(
-    (run) => runIsActive(run) && (run.id !== currentStageRun?.id || currentStageInteraction?.tag === "PROCESSING"),
+    (run) => runIsActive(run) && (run.id !== currentStageRun?.id || !humanStageTurnAllowsMutation(run, allRunEvents)),
   );
   const settledAuthoringDisabled =
     interactionMutationsDisabled ||
