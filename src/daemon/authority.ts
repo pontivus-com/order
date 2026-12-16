@@ -153,6 +153,39 @@ export const inspectCurrentFileArtifact = async (
   });
 };
 
+const unsignedArtifactSnapshot = (
+  runtime: CoordinatorRuntime,
+  workItem: WorkItem,
+  identity: ArtifactRef,
+): ArtifactRef | null => {
+  const signed = new Set(
+    loadApprovalsForWorkItem(runtime.database, workItem.id).flatMap((approval) => [
+      approval.planArtifactRefId,
+      approval.r3ArtifactRefId,
+    ]),
+  );
+  const edges = loadArtifactDependencyEdges(runtime.database);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [owner, dependency] of edges)
+      if (signed.has(owner) && !signed.has(dependency)) {
+        signed.add(dependency);
+        changed = true;
+      }
+  }
+  return (
+    listArtifacts(runtime, workItem.id).find(
+      (artifact) =>
+        !signed.has(artifact.id) &&
+        artifact.repositoryPath === identity.repositoryPath &&
+        artifact.role === identity.role &&
+        artifact.authorityLayer === identity.authorityLayer &&
+        artifact.sha256 === identity.sha256,
+    ) ?? null
+  );
+};
+
 export const currentFileArtifact = async (
   runtime: CoordinatorRuntime,
   workItem: WorkItem,
@@ -165,31 +198,8 @@ export const currentFileArtifact = async (
     ["R1", "R2", "DESIGN", "PLAN", "R3"].includes(role) &&
     !["EXECUTION", "AWAITING_ACCEPTANCE", "COMPLETE"].includes(workItem.stage)
   ) {
-    const signed = new Set(
-      loadApprovalsForWorkItem(runtime.database, workItem.id).flatMap((approval) => [
-        approval.planArtifactRefId,
-        approval.r3ArtifactRefId,
-      ]),
-    );
-    const edges = loadArtifactDependencyEdges(runtime.database);
-    let changed = true;
-    while (changed) {
-      changed = false;
-      for (const [owner, dependency] of edges)
-        if (signed.has(owner) && !signed.has(dependency)) {
-          signed.add(dependency);
-          changed = true;
-        }
-    }
-    const unsigned = listArtifacts(runtime, workItem.id).find(
-      (artifact) =>
-        !signed.has(artifact.id) &&
-        artifact.repositoryPath === path &&
-        artifact.role === role &&
-        artifact.authorityLayer === authorityLayer &&
-        artifact.sha256 === inspected.sha256,
-    );
-    if (unsigned !== undefined) return unsigned;
+    const unsigned = unsignedArtifactSnapshot(runtime, workItem, inspected);
+    if (unsigned !== null) return unsigned;
     const current = ArtifactRefSchema.parse({ ...inspected, gitCommit: null });
     storeArtifact(runtime.database, current);
     return current;
@@ -697,13 +707,19 @@ export const currentLifecycleArtifacts = async (
     for (const candidate of persisted) {
       if (
         candidate.role !== role ||
+        candidate.authorityLayer !== null ||
         candidate.repositoryPath !== workItemDocumentPath(selected.manifest.workItems.root, workItem.id, role)
       ) {
         continue;
       }
       const key = canonicalJson([candidate.repositoryPath, candidate.role, candidate.authorityLayer]);
       const snapshot = persistedCurrentArtifactSnapshot(runtime, workItem, candidate);
-      if (snapshot !== null) semantic.set(key, snapshot);
+      if (snapshot !== null && !semantic.has(key)) {
+        const selectedSnapshot = ["EXECUTION", "AWAITING_ACCEPTANCE", "COMPLETE"].includes(workItem.stage)
+          ? snapshot
+          : (unsignedArtifactSnapshot(runtime, workItem, snapshot) ?? snapshot);
+        semantic.set(key, selectedSnapshot);
+      }
     }
     current.push(...semantic.values());
   }
