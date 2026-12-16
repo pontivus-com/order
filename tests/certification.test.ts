@@ -530,6 +530,73 @@ describe("IA30 signed productive-stage producer index", () => {
   });
 });
 
+describe("IA31 signed Readiness Approval and Proposal producer index", () => {
+  const certify = captureValidator();
+  const owned = ["SURF-STEP-R3-001", "SURF-STEP-APPROVAL-001",
+    "SURF-MAT-PROPOSAL-001", "SURF-MAT-APPROVAL-TASK-001"];
+  const sample = () => {
+    const baseline = syntheticPhaseIndex();
+    const surfaces = (baseline.reference.surfaces as unknown[]).map((item) => object(item, "SURF"))
+      .filter((item) => owned.includes(string(item.id, "SURF id")));
+    const captures = surfaces.flatMap((surface) => strings(surface.states, "SURF states").map((state) => {
+      const id = string(surface.id, "SURF id") + "-" + state;
+      const stateSelections = surface.stateSelections === undefined ? null :
+        object(surface.stateSelections, "state selections");
+      const declaredSelection = stateSelections?.[state] === undefined ? null :
+        object(stateSelections[state], "state selection");
+      const selection = { current: declaredSelection?.current ?? "Approval",
+        selected: declaredSelection?.selected ?? "Approval", reached: ["Work request", "Research",
+        "Requirements", "Solution design", "Implementation plan", "Readiness review", "Approval"] };
+      return {
+        id, candidateSha: baseline.candidateSha, fixture: "synthetic-index-only",
+        runtimeRoute: "/?workItem=work_synthetic", workItemKind: "CHANGE",
+        surface: surface.id, state, viewportClass: "medium",
+        viewport: { width: 1000, height: 800 }, referenceViewport: { width: 1000, height: 800 },
+        theme: "light", effectiveTheme: "light", referenceTheme: "light", referenceEffectiveTheme: "light",
+        captureScope: surface.captureScope, referenceCaptureScope: surface.captureScope,
+        selection, referenceSelection: structuredClone(selection),
+        currentness: "CURRENT", referenceCurrentness: "CURRENT",
+        referenceManifestStatus: baseline.reference.status,
+        actualPath: id + "-actual.png", referencePath: id + "-reference.png",
+      };
+    }));
+    const comparisons = captures.map((row) => ({
+      id: row.id, runtime: row.actualPath, reference: row.referencePath,
+      scope: row.captureScope, viewport: row.viewport, effectiveTheme: row.effectiveTheme,
+    }));
+    return { ...baseline, evidence: {
+      phase: "IA31", candidateSha: baseline.candidateSha, authority: baseline.reference.authority,
+      referenceStatus: baseline.reference.status, evidenceOnly: true, captures,
+    }, comparisons };
+  };
+  it("accepts exactly 14 declared IA31 states with 1000px medium comparisons", () => {
+    const value = sample();
+    expect(certify(value.reference, value.evidence, value.comparisons,
+      "IA31", value.candidateSha, value.blobs)).toEqual({ requiredStates: 14, captures: 14 });
+  });
+  it("refuses missing, duplicated, wrong-state and wrong-scope IA31 comparisons", () => {
+    const missing = sample();
+    missing.evidence.captures.pop(); missing.comparisons.pop();
+    expect(() => certify(missing.reference, missing.evidence, missing.comparisons,
+      "IA31", missing.candidateSha, missing.blobs)).toThrow(/required signed state missing/);
+    const duplicate = sample();
+    duplicate.evidence.captures.push({ ...duplicate.evidence.captures[0]! });
+    duplicate.comparisons.push({ ...duplicate.comparisons[0]! });
+    expect(() => certify(duplicate.reference, duplicate.evidence, duplicate.comparisons,
+      "IA31", duplicate.candidateSha, duplicate.blobs)).toThrow(/comparison index is missing or duplicated/);
+    const wrongState = sample();
+    wrongState.evidence.captures[0]!.state = "fabricated";
+    expect(() => certify(wrongState.reference, wrongState.evidence, wrongState.comparisons,
+      "IA31", wrongState.candidateSha, wrongState.blobs)).toThrow(/state is not declared/);
+    const wrongScope = sample();
+    const task = wrongScope.evidence.captures.find((row) => row.surface === "SURF-MAT-APPROVAL-TASK-001");
+    if (task === undefined) throw new TypeError("Approval task comparison missing");
+    task.captureScope = "full-workbench";
+    expect(() => certify(wrongScope.reference, wrongScope.evidence, wrongScope.comparisons,
+      "IA31", wrongScope.candidateSha, wrongScope.blobs)).toThrow(/scopes differ/);
+  });
+});
+
 describe("IA26 capture PNG geometry certification", () => {
   const certify = captureGeometryValidator();
   it.each(["primary-composition", "component-reference"])(

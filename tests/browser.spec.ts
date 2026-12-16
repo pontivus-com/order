@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { RunSchema, type WorkItem, WorkItemSchema } from "../src/core/contracts.ts";
+import { RunEventSchema, RunSchema, type WorkItem, WorkItemSchema } from "../src/core/contracts.ts";
 
 const phaseSurfaceIds = {
   IA27_28: ["SURF-APP-001", "SURF-QUEUE-001", "SURF-CREATE-001", "SURF-WI-001", "SURF-WI-CONTEXT-001"],
@@ -784,6 +784,159 @@ const prepareProductiveState = async (
   };
 };
 
+type ReviewCaptureState = Readonly<{ surface: typeof phaseSurfaceIds.IA31[number]; state: string }>;
+const reviewCaptureStates = (): readonly ReviewCaptureState[] =>
+  phaseSurfaceIds.IA31.flatMap((surface) => {
+    const entry = items.map((value: unknown) => record(value, "SURF")).find((row) => row.id === surface);
+    if (entry === undefined || !Array.isArray(entry.states))
+      throw new TypeError("IA31 surface or states missing: " + surface);
+    return entry.states.map((state: unknown) => {
+      if (typeof state !== "string") throw new TypeError("IA31 state is not a string");
+      return { surface, state };
+    });
+  });
+
+const prepareReviewState = async (
+  page: Page,
+  ids: Readonly<Record<string, string>>,
+  requested: ReviewCaptureState,
+): Promise<Readonly<{ fixture: string; current: WorkItem["stage"]; selected: string;
+  reached: readonly string[]; workItemId: string; root: Locator }>> => {
+  if (origin === undefined) throw new TypeError("real daemon fixture is unavailable");
+  const daemonOrigin = origin;
+  const { surface, state } = requested;
+  const fixture = surface === "SURF-STEP-R3-001" ?
+    state === "ready" ? "Fixture IA31 Approval current" : "Fixture IA31 R3 " + state :
+    surface === "SURF-STEP-APPROVAL-001" ?
+      state === "signed-acceptance" ? "fixture" :
+        "Fixture IA31 Approval " + (state === "signoff" ? "signed" : state) :
+      surface === "SURF-MAT-PROPOSAL-001" ? "Fixture IA31 proposal " + state :
+        "Fixture IA31 Approval " + (state === "historical" ? "signed" : "current");
+  const id = ids[fixture];
+  if (id === undefined) throw new TypeError("IA31 persisted fixture is absent: " + fixture);
+  const itemResponse = await page.request.get(origin + "/api/work-items/" + id);
+  expect(itemResponse.ok()).toBe(true);
+  const item = WorkItemSchema.parse(await itemResponse.json());
+  const selected = surface === "SURF-STEP-R3-001" || surface === "SURF-MAT-PROPOSAL-001"
+    ? "R3" : "AWAITING_SIGNOFF";
+  let reached = reachedStageLabels(item.stage);
+  if (surface === "SURF-STEP-R3-001" && state === "return") {
+    const runsResponse = await page.request.get(origin + "/api/work-items/" + id + "/runs");
+    expect(runsResponse.ok()).toBe(true);
+    const run = RunSchema.array().parse(await runsResponse.json())
+      .find((candidate) => candidate.stage === "R3" && candidate.status === "COMPLETED");
+    if (run === undefined) throw new TypeError("IA31 return Run missing");
+    const eventsResponse = await page.request.get(origin + "/api/runs/" + run.id + "/events?afterSequence=0");
+    expect(eventsResponse.ok()).toBe(true);
+    const events = RunEventSchema.array().parse(await eventsResponse.json());
+    if (!events.some((event) => event.event.tag === "STAGE_COMPLETED" &&
+      event.event.completion.stage === "R3" && event.event.completion.outcome === "RETURN_TO_PLAN") ||
+      !events.some((event) => event.event.tag === "CONFORMANCE_PASSED" && event.event.stage === "R3"))
+      throw new TypeError("IA31 historical R3 reach lacks paired return/conformance proof");
+    reached = reachedStageLabels("R3");
+  }
+  await page.goto(origin + "/?workItem=" + id);
+  await expect(page.getByTestId("work-item-toolbar-identity")).toBeVisible();
+  if (item.stage !== selected)
+    await page.getByRole("button", { name: "Inspect " + shellStageLabel(selected), exact: true }).click();
+  const workspace = page.getByTestId("review-workspace");
+  let root = page.getByTestId("workbench-app-shell");
+  if (surface === "SURF-STEP-R3-001") {
+    await expect(workspace).toBeVisible();
+    if (state === "ready")
+      await expect(workspace.getByText("Ready for sign-off", { exact: true }).first()).toBeVisible();
+    if (state === "return")
+      await expect(workspace.getByText("Return to Implementation plan", { exact: true }).first()).toBeVisible();
+    if (state === "required-input")
+      await expect(workspace.getByText("Which exact readiness authority governs this decision?", { exact: true }))
+        .toBeVisible();
+  } else if (surface === "SURF-STEP-APPROVAL-001" ||
+    surface === "SURF-MAT-APPROVAL-TASK-001") {
+    await expect(workspace).toBeVisible();
+    if (surface === "SURF-MAT-APPROVAL-TASK-001") {
+      await workspace.getByRole("button", { name: "View task 1", exact: true }).click();
+      await expect(workspace.getByText("Scope and boundaries", { exact: true })).toBeVisible();
+      root = workspace.locator(".order-workbench-review");
+    } else if (state === "current") {
+      await expect(workspace.getByText("Ready for sign-off", { exact: true }).first()).toBeVisible();
+      await expect(workspace.getByRole("button", { name: "Sign off exact package" })).toBeVisible();
+    } else if (state === "stale") {
+      await expect(workspace.getByText("Package stale", { exact: true }).first()).toBeVisible();
+    } else {
+      await expect(workspace.getByText("Approved", { exact: true }).first()).toBeVisible();
+    }
+  } else {
+    if (!(await page.getByTestId("inspect-current-draft").first().isVisible())) {
+      const attempt = page.getByRole("button", { name: /View Readiness attempt 1/ });
+      if (await attempt.isVisible()) await attempt.click();
+    }
+    const currentDraft = page.getByTestId("inspect-current-draft").first();
+    if (await currentDraft.isVisible()) await currentDraft.click();
+    else await page.getByTestId("inspect-proposed-document-change").first().click();
+    const proposal = page.getByTestId("proposal-review-workspace");
+    await expect(proposal).toBeVisible();
+    await expect(proposal.getByTestId("document-change-view")).toBeVisible();
+    await expect(proposal.getByRole("button", { name: "View exact diff" })).toBeVisible();
+    if (state === "failed") {
+      const runsResponse = await page.request.get(origin + "/api/work-items/" + id + "/runs");
+      expect(runsResponse.ok()).toBe(true);
+      const run = RunSchema.array().parse(await runsResponse.json())
+        .find((candidate) => candidate.stage === "R3" && candidate.status === "RUNNING");
+      if (run === undefined) throw new TypeError("IA31 pending proposal Run missing");
+      const eventsPath = origin + "/api/runs/" + run.id + "/events?afterSequence=0";
+      const beforeResponse = await page.request.get(eventsPath);
+      expect(beforeResponse.ok()).toBe(true);
+      const before = RunEventSchema.array().parse(await beforeResponse.json());
+      const created = before.filter((event) => event.event.tag === "ARTIFACT_PROPOSAL_CREATED");
+      if (created.length !== 1) throw new TypeError("IA31 failed-decision proposal identity is ambiguous");
+      const proposalEventId = created[0]!.id;
+      const rejectUrl = origin + "/api/run-events/" + proposalEventId + "/reject";
+      let competingDispositionId: string | null = null;
+      await page.route(rejectUrl, async (route) => {
+        // APIRequestContext bypasses page.route and commits one real competing
+        // decision before the original browser request reaches the daemon.
+        const competing = await page.request.post(rejectUrl, { headers: { origin: daemonOrigin }, data: {} });
+        expect(competing.ok()).toBe(true);
+        const disposition = RunEventSchema.parse(await competing.json());
+        if (disposition.event.tag !== "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
+          disposition.event.proposalEventId !== proposalEventId ||
+          disposition.event.disposition !== "REJECTED")
+          throw new TypeError("IA31 competing proposal decision did not persist exact REJECTED");
+        competingDispositionId = disposition.id;
+        await route.continue();
+      });
+      const refusedResponse = page.waitForResponse((response) =>
+        response.url() === rejectUrl && response.request().method() === "POST");
+      await proposal.getByRole("button", { name: "Reject", exact: true }).click();
+      const refused = await refusedResponse;
+      expect(refused.status()).toBe(409);
+      const refusal = record(await refused.json(), "proposal decision refusal");
+      expect(refusal.code).toBe("CURRENT_STATE_CONFLICT");
+      await expect(proposal.getByText("Decision failed", { exact: true })).toBeVisible();
+      await expect(proposal.getByTestId("document-change-view")).toBeVisible();
+      const afterResponse = await page.request.get(eventsPath);
+      expect(afterResponse.ok()).toBe(true);
+      const after = RunEventSchema.array().parse(await afterResponse.json());
+      const dispositions = after.filter((event) =>
+        event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+        event.event.proposalEventId === proposalEventId);
+      expect(dispositions).toHaveLength(1);
+      expect(dispositions[0]!.id).toBe(competingDispositionId);
+      expect(after).toHaveLength(before.length + 1);
+      await page.unroute(rejectUrl);
+    }
+    if (state === "applying")
+      await expect(proposal.getByText("Adoption in progress", { exact: true }).first()).toBeVisible();
+    if (state === "adopted" || state === "rejected")
+      await expect(proposal.getByText(state === "adopted" ? "Adopted" : "Rejected", { exact: true }).first())
+        .toBeVisible();
+    if (state === "pending")
+      await expect(proposal.getByText("Pending review", { exact: true }).first()).toBeVisible();
+  }
+  await expect(root).toBeVisible();
+  return { fixture: "ia31-" + fixture, current: item.stage, selected, reached, workItemId: id, root };
+};
+
 test.describe("rendered acceptance IA26 captures downstream Workbench", () => {
   test.beforeAll(async () => { origin = await startFixture(); });
   test.afterAll(async () => { await stopFixture(); });
@@ -1107,6 +1260,111 @@ test.describe("rendered acceptance IA26 captures downstream Workbench", () => {
     expect(errors).toEqual([]);
     writeFileSync(join(outputRoot, "manifest.json"), JSON.stringify({
       candidateSha, authority: manifest.authority, phase: "IA30",
+      referenceStatus: manifest.status, evidenceOnly: true, captures,
+    }, null, 2) + "\n");
+    writeFileSync(join(outputRoot, "comparison-index.json"), JSON.stringify(captures.map((entry) => ({
+      id: entry.id, runtime: entry.actualPath, reference: entry.referencePath,
+      scope: entry.captureScope, viewport: entry.viewport, effectiveTheme: entry.effectiveTheme,
+    })), null, 2) + "\n");
+    expect(new Set(captures.map((row) => row.surface + "/" + row.state)).size).toBe(required.length);
+  });
+
+  test("captures IA31 Readiness Approval Proposal and task Review from persisted authority", async ({ page }) => {
+    test.skip(phase !== "IA31", "this exact producer belongs to signed IA31 only");
+    test.setTimeout(180_000);
+    if (origin === undefined) throw new TypeError("real daemon fixture is unavailable");
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await authenticate(page);
+    const response = await page.request.get(origin + "/api/work-items");
+    expect(response.ok()).toBe(true);
+    const works = WorkItemSchema.array().parse(await response.json());
+    const ids = Object.fromEntries(works.map((item) => [item.title, item.id]));
+    if (Object.keys(ids).length !== works.length) throw new TypeError("IA31 fixture titles are duplicated");
+    const candidateSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const outputRoot = resolve(process.env.IA26_EVIDENCE_DIR ?? "test-results/ia26");
+    mkdirSync(outputRoot, { recursive: true });
+    const required = reviewCaptureStates();
+    expect(required).toHaveLength(14);
+    const captures: Array<Record<string, unknown>> = [];
+    for (const requested of required) {
+      const dimensions = requested.surface === "SURF-STEP-R3-001" && requested.state === "ready"
+        ? [[1000, 800], [799, 900], [800, 900], [1279, 900], [1280, 900], [1440, 900], [760, 900]]
+        : [[1000, 800]];
+      for (const [width, height] of dimensions) {
+        const viewportClass = width >= 1280 ? "wide" : width >= 800 ? "medium" : "narrow";
+        for (const theme of width === 1000 && requested.state === "ready"
+          ? ["light", "dark", "system"] as const : ["light"] as const) {
+          await page.setViewportSize({ width, height });
+          await page.emulateMedia({ colorScheme: theme === "dark" ? "dark" : "light" });
+          await page.goto(origin + "/?project=fixture");
+          await page.evaluate((mode) => {
+            if (mode === "system") localStorage.removeItem("pontivus-order-theme");
+            else localStorage.setItem("pontivus-order-theme", mode);
+          }, theme);
+          const actual = await prepareReviewState(page, ids, requested);
+          const surface = items.map((value: unknown) => record(value, "SURF"))
+            .find((entry) => entry.id === requested.surface);
+          if (surface === undefined) throw new TypeError("IA31 SURF missing at capture");
+          const stateScopes = surface.stateCaptureScopes === undefined ? null :
+            record(surface.stateCaptureScopes, "state scopes");
+          const captureScope = stateScopes?.[requested.state] ?? surface.captureScope;
+          if (captureScope !== "full-workbench" && captureScope !== "component-reference")
+            throw new TypeError("IA31 capture scope is undeclared");
+          const id = [requested.surface, requested.state, width, height, theme].join("-");
+          const actualPath = id + "-actual.png";
+          const referencePath = id + "-reference.png";
+          if (captureScope === "full-workbench")
+            await page.screenshot({ path: join(outputRoot, actualPath) });
+          else
+            await actual.root.screenshot({ path: join(outputRoot, actualPath) });
+          const reference = await page.context().newPage();
+          try {
+            await reference.setViewportSize({ width, height });
+            await reference.emulateMedia({ colorScheme: theme === "dark" ? "dark" : "light" });
+            const url = pathToFileURL(resolve("docs/references/workbench-ui/reference-atlas.html"));
+            url.searchParams.set("surf", requested.surface);
+            url.searchParams.set("state", requested.state);
+            url.searchParams.set("theme", theme);
+            url.searchParams.set("kind", "CHANGE");
+            url.searchParams.set("step", shellStageLabel(actual.selected));
+            url.searchParams.set("current", shellStageLabel(actual.current));
+            url.searchParams.set("reached", actual.reached.join("|"));
+            await reference.goto(url.toString());
+            const screen = reference.locator('[data-surf="' + requested.surface + '"].active');
+            await expect(screen).toBeVisible();
+            await expect(screen).toHaveAttribute("data-state", requested.state);
+            if (captureScope === "full-workbench")
+              await reference.screenshot({ path: join(outputRoot, referencePath) });
+            else
+              await screen.locator(".review").screenshot({ path: join(outputRoot, referencePath) });
+          } finally {
+            await reference.close();
+          }
+          const selection = {
+            current: shellStageLabel(actual.current), selected: shellStageLabel(actual.selected),
+            reached: actual.reached,
+          };
+          const currentness = actual.current === actual.selected ? "CURRENT" : "HISTORICAL";
+          captures.push({
+            id, candidateSha, fixture: actual.fixture,
+            runtimeRoute: new URL(page.url()).pathname + new URL(page.url()).search,
+            workItemKind: "CHANGE", workItemId: actual.workItemId, workItemStage: actual.current,
+            surface: requested.surface, state: requested.state,
+            viewportClass, viewport: { width, height }, referenceViewport: { width, height },
+            theme, effectiveTheme: theme === "dark" ? "dark" : "light",
+            referenceTheme: theme, referenceEffectiveTheme: theme === "dark" ? "dark" : "light",
+            captureScope, referenceCaptureScope: captureScope,
+            selection, referenceSelection: selection, currentness, referenceCurrentness: currentness,
+            referenceManifestStatus: manifest.status, actualPath, referencePath,
+            schema_information: "UNREVIEWED", ux_interaction: "UNREVIEWED", visual_ui: "UNREVIEWED",
+          });
+        }
+      }
+    }
+    expect(errors).toEqual([]);
+    writeFileSync(join(outputRoot, "manifest.json"), JSON.stringify({
+      candidateSha, authority: manifest.authority, phase: "IA31",
       referenceStatus: manifest.status, evidenceOnly: true, captures,
     }, null, 2) + "\n");
     writeFileSync(join(outputRoot, "comparison-index.json"), JSON.stringify(captures.map((entry) => ({

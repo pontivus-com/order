@@ -318,6 +318,158 @@ const run = async (): Promise<void> => {
     for (const stage of ["DESIGN", "PLAN"] as const)
       for (const variant of ["active", "stale"] as const)
         await seedProductiveStage(stage, variant);
+    const seedReviewBase = async (title: string) => {
+      const item = await createWorkItem(runtime, {
+        projectId: "fixture", schemaId: "change-v2", title, concernIds: ["review"],
+      });
+      const stages = ["R1", "R2", "DESIGN", "PLAN", "R3"] as const;
+      const paths = stages.map((stage) => {
+        const path = workItemDocumentPath("docs/order/work-items", item.id, stage);
+        const content = stage === "PLAN" ? fixturePlan :
+          stage === "R3" ? "# READY_FOR_SIGNOFF\n" : stageTemplateForSchema("change-v2", stage);
+        if (content === null) throw new TypeError("IA31 stage template missing: " + stage);
+        mkdirSync(dirname(join(repositoryRoot, path)), { recursive: true });
+        writeFileSync(join(repositoryRoot, path), content);
+        return { stage, path };
+      });
+      const add = Bun.spawnSync(["git", "add", "--", item.sourcePath, ...paths.map((row) => row.path)],
+        { cwd: repositoryRoot });
+      if (add.exitCode !== 0) throw new TypeError("IA31 fixture Git add failed: " + title);
+      const commit = Bun.spawnSync(["git", "commit", "-qm", "seed " + title], { cwd: repositoryRoot });
+      if (commit.exitCode !== 0) throw new TypeError("IA31 fixture Git commit failed: " + title);
+      updateWorkItemLifecycle(runtime.database, item.id,
+        transitionWorkItem(item, { tag: "START_RESEARCH" }));
+      for (const { stage, path } of paths) {
+        const current = getWorkItem(runtime, item.id);
+        const layer = stage === "R1" ? "P1" : stage === "R2" ? "P3" :
+          stage === "DESIGN" ? "P6" : "P7";
+        const artifact = await currentFileArtifact(runtime, current, path, stage, layer);
+        if (stage === "R3") return { item: current, artifact, path };
+        await conformStage(runtime, item.id, stage, artifact);
+        const completion = stage === "R1" ?
+          { stage: "R1" as const, outcome: "CONFIRMED" as const } :
+          { stage, outcome: "ACCEPTED" as const };
+        updateWorkItemLifecycle(runtime.database, item.id,
+          transitionWorkItem(current, { tag: "STAGE_COMPLETED", completion },
+            stage === "R1" ? allowedR1CompletionsForSchema(item.schemaId) : undefined));
+      }
+      throw new TypeError("IA31 R3 fixture was not reached");
+    };
+    const approvalCurrent = await seedReviewBase("Fixture IA31 Approval current");
+    await conformStage(runtime, approvalCurrent.item.id, "R3", approvalCurrent.artifact);
+    updateWorkItemLifecycle(runtime.database, approvalCurrent.item.id,
+      transitionWorkItem(approvalCurrent.item, {
+        tag: "STAGE_COMPLETED", completion: { stage: "R3", outcome: "READY_FOR_SIGNOFF" },
+      }));
+    const approvalSigned = await seedReviewBase("Fixture IA31 Approval signed");
+    await conformStage(runtime, approvalSigned.item.id, "R3", approvalSigned.artifact);
+    updateWorkItemLifecycle(runtime.database, approvalSigned.item.id,
+      transitionWorkItem(approvalSigned.item, {
+        tag: "STAGE_COMPLETED", completion: { stage: "R3", outcome: "READY_FOR_SIGNOFF" },
+      }));
+    await signOffFixture(runtime, approvalSigned.item.id, "fixture operator");
+    const approvalStale = await seedReviewBase("Fixture IA31 Approval stale");
+    await conformStage(runtime, approvalStale.item.id, "R3", approvalStale.artifact);
+    updateWorkItemLifecycle(runtime.database, approvalStale.item.id,
+      transitionWorkItem(approvalStale.item, {
+        tag: "STAGE_COMPLETED", completion: { stage: "R3", outcome: "READY_FOR_SIGNOFF" },
+      }));
+    const approvalStaleSource = join(repositoryRoot, approvalStale.item.sourcePath);
+    writeFileSync(approvalStaleSource,
+      (await Bun.file(approvalStaleSource).text()) + "\nExternal source change after package readiness.\n");
+    const readinessReturn = await seedReviewBase("Fixture IA31 R3 return");
+    const returnContext = await resolveStageContextState(runtime, readinessReturn.item, "R3", true,
+      readinessReturn.artifact);
+    if (returnContext.staleStage !== null) throw new TypeError("IA31 return context stale");
+    const returnRun = insertRun(runtime, {
+      id: newRunId(), workItemId: readinessReturn.item.id, executionTaskId: null,
+      stage: "R3", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null,
+      status: "COMPLETED", attempt: nextAttempt(runtime, readinessReturn.item.id, "R3", null),
+      baselineCommit: await resolveHeadCommit(repositoryRoot),
+      contextHash: returnContext.context.contextHash, providerSessionId: null,
+      terminalClassification: null, startedAt: "2026-11-11T04:00:00.000Z",
+      endedAt: "2026-11-11T04:00:00.000Z",
+    });
+    const returned = { stage: "R3" as const, outcome: "RETURN_TO_PLAN" as const };
+    withTransaction(runtime.database, () => {
+      for (const dependency of returnContext.context.artifacts)
+        if (dependency.id !== readinessReturn.artifact.id)
+          storeArtifactDependency(runtime.database, readinessReturn.artifact.id, dependency.id);
+      appendRunEvent(runtime, returnRun.id, { tag: "STAGE_STARTED", stage: "R3",
+        mode: "INTERACTIVE", contextHash: returnRun.contextHash });
+      appendRunEvent(runtime, returnRun.id, { tag: "STAGE_COMPLETED",
+        completion: returned, artifactRefIds: [readinessReturn.artifact.id] });
+      appendRunEvent(runtime, returnRun.id, { tag: "CONFORMANCE_PASSED", stage: "R3",
+        outputArtifactRefIds: [readinessReturn.artifact.id],
+        contextHash: returnRun.contextHash, evidence: [] });
+    });
+    updateWorkItemLifecycle(runtime.database, readinessReturn.item.id,
+      transitionWorkItem(readinessReturn.item, { tag: "STAGE_COMPLETED", completion: returned }));
+    const readinessInput = await seedReviewBase("Fixture IA31 R3 required-input");
+    const inputContext = await resolveStageContextState(runtime, readinessInput.item, "R3", true,
+      readinessInput.artifact);
+    if (inputContext.staleStage !== null) throw new TypeError("IA31 input context stale");
+    const inputRun = insertRun(runtime, {
+      id: newRunId(), workItemId: readinessInput.item.id, executionTaskId: null,
+      stage: "R3", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null,
+      status: "WAITING_FOR_INPUT", attempt: nextAttempt(runtime, readinessInput.item.id, "R3", null),
+      baselineCommit: await resolveHeadCommit(repositoryRoot),
+      contextHash: inputContext.context.contextHash, providerSessionId: null,
+      terminalClassification: null, startedAt: "2026-11-11T04:00:00.000Z", endedAt: null,
+    });
+    appendRunEvent(runtime, inputRun.id, { tag: "STAGE_STARTED", stage: "R3",
+      mode: "INTERACTIVE", contextHash: inputRun.contextHash });
+    appendRunEvent(runtime, inputRun.id, { tag: "AGENT_MESSAGE_FINAL",
+      text: "Review the exact readiness concern before deciding.", evidence: [] });
+    appendRunEvent(runtime, inputRun.id, { tag: "HUMAN_INPUT_REQUESTED",
+      category: "AUTHORITY_DECISION", question: "Which exact readiness authority governs this decision?" });
+    for (const variant of ["pending", "applying", "adopted", "rejected", "failed"] as const) {
+      const seeded = await seedReviewBase("Fixture IA31 proposal " + variant);
+      const resolved = await resolveStageContextState(runtime, seeded.item, "R3", true, seeded.artifact);
+      if (resolved.staleStage !== null) throw new TypeError("IA31 proposal context stale: " + variant);
+      const run = insertRun(runtime, {
+        id: newRunId(), workItemId: seeded.item.id, executionTaskId: null,
+        stage: "R3", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null,
+        status: "RUNNING", attempt: nextAttempt(runtime, seeded.item.id, "R3", null),
+        baselineCommit: await resolveHeadCommit(repositoryRoot),
+        contextHash: resolved.context.contextHash, providerSessionId: null,
+        terminalClassification: null, startedAt: "2026-11-11T04:00:00.000Z", endedAt: null,
+      });
+      appendRunEvent(runtime, run.id, { tag: "STAGE_STARTED", stage: "R3",
+        mode: "INTERACTIVE", contextHash: run.contextHash });
+      appendRunEvent(runtime, run.id, { tag: "AGENT_MESSAGE_FINAL",
+        text: "Inspect the exact readiness document change before deciding.", evidence: [] });
+      const postimage = "# Proposed readiness wording\n";
+      const proposal = appendRunEvent(runtime, run.id, {
+        tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: seeded.path,
+        baseSha256: seeded.artifact.sha256, role: "R3", authorityLayer: "P7",
+        unifiedDiff: "--- a/" + seeded.path + "\n+++ b/" + seeded.path +
+          "\n@@ -1 +1 @@\n-# READY_FOR_SIGNOFF\n+# Proposed readiness wording\n",
+        rationale: "Review the exact proposed readiness wording", supersedesProposalEventId: null,
+      });
+      if (variant === "rejected") {
+        appendRunEvent(runtime, run.id, { tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
+          proposalEventId: proposal.id, disposition: "REJECTED", adoptedArtifactRefId: null });
+        continue;
+      }
+      if (variant === "pending" || variant === "failed") continue;
+      const outcome = appendRunEvent(runtime, run.id, { tag: "STAGE_OUTCOME_PROPOSED",
+        completion: { stage: "R3", outcome: "READY_FOR_SIGNOFF" } });
+      const decision = appendRunEvent(runtime, run.id, { tag: "STAGE_DECISION_RECORDED",
+        owningStage: "R3", decision: {
+          tag: "ACCEPT", outcomeEventId: outcome.id,
+          target: { tag: "PROPOSAL", proposalEventId: proposal.id },
+        } });
+      appendRunEvent(runtime, run.id, { tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
+        proposalEventId: proposal.id, baseGitMode: "100644",
+        postimageSha256: sha256Text(postimage), stageDecisionEventId: decision.id });
+      if (variant === "adopted") {
+        writeFileSync(join(repositoryRoot, seeded.path), postimage);
+        const adopted = await currentFileArtifact(runtime, seeded.item, seeded.path, "R3", "P7");
+        appendRunEvent(runtime, run.id, { tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
+          proposalEventId: proposal.id, disposition: "ADOPTED", adoptedArtifactRefId: adopted.id });
+      }
+    }
     // A malformed repository source is a real queue diagnostic. It is never
     // inserted as a WorkItem or used to manufacture a lifecycle state.
     const invalid = join(repositoryRoot, "docs/order/work-items/work_22222222-2222-4222-8222-222222222222");
