@@ -84,7 +84,7 @@ v1 sign-off is a browser-workbench action. The UI supplies the exact displayed p
 
 When missing/upstream authority is supplied through an interactive Run, Order records it only through an explicitly adopted canonical project artifact. Free-form conversation does not become authority merely because it was said.
 
-The Markdown workbench adds a distinct direct-human-authoring path for the exact WorkItem/R1/R2/DESIGN/PLAN Markdown surfaces governed by `GW-DOC-MARKDOWN-WORKBENCH-V1`. Pressing Save against the current expected hash is the explicit mutation action; it does not create a synthetic agent proposal. The save invalidates downstream conformance/readiness and returns ownership to the edited stage. R3 remains an independent read-only judgment, and execution/candidate/runtime outputs remain inspection-only.
+The direct Markdown authoring boundary is owned by `GW-DOC-MARKDOWN-WORKBENCH`; Save effects and phase consequences are owned by `GW-DOC-CANONICAL-CONTRACTS` and `GW-DOC-WORK-LIFECYCLE`. D6 adds no alternate editing or phase rule.
 
 ## D7 — Integration with Span
 

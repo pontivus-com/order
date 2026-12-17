@@ -240,7 +240,7 @@ For every supported Markdown source:
 
 A fresh installation with no prior Order state registers valid discovered repository-local source WorkItems as source-backed IDEA/intake records. After a valid `work-request.md` is established, Order also inspects only that WorkItem's deterministic lifecycle-document paths from §9.
 
-A present deterministic lifecycle file is rediscovered as a **repository draft for its canonical role**. Rediscovery makes the Markdown visible/editable under the normal stage rules, but does not fabricate a Run, `STAGE_COMPLETED`, conformance result, lifecycle promotion, readiness verdict, Approval or execution history. The WorkItem therefore still enters at IDEA on a fresh runtime projection and must traverse/revalidate the governed lifecycle before any rediscovered draft can become current authority.
+A present deterministic lifecycle file is rediscovered as a **repository draft for its canonical role**. Rediscovery makes it visible under `GW-DOC-MARKDOWN-WORKBENCH` without fabricating lifecycle or Run history. The WorkItem still enters at IDEA on a fresh runtime projection and follows `GW-DOC-WORK-LIFECYCLE` before a rediscovered draft can become current authority.
 
 This is the portability boundary: cloning/configuring the project repository is sufficient to recover the durable Work request and deterministic lifecycle Markdown, while Order runtime state remains the sole owner of historical workflow/execution facts.
 
@@ -309,7 +309,7 @@ An approval for a source-backed WorkItem must be bound to the exact source snaps
 
 After sign-off, the raw source body need not be injected into every builder/reviewer prompt when the signed requirements/design/plan provide sufficient execution context. However, execution validation must still prove that the approval remains bound to the current originating source before productive mutation or review proceeds.
 
-A material WorkItem source change after sign-off therefore makes the approval stale and routes the WorkItem back through the existing owning-stage freshness mechanism before another productive execution Run.
+A material WorkItem source change after sign-off therefore makes the approval stale. The signed owner pauses; a human Return under `GW-DOC-WORK-LIFECYCLE` selects any earlier authoring phase before another productive execution Run.
 
 The exact approval-material representation is P6-owned; this functional requirement does not require the source file to masquerade as a repository `ArtifactRef`.
 

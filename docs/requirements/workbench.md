@@ -396,11 +396,11 @@ Non-lifecycle/project-authority proposal capability, where permitted by other ca
 
 ### 6.2 Exact human stage acceptance
 
-The current stage presents working draft and dialogue together. The operator may refine through conversation, review the exact proposed typed outcome, Accept the exact output, or Return to a reached earlier stage. Accept authorizes publication of reviewed draft or confirmation of unchanged bytes; conformance and successor admission are internal under GW-DOC-CANONICAL-CONTRACTS §§10–12/18. Publication alone is not conformance or execution authority. Permanent-governance adoption retains distinct consent.
+The current stage presents working draft and dialogue together. The operator may refine through conversation, review exact current material, Advance with the stage's typed outcome, or Return to a reached earlier stage. Advance authorizes publication of the reviewed draft or confirmation of unchanged bytes and selects the next phase; its ordinary Run follows exact settlement under GW-DOC-CANONICAL-CONTRACTS §§10–12/18. An AI proposal or conformance verdict is not required. Publication alone is not phase or execution authority. Permanent-governance adoption retains distinct consent.
 
 ### 6.3 Proposal decision and active Run
 
-The unaccepted draft remains accessible alongside transcript/composer; revisions supersede only the current head. No mandatory Review replacement or Adopt/Reject gate blocks conversation. A required question binds the exact answer even with a draft. One current decision region presents Accept/Revise/Return, deliberate discard where applicable and separate authority consent. Actual accepted publication/conformance fences competing mutation, preserving read-only context until settled. Cancel settles the exact unaccepted draft; durable intent cannot be abandoned. Keep transcript/composer mounted across polling and linked continuation, preserve unsent text/focus and never submit it to a changed identity. Historical revisions are inspection only.
+The unaccepted draft remains accessible alongside transcript/composer; revisions supersede only the current head. No mandatory Review replacement or Adopt/Reject gate blocks conversation. A required question binds the exact answer even with a draft. One current decision region beside the existing dialogue/result actions presents Advance and adjacent Return, with its inline target/reason form only when Return is chosen; revision, deliberate discard and separate authority consent stay in their existing owners. It remains reachable for Return when phase Run preparation failed. Actual accepted publication fences competing mutation, preserving read-only context until settled. Cancel settles the exact unaccepted draft; durable intent cannot be abandoned. Keep transcript/composer mounted across polling and linked continuation, preserve unsent text/focus and never submit it to a changed identity. Historical revisions are inspection only.
 
 ## 7. Direct document editing contract
 
@@ -420,9 +420,9 @@ This prevents a later-stage Run from remaining active against authority that has
 
 Saving an already-reached upstream source/lifecycle document may invalidate downstream conformance.
 
-Before Save, the Workbench must tell the operator that the save can return workflow ownership upstream and make downstream material historical/stale.
+Before Save, the Workbench must tell the operator that the save can invalidate downstream proof and make downstream material stale while retaining the human-selected phase.
 
-After Save, the Workbench must orient to the resulting canonical owner and preserve the prior downstream history for inspection.
+After Save, the Workbench must retain the selected phase and preserve the prior downstream history for inspection.
 
 ### 7.4 Signed/execution boundary
 
@@ -440,7 +440,7 @@ Source refresh/reconciliation is an explicit operation.
 
 Reading the source is never used as an implicit reconciliation command.
 
-When reconciliation changes current lifecycle ownership, the resulting state is shown as a canonical transition with an intelligible reason.
+Reconciliation shows changed source or authority and its diagnostic at the current owner. It never selects an authoring phase; a later explicit human Return is shown as that phase transition.
 
 ## 9. Readiness and approval behavior
 
@@ -467,10 +467,10 @@ If the package is stale:
 
 - the old package remains inspectable as historical material;
 - it is not signable;
-- the Workbench exposes the canonical return/reconciliation action or already-observed returned owner;
+- the Workbench exposes the current diagnostic and human Return action under `GW-DOC-WORK-LIFECYCLE`;
 - the operator is never left on a broken Approval screen while the daemon has silently moved elsewhere.
 
-Reaching the Approval stage is not itself approval. If authority reconciliation returns upstream before sign-off, Approval remains reached/historical, but the Workbench must present it as unsigned/returned history and must not label it `Approved` or imply that an Approval/tasks were created.
+Reaching the Approval stage is not itself approval. If the human returns upstream before sign-off, Approval remains reached/historical, but the Workbench presents it as unsigned/returned history and does not label it `Approved` or imply that an Approval/tasks were created.
 
 ### 9.3 Sign-off
 
@@ -996,7 +996,7 @@ Normal QA is automatic. Show one coherent current processing or hold/recovery su
 
 Reuse the existing Review, Evidence, Document, confirmation and TaskPanel owners where appropriate. Group candidate resources and retained findings by signed task and review events by durable sequence. Each selected member, criterion, round and proof is bound to exact Approval and event identity; historical selection stays read-only with Return to current review/step or View final result. Preserve focus and selection on return from explicit evidence/document inspection. Offer the existing explicit isolated test-copy inspection as a subordinate selected-member action only when the current proof and admission in GW-DOC-CANONICAL-CONTRACTS §38.3 permit it; expose the returned local copy path and truthful refusal without advancing the workflow. It is neither a normal verification gate nor delivery authority.
 
-Resume only the exact current held round under P6 §18/38; show the actual prerequisite, not a generic retry. Bind the exact closed QA Resume command under P6 §18, keep errors at the action owner and never automatically resubmit changed identity. If proof is irrecoverable or a no-op/scope defect requires reanalysis, use the exact classified return; retain outstanding legacy obligations. Source drift and stale material retain distinct canonical recovery commands where operator recovery is needed. No normal QA mutation forms or additional primary composition.
+Resume only the exact current held round under P6 §18/38; show the actual prerequisite, not a generic retry. Bind the exact closed QA Resume command under P6 §18, keep errors at the action owner and never automatically resubmit changed identity. If proof is irrecoverable or a no-op/scope defect requires reanalysis, show the signed concern and human Return under `GW-DOC-WORK-LIFECYCLE`; retain outstanding legacy obligations. Source drift and stale material retain distinct canonical recovery commands where operator recovery is needed. No normal QA mutation forms or additional primary composition.
 
 #### 14.8A.2 QA interaction statechart
 
@@ -1004,8 +1004,8 @@ Apply §21.9 precedence and P6 §38 after coherence/current identity checks.
 
 | Current condition | Current attention / rail | Current action |
 |---|---|---|
-| Proved stale source/material | STALE_AUTHORITY / STALE | classified upstream return; exact recovery if required |
-| Actual durable unresolved hold | BLOCKER / BLOCKED | exact Resume only after prerequisite restored; classified return if irrecoverable |
+| Proved stale source/material | STALE_AUTHORITY / STALE | show signed concern; human Return if earlier authoring is needed; exact recovery if required |
+| Actual durable unresolved hold | BLOCKER / BLOCKED | exact Resume only after prerequisite restored; human Return if irrecoverable |
 | Unheld current round, including queued exact QA request | PROCESSING / PROCESSING | automatic settlement/admission; inspect |
 | Correction admitted | EXECUTION owns attention | existing task/review/correction surface |
 | VERIFIED committed | COMPLETE / COMPLETE | final result; no QA mutation |
@@ -1200,44 +1200,30 @@ The canonical cross-step lifecycle transition relation is owned by `GW-DOC-WORK-
 Research, Requirements, Solution design and Implementation plan share this interaction statechart. Readiness shares its Run interaction semantics when dialogue is applicable, retaining independent Review presentation. GW-DOC-WORK-LIFECYCLE §2.2 owns destinations; P6 §§10–12/18/21 own entry, command and custody.
 
 ```text
-IDEA / ACTIVE -- explicit Start Research --> R1 entry
-entitled stage entry -- internal admission --> PROCESSING
 PROCESSING -- substantive settled continuation --> OPEN
 PROCESSING -- exact question Q --> REQUIRED INPUT(Q)
 REQUIRED INPUT(Q) -- exact answer Q --> PROCESSING
 OPEN -- free-form input with substantive anchor --> PROCESSING
-OPEN -- exact typed outcome + human ACCEPT --> internal publication /
-       unchanged-byte proof / conformance --> canonical transition
-PROCESSING -- conformant accepted completion --> canonical transition
-settled pre-signoff owner -- admitted human Return --> reached earlier owner
 PROCESSING / OPEN / REQUIRED INPUT -- admitted Cancel --> CANCELLED Run
-PROCESSING -- STAGE_BLOCKED --> same owner / BLOCKED
-PROCESSING -- invocation/result failure --> FAILED Run / same owner
+PROCESSING -- provider block --> BLOCKED Run
+PROCESSING -- invocation/result failure --> FAILED Run
 actual failed admission or terminal attempt -- exact governed recovery --> PROCESSING
-actual resolved blocker -- exact Resume --> admitted continuation or owner review
 ```
 
-A current draft is material alongside dialogue, not an extra interaction state or an Adopt/Reject gate (§§6/21.4). Ordinary linked replacement, accepted-output conformance and successor admission are internal. FAILED and CANCELLED are prior Run conditions, not lifecycle stages. Linked Retry or deliberate independent Start new attempt after actual failure/cancellation, and exact Resume after a resolved blocker, use §21.9 and P6 §18. Independent Start requires confirmation and exact terminal predecessor; it never substitutes for pending entry or unfinished durable acceptance.
+A current draft is material alongside dialogue, not an extra interaction state or an Adopt/Reject gate (§§6/21.4). The current state row exposes the human phase controls and any exact Run-entry or recovery diagnostic. FAILED, BLOCKED and CANCELLED are displayed as Run conditions; phase destinations and admission follow the cited canonical owners. Linked Retry or deliberate independent Start new attempt after actual failure/cancellation use §21.9 and P6 §18. Independent Start requires confirmation and exact terminal predecessor; it never substitutes for pending entry or unfinished durable acceptance.
 
 ### 21.2 Provider-turn closure law
 
-Each STAGE provider turn has exactly one controlling outcome.
+The Workbench presents the outcome admitted under `GW-DOC-CANONICAL-CONTRACTS` §10 without treating it as a phase decision.
 
-| Controlling outcome | Required provider/coordinator fact | Resulting interaction condition |
-|---|---|---|
-| open continuation | substantive settled agent message, with no required-input, block or completion control event | OPEN FOR CONTINUATION |
-| required input | exactly one `HUMAN_INPUT_REQUESTED` | REQUIRED HUMAN INPUT |
-| stage blocked | exactly one `STAGE_BLOCKED` | Run terminal BLOCKED; WorkItem remains at same stage / BLOCKED |
-| outcome proposed | exact `STAGE_OUTCOME_PROPOSED` | OPEN; no promotion |
-| stage completed | accepted `STAGE_COMPLETED` and current conformance | Run closes; canonical transition and internal successor admission |
-| provider/invocation failure | coordinator-owned failure classification | Run terminal FAILED; same lifecycle stage unless the failure separately owns a canonical blocker/return |
-| provider result rejected by Order | provider turn completed but its combined requested workflow effects violate the closed turn/proposal grammar | none of the rejected result effects apply; Run terminal FAILED; WorkItem remains at the same lifecycle stage; governed Retry/recovery may be offered |
+| Admitted Run outcome | Workbench presentation |
+|---|---|
+| open continuation or proposed outcome | OPEN dialogue with current material and human controls |
+| required input | bound question and reply action |
+| stage result | result and evidence for human review |
+| block or failure | actual Run diagnostic and governed recovery |
 
-Apply the mutually exclusive controlling-outcome grammar in P6 §10. Reject the entire invalid batch rather than selecting an outcome by priority.
-
-A lifecycle proposal is material, not a controlling outcome. Apply P6 §§10–11: one current draft head, at most one replacement/creation per turn, permitted alongside a question or proposed outcome; terminal block/completion cannot share the batch. Keep the exact draft accessible during lawful continuation.
-
-Messages, evidence and observations may accompany a valid controlling outcome where their own contracts permit; they do not select workflow state.
+A lifecycle proposal remains accessible during lawful continuation under `GW-DOC-CANONICAL-CONTRACTS` §§10–11. Messages and observations are presented as evidence; they do not change the phase.
 
 When a returned provider result is rejected because its combined workflow effects are invalid, no proposal/input/block/completion member from that result is applied. The attempt fails at the same lifecycle stage and the operator sees a product-facing failure with governed Retry/recovery where eligible. Technical rejection detail remains on demand.
 
@@ -1267,78 +1253,15 @@ There is exactly one unresolved required-input owner for a Run. Once its bound a
 
 ### 21.4 Proposal decision statechart
 
-A current unaccepted draft coexists with OPEN or REQUIRED INPUT and stays visible while processing. Refine, answer or discard under P6 guards; supersession preserves history. Exact Accept is available only for the typed proposed outcome and current reviewed target with no unresolved question. Accepted publication/unchanged-byte proof and conformance are internal processing; no ordinary Continue or stage Start. Genuine failure retains exact intent. Cancel settles the unaccepted head, never unresolved durable intent. See §6 and GW-DOC-CANONICAL-CONTRACTS §§10–12/18.
+A current unaccepted draft coexists with OPEN or REQUIRED INPUT and stays visible while processing. Refine, answer or discard under P6 guards; supersession preserves history. Advance requires a current reviewed target and stage-valid typed outcome, never a model-proposed outcome or conformance pass. Publication/unchanged-byte proof and destination Run preparation follow the human decision without another phase choice. Genuine failure retains exact intent and selected phase. Cancel settles the unaccepted head, never unresolved durable intent. See §6 and GW-DOC-CANONICAL-CONTRACTS §§10–12/18.
 
 ### 21.5 Approval statechart
 
-Approval inspection is observational.
-
-```text
-AWAITING_SIGNOFF / CURRENT PACKAGE
-        |
-        +-- inspect/read/refresh ------------------------------> same state
-        |
-        +-- package becomes observably stale -----------------> AWAITING_SIGNOFF / STALE
-        |                                                       sign-off unavailable
-        |
-        +-- explicit upstream authority mutation/reconcile ---> canonical upstream owner
-        |
-        +-- Sign off exact current package -------------------> EXECUTION / ACTIVE
-
-AWAITING_SIGNOFF / STALE
-        |
-        +-- inspect/read/refresh ------------------------------> same state
-        |
-        +-- Sign off ------------------------------------------> REJECT / unchanged
-        |
-        +-- explicit reconciliation/authority correction -----> canonical upstream owner
-```
-
-A GET/read may compute and expose stale currentness; it does not perform the upstream return.
+Approval inspection is observational. The Workbench shows currentness beside the exact package, disables sign-off on stale material and exposes the human Return control. `GW-DOC-WORK-LIFECYCLE` owns phase changes; `GW-DOC-CANONICAL-CONTRACTS` owns exact sign-off and reconciliation admission.
 
 ### 21.6 Implementation step statechart
 
-Implementation has one canonical current execution owner regardless of historical UI selection.
-
-```text
-EXECUTION / ACTIVE
-      |
-      | autonomous scheduling after sign-off
-      | + create its required Run
-      v
-CURRENT TASK RUNNING
-      |
-      +-- bounded repair/review continuation -----------------> CURRENT TASK RUNNING
-      |
-      +-- task CANDIDATE_DONE / ALREADY_SATISFIED
-      |       |
-      |       +-- more eligible/incomplete tasks -------------> EXECUTION / ACTIVE
-      |       |
-      |       +-- all tasks no-op ---------------------------> COMPLETE / COMPLETE
-      |       +-- all tasks successful, candidate present ----> AWAITING_ACCEPTANCE / ACTIVE
-      |                +-- exact VERIFIED ----------------------> COMPLETE / COMPLETE
-      |                +-- unresolved prerequisite ------------> QA / BLOCKED
-      |                |      +-- exact hold Resume ------------> QA / ACTIVE
-      |                +-- admitted QA correction -------------> EXECUTION / ACTIVE
-      |
-      +-- operational/precondition/environment blocker ------> EXECUTION / BLOCKED
-      |
-      +-- cancellation ---------------------------------------> EXECUTION / BLOCKED
-      |
-      +-- classified semantic return -------------------------> canonical upstream owner
-                                                               R1/R2/DESIGN/PLAN/R3
-
-EXECUTION / BLOCKED
-      |
-      +-- inspect historical/current task evidence -----------> same state
-      |
-      +-- Resume with blocker resolved + approval current ----> EXECUTION / ACTIVE
-                                                               blocked task becomes eligible
-```
-
-The classified upstream-return mapping is owned by `GW-DOC-WORK-LIFECYCLE §2.2` together with `GW-DOC-VALIDATION-STANDARD-V1`. Historical task/Run selection never changes the current execution owner.
-
-Automatic scheduling is the normal signed progression, including successor tasks, exact coordinator QA requests and aggregate settlement. No browser manual Start task or global tick command.
+Implementation presents the current signed task and actual Run/validation evidence regardless of historical UI selection. It shows automatic scheduling, correction, QA settlement and exact hold/Resume from canonical state without a browser Start task or global tick control. `GW-DOC-WORK-LIFECYCLE`, `GW-DOC-VALIDATION-STANDARD-V1` and `GW-DOC-CANONICAL-CONTRACTS` own those transitions and their admission.
 
 ### 21.7 Read, selection and rejected-command law
 
@@ -1380,7 +1303,7 @@ Exactly one current-attention category is selected from this ordered set:
 1. **CONVERGING** — canonical dependent observations have not yet converged after a controlling transition; mutation actions are suppressed.
 2. **MUTATION_CONFLICT** — a current optimistic-concurrency/reconciliation conflict prevents safe continuation.
 3. **REQUIRED_INPUT** — one exact unresolved human-input request owns the next response.
-4. **PROPOSAL_DECISION** — the current exact stage outcome/output awaits human Accept/Revise/Return, or a separate governance proposal requires consent; this attention category does not suppress lawful dialogue.
+4. **PROPOSAL_DECISION** — current reviewed stage material can be advanced, revised or returned by the human, or a separate governance proposal requires consent; this attention category does not suppress lawful dialogue.
 5. **PROPOSAL_ADOPTION** — durable adoption intent exists and the exact proposal is being applied/reconciled.
 6. **BLOCKER** — a canonical current-stage/task blocker owns recovery.
 7. **STALE_AUTHORITY** — approval/material or signed source currentness is stale and progression is unavailable; the shared operator recovery presentation is `RECONCILE_AUTHORITY`. In Acceptance the pure decision in P4 §4.8 selects the source or material command; the recovery presentation does not select a command.
@@ -1399,9 +1322,9 @@ Recovery is likewise closed. A current failure/block/currentness condition resol
 - `RESUME_CURRENT_OWNER`;
 - `RECONCILE_AUTHORITY`;
 
-For QA actual stale authority takes precedence over unavailable proof. Material currentness STALE(owner) maps to STALE_AUTHORITY and exact RECONCILE_AUTHORITY recovery when operator action is required; the pure QA decision selects source versus material return under P6 §38.3. A genuine held proof prerequisite uses exact hold Resume, not generic retry or fabricated semantic return.
+For QA actual stale authority takes precedence over unavailable proof. Material currentness STALE(owner) maps to STALE_AUTHORITY and exact RECONCILE_AUTHORITY recovery when operator action is required; signed return is a human decision under `GW-DOC-WORK-LIFECYCLE`. A genuine held proof prerequisite uses exact hold Resume, not generic retry or fabricated semantic return.
 
-Automatic post-signoff replacement/remediation is not a Workbench recovery route. It remains governed by the execution policy; while it is running the Workbench observes canonical processing/Run state. A classified upstream return changes the canonical lifecycle owner and therefore does not remain as a separate recovery disposition.
+Automatic post-signoff replacement/remediation is not a Workbench recovery route. It remains governed by the execution policy; while it is running the Workbench observes canonical processing/Run state. After a human Return, the selected authoring phase becomes the canonical lifecycle owner.
 
 Linked Retry and deliberate independent Start new attempt bind the exact eligible predecessor under P6 §18. Ordinary linked material/session continuation is internal and does not project a recovery route. A generic Resume/Retry button is not a substitute for deriving the exact recovery route.
 
@@ -1689,7 +1612,7 @@ The following scenarios define functional obligations. Verification is owned by 
 7. Stale Approval package inspection performs no hidden transition.
 8. Source diagnostic blocks Start before the operator invokes it.
 9. Editing upstream authority during an in-flight turn or unresolved effect cannot be saved; a settled exact authoring Save invalidates affected authority and follows its owner.
-10. A lifecycle proposal from R1 cannot target PLAN/R3 and adoption cannot skip stage conformance.
+10. A lifecycle proposal from R1 cannot target PLAN/R3; proposal adoption or conformance alone cannot skip the human phase decision.
 11. A blocked execution task is visible even when an older completed task was previously selected.
 12. Final Run completion/failure/conformance events remain visible after terminalization.
 13. The second pre-signoff attempt does not change the primary canvas width.

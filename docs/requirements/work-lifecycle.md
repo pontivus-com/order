@@ -14,7 +14,7 @@ The pre-execution pipeline is therefore intentionally more rigorous than the exe
 
 All packages must satisfy the [GW-DOC-SPECIFICATION-STANDARD](specification-standard.md), every agent stage is governed by [GW-DOC-LIFECYCLE-CONTEXT](lifecycle-context.md), and execution cannot reach `CANDIDATE_DONE` except through the [GW-DOC-VALIDATION-STANDARD-V1](validation-standard.md).
 
-Before implementation, the human owns authoring and every phase decision from IDEA through final approval. Explicit human commands select Research, accept reviewed material and a typed outcome, return to an earlier reached phase, request assistance or archive. AI chat, drafts, assessments, semantic objections, conformance findings, document edits and restart do not choose a phase or create execution authority. An AI Run is optional assistance, never a prerequisite or receipt owner for a human decision. Exact identity, reviewed-byte, concurrent-effect and publication-custody checks protect the requested action; they do not grant a model a substantive veto. For `CHANGE`/`DEFECT`, the human may advance R1 with `CONFIRMED`, revise, return or archive; kind-valid analysis closure remains explicit human action. Final approval of the exact executable package alone starts automated implementation and QA. `GW-DOC-CANONICAL-CONTRACTS` owns command, receipt and persistence details.
+Before implementation, the human owns authoring and every phase decision from IDEA through final approval. Explicit human commands select Research, accept reviewed material and a typed outcome, return to an earlier reached phase or archive. A preapproval selection of R1, R2, DESIGN, PLAN or R3 entitles that phase's established investigation or review Run after its material is ready; a failed start leaves the human-selected phase intact for retry. AI chat, drafts, assessments, semantic objections, conformance findings, document edits and restart do not choose a phase or create execution authority. A Run result is evidence, never a prerequisite or receipt owner for a human decision. Exact identity, reviewed-byte, concurrent-effect and publication-custody checks protect the requested action; they do not grant a model a substantive veto. For `CHANGE`/`DEFECT`, the human may advance R1 with `CONFIRMED`, revise, return or archive; kind-valid analysis closure remains explicit human action. Final approval of the exact executable package alone starts automated implementation and QA. `GW-DOC-CANONICAL-CONTRACTS` owns command, receipt and persistence details.
 
 ## 2. Canonical stages
 
@@ -149,7 +149,7 @@ Question:
 
 > Can an implementation worker execute this package correctly without making a material interpretation or design decision?
 
-R3 is human-owned readiness review. The human may request an independent adversarial assessment of R1, R2, Design and Plan; that assessment is evidence for the human's decision, not phase authority or a mandatory AI turn.
+R3 is human-owned readiness review. Its stage Run performs the established independent adversarial assessment of R1, R2, Design and Plan; that assessment is evidence for the human's decision, not phase authority or a mandatory verdict for advancement.
 
 R3 verifies at least:
 
@@ -176,7 +176,7 @@ Human readiness actions:
 
 - `READY_FOR_SIGNOFF`;
 - explicit Return to an earlier reached authoring phase;
-- revise the readiness document or request advisory assessment.
+- request revision of the readiness document through the established stage dialogue.
 
 Historical readiness verdicts remain evidence. The human's selected action owns progression.
 
@@ -237,11 +237,11 @@ IDEA / ACTIVE -- Start Research --> R1 / ACTIVE
 
 Before approval, an unavailable AI operation is an attempt/operation diagnostic, not a model judgment blocking human authoring. Retained BLOCKED history remains inspectable; a safe explicit human decision can restore ACTIVE without model approval. EXECUTION and AWAITING_ACCEPTANCE retain their actual signed delivery/QA hold and Resume laws under `GW-DOC-CANONICAL-CONTRACTS`.
 
-A failed, cancelled or completed assistance Run does not select a phase. Recovery may settle exact admitted publication or continue an already requested same-phase operation; it cannot infer another human decision, replay old acceptance into a new phase entry, or start assistance after a signed delivery handback. `GW-DOC-CANONICAL-CONTRACTS` owns exact receipts, history and recovery.
+A failed, cancelled or completed stage Run does not select a phase. Recovery may settle exact admitted publication or start the Run entitled by a current human phase decision; it cannot infer another human decision, replay an old zero-Run receipt into a new phase entry, or start a Run after a signed delivery handback. `GW-DOC-CANONICAL-CONTRACTS` owns exact receipts, history and recovery.
 
 ### 2.2 Cross-step transition closure
 
-The following table is exhaustive for phase changes. Human commands commit the selected phase directly; they do not request another AI conformance verdict or start assistance in the next phase. Content changes invalidate affected material while preserving the selected phase. Operational failures refuse or pause the actual effect and remain actionable without becoming an AI decision about the human's work. `GW-DOC-CANONICAL-CONTRACTS` owns exact command admission and recovery.
+The following table is exhaustive for phase changes. Preapproval human commands commit the selected phase directly and entitle its ordinary stage Run where the destination is R1, R2, DESIGN, PLAN or R3; they do not request another AI conformance verdict. Signed handback follows its separate row below. Content changes invalidate affected material while preserving the selected phase. Operational failures refuse or pause the actual effect and remain actionable without becoming an AI decision about the human's work. `GW-DOC-CANONICAL-CONTRACTS` owns exact command admission and recovery.
 
 | Current stage | Admitted functional event | Result |
 |---|---|---|
@@ -260,7 +260,7 @@ The following table is exhaustive for phase changes. Human commands commit the s
 | R1/R2/DESIGN/PLAN/R3 or AWAITING_SIGNOFF | AI completion, block, recommendation, conformance finding or restart | no phase decision; preserve human control |
 | AWAITING_SIGNOFF | explicit sign-off of exact current package | EXECUTION / ACTIVE |
 | EXECUTION or AWAITING_ACCEPTANCE | independently proved need for upstream work, stale approval, irrecoverable proof or exhausted entitlement | retain signed phase / BLOCKED; pause unauthorized delivery and expose findings/recommended owner |
-| EXECUTION or AWAITING_ACCEPTANCE / BLOCKED | explicit human return/reconciliation after exact Approval and effect-drain proof | human-selected reached authoring phase / ACTIVE; no automatic authoring Run; fresh final approval required for delivery |
+| EXECUTION or AWAITING_ACCEPTANCE / BLOCKED | explicit human return/reconciliation after exact Approval and effect-drain proof | human-selected reached authoring phase / ACTIVE; signed handback has no automatic authoring Run; fresh final approval required for delivery |
 | EXECUTION | all approved tasks successful, exact independent all-no-op proof | COMPLETE / COMPLETE / ALREADY_SATISFIED |
 | EXECUTION | all approved tasks successful, at least one CANDIDATE_DONE | AWAITING_ACCEPTANCE / ACTIVE; exact round opened/replaced |
 | AWAITING_ACCEPTANCE / ACTIVE | admitted exact independent QA correction request begins for current member | EXECUTION / ACTIVE; bounded independent replay/review/repair/retest |
@@ -294,7 +294,7 @@ return(upstream) => currentStage := upstream
 
 Exact sign-off is the last routine human authorization. The existing signed task scheduler, independent V0–V7, bounded correction and retest run without manual Start, submission, retest or acceptance gates. AWAITING_ACCEPTANCE is the existing automatic QA settlement carrier, not a human wait. Task technical success alone is not aggregate completion. Independently prove the complete current signed membership and all applicable obligations before VERIFIED. Do not merge independent candidate patches implicitly.
 
-Ordinary independent defects are corrected within V0–V7 before a task succeeds. QA settlement reuses that proof; it does not discover new defects by repeating successful reviews. Only an unresolved retained signed finding with applicable supporting evidence can initiate a targeted read-only replay of its exact current candidate, with repair permitted solely after independent classification. Actual unavailable proof or prerequisite holds the QA owner with exact reason and successful task facts intact; exact Resume restores automatic settlement. Stale authority, unrecoverable proof, exhausted entitlement or defects beyond signed scope use the classified upstream return and fresh approval. No fabricated failures, waiver, or redundant review. P6 §38 owns the exact event, proof, custody and atomic settlement law.
+Ordinary independent defects are corrected within V0–V7 before a task succeeds. QA settlement reuses that proof; it does not discover new defects by repeating successful reviews. Only an unresolved retained signed finding with applicable supporting evidence can initiate a targeted read-only replay of its exact current candidate, with repair permitted solely after independent classification. Actual unavailable proof or prerequisite holds the QA owner with exact reason and successful task facts intact; exact Resume restores automatic settlement. Stale authority, unrecoverable proof, exhausted entitlement or defects beyond signed scope pause delivery and expose the concern for human Return and fresh approval. No fabricated failures, waiver, or redundant review. P6 §38 owns the exact event, proof, custody and atomic settlement law.
 
 Retained human findings and already admitted correction are immutable evidence. Drain the admitted lineage, independently prove resolution against the exact current member or carry unresolved obligations into governed reanalysis; do not invent a human disposition or discard an outstanding obligation. Historical accepted and no-code completions remain terminal. Inspection does not mutate workflow. Later defects use separate governed work; verified completion never performs delivery.
 

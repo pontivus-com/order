@@ -177,16 +177,17 @@ At readiness review:
 - unresolved authority conflicts = zero.
 
 A non-blocking observation may remain recorded, but it cannot be silently delegated to the implementation worker.
+These package-quality criteria inform human review; they do not authorize a machine to choose an authoring phase under `GW-DOC-WORK-LIFECYCLE`.
 
 ### S12 — Readiness verdict
 
-The readiness record identifies the reviewed package, findings and supporting evidence. The human's readiness and Return actions consume `GW-DOC-WORK-LIFECYCLE`; an optional independent assessment does not select a phase.
+The readiness record identifies the reviewed package, findings and supporting evidence. Stage assessment follows `GW-DOC-LIFECYCLE-CONTEXT`; human readiness and Return actions follow `GW-DOC-WORK-LIFECYCLE`.
 
 ### GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW
 
-**Required behavior:** readiness review covers the complete P1-P7 authority topology, including canonical-owner uniqueness, WorkItem requirement dispositions, lifecycle-document completeness/currentness and bidirectional traceability. Requested independent assessment supports the human's decision under `GW-DOC-WORK-LIFECYCLE`.
+**Required behavior:** readiness review covers the complete P1-P7 authority topology, including canonical-owner uniqueness, WorkItem requirement dispositions, lifecycle-document completeness/currentness and bidirectional traceability. The stage assessment supports the human's decision under `GW-DOC-WORK-LIFECYCLE`.
 
-**Acceptance criterion:** READY_FOR_SIGNOFF requires zero unresolved material authority conflicts, zero unsupported shadow specifications, exactly one current lifecycle artifact for every applicable completed stage, complete upward/downward traceability and evidence supporting the readiness verdict.
+**Acceptance criterion:** the review identifies material authority conflicts, unsupported shadow specifications, missing or multiple current lifecycle artifacts, and traceability gaps with their evidence and owner. The human judges readiness; exact final sign-off admission remains governed by `GW-DOC-CANONICAL-CONTRACTS`.
 
 **Failure/negative behavior:** earlier completion claims, document volume or green implementation tests do not substitute for authority-topology evidence. Findings identify their owning layer for the human; assessment neither repairs that layer nor commands Return.
 

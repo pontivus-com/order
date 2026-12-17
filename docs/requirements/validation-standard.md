@@ -53,7 +53,7 @@ V7 FINAL REQUIRED GATES
 CANDIDATE_DONE
 ```
 
-A validation branch is a real control-plane transition, not prose in the agent prompt. The same principle applies before sign-off: requirements, design, and plan promotion require explicit conformance transitions rather than agent self-attestation.
+A validation branch is a real signed-execution control-plane transition, not prose in the agent prompt. Pre-signoff phase decisions are owned by `GW-DOC-WORK-LIFECYCLE`; this standard adds no conformance gate to them.
 
 ## 3. V0 — Package and approval validation
 

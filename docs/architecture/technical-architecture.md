@@ -533,7 +533,7 @@ Material uncommitted project authority or missing/corrupt admitted Order authori
 
 ## 13. Interactive stage runs
 
-The human selects authoring phases through approval under `GW-DOC-WORK-LIFECYCLE`. Explicitly requested R1/R2/DESIGN/PLAN/R3 assistance is optional; R3 AI judgment is advisory. Canonical WorkItem decisions and assistance Runs have separate lifetimes under `GW-DOC-CANONICAL-CONTRACTS` §§10–12/18.
+Human phase authority and stage Run entitlement follow `GW-DOC-WORK-LIFECYCLE`. This architecture keeps WorkItem decisions and Runs as separate owners under `GW-DOC-CANONICAL-CONTRACTS` §§10–12/18; context resolution and R3 assessment follow `GW-DOC-LIFECYCLE-CONTEXT`.
 
 Interactive execution does not create a second workflow.
 
@@ -654,7 +654,7 @@ The UI supports:
 - starting Research and exact admitted recovery;
 - agent/user stage dialogue and current draft refinement, including exact required questions;
 - evidence and authority inspection;
-- explicit stage acceptance/return and separate governance consent/discard under GW-DOC-CANONICAL-CONTRACTS §§10–11; normal conformance and successor admission are internal;
+- explicit stage Advance/Return and separate governance consent/discard under GW-DOC-CANONICAL-CONTRACTS §§10–11; advisory conformance and Run admission follow the human decision without deciding the phase;
 - viewing blockers/open questions;
 - reviewing R3;
 - explicit sign-off;
@@ -1230,10 +1230,10 @@ The source/document implementation preserves these boundary obligations:
 - SQLite initialization/current-only opening and stopped installer transitions obey `GW-DOC-CANONICAL-CONTRACTS` §§15–16/35.12; historical rows and evidence remain immutable;
 - ordinary startup rejects unsupported versions; only stopped-daemon installer migrates supported predecessors under P6 §§32/38;
 - current lifecycle-artifact query selects only canonical current role snapshots and excludes superseded history;
-- reached R1/R2/DESIGN/PLAN/R3 Markdown Save is hash-guarded and retains the selected human phase;
+- editable lifecycle Markdown Save follows `GW-FR-022-GOVERNED-MARKDOWN-EDITING` and is hash-guarded while retaining the selected human phase;
 - arbitrary repository artifact direct write rejected;
 - downstream historical lifecycle artifact edit rejected while an earlier stage owns the WorkItem;
-- human-edited current stage draft is supplied for reconformance.
+- human-edited current stage draft is supplied to the next entitled stage turn under `GW-DOC-LIFECYCLE-CONTEXT`;
 - human progression consumes exactly the reviewed role/path/material and typed completion under the P6 decision owner, independently of AI outcomes/conformance;
 - final sign-off proves exactly one canonical executable task block from the current PLAN bytes; prompt wording or a section heading is not task-contract proof;
 - R3 `READY_FOR_SIGNOFF` additionally validates that the current PLAN task definitions resolve every signed gate, concern and authority/acceptance ref, include concern-required gates, keep each change-surface path inside signed scope/outside exclusions, and do not mutate the current material authority closure; a return-to-* R3 outcome remains available when PLAN is defective;
@@ -1248,7 +1248,7 @@ The source/document implementation preserves these boundary obligations:
 - exact Markdown source editor Save/Cancel/dirty behavior;
 - stale save conflict does not overwrite;
 - source/lifecycle editing visibly invalidates affected proof while preserving phase;
-- readiness Markdown is human editable and optional AI review is advisory;
+- readiness presentation consumes `GW-DOC-MARKDOWN-WORKBENCH` editing eligibility and `GW-DOC-LIFECYCLE-CONTEXT` stage assessment;
 - sign-off shows source freshness/package/task/hash and becomes unavailable after edit;
 - investigation/audit terminal view and same-project linked-remediation creation;
 - execution candidate/code/evidence surfaces have no editing action;

@@ -6,7 +6,7 @@
 
 ## 1. Purpose
 
-The systems governance pyramid defines authority. This standard owns the context and conformance obligations of requested AI assistance and signed execution. Human phase authority is owned by `GW-DOC-WORK-LIFECYCLE`; resolving context or judging an artifact does not select a phase.
+The systems governance pyramid defines authority. This standard owns the context and conformance obligations of stage Runs and signed execution. Human phase authority is owned by `GW-DOC-WORK-LIFECYCLE`; resolving context or judging an artifact does not select a phase.
 
 Order must not solve context propagation by copying the whole pyramid into every document or prompt.
 
@@ -137,7 +137,7 @@ A prompt cannot compensate for an invalid context package.
 
 ### Interactive stage runs
 
-R1, R2, DESIGN, PLAN and R3 assistance is requested explicitly within the human-selected phase. The prompt and methodology may research, draft, clarify or assess; neither their output nor a semantic objection is a phase command. The human can author and decide without any AI Run or AI-proposed outcome. `GW-DOC-WORK-LIFECYCLE` owns phase behavior; `GW-DOC-CANONICAL-CONTRACTS` owns WorkItem decision receipts, exact publication and attempt recovery.
+The stage Run entitled by `GW-DOC-WORK-LIFECYCLE` uses the applicable context and methodology to research, draft, clarify or assess. A context failure refuses that Run operation and reports its prerequisite under `GW-DOC-CANONICAL-CONTRACTS`; it does not decide the phase.
 
 Interactive conversation does not become canonical authority.
 
@@ -149,7 +149,7 @@ When user input supplied through an interactive Run changes an authority artifac
 4. invalidate affected downstream conformance;
 5. internally re-resolve stage context before the next entitled turn.
 
-The direct Markdown ingress is owned by `GW-DOC-MARKDOWN-WORKBENCH`. Explicit Save adopts reviewed source or stage-document bytes, including human readiness, under exact hash/custody guards. It invalidates affected context and signed approval without selecting a phase or requesting AI. A later assistance request resolves current material afresh. Signed implementation/candidate output and unrelated authority remain outside direct editing.
+Direct Markdown editing follows `GW-DOC-MARKDOWN-WORKBENCH`. An admitted Save invalidates dependent context; the next entitled turn resolves current material afresh. Editing eligibility and exact write custody remain with their owning documents.
 
 Interactive chat text remains non-canonical. If a conversation materially changes originating intent or project authority, the operator must explicitly adopt/write that change into the WorkItem source or other canonical authority before later stages may rely on it.
 
@@ -346,7 +346,7 @@ Depending on the work, Design may create or amend applicable P4, P5, and P6 auth
 
 ### R3 — Readiness review
 
-**Purpose:** support the human's readiness decision with requested adversarial evidence before final package approval.
+**Purpose:** support the human's readiness decision with the stage's adversarial evidence before final package approval.
 
 **Receives:**
 
@@ -364,7 +364,7 @@ Depending on the work, Design may create or amend applicable P4, P5, and P6 auth
 
 - replacement requirements/design/plan on behalf of the owning stage.
 
-**Produces:** an advisory assessment with evidence. Historical typed verdicts remain assessment data; they do not command the phase.
+**Produces:** an advisory assessment with evidence. Historical typed verdicts remain assessment data; `GW-DOC-WORK-LIFECYCLE` owns the human readiness decision.
 
 **Assessment criteria:** applicable pyramid layers are coherent, current and traceable, with implementation decisions resolved. The human's readiness action and final approval are governed by `GW-DOC-WORK-LIFECYCLE`.
 
@@ -483,17 +483,17 @@ Audit findings return to the exact owning layer rather than being converted auto
 
 ## 7. Continuous pyramid conformance
 
-Requested assistance resolves applicable higher authority, assesses the artifact and records findings. These findings inform the human's phase decision; they are not a promotion gate. Signed execution separately enforces the approved task and its validation obligations.
+The selected stage Run resolves applicable higher authority, assesses the artifact and records findings. These findings inform the human's phase decision; they are not a promotion gate. Signed execution separately enforces the approved task and its validation obligations.
 
 A lower stage may become more specific. It may not silently weaken an obligation inherited from above.
 
 Preapproval conformance is review evidence for the human; no fresh AI conformance Run or independent R3 model verdict is a phase prerequisite. Independent post-implementation V4 verification remains mandatory within signed automated delivery under `GW-DOC-VALIDATION-STANDARD`.
 
-Assistance prompts expose the applicable assessment questions and unresolved input to the human. R2 assessments cover canonical P3 ownership, scope and acceptance semantics; DESIGN assessments cover functional traceability; PLAN assessments cover task authority and executable completeness. Requested R3 assessment challenges that evidence independently. These content obligations do not grant a model phase authority. Exact artifact publication and immutable evidence follow `GW-DOC-CANONICAL-CONTRACTS`.
+Stage prompts expose the applicable assessment questions and unresolved input to the human. R2 assessments cover canonical P3 ownership, scope and acceptance semantics; DESIGN assessments cover functional traceability; PLAN assessments cover task authority and executable completeness. The R3 assessment challenges that evidence independently. These content obligations do not grant a model phase authority. Exact artifact publication and immutable evidence follow `GW-DOC-CANONICAL-CONTRACTS`.
 
 ### GW-FR-097-STAGE-CONFORMANCE-OUTPUT-CLOSURE
 
-**Required behavior:** the requested assistant consumes exact current source/material and reports findings without phase authority. Human acceptance consumes the exact reviewed output identity under `GW-DOC-WORK-LIFECYCLE` and the command/receipt law in `GW-DOC-CANONICAL-CONTRACTS`.
+**Required behavior:** the selected phase's stage Run consumes exact current source/material and reports findings without phase authority. Human acceptance consumes the exact reviewed output identity under `GW-DOC-WORK-LIFECYCLE` and the command/receipt law in `GW-DOC-CANONICAL-CONTRACTS`.
 
 **Acceptance criterion:** model output, an old artifact/consent or restart cannot advance, return or semantically block authoring. Exact target ownership/path/bytes and concrete effect custody protect human mutation. Requirements completeness and assessment findings remain visible to the human; final execution approval independently requires a current, structurally executable signed task package.
 
