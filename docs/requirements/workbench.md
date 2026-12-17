@@ -906,7 +906,7 @@ No Run-history rail exists here.
 
 Attempt/history access is subordinate to the Dialogue/Document task and does not create a generic workflow-material selector or alter canvas width. A selector is permitted only when the specific interaction genuinely requires choosing among peer objects.
 
-Current required input, proposal or blocker remains visible even while historical Research material is inspected. Dialogue is continuous across reply → processing → another question/open continuation/proposal/block/completion; answering one required question does not visually imply closure of the Run or stage.
+Current required input, proposal or blocker remains visible even while historical Research material is inspected. Dialogue stays mounted across reply → processing → another question/open continuation/proposal; a failed attempt retains its transcript and exact recovery. Answering one required question does not visually imply closure of the Run or stage.
 
 ### 14.3 Requirements
 
@@ -1205,12 +1205,11 @@ PROCESSING -- exact question Q --> REQUIRED INPUT(Q)
 REQUIRED INPUT(Q) -- exact answer Q --> PROCESSING
 OPEN -- free-form input with substantive anchor --> PROCESSING
 PROCESSING / OPEN / REQUIRED INPUT -- admitted Cancel --> CANCELLED Run
-PROCESSING -- provider block --> BLOCKED Run
 PROCESSING -- invocation/result failure --> FAILED Run
 actual failed admission or terminal attempt -- exact governed recovery --> PROCESSING
 ```
 
-A current draft is material alongside dialogue, not an extra interaction state or an Adopt/Reject gate (§§6/21.4). The current state row exposes the human phase controls and any exact Run-entry or recovery diagnostic. FAILED, BLOCKED and CANCELLED are displayed as Run conditions; phase destinations and admission follow the cited canonical owners. Linked Retry or deliberate independent Start new attempt after actual failure/cancellation use §21.9 and P6 §18. Independent Start requires confirmation and exact terminal predecessor; it never substitutes for pending entry or unfinished durable acceptance.
+A current draft is material alongside dialogue, not an extra interaction state or an Adopt/Reject gate (§§6/21.4). The current state row exposes the human phase controls and any exact Run-entry or recovery diagnostic. FAILED and CANCELLED, and retained BLOCKED history where present, are displayed as Run conditions; phase destinations and admission follow the cited canonical owners. Linked Retry or deliberate independent Start new attempt after actual failure/cancellation use §21.9 and P6 §18. Independent Start requires confirmation and exact terminal predecessor; it never substitutes for pending entry or unfinished durable acceptance.
 
 ### 21.2 Provider-turn closure law
 
@@ -1221,7 +1220,7 @@ The Workbench presents the outcome admitted under `GW-DOC-CANONICAL-CONTRACTS` �
 | open continuation or proposed outcome | OPEN dialogue with current material and human controls |
 | required input | bound question and reply action |
 | stage result | result and evidence for human review |
-| block or failure | actual Run diagnostic and governed recovery |
+| failed operation or retained block | actual Run diagnostic and governed recovery |
 
 A lifecycle proposal remains accessible during lawful continuation under `GW-DOC-CANONICAL-CONTRACTS` §§10–11. Messages and observations are presented as evidence; they do not change the phase.
 
