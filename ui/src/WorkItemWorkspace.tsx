@@ -17,8 +17,9 @@ import type {
   WorkItemSourceDiagnostic,
 } from "../../src/core/contracts.ts";
 import {
-  currentSettledStageWriteFence,
   currentHumanStageRun,
+  currentLifecycleOutput,
+  currentSettledStageWriteFence,
   currentStageContinuationHold,
   deriveProposalDecision,
   ordinaryStageStartIsAdmitted,
@@ -32,8 +33,8 @@ import {
   stageRunInteraction,
   unfinishedAcceptedDecisionForWorkItem,
   unfinishedAcceptedStageCustody,
-  unsettledHumanStagePublications,
   unresolvedStageSaveRequest,
+  unsettledHumanStagePublications,
 } from "../../src/core/stage-admission";
 import {
   artifactHasCurrentStageConformance,
@@ -85,7 +86,6 @@ import {
   connectivityNoticeRequired,
   type EvidenceSelection,
   lifecycleArtifactLabel,
-  lifecycleStageArtifact,
   type ProposalSelection,
   prospectiveApprovalIsSuperseded,
   type ReadinessRecoveryDestination,
@@ -553,7 +553,8 @@ export const WorkItemWorkspace = ({
       )
     : new Set<WorkItem["stage"]>(["IDEA", workItem.stage]);
   const currentStageMaterialRole = workItem.stage === "AWAITING_SIGNOFF" ? "R3" : workItem.stage;
-  const currentStageArtifactRefId = lifecycleStageArtifact(artifacts, currentStageMaterialRole)?.id ?? null;
+  const currentStageArtifactRefId =
+    currentLifecycleOutput(workItem.id, currentStageMaterialRole, artifacts)?.id ?? null;
   const currentStageDecisionInput =
     !reachedHistoryReady || !decisionsQuery.isSuccess
       ? null
@@ -576,7 +577,7 @@ export const WorkItemWorkspace = ({
     selectedStep === "DESIGN" ||
     selectedStep === "PLAN" ||
     selectedStep === "R3"
-      ? lifecycleStageArtifact(inspectionArtifacts, selectedStep)
+      ? currentLifecycleOutput(workItem.id, selectedStep, artifacts)
       : null;
 
   const sourceDiagnostics = sourceDiagnosticsForWorkItem(workItem, diagnosticsQuery.data ?? []);
@@ -861,15 +862,12 @@ export const WorkItemWorkspace = ({
     dirty && explicitMaterial?.kind === "STAGE_DOCUMENT"
       ? inspectionArtifacts.find((artifact) => artifact.id === explicitMaterial.artifactId)
       : undefined;
+  const refreshedCurrentArtifact =
+    dirtyArtifact === undefined ? null : currentLifecycleOutput(workItem.id, selectedStep, artifacts);
   const refreshedDirtyArtifact =
-    dirtyArtifact === undefined
-      ? undefined
-      : artifacts.find(
-          (artifact) =>
-            artifact.workItemId === dirtyArtifact.workItemId &&
-            artifact.repositoryPath === dirtyArtifact.repositoryPath &&
-            artifact.role === dirtyArtifact.role,
-        );
+    refreshedCurrentArtifact !== null && refreshedCurrentArtifact.repositoryPath === dirtyArtifact?.repositoryPath
+      ? refreshedCurrentArtifact
+      : undefined;
   // This is current observation of the same document, not a new target for
   // the submitted buffer. MarkdownEditor retains the original loaded hash.
   const observedExplicitMaterial: WorkflowMaterial | null =
@@ -882,6 +880,7 @@ export const WorkItemWorkspace = ({
     reachedStages,
     runs,
     artifacts: inspectionArtifacts,
+    currentArtifacts: artifacts,
     currentStageRunId: currentStageRun?.id ?? null,
     currentAttention,
     stageInteraction: currentStageInteraction,
@@ -955,6 +954,7 @@ export const WorkItemWorkspace = ({
     reachedStages,
     runs,
     artifacts,
+    currentArtifacts: artifacts,
     currentStageRunId: currentStageRun?.id ?? null,
     currentAttention,
     stageInteraction: currentStageInteraction,
@@ -2177,7 +2177,8 @@ export const WorkItemWorkspace = ({
               runs={runs}
               runEvents={allRunEvents}
               artifacts={inspectionArtifacts}
-              currentArtifactRefId={lifecycleStageArtifact(artifacts, sharedPreSignoffStage)?.id ?? null}
+              currentArtifacts={artifacts}
+              currentArtifactRefId={currentLifecycleOutput(workItem.id, sharedPreSignoffStage, artifacts)?.id ?? null}
               material={material}
               materialState={selectedStageMaterialState}
               materialStateForArtifact={materialStateForArtifact}

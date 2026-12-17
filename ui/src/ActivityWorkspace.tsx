@@ -5,8 +5,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { canonicalJson } from "../../src/core/canonical.ts";
 import type {
-  ArtifactRef,
   ApprovalId,
+  ArtifactRef,
   Run,
   RunEvent,
   StageCompletion,
@@ -14,6 +14,8 @@ import type {
   WorkItem,
   WorkStage,
 } from "../../src/core/contracts.ts";
+import { isPreSignoffStage } from "../../src/core/governance.ts";
+import { stageOrder } from "../../src/core/lifecycle.ts";
 import {
   currentProposedStageDecision,
   currentUnacceptedDraftHead,
@@ -98,7 +100,7 @@ const DECISION_STAGES = [
   "EXECUTION",
   "AWAITING_ACCEPTANCE",
 ] as const;
-const RETURN_TARGETS = ["R1", "R2", "DESIGN", "PLAN", "R3"] as const;
+const RETURN_TARGETS = stageOrder.filter(isPreSignoffStage);
 
 // One stable current-stage decision region. It stays mounted beside the
 // transcript/composer through polling, publication and internal linked-session

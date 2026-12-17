@@ -12,9 +12,9 @@ import type {
   ExecutionTask,
   InstallationReadiness,
   InstallationReadinessBlocker,
-  ProjectProductiveReadinessBlocker,
   InstructionModelReadiness,
   ProjectId,
+  ProjectProductiveReadinessBlocker,
   Run,
   RunEvent,
   RunEventId,
@@ -24,7 +24,7 @@ import type {
   WorkItemSourceDiagnostic,
   WorkStage,
 } from "../../src/core/contracts.ts";
-import type { StageRunInteraction } from "../../src/core/stage-admission";
+import { currentLifecycleOutput, type StageRunInteraction } from "../../src/core/stage-admission";
 import {
   type CurrentAttentionTag,
   type ExecutionOwner,
@@ -587,11 +587,12 @@ export const workflowMaterialIdentity = (material: WorkflowMaterial): string => 
 };
 
 export type WorkflowMaterialResolutionInput = Readonly<{
-  workItem: Pick<WorkItem, "stage" | "status" | "outcome">;
+  workItem: Pick<WorkItem, "id" | "stage" | "status" | "outcome">;
   selectedStep: WorkItem["stage"];
   reachedStages: ReadonlySet<WorkStage>;
   runs: readonly Run[];
   artifacts: readonly ArtifactRef[];
+  currentArtifacts: readonly ArtifactRef[];
   currentStageRunId: Run["id"] | null;
   currentAttention: CurrentAttentionTag;
   stageInteraction: StageRunInteraction | null;
@@ -619,26 +620,22 @@ const runOrder = (left: Run, right: Run): number =>
 const latestRun = (runs: readonly Run[], predicate: (run: Run) => boolean): Run | null =>
   [...runs].filter(predicate).sort(runOrder).at(-1) ?? null;
 
-export const lifecycleStageArtifact = (
-  artifacts: readonly ArtifactRef[],
-  stage: WorkItem["stage"],
-): ArtifactRef | null => {
-  if (stage !== "R1" && stage !== "R2" && stage !== "DESIGN" && stage !== "PLAN" && stage !== "R3") {
-    return null;
-  }
-  return artifacts.find((artifact) => artifact.role === stage && artifact.authorityLayer === null) ?? null;
-};
-
 const selectedMaterialIsAvailable = (input: WorkflowMaterialResolutionInput, selection: WorkflowMaterial): boolean => {
   const stepState = workflowStepState(input.workItem, input.reachedStages, input.selectedStep);
   if (stepState === "UNREACHED") {
     if (selection.kind === "UNREACHED") return true;
     if (selection.kind === "STAGE_DOCUMENT") {
       const artifact = input.artifacts.find((candidate) => candidate.id === selection.artifactId);
-      return artifact !== undefined && artifact.role === input.selectedStep;
+      return (
+        artifact !== undefined &&
+        artifact.workItemId === input.workItem.id &&
+        artifact.id === currentLifecycleOutput(input.workItem.id, input.selectedStep, input.currentArtifacts)?.id
+      );
     }
     if (selection.kind === "READINESS_REVIEW") {
-      return input.selectedStep === "R3" && input.artifacts.some((artifact) => artifact.role === "R3");
+      return (
+        input.selectedStep === "R3" && currentLifecycleOutput(input.workItem.id, "R3", input.currentArtifacts) !== null
+      );
     }
     return false;
   }
@@ -656,7 +653,14 @@ const selectedMaterialIsAvailable = (input: WorkflowMaterialResolutionInput, sel
       return input.runs.some((run) => run.id === selection.runId && run.stage === input.selectedStep);
     case "STAGE_DOCUMENT": {
       const artifact = input.artifacts.find((candidate) => candidate.id === selection.artifactId);
-      return artifact !== undefined && artifact.role === input.selectedStep;
+      if (artifact === undefined || artifact.workItemId !== input.workItem.id || artifact.role !== input.selectedStep)
+        return false;
+      return (
+        stepState === "HISTORICAL" ||
+        artifact.authorityLayer !== null ||
+        artifact.id === currentLifecycleOutput(input.workItem.id, input.selectedStep, input.currentArtifacts)?.id ||
+        !input.currentArtifacts.some((current) => current.id === artifact.id)
+      );
     }
     case "SUPPORTING_DOCUMENT":
       return input.artifacts.some((artifact) => artifact.id === selection.artifactId);
@@ -769,7 +773,7 @@ export const resolveWorkflowMaterial = (input: WorkflowMaterialResolutionInput):
     ["R1", "R2", "DESIGN", "PLAN"].includes(input.selectedStep) &&
     !explicitIsAvailable &&
     stepState !== "UNREACHED" &&
-    lifecycleStageArtifact(input.artifacts, input.selectedStep) === null
+    currentLifecycleOutput(input.workItem.id, input.selectedStep, input.currentArtifacts) === null
   )
     return explicit;
 
@@ -783,7 +787,7 @@ export const resolveWorkflowMaterial = (input: WorkflowMaterialResolutionInput):
     input.selectedStep === "DESIGN" ||
     input.selectedStep === "PLAN"
   ) {
-    const artifact = lifecycleStageArtifact(input.artifacts, input.selectedStep);
+    const artifact = currentLifecycleOutput(input.workItem.id, input.selectedStep, input.currentArtifacts);
     if (stepState === "UNREACHED") {
       return artifact ? { kind: "STAGE_DOCUMENT", artifactId: artifact.id } : { kind: "UNREACHED" };
     }
@@ -815,7 +819,7 @@ export const resolveWorkflowMaterial = (input: WorkflowMaterialResolutionInput):
 
   if (input.selectedStep === "R3") {
     if (stepState === "UNREACHED") {
-      return lifecycleStageArtifact(input.artifacts, "R3") !== null
+      return currentLifecycleOutput(input.workItem.id, "R3", input.currentArtifacts) !== null
         ? { kind: "READINESS_REVIEW" }
         : { kind: "UNREACHED" };
     }
@@ -991,15 +995,6 @@ export const proposalDispositionFor = (
     (event) => event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && event.event.proposalEventId === proposalId,
   );
   return found?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" ? found.event.disposition : null;
-};
-
-export const pendingProposalForEvents = (events: readonly RunEvent[]): ProposalSelection | null => {
-  const proposal = [...events]
-    .sort((left, right) => right.sequence - left.sequence || right.id.localeCompare(left.id))
-    .find(
-      (event) => event.event.tag === "ARTIFACT_PROPOSAL_CREATED" && proposalDispositionFor(events, event.id) === null,
-    );
-  return proposal?.event.tag === "ARTIFACT_PROPOSAL_CREATED" ? { runId: proposal.runId, eventId: proposal.id } : null;
 };
 
 // Frozen presentation handoff identities (shared with the timeline owner).

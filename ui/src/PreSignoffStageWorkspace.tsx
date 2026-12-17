@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import type { ArtifactRef, Run, RunEvent, Sha256, WorkItem, WorkStage } from "../../src/core/contracts.ts";
-import type { useWorkItemCoreObservation } from "./useWorkItemObservation.ts";
+import { priorStagesForStage } from "../../src/core/governance.ts";
 import type { StageRunInteraction } from "../../src/core/stage-admission";
+import { currentLifecycleOutput } from "../../src/core/stage-admission.ts";
 import type { CurrentAttentionTag, MaterialPresentationState } from "../../src/core/workflow-observation";
 import { StageRunMaterial } from "./ActivityWorkspace.tsx";
 import {
@@ -17,12 +18,12 @@ import { WorkbenchResourceList } from "./primitives/WorkbenchResourceList.tsx";
 import { WorkbenchSection } from "./primitives/WorkbenchSection.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import type { ActivityTimelineViewState } from "./run-event-presentation.ts";
+import type { useWorkItemCoreObservation } from "./useWorkItemObservation.ts";
 import {
   type ActivityDraft,
   type ActivityDraftUpdate,
   type EvidenceSelection,
   lifecycleArtifactLabel,
-  lifecycleStageArtifact,
   materialPresentationStateLabel,
   type ProposalSelection,
   type RunEventDetailSelection,
@@ -49,9 +50,6 @@ const documentLabel = (stage: SharedPreSignoffStage): string =>
       : stage === "DESIGN"
         ? "Solution design document"
         : "Implementation plan document";
-const supportingRoles = (stage: SharedPreSignoffStage): readonly SharedPreSignoffStage[] =>
-  stage === "R1" ? [] : stage === "R2" ? ["R1"] : stage === "DESIGN" ? ["R2", "R1"] : ["DESIGN", "R2", "R1"];
-
 export const PreSignoffStageWorkspace = ({
   workItem,
   sourceQuery,
@@ -60,6 +58,7 @@ export const PreSignoffStageWorkspace = ({
   runs,
   runEvents,
   artifacts,
+  currentArtifacts,
   currentArtifactRefId,
   material,
   materialState,
@@ -102,6 +101,7 @@ export const PreSignoffStageWorkspace = ({
   runs: readonly Run[];
   runEvents: readonly RunEvent[];
   artifacts: readonly ArtifactRef[];
+  currentArtifacts: readonly ArtifactRef[];
   currentArtifactRefId?: ArtifactRef["id"] | null;
   material: WorkflowMaterial;
   materialState: MaterialPresentationState | null;
@@ -140,9 +140,9 @@ export const PreSignoffStageWorkspace = ({
   const stageRuns = [...runs]
     .filter((run) => run.role === "STAGE" && run.stage === stage)
     .sort((a, b) => b.attempt - a.attempt || b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id));
-  const stageArtifact = lifecycleStageArtifact(artifacts, stage);
-  const upstream = supportingRoles(stage).flatMap((role) => {
-    const artifact = lifecycleStageArtifact(artifacts, role);
+  const stageArtifact = currentLifecycleOutput(workItem.id, stage, currentArtifacts);
+  const upstream = [...priorStagesForStage(stage)].reverse().flatMap((role) => {
+    const artifact = currentLifecycleOutput(workItem.id, role, currentArtifacts);
     return artifact === null ? [] : [artifact];
   });
 
@@ -289,6 +289,14 @@ export const PreSignoffStageWorkspace = ({
             kind="error"
             title="Selected lifecycle document unavailable"
             description={material.artifactId}
+          />
+        ) : stageArtifact?.id !== artifact.id ? (
+          <ReadOnlyLifecycleDocumentMaterial
+            workItem={workItem}
+            artifact={artifact}
+            materialState={state}
+            onOpenArtifactEvidence={onOpenArtifactEvidence}
+            onContextDocumentChange={onContextDocumentChange}
           />
         ) : (
           <LifecycleDocumentMaterial
