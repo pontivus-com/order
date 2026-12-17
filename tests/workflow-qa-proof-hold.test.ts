@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect as pwExpect } from "@playwright/test";
-import type { CandidateReviewEvent, ExecutionTask, Run, RunEvent, WorkItem } from "../src/core/contracts.ts";
+import type { ArtifactRef, CandidateReviewEvent, ExecutionTask, Run, RunEvent, WorkItem } from "../src/core/contracts.ts";
 import { statePaths } from "../src/shell/runtime.ts";
 import { fixture, journeyReply } from "./workflow-browser-journey.test.ts";
 
@@ -18,8 +18,11 @@ const reachSignoff = async (f: Fixture): Promise<void> => {
       const runs = await get<Run[]>(f, `/api/work-items/${item.id}/runs`), run = runs.findLast((value) => value.stage === stage);
       if (run === undefined) return false;
       const events = await get<RunEvent[]>(f, `/api/runs/${run.id}/events`);
-      return events.some(({ event }) => event.tag === "STAGE_OUTCOME_PROPOSED") && events.some(({ event }) => event.tag === "AGENT_MESSAGE_FINAL");
+      return ["ARTIFACT_PROPOSAL_CREATED", "STAGE_OUTCOME_PROPOSED", "AGENT_MESSAGE_FINAL"].every((tag) => events.some(({ event }) => event.tag === tag));
     }, { timeout: 15_000 }).toBe(true);
+    await pwExpect(page.getByText("Working draft")).toBeVisible({ timeout: 15_000 }); await pwExpect(page.getByTestId("stage-decision-accept")).toBeVisible({ timeout: 15_000 });
+    const refs = await get<ArtifactRef[]>(f, `/api/work-items/${item.id}/lifecycle-artifacts`), current = refs.find((ref) => ref.role === stage && ref.authorityLayer === null);
+    expect((await page.request.get(`${f.origin}/api/artifacts/${current?.id}/content`)).ok()).toBe(true);
     await page.getByTestId("stage-decision-accept").click();
     await pwExpect.poll(() => get<WorkItem>(f, `/api/work-items/${item.id}`).then((value) => value.stage), { timeout: 15_000 }).toBe(next);
   }
