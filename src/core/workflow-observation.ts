@@ -515,6 +515,14 @@ export const deriveRecoveryDisposition = (
   ) {
     return { tag: "RETRY_CURRENT_STAGE" };
   }
+  if (
+    latest !== null &&
+    workItem.status === "ACTIVE" &&
+    latest.status === "BLOCKED" &&
+    events.some((event) => event.runId === latest.id && event.event.tag === "STAGE_BLOCKED")
+  ) {
+    return { tag: "START_NEW_STAGE_ATTEMPT" };
+  }
   if (latest !== null && workItem.status === "ACTIVE" && (latest.status === "FAILED" || latest.status === "BLOCKED")) {
     return { tag: "RETRY_CURRENT_STAGE" };
   }

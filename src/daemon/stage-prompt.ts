@@ -79,7 +79,7 @@ export const stagePrompt = async (
     [
       "Stage conformance questions:",
       ...stageConformanceQuestions[stage].map((question) => `- ${question}`),
-      "- For every selected input, identify the exact input/request identity and explain its disposition in the final-message rationale accompanying completion. Distinguish nonmaterial explanatory feedback, material intent already represented in the exact current canonical source or adopted authority (cite current path/hash), and explicit supersession using current durable authority. A new attempt, unrelated adoption or prior chat answer alone is not coverage. Do not complete while material coverage is absent; seek governed correction or clarification.",
+      "- For every selected input, identify the exact input/request identity and explain its disposition in the final-message rationale accompanying completion. Distinguish nonmaterial explanatory feedback, material intent already represented in the exact current canonical source or adopted authority (cite current path/hash), and explicit supersession using current durable authority. A new attempt, unrelated adoption or prior chat answer alone is not coverage. If material coverage is absent, ask a specific clarifying question or report the finding in a substantive reply; continue the current stage without declaring a block or choosing a phase. When asked to revise the current document, propose its exact own-stage wording when an admitted target is available.",
       ...(workItem.schemaId.endsWith("-v2")
         ? [
             "- Does the exact pinned first-line authority declaration include every materially governing ref, encoded canonically, plus all required refs? Structured R2/PLAN references are also governing inputs. Never rely on prose mentions.",
@@ -149,7 +149,7 @@ export const stagePrompt = async (
 };
 export const stageDecisionText: Record<PreSignoffStage, string> = {
   R1: "Establish facts/root cause only. Do not invent product behavior, architecture, or implementation.",
-  R2: "Resolve product intent/functional requirements only. Reconcile every material requirement to canonical P3 authority; do not create a shadow specification or decide architecture/implementation.",
+  R2: "Structure supplied product intent into functional requirements only. Ask for missing intent without inventing it or ending the conversation. Reconcile every material requirement to canonical P3 authority; do not create a shadow specification or decide architecture/implementation.",
   DESIGN:
     "Resolve technical architecture/decisions/contracts within higher authority. Prove every design decision traces to accepted functional authority; do not change product intent.",
   PLAN: "Define the exact minimum repository transition. Prove every task traces to resolved requirement/design authority; do not invent requirements or architecture.",

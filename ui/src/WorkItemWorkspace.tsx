@@ -2028,7 +2028,13 @@ export const WorkItemWorkspace = ({
         stage: workItem.stage,
         label: "expectedTerminalRunId" in retryCommand ? `Start new ${workflow.label}` : `Retry ${workflow.label}`,
         onInvoke: () => {
-          void start.mutate(null);
+          if ("expectedTerminalRunId" in retryCommand) {
+            if (typeof retryCommand.expectedTerminalRunId === "string")
+              setIndependentPredecessor(retryCommand.expectedTerminalRunId);
+            else reportMutationError(new TypeError("fresh stage attempt requires an exact terminal Run"));
+          } else {
+            void start.mutate(null);
+          }
         },
         disabled: mutationsDisabled || dirty || start.isPending,
         pending: start.isPending,

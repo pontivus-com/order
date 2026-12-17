@@ -120,7 +120,6 @@ const roleProviderTags: Readonly<Record<RunRole, readonly RunEventPayloadTag[]>>
     "ARTIFACT_PROPOSAL_CREATED",
     "STAGE_OUTCOME_PROPOSED",
     "STAGE_COMPLETED",
-    "STAGE_BLOCKED",
     "OBSERVATION_RECORDED",
   ],
   BUILDER: [
@@ -151,10 +150,7 @@ const providerEventSchemaOptionsForRole = (
 ): RunEventPayloadJsonSchemaOptions =>
   role === "STAGE"
     ? {
-        // The owning stage is admitted from current canonical material, never from
-        // the role tag. Dropping this constraint allowed a valid-shaped STAGE_BLOCKED
-        // or STAGE_COMPLETED for a foreign stage.
-        stageBlockedOwningStage: context.stageBlockedOwningStage,
+        // Completion is bound to current stage and offered material.
         stageCompletion: context.stageCompletion,
         admittedProposalTuples: context.admittedProposalTuples,
         admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
