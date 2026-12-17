@@ -596,6 +596,7 @@ export const submitStageDecisionUnlocked = async (
   const currentArtifactRefId: ArtifactRefId | null =
     currentLifecycleOutput(workItemId, stage, currentArtifacts)?.id ?? null;
   let reviewedProposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }> | null = null;
+  let acceptedR3ArtifactMaterial: Awaited<ReturnType<typeof resolveStageContextState>> | null = null;
   if (accepted !== null) {
     const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
     if (accepted.target.tag === "ARTIFACT") {
@@ -610,6 +611,11 @@ export const submitStageDecisionUnlocked = async (
         throw new TypeError("human Advance references changed or foreign artifact bytes");
       if (artifact.id !== currentArtifactRefId)
         throw new TypeError("human Advance requires the exact current lifecycle output");
+      if (stage === "R3") {
+        acceptedR3ArtifactMaterial = await resolveStageContextState(runtime, workItem, stage, true, artifact);
+        if (acceptedR3ArtifactMaterial.staleStage !== null)
+          throw new TypeError("accepted R3 material changed before human decision");
+      }
     } else {
       const proposal = getRunEvent(runtime, accepted.target.proposalEventId);
       if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED")
@@ -728,6 +734,12 @@ export const submitStageDecisionUnlocked = async (
         endedAt: nowIsoDateTime(),
         providerSessionId: null,
       });
+    if (acceptedR3ArtifactMaterial !== null && accepted?.target.tag === "ARTIFACT") {
+      for (const dependency of acceptedR3ArtifactMaterial.context.artifacts) {
+        if (dependency.id !== accepted.target.artifactRefId)
+          storeArtifactDependency(runtime.database, accepted.target.artifactRefId, dependency.id);
+      }
+    }
     storeWorkItemDecision(runtime.database, recorded);
     if (approval !== null) blockExecutionTasksForApproval(runtime.database, approval.id);
     updateWorkItemLifecycle(runtime.database, workItemId, transition);

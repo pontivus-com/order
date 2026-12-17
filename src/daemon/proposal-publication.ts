@@ -53,6 +53,7 @@ import {
   loadWorkItems,
   loadWorkItemDecisions,
   storeArtifact,
+  storeArtifactDependency,
   updateWorkItemLifecycle,
   withTransaction,
 } from "../shell/sqlite.ts";
@@ -635,6 +636,12 @@ export const adoptArtifactProposalUnlocked = async (
     sha256: resultingHash,
     gitCommit: null,
   });
+  const acceptedR3Material =
+    createdProposalEvent.role === "R3" && humanProposalAcceptance(runtime, proposal, run) !== null
+      ? await resolveStageContextState(runtime, workItem, "R3", true, artifact)
+      : null;
+  if (acceptedR3Material !== null && acceptedR3Material.staleStage !== null)
+    throw staleAuthorityFailure(acceptedR3Material.staleStage, "accepted R3 material changed before publication");
 
   withTransaction(runtime.database, () => {
     if (proposalDisposition(runtime, proposal) !== null) {
@@ -665,6 +672,11 @@ export const adoptArtifactProposalUnlocked = async (
               owner: artifactReturnOwner(artifact),
             });
     storeArtifact(runtime.database, artifact);
+    if (acceptedR3Material !== null) {
+      for (const dependency of acceptedR3Material.context.artifacts) {
+        if (dependency.id !== artifact.id) storeArtifactDependency(runtime.database, artifact.id, dependency.id);
+      }
+    }
     appendRunEvent(runtime, run.id, {
       tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
       proposalEventId: proposal.id,
