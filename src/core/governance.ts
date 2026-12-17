@@ -21,6 +21,7 @@ import {
   type WorkItemId,
   type WorkStage,
 } from "./contracts.ts";
+import { stageOrder } from "./lifecycle.ts";
 
 export type PreSignoffStage = Extract<WorkStage, "R1" | "R2" | "DESIGN" | "PLAN" | "R3">;
 
@@ -443,12 +444,11 @@ export const evaluateStageConformance = (
   return { tag: "PASS", output };
 };
 
-const preSignoffStageSequence: readonly PreSignoffStage[] = ["R1", "R2", "DESIGN", "PLAN", "R3"];
-
 export const priorStagesForStage = (stage: PreSignoffStage): readonly PreSignoffStage[] => {
-  const index = preSignoffStageSequence.indexOf(stage);
+  const preSignoffStages = stageOrder.filter(isPreSignoffStage);
+  const index = preSignoffStages.indexOf(stage);
   if (index < 0) throw new TypeError(`unknown pre-signoff stage: ${stage}`);
-  return preSignoffStageSequence.slice(0, index);
+  return preSignoffStages.slice(0, index);
 };
 
 export const stageContextIncludesArtifact = (stage: PreSignoffStage, artifact: Pick<ArtifactRef, "role">): boolean =>

@@ -602,6 +602,25 @@ const draftSupersedes = (event: RunEvent): RunEventId | null | undefined =>
  * STAGE lineage. Callers pass the admitted linked runs and their events; the
  * derivation alone decides what is current, never a timestamp or a filename. */
 export type AdmittedDraftStage = Extract<WorkStage, "R1" | "R2" | "DESIGN" | "PLAN" | "R3">;
+/** Select the sole observed current null-layer lifecycle output. Callers
+ * supply current material observations; history is never promoted by order. */
+export const currentLifecycleOutput = (
+  workItemId: WorkItemId,
+  stage: WorkStage,
+  artifacts: readonly ArtifactRef[],
+): ArtifactRef | null => {
+  if (stage !== "R1" && stage !== "R2" && stage !== "DESIGN" && stage !== "PLAN" && stage !== "R3") return null;
+  const matches = artifacts.filter(
+    (artifact) =>
+      artifact.workItemId === workItemId &&
+      artifact.role === stage &&
+      artifact.authorityLayer === null &&
+      artifact.orderSource === undefined,
+  );
+  const distinct = new Map(matches.map((artifact) => [artifact.id, artifact] as const));
+  if (distinct.size > 1) throw new TypeError("ambiguous current lifecycle output");
+  return distinct.values().next().value ?? null;
+};
 export type DraftHeadInput = Readonly<{
   workItemId: WorkItemId;
   stage: AdmittedDraftStage;
@@ -1040,10 +1059,11 @@ const decisionTargetIsCurrent = (
       // Resolve the reviewed target through the existing stage material owner,
       // not through a WorkItem-wide artifact scan. A historical same-stage
       // ArtifactRef, changed bytes or mismatched owner cannot be reviewed again.
-      if (target.artifactRefId !== input.currentArtifactRefId) return false;
-      const artifact = input.artifacts.find((value) => value.id === target.artifactRefId);
+      const artifact = currentLifecycleOutput(input.workItem.id, input.workItem.stage, input.artifacts);
       return (
-        artifact !== undefined &&
+        artifact !== null &&
+        target.artifactRefId === input.currentArtifactRefId &&
+        artifact.id === target.artifactRefId &&
         artifact.workItemId === input.workItem.id &&
         artifact.role === input.workItem.stage &&
         head === null
@@ -1104,14 +1124,16 @@ export const currentProposedStageDecision = (
   const selected = completion ?? input.completion;
   if (selected === null || selected === undefined) return null;
   const head = currentUnacceptedDraftHead(input.draftInput);
+  const currentOutput =
+    head === null ? currentLifecycleOutput(input.workItem.id, input.workItem.stage, input.artifacts) : null;
   const target: Extract<StageDecision, { tag: "ACCEPT" }>["target"] | null =
     head !== null &&
     head.proposal.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
     head.proposal.event.role === input.workItem.stage &&
     head.proposal.event.authorityLayer === null
       ? { tag: "PROPOSAL", proposalEventId: head.proposal.id }
-      : head === null && input.currentArtifactRefId != null
-        ? { tag: "ARTIFACT", artifactRefId: input.currentArtifactRefId }
+      : head === null && currentOutput !== null && currentOutput.id === input.currentArtifactRefId
+        ? { tag: "ARTIFACT", artifactRefId: currentOutput.id }
         : null;
   if (target === null) return null;
   const result = { tag: "ACCEPT" as const, completion: selected, target };

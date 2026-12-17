@@ -5,6 +5,7 @@ import {
   type ArtifactRef,
   type InstructionMethodV3,
   type RunEvent,
+  type RunEventId,
   SignedTaskBlockJsonSchemaText,
   type StageCompletion,
   type WorkItem,
@@ -33,6 +34,7 @@ export const stagePrompt = async (
   stateRoot?: string,
   method: InstructionMethodV3 | null = null,
   admittedProposals: readonly AdmittedProposalTuple[] = [],
+  draftHeadEventId: RunEventId | null = null,
 ): Promise<string> => {
   const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
   const expectedOutputPath = workItemDocumentPath(manifest.workItems.root, workItem.id, stage);
@@ -61,6 +63,7 @@ export const stagePrompt = async (
           ...admittedProposals.map((tuple) => `- ${canonicalJson(tuple)}`),
           "An ARTIFACT_PROPOSAL_CREATED must match one tuple exactly in every field. A valid-shaped but different role, layer, target or base is inadmissible and is not a format-repair opportunity. Every tuple is re-resolved immediately before adoption; late drift refuses.",
         ].join("\n"),
+    `Current linked draft head event id: ${canonicalJson(draftHeadEventId)}. Any new ARTIFACT_PROPOSAL_CREATED must set supersedesProposalEventId to this exact value; null means a first draft.`,
     `WorkItem: ${canonicalJson(workItem)}`,
     [
       "Resolved project authority projection:",

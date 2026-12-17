@@ -39,7 +39,7 @@ import {
   resolveSourceAwareAuthorityRefs,
   sortedMaterialProjection,
 } from "../core/governance.ts";
-import { admittedStageCompletion, currentStageConformanceRun } from "../core/stage-admission";
+import { admittedStageCompletion, currentLifecycleOutput, currentStageConformanceRun } from "../core/stage-admission";
 import {
   allowedR1CompletionsForSchema,
   authorityDispositionOwnerRefs,
@@ -592,13 +592,15 @@ export const currentStageCompletionArtifacts = (
     return [];
   }
   const candidates = latestRunCandidateArtifacts(runtime, workItem.id, stage, workItem.schemaId.endsWith("-v2"));
-  return deduplicateArtifacts(
+  const observed = deduplicateArtifacts(
     candidates.flatMap((candidate) => {
       if (!candidate.repositoryPath.endsWith(".md")) return [];
       const current = persistedCurrentArtifactSnapshot(runtime, workItem, candidate);
       return current === null ? [] : [current];
     }),
   );
+  const output = currentLifecycleOutput(workItem.id, stage, observed);
+  return output === null ? [] : [output];
 };
 
 /** The human receipt selects the stage output; publication must have finished
@@ -729,22 +731,22 @@ export const currentProducingStageArtifact = async (
   manifest: ProjectManifest,
   stage: PreSignoffStage,
 ): Promise<ArtifactRef | null> => {
-  if (stage === "R3")
-    return (
+  if (stage === "R3") {
+    const output =
       humanAcceptedStageArtifact(runtime, workItem, stage) ??
       currentStageCompletionArtifacts(runtime, workItem, stage)[0] ??
-      null
-    );
+      null;
+    return currentLifecycleOutput(workItem.id, stage, output === null ? [] : [output]);
+  }
 
   const expected = workItemDocumentPath(manifest.workItems.root, workItem.id, stage);
-  const selected = deduplicateArtifacts(
+  const observed = deduplicateArtifacts(
     [
       ...currentStageCompletionArtifacts(runtime, workItem, stage),
       ...(await currentStageDraftArtifacts(runtime, workItem, stage, false)),
     ].filter((artifact) => artifact.repositoryPath === expected),
   );
-  if (selected.length > 1) throw new TypeError("ambiguous current producing-stage output");
-  return selected[0] ?? null;
+  return currentLifecycleOutput(workItem.id, stage, observed);
 };
 
 // One evaluation-local memo and Order catalog eliminate repeated recursive

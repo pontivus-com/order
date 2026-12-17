@@ -10,6 +10,7 @@ import {
   RunEventPayloadSchema,
   type RunEventPayloadTag,
   type RunRole,
+  type RunEventId,
   type StageCompletion,
   type WorkStage,
   z,
@@ -22,6 +23,8 @@ export type RunEventPayloadJsonSchemaOptions = Readonly<{
   stageBlockedOwningStage?: WorkStage;
   requireReviewerMinimumChange?: boolean;
   admittedProposalTuples?: readonly AdmittedArtifactProposalTuple[];
+  /** Captured head of the admitted STAGE draft lineage for this turn. */
+  draftHeadEventId?: RunEventId | null;
   qaFindingIds?: readonly CandidateReviewEventId[];
   /** Ordinary REVIEWER turns must not carry QA assessments at all. */
   forbidQaAssessments?: boolean;
@@ -68,6 +71,7 @@ const providerEventSchemaOptionsForRole = (
     ? {
         stageCompletion: context.stageCompletion,
         admittedProposalTuples: context.admittedProposalTuples,
+        draftHeadEventId: context.draftHeadEventId,
         admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
       }
     : role === "REVIEWER"
@@ -169,11 +173,27 @@ const projectRunEventPayloadJsonSchema = (
           authorityLayer: constField(properties.authorityLayer, tuple.authorityLayer, "authorityLayer"),
           targetPath: constField(properties.targetPath, tuple.targetPath, "targetPath"),
           baseSha256: constField(properties.baseSha256, tuple.baseSha256, "baseSha256"),
+          ...(options.draftHeadEventId !== undefined
+            ? {
+                supersedesProposalEventId: constField(
+                  properties.supersedesProposalEventId,
+                  options.draftHeadEventId,
+                  "supersedesProposalEventId",
+                ),
+              }
+            : {}),
         },
       }));
     }
 
     const projectedProperties = { ...properties };
+    if (tag === "ARTIFACT_PROPOSAL_CREATED" && options.draftHeadEventId !== undefined) {
+      projectedProperties.supersedesProposalEventId = constField(
+        properties.supersedesProposalEventId,
+        options.draftHeadEventId,
+        "supersedesProposalEventId",
+      );
+    }
     const constrainEvidence = (schema: unknown): z.core.JSONSchema.JSONSchema => {
       if (!isJsonSchemaObject(schema)) throw new TypeError("canonical provider evidence array is missing");
       const refs = options.admittedEvidenceRefs;
@@ -444,6 +464,13 @@ export const runEventPayloadSchemaForTags = (
     }
     if (value.tag === "ARTIFACT_PROPOSAL_CREATED" && !("supersedesProposalEventId" in value)) {
       ctx.addIssue({ code: "custom", message: "current proposal requires explicit supersedesProposalEventId" });
+    }
+    if (
+      value.tag === "ARTIFACT_PROPOSAL_CREATED" &&
+      options.draftHeadEventId !== undefined &&
+      ("supersedesProposalEventId" in value ? value.supersedesProposalEventId : undefined) !== options.draftHeadEventId
+    ) {
+      ctx.addIssue({ code: "custom", message: "proposal does not name the captured current draft head" });
     }
     const offeredEvidence = options.admittedEvidenceRefs;
     if (offeredEvidence !== undefined) {

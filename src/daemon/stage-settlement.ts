@@ -20,6 +20,7 @@ import { isDeterministicTaskBlockFailure, parseSignedTaskBlockFromPlan } from ".
 import { evaluateStageConformance, isPreSignoffStage, type PreSignoffStage } from "../core/governance.ts";
 import { stageRank, transitionWorkItem } from "../core/lifecycle.ts";
 import {
+  currentLifecycleOutput,
   currentUnacceptedDraftHead,
   durableDecisionCompletionIsAdmitted,
   nextStageRunStatus,
@@ -51,6 +52,7 @@ import {
 } from "../shell/sqlite.ts";
 import { approvalClosure, validateTaskDefinitions } from "./approval-authority.ts";
 import {
+  currentLifecycleArtifacts,
   currentStageCompletionArtifacts,
   getArtifact,
   getWorkItem,
@@ -589,8 +591,10 @@ export const submitStageDecisionUnlocked = async (
   const stage =
     workItem.stage === "IDEA" ? "R1" : workItem.stage === "AWAITING_SIGNOFF" || signed ? "R3" : workItem.stage;
   if (!isPreSignoffStage(stage)) throw new TypeError("decision requires an authoring owner");
-  let currentArtifactRefId: ArtifactRefId | null = null;
   const accepted = command.decision.tag === "ACCEPT" ? command.decision : null;
+  const currentArtifacts = accepted === null ? [] : await currentLifecycleArtifacts(runtime, workItemId);
+  const currentArtifactRefId: ArtifactRefId | null =
+    currentLifecycleOutput(workItemId, stage, currentArtifacts)?.id ?? null;
   let reviewedProposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }> | null = null;
   if (accepted !== null) {
     const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
@@ -604,7 +608,8 @@ export const submitStageDecisionUnlocked = async (
         sha256(readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath)) !== artifact.sha256
       )
         throw new TypeError("human Advance references changed or foreign artifact bytes");
-      currentArtifactRefId = artifact.id;
+      if (artifact.id !== currentArtifactRefId)
+        throw new TypeError("human Advance requires the exact current lifecycle output");
     } else {
       const proposal = getRunEvent(runtime, accepted.target.proposalEventId);
       if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED")
@@ -620,7 +625,7 @@ export const submitStageDecisionUnlocked = async (
     run,
     runs,
     events,
-    artifacts,
+    currentArtifacts,
     currentArtifactRefId,
     reached,
     decisions,

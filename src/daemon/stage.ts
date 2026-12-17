@@ -26,6 +26,7 @@ import { stageCompletionDestination, transitionWorkItem } from "../core/lifecycl
 import type { RunEventPayloadJsonSchemaOptions } from "../core/provider-contract";
 import {
   deriveProposalDecision,
+  currentUnacceptedDraftHead,
   nextStageRunStatus,
   ordinaryStageStartIsAdmitted,
   type StageContinuationOperation,
@@ -427,9 +428,12 @@ export const runStageTurn = async (
       ...offeredArtifacts,
       ...context.artifacts,
     ]);
+    const capturedDraftHeadEventId =
+      currentUnacceptedDraftHead(draftInputForStageRun(runtime, run))?.proposal.id ?? null;
     const stageProjectionOptions: RunEventPayloadJsonSchemaOptions = {
       stageBlockedOwningStage: runStage,
       admittedProposalTuples: promptTuples,
+      draftHeadEventId: capturedDraftHeadEventId,
       stageCompletion: {
         stage: runStage,
         outcomes: stageCompletionOutcomes(runStage, workItem.schemaId),
@@ -457,6 +461,7 @@ export const runStageTurn = async (
       runtime.stateRoot,
       resolveBoundInstructionMethod(runtime, run, null, key),
       promptTuples,
+      capturedDraftHeadEventId,
     );
     const binding = instructionBindingEvidenceForRun(runtime, run);
     if (binding === null) throw new TypeError("productive stage requires exact instruction binding");
@@ -525,14 +530,20 @@ export const runStageTurn = async (
     assertOwner();
     const admittedProject = await loadValidatedProjectManifest(workItem.repositoryRoot);
     const admittedTuples = await admittedProposalTuples(workItem, runStage, currentAuthority, admittedProject);
-    const rejection = stageProviderBatchRejectionCode(
-      getRun(runtime, run.id),
-      listRunEvents(runtime, run.id),
-      events,
-      (proposal) => permanentAuthorityProposalIsAdmitted(runStage, proposal, currentAuthority),
-      admittedTuples,
-      draftInputForStageRun(runtime, getRun(runtime, run.id)),
-    );
+    const currentRun = getRun(runtime, run.id);
+    const currentDraftInput = draftInputForStageRun(runtime, currentRun);
+    const currentDraftHeadEventId = currentUnacceptedDraftHead(currentDraftInput)?.proposal.id ?? null;
+    const rejection =
+      currentDraftHeadEventId !== capturedDraftHeadEventId
+        ? "STALE_DRAFT_SUPERSESSION"
+        : stageProviderBatchRejectionCode(
+            currentRun,
+            listRunEvents(runtime, run.id),
+            events,
+            (proposal) => permanentAuthorityProposalIsAdmitted(runStage, proposal, currentAuthority),
+            admittedTuples,
+            currentDraftInput,
+          );
     if (rejection !== null) {
       const admissionEvidence = recordStageProviderBatchAdmissionDiagnostic(
         runtime,
