@@ -17,13 +17,12 @@ import {
   type StageDecisionCommand,
   type StartWorkItemRun,
   StartWorkItemRunSchema,
-  type UpstreamReturnStage,
   type WorkItem,
+  type WorkItemDecision,
   type WorkItemId,
-  type WorkStage,
 } from "../core/contracts.ts";
 import { isPreSignoffStage, type PreSignoffStage, permanentAuthorityProposalIsAdmitted } from "../core/governance.ts";
-import { transitionWorkItem } from "../core/lifecycle.ts";
+import { stageCompletionDestination, transitionWorkItem } from "../core/lifecycle.ts";
 import type { RunEventPayloadJsonSchemaOptions } from "../core/provider-contract";
 import {
   deriveProposalDecision,
@@ -34,6 +33,7 @@ import {
   stagePredecessorInteractionIsAdmitted,
   stageProviderBatchRejectionCode,
   stageRunInputRefusal,
+  unsettledHumanStagePublications,
   stageRunInteraction,
   stageStartOwnerIsAdmitted,
   unfinishedAcceptedDecisionForWorkItem,
@@ -58,7 +58,7 @@ import {
 import { loadValidatedProjectManifest } from "../shell/project.ts";
 import { resolveHeadCommit } from "../shell/repository.ts";
 import { freshStageWorkspacePath, newRunEventId, newRunId, nowIsoDateTime, sha256Text } from "../shell/runtime.ts";
-import { updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
+import { loadWorkItemDecisions, updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
 import {
   currentStageCompletionArtifacts,
   currentStageDraftArtifacts,
@@ -67,9 +67,11 @@ import {
   linkedR3OutputArtifact,
   type ResolvedContext,
   resolveCurrentStageAuthority,
+  resolveStageConformanceState,
   resolveStageContextState,
   staleAuthorityFailure,
 } from "./authority.ts";
+import { ensureHumanStageDocument } from "./artifact-commands.ts";
 import {
   type BoundInstructionMethod,
   toProjectMethod,
@@ -250,11 +252,6 @@ const persistAndReactStageBatch = async (
 
     const blocked = persisted.findLast((event) => event.event.tag === "STAGE_BLOCKED");
     if (blocked !== undefined) {
-      const workItem = getWorkItem(runtime, recheckedRun.workItemId);
-      const transition = transitionWorkItem(workItem, {
-        tag: "BLOCK_CURRENT_OWNER",
-      });
-      updateWorkItemLifecycle(runtime.database, recheckedRun.workItemId, transition);
       return {
         persisted,
         run: updateRun(runtime, recheckedRun.id, {
@@ -847,7 +844,42 @@ const stageStartEntry = (
   workItem: WorkItem,
   predecessor: Run | null,
   requestedEntryEventId: RunEventId | null,
-): Readonly<{ entryEventId: RunEventId | null; initialEntry: boolean }> => {
+): Readonly<{ entryEventId: RunEventId | null; initialEntry: boolean; humanDecisionId: RunEventId | null }> => {
+  const decision = loadWorkItemDecisions(runtime.database, workItem.id).at(-1);
+  if (decision !== undefined) {
+    const selected = decision.event.decision;
+    const destination =
+      selected.tag === "START_RESEARCH"
+        ? "R1"
+        : selected.tag === "RETURN"
+          ? selected.returnTo
+          : stageCompletionDestination(selected.completion);
+    if (destination !== workItem.stage || !isPreSignoffStage(destination))
+      throw new TypeError("current human decision does not select this stage Run");
+    if (requestedEntryEventId !== null) throw new TypeError("current decision has no historical StageEntry");
+    const runs = listRuns(runtime, workItem.id);
+    const events = runs.flatMap((run) => listRunEvents(runtime, run.id));
+    if (predecessor === null) {
+      if (
+        events.some(
+          (event) =>
+            event.event.tag === "STAGE_STARTED" &&
+            "humanDecisionId" in event.event &&
+            event.event.humanDecisionId === decision.id,
+        )
+      )
+        throw new TypeError("human stage entry was already consumed");
+      return { entryEventId: null, initialEntry: true, humanDecisionId: decision.id };
+    }
+    const started = events.find((event) => event.runId === predecessor.id && event.event.tag === "STAGE_STARTED");
+    if (
+      started?.event.tag !== "STAGE_STARTED" ||
+      !("humanDecisionId" in started.event) ||
+      started.event.humanDecisionId !== decision.id
+    )
+      throw new TypeError("stage predecessor belongs to another human decision");
+    return { entryEventId: null, initialEntry: false, humanDecisionId: decision.id };
+  }
   const { head, runs, events } = stageEntryHistory(runtime, workItem.id);
   if (workItem.stage === "IDEA") {
     if (
@@ -857,7 +889,7 @@ const stageStartEntry = (
       !ordinaryStageStartIsAdmitted(workItem, runs)
     )
       throw new TypeError("initial Start is not admitted");
-    return { entryEventId: null, initialEntry: true };
+    return { entryEventId: null, initialEntry: true, humanDecisionId: null };
   }
   if (requestedEntryEventId !== null) {
     if (
@@ -866,7 +898,7 @@ const stageStartEntry = (
       pendingStageEntry(runtime, workItem)?.id !== requestedEntryEventId
     )
       throw new TypeError("stage entry is absent, superseded or consumed");
-    return { entryEventId: requestedEntryEventId, initialEntry: true };
+    return { entryEventId: requestedEntryEventId, initialEntry: true, humanDecisionId: null };
   }
   if (predecessor === null) throw new TypeError("non-IDEA initial admission requires an exact stage entry");
   const start = events.find((event) => event.runId === predecessor.id && event.event.tag === "STAGE_STARTED");
@@ -874,7 +906,7 @@ const stageStartEntry = (
   const entryEventId = "entryEventId" in start.event ? start.event.entryEventId : null;
   if (entryEventId !== (head?.id ?? null) || (entryEventId !== null && !stageEntryIsConsumed(events, entryEventId)))
     throw new TypeError("stage recovery predecessor does not bind the current consumed entry");
-  return { entryEventId, initialEntry: false };
+  return { entryEventId, initialEntry: false, humanDecisionId: null };
 };
 
 type CreateStageRunInput = Readonly<{
@@ -913,6 +945,7 @@ type InsertStageRunInput = Readonly<{
   startedEventId: RunEventId;
   entryEventId: RunEventId | null;
   initialEntry: boolean;
+  humanDecisionId?: RunEventId | null;
 }>;
 
 /** The single Run/Start/instruction-binding writer shared by ordinary Start and
@@ -934,6 +967,7 @@ const insertStageRunWithEntry = (input: InsertStageRunInput): { value: Run; star
     startedEventId,
     entryEventId,
     initialEntry,
+    humanDecisionId,
   } = input;
   const value = insertRun(
     runtime,
@@ -965,6 +999,7 @@ const insertStageRunWithEntry = (input: InsertStageRunInput): { value: Run; star
       contextHash: context.contextHash,
       ...(linked && predecessorId !== null ? { continuedFromRunId: predecessorId } : {}),
       ...(acceptedDecisionEventId !== null ? { acceptedDecisionEventId } : {}),
+      ...(humanDecisionId !== null && humanDecisionId !== undefined ? { humanDecisionId } : {}),
       entryEventId,
       initialEntry,
     },
@@ -1047,12 +1082,7 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
         });
       }
     }
-    if (storedWorkItem.stage === "IDEA") {
-      const transition = transitionWorkItem(recheckedWorkItem, {
-        tag: "START_RESEARCH",
-      });
-      updateWorkItemLifecycle(runtime.database, workItem.id, transition);
-    } else if (recheckedWorkItem.stage !== workItem.stage || recheckedWorkItem.status !== "ACTIVE") {
+    if (recheckedWorkItem.stage !== workItem.stage || recheckedWorkItem.status !== "ACTIVE") {
       throw new TypeError("WorkItem lifecycle changed before Run creation");
     }
     const startedId = newRunEventId();
@@ -1070,16 +1100,12 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
       acceptedDecisionEventId,
       runId: newRunId(),
       startedEventId: startedId,
-      entryEventId: storedWorkItem.stage === "IDEA" ? startedId : entry.entryEventId,
+      entryEventId: entry.entryEventId,
       initialEntry: entry.initialEntry,
+      humanDecisionId: entry.humanDecisionId,
     });
   });
 };
-
-export type AnchorlessStageSaveCause = Extract<
-  Extract<RunEventPayload, { tag: "STAGE_ENTRY_RECORDED" }>["cause"],
-  { tag: "SOURCE_CHANGED" | "ARTIFACT_CHANGED" }
->;
 
 export const requireStageMethodAvailable = async (
   runtime: CoordinatorRuntime,
@@ -1121,101 +1147,6 @@ export const resolveAnchorlessStageBinding = (
   };
 };
 
-export type AnchorlessStageSuccessorInput = Readonly<{
-  runtime: CoordinatorRuntime;
-  item: WorkItem;
-  next: WorkItem;
-  from: WorkStage;
-  to: UpstreamReturnStage;
-  cause: AnchorlessStageSaveCause;
-  entryEventId: RunEventId;
-  runId: RunId;
-  startedEventId: RunEventId;
-  context: ResolvedContext;
-  baselineCommit: Sha256;
-  configurationSha256: Sha256;
-  boundMethod: BoundInstructionMethod;
-}>;
-
-export type AnchorlessStageSuccessor = Readonly<{
-  run: Run;
-  started: RunEvent;
-  recorded: RunEvent;
-  /** Provider start is deferred until the caller's transaction has committed. */
-  schedule: () => void;
-}>;
-
-/** Anchorless atomic successor insertion. The caller owns the transaction and
- * has already committed the lifecycle projection; this inserts the actual
- * successor Run, its first STAGE_STARTED bound to the preallocated entry id and
- * the root STAGE_ENTRY_RECORDED on that same Run. No nested transaction and no
- * provider effect. */
-export const prepareAnchorlessStageSuccessor = (input: AnchorlessStageSuccessorInput): AnchorlessStageSuccessor => {
-  const {
-    runtime,
-    item,
-    next,
-    from,
-    to,
-    cause,
-    entryEventId,
-    runId,
-    startedEventId,
-    context,
-    baselineCommit,
-    configurationSha256,
-    boundMethod,
-  } = input;
-  if (item.id !== next.id || next.stage !== to || next.status !== "ACTIVE")
-    throw new TypeError("anchorless successor requires the exact projected owner");
-  if (canonicalJson(getWorkItem(runtime, item.id)) !== canonicalJson(next))
-    throw new TypeError("anchorless successor projection changed before insertion");
-  if (stageContinuationHold(runtime, next) !== null || pendingStageSave(runtime, item.id) !== null)
-    throw new TypeError("anchorless successor requires no hold or unresolved Save");
-  const { runs, head } = stageEntryHistory(runtime, item.id);
-  if (head !== null) throw new TypeError("anchorless successor requires no retained entry anchor");
-  if (latestCurrentStageRun({ ...next, stage: to }, runs) !== null)
-    throw new TypeError("anchorless successor target already has a producing Run");
-  assertNoConflictingActiveRun(runtime, item.id, null);
-  const created = insertStageRunWithEntry({
-    runtime,
-    workItem: next,
-    stage: to,
-    mode: "INTERACTIVE",
-    context,
-    baselineCommit,
-    configurationSha256,
-    boundMethod,
-    predecessorId: null,
-    linked: false,
-    acceptedDecisionEventId: null,
-    runId,
-    startedEventId,
-    entryEventId,
-    initialEntry: true,
-  });
-  const recorded = appendRunEvent(
-    runtime,
-    created.value.id,
-    {
-      tag: "STAGE_ENTRY_RECORDED",
-      previousEntryEventId: null,
-      from,
-      to,
-      cause,
-    },
-    entryEventId,
-  );
-  if (recorded.id !== entryEventId || recorded.event.tag !== "STAGE_ENTRY_RECORDED")
-    throw new TypeError("anchorless entry evidence encoding changed");
-  return {
-    run: created.value,
-    started: created.started,
-    recorded,
-    schedule: () => scheduleStageTurn(runtime, created.value, created.started.id, context),
-  };
-};
-
 const prepareStageRunUnlocked = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
@@ -1234,11 +1165,11 @@ const prepareStageRunUnlocked = async (
   if ((hold?.id ?? null) !== resumeHoldId) throw new TypeError("exact stage continuation hold must be resolved");
   if (pendingStageSave(runtime, workItemId) !== null) throw new TypeError("stage Start cannot bypass a pending Save");
   const storedWorkItem =
-    hold === null
+    hold === null || persistedWorkItem.status === "ACTIVE"
       ? persistedWorkItem
       : { ...persistedWorkItem, ...transitionWorkItem(persistedWorkItem, { tag: "RESUME_CURRENT_OWNER" }) };
-  const targetStage = storedWorkItem.stage === "IDEA" ? "R1" : storedWorkItem.stage;
-  const workItem = storedWorkItem.stage === "IDEA" ? { ...storedWorkItem, stage: "R1" as const } : storedWorkItem;
+  const targetStage = storedWorkItem.stage;
+  const workItem = storedWorkItem;
   if (!isPreSignoffStage(targetStage) || !stageStartOwnerIsAdmitted(workItem)) {
     throw new TypeError("WorkItem cannot start a lifecycle Run in its current state");
   }
@@ -1278,8 +1209,6 @@ const prepareStageRunUnlocked = async (
         : null
       : undefined;
   const observation = await resolveStageContextState(runtime, workItem, targetStage, false, producingOutput);
-  if (observation.staleStage !== null)
-    throw staleAuthorityFailure(observation.staleStage, "current upstream conformance is missing or stale");
   if (
     linked &&
     predecessorContext.acceptedDecisionEventId === null &&
@@ -1298,7 +1227,7 @@ const prepareStageRunUnlocked = async (
   await requireStageMethodAvailable(runtime, workItem, binding.boundMethod);
   return async () => {
     const contextState = await resolveStageContextState(runtime, workItem, targetStage, true, producingOutput);
-    if (contextState.staleStage !== null || contextState.context.contextHash !== context.contextHash)
+    if (contextState.context.contextHash !== context.contextHash)
       throw new TypeError("stage authority changed during Start preparation");
     if (readAgentInstructionsState(runtime.stateRoot).sha256 !== binding.configurationSha256)
       throw new TypeError("Project instructions changed during stage admission");
@@ -1408,24 +1337,30 @@ const wakePendingStageEntryUnlocked = async (
     pendingStageSave(runtime, owner.id) !== null
   )
     return null;
-  const entry = pendingStageEntry(runtime, owner);
-  if (entry === null || historicalAnchor(runtime, getRun(runtime, entry.runId)) !== null) return null;
+  const decisions = loadWorkItemDecisions(runtime.database, workItemId);
+  const currentDecision = decisions.at(-1);
+  if (currentDecision === undefined) return null;
+  if (currentDecision.event.stageRunEntry !== true || owner.status !== "ACTIVE" || !isPreSignoffStage(owner.stage))
+    return null;
   const runs = listRuns(runtime, workItemId);
+  const events = runs.flatMap((run) => listRunEvents(runtime, run.id));
   if (
+    !ordinaryStageStartIsAdmitted(owner, runs, events, decisions) ||
+    unsettledHumanStagePublications(decisions, events).length !== 0 ||
     runs.some(
       (run) =>
         activeRunStatuses.has(run.status) ||
         runtime.stageTurnTasks.has(run.id) ||
         runtime.activeProviders.has(run.id) ||
-        runtime.activeProviderDrains.has(run.id) ||
-        (run.executionTaskId !== null && runtime.executionDrives.has(run.executionTaskId)),
+        runtime.activeProviderDrains.has(run.id),
     )
   )
     return null;
   try {
-    return await startStageRunUnlocked(runtime, workItemId, { mode: "INTERACTIVE" }, null, entry.id);
+    await ensureHumanStageDocument(runtime, workItemId, owner.stage);
+    return await startStageRunUnlocked(runtime, workItemId, { mode: "INTERACTIVE" });
   } catch (error) {
-    recordContinuationHold(runtime, owner, entry, { tag: "ENTRY", entryEventId: entry.id }, error);
+    rethrowUnprovedInfrastructureFailure(runtime, error);
     return null;
   }
 };
@@ -1473,7 +1408,6 @@ const recordContinuationHold = (
       detail: detail.trim() || "stage continuation preparation failed",
       evidence: [],
     });
-    updateWorkItemLifecycle(runtime.database, owner.id, transitionWorkItem(owner, { tag: "BLOCK_CURRENT_OWNER" }));
   });
 };
 
@@ -1533,7 +1467,8 @@ export const resumeStageContinuation = (
     const owner = getWorkItem(runtime, workItemId);
     const hold = stageContinuationHold(runtime, owner);
     if (hold === null) return null;
-    if (owner.status !== "BLOCKED") throw new TypeError("stage continuation hold requires BLOCKED owner");
+    if (owner.status !== "BLOCKED" && owner.status !== "ACTIVE")
+      throw new TypeError("stage continuation hold requires an authoring owner");
     const operation = hold.event.operation;
     const run = getRun(runtime, hold.runId);
     if (
@@ -1563,11 +1498,12 @@ export const resumeStageContinuation = (
           )
             throw new TypeError("continuation hold changed during publication proof");
           appendRunEvent(runtime, hold.runId, { tag: "STAGE_CONTINUATION_RESUMED", holdEventId: hold.id });
-          updateWorkItemLifecycle(
-            runtime.database,
-            workItemId,
-            transitionWorkItem(owner, { tag: "RESUME_CURRENT_OWNER" }),
-          );
+          if (owner.status === "BLOCKED")
+            updateWorkItemLifecycle(
+              runtime.database,
+              workItemId,
+              transitionWorkItem(owner, { tag: "RESUME_CURRENT_OWNER" }),
+            );
         });
         await continueAcceptedStageUnlocked(runtime, decision);
         return getWorkItem(runtime, workItemId);
@@ -1695,7 +1631,16 @@ export const recoverStageContinuation = (runtime: CoordinatorRuntime, workItemId
       stageContinuationHold(runtime, owner) !== null
     )
       return null;
-    if (pendingStageEntry(runtime, owner) !== null) return wakePendingStageEntryUnlocked(runtime, workItemId);
+    const decisions = loadWorkItemDecisions(runtime.database, workItemId);
+    if (decisions.length > 0) {
+      const entries = listRuns(runtime, workItemId);
+      const history = entries.flatMap((run) => listRunEvents(runtime, run.id));
+      if (
+        decisions.at(-1)?.event.stageRunEntry === true &&
+        ordinaryStageStartIsAdmitted(owner, entries, history, decisions)
+      )
+        return wakePendingStageEntryUnlocked(runtime, workItemId);
+    } else if (pendingStageEntry(runtime, owner) !== null) return null;
     const runs = listRuns(runtime, workItemId);
     const custody = unfinishedAcceptedStageCustody({
       workItemId,
@@ -1799,29 +1744,29 @@ export const startStageRun = (
   workItemId: WorkItemId,
   command: RunMode | StartWorkItemRun,
 ): Promise<Run> =>
-  withWorkItemOperatorMutation(runtime, workItemId, () => {
+  withWorkItemOperatorMutation(runtime, workItemId, async () => {
     const start = StartWorkItemRunSchema.parse(typeof command === "string" ? { mode: command } : command);
     const owner = getWorkItem(runtime, workItemId);
     if (stageContinuationHold(runtime, owner) !== null || stageContinuationHold(runtime, owner, true) !== null)
       throw new TypeError("retained continuation owns admission");
+    const runs = listRuns(runtime, workItemId);
+    const events = runs.flatMap((member) => listRunEvents(runtime, member.id));
+    const decisions = loadWorkItemDecisions(runtime.database, workItemId);
+    const ordinary = !("continueFromRunId" in start || "expectedTerminalRunId" in start);
     if (
       !("continueFromRunId" in start) &&
       !("expectedTerminalRunId" in start) &&
-      !ordinaryStageStartIsAdmitted(getWorkItem(runtime, workItemId), listRuns(runtime, workItemId))
+      !ordinaryStageStartIsAdmitted(owner, runs, events, decisions)
     )
-      throw new TypeError("ordinary Start requires stored IDEA without a prior STAGE Run");
+      throw new TypeError("ordinary Start requires an unconsumed current human phase selection");
+    if (ordinary && isPreSignoffStage(owner.stage)) await ensureHumanStageDocument(runtime, workItemId, owner.stage);
     const predecessor =
       "continueFromRunId" in start
         ? getRun(runtime, start.continueFromRunId)
         : "expectedTerminalRunId" in start
           ? getRun(runtime, start.expectedTerminalRunId)
           : null;
-    const runs = listRuns(runtime, workItemId);
-    const accepted = unfinishedAcceptedDecisionForWorkItem(
-      owner,
-      runs,
-      runs.flatMap((member) => listRunEvents(runtime, member.id)),
-    );
+    const accepted = decisions.length > 0 ? null : unfinishedAcceptedDecisionForWorkItem(owner, runs, events);
     const inherited = predecessor === null ? null : acceptedIdForRun(runtime, predecessor);
     // Public recovery cannot replace a still-processing accepted conformance
     // operation. Internal replacement uses the existing coordinator owner.
@@ -1983,32 +1928,32 @@ export const submitStageDecision = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   command: StageDecisionCommand,
-  onCommitted?: (event: RunEvent) => void,
-  afterLinkedStart?: (run: Run, started: RunEvent) => void,
-): Promise<RunEvent> =>
+  onCommitted?: (event: WorkItemDecision) => void,
+): Promise<WorkItemDecision> =>
   withWorkItemOperatorMutation(runtime, workItemId, async () => {
-    const owner = getWorkItem(runtime, workItemId);
-    if (
-      command.decision.tag === "ACCEPT" &&
-      (stageContinuationHold(runtime, owner) !== null || stageContinuationHold(runtime, owner, true) !== null)
-    )
-      throw new TypeError("retained continuation owns acceptance");
-    const run = getRun(runtime, command.expectedRunId);
-    if (run.workItemId !== owner.id) throw new TypeError("stage decision belongs to another WorkItem");
-    if (historicalAnchor(runtime, run) !== null) historicalInspectionUnavailable("a converted Run is read-only");
-    // Human consent is independent of live provider availability. The
-    // conformance successor performs its own catalog check before admission.
-    if (command.decision.tag === "ACCEPT") readInstructionBindingRoot(runtime, run, null);
-    const decision = await submitStageDecisionUnlocked(runtime, workItemId, command, (owner, recorded) => {
-      // Publication and conformance retain this WorkItem guard after the
-      // durable decision is acknowledged. Recovery consumes the same event.
-      onCommitted?.(recorded);
-      return continueAcceptedStageUnlocked(owner, recorded, afterLinkedStart);
+    return submitStageDecisionUnlocked(runtime, workItemId, command, async (owner, receipt) => {
+      onCommitted?.(receipt);
+      const selected = receipt.event.decision;
+      if (selected.tag === "ACCEPT" && selected.target.tag === "PROPOSAL") {
+        const proposal = getRunEvent(owner, selected.target.proposalEventId);
+        if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") throw new TypeError("reviewed proposal is missing");
+        await withRepositoryMutation(
+          owner,
+          getWorkItem(owner, workItemId).repositoryRoot,
+          [proposal.event.targetPath],
+          () => adoptArtifactProposalUnlocked(owner, proposal.id, false, receipt.id),
+          proposal.id,
+        );
+      }
+      const current = getWorkItem(owner, workItemId);
+      if (selected.tag === "ACCEPT") {
+        const accepted = await resolveStageConformanceState(owner, current, selected.completion.stage, true);
+        if (accepted.staleStage !== null || accepted.outputs.length !== 1)
+          throw new TypeError("approved stage material is not current after publication");
+      }
+      if (isPreSignoffStage(current.stage)) {
+        await ensureHumanStageDocument(owner, workItemId, current.stage);
+        await wakePendingStageEntryUnlocked(owner, workItemId);
+      }
     });
-    if (command.decision.tag === "RETURN") {
-      onCommitted?.(decision);
-      await stopActiveProvider(runtime, decision.runId);
-      await wakePendingStageEntryUnlocked(runtime, workItemId);
-    }
-    return decision;
   });

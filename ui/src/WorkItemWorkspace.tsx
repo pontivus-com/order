@@ -1,5 +1,5 @@
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { deriveAcceptanceDecision, reconstructCandidateRounds } from "../../src/core/candidate-verification";
@@ -18,6 +18,7 @@ import type {
 } from "../../src/core/contracts.ts";
 import {
   currentSettledStageWriteFence,
+  currentHumanStageRun,
   currentStageContinuationHold,
   deriveProposalDecision,
   ordinaryStageStartIsAdmitted,
@@ -26,13 +27,12 @@ import {
   selectAdmittedSourceReconciliation,
   selectAdmittedStartCommand,
   stageDecisionInputForCurrent,
-  stageEntryHead,
-  stageEntryIsConsumed,
   stageEntryProjectionReady,
   stageRunCancellationIsAdmitted,
   stageRunInteraction,
   unfinishedAcceptedDecisionForWorkItem,
   unfinishedAcceptedStageCustody,
+  unsettledHumanStagePublications,
   unresolvedStageSaveRequest,
 } from "../../src/core/stage-admission";
 import {
@@ -234,6 +234,13 @@ export const WorkItemWorkspace = ({
     signoffPackageQuery,
     packageHash,
   } = useWorkItemCoreObservation(workItem, selectedStep);
+  const decisionsQuery = useQuery({
+    queryKey: workbenchQueryKeys.workItemDecisions(workItem.id),
+    queryFn: () => api.listWorkItemDecisions(workItem.id),
+    retry: false,
+    refetchInterval: 1000,
+  });
+  const decisions = decisionsQuery.data ?? [];
   useEffect(() => {
     if (!signoffPackageQuery.isSuccess || signoffPackageQuery.data === undefined) return;
     const observed = signoffPackageQuery.data;
@@ -397,7 +404,9 @@ export const WorkItemWorkspace = ({
     selectedStep === "R1" || selectedStep === "R2" || selectedStep === "DESIGN" || selectedStep === "PLAN"
       ? selectedStep
       : null;
-  let currentStageRun = latestCurrentStageRun(workItem, runs);
+  let currentStageRun = decisionsQuery.isSuccess
+    ? currentHumanStageRun(workItem, runs, allRunEvents, decisions)
+    : latestCurrentStageRun(workItem, runs);
   let currentStageEvents =
     currentStageRun === null ? [] : allRunEvents.filter((event) => event.runId === currentStageRun?.id);
   const currentStageEventsPending =
@@ -429,11 +438,12 @@ export const WorkItemWorkspace = ({
       // A broken accepted lineage is an explicit observation blocker, not a
       // generic CANCELLED attempt eligible for ungoverned recovery.
       if (
-        workItem.stage === "R1" ||
-        workItem.stage === "R2" ||
-        workItem.stage === "DESIGN" ||
-        workItem.stage === "PLAN" ||
-        workItem.stage === "R3"
+        decisions.length === 0 &&
+        (workItem.stage === "R1" ||
+          workItem.stage === "R2" ||
+          workItem.stage === "DESIGN" ||
+          workItem.stage === "PLAN" ||
+          workItem.stage === "R3")
       ) {
         const custody = unfinishedAcceptedStageCustody({
           workItemId: workItem.id,
@@ -527,13 +537,22 @@ export const WorkItemWorkspace = ({
     ) &&
     stageEntryProjectionReady(runs, allRunEvents, qaApprovals, allReviewEvents);
   const reachedStages = reachedHistoryReady
-    ? deriveReachedStages(workItem, runs, allRunEvents, artifacts, qaApprovals, allReviewEvents)
+    ? deriveReachedStages(
+        workItem,
+        runs,
+        allRunEvents,
+        artifacts,
+        qaApprovals,
+        allReviewEvents,
+        decisions,
+        signedArtifacts,
+      )
     : new Set<WorkItem["stage"]>(["IDEA", workItem.stage]);
   const currentStageMaterialRole = workItem.stage === "AWAITING_SIGNOFF" ? "R3" : workItem.stage;
   const currentStageMaterial = artifacts.filter((artifact) => artifact.role === currentStageMaterialRole);
   const currentStageArtifactRefId = currentStageMaterial.length === 1 ? currentStageMaterial[0]!.id : null;
   const currentStageDecisionInput =
-    currentStageRun === null || !reachedHistoryReady
+    !reachedHistoryReady || !decisionsQuery.isSuccess
       ? null
       : stageDecisionInputForCurrent(
           workItem,
@@ -543,6 +562,7 @@ export const WorkItemWorkspace = ({
           artifacts,
           currentStageArtifactRefId,
           reachedStages,
+          decisions,
         );
 
   const selectedStepState = workflowStepState(workItem, reachedStages, selectedStep);
@@ -781,19 +801,20 @@ export const WorkItemWorkspace = ({
         runningActionObservations.get(task.id)?.isSuccess === true,
     ),
     ordinaryActionAvailable: preSignoff.has(workItem.stage)
-      ? ordinaryStageStartIsAdmitted(workItem, runs)
+      ? ordinaryStageStartIsAdmitted(workItem, runs, allRunEvents, decisions)
       : workItem.status === "ACTIVE" && !runs.some(runIsActive),
   });
   const railItems = deriveWorkflowRail(workItem, reachedStages, currentAttention, recovery, selectedStep);
   const mutationsDisabled = currentAttention === "CONVERGING";
   const interactionMutationsDisabled = mutationsDisabled || currentAttention === "MUTATION_CONFLICT";
-  // The canonical accepted lineage remains protected even if the latest Run
-  // has been interrupted or cancelled; a Run status is not an authority reset.
+  // A committed human publication remains fenced until its exact effect settles.
   let acceptedConformanceUnsettled = false;
   try {
     acceptedConformanceUnsettled =
       !runEventQueries.every((query) => query.isSuccess) ||
-      unfinishedAcceptedDecisionForWorkItem(workItem, runs, allRunEvents) !== null;
+      (decisions.length > 0
+        ? unsettledHumanStagePublications(decisions, allRunEvents).length !== 0
+        : unfinishedAcceptedDecisionForWorkItem(workItem, runs, allRunEvents) !== null);
   } catch {
     acceptedConformanceUnsettled = true;
   }
@@ -1107,6 +1128,38 @@ export const WorkItemWorkspace = ({
     workItemId: workItem.id,
     setMutationRefreshPending,
   });
+  const startResearch = useMutation({
+    mutationFn: () =>
+      api.submitStageDecision(workItem.id, {
+        expectedStage: "IDEA",
+        expectedApprovalId: null,
+        expectedDecisionSequence: decisions.at(-1)?.sequence ?? 0,
+        expectedSourceSha256: workItem.sourceSha256,
+        expectedRunId: null,
+        expectedRunEventSequence: 0,
+        decision: { tag: "START_RESEARCH" },
+      }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemDecisions(workItem.id) });
+      await refreshWorkbenchMutation();
+    },
+    onError: async (error) => {
+      reportMutationError(error);
+      await queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemDecisions(workItem.id) });
+      await refreshWorkbenchMutation();
+    },
+  });
+  const retryPendingStage = useMutation({
+    mutationFn: () => api.startInteractiveRun(workItem.id, { mode: "INTERACTIVE" }),
+    onSuccess: async () => {
+      followCurrentMaterial();
+      await invalidate();
+    },
+    onError: async (error) => {
+      reportMutationError(error);
+      await invalidate();
+    },
+  });
   const followCurrentMaterial = (): void => {
     returnFocusCleanup.current?.();
     setSelectedStep(workItem.stage);
@@ -1234,6 +1287,7 @@ export const WorkItemWorkspace = ({
     proposal: proposalDecision,
     currentness,
     independentPredecessor,
+    decisions,
   };
   // A linked Stage Run may become visible before its RunEvent query returns.
   // Do not ask the strict custody selector to classify incomplete evidence:
@@ -1655,56 +1709,55 @@ export const WorkItemWorkspace = ({
       />
     ) : null;
 
-  const unconsumedReturnEntry = (() => {
-    if (
-      workItem.stage !== "R1" &&
-      workItem.stage !== "R2" &&
-      workItem.stage !== "DESIGN" &&
-      workItem.stage !== "PLAN" &&
-      workItem.stage !== "R3"
-    )
-      return null;
-    if (runEventQueries.some((query) => query.data === undefined)) return null;
-    try {
-      const head = stageEntryHead(workItem, runs, allRunEvents);
-      return head?.event.tag === "STAGE_ENTRY_RECORDED" &&
-        head.event.to === workItem.stage &&
-        !stageEntryIsConsumed(allRunEvents, head.id)
-        ? head
-        : null;
-    } catch {
-      return null;
-    }
-  })();
-  const returnDecisionRun =
-    workItem.stage === "AWAITING_SIGNOFF"
-      ? latestCurrentStageRun({ ...workItem, stage: "R3" }, runs)
-      : unconsumedReturnEntry === null
-        ? null
-        : (runs.find((run) => run.id === unconsumedReturnEntry.runId) ?? null);
   const returnOnlyRegion =
     currentStepSelected &&
     !inspectedHistorical &&
     !workItem.archived &&
+    currentStageRun === null &&
+    workItem.stage !== "IDEA" &&
+    (preSignoff.has(workItem.stage) ||
+      workItem.stage === "AWAITING_SIGNOFF" ||
+      workItem.stage === "EXECUTION" ||
+      workItem.stage === "AWAITING_ACCEPTANCE") &&
     (workItem.status === "ACTIVE" || workItem.status === "BLOCKED") &&
-    returnDecisionRun !== null &&
+    decisionsQuery.isSuccess &&
     runEventQueries.every((query) => query.isSuccess) ? (
       <Suspense fallback={null}>
         <StageDecisionRegion
-          returnOnly
+          returnOnly={
+            workItem.stage === "AWAITING_SIGNOFF" ||
+            workItem.stage === "EXECUTION" ||
+            workItem.stage === "AWAITING_ACCEPTANCE"
+          }
           workItem={workItem}
-          run={returnDecisionRun}
+          run={null}
           runs={runs}
-          events={allRunEvents.filter((event) => event.runId === returnDecisionRun.id)}
+          events={[]}
           allEvents={allRunEvents}
           artifacts={artifacts}
+          currentArtifactRefId={currentStageArtifactRefId}
+          approvalId={
+            workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE"
+              ? (currentApproval?.id ?? null)
+              : null
+          }
           reachedStages={reachedStages}
-          currentRunId={returnDecisionRun.id}
-          currentInteraction={null}
+          currentRunId={null}
           currentAttention={currentAttention}
           mutationsDisabled={workflowMutationsDisabled}
           onMutationRefresh={refreshWorkbenchMutation}
           onMutationError={reportMutationError}
+          footerActions={
+            ordinaryStageStartIsAdmitted(workItem, runs, allRunEvents, decisions) ? (
+              <WorkbenchAction
+                label={decisions.at(-1)?.event.stageRunEntry === true ? "Retry stage work" : "Start stage work"}
+                tone="secondary"
+                loading={retryPendingStage.isPending}
+                disabled={workflowMutationsDisabled || dirty || retryPendingStage.isPending}
+                onClick={() => retryPendingStage.mutate()}
+              />
+            ) : undefined
+          }
         />
       </Suspense>
     ) : null;
@@ -1931,6 +1984,18 @@ export const WorkItemWorkspace = ({
   // adopted-event interpretation happens here.
   const directStageCommand = ((): WorkflowRailCommand | null => {
     if (independentPredecessor !== null) return null;
+    if (workItem.stage === "IDEA" && workItem.status === "ACTIVE" && !workItem.archived) {
+      return {
+        stage: "R1",
+        label: "Start Research",
+        onInvoke: () => {
+          void startResearch.mutate();
+        },
+        disabled: mutationsDisabled || dirty || !decisionsQuery.isSuccess || startResearch.isPending,
+        pending: startResearch.isPending,
+      };
+    }
+    if (currentStageRun === null && decisions.length > 0 && preSignoff.has(workItem.stage)) return null;
     if (canReconcile) {
       return {
         stage: workItem.stage,
@@ -2053,6 +2118,11 @@ export const WorkItemWorkspace = ({
         aria-label={`${selectedWorkflow.label} workspace`}
         data-testid="workflow-step-workspace"
       >
+        {(workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE") &&
+        workItem.status === "BLOCKED" &&
+        currentStepSelected
+          ? returnOnlyRegion
+          : null}
         {acceptanceMaterial !== null ? (
           <Suspense fallback={<WorkbenchState kind="loading" title="Loading Acceptance…" />}>
             <AcceptanceWorkspace
@@ -2145,16 +2215,7 @@ export const WorkItemWorkspace = ({
               material={material}
               materialState={selectedStageMaterialState}
               materialStateForArtifact={materialStateForArtifact}
-              documentAttention={
-                returnOnlyRegion !== null && !inspectedHistorical && material.kind === "STAGE_DOCUMENT" ? (
-                  <>
-                    {currentInteractionAttention}
-                    {returnOnlyRegion}
-                  </>
-                ) : (
-                  currentInteractionAttention
-                )
-              }
+              documentAttention={currentInteractionAttention}
               historicalReturn={historicalReturn}
               stateNotice={inspectedHistorical ? undefined : currentReviewNotice}
               stateAction={

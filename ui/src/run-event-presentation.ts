@@ -96,6 +96,8 @@ export const runEventDisposition = (event: RunEvent, role: RunRole): RunEventDis
     case "STAGE_SAVE_REQUESTED":
     case "STAGE_SAVE_ABORTED":
       return technicalOnly("Document Save custody");
+    case "STAGE_SAVE_COMPLETED":
+      return chronological("Document saved", "WORKFLOW");
     case "STAGE_OUTCOME_PROPOSED":
       // A nonterminal typed outcome awaiting the one human decision. It is
       // authority material, not a conversational substitute.
@@ -103,9 +105,9 @@ export const runEventDisposition = (event: RunEvent, role: RunRole): RunEventDis
     case "STAGE_DECISION_RECORDED":
       return chronological("Stage decision recorded", "WORKFLOW");
     case "STAGE_COMPLETED":
-      return chronological("Workflow step completed", "WORKFLOW");
+      return chronological("Assistance assessment", "WORKFLOW");
     case "STAGE_BLOCKED":
-      return chronological("Workflow step blocked", "WORKFLOW", "ISSUES");
+      return chronological("Assistance finding", "WORKFLOW", "ISSUES");
     case "ARTIFACT_PROPOSAL_CREATED":
     case "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED":
     case "ARTIFACT_PROPOSAL_DISPOSITIONED":
@@ -215,6 +217,22 @@ export const runEventPresentation = (
       return { label: "Document Save requested", detail: payload.target.tag, tone: "neutral" };
     case "STAGE_SAVE_ABORTED":
       return { label: "Document Save aborted", detail: "", tone: "warning" };
+    case "STAGE_SAVE_COMPLETED": {
+      const request = events.find(
+        (candidate) => candidate.runId === event.runId && candidate.id === payload.requestEventId,
+      );
+      return {
+        label: "Document saved",
+        subject:
+          request?.event.tag === "STAGE_SAVE_REQUESTED"
+            ? request.event.target.tag === "SOURCE"
+              ? "Work request"
+              : "Lifecycle document"
+            : undefined,
+        detail: "Changes saved; selected phase preserved.",
+        tone: "success",
+      };
+    }
     case "STAGE_STARTED":
       return {
         label: "Workflow step started",
@@ -290,7 +308,7 @@ export const runEventPresentation = (
       };
     case "STAGE_COMPLETED":
       return {
-        label: "Workflow step completed",
+        label: "Assistance assessment",
         subject: workflowPresentation(payload.completion.stage).label,
         detail: stageCompletionProductLabel(payload.completion),
         tone:
@@ -303,7 +321,7 @@ export const runEventPresentation = (
       };
     case "STAGE_BLOCKED":
       return {
-        label: "Work is blocked",
+        label: "Assistance finding",
         subject: workflowPresentation(payload.owningStage).label,
         detail: payload.reason,
         tone: "error",

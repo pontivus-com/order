@@ -143,9 +143,9 @@ export const evaluateStageCompletion = (
 const sourceChangeLifecycleState = (workItem: WorkItem): Readonly<Pick<WorkItem, "stage" | "status" | "outcome">> =>
   workItem.stage === "COMPLETE"
     ? { stage: "COMPLETE", status: "COMPLETE", outcome: workItem.outcome }
-    : workItem.stage === "IDEA"
-      ? { stage: "IDEA", status: "ACTIVE", outcome: null }
-      : { stage: "R1", status: "ACTIVE", outcome: null };
+    : workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE"
+      ? lifecycleTuple(workItem.stage, "BLOCKED", null)
+      : lifecycleTuple(workItem.stage, "ACTIVE", null);
 
 export const routeValidationFailure = (
   classification: ValidationClassification | "PRECONDITION_FAILED" | "BLOCKED_FOR_REANALYSIS",
@@ -178,6 +178,7 @@ export const routeApprovalStale = (changedMaterialOwners: readonly UpstreamRetur
 export type WorkItemTransitionCause =
   | Readonly<{ tag: "START_RESEARCH" }>
   | Readonly<{ tag: "STAGE_COMPLETED"; completion: StageCompletion }>
+  | Readonly<{ tag: "HUMAN_STAGE_ACCEPTED"; completion: StageCompletion }>
   | Readonly<{ tag: "SOURCE_AUTHORITY_CHANGED" }>
   | Readonly<{ tag: "LIFECYCLE_ARTIFACT_CHANGED"; owner: UpstreamReturnStage }>
   | Readonly<{ tag: "STAGE_RETURN"; owner: UpstreamReturnStage }>
@@ -187,6 +188,7 @@ export type WorkItemTransitionCause =
   | Readonly<{ tag: "SIGN_OFF" }>
   | Readonly<{ tag: "RECONCILE_AUTHORITY"; owner: UpstreamReturnStage }>
   | Readonly<{ tag: "EXECUTION_RETURN"; owner: UpstreamReturnStage }>
+  | Readonly<{ tag: "HUMAN_SIGNED_RETURN"; owner: UpstreamReturnStage }>
   | Readonly<{
       tag: "EXECUTION_COMPLETED";
       outcome: "CANDIDATE_DONE" | "ALREADY_SATISFIED";
@@ -225,8 +227,10 @@ export const transitionWorkItem = (
       }
       return lifecycleTuple("R1", "ACTIVE", null);
     case "STAGE_COMPLETED":
-      if (workItem.status !== "ACTIVE") {
-        throw new TypeError("STAGE_COMPLETED requires ACTIVE owner");
+      return lifecycleTuple(workItem.stage, workItem.status, workItem.outcome);
+    case "HUMAN_STAGE_ACCEPTED":
+      if (workItem.status !== "ACTIVE" && workItem.status !== "BLOCKED") {
+        throw new TypeError("human Advance requires current authoring owner");
       }
       return evaluateStageCompletion(workItem, cause.completion, allowedR1Completions);
     case "SOURCE_AUTHORITY_CHANGED":
@@ -241,7 +245,7 @@ export const transitionWorkItem = (
       ) {
         throw new TypeError("lifecycle artifact owner has not been reached or is not editable");
       }
-      return lifecycleTuple(cause.owner, "ACTIVE", null);
+      return lifecycleTuple(workItem.stage, "ACTIVE", null);
     case "STAGE_RETURN":
       if (
         (workItem.status !== "ACTIVE" && workItem.status !== "BLOCKED") ||
@@ -261,7 +265,7 @@ export const transitionWorkItem = (
       ) {
         throw new TypeError("CONFORMANCE_RETURN requires the proved earlier upstream owner and ACTIVE stage");
       }
-      return lifecycleTuple(cause.owner, "ACTIVE", null);
+      return lifecycleTuple(workItem.stage, "ACTIVE", null);
     case "BLOCK_CURRENT_OWNER":
       requireActiveOwner(workItem);
       if (workItem.stage === "IDEA" || workItem.status !== "ACTIVE") {
@@ -296,7 +300,11 @@ export const transitionWorkItem = (
           ? workItem.status === "ACTIVE"
           : workItem.stage === "AWAITING_ACCEPTANCE" && (workItem.status === "ACTIVE" || workItem.status === "BLOCKED");
       if (!allowed) throw new TypeError("RECONCILE_AUTHORITY requires the exact earlier stale owner");
-      return lifecycleTuple(cause.owner, "ACTIVE", null);
+      return lifecycleTuple(
+        workItem.stage,
+        preSignoff || workItem.stage === "AWAITING_SIGNOFF" ? "ACTIVE" : "BLOCKED",
+        null,
+      );
     }
     case "EXECUTION_RETURN":
       if (
@@ -305,6 +313,10 @@ export const transitionWorkItem = (
       ) {
         throw new TypeError("EXECUTION_RETURN requires active/blocked EXECUTION owner or Acceptance PLAN return");
       }
+      return lifecycleTuple(workItem.stage, "BLOCKED", null);
+    case "HUMAN_SIGNED_RETURN":
+      if ((workItem.stage !== "EXECUTION" && workItem.stage !== "AWAITING_ACCEPTANCE") || workItem.status !== "BLOCKED")
+        throw new TypeError("signed human Return requires paused delivery");
       return lifecycleTuple(cause.owner, "ACTIVE", null);
     case "EXECUTION_COMPLETED":
       if (workItem.stage !== "EXECUTION" || workItem.status !== "ACTIVE") {

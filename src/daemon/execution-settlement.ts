@@ -42,7 +42,6 @@ import { assertExecutionRunIdentity, reconcileInterruptedCandidate } from "./exe
 import { executionAdmissionHasCapacity, runHistoryForTask } from "./execution-history.ts";
 import { getRun, listRunEvents, listRuns, runAcceptsFinalization, stopActiveProvider, updateRun } from "./run.ts";
 import { persistRunFailure, runFailurePayload } from "./run-failure.ts";
-import { recordStageEntry, stageEntryAnchor, writeStageEntryEvidence } from "./run-history.ts";
 import { type CoordinatorRuntime, rethrowUnprovedInfrastructureFailure } from "./runtime.ts";
 
 export const markTaskState = (
@@ -173,12 +172,12 @@ export const blockOldApprovalAndReturn = (
   runtime: CoordinatorRuntime,
   approval: Approval,
   targetStage: "R1" | "R2" | "DESIGN" | "PLAN" | "R3",
-  reason: Extract<
+  _reason: Extract<
     Extract<RunEventPayload, { tag: "STAGE_ENTRY_RECORDED" }>["cause"],
     { tag: "SIGNED_RETURN" }
   >["reason"],
   controllingEvent: RunEvent | null,
-  observation?: unknown,
+  _observation?: unknown,
 ): void => {
   const current = getWorkItem(runtime, approval.workItemId);
   const transition = transitionWorkItem(current, {
@@ -202,18 +201,8 @@ export const blockOldApprovalAndReturn = (
       });
     }
   }
-  const anchor =
-    controllingEvent === null ? stageEntryAnchor(runtime, current) : getRun(runtime, controllingEvent.runId);
-  if (anchor.workItemId !== current.id) throw new TypeError("foreign signed return anchor");
-  const evidence = observation === undefined ? [] : [writeStageEntryEvidence(runtime, anchor, observation)];
-  recordStageEntry(runtime, anchor, current.stage, targetStage, {
-    tag: "SIGNED_RETURN",
-    approvalId: approval.id,
-    reason,
-    controllingRunEventId: controllingEvent?.id ?? null,
-    candidateReviewEventId: null,
-    evidence,
-  });
+  if (controllingEvent !== null && getRun(runtime, controllingEvent.runId).workItemId !== current.id)
+    throw new TypeError("foreign signed return evidence");
   blockExecutionTasksForApproval(runtime.database, approval.id);
   updateWorkItemLifecycle(runtime.database, approval.workItemId, transition);
 };

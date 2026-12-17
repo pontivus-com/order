@@ -54,6 +54,7 @@ export const workbenchQueryKeys = {
   qaHoldRoot: ["qaHold"] as const,
 
   workItem: (workItemId: WorkItemId) => ["workItem", workItemId] as const,
+  workItemDecisions: (workItemId: WorkItemId) => ["workItem", workItemId, "decisions"] as const,
   authorityCurrentness: (
     workItemId: WorkItemId,
     stage: WorkItem["stage"],

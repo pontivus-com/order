@@ -19,7 +19,7 @@ import { updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
 import { getWorkItem, type ResolvedContext, resolveStageContextState, staleAuthorityFailure } from "./authority.ts";
 import { activeRunStatuses, appendRunEvent, listRunEvents, listRuns, stopActiveProvider, updateRun } from "./run.ts";
 import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
-import { draftInputForStageRun, recordStageEntry, stageEntryAnchor, writeStageEntryEvidence } from "./run-history.ts";
+import { draftInputForStageRun } from "./run-history.ts";
 
 export const stageMaterialIdentity = (
   run: Pick<Run, "baselineCommit" | "contextHash">,
@@ -159,7 +159,6 @@ export const reconcileStageAuthority = (
         throw new TypeError("stage authority return has competing or unresolved work");
     };
     assertSettled();
-    const anchor = before.run ?? stageEntryAnchor(runtime, before.workItem);
     if (before.run !== null) await stopActiveProvider(runtime, before.run.id);
     assertSettled();
     const observations = [];
@@ -171,7 +170,6 @@ export const reconcileStageAuthority = (
     }
     if (canonicalJson(observations[0]) !== canonicalJson(observations[1]))
       throw new TypeError("stale authority evidence changed");
-    const evidence = writeStageEntryEvidence(runtime, anchor, { before, observations });
     const result = withTransaction(runtime.database, () => {
       assertSettled();
       if (priorDraftHead !== null) {
@@ -189,11 +187,6 @@ export const reconcileStageAuthority = (
           providerSessionId: null,
           endedAt: nowIsoDateTime(),
         });
-      recordStageEntry(runtime, anchor, before.workItem.stage, expectedOwner, {
-        tag: "AUTHORITY_CHANGED",
-        dispositionEventId: null,
-        evidence: [evidence],
-      });
       updateWorkItemLifecycle(
         runtime.database,
         workItemId,

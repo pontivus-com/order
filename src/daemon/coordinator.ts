@@ -17,9 +17,12 @@ import {
   loadCandidateReviewEvents,
   loadRunningExecutionTaskLinks,
   loadRunningRuns,
+  loadArtifactDependencyEdgesForOwners,
   loadWorkItems,
+  loadWorkItemDecisions,
 } from "../shell/sqlite.ts";
 import { saveArtifactContent as writeArtifactContent, recoverArtifactSaveUnlocked } from "./artifact-commands.ts";
+export { createHumanStageDocument } from "./artifact-commands.ts";
 import { stageSaveTargetPath } from "./stage-save.ts";
 import { signOffWorkItem as commitSignOffWorkItem } from "./approval-authority.ts";
 import {
@@ -27,6 +30,8 @@ import {
   currentLifecycleArtifacts,
   getArtifact,
   getWorkItem,
+  humanAcceptedStageArtifact,
+  resolveStageConformanceState,
   staleAuthorityOwnerForFailure,
 } from "./authority.ts";
 import { candidateReviewObservationBlocksAdmission } from "./candidate-proof.ts";
@@ -80,6 +85,11 @@ export const listWorkItems = (runtime: CoordinatorRuntime, includeArchived = fal
           pendingStageSave(runtime, workItem.id) !== null),
     )
     .filter((workItem) => includeArchived || !workItem.archived);
+
+export const listWorkItemDecisions = (runtime: CoordinatorRuntime, workItemId: WorkItemId) => {
+  getWorkItem(runtime, workItemId);
+  return loadWorkItemDecisions(runtime.database, workItemId);
+};
 
 export const createWorkItem = (
   runtime: CoordinatorRuntime,
@@ -489,6 +499,24 @@ export const runCoordinatorTick = async (
   runtime.tickActive = true;
   try {
     await reconcilePendingArtifactProposals(runtime, reconciliationRoots);
+    for (const workItem of loadWorkItems(runtime.database)) {
+      if (!reconciliationRoots.includes(workItem.repositoryRoot) || runtime.operatorMutations.has(workItem.id))
+        continue;
+      const receipt = loadWorkItemDecisions(runtime.database, workItem.id).at(-1);
+      if (receipt?.event.decision.tag !== "ACCEPT") continue;
+      const stage = receipt.event.decision.completion.stage;
+      const artifact = humanAcceptedStageArtifact(runtime, workItem, stage);
+      if (artifact === null || loadArtifactDependencyEdgesForOwners(runtime.database, [artifact.id]).length > 0)
+        continue;
+      try {
+        await withWorkItemOperatorMutation(runtime, workItem.id, async () => {
+          await resolveStageConformanceState(runtime, getWorkItem(runtime, workItem.id), stage, true);
+        });
+      } catch (error) {
+        rethrowUnprovedInfrastructureFailure(runtime, error);
+        console.error("Order deferred approved stage material settlement", workItem.id, error);
+      }
+    }
     requireRuntimeInfrastructureSound(runtime);
     const repositoryRoots = productiveRoots === undefined ? reconciliationRoots : await productiveRoots();
     requireRuntimeInfrastructureSound(runtime);

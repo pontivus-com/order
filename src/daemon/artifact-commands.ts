@@ -1,6 +1,7 @@
 import { canonicalJson } from "../core/canonical.ts";
 import {
   type ArtifactRefId,
+  type ArtifactRef,
   ArtifactRefSchema,
   type ExpectedHashArtifactWrite,
   ExpectedHashArtifactWriteSchema,
@@ -8,24 +9,32 @@ import {
   type ExpectedHashWriteResult,
   ExpectedHashWriteResultSchema,
   type WorkItem,
-  WorkItemSchema,
+  type WorkItemId,
+  type StageDocumentInitCommand,
+  StageDocumentInitCommandSchema,
 } from "../core/contracts.ts";
 import { artifactDirectEditIsAllowed, artifactReturnOwner, transitionWorkItem } from "../core/lifecycle.ts";
+import { artifactRoleForStage, type PreSignoffStage } from "../core/governance.ts";
+import { stageTemplateForSchema, workItemDocumentPath } from "../core/work-item-source.ts";
+import { createRegularFileExclusive } from "../shell/file-write.ts";
 import { readArtifactBytes } from "../shell/authority-bytes.ts";
-import { isFilePublicationUncertain, readWorkingTreeFile, replaceWorkingTreeMarkdown } from "../shell/repository.ts";
-import { newArtifactRefId, sha256 } from "../shell/runtime.ts";
-import { storeArtifact, updateWorkItemLifecycle } from "../shell/sqlite.ts";
-import { getArtifact, getWorkItem } from "./authority.ts";
-import { listRuns, listRunEvents } from "./run.ts";
-import { settledStageWriteFenceIsAdmitted, type StageSaveRequest } from "../core/stage-admission.ts";
 import {
-  abortStageSave,
-  beginStageSave,
-  commitStageSave,
-  type AnchorlessStageSettlement,
-  prepareAnchorlessStageSettlement,
-  proveStageSaveReadback,
-} from "./stage-save.ts";
+  ensureInsideRoot,
+  isFilePublicationUncertain,
+  readWorkingTreeFile,
+  readWorkingTreeFileIfPresent,
+  replaceWorkingTreeMarkdown,
+} from "../shell/repository.ts";
+import { newArtifactRefId, sha256 } from "../shell/runtime.ts";
+import { loadWorkItemDecisions, storeArtifact, updateWorkItemLifecycle } from "../shell/sqlite.ts";
+import { currentFileArtifact, getArtifact, getWorkItem } from "./authority.ts";
+import { listRuns, listRunEvents } from "./run.ts";
+import {
+  settledStageWriteFenceIsAdmitted,
+  unsettledHumanStagePublications,
+  type StageSaveRequest,
+} from "../core/stage-admission.ts";
+import { abortStageSave, beginStageSave, commitStageSave, proveStageSaveReadback } from "./stage-save.ts";
 import {
   type CoordinatorRuntime,
   requireRuntimeInfrastructureSound,
@@ -47,6 +56,73 @@ export const readArtifactContent = async (
   const workItem = getWorkItem(runtime, artifact.workItemId);
   return readArtifactBytes(runtime.stateRoot, workItem.repositoryRoot, artifact);
 };
+
+/** Caller retains the human mutation guard; initialization never selects a phase. */
+export const ensureHumanStageDocument = async (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  expectedStage: PreSignoffStage,
+): Promise<ArtifactRef> => {
+  if (!runtime.operatorMutations.has(workItemId))
+    throw new TypeError("human document creation requires its mutation owner");
+  const item = getWorkItem(runtime, workItemId);
+  if (item.stage !== expectedStage) throw new TypeError("selected human phase changed");
+  const selected = requireSelectedRepositorySourcePaths(runtime, item.repositoryRoot);
+  const path = workItemDocumentPath(selected.manifest.workItems.root, item.id, expectedStage);
+  const template = stageTemplateForSchema(item.schemaId, expectedStage);
+  if (template === null) throw new TypeError("selected phase has no document template");
+  return withRepositoryMutation(runtime, item.repositoryRoot, [path], async () => {
+    const validated = await revalidateWorkItemSource(runtime, item.id);
+    requireSelectedRepositorySourcePaths(runtime, item.repositoryRoot, selected.sha256);
+    if (canonicalJson(validated.workItem) !== canonicalJson(item)) throw new TypeError("human document owner changed");
+    if (readWorkingTreeFileIfPresent(item.repositoryRoot, path) === null)
+      createRegularFileExclusive(ensureInsideRoot(item.repositoryRoot, path, true), new TextEncoder().encode(template));
+    const artifact = await currentFileArtifact(runtime, item, path, artifactRoleForStage(expectedStage), null);
+    const readback = await revalidateWorkItemSource(runtime, item.id);
+    requireSelectedRepositorySourcePaths(runtime, item.repositoryRoot, selected.sha256);
+    if (
+      canonicalJson(readback.workItem) !== canonicalJson(item) ||
+      sha256(readWorkingTreeFile(item.repositoryRoot, path)) !== artifact.sha256
+    )
+      throw new TypeError("human document owner changed during readback");
+    return artifact;
+  });
+};
+
+export const createHumanStageDocument = (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  input: StageDocumentInitCommand,
+): Promise<ArtifactRef> =>
+  withWorkItemOperatorMutation(runtime, workItemId, () => {
+    const command = StageDocumentInitCommandSchema.parse(input);
+    const item = getWorkItem(runtime, workItemId);
+    const decisions = loadWorkItemDecisions(runtime.database, item.id);
+    const runs = listRuns(runtime, item.id);
+    if (
+      item.stage !== command.expectedStage ||
+      item.sourceSha256 !== command.expectedSourceSha256 ||
+      (decisions.at(-1)?.sequence ?? 0) !== command.expectedDecisionSequence
+    )
+      throw new TypeError("human document command identity changed");
+    if (
+      runtime.unprovedProcessSettlement !== null ||
+      unsettledHumanStagePublications(
+        decisions,
+        runs.flatMap((run) => listRunEvents(runtime, run.id)),
+      ).length > 0 ||
+      runs.some(
+        (run) =>
+          run.status === "RUNNING" ||
+          run.status === "WAITING_FOR_INPUT" ||
+          runtime.activeProviders.has(run.id) ||
+          runtime.activeProviderDrains.has(run.id) ||
+          runtime.stageTurnTasks.has(run.id),
+      )
+    )
+      throw new TypeError("human document creation requires settled material effects");
+    return ensureHumanStageDocument(runtime, item.id, command.expectedStage);
+  });
 
 const saveArtifactContentUnlocked = async (
   runtime: CoordinatorRuntime,
@@ -73,8 +149,8 @@ const saveArtifactContentUnlocked = async (
   if (!admitted(workItem)) {
     throw new TypeError("lifecycle Markdown cannot change while a Run is active");
   }
-  if (workItem.stage === "EXECUTION" || workItem.stage === "COMPLETE") {
-    throw new TypeError("lifecycle Markdown is read-only in EXECUTION/COMPLETE");
+  if (artifact.role === "R3" || workItem.stage === "EXECUTION" || workItem.stage === "COMPLETE") {
+    throw new TypeError("lifecycle Markdown is read-only in readiness or signed delivery");
   }
   if (!artifactDirectEditIsAllowed(workItem, artifact)) {
     throw new TypeError("ArtifactRef is not directly editable in the current WorkItem state");
@@ -114,8 +190,7 @@ const saveArtifactContentUnlocked = async (
     postimage,
     fence,
   );
-  const anchorless = admission !== null && "tag" in admission ? admission : null;
-  const request: StageSaveRequest | null = admission !== null && !("tag" in admission) ? admission : null;
+  const request: StageSaveRequest | null = admission;
   let result: ExpectedHashWriteResult;
   const effect = `lifecycle Markdown ${artifact.repositoryPath}`;
   try {
@@ -148,48 +223,6 @@ const saveArtifactContentUnlocked = async (
     sha256: result.sha256,
     gitCommit: null,
   });
-  if (anchorless !== null) {
-    const nextWorkItem = WorkItemSchema.parse({
-      ...workItem,
-      ...transitionWorkItem(workItem, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner }),
-    });
-    let preparation: AnchorlessStageSettlement;
-    try {
-      preparation = await prepareAnchorlessStageSettlement(runtime, workItem, anchorless, nextWorkItem, owner, {
-        tag: "ARTIFACT_CHANGED",
-        priorArtifactRefId: artifact.id,
-        artifactRefId: nextArtifact.id,
-        saveRequestEventId: null,
-      });
-    } catch (error) {
-      throw sourceSettlementFailure(runtime, workItem.projectId, workItem.sourcePath, workItem.id, error, effect);
-    }
-    const transition = transitionWorkItem(workItem, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner });
-    const schedule = settlePublishedSourceMutation(runtime, workItem, effect, () => {
-      const current = getWorkItem(runtime, workItem.id);
-      if (canonicalJson(current) !== canonicalJson(workItem))
-        throw new TypeError("lifecycle Markdown owner changed before anchorless settlement");
-      if (sha256(readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath)) !== nextArtifact.sha256)
-        throw new TypeError("lifecycle Markdown publication identity changed before anchorless settlement");
-      if (
-        canonicalJson(transitionWorkItem(current, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner })) !==
-        canonicalJson(transition)
-      )
-        throw new TypeError("lifecycle Markdown owner transition changed before anchorless settlement");
-      storeArtifact(runtime.database, nextArtifact);
-      updateWorkItemLifecycle(
-        runtime.database,
-        current.id,
-        transitionWorkItem(current, {
-          tag: "LIFECYCLE_ARTIFACT_CHANGED",
-          owner,
-        }),
-      );
-      return preparation.commit();
-    });
-    schedule();
-    return result;
-  }
   settlePublishedSourceMutation(runtime, workItem, effect, () => {
     const current = request === null ? requireOwner() : getWorkItem(runtime, workItem.id);
     if (sha256(readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath)) !== nextArtifact.sha256)

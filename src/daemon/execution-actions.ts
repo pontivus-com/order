@@ -350,7 +350,7 @@ type ExecutionTaskActionContext = Readonly<{
   active: boolean;
 }>;
 
-const assertIdleApprovalEffects = (runtime: CoordinatorRuntime, approval: Approval): void => {
+export const assertIdleApprovalEffects = (runtime: CoordinatorRuntime, approval: Approval): void => {
   const taskIds = new Set(loadTaskStatesForApproval(runtime.database, approval.id).map(([id]) => id));
   if (
     [...taskIds].some((id) => runtime.executionDrives.has(id)) ||

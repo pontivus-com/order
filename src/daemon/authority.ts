@@ -63,11 +63,14 @@ import {
   loadArtifact,
   loadArtifactsForWorkItem,
   loadCurrentApprovalForWorkItem,
+  loadWorkItemDecisions,
   loadWorkItem,
+  storeArtifactDependency,
   storeArtifact,
+  withTransaction,
 } from "../shell/sqlite.ts";
 
-import { getRun, listRunEvents, listRuns } from "./run.ts";
+import { getRun, getRunEvent, listRunEvents, listRuns } from "./run.ts";
 import { acceptedStageConformanceArtifactRefId, stageContinuationChain } from "./run-history";
 import { type CoordinatorRuntime, requireRepositorySourceAvailable } from "./runtime.ts";
 import { requireSelectedRepositorySourcePaths } from "./source-observation";
@@ -598,6 +601,47 @@ export const currentStageCompletionArtifacts = (
   );
 };
 
+/** The human receipt selects the stage output; publication must have finished
+ * before that output can enter a downstream context or signed package. */
+export const humanAcceptedStageArtifact = (
+  runtime: CoordinatorRuntime,
+  workItem: WorkItem,
+  stage: PreSignoffStage,
+): ArtifactRef | null => {
+  const receipt = loadWorkItemDecisions(runtime.database, workItem.id).findLast(
+    (decision) => decision.event.owningStage === stage && decision.event.decision.tag === "ACCEPT",
+  );
+  if (
+    receipt === undefined ||
+    receipt.sourceSha256 !== workItem.sourceSha256 ||
+    receipt.event.decision.tag !== "ACCEPT"
+  )
+    return null;
+  const target = receipt.event.decision.target;
+  let artifactId: ArtifactRefId | null = target.tag === "ARTIFACT" ? target.artifactRefId : null;
+  if (target.tag === "PROPOSAL") {
+    const proposal = getRunEvent(runtime, target.proposalEventId);
+    const disposition = listRunEvents(runtime, proposal.runId).find(
+      (event) =>
+        event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+        event.event.proposalEventId === target.proposalEventId &&
+        event.event.disposition === "ADOPTED",
+    );
+    artifactId =
+      disposition?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" ? disposition.event.adoptedArtifactRefId : null;
+  }
+  if (artifactId === null) return null;
+  const artifact = getArtifact(runtime, artifactId);
+  if (
+    artifact.workItemId !== workItem.id ||
+    artifact.role !== stage ||
+    artifact.authorityLayer !== null ||
+    !currentArtifactBytesMatch(workItem, artifact)
+  )
+    return null;
+  return artifact;
+};
+
 export const currentStageDraftArtifacts = async (
   runtime: CoordinatorRuntime,
   workItem: WorkItem,
@@ -685,7 +729,12 @@ export const currentProducingStageArtifact = async (
   manifest: ProjectManifest,
   stage: PreSignoffStage,
 ): Promise<ArtifactRef | null> => {
-  if (stage === "R3") return currentStageCompletionArtifacts(runtime, workItem, stage)[0] ?? null;
+  if (stage === "R3")
+    return (
+      humanAcceptedStageArtifact(runtime, workItem, stage) ??
+      currentStageCompletionArtifacts(runtime, workItem, stage)[0] ??
+      null
+    );
 
   const expected = workItemDocumentPath(manifest.workItems.root, workItem.id, stage);
   const selected = deduplicateArtifacts(
@@ -739,8 +788,7 @@ const resolveStageContextStateWithMemo = async (
     if (stage === "R3" && conformance.admission !== undefined) {
       const run = getRun(runtime, conformance.admission.runId);
       const event = listRunEvents(runtime, run.id).findLast((value) => value.event.tag === "CONFORMANCE_PASSED");
-      if (event === undefined) throw new TypeError("upstream conformance event is unavailable");
-      const feedback = readStageConformanceFeedback(runtime, run, event);
+      const feedback = event === undefined ? [] : readStageConformanceFeedback(runtime, run, event);
       if (workItem.schemaId.endsWith("-v2") && feedback === null) {
         throw new TypeError("current upstream conformance lacks exact captured input and rationale evidence");
       }
@@ -858,6 +906,46 @@ const resolveStageConformanceStateWithMemo = async (
   memo: Map<PreSignoffStage, StageConformanceResolution>,
   catalog: OrderAuthorityCatalog,
 ): Promise<StageConformanceResolution> => {
+  const humanArtifact = humanAcceptedStageArtifact(runtime, workItem, stage);
+  if (humanArtifact !== null) {
+    const state = await resolveStageContextStateWithMemo(
+      runtime,
+      workItem,
+      stage,
+      materializeArtifacts,
+      memo,
+      catalog,
+      humanArtifact,
+    );
+    if (state.staleStage !== null) return { context: state.context, outputs: [], staleStage: state.staleStage };
+    if (materializeArtifacts)
+      withTransaction(runtime.database, () => {
+        for (const dependency of state.context.artifacts) {
+          if (dependency.id !== humanArtifact.id)
+            storeArtifactDependency(runtime.database, humanArtifact.id, dependency.id);
+        }
+      });
+    const run = listRuns(runtime, workItem.id)
+      .filter((candidate) => candidate.role === "STAGE" && candidate.stage === stage)
+      .at(-1);
+    return {
+      context: state.context,
+      outputs: [humanArtifact],
+      staleStage: null,
+      ...(run === undefined
+        ? {}
+        : {
+            admission: {
+              stage,
+              runId: run.id,
+              contextHash: run.contextHash,
+              outputArtifactRefIds: [humanArtifact.id],
+              evidence: [],
+              feedback: [],
+            },
+          }),
+    };
+  }
   const runs = listRuns(runtime, workItem.id);
   const latestRun = currentStageConformanceRun(
     workItem,

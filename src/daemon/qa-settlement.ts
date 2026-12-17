@@ -35,7 +35,6 @@ import {
   requireHeldAcceptanceIdentity,
 } from "./candidate-proof.ts";
 import { listRunEvents } from "./run.ts";
-import { recordStageEntry, stageEntryAnchor } from "./run-history.ts";
 import {
   type CoordinatorRuntime,
   rethrowUnprovedInfrastructureFailure,
@@ -129,14 +128,6 @@ export const requestAcceptanceReanalysis = (
       )
         throw new TypeError("Acceptance reanalysis identity or effect drain changed before commit");
       storeCandidateReviewEvent(runtime.database, event);
-      recordStageEntry(runtime, stageEntryAnchor(runtime, current.workItem), current.workItem.stage, "PLAN", {
-        tag: "SIGNED_RETURN",
-        approvalId,
-        reason: payload.reason === "CANDIDATE_PROOF_UNAVAILABLE" ? "CANDIDATE_PROOF_UNAVAILABLE" : "NO_OP_CHALLENGE",
-        controllingRunEventId: null,
-        candidateReviewEventId: event.id,
-        evidence: [],
-      });
       blockExecutionTasksForApproval(runtime.database, approvalId);
       updateWorkItemLifecycle(
         runtime.database,

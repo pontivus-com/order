@@ -19,6 +19,7 @@ import type {
   UpstreamReturnStage,
   ValidationStage,
   WorkItem,
+  WorkItemDecision,
   WorkStage,
 } from "./contracts.ts";
 import {
@@ -31,6 +32,7 @@ import {
 import {
   admittedStageCompletion,
   currentProposedStageDecision,
+  humanStageCompletionOptions,
   currentUnacceptedDraftHead,
   type MaterialCurrentness,
   type ProposalDecision,
@@ -39,7 +41,6 @@ import {
   type StageDecisionInput,
   stageEntryHead,
   stageProposalDecisionIsCurrent,
-  unfinishedAcceptedDecisionForWorkItem,
   unfinishedAcceptedStageCustody,
   unresolvedInputRequests,
 } from "./stage-admission.ts";
@@ -119,12 +120,26 @@ export const deriveReachedStages = (
   _artifacts: readonly ArtifactRef[],
   approvals: readonly Approval[],
   reviewEvents: readonly CandidateReviewEvent[] = [],
+  decisions: readonly WorkItemDecision[] = [],
+  signedArtifacts: readonly ArtifactRef[] = [],
 ): ReadonlySet<WorkStage> => {
   // The chain and signed causes must be verified against retained canonical
   // Approval/review identity; current artifact presentation may be a subset
   // and is deliberately not treated as the complete historical artifact set.
   stageEntryHead(workItem, runs, events, undefined, approvals, reviewEvents);
   const reached = new Set<WorkStage>(["IDEA", workItem.stage]);
+  for (const receipt of decisions) {
+    if (receipt.workItemId !== workItem.id) continue;
+    reached.add(receipt.event.owningStage);
+    const decision = receipt.event.decision;
+    reached.add(
+      decision.tag === "START_RESEARCH"
+        ? "R1"
+        : decision.tag === "RETURN"
+          ? decision.returnTo
+          : stageCompletionDestination(decision.completion),
+    );
+  }
   const owned = new Set(runs.filter((run) => run.workItemId === workItem.id).map((run) => run.id));
   for (const entry of events) {
     if (!owned.has(entry.runId) || entry.event.tag !== "STAGE_ENTRY_RECORDED") continue;
@@ -155,6 +170,10 @@ export const deriveReachedStages = (
   if (admittedApprovals.length > 0) {
     reached.add("AWAITING_SIGNOFF");
     reached.add("EXECUTION");
+    for (const artifact of signedArtifacts) {
+      const owner = artifactOwnerStage(artifact);
+      if (artifact.workItemId === workItem.id && owner !== null) reached.add(owner);
+    }
   }
   const reviewOpened = admittedApprovals.some((approval) => {
     const history = reviewEvents.filter((entry) => entry.approvalId === approval.id);
@@ -594,23 +613,16 @@ export const deriveCurrentAttention = (
     // A durable ACCEPT owns conformance during publication/Run handoff.
     // Its absence from the current provider turn is not an ordinary READY
     // state or permission to offer a second decision.
-    if (input.stageDecisionInput !== null && input.stageDecisionInput !== undefined && input.recovery.tag === "NONE") {
-      try {
-        const accepted = unfinishedAcceptedDecisionForWorkItem(
-          input.workItem,
-          input.stageDecisionInput.runs,
-          input.stageDecisionInput.events,
-        );
-        if (accepted !== null) return "PROCESSING";
-      } catch {
-        return "CONVERGING";
-      }
-    }
     if (input.stageInteraction?.tag === "REQUIRED_INPUT" && input.recovery.tag === "NONE") return "REQUIRED_INPUT";
     if (input.stageInteraction?.tag === "PROCESSING" && input.recovery.tag === "NONE") return "PROCESSING";
     if (input.stageDecisionInput !== null && input.stageDecisionInput !== undefined) {
       try {
-        if (currentProposedStageDecision(input.stageDecisionInput) !== null) return "PROPOSAL_DECISION";
+        if (
+          humanStageCompletionOptions(input.stageDecisionInput.workItem).some(
+            (completion) => currentProposedStageDecision(input.stageDecisionInput!, completion) !== null,
+          )
+        )
+          return "PROPOSAL_DECISION";
         if (input.proposal.tag === "PENDING") {
           const head = currentUnacceptedDraftHead(input.stageDecisionInput.draftInput);
           if (
@@ -620,7 +632,7 @@ export const deriveCurrentAttention = (
             stageProposalDecisionIsCurrent(
               input.workItem,
               head.run.id,
-              input.stageDecisionInput.run.id,
+              input.stageDecisionInput.run?.id ?? null,
               input.stageInteraction,
               input.proposal,
               head.proposal.id,

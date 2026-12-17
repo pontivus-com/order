@@ -72,7 +72,7 @@ import {
 } from "../core/governance.ts";
 import { signoffOwnerIsAdmitted, signoffPackageIsAdmitted } from "../core/lifecycle";
 import { artifactReturnOwner, routeApprovalStale, transitionWorkItem } from "../core/lifecycle.ts";
-import { admittedStageCompletion, admittedTerminalR1Artifact } from "../core/stage-admission";
+import { admittedTerminalR1Artifact } from "../core/stage-admission";
 import { allowedR1CompletionsForSchema } from "../core/work-item-source.ts";
 import { readArtifactBytes, readRetainedOrderAuthority } from "../shell/authority-bytes.ts";
 import {
@@ -104,6 +104,7 @@ import {
   loadCandidateReviewEvents,
   loadTaskStatesForApproval,
   loadWorkItems,
+  loadWorkItemDecisions,
   reconstructExecutionTasksForApproval,
   requireOrderDatabaseIntegrity,
   storeApproval,
@@ -123,6 +124,7 @@ import {
   listArtifacts,
   type ResolvedContext,
   resolveStageConformanceState,
+  humanAcceptedStageArtifact,
   resolveStageContextState,
   stageArtifactAuthorityRefs,
   staleAuthorityFailure,
@@ -149,6 +151,7 @@ export const observeCurrentApproval = async (
       runs.flatMap((run) => listRunEvents(runtime, run.id)),
       listArtifacts(runtime, workItemId),
       allowedR1CompletionsForSchema(workItem.schemaId),
+      loadWorkItemDecisions(runtime.database, workItemId),
     );
     if (terminalR1 !== null) return null;
   }
@@ -415,6 +418,7 @@ export const listExecutionTasks = async (
               runs.flatMap((run) => listRunEvents(runtime, run.id)),
               listArtifacts(runtime, workItemId),
               allowedR1CompletionsForSchema(workItem.schemaId),
+              loadWorkItemDecisions(runtime.database, workItemId),
             ) !== null
           );
         })()));
@@ -983,18 +987,8 @@ export const observeExecutionAuthorityCurrentness = async (
   return workItem;
 };
 export const latestR3Root = (runtime: CoordinatorRuntime, workItemId: WorkItemId): ArtifactRef => {
-  const run = [...listRuns(runtime, workItemId)]
-    .reverse()
-    .find((candidate) => candidate.stage === "R3" && candidate.role === "STAGE");
-  const completion =
-    run === undefined ? null : admittedStageCompletion(workItemId, run, listRunEvents(runtime, run.id));
-  if (completion?.completion.stage !== "R3" || completion.completion.outcome !== "READY_FOR_SIGNOFF") {
-    throw new TypeError("no conformed R3 root exists for sign-off");
-  }
-  const root = getArtifact(runtime, completion.artifactRefIds[0]!);
-  if (root.workItemId !== workItemId || root.role !== "R3") {
-    throw new TypeError("R3 conformance must own exactly one R3 root ArtifactRef");
-  }
+  const root = humanAcceptedStageArtifact(runtime, getWorkItem(runtime, workItemId), "R3");
+  if (root === null) throw new TypeError("no current human-approved R3 root exists for sign-off");
   return root;
 };
 export const rematerializeCommittedApprovalClosure = async (
@@ -1240,7 +1234,6 @@ export const computeSignoffPackage = async (
   const planBytes = await readCommittedFile(workItem.repositoryRoot, baselineCommit, plan.repositoryPath);
   const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
   const taskBlock = await validateTaskDefinitions(workItem, manifest, [plan, r3, ...material], planBytes);
-  if (currentR3.admission === undefined) throw new TypeError("sign-off requires admitted R3 conformance output");
   await verifySignoffCriterionAdequacy(
     runtime,
     workItem,
