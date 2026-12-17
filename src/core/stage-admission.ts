@@ -1296,11 +1296,9 @@ export const stageProviderBatchRejectionCode = (
     // of the admitted authoring chain. Retired encodings without the field are
     // inspection history and cannot be superseded by a current turn.
     const draft = proposal as WorkingDraft;
-    if (draft.supersedesProposalEventId !== undefined) {
-      const input = draftInput ?? draftInputForRun(run, priorEvents);
-      if (!proposalSupersessionIsAdmitted(input, draft, run)) {
-        return "STALE_DRAFT_SUPERSESSION";
-      }
+    const input = draftInput ?? draftInputForRun(run, priorEvents);
+    if (draft.supersedesProposalEventId === undefined || !proposalSupersessionIsAdmitted(input, draft, run)) {
+      return "STALE_DRAFT_SUPERSESSION";
     }
     // P6 §25: role/layer/path/base are one correlated identity computed from
     // current authority by the owning stage. A valid-shaped proposal with a
