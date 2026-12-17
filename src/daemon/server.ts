@@ -69,7 +69,6 @@ import {
   observeExecutionAuthorityCurrentness,
   observeSignoffPackageArtifacts,
   requireDurableCoordinatorOwnership,
-  signOffWorkItem,
   signoffPackageForWorkItem,
 } from "./approval-authority.ts";
 import { readArtifactContent } from "./artifact-commands";
@@ -113,6 +112,7 @@ import {
   saveSource,
   saveSourceBody,
   setArchived,
+  signOffWorkItem,
   staleAuthorityOwnerForFailure,
   stopCoordinatorScheduler,
   submitRunInput,
