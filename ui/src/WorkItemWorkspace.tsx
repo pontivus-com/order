@@ -1685,6 +1685,7 @@ export const WorkItemWorkspace = ({
     material.packageHash === packageHash;
   const inspectedHistorical =
     !currentStepSelected || (materialIdentity !== canonicalCurrentMaterialIdentity && !inspectingCurrentPackage);
+  const currentR3Review = currentStepSelected && workItem.stage === "R3" && material.kind === "READINESS_REVIEW";
 
   const recoveryAction =
     summaryBlocker !== null && "prerequisite" in summaryBlocker && prerequisite !== null ? (
@@ -1696,9 +1697,9 @@ export const WorkItemWorkspace = ({
 
   const returnOnlyRegion =
     currentStepSelected &&
-    !inspectedHistorical &&
+    (!inspectedHistorical || currentR3Review) &&
     !workItem.archived &&
-    currentStageRun === null &&
+    (currentStageRun === null || currentR3Review) &&
     workItem.stage !== "IDEA" &&
     (preSignoff.has(workItem.stage) ||
       workItem.stage === "AWAITING_SIGNOFF" ||
@@ -1710,14 +1711,15 @@ export const WorkItemWorkspace = ({
       <Suspense fallback={null}>
         <StageDecisionRegion
           returnOnly={
+            currentR3Review ||
             workItem.stage === "AWAITING_SIGNOFF" ||
             workItem.stage === "EXECUTION" ||
             workItem.stage === "AWAITING_ACCEPTANCE"
           }
           workItem={workItem}
-          run={null}
+          run={currentR3Review ? currentStageRun : null}
           runs={runs}
-          events={[]}
+          events={currentR3Review ? currentStageEvents : []}
           allEvents={allRunEvents}
           artifacts={artifacts}
           currentArtifactRefId={currentStageArtifactRefId}
@@ -1727,7 +1729,7 @@ export const WorkItemWorkspace = ({
               : null
           }
           reachedStages={reachedStages}
-          currentRunId={null}
+          currentRunId={currentR3Review ? (currentStageRun?.id ?? null) : null}
           currentAttention={currentAttention}
           mutationsDisabled={workflowMutationsDisabled}
           onMutationRefresh={refreshWorkbenchMutation}
