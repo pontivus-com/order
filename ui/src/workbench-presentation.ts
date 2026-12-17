@@ -619,11 +619,14 @@ const runOrder = (left: Run, right: Run): number =>
 const latestRun = (runs: readonly Run[], predicate: (run: Run) => boolean): Run | null =>
   [...runs].filter(predicate).sort(runOrder).at(-1) ?? null;
 
-const stageArtifact = (artifacts: readonly ArtifactRef[], stage: WorkItem["stage"]): ArtifactRef | null => {
+export const lifecycleStageArtifact = (
+  artifacts: readonly ArtifactRef[],
+  stage: WorkItem["stage"],
+): ArtifactRef | null => {
   if (stage !== "R1" && stage !== "R2" && stage !== "DESIGN" && stage !== "PLAN" && stage !== "R3") {
     return null;
   }
-  return artifacts.find((artifact) => artifact.role === stage) ?? null;
+  return artifacts.find((artifact) => artifact.role === stage && artifact.authorityLayer === null) ?? null;
 };
 
 const selectedMaterialIsAvailable = (input: WorkflowMaterialResolutionInput, selection: WorkflowMaterial): boolean => {
@@ -766,7 +769,7 @@ export const resolveWorkflowMaterial = (input: WorkflowMaterialResolutionInput):
     ["R1", "R2", "DESIGN", "PLAN"].includes(input.selectedStep) &&
     !explicitIsAvailable &&
     stepState !== "UNREACHED" &&
-    stageArtifact(input.artifacts, input.selectedStep) === null
+    lifecycleStageArtifact(input.artifacts, input.selectedStep) === null
   )
     return explicit;
 
@@ -780,7 +783,7 @@ export const resolveWorkflowMaterial = (input: WorkflowMaterialResolutionInput):
     input.selectedStep === "DESIGN" ||
     input.selectedStep === "PLAN"
   ) {
-    const artifact = stageArtifact(input.artifacts, input.selectedStep);
+    const artifact = lifecycleStageArtifact(input.artifacts, input.selectedStep);
     if (stepState === "UNREACHED") {
       return artifact ? { kind: "STAGE_DOCUMENT", artifactId: artifact.id } : { kind: "UNREACHED" };
     }
@@ -812,7 +815,9 @@ export const resolveWorkflowMaterial = (input: WorkflowMaterialResolutionInput):
 
   if (input.selectedStep === "R3") {
     if (stepState === "UNREACHED") {
-      return stageArtifact(input.artifacts, "R3") !== null ? { kind: "READINESS_REVIEW" } : { kind: "UNREACHED" };
+      return lifecycleStageArtifact(input.artifacts, "R3") !== null
+        ? { kind: "READINESS_REVIEW" }
+        : { kind: "UNREACHED" };
     }
     if (explicitIsAvailable && explicit) return explicit;
 

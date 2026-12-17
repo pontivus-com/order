@@ -22,6 +22,7 @@ import {
   type ActivityDraftUpdate,
   type EvidenceSelection,
   lifecycleArtifactLabel,
+  lifecycleStageArtifact,
   materialPresentationStateLabel,
   type ProposalSelection,
   type RunEventDetailSelection,
@@ -48,7 +49,7 @@ const documentLabel = (stage: SharedPreSignoffStage): string =>
       : stage === "DESIGN"
         ? "Solution design document"
         : "Implementation plan document";
-const supportingRoles = (stage: SharedPreSignoffStage): readonly ArtifactRef["role"][] =>
+const supportingRoles = (stage: SharedPreSignoffStage): readonly SharedPreSignoffStage[] =>
   stage === "R1" ? [] : stage === "R2" ? ["R1"] : stage === "DESIGN" ? ["R2", "R1"] : ["DESIGN", "R2", "R1"];
 
 export const PreSignoffStageWorkspace = ({
@@ -139,10 +140,10 @@ export const PreSignoffStageWorkspace = ({
   const stageRuns = [...runs]
     .filter((run) => run.role === "STAGE" && run.stage === stage)
     .sort((a, b) => b.attempt - a.attempt || b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id));
-  const stageArtifact = artifacts.find((artifact) => artifact.role === stage) ?? null;
+  const stageArtifact = lifecycleStageArtifact(artifacts, stage);
   const upstream = supportingRoles(stage).flatMap((role) => {
-    const artifact = artifacts.find((candidate) => candidate.role === role);
-    return artifact === undefined ? [] : [artifact];
+    const artifact = lifecycleStageArtifact(artifacts, role);
+    return artifact === null ? [] : [artifact];
   });
 
   const items: RelatedMaterialItem[] = [

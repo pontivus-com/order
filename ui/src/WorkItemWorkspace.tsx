@@ -85,6 +85,7 @@ import {
   connectivityNoticeRequired,
   type EvidenceSelection,
   lifecycleArtifactLabel,
+  lifecycleStageArtifact,
   type ProposalSelection,
   prospectiveApprovalIsSuperseded,
   type ReadinessRecoveryDestination,
@@ -552,8 +553,7 @@ export const WorkItemWorkspace = ({
       )
     : new Set<WorkItem["stage"]>(["IDEA", workItem.stage]);
   const currentStageMaterialRole = workItem.stage === "AWAITING_SIGNOFF" ? "R3" : workItem.stage;
-  const currentStageMaterial = artifacts.filter((artifact) => artifact.role === currentStageMaterialRole);
-  const currentStageArtifactRefId = currentStageMaterial.length === 1 ? currentStageMaterial[0]!.id : null;
+  const currentStageArtifactRefId = lifecycleStageArtifact(artifacts, currentStageMaterialRole)?.id ?? null;
   const currentStageDecisionInput =
     !reachedHistoryReady || !decisionsQuery.isSuccess
       ? null
@@ -576,7 +576,7 @@ export const WorkItemWorkspace = ({
     selectedStep === "DESIGN" ||
     selectedStep === "PLAN" ||
     selectedStep === "R3"
-      ? (inspectionArtifacts.find((artifact) => artifact.role === selectedStep) ?? null)
+      ? lifecycleStageArtifact(inspectionArtifacts, selectedStep)
       : null;
 
   const sourceDiagnostics = sourceDiagnosticsForWorkItem(workItem, diagnosticsQuery.data ?? []);
@@ -2177,11 +2177,7 @@ export const WorkItemWorkspace = ({
               runs={runs}
               runEvents={allRunEvents}
               artifacts={inspectionArtifacts}
-              currentArtifactRefId={
-                artifacts.filter((artifact) => artifact.role === sharedPreSignoffStage).length === 1
-                  ? (artifacts.find((artifact) => artifact.role === sharedPreSignoffStage)?.id ?? null)
-                  : null
-              }
+              currentArtifactRefId={lifecycleStageArtifact(artifacts, sharedPreSignoffStage)?.id ?? null}
               material={material}
               materialState={selectedStageMaterialState}
               materialStateForArtifact={materialStateForArtifact}
