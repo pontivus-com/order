@@ -270,10 +270,7 @@ export const StageDecisionRegion = ({
       // A's pure admission owns the exact owner/run/sequence/outcome/target and
       // reached-owner checks. Fail closed on incoherent observations.
       try {
-        const admitted =
-          decision.tag === "RETURN"
-            ? stageReturnIsAdmitted(stageDecisionInput, decision)
-            : stageDecisionIsAdmitted(stageDecisionInput, decision);
+        const admitted = stageDecisionIsAdmitted(stageDecisionInput, decision);
         if (!admitted) throw new TypeError("stage decision is no longer admitted");
       } catch (error) {
         if (error instanceof TypeError && error.message === "stage decision is no longer admitted") throw error;
