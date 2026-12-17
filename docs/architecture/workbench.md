@@ -115,7 +115,9 @@ A pure core function validates the complete provider-result array before any eve
 
 Consume the single P6 §§10–11/25 provider and decision grammar. Validate the complete batch against the exact linked draft head, question, offered material and accepted outcome/turn entitlement. Unaccepted draft coexists with question/dialogue. Provider-only completion, invalid supersession, foreign/stale decision or contradictory control fails before effects.
 
-The shell renders this complete grammar through the single STAGE branch of `providerOutputContract`; `stagePrompt` does not maintain a second partial output grammar. General provider-role/tag admission remains owned by the existing provider-event admission policy. This Workbench rule adds the STAGE turn grammar; it does not create a second event union.
+For each productive STAGE turn, `src/daemon/stage.ts` captures the exact linked lineage's `currentUnacceptedDraftHead` from `src/core/stage-admission.ts` together with the admitted proposal tuples. That head's event id, or `null` when there is no head, is one input to the existing provider projection in `src/core/provider-contract.ts`. Its JSON Schema and runtime parser constrain `supersedesProposalEventId` to that captured value; `src/daemon/stage-prompt.ts` renders the same value and tuples, without deriving another head. Immediately before batch persistence, shared pure admission re-derives the head from current canonical events and rejects a changed identity or lineage. A sole retained fieldless first draft remains decodable as the current head under P6 §11; a new fieldless proposal is inadmissible. No additional draft record, provider contract or automatic recovery decision is introduced.
+
+The shell renders the projected grammar for productive and format-repair turns. General provider-role/tag admission remains owned by `src/core/provider-contract.ts`; `src/core/stage-admission.ts` owns linked draft and complete STAGE batch admission. Prompt prose, parser and daemon effect code consume those decisions and never supply a competing supersession rule.
 
 ### 4.4 Required-input admission
 
@@ -469,7 +471,7 @@ The daemon:
 7. reloads Run/WorkItem and proves the Run has not been cancelled/terminalized and the same turn trigger is still current;
 8. appends the entire provider-result batch;
 9. appends coordinator-owned conformance/reaction events where required;
-10. updates Run and WorkItem state atomically;
+10. updates the Run without selecting a WorkItem phase;
 11. commits.
 
 A browser never observes a partial provider-result batch.
@@ -495,7 +497,7 @@ This makes PROCESSING an observable state rather than a long-pending HTTP mutati
 
 ### 5.5 Cancel
 
-Cancel interrupts/stops the active provider effect first, then enters a transaction and reloads the Run.
+Cancel first wins the exact Run settlement transaction, then interrupts and drains its active provider effect under P6 §11/§18.
 
 - if the Run is still active, cancel terminalizes it;
 - if provider finalization already terminalized it, Cancel is rejected as no longer admissible and does not overwrite the terminal result;
@@ -563,7 +565,9 @@ Productive commands may perform the same inspection as a precondition but must r
 
 ### 6.3 Lifecycle artifact inspection
 
-`GET lifecycle-artifacts` returns only already-canonical ArtifactRefs whose current repository bytes can be inspected without creating a new ArtifactRef.
+`GET lifecycle-artifacts` returns only already-canonical ArtifactRefs whose current repository bytes can be inspected without creating a new ArtifactRef. It may include more than one semantic role/layer identity at the same path; enumeration does not choose the stage's producing output.
+
+`src/core/stage-admission.ts` owns one pure lifecycle-output identity predicate and unique selection over the observed refs: exact WorkItem and authoring-stage role with `authorityLayer = null`. `src/daemon/authority.ts` owns canonical path and current-byte observation; decision settlement rechecks both the pure identity and those effectful facts. The browser consumes the same pure selection for current stage document and Advance target. A `STAGE_DOCUMENT` selection cannot become current by matching role alone; a deliberately selected historical or authority-layer ref remains inspectable under its own identity and cannot satisfy a current action. Ambiguous current outputs fail closed. No additional endpoint, DTO or browser-owned currentness rule is needed.
 
 Changed/new deterministic lifecycle files become canonical through explicit reconcile/save/adopt/stage-output commands, not through the GET.
 
