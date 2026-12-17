@@ -379,8 +379,12 @@ export const WorkItemWorkspace = ({
   const observedRunEvents = runs.flatMap(
     (run) => queryClient.getQueryData<readonly RunEvent[]>(workbenchQueryKeys.runEvents(run.id)) ?? [],
   );
+  // The R3 Advance that reaches signoff is still a human publication. Its Run
+  // may terminalize before the proposal adoption receipt is observed, so keep
+  // that history polling until the receipt settles; a cached pre-receipt view
+  // otherwise withholds the current signoff Return as an unsettled publication.
   const pendingHumanPublication =
-    preSignoff.has(workItem.stage) &&
+    (preSignoff.has(workItem.stage) || workItem.stage === "AWAITING_SIGNOFF") &&
     decisionsQuery.isSuccess &&
     unsettledHumanStagePublications(decisions, observedRunEvents).length > 0;
   const runEventQueries = useQueries({
@@ -1523,6 +1527,12 @@ export const WorkItemWorkspace = ({
         step: selectedStep,
         material: { kind: "STAGE_RUN", runId: material.runId },
       });
+    } else if (material.kind === "STAGE_RUN" && selectedStep === workItem.stage && workItem.stage === "R3") {
+      // Clearing the transient R3 Run selection must land on the current
+      // Readiness review. With an owner Run observed, the default material
+      // resolution falls back to STAGE_RUN (current step + current Run), so
+      // select the review explicitly rather than cycling back to the dialogue.
+      setExplicitMaterial({ kind: "READINESS_REVIEW" });
     } else {
       setExplicitMaterial(null);
     }
@@ -1686,6 +1696,13 @@ export const WorkItemWorkspace = ({
   const inspectedHistorical =
     !currentStepSelected || (materialIdentity !== canonicalCurrentMaterialIdentity && !inspectingCurrentPackage);
   const currentR3Review = currentStepSelected && workItem.stage === "R3" && material.kind === "READINESS_REVIEW";
+  // The R3 review Return must bind the exact current R3 Run. The human-decision
+  // selector can transiently resolve to null before the decision receipt or its
+  // linked STAGE_STARTED is observed; the canonical deterministic selector over
+  // Runs alone is the stable identity the pure admission predicate expects.
+  const currentR3ReviewRun = currentR3Review ? (currentStageRun ?? latestCurrentStageRun(workItem, runs)) : null;
+  const currentR3ReviewEvents =
+    currentR3ReviewRun === null ? [] : allRunEvents.filter((event) => event.runId === currentR3ReviewRun.id);
 
   const recoveryAction =
     summaryBlocker !== null && "prerequisite" in summaryBlocker && prerequisite !== null ? (
@@ -1700,6 +1717,9 @@ export const WorkItemWorkspace = ({
     (!inspectedHistorical || currentR3Review) &&
     !workItem.archived &&
     (currentStageRun === null || currentR3Review) &&
+    // An R3 review Return is only admitted once the exact current R3 Run is
+    // observed; submitting a null owner races the daemon's stage entry.
+    (!currentR3Review || currentR3ReviewRun !== null) &&
     workItem.stage !== "IDEA" &&
     (preSignoff.has(workItem.stage) ||
       workItem.stage === "AWAITING_SIGNOFF" ||
@@ -1717,9 +1737,9 @@ export const WorkItemWorkspace = ({
             workItem.stage === "AWAITING_ACCEPTANCE"
           }
           workItem={workItem}
-          run={currentR3Review ? currentStageRun : null}
+          run={currentR3ReviewRun}
           runs={runs}
-          events={currentR3Review ? currentStageEvents : []}
+          events={currentR3ReviewEvents}
           allEvents={allRunEvents}
           artifacts={artifacts}
           currentArtifactRefId={currentStageArtifactRefId}
@@ -1729,7 +1749,7 @@ export const WorkItemWorkspace = ({
               : null
           }
           reachedStages={reachedStages}
-          currentRunId={currentR3Review ? (currentStageRun?.id ?? null) : null}
+          currentRunId={currentR3ReviewRun?.id ?? null}
           currentAttention={currentAttention}
           mutationsDisabled={workflowMutationsDisabled}
           onMutationRefresh={refreshWorkbenchMutation}
