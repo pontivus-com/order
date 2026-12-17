@@ -373,11 +373,21 @@ export const WorkItemWorkspace = ({
       : tasksQuery.data.filter((task) => task.approvalId === currentApproval.id);
   const tasks = [...new Map([...coherenceTasks, ...inspectionTasks].map((task) => [task.id, task] as const)).values()];
   const currentExecutionTasks = workItem.stage === "EXECUTION" ? coherenceTasks : [];
+  // A human Advance can terminalize its Run before the exact proposal
+  // publication finishes. Keep that Run's history fresh until its receipt
+  // is visibly settled; a one-off mutation invalidation can race the effect.
+  const observedRunEvents = runs.flatMap(
+    (run) => queryClient.getQueryData<readonly RunEvent[]>(workbenchQueryKeys.runEvents(run.id)) ?? [],
+  );
+  const pendingHumanPublication =
+    preSignoff.has(workItem.stage) &&
+    decisionsQuery.isSuccess &&
+    unsettledHumanStagePublications(decisions, observedRunEvents).length > 0;
   const runEventQueries = useQueries({
     queries: runs.map((run) => ({
       queryKey: workbenchQueryKeys.runEvents(run.id),
       queryFn: () => api.listRunEvents(run.id, 0),
-      refetchInterval: runIsActive(run) ? 1000 : false,
+      refetchInterval: runIsActive(run) || (run.role === "STAGE" && pendingHumanPublication) ? 1000 : false,
     })),
   });
   const allRunEvents = runEventQueries.flatMap((query) => query.data ?? []);
