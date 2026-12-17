@@ -1,7 +1,7 @@
 import { spyOn } from "bun:test";
 
-export const mockExternalOpenCodeApi = (sdkTmp: string, model: () => string, reply: (turn: number) => unknown) => {
-  let permissions: unknown[] = [], promptId = "", turn = 0, session = 0;
+export const mockExternalOpenCodeApi = (sdkTmp: string, model: () => string, reply: (turn: number, context: { workspace: string; prompt: string }) => unknown) => {
+  let permissions: unknown[] = [], promptId = "", prompt = "", workspace = "", turn = 0, session = 0;
   const mock = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const request = new Request(input, init), path = new URL(request.url).pathname, method = request.method;
     const route = `${method} ${path.replace(/\/api\/session\/[^/]+/, "/api/session/:id")}`;
@@ -13,12 +13,13 @@ export const mockExternalOpenCodeApi = (sdkTmp: string, model: () => string, rep
       case "GET /api/model": return Response.json({ data: ["old-model", "new-model"].map(id => ({ id, modelID: id, providerID: "fixture", name: id, capabilities: { tools: true, input: ["text"], output: ["text"] }, variants: [], time: { released: 0 }, cost: [], status: "active", enabled: true, limit: { context: 1024, output: 128 } })) });
       case "GET /api/skill": case "GET /api/mcp": return Response.json({ data: [] });
       case "GET /api/event": return new Response("", { headers: { "content-type": "text/event-stream" } });
-      case "POST /api/session": session++; turn = 0; return Response.json({ data: { id: `fixture-session-${session}` } });
+      case "POST /api/session": { const body = await request.json().catch(() => ({})) as { location?: { directory?: string }; directory?: string };
+        workspace = new URL(request.url).searchParams.get("directory") ?? body.location?.directory ?? body.directory ?? ""; session++; turn = 0; return Response.json({ data: { id: `fixture-session-${session}` } }); }
       case "POST /api/session/:id/model": return new Response(null, { status: 204 });
       case "PATCH /api/session/:id": permissions = (await request.json()).permissions; return new Response(null, { status: 204 });
       case "GET /api/session/:id": return Response.json({ data: { id: path.split("/")[3], model: { providerID: "fixture", id: model() }, permissions, time: { idle: turn }, ...(turn > 0 ? { outcome: "succeeded" } : {}) } });
-      case "POST /api/session/:id/prompt": promptId = (await request.json()).id; turn++; return Response.json({ data: { id: promptId } });
-      case "GET /api/session/:id/context": return Response.json({ data: [{ type: "user", id: promptId }, { type: "assistant", id: `reply-${turn}`, model: { providerID: "fixture", id: model() }, content: [{ type: "text", text: JSON.stringify(reply(turn)) }] }] });
+      case "POST /api/session/:id/prompt": { const body = await request.json(); promptId = body.id; prompt = body.text; turn++; return Response.json({ data: { id: promptId } }); }
+      case "GET /api/session/:id/context": return Response.json({ data: [{ type: "user", id: promptId }, { type: "assistant", id: `reply-${turn}`, model: { providerID: "fixture", id: model() }, content: [{ type: "text", text: JSON.stringify(reply(turn, { workspace, prompt })) }] }] });
       case "POST /api/session/:id/interrupt": return new Response(null, { status: 204 });
       default: throw new Error(`Unexpected external request: ${route}`);
     }
