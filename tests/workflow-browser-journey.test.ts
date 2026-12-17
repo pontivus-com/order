@@ -18,7 +18,7 @@ import { mockExternalOpenCodeApi } from "./external-opencode-api.ts";
 
 const fixtures: { root: string; runtime: CoordinatorRuntime; server: DaemonServer; browser: Browser; restore: () => void }[] = [];
 afterEach(async () => { for (const f of fixtures.splice(0)) { try { await f.browser.close(); await f.server.stop(); await stopCoordinatorScheduler(f.runtime); } finally { f.restore(); f.runtime.database.close(); rmSync(f.root, { recursive: true, force: true }); } } });
-const fixture = async () => {
+export const fixture = async (sibling = false) => {
   const root = mkdtempSync(join(tmpdir(), "order-browser-journey-")), project = join(root, "project"), state = join(root, "state"), sdkTmp = join(root, "sdk-tmp");
   mkdirSync(state, { mode: 0o700 }); mkdirSync(sdkTmp, { mode: 0o700 });
   if (Bun.spawnSync(["git", "init", "-q", project]).exitCode !== 0) throw new Error("fixture Git initialization failed");
@@ -26,7 +26,8 @@ const fixture = async () => {
   mkdirSync(join(project, "docs")); mkdirSync(join(project, "scripts"));
   writeFileSync(join(project, "docs/criterion.md"), "# UAT criterion\nThe signed output uat-output.txt contains ready.\n");
   writeFileSync(join(project, "scripts/check-output.sh"), '#!/bin/sh\ntest "$(cat uat-output.txt)" = ready\n');
-  writeFileSync(join(project, "pontivus-order.toml"), 'version = 1\nprojectId = "fixture"\n[authority]\np1 = []\np2 = ["docs/criterion.md"]\np3 = []\np4 = []\np5 = []\np6 = []\n[refs]\nuat-criterion = "docs/criterion.md"\n[concerns.uat-concern]\nauthority = ["docs/criterion.md"]\npaths = ["uat-output.txt"]\ngates = ["uat-gate"]\n[verification.uat-gate]\nargv = ["sh", "scripts/check-output.sh"]\ncwd = "."\ntimeoutSeconds = 5\ninheritEnv = []\nmaterialRefs = ["scripts/check-output.sh"]\n');
+  if (sibling) { writeFileSync(join(project, "uat-output.txt"), "ready\n"); writeFileSync(join(project, "docs/blocked-criterion.md"), "# Blocked criterion\nThe signed output blocked.txt contains ready.\n"); writeFileSync(join(project, "scripts/check-blocked.sh"), '#!/bin/sh\ntest "$(cat blocked.txt)" = ready\n'); }
+  writeFileSync(join(project, "pontivus-order.toml"), `version = 1\nprojectId = "fixture"\n[authority]\np1 = []\np2 = ["docs/criterion.md"${sibling ? ', "docs/blocked-criterion.md"' : ""}]\np3 = []\np4 = []\np5 = []\np6 = []\n[refs]\nuat-criterion = "docs/criterion.md"\n${sibling ? 'blocked-criterion = "docs/blocked-criterion.md"\n' : ""}[concerns.uat-concern]\nauthority = ["docs/criterion.md"]\npaths = ["uat-output.txt"]\ngates = ["uat-gate"]\n[verification.uat-gate]\nargv = ["sh", "scripts/check-output.sh"]\ncwd = "."\ntimeoutSeconds = 5\ninheritEnv = []\nmaterialRefs = ["scripts/check-output.sh"]\n${sibling ? '[concerns.blocked-concern]\nauthority = ["docs/blocked-criterion.md"]\npaths = ["blocked.txt"]\ngates = ["blocked-gate"]\n[verification.blocked-gate]\nargv = ["sh", "scripts/check-blocked.sh"]\ncwd = "."\ntimeoutSeconds = 5\ninheritEnv = []\nmaterialRefs = ["scripts/check-blocked.sh"]\n' : ""}`);
   if (Bun.spawnSync(["git", "-C", project, "add", "."]).exitCode !== 0) throw new Error("fixture staging failed");
   if (Bun.spawnSync(["git", "-C", project, "-c", "core.hooksPath=/dev/null", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture"]).exitCode !== 0) throw new Error("fixture baseline failed");
   const database = new Database(":memory:"); initializeSchema(database);
@@ -40,13 +41,13 @@ const fixture = async () => {
   const context = await browser.newContext(), auth = await context.request.post(`${origin}/api/auth/connect-token`, { headers: { Authorization: `Bearer ${daemonToken}` }, data: {} });
   if (!auth.ok()) throw new Error(`browser connect refused ${auth.status()}`);
   const page = await context.newPage(); await page.goto(`${origin}/connect?token=${(await auth.json()).token}`);
-  const created = await page.request.post(`${origin}/api/work-items`, { headers: { Origin: origin }, data: { projectId: "fixture", schemaId: "change-v2", title: "Journey", concernIds: ["uat-concern"] } });
+  const created = await page.request.post(`${origin}/api/work-items`, { headers: { Origin: origin }, data: { projectId: "fixture", schemaId: "change-v2", title: "Journey", concernIds: sibling ? ["uat-concern", "blocked-concern"] : ["uat-concern"] } });
   if (!created.ok()) throw new Error(`WorkItem create refused ${created.status()}: ${await created.text()}`);
   const item = await created.json() as WorkItem; await page.goto(`${origin}/?workItem=${item.id}`);
-  return { runtime, item, page, origin, sdkTmp };
+  return { runtime, item, page, origin, sdkTmp, installReply: (reply: Parameters<typeof mockExternalOpenCodeApi>[2]) => { fixtures.at(-1)!.restore = mockExternalOpenCodeApi(sdkTmp, () => "old-model", reply); } };
 };
 
-const journeyReply = (runtime: CoordinatorRuntime, item: WorkItem, turn: number, context: { workspace: string; prompt: string }): unknown => {
+export const journeyReply = (runtime: CoordinatorRuntime, item: WorkItem, turn: number, context: { workspace: string; prompt: string }, tasks?: object[]): unknown => {
   if (context.prompt.includes("For role BUILDER, only these event tags")) {
     if (turn === 1) { if (!context.workspace) throw new Error("external builder workspace unavailable"); writeFileSync(join(context.workspace, "uat-output.txt"), "ready\n"); return [{ tag: "GATE_CHECKPOINT_REQUESTED", gateId: "uat-gate" }]; }
     return [{ tag: "AGENT_MESSAGE_FINAL", text: "Created the signed output", evidence: [] }];
@@ -59,13 +60,13 @@ const journeyReply = (runtime: CoordinatorRuntime, item: WorkItem, turn: number,
   }
   const stage = loadWorkItem(runtime.database, item.id)!.stage as "R1" | "R2" | "DESIGN" | "PLAN" | "R3", name = { R1: "research", R2: "requirements", DESIGN: "solution-design", PLAN: "implementation-plan", R3: "readiness-review" }[stage];
   const path = `docs/order/work-items/${item.id}/${name}.md`, template = stageTemplateForSchema("change-v2", stage)!, lines = template.trimEnd().split("\n");
-  const added = stage === "PLAN" ? ["```order-tasks", JSON.stringify({ version: 1, tasks: [{ id: "uat-task", objective: "Create uat-output.txt containing ready", dependsOn: [], scope: ["uat-output.txt"], exclusions: [], acceptanceRefs: ["uat-criterion"], changeSurface: ["uat-output.txt"], gateIds: ["uat-gate"], authorityRefs: ["uat-criterion"], concernIds: ["uat-concern"] }] }), "```"] : ["Reviewed"];
+  const added = stage === "PLAN" ? ["```order-tasks", JSON.stringify({ version: 1, tasks: tasks ?? [{ id: "uat-task", objective: "Create uat-output.txt containing ready", dependsOn: [], scope: ["uat-output.txt"], exclusions: [], acceptanceRefs: ["uat-criterion"], changeSurface: ["uat-output.txt"], gateIds: ["uat-gate"], authorityRefs: ["uat-criterion"], concernIds: ["uat-concern"] }] }), "```"] : ["Reviewed"];
   return [{ tag: "ARTIFACT_PROPOSAL_CREATED", role: stage, authorityLayer: null, targetPath: path, baseSha256: sha256Text(template), unifiedDiff: `--- a/${path}\n+++ b/${path}\n@@ -${lines.length} +${lines.length},${1 + added.length} @@\n ${lines.at(-1)}\n${added.map(line => `+${line}`).join("\n")}\n`, rationale: "Review document", supersedesProposalEventId: null }, { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage, outcome: stage === "R1" ? "CONFIRMED" : stage === "R3" ? "READY_FOR_SIGNOFF" : "ACCEPTED" } }, { tag: "AGENT_MESSAGE_FINAL", text: `${stage} ready`, evidence: [] }];
 };
 
 test("WF-J01 source-backed browser journey reaches verified completion", async () => {
   const f = await fixture(), { runtime, item, page } = f;
-  fixtures.at(-1)!.restore = mockExternalOpenCodeApi(f.sdkTmp, () => "old-model", (turn, context) => journeyReply(runtime, item, turn, context));
+  f.installReply((turn, context) => journeyReply(runtime, item, turn, context));
   await page.getByRole("button", { name: "Start Research" }).click();
   for (const [stage, next] of [["R1", "R2"], ["R2", "DESIGN"], ["DESIGN", "PLAN"], ["PLAN", "R3"], ["R3", "AWAITING_SIGNOFF"]] as const) {
     await pwExpect.poll(async () => { const runs = await (await page.request.get(`${f.origin}/api/work-items/${item.id}/runs`)).json() as Run[]; const current = runs.findLast(run => run.stage === stage);
@@ -91,7 +92,7 @@ test("WF-J01 source-backed browser journey reaches verified completion", async (
 
 test("WF-J03 browser Return retains chat and exact documents", async () => {
   const f = await fixture(), { runtime, item, page, origin } = f;
-  fixtures.at(-1)!.restore = mockExternalOpenCodeApi(f.sdkTmp, () => "old-model", () => {
+  f.installReply(() => {
     const stage = loadWorkItem(runtime.database, item.id)!.stage as "R1" | "R2", name = stage === "R1" ? "research" : "requirements";
     const path = `docs/order/work-items/${item.id}/${name}.md`, template = stageTemplateForSchema("change-v2", stage)!, lines = template.trimEnd().split("\n");
     const draft = { tag: "ARTIFACT_PROPOSAL_CREATED", role: stage, authorityLayer: null, targetPath: path, baseSha256: sha256Text(template), unifiedDiff: `--- a/${path}\n+++ b/${path}\n@@ -${lines.length} +${lines.length},2 @@\n ${lines.at(-1)}\n+Reviewed\n`, rationale: "Review document", supersedesProposalEventId: null };
