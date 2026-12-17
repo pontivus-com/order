@@ -100,7 +100,6 @@ const readinessFindingsMarkdown = (markdown: string): string | null => {
 export const ReadinessWorkspace = ({
   workItem,
   reachedStages,
-  onOpenSourceClarification,
   runs,
   runEvents,
   artifacts,
@@ -134,7 +133,6 @@ export const ReadinessWorkspace = ({
 }: Readonly<{
   workItem: WorkItem;
   reachedStages: ReadonlySet<WorkStage>;
-  onOpenSourceClarification: (body: string) => void;
   runs: readonly Run[];
   runEvents: readonly RunEvent[];
   artifacts: readonly ArtifactRef[];
@@ -473,7 +471,6 @@ export const ReadinessWorkspace = ({
             onOpenEvidence={onOpenEvidence}
             onOpenProposalReview={onOpenProposalReview}
             onOpenEventDetail={onOpenEventDetail}
-            onOpenSourceClarification={onOpenSourceClarification}
             timelineView={timelineView}
             onTimelineViewChange={onTimelineViewChange}
             onMutationRefresh={onMutationRefresh}
@@ -487,14 +484,8 @@ export const ReadinessWorkspace = ({
         ) : (
           <ReadOnlyLifecycleDocumentMaterial
             workItem={workItem}
-            artifactId={selectedSupportingArtifact.id}
+            artifact={selectedSupportingArtifact}
             materialState={selectedSupportingMaterialState}
-            historicalArtifact={
-              selectedSupportingMaterialState?.tag === "HISTORICAL" ||
-              selectedSupportingMaterialState?.tag === "SIGNED_LOCKED"
-                ? selectedSupportingArtifact
-                : undefined
-            }
             onOpenArtifactEvidence={onOpenArtifactEvidence}
             onContextDocumentChange={onContextDocumentChange}
           />

@@ -20,6 +20,7 @@ import {
   repositoryPathForGit,
   useDocumentationGitProjection,
 } from "./documentation-git.tsx";
+import type { useWorkItemCoreObservation } from "./useWorkItemObservation.ts";
 import * as api from "./http.ts";
 import { MarkdownEditor } from "./MarkdownEditor.tsx";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
@@ -83,8 +84,8 @@ const humanKindLabel = (kind: WorkItemSchemaCatalogEntry["kind"]): string =>
 
 export const SourceDocumentMaterial = ({
   workItem,
+  sourceQuery,
   readOnly = false,
-  proposedBodyMarkdown = null,
   settledWriteFence = null,
   mutationsDisabled = false,
   authoringLocked = false,
@@ -94,11 +95,8 @@ export const SourceDocumentMaterial = ({
   onMutationError,
 }: Readonly<{
   workItem: WorkItem;
+  sourceQuery: ReturnType<typeof useWorkItemCoreObservation>["sourceQuery"];
   readOnly?: boolean;
-  // CL-SD05: exact wording proposed in the current dialogue. It is loaded into
-  // the one body-only editor for explicit review; the editor still saves with
-  // the current complete-file expected hash and its own conflict feedback.
-  proposedBodyMarkdown?: string | null;
   settledWriteFence?: SettledStageWriteFence | null;
   mutationsDisabled?: boolean;
   authoringLocked?: boolean;
@@ -129,11 +127,10 @@ export const SourceDocumentMaterial = ({
     }, 4000);
   }, [clearAcceptedSaveToast]);
 
-  // Navigation (different WorkItem) or a newly proposed body clears any prior
-  // success feedback so it is never shown against unrelated material.
+  // Navigation clears prior success feedback so it is never shown against unrelated material.
   useEffect(() => {
     clearAcceptedSaveToast();
-  }, [workItem.id, proposedBodyMarkdown, clearAcceptedSaveToast]);
+  }, [workItem.id, clearAcceptedSaveToast]);
 
   useEffect(
     () => () => {
@@ -142,23 +139,17 @@ export const SourceDocumentMaterial = ({
     [],
   );
 
-  const sourceReadOnly =
-    readOnly ||
-    authoringLocked ||
-    workItem.stage === "EXECUTION" ||
-    workItem.stage === "AWAITING_ACCEPTANCE" ||
-    workItem.stage === "COMPLETE";
   const git = useDocumentationGitProjection(workItem, dirty, repositoryPathForGit(workItem, null));
   const schemasQuery = useQuery({
     queryKey: workbenchQueryKeys.workItemSchemas,
     queryFn: api.listWorkItemSchemas,
   });
-  const selectedRepositoryPath = git.sourceQuery.data?.path ?? workItem.sourcePath;
+  const selectedRepositoryPath = sourceQuery.data?.path ?? workItem.sourcePath;
   useEffect(() => {
-    onContextDocumentChange(selectedRepositoryPath, git.sourceQuery.data?.sha256 ?? null);
-  }, [git.sourceQuery.data?.sha256, onContextDocumentChange, selectedRepositoryPath]);
+    onContextDocumentChange(selectedRepositoryPath, sourceQuery.data?.sha256 ?? null);
+  }, [sourceQuery.data?.sha256, onContextDocumentChange, selectedRepositoryPath]);
 
-  if (git.sourceQuery.isPending || schemasQuery.isPending) {
+  if (sourceQuery.isPending) {
     return (
       <div className="order-document-material" data-testid="source-document-material">
         <WorkbenchState kind="loading" title="Loading work request…" />
@@ -166,36 +157,28 @@ export const SourceDocumentMaterial = ({
     );
   }
 
-  if (
-    (git.sourceQuery.isError && !dirty) ||
-    git.sourceQuery.data === undefined ||
-    schemasQuery.isError ||
-    schemasQuery.data === undefined
-  ) {
+  if (sourceQuery.data === undefined) {
     return (
       <div className="order-document-material" data-testid="source-document-material">
         <WorkbenchState
           kind="error"
           title="Work request unavailable"
-          description={errorText(git.sourceQuery.error ?? schemasQuery.error)}
+          description={`${selectedRepositoryPath}: ${errorText(sourceQuery.error)}`}
         />
       </div>
     );
   }
 
-  const source = git.sourceQuery.data;
-  const sourceSchema = schemasQuery.data.find((schema) => schema.schemaId === source.metadata.schemaId);
-  if (sourceSchema === undefined) {
-    return (
-      <div className="order-document-material" data-testid="source-document-material">
-        <WorkbenchState
-          kind="error"
-          title="Work request schema unavailable"
-          description="The current Work request schema is not present in the governed schema catalog."
-        />
-      </div>
-    );
-  }
+  const source = sourceQuery.data;
+  const sourceSchema = schemasQuery.data?.find((schema) => schema.schemaId === source.metadata.schemaId);
+  const sourceReadOnly =
+    readOnly ||
+    authoringLocked ||
+    sourceQuery.isError ||
+    sourceSchema === undefined ||
+    workItem.stage === "EXECUTION" ||
+    workItem.stage === "AWAITING_ACCEPTANCE" ||
+    workItem.stage === "COMPLETE";
 
   // The merged toolbar owns identity; source Git controls stay beside the
   // Markdown controls instead of creating another persistent header.
@@ -218,7 +201,7 @@ export const SourceDocumentMaterial = ({
                 {
                   id: "work-type",
                   label: "Work type",
-                  value: humanKindLabel(sourceSchema.kind),
+                  value: sourceSchema === undefined ? source.metadata.schemaId : humanKindLabel(sourceSchema.kind),
                 },
                 {
                   id: "project",
@@ -246,30 +229,39 @@ export const SourceDocumentMaterial = ({
         }}
         content={
           <>
-            {proposedBodyMarkdown === null ? null : (
+            {sourceQuery.isError ? (
               <WorkbenchNotice
-                tone="info"
-                title="Proposed wording from the current conversation"
-                description="Review the document and save explicitly; no authority has changed."
+                tone="warning"
+                title="Current Work request read unavailable"
+                description={errorText(sourceQuery.error)}
               />
-            )}
+            ) : null}
+            {schemasQuery.isError || (schemasQuery.isSuccess && sourceSchema === undefined) ? (
+              <WorkbenchNotice
+                tone="warning"
+                title="Work request schema unavailable"
+                description={errorText(
+                  schemasQuery.error ?? `Schema ${source.metadata.schemaId} is not in the catalog`,
+                )}
+              />
+            ) : null}
             <MarkdownEditor
-              key={`source-${workItem.id}${proposedBodyMarkdown === null ? "" : "-proposed"}`}
+              key={`source-${workItem.id}`}
               sourceLabel="WorkItem source"
               sha256={source.sha256}
-              markdown={proposedBodyMarkdown ?? source.bodyMarkdown}
+              markdown={source.bodyMarkdown}
               readOnly={sourceReadOnly}
               toolbarAccessory={
                 sourceReadOnly ? undefined : (
                   <DocumentationGitAction dirty={dirty} projection={git} mutationsDisabled={mutationsDisabled} />
                 )
               }
-              saveDisabled={mutationsDisabled || git.sourceQuery.isError}
-              currentReadbackUnavailable={git.sourceQuery.isError}
+              saveDisabled={mutationsDisabled || sourceQuery.isError}
+              currentReadbackUnavailable={sourceQuery.isError}
               saveConsequence={
                 workItem.stage === "IDEA"
                   ? undefined
-                  : "Saving a changed Work request returns workflow ownership to Research and invalidates affected downstream conformance. Prior material remains available for inspection."
+                  : "Saving a changed Work request keeps the selected phase and invalidates affected downstream conformance. Prior material remains available for inspection."
               }
               onDirtyChange={(value) => {
                 setDirty(value);
@@ -325,7 +317,7 @@ export const SourceDocumentMaterial = ({
 
 export const LifecycleDocumentMaterial = ({
   workItem,
-  artifactId,
+  artifact,
   materialState,
   settledWriteFence = null,
   readOnly = false,
@@ -336,17 +328,15 @@ export const LifecycleDocumentMaterial = ({
   onContextDocumentChange,
   onMutationError,
   embeddedReadOnly = false,
-  historicalArtifact,
 }: Readonly<{
   workItem: WorkItem;
-  artifactId: ArtifactRef["id"];
+  artifact: ArtifactRef;
   materialState: MaterialPresentationState | null;
   settledWriteFence?: SettledStageWriteFence | null;
   readOnly?: boolean;
   mutationsDisabled?: boolean;
   authoringBlockedReason?: string;
   embeddedReadOnly?: boolean;
-  historicalArtifact?: ArtifactRef;
   onDirtyChange: (dirty: boolean) => void;
   onOpenArtifactEvidence: (artifactId: ArtifactRef["id"]) => void;
   onContextDocumentChange: (path: string | null, sha256: Sha256 | null, artifactId?: ArtifactRef["id"] | null) => void;
@@ -355,22 +345,9 @@ export const LifecycleDocumentMaterial = ({
   const queryClient = useQueryClient();
   const [dirty, setDirty] = useState(false);
 
-  const artifactsQuery = useQuery({
-    queryKey: workbenchQueryKeys.lifecycleArtifacts(workItem.id),
-    queryFn: () => api.listLifecycleArtifacts(workItem.id),
-    enabled: historicalArtifact === undefined,
-  });
-  const observedArtifact =
-    historicalArtifact ?? (artifactsQuery.data ?? []).find((artifact) => artifact.id === artifactId) ?? null;
   const contentQuery = useQuery({
-    queryKey: workbenchQueryKeys.artifactContent(observedArtifact?.id ?? null),
-    queryFn: () => {
-      if (observedArtifact === null) {
-        throw new TypeError("lifecycle artifact selection required");
-      }
-      return api.readArtifactContent(observedArtifact.id);
-    },
-    enabled: observedArtifact !== null,
+    queryKey: workbenchQueryKeys.artifactContent(artifact.id),
+    queryFn: () => api.readArtifactContent(artifact.id),
   });
   // Retain only the last successfully observed exact artifact and its bytes,
   // never relabel those bytes with a newly selected ArtifactRef or hash.
@@ -378,32 +355,18 @@ export const LifecycleDocumentMaterial = ({
   const retained = retainedDocument.current;
   const sameDocumentOwner =
     retained === null ||
-    (observedArtifact !== null &&
-      observedArtifact.workItemId === retained.artifact.workItemId &&
-      observedArtifact.repositoryPath === retained.artifact.repositoryPath &&
-      observedArtifact.role === retained.artifact.role);
+    (artifact.workItemId === retained.artifact.workItemId &&
+      artifact.repositoryPath === retained.artifact.repositoryPath &&
+      artifact.role === retained.artifact.role);
   const currentDocument =
-    observedArtifact !== null &&
-    contentQuery.isSuccess &&
-    (historicalArtifact !== undefined || artifactsQuery.isSuccess) &&
-    (!dirty || sameDocumentOwner)
-      ? { artifact: observedArtifact, bytes: contentQuery.data }
-      : null;
+    contentQuery.isSuccess && (!dirty || sameDocumentOwner) ? { artifact, bytes: contentQuery.data } : null;
   useEffect(() => {
     if (currentDocument !== null) retainedDocument.current = currentDocument;
-  }, [
-    observedArtifact,
-    contentQuery.data,
-    contentQuery.isSuccess,
-    artifactsQuery.isSuccess,
-    historicalArtifact,
-    dirty,
-    sameDocumentOwner,
-  ]);
+  }, [artifact, contentQuery.data, contentQuery.isSuccess, dirty, sameDocumentOwner]);
   const retainingDirtyDocument =
     dirty && currentDocument === null && retained !== null && retained.artifact.workItemId === workItem.id;
   const document = currentDocument ?? (retainingDirtyDocument ? retained : null);
-  const selectedArtifact = document?.artifact ?? observedArtifact;
+  const selectedArtifact = document?.artifact ?? artifact;
   const selectedRepositoryPath = selectedArtifact?.repositoryPath ?? null;
   const git = useDocumentationGitProjection(workItem, dirty, repositoryPathForGit(workItem, selectedRepositoryPath));
 
@@ -415,11 +378,7 @@ export const LifecycleDocumentMaterial = ({
     );
   }, [onContextDocumentChange, selectedArtifact?.id, selectedArtifact?.repositoryPath, selectedArtifact?.sha256]);
 
-  if (
-    document === null &&
-    ((historicalArtifact === undefined && artifactsQuery.isPending) ||
-      (observedArtifact !== null && contentQuery.isPending))
-  ) {
+  if (document === null && contentQuery.isPending) {
     return (
       <div className="order-document-material" data-testid="lifecycle-document-material">
         <WorkbenchState kind="loading" title="Loading lifecycle document…" />
@@ -427,16 +386,19 @@ export const LifecycleDocumentMaterial = ({
     );
   }
 
-  if (document === null && ((historicalArtifact === undefined && artifactsQuery.isError) || contentQuery.isError)) {
-    const error = historicalArtifact === undefined ? (artifactsQuery.error ?? contentQuery.error) : contentQuery.error;
+  if (document === null && contentQuery.isError) {
     return (
       <div className="order-document-material" data-testid="lifecycle-document-material">
-        <WorkbenchState kind="error" title="Lifecycle document unavailable" description={errorText(error)} />
+        <WorkbenchState
+          kind="error"
+          title="Lifecycle document unavailable"
+          description={`Exact document ${artifact.id}: ${errorText(contentQuery.error)}`}
+        />
       </div>
     );
   }
 
-  if (selectedArtifact === null || document === null) {
+  if (document === null) {
     return (
       <div className="order-document-material" data-testid="lifecycle-document-material">
         <WorkbenchState kind="empty" title="Lifecycle document is no longer current" />
@@ -461,7 +423,6 @@ export const LifecycleDocumentMaterial = ({
       : null;
   const artifactReadOnly =
     readOnly ||
-    historicalArtifact !== undefined ||
     retainingDirtyDocument ||
     materialState === null ||
     materialState?.tag === "DRAFT" ||
@@ -632,7 +593,7 @@ export const LifecycleDocumentMaterial = ({
 export const ReadOnlyLifecycleDocumentMaterial = (
   props: Readonly<{
     workItem: WorkItem;
-    artifactId: ArtifactRef["id"];
+    artifact: ArtifactRef;
     materialState: MaterialPresentationState | null;
     onOpenArtifactEvidence: (artifactId: ArtifactRef["id"]) => void;
     onContextDocumentChange: (
@@ -641,6 +602,5 @@ export const ReadOnlyLifecycleDocumentMaterial = (
       artifactId?: ArtifactRef["id"] | null,
     ) => void;
     embeddedReadOnly?: boolean;
-    historicalArtifact?: ArtifactRef;
   }>,
 ) => <LifecycleDocumentMaterial {...props} readOnly onDirtyChange={() => {}} />;

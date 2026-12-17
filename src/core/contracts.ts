@@ -1437,6 +1437,7 @@ const AgentActivityResourceSchema = RepositoryPathSchema.refine(
 
 export const StageProviderBatchRejectionCodeSchema = z.enum([
   "EMPTY_BATCH",
+  "ROLE_FORBIDDEN_EVENT",
   "MULTIPLE_AGENT_MESSAGES",
   "MULTIPLE_REQUIRED_INPUT",
   "MULTIPLE_STAGE_BLOCK",

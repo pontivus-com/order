@@ -22,6 +22,7 @@ import { stageRank, transitionWorkItem } from "../core/lifecycle.ts";
 import {
   currentUnacceptedDraftHead,
   durableDecisionCompletionIsAdmitted,
+  nextStageRunStatus,
   unresolvedStageSaveRequest,
   stageDecisionIsAdmitted,
   stageDecisionInputForCurrent,
@@ -359,7 +360,7 @@ export const persistStageCompletionBatch = async (
       return {
         persisted,
         run: updateRun(runtime, run.id, {
-          status: "BLOCKED",
+          status: nextStageRunStatus(currentRun, { tag: "CONFORMANCE_FAILED" }),
           endedAt: nowIsoDateTime(),
         }),
       };
@@ -390,7 +391,7 @@ export const persistStageCompletionBatch = async (
       return {
         persisted,
         run: updateRun(runtime, run.id, {
-          status: "BLOCKED",
+          status: nextStageRunStatus(currentRun, { tag: "CONFORMANCE_FAILED" }),
           endedAt: nowIsoDateTime(),
         }),
       };
@@ -407,7 +408,7 @@ export const persistStageCompletionBatch = async (
       return {
         persisted,
         run: updateRun(runtime, run.id, {
-          status: "BLOCKED",
+          status: nextStageRunStatus(currentRun, { tag: "CONFORMANCE_FAILED" }),
           endedAt: nowIsoDateTime(),
         }),
       };
@@ -424,7 +425,7 @@ export const persistStageCompletionBatch = async (
       return {
         persisted,
         run: updateRun(runtime, run.id, {
-          status: "BLOCKED",
+          status: nextStageRunStatus(currentRun, { tag: "CONFORMANCE_FAILED" }),
           endedAt: nowIsoDateTime(),
         }),
       };
@@ -446,7 +447,7 @@ export const persistStageCompletionBatch = async (
     return {
       persisted,
       run: updateRun(runtime, run.id, {
-        status: "COMPLETED",
+        status: nextStageRunStatus(currentRun, { tag: "CONFORMANCE_PASSED" }),
         endedAt: nowIsoDateTime(),
       }),
     };
@@ -715,9 +716,9 @@ export const submitStageDecisionUnlocked = async (
           adoptedArtifactRefId: null,
         });
     }
-    if (run !== null && activeRunStatuses.has(run.status))
+    if (run !== null && activeRunStatuses.has(run.status) && decision.tag !== "START_RESEARCH")
       updateRun(runtime, run.id, {
-        status: decision.tag === "ACCEPT" ? "COMPLETED" : "CANCELLED",
+        status: nextStageRunStatus(run, { tag: "HUMAN_DECISION", decision: decision.tag }),
         terminalClassification: null,
         endedAt: nowIsoDateTime(),
         providerSessionId: null,

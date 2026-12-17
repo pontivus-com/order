@@ -3,6 +3,7 @@ import type { Run, RunEventPayload, Sha256, UpstreamReturnStage, WorkItem } from
 import {
   currentUnacceptedDraftHead,
   deriveProposalDecision,
+  nextStageRunStatus,
   settledStageWriteFenceIsAdmitted,
   currentStageContinuationHold,
   type SettledStageWriteFence,
@@ -192,7 +193,7 @@ export const commitStageSave = (
     });
   if (fence && activeRunStatuses.has(anchor.status))
     updateRun(runtime, anchor.id, {
-      status: "CANCELLED",
+      status: nextStageRunStatus(anchor, { tag: "RETIRE" }),
       terminalClassification: null,
       endedAt: nowIsoDateTime(),
       providerSessionId: null,

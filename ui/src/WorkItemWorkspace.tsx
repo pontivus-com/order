@@ -202,7 +202,6 @@ export const WorkItemWorkspace = ({
   const [mutationRefreshPending, setMutationRefreshPending] = useState(false);
   const [terminalDrainPending, setTerminalDrainPending] = useState(false);
   const [activityDraft, setActivityDraft] = useState<ActivityDraft | null>(null);
-  const [sourceClarificationDraft, setSourceClarificationDraft] = useState<string | null>(null);
   const [unavailableEventDetail, setUnavailableEventDetail] = useState<RunEventDetailSelection | null>(null);
   const [focusedRequiredInputEventId, setFocusedRequiredInputEventId] = useState<RunEvent["id"] | null>(null);
   // The toolbar owns the single identity mount. Resolve its portal target after
@@ -359,7 +358,11 @@ export const WorkItemWorkspace = ({
   const inspectionArtifacts = historicalArtifactsRequired
     ? [
         ...new Map(
-          [...signedArtifacts, ...artifacts, ...allArtifacts].map((artifact) => [artifact.id, artifact] as const),
+          [
+            ...(preSignoff.has(workItem.stage) ? artifacts : signedArtifacts),
+            ...(preSignoff.has(workItem.stage) ? signedArtifacts : artifacts),
+            ...allArtifacts,
+          ].map((artifact) => [artifact.id, artifact] as const),
         ).values(),
       ]
     : artifacts;
@@ -880,14 +883,10 @@ export const WorkItemWorkspace = ({
     runs,
     artifacts: inspectionArtifacts,
     currentStageRunId: currentStageRun?.id ?? null,
-    currentStageRunActive: currentStageRun !== null && runIsActive(currentStageRun),
     currentAttention,
     stageInteraction: currentStageInteraction,
     executionOwner:
       selectedStep === "EXECUTION" && executionApprovalId !== currentApproval?.id ? { tag: "NONE" } : executionOwner,
-    // A working draft is material beside the dialogue, never a replacement
-    // Review screen. Only deliberate inspection selects the proposal Review.
-    pendingProposal: null,
     approvalPackageAvailable: signoffPackageQuery.data != null,
     tasks: selectedStep === "EXECUTION" ? inspectionTasks : tasks,
     selectedTaskId,
@@ -957,11 +956,9 @@ export const WorkItemWorkspace = ({
     runs,
     artifacts,
     currentStageRunId: currentStageRun?.id ?? null,
-    currentStageRunActive: currentStageRun !== null && runIsActive(currentStageRun),
     currentAttention,
     stageInteraction: currentStageInteraction,
     executionOwner,
-    pendingProposal: null,
     approvalPackageAvailable: signoffPackageQuery.data != null,
     tasks: coherenceTasks,
     selectedTaskId: null,
@@ -1005,6 +1002,10 @@ export const WorkItemWorkspace = ({
     selectedStageArtifact === null ? null : materialStateForArtifact(selectedStageArtifact);
   const selectedDocumentArtifact =
     material.kind === "STAGE_DOCUMENT"
+      ? (inspectionArtifacts.find((artifact) => artifact.id === material.artifactId) ?? null)
+      : null;
+  const selectedSupportingArtifact =
+    material.kind === "SUPPORTING_DOCUMENT"
       ? (inspectionArtifacts.find((artifact) => artifact.id === material.artifactId) ?? null)
       : null;
   const selectedDocumentMaterialState =
@@ -1149,38 +1150,12 @@ export const WorkItemWorkspace = ({
       await refreshWorkbenchMutation();
     },
   });
-  const retryPendingStage = useMutation({
-    mutationFn: () => api.startInteractiveRun(workItem.id, { mode: "INTERACTIVE" }),
-    onSuccess: async () => {
-      followCurrentMaterial();
-      await invalidate();
-    },
-    onError: async (error) => {
-      reportMutationError(error);
-      await invalidate();
-    },
-  });
   const followCurrentMaterial = (): void => {
     returnFocusCleanup.current?.();
     setSelectedStep(workItem.stage);
     setExplicitMaterial(null);
     setReturnSelection(null);
     setReturnFocusName(null);
-    setSourceClarificationDraft(null);
-  };
-
-  // CL-SD05: the proposed wording is opened in the one existing body-only
-  // source editor for explicit operator review and confirmation. Route through
-  // the source-authoring step so the editable SOURCE_DOCUMENT branch renders
-  // instead of a pre-signoff stage's read-only inspection; followCurrentMaterial
-  // restores the current stage when the write settles. No write, synthetic
-  // proposal or second editor is created by this navigation.
-  const openSourceClarification = (body: string): void => {
-    setSourceClarificationDraft(body);
-    setReturnSelection(null);
-    setReturnFocusName(null);
-    setSelectedStep("IDEA");
-    setExplicitMaterial({ kind: "SOURCE_DOCUMENT" });
   };
 
   const reportMutationError = createWorkItemMutationReporter({
@@ -1747,17 +1722,6 @@ export const WorkItemWorkspace = ({
           mutationsDisabled={workflowMutationsDisabled}
           onMutationRefresh={refreshWorkbenchMutation}
           onMutationError={reportMutationError}
-          footerActions={
-            ordinaryStageStartIsAdmitted(workItem, runs, allRunEvents, decisions) ? (
-              <WorkbenchAction
-                label={decisions.at(-1)?.event.stageRunEntry === true ? "Retry stage work" : "Start stage work"}
-                tone="secondary"
-                loading={retryPendingStage.isPending}
-                disabled={workflowMutationsDisabled || dirty || retryPendingStage.isPending}
-                onClick={() => retryPendingStage.mutate()}
-              />
-            ) : undefined
-          }
         />
       </Suspense>
     ) : null;
@@ -2047,7 +2011,7 @@ export const WorkItemWorkspace = ({
     // canStart and continues to block dispatch.
     if (startCommand !== null && !("expectedTerminalRunId" in startCommand) && !("continueFromRunId" in startCommand)) {
       return {
-        stage: "R1",
+        stage: workItem.stage,
         label: startLabelForStage(workItem.stage),
         onInvoke: () => {
           void start.mutate(null);
@@ -2207,8 +2171,8 @@ export const WorkItemWorkspace = ({
           <Suspense fallback={<WorkbenchState kind="loading" title="Loading workflow step…" />}>
             <PreSignoffStageWorkspace
               workItem={workItem}
+              sourceQuery={sourceQuery}
               reachedStages={reachedStages}
-              onOpenSourceClarification={openSourceClarification}
               stage={sharedPreSignoffStage}
               runs={runs}
               runEvents={allRunEvents}
@@ -2272,7 +2236,6 @@ export const WorkItemWorkspace = ({
             <ReadinessWorkspace
               workItem={workItem}
               reachedStages={reachedStages}
-              onOpenSourceClarification={openSourceClarification}
               runs={runs}
               runEvents={allRunEvents}
               artifacts={inspectionArtifacts}
@@ -2460,13 +2423,16 @@ export const WorkItemWorkspace = ({
             "AWAITING_ACCEPTANCE" && material.kind === "SUPPORTING_DOCUMENT" ? (
           <Suspense fallback={<WorkbenchState kind="loading" title="Loading signed document…" />}>
             <WorkbenchAction label="Back to Acceptance" onClick={returnFromTransient} />
-            {inspectionArtifacts.find((artifact) => artifact.id === material.artifactId) === undefined ? (
-              <WorkbenchState kind="error" title="Exact signed document unavailable" />
+            {selectedSupportingArtifact === null ? (
+              <WorkbenchState
+                kind="error"
+                title="Exact signed document unavailable"
+                description={material.artifactId}
+              />
             ) : (
               <LifecycleDocumentMaterial
                 workItem={workItem}
-                artifactId={material.artifactId}
-                historicalArtifact={inspectionArtifacts.find((artifact) => artifact.id === material.artifactId)}
+                artifact={selectedSupportingArtifact}
                 materialState={{ tag: "SIGNED_LOCKED" }}
                 readOnly
                 onDirtyChange={() => {}}
@@ -2495,8 +2461,8 @@ export const WorkItemWorkspace = ({
               {material.kind === "SOURCE_DOCUMENT" ? (
                 <SourceDocumentMaterial
                   workItem={workItem}
-                  readOnly={selectedStep !== "IDEA" && sourceClarificationDraft === null}
-                  proposedBodyMarkdown={sourceClarificationDraft}
+                  sourceQuery={sourceQuery}
+                  readOnly={selectedStep !== "IDEA" && selectedStep !== workItem.stage}
                   settledWriteFence={settledWriteFence}
                   authoringLocked={
                     selectedStep === "IDEA" || selectedStep === workItem.stage
@@ -2515,17 +2481,17 @@ export const WorkItemWorkspace = ({
                   onContextDocumentChange={onContextDocumentChange}
                   onMutationError={reportMutationError}
                 />
+              ) : selectedDocumentArtifact === null ? (
+                <WorkbenchState
+                  kind="error"
+                  title="Selected lifecycle document unavailable"
+                  description={material.artifactId}
+                />
               ) : (
                 <LifecycleDocumentMaterial
                   workItem={workItem}
-                  artifactId={material.artifactId}
+                  artifact={selectedDocumentArtifact}
                   materialState={selectedDocumentMaterialState}
-                  historicalArtifact={
-                    selectedDocumentMaterialState?.tag === "HISTORICAL" ||
-                    selectedDocumentMaterialState?.tag === "SIGNED_LOCKED"
-                      ? (selectedDocumentArtifact ?? undefined)
-                      : undefined
-                  }
                   settledWriteFence={settledWriteFence}
                   mutationsDisabled={settledAuthoringDisabled}
                   authoringBlockedReason={authoringBlockedReason}

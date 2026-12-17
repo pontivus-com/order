@@ -77,9 +77,9 @@ export const stagePrompt = async (
       : "",
     signedTaskBlockPromptContract(stage, workItem.schemaId),
     [
-      "Stage conformance questions:",
+      "Stage investigation and drafting questions:",
       ...stageConformanceQuestions[stage].map((question) => `- ${question}`),
-      "- For every selected input, identify the exact input/request identity and explain its disposition in the final-message rationale accompanying completion. Distinguish nonmaterial explanatory feedback, material intent already represented in the exact current canonical source or adopted authority (cite current path/hash), and explicit supersession using current durable authority. A new attempt, unrelated adoption or prior chat answer alone is not coverage. If material coverage is absent, ask a specific clarifying question or report the finding in a substantive reply; continue the current stage without declaring a block or choosing a phase. When asked to revise the current document, propose its exact own-stage wording when an admitted target is available.",
+      "- For every selected input, identify the exact input/request identity and explain its disposition. Distinguish nonmaterial explanatory feedback, material intent already represented in the exact current canonical source or adopted authority (cite current path/hash), and explicit supersession using current durable authority. A new attempt, unrelated adoption or prior chat answer alone is not coverage. If material coverage is absent, ask a specific clarifying question or report the finding in a substantive reply; continue the current stage without declaring a block or choosing a phase. When asked to revise the current document, propose its exact own-stage wording when an admitted target is available.",
       ...(workItem.schemaId.endsWith("-v2")
         ? [
             "- Does the exact pinned first-line authority declaration include every materially governing ref, encoded canonically, plus all required refs? Structured R2/PLAN references are also governing inputs. Never rely on prose mentions.",
@@ -89,16 +89,15 @@ export const stagePrompt = async (
     ].join("\n"),
     reviewArtifacts.length === 0
       ? [
-          "Completion is not yet admissible: no current stage output ArtifactRef exists.",
-          "Create/propose and have the canonical stage artifact adopted before emitting STAGE_COMPLETED.",
+          "No exact current stage output is offered for an assistance completion. Continue the conversation or propose an admitted stage draft for human review.",
         ].join("\n")
       : [
           "Current stage draft for review (own-stage output, not higher authority):",
           await renderArtifacts(workItem, reviewArtifacts, stateRoot),
           `Coordinator-owned completion bindings: ${canonicalJson(completionBindings)}`,
           completionBindings.length === 0
-            ? "Completion is not yet admissible: no exact current completion binding exists."
-            : "If and only if the stage is conformant, STAGE_COMPLETED.artifactRefIds must contain exactly one id from the binding above for the canonical output path.",
+            ? "No exact current completion binding is offered; continue the conversation or propose an admitted stage draft."
+            : "If reporting an assistance completion, STAGE_COMPLETED.artifactRefIds must contain exactly one id from the binding above for the canonical output path. The human alone decides the WorkItem phase.",
         ].join("\n"),
     causalFeedback.length === 0 && decisionEvidence.length === 0
       ? ""
@@ -228,7 +227,7 @@ const stageConformanceQuestions: Record<PreSignoffStage, readonly string[]> = {
     "Does the output avoid product, architecture and implementation decisions?",
   ],
   R2: [
-    "Is missing or ambiguous P2 intent sent for exact human clarification when possible, with BLOCKED or NEEDS_DECISION reserved for genuine unresolved prerequisites or authority conflicts and no product behavior inferred?",
+    "Is missing or ambiguous P2 intent presented as an exact question or finding for the human, without inventing product behavior or ending the authoring conversation?",
     "Does every material functional requirement identify its relationship to existing canonical P3 authority as REFERENCE, DELTA or LOCAL?",
     "Does any LOCAL requirement duplicate an existing canonical concern or any DELTA silently weaken an existing owner?",
     "Are acceptance, failure/negative behavior, scope/exclusions and open product/authority questions closed?",

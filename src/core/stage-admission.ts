@@ -34,6 +34,7 @@ import {
   stageCompletionDestination,
   stageRank,
 } from "./lifecycle.ts";
+import { providerTagsForRole } from "./provider-contract.ts";
 import { allowedR1CompletionsForSchema, prospectiveR1CompletionsForSchema } from "./work-item-source.ts";
 
 export type { UpstreamReturnStage } from "./contracts.ts";
@@ -55,6 +56,42 @@ export type RecoveryDisposition =
   | Readonly<{ tag: "START_NEW_STAGE_ATTEMPT" }>
   | Readonly<{ tag: "RESUME_CURRENT_OWNER" }>
   | Readonly<{ tag: "RECONCILE_AUTHORITY" }>;
+
+export type StageRunStatusCause =
+  | Readonly<{ tag: "INPUT_REQUESTED" | "INPUT_RECEIVED" | "CONFORMANCE_PASSED" | "CONFORMANCE_FAILED" | "RETIRE" }>
+  | Readonly<{ tag: "HUMAN_DECISION"; decision: "ACCEPT" | "RETURN" }>;
+
+export const nextStageRunStatus = (run: Pick<Run, "role" | "status">, cause: StageRunStatusCause): Run["status"] => {
+  if (run.role !== "STAGE" || (run.status !== "RUNNING" && run.status !== "WAITING_FOR_INPUT")) {
+    throw new TypeError("STAGE status transition requires an active STAGE Run");
+  }
+  switch (cause.tag) {
+    case "INPUT_REQUESTED":
+      if (run.status !== "RUNNING") throw new TypeError("input request requires RUNNING STAGE Run");
+      return "WAITING_FOR_INPUT";
+    case "INPUT_RECEIVED":
+      if (run.status !== "WAITING_FOR_INPUT") throw new TypeError("input reply requires WAITING_FOR_INPUT STAGE Run");
+      return "RUNNING";
+    case "CONFORMANCE_PASSED":
+      return "COMPLETED";
+    case "CONFORMANCE_FAILED":
+      return "BLOCKED";
+    case "RETIRE":
+      return "CANCELLED";
+    case "HUMAN_DECISION":
+      return cause.decision === "ACCEPT" ? "COMPLETED" : "CANCELLED";
+  }
+};
+
+export const stageEntryPredecessorOwner = (
+  workItem: Pick<WorkItem, "id" | "stage">,
+): Pick<WorkItem, "id" | "stage"> => ({
+  id: workItem.id,
+  stage:
+    workItem.stage === "AWAITING_SIGNOFF" || workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE"
+      ? "R3"
+      : workItem.stage,
+});
 
 export const unresolvedInputRequests = (events: readonly RunEvent[]): readonly RunEvent[] => {
   let pending: RunEvent | null = null;
@@ -1212,35 +1249,33 @@ export const stageProviderBatchRejectionCode = (
   draftInput?: DraftHeadInput,
 ): StageProviderBatchRejectionCode | null => {
   if (payloads.length === 0) return "EMPTY_BATCH";
+  if (payloads.some((payload) => !providerTagsForRole("STAGE").includes(payload.tag))) return "ROLE_FORBIDDEN_EVENT";
 
   const messages = payloads.filter((payload) => payload.tag === "AGENT_MESSAGE_FINAL");
   const input = payloads.filter((payload) => payload.tag === "HUMAN_INPUT_REQUESTED");
-  const blocked = payloads.filter((payload) => payload.tag === "STAGE_BLOCKED");
   const completed = payloads.filter((payload) => payload.tag === "STAGE_COMPLETED");
   const outcomes = payloads.filter((payload) => payload.tag === "STAGE_OUTCOME_PROPOSED");
   const proposals = payloads.filter((payload) => artifactProposalPayload(run, payload));
 
   if (messages.length > 1) return "MULTIPLE_AGENT_MESSAGES";
   if (input.length > 1) return "MULTIPLE_REQUIRED_INPUT";
-  if (blocked.length > 1) return "MULTIPLE_STAGE_BLOCK";
   if (completed.length > 1) return "MULTIPLE_STAGE_COMPLETION";
   if (outcomes.length > 1) return "MULTIPLE_STAGE_OUTCOMES";
 
-  // P6 §10/§11.1: question, block, proposed outcome and completion are mutually
+  // P6 §10/§11.1: question, proposed outcome and completion are mutually
   // exclusive controlling events. A working draft is material, not a control;
   // it may accompany a question or a proposed outcome, but never a terminal
-  // block/completion. Supersession replaces an unaccepted head rather than
+  // completion. Supersession replaces an unaccepted head rather than
   // blocking the turn on it.
-  const controlling =
-    Number(input.length > 0) + Number(blocked.length > 0) + Number(outcomes.length > 0) + Number(completed.length > 0);
+  const controlling = Number(input.length > 0) + Number(outcomes.length > 0) + Number(completed.length > 0);
   if (controlling > 1) return "MULTIPLE_CONTROLS";
   if (proposals.length > 1) return "MULTIPLE_LIFECYCLE_PROPOSALS";
-  if (proposals.length === 1 && (blocked.length > 0 || completed.length > 0)) {
+  if (proposals.length === 1 && completed.length > 0) {
     return "PROPOSAL_WITH_CONTROL";
   }
   // An accepted conformance turn cannot become ordinary dialogue or another
-  // proposal/outcome. It must complete the accepted decision or block it for
-  // the exact existing recovery owner; no further human input is entitled.
+  // proposal/outcome. It must complete the accepted decision; no further
+  // human input is entitled.
   const conformance = priorEvents.some(
     (event) =>
       event.runId === run.id &&
@@ -1248,8 +1283,7 @@ export const stageProviderBatchRejectionCode = (
       "acceptedDecisionEventId" in event.event &&
       typeof event.event.acceptedDecisionEventId === "string",
   );
-  if (conformance && completed.length === 0 && blocked.length === 0)
-    return "ACCEPTED_CONFORMANCE_REQUIRES_TERMINAL_CONTROL";
+  if (conformance && completed.length === 0) return "ACCEPTED_CONFORMANCE_REQUIRES_TERMINAL_CONTROL";
 
   const proposal = proposals[0];
   if (proposal?.tag === "ARTIFACT_PROPOSAL_CREATED") {
@@ -1288,11 +1322,6 @@ export const stageProviderBatchRejectionCode = (
     return "COMPLETION_STAGE_MISMATCH";
   }
 
-  const block = blocked[0];
-  if (block?.tag === "STAGE_BLOCKED" && block.owningStage !== run.stage) {
-    return "BLOCK_STAGE_MISMATCH";
-  }
-
   if (
     (controlling === 0 || outcomes.length > 0) &&
     (messages.length !== 1 || messages[0]?.tag !== "AGENT_MESSAGE_FINAL" || messages[0].text.trim().length === 0)
@@ -1306,6 +1335,8 @@ const stageProviderBatchRejectionMessage = (code: StageProviderBatchRejectionCod
   switch (code) {
     case "EMPTY_BATCH":
       return "STAGE provider result must be non-empty";
+    case "ROLE_FORBIDDEN_EVENT":
+      return "provider event tag is not admitted for a current STAGE turn";
     case "MULTIPLE_AGENT_MESSAGES":
       return "STAGE provider turn contains multiple agent messages";
     case "MULTIPLE_REQUIRED_INPUT":
@@ -1322,7 +1353,7 @@ const stageProviderBatchRejectionMessage = (code: StageProviderBatchRejectionCod
     case "UNRESOLVED_LIFECYCLE_PROPOSAL":
       return "Run already has an unresolved lifecycle proposal";
     case "ACCEPTED_CONFORMANCE_REQUIRES_TERMINAL_CONTROL":
-      return "accepted stage conformance must complete or block its existing decision";
+      return "accepted stage conformance must complete its existing decision";
     case "PROPOSAL_ROLE_MISMATCH":
       return "lifecycle proposal role must equal owning Run stage or be an admitted permanent authority target";
     case "STALE_DRAFT_SUPERSESSION":
@@ -1450,13 +1481,6 @@ export const validateStageProviderTurn = (
   );
   if (rejection !== null) {
     throw new TypeError(stageProviderBatchRejectionMessage(rejection));
-  }
-  if (
-    payloads.some((payload) => payload.tag === "STAGE_COMPLETED") &&
-    (payloads.filter((payload) => payload.tag === "AGENT_MESSAGE_FINAL").length !== 1 ||
-      payloads.find((payload) => payload.tag === "AGENT_MESSAGE_FINAL")?.text.trim().length === 0)
-  ) {
-    throw new TypeError("STAGE_COMPLETED requires one non-blank final-message rationale");
   }
   // A durable decision is admitted by the exact selected input carried by
   // this provider turn and its non-blank final rationale.  Adoption is a

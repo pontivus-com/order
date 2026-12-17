@@ -313,9 +313,8 @@ export const SignoffReview = ({
         ) : (
           <ReadOnlyLifecycleDocumentMaterial
             workItem={workItem}
-            artifactId={selectedArtifact.id}
+            artifact={selectedArtifact}
             materialState={materialStateForArtifact(selectedArtifact)}
-            historicalArtifact={selectedArtifact}
             embeddedReadOnly={packageStale || packageSuperseded}
             onOpenArtifactEvidence={onOpenArtifactEvidence}
             onContextDocumentChange={onContextDocumentChange}

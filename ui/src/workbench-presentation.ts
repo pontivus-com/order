@@ -593,11 +593,9 @@ export type WorkflowMaterialResolutionInput = Readonly<{
   runs: readonly Run[];
   artifacts: readonly ArtifactRef[];
   currentStageRunId: Run["id"] | null;
-  currentStageRunActive?: boolean;
   currentAttention: CurrentAttentionTag;
   stageInteraction: StageRunInteraction | null;
   executionOwner: ExecutionOwner;
-  pendingProposal?: ProposalSelection | null;
   approvalPackageAvailable?: boolean;
   tasks?: readonly ExecutionTask[];
   selectedTaskId?: ExecutionTask["id"] | null;
@@ -805,24 +803,9 @@ export const resolveWorkflowMaterial = (input: WorkflowMaterialResolutionInput):
       return { kind: "STAGE_RUN", runId: ownerRun.id };
     }
 
-    const proposal = input.pendingProposal ?? null;
-    if (proposal !== null && input.runs.some((run) => run.id === proposal.runId && run.stage === input.selectedStep)) {
-      return {
-        kind: "PROPOSAL",
-        runId: proposal.runId,
-        eventId: proposal.eventId,
-      };
-    }
-
-    // A coherent, already observed proposal stays primary during unrelated
-    // transport convergence. Mutation eligibility is independently fenced.
-    if (
-      ownerRun !== null &&
-      ((input.currentAttention === "CONVERGING" && input.currentStageRunActive === true) ||
-        (input.stageInteraction !== null && input.stageInteraction.tag !== "CLOSED"))
-    ) {
-      return { kind: "STAGE_RUN", runId: ownerRun.id };
-    }
+    // The human keeps the current conversation even when this attempt has
+    // settled. Document and proposal review require explicit selection.
+    if (ownerRun !== null) return { kind: "STAGE_RUN", runId: ownerRun.id };
     if (artifact) return { kind: "STAGE_DOCUMENT", artifactId: artifact.id };
     return { kind: "STEP_STATE" };
   }
@@ -842,13 +825,7 @@ export const resolveWorkflowMaterial = (input: WorkflowMaterialResolutionInput):
     ) {
       return { kind: "STAGE_RUN", runId: ownerRun.id };
     }
-    const proposal = input.pendingProposal ?? null;
-    if (proposal !== null && ownerRun?.id === proposal.runId) {
-      return { kind: "PROPOSAL", runId: proposal.runId, eventId: proposal.eventId };
-    }
-    if (ownerRun !== null && input.stageInteraction !== null && input.stageInteraction.tag !== "CLOSED") {
-      return { kind: "STAGE_RUN", runId: ownerRun.id };
-    }
+    if (ownerRun !== null && stepState === "CURRENT") return { kind: "STAGE_RUN", runId: ownerRun.id };
     return { kind: "READINESS_REVIEW" };
   }
 

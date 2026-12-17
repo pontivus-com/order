@@ -14,7 +14,6 @@ import {
   type RunEvent,
   type RunEventId,
   type RunEventPayload,
-  type RunEventPayloadTag,
   type RunId,
   type RunRole,
   type Sha256,
@@ -25,11 +24,6 @@ import {
   type WorkItemId,
   type WorkOutcome,
 } from "./contracts.ts";
-import {
-  type RunEventPayloadJsonSchemaOptions,
-  runEventPayloadJsonSchemaTextForTags,
-  runEventPayloadSchemaForTags,
-} from "./provider-contract.ts";
 
 export const successfulTaskStates = new Set<ExecutionTaskState>(["CANDIDATE_DONE", "ALREADY_SATISFIED"]);
 
@@ -112,85 +106,6 @@ export const aggregateTaskCompletion = (
     outcome: tasks.every((task) => task.state === "ALREADY_SATISFIED") ? "ALREADY_SATISFIED" : "CANDIDATE_DONE",
   };
 };
-
-const roleProviderTags: Readonly<Record<RunRole, readonly RunEventPayloadTag[]>> = {
-  STAGE: [
-    "AGENT_MESSAGE_FINAL",
-    "HUMAN_INPUT_REQUESTED",
-    "ARTIFACT_PROPOSAL_CREATED",
-    "STAGE_OUTCOME_PROPOSED",
-    "STAGE_COMPLETED",
-    "OBSERVATION_RECORDED",
-  ],
-  BUILDER: [
-    "AGENT_MESSAGE_FINAL",
-    "TASK_ALREADY_SATISFIED",
-    "GATE_CHECKPOINT_REQUESTED",
-    "STAGE_BLOCKED",
-    "OBSERVATION_RECORDED",
-  ],
-  REVIEWER: ["REVIEW_PASSED", "REVIEW_FAILED", "OBSERVATION_RECORDED"],
-  REMEDIATOR: ["AGENT_MESSAGE_FINAL", "STAGE_BLOCKED", "OBSERVATION_RECORDED"],
-};
-
-/** The single role-to-provider-tag policy used by admission and prompt projection. */
-export const providerTagsForRole = (role: RunRole): readonly RunEventPayloadTag[] => roleProviderTags[role];
-
-export const stageProviderTags = new Set(roleProviderTags.STAGE);
-
-export const builderProviderTags = new Set(roleProviderTags.BUILDER);
-
-export const remediatorProviderTags = new Set(roleProviderTags.REMEDIATOR);
-
-export const reviewerProviderTags = new Set(roleProviderTags.REVIEWER);
-
-const providerEventSchemaOptionsForRole = (
-  role: RunRole,
-  context: RunEventPayloadJsonSchemaOptions = {},
-): RunEventPayloadJsonSchemaOptions =>
-  role === "STAGE"
-    ? {
-        // Completion is bound to current stage and offered material.
-        stageCompletion: context.stageCompletion,
-        admittedProposalTuples: context.admittedProposalTuples,
-        admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
-      }
-    : role === "REVIEWER"
-      ? {
-          requireReviewerMinimumChange: true,
-          qaFindingIds: context.qaFindingIds,
-          forbidQaAssessments: context.qaFindingIds === undefined,
-          admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
-        }
-      : {
-          // BUILDER/REMEDIATOR are execution roles: their only admitted block owner is
-          // EXECUTION and their only admitted checkpoint gates are signed task gateIds.
-          stageBlockedOwningStage: "EXECUTION" as const,
-          admittedGateIds: context.admittedGateIds,
-          admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
-        };
-
-/**
- * The exact canonical JSON Schema item projection sent to a provider for a
- * role. Contextual proposal tuples and submitted QA finding IDs are supplied by
- * the stage/execution owners from canonical facts; the same options drive the
- * FORMAT_REPAIR projection and the runtime admission below.
- */
-export const providerEventJsonSchemaTextForRole = (
-  role: RunRole,
-  context: RunEventPayloadJsonSchemaOptions = {},
-): string =>
-  runEventPayloadJsonSchemaTextForTags(providerTagsForRole(role), providerEventSchemaOptionsForRole(role, context));
-
-/** Runtime role projection used to reject valid-shaped but forbidden provider branches. */
-export const providerEventSchemaForRole = (role: RunRole, context: RunEventPayloadJsonSchemaOptions = {}) =>
-  runEventPayloadSchemaForTags(providerTagsForRole(role), providerEventSchemaOptionsForRole(role, context));
-
-export const providerEventIsAdmitted = (
-  role: RunRole,
-  payload: RunEventPayload,
-  context: RunEventPayloadJsonSchemaOptions = {},
-): boolean => providerEventSchemaForRole(role, context).safeParse(payload).success;
 
 // QA assessment admission is deliberately separate from ordinary provider tags.
 // Exact submitted IDs, once each, and the ordinary V4 verdict must agree.

@@ -7,6 +7,7 @@ import {
   authorityReturnIsAdmitted,
   currentUnacceptedDraftHead,
   deriveProposalDecision,
+  nextStageRunStatus,
   type DraftHeadInput,
   stageRunInteraction,
   unfinishedAcceptedDecisionForWorkItem,
@@ -182,7 +183,7 @@ export const reconcileStageAuthority = (
       }
       if (before.run !== null && activeRunStatuses.has(before.run.status))
         updateRun(runtime, before.run.id, {
-          status: "CANCELLED",
+          status: nextStageRunStatus(before.run, { tag: "RETIRE" }),
           terminalClassification: null,
           providerSessionId: null,
           endedAt: nowIsoDateTime(),

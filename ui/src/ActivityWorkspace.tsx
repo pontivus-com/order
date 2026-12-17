@@ -457,25 +457,6 @@ export const StageDecisionRegion = ({
   );
 };
 
-// CL-SD05: the agent may offer exact proposed Work request wording in the
-// current dialogue. This is presentation only — never an authority mutation,
-// never an auto-write. An explicitly marked fenced body is offered for review
-// in the existing body-only source editor, which keeps the current full-file
-// hash and dirty/conflict feedback.
-const proposedSourceBody = (events: readonly RunEvent[]): string | null => {
-  const marker = /proposed\s+work\s+request\s+wording/i;
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const event = events[index];
-    if (event === undefined) continue;
-    if (event.event.tag !== "AGENT_MESSAGE_FINAL" && event.event.tag !== "HUMAN_INPUT_REQUESTED") continue;
-    const text = event.event.tag === "AGENT_MESSAGE_FINAL" ? event.event.text : event.event.question;
-    if (!marker.test(text)) continue;
-    const match = /```[ \t]*(?:markdown|workitem-source|source)[ \t]*\n([\s\S]*?)```/i.exec(text);
-    if (match?.[1] !== undefined && match[1].trim().length > 0) return match[1];
-  }
-  return null;
-};
-
 export const StageRunMaterial = ({
   workItem,
   reachedStages,
@@ -501,7 +482,6 @@ export const StageRunMaterial = ({
   onOpenEvidence,
   onOpenProposalReview,
   onOpenEventDetail,
-  onOpenSourceClarification,
   timelineView,
   onTimelineViewChange,
   onMutationRefresh,
@@ -531,7 +511,6 @@ export const StageRunMaterial = ({
   onOpenEvidence: (selection: EvidenceSelection) => void;
   onOpenProposalReview?: (selection: ProposalSelection) => void;
   onOpenEventDetail?: (selection: RunEventDetailSelection) => void;
-  onOpenSourceClarification?: (body: string) => void;
   timelineView: ActivityTimelineViewState | null;
   onTimelineViewChange: (next: ActivityTimelineViewState) => void;
   onMutationRefresh: (acceptedEvent?: RunEvent) => Promise<void>;
@@ -620,7 +599,6 @@ export const StageRunMaterial = ({
           : interaction === null
             ? "Conversation is not available for this attempt."
             : null;
-  const proposedBody = selectedIsCurrent ? proposedSourceBody(events) : null;
   // One current working draft is material beside the dialogue, not an
   // exclusive Review screen. Superseded revisions remain inspection history.
   let draftEvent: RunEvent | null = null;
@@ -781,23 +759,6 @@ export const StageRunMaterial = ({
         footerActions={stateAction === undefined && cancelAction === null ? undefined : footerActions}
       />
     ) : null;
-  const sourceClarification =
-    proposedBody === null || onOpenSourceClarification === undefined ? null : (
-      <div className="order-source-clarification" data-testid="proposed-source-wording">
-        <WorkbenchSectionHeader
-          title="Proposed Work request wording"
-          description="The conversation proposed exact wording. Review it in the Work request editor and save explicitly; nothing is written by this conversation."
-        />
-        <pre className="order-source-clarification-body">{proposedBody}</pre>
-        <WorkbenchAction
-          label="Review proposed wording"
-          testId="review-proposed-source"
-          tone="secondary"
-          onClick={() => onOpenSourceClarification(proposedBody)}
-        />
-      </div>
-    );
-
   return (
     <section className="order-activity-material" data-testid="stage-run-material">
       <div className="order-activity-detail" data-testid="activity-detail">
@@ -807,7 +768,6 @@ export const StageRunMaterial = ({
               {transcriptIdentity}
               {transcript}
               {draftPreview}
-              {sourceClarification}
             </>
           }
           activity={chronology}

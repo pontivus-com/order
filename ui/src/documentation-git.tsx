@@ -51,10 +51,6 @@ export const useDocumentationGitProjection = (
   const [reviewedStatus, setReviewedStatus] = useState<WorkItemDocumentationGitStatus | null>(null);
   const reviewStatus = reviewedStatus?.workItemId === workItem.id ? reviewedStatus : null;
 
-  const sourceQuery = useQuery({
-    queryKey: workbenchQueryKeys.workItemSource(workItem.id),
-    queryFn: () => api.getWorkItemSource(workItem.id),
-  });
   const statusQuery = useQuery({
     queryKey: workbenchQueryKeys.workItemDocumentationGitStatus(workItem.id),
     queryFn: () => api.getWorkItemDocumentationGitStatus(workItem.id),
@@ -65,7 +61,7 @@ export const useDocumentationGitProjection = (
     selectedRepositoryPath === null
       ? null
       : (statusQuery.data?.paths.find((path) => path.repositoryPath === selectedRepositoryPath) ?? null);
-  const sourcePath = sourceQuery.data?.path ?? workItem.sourcePath;
+  const sourcePath = workItem.sourcePath;
   const workItemDirectory = sourcePath.includes("/") ? sourcePath.slice(0, sourcePath.lastIndexOf("/")) : sourcePath;
 
   const statusLabel = dirty
@@ -125,7 +121,6 @@ export const useDocumentationGitProjection = (
     selectedPath,
     openReview,
     closeReview,
-    sourceQuery,
     statusLabel,
     statusQuery,
     workItemDirectory,

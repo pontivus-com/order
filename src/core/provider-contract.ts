@@ -9,6 +9,7 @@ import {
   qaAssessmentsAreAdmitted,
   RunEventPayloadSchema,
   type RunEventPayloadTag,
+  type RunRole,
   type StageCompletion,
   type WorkStage,
   z,
@@ -36,6 +37,66 @@ export type RunEventPayloadJsonSchemaOptions = Readonly<{
   /** Exact verified same-Run references offered in this productive turn. */
   admittedEvidenceRefs?: readonly EvidenceRef[];
 }>;
+
+const roleProviderTags: Readonly<Record<RunRole, readonly RunEventPayloadTag[]>> = {
+  STAGE: [
+    "AGENT_MESSAGE_FINAL",
+    "HUMAN_INPUT_REQUESTED",
+    "ARTIFACT_PROPOSAL_CREATED",
+    "STAGE_OUTCOME_PROPOSED",
+    "STAGE_COMPLETED",
+    "OBSERVATION_RECORDED",
+  ],
+  BUILDER: [
+    "AGENT_MESSAGE_FINAL",
+    "TASK_ALREADY_SATISFIED",
+    "GATE_CHECKPOINT_REQUESTED",
+    "STAGE_BLOCKED",
+    "OBSERVATION_RECORDED",
+  ],
+  REVIEWER: ["REVIEW_PASSED", "REVIEW_FAILED", "OBSERVATION_RECORDED"],
+  REMEDIATOR: ["AGENT_MESSAGE_FINAL", "STAGE_BLOCKED", "OBSERVATION_RECORDED"],
+};
+
+export const providerTagsForRole = (role: RunRole): readonly RunEventPayloadTag[] => roleProviderTags[role];
+
+const providerEventSchemaOptionsForRole = (
+  role: RunRole,
+  context: RunEventPayloadJsonSchemaOptions = {},
+): RunEventPayloadJsonSchemaOptions =>
+  role === "STAGE"
+    ? {
+        stageCompletion: context.stageCompletion,
+        admittedProposalTuples: context.admittedProposalTuples,
+        admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
+      }
+    : role === "REVIEWER"
+      ? {
+          requireReviewerMinimumChange: true,
+          qaFindingIds: context.qaFindingIds,
+          forbidQaAssessments: context.qaFindingIds === undefined,
+          admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
+        }
+      : {
+          stageBlockedOwningStage: "EXECUTION",
+          admittedGateIds: context.admittedGateIds,
+          admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
+        };
+
+export const providerEventJsonSchemaTextForRole = (
+  role: RunRole,
+  context: RunEventPayloadJsonSchemaOptions = {},
+): string =>
+  runEventPayloadJsonSchemaTextForTags(providerTagsForRole(role), providerEventSchemaOptionsForRole(role, context));
+
+export const providerEventSchemaForRole = (role: RunRole, context: RunEventPayloadJsonSchemaOptions = {}) =>
+  runEventPayloadSchemaForTags(providerTagsForRole(role), providerEventSchemaOptionsForRole(role, context));
+
+export const providerEventIsAdmitted = (
+  role: RunRole,
+  payload: z.infer<typeof RunEventPayloadSchema>,
+  context: RunEventPayloadJsonSchemaOptions = {},
+): boolean => providerEventSchemaForRole(role, context).safeParse(payload).success;
 const isJsonSchemaObject = (value: unknown): value is z.core.JSONSchema.JSONSchema =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 

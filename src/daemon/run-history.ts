@@ -15,6 +15,7 @@ import {
   currentStageContinuationHold,
   stageEntryHead,
   stageEntryIsConsumed,
+  stageEntryPredecessorOwner,
   unfinishedAcceptedDecisionForWorkItem,
   unresolvedInputRequests,
   type AdmittedDraftStage,
@@ -64,12 +65,7 @@ export const pendingStageEntry = (runtime: CoordinatorRuntime, workItem: WorkIte
 export const stageEntryAnchor = (runtime: CoordinatorRuntime, workItem: WorkItem): Run => {
   const { runs, head, events } = stageEntryHistory(runtime, workItem.id);
   if (head !== null && !stageEntryIsConsumed(events, head.id)) return getRun(runtime, head.runId);
-  const predecessor = latestCurrentStageRun(
-    workItem.stage === "AWAITING_SIGNOFF" || workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE"
-      ? { ...workItem, stage: "R3" }
-      : workItem,
-    runs,
-  );
+  const predecessor = latestCurrentStageRun(stageEntryPredecessorOwner(workItem), runs);
   if (predecessor !== null) return predecessor;
   if (head !== null) return getRun(runtime, head.runId);
   throw new TypeError("no actual stage entry anchor; atomic successor preparation required");

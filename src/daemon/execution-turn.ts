@@ -20,11 +20,11 @@ import type {
 } from "../core/contracts.ts";
 import {
   builderCheckpointRequestForTurn,
-  providerEventIsAdmitted,
   reviewerProviderTurnIsAdmitted,
   semanticRepairIsAllowed,
 } from "../core/execution.ts";
 import { routeApprovalStale, routeValidationFailure } from "../core/lifecycle.ts";
+import { providerEventIsAdmitted } from "../core/provider-contract.ts";
 import { workItemKindForSchema } from "../core/work-item-source.ts";
 import { type CandidateCapture, captureCandidate, replayAndVerifyCandidate } from "../shell/candidate-workspace.ts";
 import {

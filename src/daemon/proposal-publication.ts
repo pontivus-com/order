@@ -28,6 +28,7 @@ import { artifactReturnOwner, transitionWorkItem } from "../core/lifecycle.ts";
 import {
   currentUnacceptedDraftHead,
   deriveProposalDecision,
+  nextStageRunStatus,
   proposalDecisionMatchesPhase,
   stageAcceptanceIsCurrent,
   stageProposalDecisionIsCurrent,
@@ -676,7 +677,7 @@ export const adoptArtifactProposalUnlocked = async (
       // that classification or settleInterruptedStageRun sees a non-RUNNING Run.
       if (!recovering && (currentOperator.status === "RUNNING" || currentOperator.status === "WAITING_FOR_INPUT")) {
         updateRun(runtime, currentOperator.id, {
-          status: "CANCELLED",
+          status: nextStageRunStatus(currentOperator, { tag: "RETIRE" }),
           terminalClassification: null,
           providerSessionId: null,
           endedAt: nowIsoDateTime(),

@@ -1084,16 +1084,6 @@ export const updateWorkItemLifecycle = (
     .run(WorkItemIdSchema.parse(workItemId), state.stage, state.status, state.outcome);
 };
 
-export const setWorkItemStatus = (database: Database, workItemId: WorkItemId, status: WorkItem["status"]): void => {
-  database.query("UPDATE workItems SET status=?2 WHERE id=?1;").run(WorkItemIdSchema.parse(workItemId), status);
-};
-
-export const promoteIdeaToR1 = (database: Database, workItemId: WorkItemId): void => {
-  database
-    .query("UPDATE workItems SET stage='R1' WHERE id=?1 AND stage='IDEA';")
-    .run(WorkItemIdSchema.parse(workItemId));
-};
-
 export const storeApproval = (database: Database, approval: Approval): void => {
   const value = ApprovalSchema.parse(approval);
   database

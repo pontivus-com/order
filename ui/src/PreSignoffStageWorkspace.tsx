@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { ArtifactRef, Run, RunEvent, Sha256, WorkItem, WorkStage } from "../../src/core/contracts.ts";
+import type { useWorkItemCoreObservation } from "./useWorkItemObservation.ts";
 import type { StageRunInteraction } from "../../src/core/stage-admission";
 import type { CurrentAttentionTag, MaterialPresentationState } from "../../src/core/workflow-observation";
 import { StageRunMaterial } from "./ActivityWorkspace.tsx";
@@ -52,8 +53,8 @@ const supportingRoles = (stage: SharedPreSignoffStage): readonly ArtifactRef["ro
 
 export const PreSignoffStageWorkspace = ({
   workItem,
+  sourceQuery,
   reachedStages,
-  onOpenSourceClarification,
   stage,
   runs,
   runEvents,
@@ -94,8 +95,8 @@ export const PreSignoffStageWorkspace = ({
   onMutationError,
 }: Readonly<{
   workItem: WorkItem;
+  sourceQuery: ReturnType<typeof useWorkItemCoreObservation>["sourceQuery"];
   reachedStages: ReadonlySet<WorkStage>;
-  onOpenSourceClarification: (body: string) => void;
   stage: SharedPreSignoffStage;
   runs: readonly Run[];
   runEvents: readonly RunEvent[];
@@ -173,7 +174,7 @@ export const PreSignoffStageWorkspace = ({
     {
       id: "source",
       label: "Work request",
-      description: "Read-only source context",
+      description: workItem.stage === stage ? "Work request source" : "Read-only source context",
       selected: material.kind === "SOURCE_DOCUMENT",
       onSelect: () => onOpenSupportingMaterial({ kind: "SOURCE_DOCUMENT" }),
     },
@@ -273,7 +274,6 @@ export const PreSignoffStageWorkspace = ({
             onOpenEvidence={onOpenEvidence}
             onOpenProposalReview={onOpenProposalReview}
             onOpenEventDetail={onOpenEventDetail}
-            onOpenSourceClarification={onOpenSourceClarification}
             timelineView={timelineView}
             onTimelineViewChange={onTimelineViewChange}
             onMutationRefresh={onMutationRefresh}
@@ -283,12 +283,17 @@ export const PreSignoffStageWorkspace = ({
       case "STAGE_DOCUMENT": {
         const artifact = artifacts.find((candidate) => candidate.id === material.artifactId);
         const state = artifact === undefined ? null : materialStateForArtifact(artifact);
-        return (
+        return artifact === undefined ? (
+          <WorkbenchState
+            kind="error"
+            title="Selected lifecycle document unavailable"
+            description={material.artifactId}
+          />
+        ) : (
           <LifecycleDocumentMaterial
             workItem={workItem}
-            artifactId={material.artifactId}
+            artifact={artifact}
             materialState={state}
-            historicalArtifact={state?.tag === "HISTORICAL" || state?.tag === "SIGNED_LOCKED" ? artifact : undefined}
             settledWriteFence={settledWriteFence}
             mutationsDisabled={authoringMutationsDisabled}
             authoringBlockedReason={authoringBlockedReason}
@@ -303,7 +308,8 @@ export const PreSignoffStageWorkspace = ({
         return (
           <SourceDocumentMaterial
             workItem={workItem}
-            readOnly
+            sourceQuery={sourceQuery}
+            readOnly={workItem.stage !== stage}
             settledWriteFence={settledWriteFence}
             mutationsDisabled={authoringMutationsDisabled}
             authoringBlockedReason={authoringBlockedReason}
@@ -315,12 +321,17 @@ export const PreSignoffStageWorkspace = ({
       case "SUPPORTING_DOCUMENT": {
         const artifact = artifacts.find((candidate) => candidate.id === material.artifactId);
         const state = artifact === undefined ? null : materialStateForArtifact(artifact);
-        return (
+        return artifact === undefined ? (
+          <WorkbenchState
+            kind="error"
+            title="Selected supporting document unavailable"
+            description={material.artifactId}
+          />
+        ) : (
           <ReadOnlyLifecycleDocumentMaterial
             workItem={workItem}
-            artifactId={material.artifactId}
+            artifact={artifact}
             materialState={state}
-            historicalArtifact={state?.tag === "HISTORICAL" || state?.tag === "SIGNED_LOCKED" ? artifact : undefined}
             onOpenArtifactEvidence={onOpenArtifactEvidence}
             onContextDocumentChange={onContextDocumentChange}
           />

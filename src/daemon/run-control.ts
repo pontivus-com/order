@@ -4,6 +4,7 @@ import {
   type AdmittedDraftStage,
   type DraftHeadInput,
   currentUnacceptedDraftHead,
+  nextStageRunStatus,
   stageRunCancellationIsAdmitted,
 } from "../core/stage-admission.ts";
 import { nowIsoDateTime } from "../shell/runtime.ts";
@@ -89,7 +90,7 @@ const cancelRunUnlocked = async (runtime: CoordinatorRuntime, runId: RunId): Pro
       if (pending !== null) recordPendingProposalRejection(runtime, pending.proposal);
     }
     return updateRun(runtime, current.id, {
-      status: "CANCELLED",
+      status: current.role === "STAGE" ? nextStageRunStatus(current, { tag: "RETIRE" }) : "CANCELLED",
       endedAt: nowIsoDateTime(),
       providerSessionId: null,
     });

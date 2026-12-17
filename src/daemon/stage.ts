@@ -26,6 +26,7 @@ import { stageCompletionDestination, transitionWorkItem } from "../core/lifecycl
 import type { RunEventPayloadJsonSchemaOptions } from "../core/provider-contract";
 import {
   deriveProposalDecision,
+  nextStageRunStatus,
   ordinaryStageStartIsAdmitted,
   type StageContinuationOperation,
   stageContinuationControlEvent,
@@ -244,18 +245,7 @@ const persistAndReactStageBatch = async (
       return {
         persisted,
         run: updateRun(runtime, recheckedRun.id, {
-          status: "WAITING_FOR_INPUT",
-        }),
-      };
-    }
-
-    const blocked = persisted.findLast((event) => event.event.tag === "STAGE_BLOCKED");
-    if (blocked !== undefined) {
-      return {
-        persisted,
-        run: updateRun(runtime, recheckedRun.id, {
-          status: "BLOCKED",
-          endedAt: nowIsoDateTime(),
+          status: nextStageRunStatus(recheckedRun, { tag: "INPUT_REQUESTED" }),
         }),
       };
     }
@@ -1074,7 +1064,7 @@ const createStageRun = (input: CreateStageRunInput): { value: Run; started: RunE
       assertPredecessor(predecessorContext, currentPredecessor);
       if (linked && activeRunStatuses.has(currentPredecessor.status)) {
         updateRun(runtime, currentPredecessor.id, {
-          status: "CANCELLED",
+          status: nextStageRunStatus(currentPredecessor, { tag: "RETIRE" }),
           terminalClassification: null,
           endedAt: nowIsoDateTime(),
           providerSessionId: null,
@@ -1844,7 +1834,7 @@ const submitRunInputUnlocked = async (
       throw new TypeError("WorkItem lifecycle changed before human input commit");
     }
     if (currentRun.status === "WAITING_FOR_INPUT") {
-      updateRun(runtime, currentRun.id, { status: "RUNNING" });
+      updateRun(runtime, currentRun.id, { status: nextStageRunStatus(currentRun, { tag: "INPUT_RECEIVED" }) });
     }
     return appendRunEvent(runtime, currentRun.id, {
       tag: "HUMAN_INPUT_RECEIVED",
