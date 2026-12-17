@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { type StageCompletion, type WorkItem, WorkItemSchema, type WorkStage, type WorkStatus, type WorkOutcome } from "../src/core/contracts.ts";
 import { transitionWorkItem, type WorkItemTransitionCause } from "../src/core/lifecycle.ts";
-import { providerEventSchemaForRole } from "../src/core/execution.ts";
+import { providerEventSchemaForRole } from "../src/core/provider-contract.ts";
 
 type State = `${WorkStage}/${WorkStatus}`;
 type Tuple = readonly [WorkStage, WorkStatus, WorkOutcome | null];
