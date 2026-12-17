@@ -3,11 +3,12 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Run, RunEventPayload, WorkItem, WorkItemDecision } from "../src/core/contracts.ts";
+import type { Run, RunEventId, RunEventPayload, WorkItem, WorkItemDecision } from "../src/core/contracts.ts";
 import { ordinaryStageStartIsAdmitted } from "../src/core/stage-admission.ts";
+import { stageTemplateForSchema } from "../src/core/work-item-source.ts";
 import { stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
 import { createCoordinatorRuntime, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
-import { startStageRun, submitStageDecision } from "../src/daemon/stage.ts";
+import { startStageRun, submitRunInput, submitStageDecision } from "../src/daemon/stage.ts";
 import { createWorkItemFromSource } from "../src/daemon/work-item-source.ts";
 import { readAgentInstructionsState, writeAgentInstructionsExpected } from "../src/shell/agent-instructions-config.ts";
 import { writeOrderConfig } from "../src/shell/config.ts";
@@ -22,9 +23,10 @@ afterEach(async () => {
 });
 
 type Fixture = { runtime: CoordinatorRuntime; item: WorkItem; decision: WorkItemDecision };
-function fixture(mode: "BATCH", batch?: readonly RunEventPayload[]): Promise<Fixture & { run: Run }>;
+type Batch = readonly RunEventPayload[] | ((item: WorkItem, runtime: CoordinatorRuntime, turn: number) => readonly RunEventPayload[]);
+function fixture(mode: "BATCH", batch?: Batch): Promise<Fixture & { run: Run }>;
 function fixture(mode: "HOLD" | "LOCAL" | "PROVIDER", batch?: readonly RunEventPayload[]): Promise<Fixture>;
-async function fixture(mode: "BATCH" | "HOLD" | "LOCAL" | "PROVIDER", batch: readonly RunEventPayload[] = []) {
+async function fixture(mode: "BATCH" | "HOLD" | "LOCAL" | "PROVIDER", batch: Batch = []) {
   const root = mkdtempSync(join(tmpdir(), "order-native-input-")), project = join(root, "project"), state = join(root, "state"), sdkTmp = join(root, "sdk-tmp");
   mkdirSync(state, { mode: 0o700 }); mkdirSync(sdkTmp, { mode: 0o700 });
   if (Bun.spawnSync(["git", "init", "-q", project]).exitCode !== 0) throw new Error("fixture Git initialization failed");
@@ -39,6 +41,7 @@ async function fixture(mode: "BATCH" | "HOLD" | "LOCAL" | "PROVIDER", batch: rea
     defaultModel: mode === "HOLD" ? null : { providerID: "fixture", id: "fixture" }, assignmentOverrides: [], assignmentModels: [], promptOverrides: [], skillOverrides: [],
   }] }) === null) throw new Error("fixture instruction CAS failed");
   let permissions: unknown[] = [], idle = 0, promptId = "", session = 0;
+  let item: WorkItem;
   const network = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const request = new Request(input, init), path = new URL(request.url).pathname, method = request.method;
     switch (`${method} ${path.replace(/\/api\/session\/[^/]+/, "/api/session/:id")}`) {
@@ -56,7 +59,7 @@ async function fixture(mode: "BATCH" | "HOLD" | "LOCAL" | "PROVIDER", batch: rea
       case "POST /api/session/:id/prompt": promptId = (await request.json()).id; if (mode === "PROVIDER") return Response.json({ error: { type: "rate_limit_error", message: "Provider rate limited (429)" } }, { status: 429 }); idle++; return Response.json({ data: { id: promptId } });
       case "GET /api/session/:id/context": {
         if (mode === "PROVIDER") return Response.json({ data: [] });
-        const result = mode === "BATCH" ? batch : [{ tag: "AGENT_MESSAGE_FINAL", text: "Optional assistance", evidence: [] }];
+        const result = mode === "BATCH" ? typeof batch === "function" ? batch(item, runtime, idle) : batch : [{ tag: "AGENT_MESSAGE_FINAL", text: "Optional assistance", evidence: [] }];
         return Response.json({ data: [{ type: "user", id: promptId }, { type: "assistant", id: `reply-${idle}`, model: { providerID: "fixture", id: "fixture" }, content: [{ type: "text", text: JSON.stringify(result) }] }] });
       }
       case "POST /api/session/:id/interrupt": return new Response(null, { status: 204 });
@@ -64,13 +67,20 @@ async function fixture(mode: "BATCH" | "HOLD" | "LOCAL" | "PROVIDER", batch: rea
     }
   }, { preconnect: () => { throw new Error("Unexpected external preconnect"); } }));
   fixtures.push({ root, runtime, restore: () => network.mockRestore() });
-  const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v2", title: "Input", concernIds: [] });
+  item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v2", title: "Input", concernIds: [] });
   const decision = await submitStageDecision(runtime, item.id, { expectedStage: "IDEA", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceSha256: item.sourceSha256, expectedRunId: null, expectedRunEventSequence: 0, decision: { tag: "START_RESEARCH" } });
   return mode === "BATCH" ? { runtime, item, decision, run: await startStageRun(runtime, item.id, { mode: "INTERACTIVE" }) } : { runtime, item, decision };
 }
 
 const final: RunEventPayload = { tag: "AGENT_MESSAGE_FINAL", text: "Discuss the output", evidence: [] };
 const question: RunEventPayload = { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Which requirement?" };
+const draft = (item: WorkItem, supersedesProposalEventId?: RunEventId | null): RunEventPayload => {
+  const targetPath = `docs/order/work-items/${item.id}/research.md`;
+  const lines = stageTemplateForSchema("change-v2", "R1")!.trimEnd().split("\n");
+  return { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, targetPath, baseSha256: null,
+    unifiedDiff: `--- /dev/null\n+++ b/${targetPath}\n@@ -0,0 +1,${lines.length} @@\n${lines.map(line => `+${line}`).join("\n")}\n`,
+    rationale: "Review Research", ...(supersedesProposalEventId === undefined ? {} : { supersedesProposalEventId }) };
+};
 const invalidBatches: readonly (readonly RunEventPayload[])[] = [
   [question, { tag: "STAGE_BLOCKED", reason: "Cannot continue", owningStage: "R1" }],
   [{ tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } }, { tag: "STAGE_COMPLETED", completion: { stage: "R1", outcome: "CONFIRMED" }, artifactRefIds: [] }],
@@ -80,17 +90,35 @@ const invalidBatches: readonly (readonly RunEventPayload[])[] = [
   [{ tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R2", outcome: "ACCEPTED" } }, final],
   [{ tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, targetPath: "foreign.md", baseSha256: null, unifiedDiff: "--- /dev/null\n+++ b/foreign.md\n@@ -0,0 +1 @@\n+Foreign\n", rationale: "Foreign target", supersedesProposalEventId: null }, final],
 ];
+const rejectBatch = async (batch: Batch) => {
+  const { runtime, run, item } = await fixture("BATCH", batch), database = runtime.database, deadline = Date.now() + 5_000;
+  while (loadRun(database, run.id).status === "RUNNING" && Date.now() < deadline) await Bun.sleep(5);
+  expect(loadRun(database, run.id).status).toBe("FAILED");
+  expect(loadRunEvents(database, run.id).filter(({ event }) => ["ARTIFACT_PROPOSAL_CREATED", "STAGE_OUTCOME_PROPOSED", "STAGE_COMPLETED", "STAGE_BLOCKED", "HUMAN_INPUT_REQUESTED", "HUMAN_INPUT_RECEIVED", "AGENT_MESSAGE_FINAL", "STAGE_CONTINUATION_RESUMED"].includes(event.tag))).toEqual([]);
+  expect(loadRunsForWorkItem(database, item.id)).toHaveLength(1);
+  expect(loadWorkItem(database, item.id)).toEqual({ ...item, stage: "R1" });
+  await stopCoordinatorScheduler(runtime);
+};
 
 test("LC-B02 stage result arrays reject competing controls atomically", async () => {
-  for (const batch of invalidBatches) {
-    const { runtime, run, item } = await fixture("BATCH", batch), database = runtime.database, deadline = Date.now() + 5_000;
-    while (loadRun(database, run.id).status === "RUNNING" && Date.now() < deadline) await Bun.sleep(5);
-    expect(loadRun(database, run.id).status).toBe("FAILED");
-    expect(loadRunEvents(database, run.id).filter(({ event }) => ["ARTIFACT_PROPOSAL_CREATED", "STAGE_OUTCOME_PROPOSED", "STAGE_COMPLETED", "STAGE_BLOCKED", "HUMAN_INPUT_REQUESTED", "HUMAN_INPUT_RECEIVED", "AGENT_MESSAGE_FINAL", "STAGE_CONTINUATION_RESUMED"].includes(event.tag))).toEqual([]);
-    expect(loadRunsForWorkItem(database, item.id)).toHaveLength(1);
-    expect(loadWorkItem(database, item.id)).toEqual({ ...item, stage: "R1" });
-    await stopCoordinatorScheduler(runtime);
-  }
+  for (const batch of invalidBatches) await rejectBatch(batch);
+  await rejectBatch(item => [draft(item), question]);
+  const valid = await fixture("BATCH", (item, runtime, turn) => {
+    const head = loadRunEvents(runtime.database, loadRunsForWorkItem(runtime.database, item.id).at(-1)!.id).findLast(({ event }) => event.tag === "ARTIFACT_PROPOSAL_CREATED");
+    return [draft(item, turn === 1 ? null : head!.id), question];
+  });
+  const firstDeadline = Date.now() + 5_000;
+  while (loadRun(valid.runtime.database, valid.run.id).status === "RUNNING" && Date.now() < firstDeadline) await Bun.sleep(5);
+  const firstEvents = loadRunEvents(valid.runtime.database, valid.run.id);
+  const first = firstEvents.find(({ event }) => event.tag === "ARTIFACT_PROPOSAL_CREATED"), request = firstEvents.find(({ event }) => event.tag === "HUMAN_INPUT_REQUESTED");
+  expect(first?.event).toMatchObject({ supersedesProposalEventId: null });
+  expect(loadRun(valid.runtime.database, valid.run.id).status).toBe("WAITING_FOR_INPUT");
+  await submitRunInput(valid.runtime, valid.run.id, "Revise the draft", request!.id);
+  const secondDeadline = Date.now() + 5_000;
+  while (loadRunEvents(valid.runtime.database, valid.run.id).filter(({ event }) => event.tag === "ARTIFACT_PROPOSAL_CREATED").length < 2 && Date.now() < secondDeadline) await Bun.sleep(5);
+  const proposals = loadRunEvents(valid.runtime.database, valid.run.id).filter(({ event }) => event.tag === "ARTIFACT_PROPOSAL_CREATED");
+  expect(proposals).toHaveLength(2);
+  expect(proposals[1]?.event).toMatchObject({ supersedesProposalEventId: first!.id });
 }, 45_000);
 
 test("LC-B04 provider and local admission failure retain their actual boundary", async () => {
