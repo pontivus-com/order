@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Run, RunEventPayload, WorkItem, WorkItemDecision } from "../src/core/contracts.ts";
+import { ordinaryStageStartIsAdmitted } from "../src/core/stage-admission.ts";
 import { stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
 import { createCoordinatorRuntime, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
 import { startStageRun, submitStageDecision } from "../src/daemon/stage.ts";
@@ -98,8 +99,10 @@ test("LC-B04 provider and local admission failure retain their actual boundary",
     if (mode === "HOLD") {
       await expect(startStageRun(runtime, item.id, { mode: "INTERACTIVE" })).rejects.toMatchObject({ orderCode: "PROJECT_MODEL_REQUIRED" });
       expect(loadRunsForWorkItem(database, item.id)).toEqual([]);
+      expect(ordinaryStageStartIsAdmitted(loadWorkItem(database, item.id)!, [], [], [decision])).toBe(true);
     } else {
-      const run = await startStageRun(runtime, item.id, { mode: "INTERACTIVE" });
+      const run = loadRunsForWorkItem(database, item.id).at(-1);
+      if (run === undefined) throw new TypeError("human Research selection did not start its stage Run");
       const deadline = Date.now() + 5_000;
       while (loadRun(database, run.id).status === "RUNNING" && Date.now() < deadline) await Bun.sleep(5);
       const events = loadRunEvents(database, run.id), failed = events.find(({ event }) => event.tag === "PROVIDER_FAILED" || event.tag === "PRODUCTIVE_INVOCATION_FAILED");

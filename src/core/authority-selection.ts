@@ -113,7 +113,9 @@ const defaultRules = Object.fromEntries(
   ]),
 );
 const workLifecycle = definition("GW-DOC-WORK-LIFECYCLE-V1", "P3", sections(1, 2, 3, 4, 5, 6));
-const workLifecycleCurrent = definition("GW-DOC-WORK-LIFECYCLE-V2", "P3", [h("### GW-FR-002-REPRODUCIBLE-AUTHORITY")]);
+const workLifecycleV2 = definition("GW-DOC-WORK-LIFECYCLE-V2", "P3", [h("### GW-FR-002-REPRODUCIBLE-AUTHORITY")]);
+const workLifecycleCurrent = definition("GW-DOC-WORK-LIFECYCLE-V3", "P3", sections(1, 2, 3, 4, 5, 6, 7));
+const reproducibleAuthority = definition("GW-DOC-WORK-LIFECYCLE-V3", "P3", [h("### GW-FR-002-REPRODUCIBLE-AUTHORITY")]);
 const validation = definition("GW-DOC-VALIDATION-STANDARD-V1", "P3", sections(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12));
 const lifecycleV1 = definition(`${lifecycle}-V1`, "P3", sections(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13), [
   oldLifecycle,
@@ -131,6 +133,15 @@ const lifecycleV4 = definition(`${lifecycle}-V4`, "P3", [
   p("Execution context is selected from the verified signed Approval closure"),
   p("For R1/R2/DESIGN/PLAN/R3, the productive prompt makes the applicable stage conformance questions explicit"),
 ]);
+const lifecycleV5 = definition(`${lifecycle}-V5`, "P3", [
+  ...lifecycleV3.include,
+  p("Failure refuses the unavailable AI operation and identifies its prerequisite."),
+  p("Preapproval conformance is review evidence for the human"),
+  p("Stage prompts expose the applicable assessment questions"),
+  p("**Acceptance criterion:** model output, an old artifact/consent or restart cannot advance"),
+  p("**Failure/negative behavior:** no model event or conformance result substitutes"),
+  p("Execution context is selected from the verified signed Approval closure"),
+]);
 const technicalV1 = definition(`${technical}-V1`, "P4", sections(9, 10, 11));
 const technicalV2 = definition(`${technical}-V2`, "P4", [...sections(9, 10, 11), sub("35.2"), sub("35.3")]);
 const technicalV3 = definition(`${technical}-V3`, "P4", [
@@ -139,6 +150,7 @@ const technicalV3 = definition(`${technical}-V3`, "P4", [
   p("The selected \x60authority.p1\x60–\x60authority.p6\x60 sources"),
   p("The pure resolved projection must preserve enough ref/source identity"),
 ]);
+const technicalV4 = definition(`${technical}-V4`, "P4", technicalV3.include);
 const contractsV1 = definition(`${contracts}-V1`, "P6", sections(7, 13, 14), [
   oldTaskLookup,
   oldRefLookup,
@@ -164,7 +176,7 @@ const productiveAdmissionRef = "GW-SPEC-ORDER-PRODUCTIVE-ADMISSION";
 const signedExecutionRef = "GW-SPEC-ORDER-SIGNED-EXECUTION";
 const candidateAcceptanceRef = "GW-SPEC-ORDER-CANDIDATE-ACCEPTANCE";
 const currentContracts = (include: readonly Selector[], exclude: readonly Selector[] = []) =>
-  definition(`${contracts}-V3`, "P6", include, exclude);
+  definition(`${contracts}-V4`, "P6", include, exclude);
 const sourceBinding = currentContracts([
   p("Absence of \x60orderSource\x60 preserves"),
   p("- optional \x60refs\x60:"),
@@ -203,10 +215,13 @@ const candidateAcceptance = currentContracts(
   [h("#### Acceptance event storage realization")],
 );
 const currentConcerns = [sourceBinding, authorityDecisions, productiveAdmission, signedExecution, candidateAcceptance];
-const contractsV3 = currentContracts(
+const contractsV3 = definition(
+  `${contracts}-V3`,
+  "P6",
   currentConcerns.flatMap((value) => value.include),
   currentConcerns.flatMap((value) => value.exclude),
 );
+const contractsV4 = definition(`${contracts}-V4`, "P6", [...contractsV3.include, sub("11.1")], contractsV3.exclude);
 
 const documentsV1 = definition(`${documents}-V1`, "P3", sections(3, 4, 5, 6, 7, 9));
 const disposition = h("### GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION");
@@ -221,23 +236,27 @@ export const orderAuthoritySelectors: Readonly<Record<string, Selection>> = {
   "GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID": kernel,
   "GW-DOC-WORK-LIFECYCLE": workLifecycleCurrent,
   "GW-DOC-WORK-LIFECYCLE-V1": workLifecycle,
-  "GW-DOC-WORK-LIFECYCLE-V2": workLifecycleCurrent,
-  "GW-FR-002-REPRODUCIBLE-AUTHORITY": workLifecycleCurrent,
+  "GW-DOC-WORK-LIFECYCLE-V2": workLifecycleV2,
+  "GW-DOC-WORK-LIFECYCLE-V3": workLifecycleCurrent,
+  "GW-FR-002-REPRODUCIBLE-AUTHORITY": reproducibleAuthority,
   "GW-DOC-VALIDATION-STANDARD": validation,
   "GW-DOC-VALIDATION-STANDARD-V1": validation,
-  [lifecycle]: lifecycleV4,
+  [lifecycle]: lifecycleV5,
   [`${lifecycle}-V1`]: lifecycleV1,
   [`${lifecycle}-V2`]: lifecycleV2,
   [`${lifecycle}-V3`]: lifecycleV3,
   [`${lifecycle}-V4`]: lifecycleV4,
-  [technical]: technicalV3,
+  [`${lifecycle}-V5`]: lifecycleV5,
+  [technical]: technicalV4,
   [`${technical}-V1`]: technicalV1,
   [`${technical}-V2`]: technicalV2,
   [`${technical}-V3`]: technicalV3,
-  [contracts]: contractsV3,
+  [`${technical}-V4`]: technicalV4,
+  [contracts]: contractsV4,
   [`${contracts}-V1`]: contractsV1,
   [`${contracts}-V2`]: contractsV2,
   [`${contracts}-V3`]: contractsV3,
+  [`${contracts}-V4`]: contractsV4,
   [sourceBindingRef]: sourceBinding,
   [authorityDecisionsRef]: authorityDecisions,
   [productiveAdmissionRef]: productiveAdmission,

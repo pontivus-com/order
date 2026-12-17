@@ -10,13 +10,13 @@ import { currentFileArtifact } from "../src/daemon/authority.ts";
 import { stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
 import { appendRunEvent } from "../src/daemon/run.ts";
 import { createCoordinatorRuntime, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
-import { startStageRun, submitStageDecision } from "../src/daemon/stage.ts";
+import { submitStageDecision } from "../src/daemon/stage.ts";
 import { createWorkItemFromSource } from "../src/daemon/work-item-source.ts";
 import { readAgentInstructionsState, writeAgentInstructionsExpected } from "../src/shell/agent-instructions-config.ts";
 import { writeOrderConfig } from "../src/shell/config.ts";
 import { initializeSchema, loadRun, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItemDecisions, storeRun, updateWorkItemLifecycle } from "../src/shell/sqlite.ts";
 
-type Variant = "complete" | "outcome" | "block" | "old-consent";
+type Variant = "outcome" | "block" | "old-consent";
 const fixtures: { root: string; runtime: CoordinatorRuntime; restore: () => void }[] = [];
 afterEach(async () => { for (const { root, runtime, restore } of fixtures.splice(0).reverse()) { try { await stopCoordinatorScheduler(runtime); } finally { restore(); runtime.database.close(); rmSync(root, { recursive: true, force: true }); } } });
 const fixture = async (variant: Variant) => {
@@ -65,8 +65,8 @@ const fixture = async (variant: Variant) => {
   }, { preconnect: () => { throw new Error("Unexpected external preconnect"); } }));
   fixtures.push({ root, runtime, restore: () => network.mockRestore() });
   const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v2", title: "Human control", concernIds: [] }), targetPath = `docs/order/work-items/${item.id}/research.md`;
-  if (variant !== "old-consent") await submitStageDecision(runtime, item.id, { expectedStage: "IDEA", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceSha256: item.sourceSha256, expectedRunId: null, expectedRunEventSequence: 0, decision: { tag: "START_RESEARCH" } });
   writeFileSync(join(project, targetPath), stageTemplateForSchema("change-v2", "R1")!); artifactId = (await currentFileArtifact(runtime, item, targetPath, "R1", null)).id;
+  if (variant !== "old-consent") await submitStageDecision(runtime, item.id, { expectedStage: "IDEA", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceSha256: item.sourceSha256, expectedRunId: null, expectedRunEventSequence: 0, decision: { tag: "START_RESEARCH" } });
   let run: Run | undefined, beforeAssistance = 0;
   if (variant === "old-consent") {
     const baselineCommit = Bun.spawnSync(["git", "-C", project, "rev-parse", "HEAD"]).stdout.toString().trim(), time = "2026-12-16T00:00:00.000Z", hash = `sha256:${"0".repeat(64)}`;
@@ -79,10 +79,11 @@ const fixture = async (variant: Variant) => {
     const requirements = RunSchema.parse({ ...prior, id: "run_00000000-0000-4000-8000-000000000002", stage: "R2", status: "RUNNING", endedAt: null }); storeRun(database, requirements);
     appendRunEvent(runtime, requirements.id, { tag: "STAGE_STARTED", stage: "R2", mode: "INTERACTIVE", contextHash: hash, entryEventId: entry.id, initialEntry: true }); appendRunEvent(runtime, requirements.id, { tag: "AGENT_MESSAGE_FINAL", text: "Human may return to Research", evidence: [] });
     updateWorkItemLifecycle(database, item.id, { stage: "R2", status: "ACTIVE", outcome: null });
+    beforeAssistance = loadRunsForWorkItem(database, item.id).length;
     await submitStageDecision(runtime, item.id, { expectedStage: "R2", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceSha256: item.sourceSha256, expectedRunId: requirements.id, expectedRunEventSequence: 2, decision: { tag: "RETURN", returnTo: "R1", reason: "Human requests a new Research review" } });
     artifactId = (await currentFileArtifact(runtime, loadWorkItem(database, item.id), targetPath, "R1", null)).id;
-    beforeAssistance = loadRunsForWorkItem(database, item.id).length; run = await startStageRun(runtime, item.id, { mode: "INTERACTIVE" });
-  } else run = await startStageRun(runtime, item.id, { mode: "INTERACTIVE" });
+    run = loadRunsForWorkItem(database, item.id).at(-1);
+  } else run = loadRunsForWorkItem(database, item.id).at(-1);
   const deadline = Date.now() + 5_000;
   while (run && stageRunInteraction(loadRun(database, run.id), loadRunEvents(database, run.id)).tag === "PROCESSING" && Date.now() < deadline) await Bun.sleep(5);
   return { runtime, item, run, beforeAssistance };
@@ -90,15 +91,14 @@ const fixture = async (variant: Variant) => {
 
 test("LC-B03 conformance settles only the exact accepted output", async () => {
   const observed = [];
-  for (const variant of ["complete", "outcome", "block", "old-consent"] as const) {
+  for (const variant of ["outcome", "block", "old-consent"] as const) {
     const { runtime, item, run, beforeAssistance } = await fixture(variant); await stopCoordinatorScheduler(runtime);
     const owner = loadWorkItem(runtime.database, item.id), events = run ? loadRunEvents(runtime.database, run.id) : [];
-    observed.push({ variant, stage: owner.stage, status: owner.status, interaction: run ? stageRunInteraction(loadRun(runtime.database, run.id), events).tag : "NONE", humanDecisions: events.filter(({ event }) => event.tag === "STAGE_DECISION_RECORDED").length, receipts: loadWorkItemDecisions(runtime.database, item.id).length, beforeAssistance, entries: events.filter(({ event }) => event.tag === "STAGE_ENTRY_RECORDED").length });
+    observed.push({ variant, stage: owner.stage, status: owner.status, interaction: run ? stageRunInteraction(loadRun(runtime.database, run.id), events).tag : "NONE", assessment: events.filter(({ event }) => ["STAGE_COMPLETED", "STAGE_OUTCOME_PROPOSED", "STAGE_BLOCKED"].includes(event.tag)).map(({ event }) => event.tag), humanDecisions: events.filter(({ event }) => event.tag === "STAGE_DECISION_RECORDED").length, receipts: loadWorkItemDecisions(runtime.database, item.id).length, beforeAssistance, entries: events.filter(({ event }) => event.tag === "STAGE_ENTRY_RECORDED").length });
   }
   expect(observed).toEqual([
-    { variant: "complete", stage: "R1", status: "ACTIVE", interaction: "OPEN", humanDecisions: 0, receipts: 1, beforeAssistance: 0, entries: 0 },
-    { variant: "outcome", stage: "R1", status: "ACTIVE", interaction: "OPEN", humanDecisions: 0, receipts: 1, beforeAssistance: 0, entries: 0 },
-    { variant: "block", stage: "R1", status: "ACTIVE", interaction: "OPEN", humanDecisions: 0, receipts: 1, beforeAssistance: 0, entries: 0 },
-    { variant: "old-consent", stage: "R1", status: "ACTIVE", interaction: "OPEN", humanDecisions: 0, receipts: 1, beforeAssistance: 2, entries: 0 },
+    { variant: "outcome", stage: "R1", status: "ACTIVE", interaction: "OPEN", assessment: ["STAGE_OUTCOME_PROPOSED"], humanDecisions: 0, receipts: 1, beforeAssistance: 0, entries: 0 },
+    { variant: "block", stage: "R1", status: "ACTIVE", interaction: "CLOSED", assessment: ["STAGE_BLOCKED"], humanDecisions: 0, receipts: 1, beforeAssistance: 0, entries: 0 },
+    { variant: "old-consent", stage: "R1", status: "ACTIVE", interaction: "CLOSED", assessment: ["STAGE_COMPLETED"], humanDecisions: 0, receipts: 1, beforeAssistance: 2, entries: 0 },
   ]);
 }, 30_000);

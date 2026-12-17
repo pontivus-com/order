@@ -736,7 +736,7 @@ type AuthorityDispositionRow = readonly [
   canonicalOwner: string,
 ];
 
-const authorityDispositionRows = (markdown: string): readonly AuthorityDispositionRow[] => {
+const authorityDispositionRows = (markdown: string, requireRows = true): readonly AuthorityDispositionRow[] => {
   const lines = markdown.split("\n");
   const headingIndex = lines.indexOf("## Functional authority disposition ledger");
   if (headingIndex < 0) {
@@ -760,7 +760,7 @@ const authorityDispositionRows = (markdown: string): readonly AuthorityDispositi
         cells[0] !== "Requirement" &&
         !/^[-:]+$/.test(cells[0] ?? ""),
     );
-  if (rows.length === 0) {
+  if (rows.length === 0 && requireRows) {
     throw new TypeError("functional authority disposition ledger requires at least one requirement row");
   }
   for (const cells of rows) {
@@ -790,7 +790,7 @@ export const authorityDispositionOwnerRefs = (
   if (stage !== "R2" || (schemaId !== "change-v2" && schemaId !== "defect-v2")) {
     return [];
   }
-  return authorityDispositionRows(markdown)
+  return authorityDispositionRows(markdown, false)
     .filter(([, disposition]) => disposition === "REFERENCE" || disposition === "DELTA")
     .map(([, , owner]) => owner);
 };

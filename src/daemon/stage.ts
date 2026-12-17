@@ -67,7 +67,6 @@ import {
   linkedR3OutputArtifact,
   type ResolvedContext,
   resolveCurrentStageAuthority,
-  resolveStageConformanceState,
   resolveStageContextState,
   staleAuthorityFailure,
 } from "./authority.ts";
@@ -1946,11 +1945,6 @@ export const submitStageDecision = (
         );
       }
       const current = getWorkItem(owner, workItemId);
-      if (selected.tag === "ACCEPT") {
-        const accepted = await resolveStageConformanceState(owner, current, selected.completion.stage, true);
-        if (accepted.staleStage !== null || accepted.outputs.length !== 1)
-          throw new TypeError("approved stage material is not current after publication");
-      }
       if (isPreSignoffStage(current.stage)) {
         await ensureHumanStageDocument(owner, workItemId, current.stage);
         await wakePendingStageEntryUnlocked(owner, workItemId);

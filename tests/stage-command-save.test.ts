@@ -64,15 +64,17 @@ test("LC-W01 source Save distinguishes changed unchanged and stale bytes", async
 });
 
 test("LC-W02 artifact Save returns its reached editable owner", async () => {
-  for (const owner of ["R1", "R2", "DESIGN", "PLAN", "R3"] as const) for (const noRun of [false, true]) {
-    const f = fixture(owner === "R3" ? "R3" : "PLAN", owner, true, [], false, false, noRun);
-    expect(await saveArtifactContent(f.runtime, artifactId, { expectedSha256: f.artifact.sha256, markdown: "Changed material\n", ...(noRun ? {} : f.fence) })).toEqual({ tag: "UPDATED", sha256: sha256Text("Changed material\n") });
+  for (const owner of ["R1", "R2", "DESIGN", "PLAN"] as const) for (const noRun of [false, true]) {
+    const fenced = owner === "PLAN" && !noRun, f = fixture("PLAN", owner, fenced, [], false, false, noRun);
+    expect(await saveArtifactContent(f.runtime, artifactId, { expectedSha256: f.artifact.sha256, markdown: "Changed material\n", ...(fenced ? f.fence : {}) })).toEqual({ tag: "UPDATED", sha256: sha256Text("Changed material\n") });
     expect(readFileSync(f.target, "utf8")).toBe("Changed material\n");
     expect(loadWorkItem(f.database, workId)).toMatchObject({ stage: f.item.stage, status: "ACTIVE" });
     expect(loadRunEvents(f.database, runId).filter(({ event }) => event.tag === "STAGE_ENTRY_RECORDED" || event.tag === "STAGE_CONTINUATION_HELD")).toEqual([]);
     expect(loadArtifactsForWorkItem(f.database, workId)).toContainEqual(f.artifact);
     expect(loadArtifactsForWorkItem(f.database, workId)).toContainEqual(expect.objectContaining({ role: owner, sha256: sha256Text("Changed material\n") }));
   }
+  const readiness = fixture("R3", "R3");
+  await expect(saveArtifactContent(readiness.runtime, artifactId, { expectedSha256: readiness.artifact.sha256, markdown: "Rejected material\n" })).rejects.toThrow();
   for (const { variant, extra, waiting, held } of deniedWrites) {
     const f = fixture(variant === "future" ? "R1" : "PLAN", "PLAN", true, extra, waiting, held), before = loadRunEvents(f.database, runId);
     const command = { expectedSha256: variant === "stale" ? oldHash : f.artifact.sha256, markdown: "Rejected material\n", ...f.fence, expectedRunEventSequence: variant === "fence" ? 1 : 2 };

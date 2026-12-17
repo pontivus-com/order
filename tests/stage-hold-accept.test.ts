@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { selectProjectEffectiveMethod } from "../src/core/agent-instructions.ts";
 import { RunEventSchema, RunSchema, WorkItemSchema, type RunEventPayload } from "../src/core/contracts.ts";
+import { ordinaryStageStartIsAdmitted } from "../src/core/stage-admission.ts";
 import { renderWorkItemSourceMarkdown, stageTemplateForSchema } from "../src/core/work-item-source.ts";
 import { stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
 import { reconcilePendingArtifactProposals } from "../src/daemon/proposal-publication.ts";
@@ -80,12 +81,12 @@ test("LC-H03 accepted preparation hold retains original consent", async () => {
   const target = join(f.item.repositoryRoot, f.targetPath); writeFileSync(f.source, f.markdown);
   chmodSync(dirname(f.source), 0o555);
   try { await expect(submitStageDecision(f.runtime, workId, { expectedStage: "R1", expectedDecisionSequence: 0,
-    expectedSourceSha256: f.item.sourceSha256, expectedRunId: runId, expectedRunEventSequence: before.length,
+    expectedSourceSha256: f.item.sourceSha256, expectedApprovalId: null, expectedRunId: runId, expectedRunEventSequence: before.length,
     decision: { tag: "ACCEPT", completion: { stage: "R1", outcome: "CONFIRMED" }, target: { tag: "PROPOSAL", proposalEventId: f.proposal.id } } })).rejects.toThrow(); }
   finally { chmodSync(dirname(f.source), 0o755); }
   const receipts = loadWorkItemDecisions(database, workId), retainedRuns = loadRunsForWorkItem(database, workId);
   expect(receipts).toHaveLength(1);
-  expect(receipts[0]?.event).toEqual({ tag: "STAGE_DECISION_RECORDED", owningStage: "R1", decision: { tag: "ACCEPT", completion: { stage: "R1", outcome: "CONFIRMED" }, target: { tag: "PROPOSAL", proposalEventId: f.proposal.id } } });
+  expect(receipts[0]?.event).toEqual({ tag: "STAGE_DECISION_RECORDED", owningStage: "R1", stageRunEntry: true, decision: { tag: "ACCEPT", completion: { stage: "R1", outcome: "CONFIRMED" }, target: { tag: "PROPOSAL", proposalEventId: f.proposal.id } } });
   expect(loadWorkItem(database, workId)).toMatchObject({ stage: "R2", status: "ACTIVE" });
   expect(existsSync(target)).toBe(false); expect(retainedRuns).toHaveLength(1);
   await reconcilePendingArtifactProposals(f.runtime); await reconcilePendingArtifactProposals(f.runtime);
@@ -97,12 +98,15 @@ test("LC-H03 accepted preparation hold retains original consent", async () => {
   expect(readFileSync(target, "utf8")).toBe(`${stageTemplateForSchema("change-v2", "R1")!.trimEnd()}\n`);
   expect(loadWorkItemDecisions(database, workId)).toEqual(receipts); expect(loadRunsForWorkItem(database, workId)).toEqual(retainedRuns);
   expect(loadWorkItem(database, workId)).toMatchObject({ stage: "R2", status: "ACTIVE" });
+  expect(ordinaryStageStartIsAdmitted(loadWorkItem(database, workId)!, retainedRuns, after, receipts)).toBe(true);
 });
 
 test("LC-H04 accepted hold rejects competing mutation", async () => {
   const f = fixture(), database = f.runtime.database;
-  await submitStageDecision(f.runtime, workId, { expectedStage: "R1", expectedRunId: runId, expectedRunEventSequence: loadRunEvents(database, runId).length,
-    decision: { tag: "ACCEPT", outcomeEventId: f.outcome.id, target: { tag: "PROPOSAL", proposalEventId: f.proposal.id } } });
+  writeFileSync(f.source, f.markdown);
+  await submitStageDecision(f.runtime, workId, { expectedStage: "R1", expectedApprovalId: null, expectedDecisionSequence: 0,
+    expectedSourceSha256: f.item.sourceSha256, expectedRunId: runId, expectedRunEventSequence: loadRunEvents(database, runId).length,
+    decision: { tag: "ACCEPT", completion: { stage: "R1", outcome: "CONFIRMED" }, target: { tag: "PROPOSAL", proposalEventId: f.proposal.id } } });
   const before = { item: loadWorkItem(database, workId), runs: loadRunsForWorkItem(database, workId), events: loadRunEvents(database, runId) };
   await expect(submitRunInput(f.runtime, runId, "Competing input", null)).rejects.toThrow();
   await expect(cancelRun(f.runtime, runId)).rejects.toThrow();

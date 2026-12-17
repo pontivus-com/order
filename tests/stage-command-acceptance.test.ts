@@ -1,16 +1,18 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { StageDecisionCommandSchema } from "../src/core/contracts.ts";
+import { RunEventSchema, RunSchema, StageDecisionCommandSchema } from "../src/core/contracts.ts";
+import { ordinaryStageStartIsAdmitted } from "../src/core/stage-admission.ts";
 import { stageTemplateForSchema } from "../src/core/work-item-source.ts";
 import { currentFileArtifact } from "../src/daemon/authority.ts";
 import { stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
 import { createCoordinatorRuntime, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
 import { submitStageDecision } from "../src/daemon/stage.ts";
 import { createWorkItemFromSource } from "../src/daemon/work-item-source.ts";
-import { initializeSchema, loadRunsForWorkItem, loadWorkItem, loadWorkItemDecisions, updateWorkItemLifecycle } from "../src/shell/sqlite.ts";
+import { initializeSchema, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItemDecisions, storeRun, storeRunEvent, updateWorkItemLifecycle } from "../src/shell/sqlite.ts";
 
 const fixtures: { root: string; runtime: CoordinatorRuntime }[] = [];
 afterEach(async () => { for (const { root, runtime } of fixtures.splice(0)) { try { await stopCoordinatorScheduler(runtime); } finally { runtime.database.close(); rmSync(root, { recursive: true, force: true }); } } });
@@ -31,22 +33,31 @@ const fixture = async (stage: (typeof cases)[number][0], name: string) => {
   updateWorkItemLifecycle(database, item.id, { stage, status: "ACTIVE", outcome: null });
   const targetPath = `docs/order/work-items/${item.id}/${name}`; writeFileSync(join(project, targetPath), stageTemplateForSchema("change-v2", stage)!);
   const artifact = await currentFileArtifact(runtime, item, targetPath, stage, null);
-  return { runtime, database, item, artifact };
+  const baselineCommit = Bun.spawnSync(["git", "-C", project, "rev-parse", "HEAD"]).stdout.toString().trim();
+  const run = RunSchema.parse({ id: `run_${randomUUID()}`, workItemId: item.id, executionTaskId: null, stage, mode: "INTERACTIVE", role: "STAGE", triggerEventId: null,
+    status: "RUNNING", attempt: 1, baselineCommit, contextHash: item.sourceSha256, providerSessionId: null, terminalClassification: null, startedAt: item.createdAt, endedAt: null });
+  storeRun(database, run);
+  storeRunEvent(database, RunEventSchema.parse({ id: `event_${randomUUID()}`, runId: run.id, sequence: 1, occurredAt: item.createdAt,
+    event: { tag: "STAGE_STARTED", stage, mode: "INTERACTIVE", contextHash: run.contextHash } }));
+  return { runtime, database, item, artifact, run };
 };
 
 test("LC-P05 Accept binds exact outcome target and receipt", async () => {
   for (const [stage, outcome, name, next] of cases) {
     const f = await fixture(stage, name);
-    expect(loadRunsForWorkItem(f.database, f.item.id)).toEqual([]);
-    const command = StageDecisionCommandSchema.parse({ expectedStage: stage, expectedDecisionSequence: 0, expectedSourceSha256: f.item.sourceSha256, expectedRunId: null, expectedRunEventSequence: 0,
+    expect(loadRunsForWorkItem(f.database, f.item.id)).toEqual([f.run]);
+    const command = StageDecisionCommandSchema.parse({ expectedStage: stage, expectedApprovalId: null, expectedDecisionSequence: 0,
+      expectedSourceSha256: f.item.sourceSha256, expectedRunId: f.run.id, expectedRunEventSequence: 1,
       decision: { tag: "ACCEPT", completion: { stage, outcome }, target: { tag: "ARTIFACT", artifactRefId: f.artifact.id } } });
     await expect(submitStageDecision(f.runtime, f.item.id, { ...command, expectedDecisionSequence: 1 })).rejects.toThrow();
     expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual([]);
     const receipt = await submitStageDecision(f.runtime, f.item.id, command);
     expect(receipt.event).toMatchObject({ tag: "STAGE_DECISION_RECORDED", owningStage: stage });
     expect(loadWorkItem(f.database, f.item.id)).toMatchObject({ stage: next, status: "ACTIVE" });
-    expect(loadRunsForWorkItem(f.database, f.item.id)).toEqual([]);
+    expect(loadRunsForWorkItem(f.database, f.item.id)).toContainEqual(expect.objectContaining({ id: f.run.id, status: "COMPLETED" }));
     expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual([receipt]);
+    expect(receipt.event.stageRunEntry ?? false).toBe(stage !== "R3");
+    expect(ordinaryStageStartIsAdmitted(loadWorkItem(f.database, f.item.id)!, loadRunsForWorkItem(f.database, f.item.id), loadRunEvents(f.database, f.run.id), [receipt])).toBe(stage !== "R3");
     await expect(submitStageDecision(f.runtime, f.item.id, command)).rejects.toThrow();
     expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual([receipt]);
   }

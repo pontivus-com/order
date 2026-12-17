@@ -39,20 +39,31 @@ const item = (state: State): WorkItem => {
     derivedFromWorkItemId: null, stage, status, outcome: status === "COMPLETE" ? "CANDIDATE_DONE" : null, concernIds: [], archived: false, createdAt: "2026-12-16T00:00:00.000Z",
   });
 };
+const retained = (keys: readonly State[], status?: WorkStatus): Partial<Record<State, Tuple>> => Object.fromEntries(keys.map(key => {
+  const [stage, prior] = key.split("/") as [WorkStage, WorkStatus];
+  return [key, [stage, status ?? prior, stage === "COMPLETE" ? "CANDIDATE_DONE" : null]];
+}));
 // Literal expectations from GW-DOC-WORK-LIFECYCLE §2.2 and closure PLAN §10.2.4, LC-D01–D16.
 const cases = {
   START_RESEARCH: ["LC-D01 Start Research requires IDEA ACTIVE", [[{ tag: "START_RESEARCH" }, { "IDEA/ACTIVE": r1 }]]],
-  STAGE_COMPLETED: ["LC-D02 stage completion refuses wrong or inactive owners", completions.map(([completion, matching]) => [{ tag: "STAGE_COMPLETED", completion }, {}, [matching]] as const)],
+  STAGE_COMPLETED: ["LC-D02 provider completion preserves phase", completions.map(([completion]) => [{ tag: "STAGE_COMPLETED", completion }, retained(states)] as const)],
+  HUMAN_STAGE_ACCEPTED: ["LC-D17 human Advance owns preapproval phase changes", [
+    [{ tag: "HUMAN_STAGE_ACCEPTED", completion: { stage: "R1", outcome: "CONFIRMED" } }, { "R1/ACTIVE": r2, "R1/BLOCKED": r2 }],
+    [{ tag: "HUMAN_STAGE_ACCEPTED", completion: { stage: "R2", outcome: "ACCEPTED" } }, { "R2/ACTIVE": design, "R2/BLOCKED": design }],
+    [{ tag: "HUMAN_STAGE_ACCEPTED", completion: { stage: "DESIGN", outcome: "ACCEPTED" } }, { "DESIGN/ACTIVE": plan, "DESIGN/BLOCKED": plan }],
+    [{ tag: "HUMAN_STAGE_ACCEPTED", completion: { stage: "PLAN", outcome: "ACCEPTED" } }, { "PLAN/ACTIVE": r3, "PLAN/BLOCKED": r3 }],
+    [{ tag: "HUMAN_STAGE_ACCEPTED", completion: { stage: "R3", outcome: "READY_FOR_SIGNOFF" } }, { "R3/ACTIVE": ["AWAITING_SIGNOFF", "ACTIVE", null], "R3/BLOCKED": ["AWAITING_SIGNOFF", "ACTIVE", null] }],
+  ]],
   SOURCE_AUTHORITY_CHANGED: ["LC-D03 source changes preserve intake and terminality", [[{ tag: "SOURCE_AUTHORITY_CHANGED" }, {
-    "IDEA/ACTIVE": ["IDEA", "ACTIVE", null], "R1/ACTIVE": r1, "R1/BLOCKED": r1, "R2/ACTIVE": r1, "R2/BLOCKED": r1, "DESIGN/ACTIVE": r1, "DESIGN/BLOCKED": r1,
-    "PLAN/ACTIVE": r1, "PLAN/BLOCKED": r1, "R3/ACTIVE": r1, "R3/BLOCKED": r1, "AWAITING_SIGNOFF/ACTIVE": r1, "AWAITING_SIGNOFF/BLOCKED": r1,
-    "EXECUTION/ACTIVE": r1, "EXECUTION/BLOCKED": r1, "AWAITING_ACCEPTANCE/ACTIVE": r1, "AWAITING_ACCEPTANCE/BLOCKED": r1, "COMPLETE/COMPLETE": candidate,
+    ...retained(states.filter(state => !state.startsWith("EXECUTION/") && !state.startsWith("AWAITING_ACCEPTANCE/") && state !== "COMPLETE/COMPLETE"), "ACTIVE"),
+    ...retained(["EXECUTION/ACTIVE", "EXECUTION/BLOCKED", "AWAITING_ACCEPTANCE/ACTIVE", "AWAITING_ACCEPTANCE/BLOCKED"], "BLOCKED"),
+    "COMPLETE/COMPLETE": candidate,
   }]]],
   LIFECYCLE_ARTIFACT_CHANGED: ["LC-D04 artifact changes retain the admitted editable owner tuple", [
-    [{ tag: "LIFECYCLE_ARTIFACT_CHANGED", owner: "R1" }, { "R1/ACTIVE": r1, "R1/BLOCKED": r1, "R2/ACTIVE": r1, "R2/BLOCKED": r1, "DESIGN/ACTIVE": r1, "DESIGN/BLOCKED": r1, "PLAN/ACTIVE": r1, "PLAN/BLOCKED": r1, "R3/ACTIVE": r1, "R3/BLOCKED": r1, "AWAITING_SIGNOFF/ACTIVE": r1, "AWAITING_SIGNOFF/BLOCKED": r1 }],
-    [{ tag: "LIFECYCLE_ARTIFACT_CHANGED", owner: "R2" }, { "R2/ACTIVE": r2, "R2/BLOCKED": r2, "DESIGN/ACTIVE": r2, "DESIGN/BLOCKED": r2, "PLAN/ACTIVE": r2, "PLAN/BLOCKED": r2, "R3/ACTIVE": r2, "R3/BLOCKED": r2, "AWAITING_SIGNOFF/ACTIVE": r2, "AWAITING_SIGNOFF/BLOCKED": r2 }],
-    [{ tag: "LIFECYCLE_ARTIFACT_CHANGED", owner: "DESIGN" }, { "DESIGN/ACTIVE": design, "DESIGN/BLOCKED": design, "PLAN/ACTIVE": design, "PLAN/BLOCKED": design, "R3/ACTIVE": design, "R3/BLOCKED": design, "AWAITING_SIGNOFF/ACTIVE": design, "AWAITING_SIGNOFF/BLOCKED": design }],
-    [{ tag: "LIFECYCLE_ARTIFACT_CHANGED", owner: "PLAN" }, { "PLAN/ACTIVE": plan, "PLAN/BLOCKED": plan, "R3/ACTIVE": plan, "R3/BLOCKED": plan, "AWAITING_SIGNOFF/ACTIVE": plan, "AWAITING_SIGNOFF/BLOCKED": plan }],
+    [{ tag: "LIFECYCLE_ARTIFACT_CHANGED", owner: "R1" }, retained(states.filter(state => /^(R1|R2|DESIGN|PLAN|R3|AWAITING_SIGNOFF)\//.test(state)), "ACTIVE")],
+    [{ tag: "LIFECYCLE_ARTIFACT_CHANGED", owner: "R2" }, retained(states.filter(state => /^(R2|DESIGN|PLAN|R3|AWAITING_SIGNOFF)\//.test(state)), "ACTIVE")],
+    [{ tag: "LIFECYCLE_ARTIFACT_CHANGED", owner: "DESIGN" }, retained(states.filter(state => /^(DESIGN|PLAN|R3|AWAITING_SIGNOFF)\//.test(state)), "ACTIVE")],
+    [{ tag: "LIFECYCLE_ARTIFACT_CHANGED", owner: "PLAN" }, retained(states.filter(state => /^(PLAN|R3|AWAITING_SIGNOFF)\//.test(state)), "ACTIVE")],
   ]],
   STAGE_RETURN: ["LC-D05 human Return requires an earlier reached owner", [
     [{ tag: "STAGE_RETURN", owner: "R1" }, { "R2/ACTIVE": r1, "R2/BLOCKED": r1, "DESIGN/ACTIVE": r1, "DESIGN/BLOCKED": r1, "PLAN/ACTIVE": r1, "PLAN/BLOCKED": r1, "R3/ACTIVE": r1, "R3/BLOCKED": r1, "AWAITING_SIGNOFF/ACTIVE": r1, "AWAITING_SIGNOFF/BLOCKED": r1 }],
@@ -62,10 +73,10 @@ const cases = {
     [{ tag: "STAGE_RETURN", owner: "R3" }, { "AWAITING_SIGNOFF/ACTIVE": r3, "AWAITING_SIGNOFF/BLOCKED": r3 }],
   ]],
   CONFORMANCE_RETURN: ["LC-D06 conformance return requires an active later stage", [
-    [{ tag: "CONFORMANCE_RETURN", owner: "R1" }, { "R2/ACTIVE": r1, "DESIGN/ACTIVE": r1, "PLAN/ACTIVE": r1, "R3/ACTIVE": r1 }],
-    [{ tag: "CONFORMANCE_RETURN", owner: "R2" }, { "DESIGN/ACTIVE": r2, "PLAN/ACTIVE": r2, "R3/ACTIVE": r2 }],
-    [{ tag: "CONFORMANCE_RETURN", owner: "DESIGN" }, { "PLAN/ACTIVE": design, "R3/ACTIVE": design }],
-    [{ tag: "CONFORMANCE_RETURN", owner: "PLAN" }, { "R3/ACTIVE": plan }],
+    [{ tag: "CONFORMANCE_RETURN", owner: "R1" }, retained(["R2/ACTIVE", "DESIGN/ACTIVE", "PLAN/ACTIVE", "R3/ACTIVE"])],
+    [{ tag: "CONFORMANCE_RETURN", owner: "R2" }, retained(["DESIGN/ACTIVE", "PLAN/ACTIVE", "R3/ACTIVE"])],
+    [{ tag: "CONFORMANCE_RETURN", owner: "DESIGN" }, retained(["PLAN/ACTIVE", "R3/ACTIVE"])],
+    [{ tag: "CONFORMANCE_RETURN", owner: "PLAN" }, retained(["R3/ACTIVE"])],
     [{ tag: "CONFORMANCE_RETURN", owner: "R3" }, {}],
   ]],
   BLOCK_CURRENT_OWNER: ["LC-D07 blocking retains the active owner", [[{ tag: "BLOCK_CURRENT_OWNER" }, {
@@ -77,18 +88,21 @@ const cases = {
   }]]],
   SIGN_OFF: ["LC-D09 signoff changes only the ready owner", [[{ tag: "SIGN_OFF" }, { "AWAITING_SIGNOFF/ACTIVE": execution }]]],
   RECONCILE_AUTHORITY: ["LC-D10 stale reconciliation returns the admitted owner", [
-    [{ tag: "RECONCILE_AUTHORITY", owner: "R1" }, { "R2/ACTIVE": r1, "R2/BLOCKED": r1, "DESIGN/ACTIVE": r1, "DESIGN/BLOCKED": r1, "PLAN/ACTIVE": r1, "PLAN/BLOCKED": r1, "R3/ACTIVE": r1, "R3/BLOCKED": r1, "AWAITING_SIGNOFF/ACTIVE": r1, "AWAITING_ACCEPTANCE/ACTIVE": r1, "AWAITING_ACCEPTANCE/BLOCKED": r1 }],
-    [{ tag: "RECONCILE_AUTHORITY", owner: "R2" }, { "DESIGN/ACTIVE": r2, "DESIGN/BLOCKED": r2, "PLAN/ACTIVE": r2, "PLAN/BLOCKED": r2, "R3/ACTIVE": r2, "R3/BLOCKED": r2, "AWAITING_SIGNOFF/ACTIVE": r2, "AWAITING_ACCEPTANCE/ACTIVE": r2, "AWAITING_ACCEPTANCE/BLOCKED": r2 }],
-    [{ tag: "RECONCILE_AUTHORITY", owner: "DESIGN" }, { "PLAN/ACTIVE": design, "PLAN/BLOCKED": design, "R3/ACTIVE": design, "R3/BLOCKED": design, "AWAITING_SIGNOFF/ACTIVE": design, "AWAITING_ACCEPTANCE/ACTIVE": design, "AWAITING_ACCEPTANCE/BLOCKED": design }],
-    [{ tag: "RECONCILE_AUTHORITY", owner: "PLAN" }, { "R3/ACTIVE": plan, "R3/BLOCKED": plan, "AWAITING_SIGNOFF/ACTIVE": plan, "AWAITING_ACCEPTANCE/ACTIVE": plan, "AWAITING_ACCEPTANCE/BLOCKED": plan }],
-    [{ tag: "RECONCILE_AUTHORITY", owner: "R3" }, { "AWAITING_SIGNOFF/ACTIVE": r3, "AWAITING_ACCEPTANCE/ACTIVE": r3, "AWAITING_ACCEPTANCE/BLOCKED": r3 }],
+    [{ tag: "RECONCILE_AUTHORITY", owner: "R1" }, { ...retained(["R2/ACTIVE", "R2/BLOCKED", "DESIGN/ACTIVE", "DESIGN/BLOCKED", "PLAN/ACTIVE", "PLAN/BLOCKED", "R3/ACTIVE", "R3/BLOCKED", "AWAITING_SIGNOFF/ACTIVE"], "ACTIVE"), ...retained(["AWAITING_ACCEPTANCE/ACTIVE", "AWAITING_ACCEPTANCE/BLOCKED"], "BLOCKED") }],
+    [{ tag: "RECONCILE_AUTHORITY", owner: "R2" }, { ...retained(["DESIGN/ACTIVE", "DESIGN/BLOCKED", "PLAN/ACTIVE", "PLAN/BLOCKED", "R3/ACTIVE", "R3/BLOCKED", "AWAITING_SIGNOFF/ACTIVE"], "ACTIVE"), ...retained(["AWAITING_ACCEPTANCE/ACTIVE", "AWAITING_ACCEPTANCE/BLOCKED"], "BLOCKED") }],
+    [{ tag: "RECONCILE_AUTHORITY", owner: "DESIGN" }, { ...retained(["PLAN/ACTIVE", "PLAN/BLOCKED", "R3/ACTIVE", "R3/BLOCKED", "AWAITING_SIGNOFF/ACTIVE"], "ACTIVE"), ...retained(["AWAITING_ACCEPTANCE/ACTIVE", "AWAITING_ACCEPTANCE/BLOCKED"], "BLOCKED") }],
+    [{ tag: "RECONCILE_AUTHORITY", owner: "PLAN" }, { ...retained(["R3/ACTIVE", "R3/BLOCKED", "AWAITING_SIGNOFF/ACTIVE"], "ACTIVE"), ...retained(["AWAITING_ACCEPTANCE/ACTIVE", "AWAITING_ACCEPTANCE/BLOCKED"], "BLOCKED") }],
+    [{ tag: "RECONCILE_AUTHORITY", owner: "R3" }, { ...retained(["AWAITING_SIGNOFF/ACTIVE"], "ACTIVE"), ...retained(["AWAITING_ACCEPTANCE/ACTIVE", "AWAITING_ACCEPTANCE/BLOCKED"], "BLOCKED") }],
   ]],
   EXECUTION_RETURN: ["LC-D11 execution return retains its classified target", [
-    [{ tag: "EXECUTION_RETURN", owner: "R1" }, { "EXECUTION/ACTIVE": r1, "EXECUTION/BLOCKED": r1 }],
-    [{ tag: "EXECUTION_RETURN", owner: "R2" }, { "EXECUTION/ACTIVE": r2, "EXECUTION/BLOCKED": r2 }],
-    [{ tag: "EXECUTION_RETURN", owner: "DESIGN" }, { "EXECUTION/ACTIVE": design, "EXECUTION/BLOCKED": design }],
-    [{ tag: "EXECUTION_RETURN", owner: "PLAN" }, { "EXECUTION/ACTIVE": plan, "EXECUTION/BLOCKED": plan, "AWAITING_ACCEPTANCE/ACTIVE": plan, "AWAITING_ACCEPTANCE/BLOCKED": plan }],
-    [{ tag: "EXECUTION_RETURN", owner: "R3" }, { "EXECUTION/ACTIVE": r3, "EXECUTION/BLOCKED": r3 }],
+    [{ tag: "EXECUTION_RETURN", owner: "R1" }, retained(["EXECUTION/ACTIVE", "EXECUTION/BLOCKED"], "BLOCKED")],
+    [{ tag: "EXECUTION_RETURN", owner: "R2" }, retained(["EXECUTION/ACTIVE", "EXECUTION/BLOCKED"], "BLOCKED")],
+    [{ tag: "EXECUTION_RETURN", owner: "DESIGN" }, retained(["EXECUTION/ACTIVE", "EXECUTION/BLOCKED"], "BLOCKED")],
+    [{ tag: "EXECUTION_RETURN", owner: "PLAN" }, retained(["EXECUTION/ACTIVE", "EXECUTION/BLOCKED", "AWAITING_ACCEPTANCE/ACTIVE", "AWAITING_ACCEPTANCE/BLOCKED"], "BLOCKED")],
+    [{ tag: "EXECUTION_RETURN", owner: "R3" }, retained(["EXECUTION/ACTIVE", "EXECUTION/BLOCKED"], "BLOCKED")],
+  ]],
+  HUMAN_SIGNED_RETURN: ["LC-D18 human signed Return selects earlier authoring owner", [
+    [{ tag: "HUMAN_SIGNED_RETURN", owner: "PLAN" }, { "EXECUTION/BLOCKED": plan, "AWAITING_ACCEPTANCE/BLOCKED": plan }],
   ]],
   EXECUTION_COMPLETED: ["LC-D12 execution completion distinguishes candidate and noop", [
     [{ tag: "EXECUTION_COMPLETED", outcome: "CANDIDATE_DONE" }, { "EXECUTION/ACTIVE": qa }],
@@ -105,14 +119,15 @@ for (const entry of Object.values(cases)) {
   test(title, () => {
     if (title === "LC-D09 signoff changes only the ready owner") {
       expect(providerEventSchemaForRole("STAGE").safeParse({ tag: "SIGN_OFF" }).success).toBe(false);
-      expect(transitionWorkItem(item("R3/ACTIVE"), { tag: "STAGE_COMPLETED", completion: { stage: "R3", outcome: "READY_FOR_SIGNOFF" } }).stage).toBe("AWAITING_SIGNOFF");
+      expect(transitionWorkItem(item("R3/ACTIVE"), { tag: "STAGE_COMPLETED", completion: { stage: "R3", outcome: "READY_FOR_SIGNOFF" } }).stage).toBe("R3");
     }
     for (const [cause, expected, excluded = []] of variants) for (const state of [...states, ...(cause.tag === "BLOCK_CURRENT_OWNER" ? ["IDEA/BLOCKED"] as const : [])]) {
       if (excluded.includes(state)) continue; // Matching ACTIVE completion successes belong to LC-C01–C14.
       const input = item(state), before = structuredClone(input), result = expected[state];
       const context = `${JSON.stringify(cause)} ${state}`;
-      if (result === undefined) expect(() => transitionWorkItem(input, cause), context).toThrow(TypeError);
-      else expect(transitionWorkItem(input, cause), context).toEqual({ stage: result[0], status: result[1], outcome: result[2] });
+      const allowed = cause.tag === "HUMAN_STAGE_ACCEPTED" && cause.completion.stage === "R1" ? ["CONFIRMED"] as const : null;
+      if (result === undefined) expect(() => transitionWorkItem(input, cause, allowed), context).toThrow(TypeError);
+      else expect(transitionWorkItem(input, cause, allowed), context).toEqual({ stage: result[0], status: result[1], outcome: result[2] });
       expect(input, `${context} preserves input`).toEqual(before);
     }
   });

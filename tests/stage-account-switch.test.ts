@@ -4,9 +4,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ArtifactRefSchema, RunEventSchema, type RunEventPayload, RunSchema, WorkItemSchema } from "../src/core/contracts.ts";
+import { renderWorkItemSourceMarkdown } from "../src/core/work-item-source.ts";
 import { activateSavedOpenCodeAccount, cancelSavedOpenCodeAccountLogin, startSavedOpenCodeAccountLogin } from "../src/daemon/opencode-account.ts";
 import { createCoordinatorRuntime } from "../src/daemon/runtime.ts";
 import { submitStageDecision } from "../src/daemon/stage.ts";
+import { sha256Text } from "../src/shell/runtime.ts";
 import { initializeSchema, loadRun, loadRunEvents, loadRunsForWorkItem, loadWorkItem, storeArtifact, storeRun, storeRunEvent, storeWorkItem } from "../src/shell/sqlite.ts";
 
 const workId = "work_00000000-0000-4000-8000-000000000001", r1Id = "run_00000000-0000-4000-8000-000000000001", r2Id = "run_00000000-0000-4000-8000-000000000002";
@@ -37,10 +39,12 @@ const fixture = () => {
   if (Bun.spawnSync(["git", "init", "-q", repositoryRoot]).exitCode !== 0) throw new Error("Fixture Git initialization failed");
   mkdirSync(join(repositoryRoot, "docs/order/work-items", workId), { recursive: true });
   writeFileSync(join(repositoryRoot, "pontivus-order.toml"), 'version = 1\nprojectId = "fixture"\n[authority]\np1 = []\np2 = []\np3 = []\np4 = []\np5 = []\np6 = []\n');
+  const source = renderWorkItemSourceMarkdown({ formatVersion: 1, id: workId, projectId: "fixture", concernIds: [], schemaId: "change-v2" }, "Account switch");
+  writeFileSync(join(repositoryRoot, `docs/order/work-items/${workId}/work-request.md`), source);
   if (Bun.spawnSync(["git", "-C", repositoryRoot, "add", "pontivus-order.toml"]).exitCode !== 0) throw new Error("Fixture Git staging failed");
   if (Bun.spawnSync(["git", "-C", repositoryRoot, "-c", "core.hooksPath=/dev/null", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture"]).exitCode !== 0) throw new Error("Fixture Git commit failed");
   const baselineCommit = Bun.spawnSync(["git", "-C", repositoryRoot, "rev-parse", "HEAD"]).stdout.toString().trim();
-  const item = WorkItemSchema.parse({ id: workId, projectId: "fixture", repositoryRoot, title: "Account switch", origin: "CREATED", schemaId: "change-v2", sourcePath: `docs/order/work-items/${workId}/work-request.md`, sourceSha256: hash, derivedFromWorkItemId: null, stage: "R2", status: "BLOCKED", outcome: null, concernIds: [], archived: false, createdAt: time });
+  const item = WorkItemSchema.parse({ id: workId, projectId: "fixture", repositoryRoot, title: "Account switch", origin: "CREATED", schemaId: "change-v2", sourcePath: `docs/order/work-items/${workId}/work-request.md`, sourceSha256: sha256Text(source), derivedFromWorkItemId: null, stage: "R2", status: "BLOCKED", outcome: null, concernIds: [], archived: false, createdAt: time });
   const r1 = RunSchema.parse({ id: r1Id, workItemId: workId, executionTaskId: null, stage: "R1", mode: "INTERACTIVE", role: "STAGE", triggerEventId: null, status: "COMPLETED", attempt: 1, baselineCommit, contextHash: hash, providerSessionId: null, terminalClassification: null, startedAt: time, endedAt: time });
   const r2 = RunSchema.parse({ ...r1, id: r2Id, stage: "R2", status: "RUNNING", attempt: 2, endedAt: null });
   storeWorkItem(database, item); storeRun(database, r1); storeRun(database, r2);
@@ -69,12 +73,14 @@ test("LC-A02 settled ownership permits only exact account CAS", async () => {
   const { root, database, runtime, r1, r2 } = fixture(), fetchStub = spyOn(globalThis, "fetch").mockImplementation(Object.assign(providerHttp, { preconnect: () => { throw new Error("Unexpected external preconnect"); } }));
   try {
     await expect(activateSavedOpenCodeAccount(runtime, "fixture-b", { expectedActiveAccountId: "fixture-a" })).rejects.toThrow("ACTIVE_RUN");
-    await submitStageDecision(runtime, workId, { expectedStage: "R2", expectedRunId: r2Id, expectedRunEventSequence: 3, decision: { tag: "RETURN", returnTo: "R1", reason: "Revisit research" } });
+    await submitStageDecision(runtime, workId, { expectedStage: "R2", expectedApprovalId: null, expectedDecisionSequence: 0,
+      expectedSourceSha256: loadWorkItem(database, workId)!.sourceSha256, expectedRunId: r2Id, expectedRunEventSequence: 3,
+      decision: { tag: "RETURN", returnTo: "R1", reason: "Revisit research" } });
     expect(loadRun(database, r1Id)).toEqual(r1);
     expect(loadRun(database, r2Id)).toMatchObject({ ...r2, status: "CANCELLED", providerSessionId: null, endedAt: expect.any(String) });
     expect(loadRunsForWorkItem(database, workId).map(run => run.id)).toEqual([r1Id, r2Id]);
-    expect(loadWorkItem(database, workId)).toMatchObject({ stage: "R1", status: "BLOCKED" });
-    expect(loadRunEvents(database, r2Id).at(-1)?.event).toMatchObject({ tag: "STAGE_CONTINUATION_HELD", operation: { tag: "ENTRY" }, detail: `source is missing for WorkItem ${workId}` });
+    expect(loadWorkItem(database, workId)).toMatchObject({ stage: "R1", status: "ACTIVE" });
+    expect(loadRunEvents(database, r2Id).at(-1)?.event).toMatchObject({ tag: "STAGE_CONTINUATION_HELD", operation: { tag: "LINKED" } });
     const settled = { runs: loadRunsForWorkItem(database, workId), events: [...loadRunEvents(database, r1Id), ...loadRunEvents(database, r2Id)], item: loadWorkItem(database, workId), config: structuredClone(runtime.config) };
     const login = await startSavedOpenCodeAccountLogin(runtime, { label: "Fixture login" });
     await expect(activateSavedOpenCodeAccount(runtime, "fixture-b", { expectedActiveAccountId: "fixture-a" })).rejects.toThrow("LOGIN_ATTEMPT_ACTIVE");

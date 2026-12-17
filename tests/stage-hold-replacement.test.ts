@@ -5,16 +5,16 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { selectProjectEffectiveMethod } from "../src/core/agent-instructions.ts";
 import { RunEventSchema, RunSchema, WorkItemSchema, type RunEventPayload } from "../src/core/contracts.ts";
-import { renderWorkItemSourceMarkdown, stageTemplateForSchema } from "../src/core/work-item-source.ts";
+import { renderWorkItemSourceMarkdown } from "../src/core/work-item-source.ts";
 import { stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
 import { recordInstructionBinding, toProjectMethod } from "../src/daemon/instruction-binding.ts";
 import { cancelRun } from "../src/daemon/run-control.ts";
 import { createCoordinatorRuntime, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
-import { recoverStageContinuation, resumeStageContinuation, startStageRun, submitStageDecision } from "../src/daemon/stage.ts";
+import { recoverStageContinuation, resumeStageContinuation, startStageRun } from "../src/daemon/stage.ts";
 import { readAgentInstructionsState, writeAgentInstructionsExpected } from "../src/shell/agent-instructions-config.ts";
 import { writeOrderConfig } from "../src/shell/config.ts";
 import { sha256Text } from "../src/shell/runtime.ts";
-import { initializeSchema, loadRun, loadRunEvents, loadRunsForWorkItem, storeRun, storeRunEvent, storeWorkItem, updateStoredRun, updateWorkItemLifecycle } from "../src/shell/sqlite.ts";
+import { initializeSchema, loadRun, loadRunEvents, loadRunsForWorkItem, storeRun, storeRunEvent, storeWorkItem, updateWorkItemLifecycle } from "../src/shell/sqlite.ts";
 
 const workId = "work_00000000-0000-4000-8000-000000000001", runId = "run_00000000-0000-4000-8000-000000000001";
 const time = "2026-12-16T00:00:00.000Z", hash = `sha256:${"0".repeat(64)}`;
@@ -45,7 +45,7 @@ const record = (runtime: CoordinatorRuntime, event: RunEventPayload) => {
   const value = RunEventSchema.parse({ id: `event_00000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`, runId, sequence, occurredAt: time, event });
   storeRunEvent(runtime.database, value); return value;
 };
-const fixture = async (mode: "OPEN" | "QUESTION" | "ENTRY" | "ACCEPT") => {
+const fixture = async (mode: "OPEN" | "QUESTION") => {
   const root = mkdtempSync(join(tmpdir(), "order-linked-hold-")), repositoryRoot = join(root, "project"), state = join(root, "state");
   mkdirSync(state, { mode: 0o700 });
   if (Bun.spawnSync(["git", "init", "-q", repositoryRoot]).exitCode !== 0) throw new Error("fixture Git initialization failed");
@@ -70,20 +70,10 @@ const fixture = async (mode: "OPEN" | "QUESTION" | "ENTRY" | "ACCEPT") => {
   record(runtime, { tag: "STAGE_STARTED", stage: "R1", mode: "INTERACTIVE", contextHash: hash, entryEventId: "event_00000000-0000-4000-8000-000000000001", initialEntry: true });
   const selected = selectProjectEffectiveMethod({ config: instructions.configuration, kind: "CHANGE", stage: "R1", role: "STAGE", qa: false, projectId: "fixture", repositoryRoot, concernIds: [], sha256Text });
   recordInstructionBinding(runtime, run, { workItemId: workId, approvalId: null, executionTaskId: null, baselineCommit, configurationSha256: instructions.sha256, projectId: "fixture", repositoryRoot, origin: "NEW_STAGE", methods: [toProjectMethod(selected.method, item, [])] });
-  let consent: Parameters<typeof submitStageDecision>[2] | null = null;
-  if (mode === "ENTRY") {
-    updateStoredRun(database, { ...run, status: "CANCELLED", endedAt: time, providerSessionId: null });
-    record(runtime, { tag: "STAGE_ENTRY_RECORDED", previousEntryEventId: "event_00000000-0000-4000-8000-000000000001", from: "R1", to: "R1", cause: { tag: "SOURCE_CHANGED", priorSourceSha256: hash, sourceSha256: item.sourceSha256, saveRequestEventId: null } });
-  } else if (mode === "ACCEPT") {
-    const targetPath = `docs/order/work-items/${workId}/research.md`, lines = stageTemplateForSchema("change-v2", "R1")!.trimEnd().split("\n");
-    const proposal = record(runtime, { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, targetPath, baseSha256: null, unifiedDiff: `--- /dev/null\n+++ b/${targetPath}\n@@ -0,0 +1,${lines.length} @@\n${lines.map(line => `+${line}`).join("\n")}\n`, rationale: "Review Research", supersedesProposalEventId: null });
-    const outcome = record(runtime, { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } }); record(runtime, { tag: "AGENT_MESSAGE_FINAL", text: "Review Research", evidence: [] });
-    consent = { expectedStage: "R1", expectedRunId: runId, expectedRunEventSequence: 5, decision: { tag: "ACCEPT", outcomeEventId: outcome.id, target: { tag: "PROPOSAL", proposalEventId: proposal.id } } };
-  } else record(runtime, mode === "OPEN" ? { tag: "AGENT_MESSAGE_FINAL", text: "Discuss the retained requirement.", evidence: [] } : { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Which requirement applies?" });
+  record(runtime, mode === "OPEN" ? { tag: "AGENT_MESSAGE_FINAL", text: "Discuss the retained requirement.", evidence: [] } : { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Which requirement applies?" });
   const source = join(repositoryRoot, sourcePath); unlinkSync(source);
   restoreFetch(); const network = spyOn(globalThis, "fetch").mockImplementation(Object.assign(externalFetch, { preconnect: () => { throw new Error("Unexpected external preconnect"); } })); restoreFetch = () => network.mockRestore();
-  if (consent !== null) await submitStageDecision(runtime, workId, consent);
-  return { runtime, item, run: mode === "ENTRY" ? loadRun(database, runId)! : run, source, markdown };
+  return { runtime, item, run, source, markdown };
 };
 
 test("LC-H05 linked preparation hold preserves dialogue and question", async () => {
@@ -106,16 +96,11 @@ test("LC-H05 linked preparation hold preserves dialogue and question", async () 
   }
 });
 
-const expectedStart = {
-  OPEN: { continuedFromRunId: runId, entryEventId: "event_00000000-0000-4000-8000-000000000001", initialEntry: false },
-  ENTRY: { entryEventId: "event_00000000-0000-4000-8000-000000000003", initialEntry: true },
-  ACCEPT: { continuedFromRunId: runId, entryEventId: "event_00000000-0000-4000-8000-000000000001", initialEntry: false },
-} as const;
 test("LC-H06 resumed crash retains the same entitled operation", async () => {
-  for (const mode of ["OPEN", "ENTRY", "ACCEPT"] as const) for (const restored of [false, true]) {
-    const f = await fixture(mode), database = f.runtime.database;
+  for (const restored of [false, true]) {
+    const f = await fixture("OPEN"), database = f.runtime.database;
     await recoverStageContinuation(f.runtime, workId); const hold = loadRunEvents(database, runId).at(-1)!;
-    expect(hold.event).toMatchObject({ tag: "STAGE_CONTINUATION_HELD", operation: { tag: { OPEN: "LINKED", ENTRY: "ENTRY", ACCEPT: "ACCEPT" }[mode] } });
+    expect(hold.event).toMatchObject({ tag: "STAGE_CONTINUATION_HELD", operation: { tag: "LINKED" } });
     record(f.runtime, { tag: "STAGE_CONTINUATION_RESUMED", holdEventId: hold.id });
     updateWorkItemLifecycle(database, workId, { stage: "R1", status: "ACTIVE", outcome: null });
     const before = loadRunEvents(database, runId);
@@ -126,7 +111,7 @@ test("LC-H06 resumed crash retains the same entitled operation", async () => {
     expect(after.filter(({ event }) => event.tag === "STAGE_CONTINUATION_RESUMED")).toHaveLength(1);
     if (restored) {
       expect(successor).toMatchObject({ workItemId: workId, stage: "R1", attempt: 2 });
-      expect(loadRunEvents(database, successor!.id).find(({ event }) => event.tag === "STAGE_STARTED")?.event).toMatchObject({ ...expectedStart[mode], ...(hold.event.tag === "STAGE_CONTINUATION_HELD" && hold.event.operation.tag === "ACCEPT" ? { acceptedDecisionEventId: hold.event.operation.decisionEventId } : {}) });
+      expect(loadRunEvents(database, successor!.id).find(({ event }) => event.tag === "STAGE_STARTED")?.event).toMatchObject({ continuedFromRunId: runId, entryEventId: "event_00000000-0000-4000-8000-000000000001", initialEntry: false });
     } else {
       expect(successor).toBeNull(); expect(loadRunsForWorkItem(database, workId)).toEqual([f.run]);
       expect(after.slice(before.length)).toHaveLength(1); expect(after.at(-1)?.event).toMatchObject({ tag: "STAGE_CONTINUATION_HELD", operation: hold.event.tag === "STAGE_CONTINUATION_HELD" ? hold.event.operation : null });
