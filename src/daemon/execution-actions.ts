@@ -22,14 +22,13 @@ import {
   executionTaskActionIsAdmitted,
   executionTaskIsEligible,
   isPostSignoffRole,
+  nextSignedTaskState,
 } from "../core/execution.ts";
 import { preSignoffResumeOwnerIsAdmitted, routeApprovalStale, transitionWorkItem } from "../core/lifecycle.ts";
 import { nonExecutionResumeIsAdmitted } from "../core/stage-admission.ts";
-import { newCandidateReviewEventId, nowIsoDateTime } from "../shell/runtime.ts";
 import {
   loadCandidateReviewEvents,
   loadTaskStatesForApproval,
-  storeCandidateReviewEvent,
   updateWorkItemLifecycle,
   withTransaction,
 } from "../shell/sqlite.ts";
@@ -44,6 +43,7 @@ import {
 import { currentApprovalForWorkItem } from "./authority";
 import { getWorkItem, staleAuthorityFailure, staleAuthorityOwnerForFailure } from "./authority.ts";
 import { createExecutionRun, prepareExecutionBinding } from "./execution.ts";
+import { appendReviewerAdmission } from "./qa-settlement.ts";
 import {
   executionAdmissionHasCapacity,
   latestRunForTask,
@@ -258,30 +258,20 @@ const resumeExecutionWorkItemUnlocked = async (
           prepared.context.contextHash,
           prepared.bind,
         );
-        if (
-          prepared.submissionId !== null &&
-          prepared.review.some(
-            (entry) =>
-              entry.event.tag === "REVIEW_STARTED" &&
-              entry.event.runId === latestRun.id &&
-              entry.event.submissionId === prepared.submissionId,
-          )
-        ) {
-          storeCandidateReviewEvent(runtime.database, {
-            id: newCandidateReviewEventId(),
-            approvalId: approval.id,
-            sequence: prepared.review.length + 1,
-            occurredAt: nowIsoDateTime(),
-            actor: null,
-            event: {
-              tag: "REVIEW_STARTED",
-              submissionId: prepared.submissionId,
-              runId: next.id,
-            },
-          });
-        }
       }
-      markTaskState(runtime, task.id, next === null ? "TODO" : "RUNNING");
+      markTaskState(runtime, task.id, nextSignedTaskState(task.state, { tag: "RESUME", successorRun: next !== null }));
+      if (
+        next !== null &&
+        prepared.submissionId !== null &&
+        prepared.review.some(
+          (entry) =>
+            entry.event.tag === "REVIEW_STARTED" &&
+            entry.event.runId === latestRun.id &&
+            entry.event.submissionId === prepared.submissionId,
+        )
+      ) {
+        appendReviewerAdmission(runtime, approval, prepared.review, prepared.submissionId, next);
+      }
       if (current.status === "BLOCKED")
         updateWorkItemLifecycle(
           runtime.database,

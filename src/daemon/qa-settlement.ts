@@ -13,6 +13,7 @@ import {
   type CandidateReviewEventId,
   type CandidateReviewEventPayload,
   CandidateReviewEventSchema,
+  type Run,
   type Sha256,
   type WorkItem,
   type WorkItemId,
@@ -21,6 +22,8 @@ import { transitionWorkItem, type WorkItemTransitionCause } from "../core/lifecy
 import { newCandidateReviewEventId, nowIsoDateTime } from "../shell/runtime.ts";
 import {
   blockExecutionTasksForApproval,
+  loadCandidateReviewEvents,
+  loadTaskStatesForApproval,
   storeCandidateReviewEvent,
   updateWorkItemLifecycle,
   withTransaction,
@@ -34,7 +37,7 @@ import {
   requireCurrentAcceptanceSignedMembership,
   requireHeldAcceptanceIdentity,
 } from "./candidate-proof.ts";
-import { listRunEvents } from "./run.ts";
+import { getRun, listRunEvents } from "./run.ts";
 import {
   type CoordinatorRuntime,
   rethrowUnprovedInfrastructureFailure,
@@ -47,6 +50,42 @@ import {
 type QaRefill = (runtime: CoordinatorRuntime) => boolean;
 
 type AcceptanceReanalysis = Extract<CandidateReviewEventPayload, { tag: "REANALYSIS_REQUESTED" }>;
+
+export const appendReviewerAdmission = (
+  runtime: CoordinatorRuntime,
+  approval: Approval,
+  history: readonly CandidateReviewEvent[],
+  submissionId: CandidateReviewEventId,
+  run: Run,
+): CandidateReviewEvent => {
+  if (
+    run.role !== "REVIEWER" ||
+    run.workItemId !== approval.workItemId ||
+    run.executionTaskId === null ||
+    !loadTaskStatesForApproval(runtime.database, approval.id).some(
+      ([id, state]) => id === run.executionTaskId && state === "RUNNING",
+    ) ||
+    canonicalJson(getRun(runtime, run.id)) !== canonicalJson(run) ||
+    canonicalJson(loadCandidateReviewEvents(runtime.database, approval.id)) !== canonicalJson(history) ||
+    history.some((entry, index) => entry.approvalId !== approval.id || entry.sequence !== index + 1) ||
+    !history.some(
+      (entry) =>
+        entry.id === submissionId && (entry.event.tag === "SUBMIT" || entry.event.tag === "QA_REVIEW_REQUESTED"),
+    ) ||
+    history.some((entry) => entry.event.tag === "REVIEW_STARTED" && entry.event.runId === run.id)
+  )
+    throw new TypeError("QA reviewer admission identity changed");
+  const event = CandidateReviewEventSchema.parse({
+    id: newCandidateReviewEventId(),
+    approvalId: approval.id,
+    sequence: history.length + 1,
+    occurredAt: nowIsoDateTime(),
+    actor: null,
+    event: { tag: "REVIEW_STARTED", submissionId, runId: run.id },
+  });
+  storeCandidateReviewEvent(runtime.database, event);
+  return event;
+};
 
 // The only retained human QA action: an actual unrecoverable proof loss or a
 // complete unresolved no-op finding set. No REPORT, SUBMIT, RETEST_FAILED,

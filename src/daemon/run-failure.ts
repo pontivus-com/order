@@ -1,4 +1,5 @@
 import type { EvidenceRef, Run, RunEvent, RunEventPayload, RunId } from "../core/contracts.ts";
+import { nextSignedRunSettlement } from "../core/execution.ts";
 import { productiveInvocationFailureClassification } from "../shell/opencode.ts";
 import { type ProviderTurnFailureDetail, providerFailureDetailText } from "../shell/opencode-turn.ts";
 import { nowIsoDateTime } from "../shell/runtime.ts";
@@ -73,10 +74,12 @@ export const persistRunFailure = (runtime: CoordinatorRuntime, runId: RunId, pay
         };
   validatePayloadEvidence(runtime, runId, persistedPayload);
   appendRunEvent(runtime, runId, persistedPayload);
+  const classification =
+    persistedPayload.tag === "PROVIDER_FAILED" ? "PROVIDER_FAILURE" : persistedPayload.classification;
   return updateRun(runtime, runId, {
-    status: "FAILED",
-    terminalClassification:
-      persistedPayload.tag === "PROVIDER_FAILED" ? "PROVIDER_FAILURE" : persistedPayload.classification,
+    ...(current.role === "STAGE"
+      ? { status: "FAILED" as const, terminalClassification: classification }
+      : nextSignedRunSettlement(current, { tag: "OPERATIONAL_FAILURE", classification })),
     endedAt: nowIsoDateTime(),
   });
 };

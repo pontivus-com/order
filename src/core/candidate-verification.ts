@@ -18,7 +18,7 @@ import {
   type UpstreamReturnStage,
   type WorkItem,
 } from "./contracts.ts";
-import { qaReviewAssessmentsAreAdmitted } from "./execution.ts";
+import { aggregateTaskCompletion, qaReviewAssessmentsAreAdmitted } from "./execution.ts";
 
 // P6 §38.1 — exact successful proof and historical candidate reconstruction.
 // No shell, provider, clock or digest computation is part of these decisions.
@@ -946,13 +946,11 @@ export const terminalExecutionMembers = (
   history: readonly CandidateReviewEvent[],
 ): CandidateMembers => {
   const signedTasks = tasks.filter((task) => task.approvalId === approval.id);
-  if (
-    signedTasks.length === 0 ||
-    signedTasks.some((task) => task.state !== "CANDIDATE_DONE" && task.state !== "ALREADY_SATISFIED")
-  ) {
+  const completion = aggregateTaskCompletion(signedTasks);
+  if (!completion.complete) {
     throw new TypeError("terminal execution requires successful signed tasks");
   }
-  const allNoOp = signedTasks.every((task) => task.state === "ALREADY_SATISFIED");
+  const allNoOp = completion.outcome === "ALREADY_SATISFIED";
   let members: CandidateMembers;
   if (history.length === 0) {
     members = originalExecutionMembers(approval, signedTasks, runs, events, history);

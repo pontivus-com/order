@@ -20,6 +20,8 @@ import type {
 } from "../core/contracts.ts";
 import {
   builderCheckpointRequestForTurn,
+  nextSignedRunSettlement,
+  nextSignedTaskState,
   reviewerProviderTurnIsAdmitted,
   semanticRepairIsAllowed,
 } from "../core/execution.ts";
@@ -632,11 +634,10 @@ export const executeMutatingRun = async (
         confirmTerminalTurn();
         persistProviderEvents(runtime, getRun(runtime, run.id), terminalBatch);
         updateRun(runtime, run.id, {
-          status: "BLOCKED",
-          terminalClassification: "PRECONDITION_FAILED",
+          ...nextSignedRunSettlement(getRun(runtime, run.id), { tag: "PROOF_BLOCK" }),
           endedAt: nowIsoDateTime(),
         });
-        markTaskState(runtime, task.id, "BLOCKED");
+        markTaskState(runtime, task.id, nextSignedTaskState(task.state, { tag: "BLOCK" }));
         applyExecutionBlockDecision(runtime, approval, plan);
       });
       return;
@@ -667,11 +668,10 @@ export const executeMutatingRun = async (
         confirmTerminalTurn();
         persistProviderEvents(runtime, getRun(runtime, run.id), terminalBatch);
         updateRun(runtime, run.id, {
-          status: "COMPLETED",
-          terminalClassification: "ALREADY_SATISFIED",
+          ...nextSignedRunSettlement(getRun(runtime, run.id), { tag: "NO_OP" }),
           endedAt: nowIsoDateTime(),
         });
-        markTaskState(runtime, task.id, "ALREADY_SATISFIED");
+        markTaskState(runtime, task.id, nextSignedTaskState(task.state, { tag: "NO_OP" }));
         completeExecutionAggregate(runtime, approval, plan, getRun(runtime, run.id));
         return true;
       });
@@ -773,8 +773,11 @@ export const reviewFailureReaction = async (
     confirmTurn?.();
     const persisted = persistProviderEvents(runtime, getRun(runtime, run.id), [...preceding, failure]);
     updateRun(runtime, run.id, {
-      status: canRepair ? "FAILED" : "BLOCKED",
-      terminalClassification: classification,
+      ...nextSignedRunSettlement(getRun(runtime, run.id), {
+        tag: "VALIDATION_FAILURE",
+        classification,
+        repairable: canRepair,
+      }),
       endedAt: nowIsoDateTime(),
     });
     if (route !== null) {
@@ -794,8 +797,10 @@ export const reviewFailureReaction = async (
     }
     if (!canRepair) {
       if (plan === null) throw new TypeError("missing signed PLAN for execution block");
-      markTaskState(runtime, task.id, "BLOCKED");
+      markTaskState(runtime, task.id, nextSignedTaskState(task.state, { tag: "BLOCK" }));
       applyExecutionBlockDecision(runtime, approval, plan);
+    } else {
+      nextSignedTaskState(task.state, { tag: "REPAIRABLE_FAILURE" });
     }
     return false;
   });
@@ -1122,11 +1127,10 @@ export const executeReviewerRun = async (
       validationEventIds: ordered,
     });
     updateRun(runtime, run.id, {
-      status: "COMPLETED",
-      terminalClassification: "CANDIDATE_DONE",
+      ...nextSignedRunSettlement(getRun(runtime, run.id), { tag: "CANDIDATE_COMPLETE" }),
       endedAt: nowIsoDateTime(),
     });
-    markTaskState(runtime, task.id, "CANDIDATE_DONE");
+    markTaskState(runtime, task.id, nextSignedTaskState(task.state, { tag: "CANDIDATE_COMPLETE" }));
     completeExecutionAggregate(runtime, approval, plan, getRun(runtime, run.id), member);
     return true;
   });

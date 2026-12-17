@@ -43,7 +43,11 @@ import {
   WorkItemSourcePathSchema,
   type WorkStage,
 } from "../core/contracts.ts";
-import { admitSignedTaskBlockForSchema, parseSignedTaskBlockFromPlan } from "../core/execution.ts";
+import {
+  admitSignedTaskBlockForSchema,
+  parseSignedTaskBlockFromPlan,
+  successfulTaskStates,
+} from "../core/execution.ts";
 import { workItemSourcePathForId } from "../core/work-item-source.ts";
 import { ensureSupportedStateRoot, settleStateRootCustody, sha256, statePaths } from "./runtime.ts";
 
@@ -1121,11 +1125,12 @@ export const setExecutionTaskState = (
 };
 
 export const blockExecutionTasksForApproval = (database: Database, approvalId: ApprovalId): void => {
+  const preserved = [...successfulTaskStates];
   database
     .query(
-      "UPDATE executionTasks SET state='BLOCKED' WHERE approvalId=?1 AND state NOT IN ('CANDIDATE_DONE','ALREADY_SATISFIED');",
+      `UPDATE executionTasks SET state='BLOCKED' WHERE approvalId=?1 AND state NOT IN (${preserved.map((_, index) => `?${index + 2}`).join(",")});`,
     )
-    .run(ApprovalIdSchema.parse(approvalId));
+    .run(ApprovalIdSchema.parse(approvalId), ...preserved);
 };
 
 export const loadRunningExecutionTaskLinks = (

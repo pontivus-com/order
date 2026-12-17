@@ -1,6 +1,7 @@
 import { candidateSubmissionEvents } from "../core/candidate-verification.ts";
 import { canonicalJson } from "../core/canonical.ts";
 import type { Approval, ExecutionTask, Run, RunEvent, RunEventId, RunId } from "../core/contracts.ts";
+import { nextSignedRunSettlement } from "../core/execution.ts";
 import type { CandidateCapture } from "../shell/candidate-workspace";
 import { captureCandidate } from "../shell/candidate-workspace.ts";
 import { proveRepositoryRoot, resolveHeadCommit } from "../shell/repository.ts";
@@ -165,7 +166,7 @@ export const publishCandidate = (runtime: CoordinatorRuntime, run: Run, capture:
       changedPaths: capture.changedPaths,
     });
     updateRun(runtime, run.id, {
-      status: "COMPLETED",
+      ...nextSignedRunSettlement(getRun(runtime, run.id), { tag: "BUILDER_CANDIDATE" }),
       providerSessionId: null,
       endedAt: nowIsoDateTime(),
     });

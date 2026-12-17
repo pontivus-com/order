@@ -16,6 +16,8 @@ import {
   type RunEventPayload,
   type RunId,
   type RunRole,
+  type RunStatus,
+  type RunTerminalClassification,
   type Sha256,
   type SignedTaskBlock,
   SignedTaskBlockSchema,
@@ -25,7 +27,7 @@ import {
   type WorkOutcome,
 } from "./contracts.ts";
 
-export const successfulTaskStates = new Set<ExecutionTaskState>(["CANDIDATE_DONE", "ALREADY_SATISFIED"]);
+export const successfulTaskStates: ReadonlySet<ExecutionTaskState> = new Set(["CANDIDATE_DONE", "ALREADY_SATISFIED"]);
 
 // A signed post-signoff Approval may execute several independent tasks, but
 // admission is bounded. Persisted RUNNING tasks and transient unsettled drives
@@ -85,6 +87,87 @@ export const materializeExecutionTasks = (
 
 export const dependencyIsSatisfied = (state: ExecutionTaskState): boolean => successfulTaskStates.has(state);
 
+export type SignedTaskTransitionCause =
+  | Readonly<{ tag: "ADMIT" | "QA_ADMIT" | "NO_OP" | "CANDIDATE_COMPLETE" | "BLOCK" | "REPAIRABLE_FAILURE" }>
+  | Readonly<{ tag: "RESUME"; successorRun: boolean }>;
+
+export const nextSignedTaskState = (
+  state: ExecutionTaskState,
+  cause: SignedTaskTransitionCause,
+): ExecutionTaskState => {
+  switch (cause.tag) {
+    case "ADMIT":
+      if (state === "TODO") return "RUNNING";
+      break;
+    case "QA_ADMIT":
+      if (state === "CANDIDATE_DONE") return "RUNNING";
+      break;
+    case "NO_OP":
+      if (state === "RUNNING") return "ALREADY_SATISFIED";
+      break;
+    case "CANDIDATE_COMPLETE":
+      if (state === "RUNNING") return "CANDIDATE_DONE";
+      break;
+    case "BLOCK":
+      if (!dependencyIsSatisfied(state)) return "BLOCKED";
+      break;
+    case "REPAIRABLE_FAILURE":
+      if (state === "RUNNING") return state;
+      break;
+    case "RESUME":
+      if (state === "BLOCKED") return cause.successorRun ? "RUNNING" : "TODO";
+  }
+  throw new TypeError(`signed task transition ${state}/${cause.tag} is not admitted`);
+};
+
+export type SignedRunTransitionCause =
+  | Readonly<{
+      tag:
+        | "BUILDER_CANDIDATE"
+        | "NO_OP"
+        | "CANDIDATE_COMPLETE"
+        | "PROOF_BLOCK"
+        | "INTERRUPTED"
+        | "CANCEL"
+        | "UPSTREAM_RETURN";
+    }>
+  | Readonly<{
+      tag: "VALIDATION_FAILURE";
+      classification: Extract<RunEventPayload, { tag: "VALIDATION_FAILED" }>["classification"];
+      repairable: boolean;
+    }>
+  | Readonly<{ tag: "OPERATIONAL_FAILURE"; classification: RunTerminalClassification }>;
+
+export const nextSignedRunSettlement = (
+  run: Pick<Run, "role" | "status">,
+  cause: SignedRunTransitionCause,
+): Readonly<{ status: RunStatus; terminalClassification: RunTerminalClassification | null }> => {
+  if (run.role === "STAGE" || run.status !== "RUNNING")
+    throw new TypeError("signed Run transition requires a running post-signoff Run");
+  switch (cause.tag) {
+    case "BUILDER_CANDIDATE":
+      if (run.role !== "BUILDER") throw new TypeError("only BUILDER may settle a captured builder candidate");
+      return { status: "COMPLETED", terminalClassification: null };
+    case "NO_OP":
+      if (run.role !== "BUILDER") throw new TypeError("only BUILDER may settle a signed no-op");
+      return { status: "COMPLETED", terminalClassification: "ALREADY_SATISFIED" };
+    case "CANDIDATE_COMPLETE":
+      if (run.role !== "REVIEWER") throw new TypeError("only REVIEWER may complete a signed candidate");
+      return { status: "COMPLETED", terminalClassification: "CANDIDATE_DONE" };
+    case "PROOF_BLOCK":
+      return { status: "BLOCKED", terminalClassification: "PRECONDITION_FAILED" };
+    case "VALIDATION_FAILURE":
+      return { status: cause.repairable ? "FAILED" : "BLOCKED", terminalClassification: cause.classification };
+    case "OPERATIONAL_FAILURE":
+      return { status: "FAILED", terminalClassification: cause.classification };
+    case "INTERRUPTED":
+      return { status: "FAILED", terminalClassification: "COORDINATOR_INTERRUPTED" };
+    case "CANCEL":
+    case "UPSTREAM_RETURN":
+      return { status: "CANCELLED", terminalClassification: null };
+  }
+};
+
 export const executionTaskIsEligible = (task: ExecutionTask, tasks: readonly ExecutionTask[]): boolean => {
   if (task.state !== "TODO") return false;
   const byId = new Map(tasks.map((candidate) => [candidate.id, candidate] as const));
@@ -95,7 +178,7 @@ export const executionTaskIsEligible = (task: ExecutionTask, tasks: readonly Exe
 };
 
 export const aggregateTaskCompletion = (
-  tasks: readonly ExecutionTask[],
+  tasks: readonly Pick<ExecutionTask, "state">[],
 ): Readonly<{ complete: boolean; outcome: WorkOutcome | null }> => {
   if (tasks.length === 0 || !tasks.every((task) => dependencyIsSatisfied(task.state))) {
     return { complete: false, outcome: null };
@@ -359,8 +442,7 @@ export const executionResumeIsAllowed = (
 export const executionAggregateIsBlocked = (tasks: readonly ExecutionTask[]): boolean => {
   if (!tasks.some((task) => task.state === "BLOCKED")) return false;
   if (tasks.some((task) => task.state === "RUNNING")) return false;
-  const satisfied = new Set(tasks.filter((task) => dependencyIsSatisfied(task.state)).map((task) => task.id));
-  return !tasks.some((task) => task.state === "TODO" && task.dependsOn.every((id) => satisfied.has(id)));
+  return !tasks.some((task) => executionTaskIsEligible(task, tasks));
 };
 
 // Resolve the blocker class of the selected task from its own controlling Run

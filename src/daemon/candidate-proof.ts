@@ -24,7 +24,7 @@ import {
   type WorkItemId,
 } from "../core/contracts.ts";
 import { discardCandidateTestCopy, prepareCandidateTestCopy as replayTestCopy } from "../shell/candidate-workspace.ts";
-import { criterionProofIsAdmitted } from "../core/execution.ts";
+import { aggregateTaskCompletion, criterionProofIsAdmitted } from "../core/execution.ts";
 import { routeApprovalStale } from "../core/lifecycle.ts";
 import { sha256Text } from "../shell/runtime.ts";
 import { loadCandidateReviewEvents } from "../shell/sqlite.ts";
@@ -87,11 +87,7 @@ export const requireCurrentAcceptanceIdentity = (
       runs,
     );
     const rows = taskRowsForApproval(runtime, approvalId);
-    if (
-      rows.length === 0 ||
-      rows.some((value) => value.state !== "CANDIDATE_DONE" && value.state !== "ALREADY_SATISFIED")
-    )
-      throw new TypeError("held Acceptance signed task state is incoherent");
+    if (!aggregateTaskCompletion(rows).complete) throw new TypeError("held Acceptance signed task state is incoherent");
     return { workItem, approval, history: held, runs, rows };
   }
   const { history: current } = admitCurrentAcceptanceIdentity(
@@ -103,10 +99,7 @@ export const requireCurrentAcceptanceIdentity = (
     runs,
   );
   const rows = taskRowsForApproval(runtime, approvalId);
-  if (
-    rows.length === 0 ||
-    rows.some((value) => value.state !== "CANDIDATE_DONE" && value.state !== "ALREADY_SATISFIED")
-  ) {
+  if (!aggregateTaskCompletion(rows).complete) {
     throw new TypeError("current Acceptance task state is incoherent");
   }
   return { workItem, approval, history: current, runs, rows };

@@ -15,25 +15,24 @@ import {
   type WorkItem,
   type WorkItemId,
 } from "../core/contracts.ts";
-import { executionTaskActionIsAdmitted } from "../core/execution";
 import {
   entitledExecutionContinuation,
   executionBlockerResolved,
   executionRecoveryBudgetIsExhausted,
   executionTaskIsEligible,
   isPostSignoffRole,
+  nextSignedTaskState,
 } from "../core/execution.ts";
 import { transitionWorkItem } from "../core/lifecycle.ts";
 import { workItemKindForSchema } from "../core/work-item-source.ts";
 import { readAgentInstructionsState } from "../shell/agent-instructions-config.ts";
-import { newCandidateReviewEventId, newRunId, nowIsoDateTime, sha256Text } from "../shell/runtime.ts";
+import { newRunId, nowIsoDateTime, sha256Text } from "../shell/runtime.ts";
 import {
   loadApprovals,
   loadCandidateReviewEvents,
   loadExecutionTaskOwners,
   loadTaskStatesForApproval,
   reconstructExecutionTask,
-  storeCandidateReviewEvent,
   updateWorkItemLifecycle,
   withTransaction,
 } from "../shell/sqlite.ts";
@@ -47,6 +46,7 @@ import {
   verifyApprovalClosureBytes,
   verifyInitialSignedTaskSpecification,
 } from "./approval-authority.ts";
+import { appendReviewerAdmission } from "./qa-settlement.ts";
 import type { ResolvedContext } from "./authority";
 import { currentApprovalForWorkItem, getWorkItem, staleAuthorityOwnerForFailure } from "./authority.ts";
 import {
@@ -335,7 +335,7 @@ export const continuationForRunningTask = async (
           return true;
         }
         if (plan === null) throw new TypeError("missing signed PLAN for continuation block");
-        markTaskState(runtime, task.id, "BLOCKED");
+        markTaskState(runtime, task.id, nextSignedTaskState(task.state, { tag: "BLOCK" }));
         applyExecutionBlockDecision(runtime, approval, plan);
         return false;
       });
@@ -368,14 +368,7 @@ export const continuationForRunningTask = async (
         bind,
       );
       if (replacesDirect && submissionId !== null) {
-        storeCandidateReviewEvent(runtime.database, {
-          id: newCandidateReviewEventId(),
-          approvalId: approval.id,
-          sequence: currentReview.length + 1,
-          occurredAt: nowIsoDateTime(),
-          actor: null,
-          event: { tag: "REVIEW_STARTED", submissionId, runId: next.id },
-        });
+        appendReviewerAdmission(runtime, approval, currentReview, submissionId, next);
       }
       return next;
     });
@@ -398,7 +391,7 @@ export const continuationForRunningTask = async (
     const plan = await signedPlanBytes(runtime, approval);
     withTransaction(runtime.database, () => {
       if (!continuationOwnerIsCurrent()) return;
-      markTaskState(runtime, task.id, "BLOCKED");
+      markTaskState(runtime, task.id, nextSignedTaskState(task.state, { tag: "BLOCK" }));
       applyExecutionBlockDecision(runtime, approval, plan);
     });
     return null;
@@ -408,98 +401,6 @@ export const continuationForRunningTask = async (
     throw new TypeError("RUNNING ExecutionTask has no deterministic continuation");
   }
   return null;
-};
-
-export const startExactExecutionTask = async (
-  runtime: CoordinatorRuntime,
-  workItemId: WorkItemId,
-  executionTaskId: ExecutionTaskId,
-): Promise<
-  Readonly<{
-    workItem: WorkItem;
-    approval: Approval;
-    task: ExecutionTask;
-    run: Run;
-  }>
-> => {
-  const workItem = getWorkItem(runtime, workItemId);
-  if (workItem.stage !== "EXECUTION" || workItem.status !== "ACTIVE") {
-    throw new TypeError("manual execution start requires EXECUTION / ACTIVE WorkItem");
-  }
-
-  const approval = currentApprovalForWorkItem(runtime, workItem.id);
-  if (approval === null) {
-    throw new TypeError("manual execution start requires current Approval");
-  }
-  const tasks = await canonicalTasksForApproval(runtime, approval);
-  const task = tasks.find((candidate) => candidate.id === executionTaskId);
-  if (task === undefined) {
-    throw new TypeError("execution task does not belong to current Approval");
-  }
-
-  if (!executionTaskIsEligible(task, tasks)) {
-    throw new TypeError("execution task is not currently eligible");
-  }
-  if (!executionTaskActionIsAdmitted(workItem, task, "START", null, activeExecutionRun(runtime, task.id) !== null)) {
-    throw new TypeError("execution task already has an active Run");
-  }
-  if (!(await currentMaterialFresh(runtime, approval))) {
-    throw new TypeError("current Approval material is stale");
-  }
-
-  await verifyInitialSignedTaskSpecification(runtime, approval, task);
-  const context = await approvalContext(runtime, approval, task, "BUILDER");
-  const bind = await prepareExecutionBinding(runtime, workItem, task, approval, "BUILDER", false, "START");
-  const run = withTransaction(runtime.database, () => {
-    const currentWorkItem = getWorkItem(runtime, workItem.id);
-    if (currentWorkItem.stage !== "EXECUTION" || currentWorkItem.status !== "ACTIVE") {
-      throw new TypeError("WorkItem changed before manual execution start");
-    }
-    const currentApproval = currentApprovalForWorkItem(runtime, workItem.id);
-    if (currentApproval?.id !== approval.id) {
-      throw new TypeError("Approval changed before manual execution start");
-    }
-    const currentTaskState = loadTaskStatesForApproval(runtime.database, approval.id).find(
-      ([id]) => id === task.id,
-    )?.[1];
-    if (
-      currentTaskState !== task.state ||
-      !executionTaskActionIsAdmitted(
-        currentWorkItem,
-        task,
-        "START",
-        null,
-        activeExecutionRun(runtime, task.id) !== null,
-      )
-    ) {
-      throw new TypeError("execution task changed before manual execution start");
-    }
-    if (
-      !executionAdmissionHasCapacity(runtime) ||
-      runtime.executionDrives.has(task.id) ||
-      activeExecutionRun(runtime, task.id) !== null
-    ) {
-      throw new TypeError("execution task lost admission capacity");
-    }
-    markTaskState(runtime, task.id, "RUNNING");
-    return createExecutionRun(
-      runtime,
-      currentWorkItem,
-      { ...task, state: "RUNNING" },
-      approval,
-      "BUILDER",
-      null,
-      context.contextHash,
-      bind,
-    );
-  });
-
-  return {
-    workItem,
-    approval,
-    task: { ...task, state: "RUNNING" },
-    run,
-  };
 };
 
 export const executePostSignoffRun = async (
@@ -781,31 +682,25 @@ export const startEligibleTask = async (
             activeExecutionRun(runtime, task.id) !== null
           )
             throw new TypeError("queued QA identity or execution capacity changed");
-          markTaskState(runtime, task.id, "RUNNING");
+          const state = nextSignedTaskState(task.state, { tag: "QA_ADMIT" });
+          markTaskState(runtime, task.id, state);
           const run = createExecutionRun(
             runtime,
             current.workItem,
-            { ...task, state: "RUNNING" },
+            { ...task, state },
             approval,
             "REVIEWER",
             member[1],
             context.contextHash,
             bind,
           );
-          storeCandidateReviewEvent(runtime.database, {
-            id: newCandidateReviewEventId(),
-            approvalId: approval.id,
-            sequence: history.length + 1,
-            occurredAt: nowIsoDateTime(),
-            actor: null,
-            event: { tag: "REVIEW_STARTED", submissionId: queuedId, runId: run.id },
-          });
+          appendReviewerAdmission(runtime, approval, history, queuedId, run);
           const updated = transitionWorkItem(current.workItem, { tag: "QA_REVIEW_STARTED" });
           updateWorkItemLifecycle(runtime.database, workItem.id, updated);
           return {
             workItem: { ...current.workItem, ...updated },
             approval,
-            task: { ...task, state: "RUNNING" as const },
+            task: { ...task, state },
             run,
           };
         });
@@ -866,11 +761,12 @@ export const startEligibleTask = async (
           ) {
             throw new TypeError("execution task lost admission capacity");
           }
-          markTaskState(runtime, task.id, "RUNNING");
+          const state = nextSignedTaskState(task.state, { tag: "ADMIT" });
+          markTaskState(runtime, task.id, state);
           return createExecutionRun(
             runtime,
             workItem,
-            { ...task, state: "RUNNING" },
+            { ...task, state },
             approval,
             "BUILDER",
             null,
@@ -878,7 +774,7 @@ export const startEligibleTask = async (
             bind,
           );
         });
-        return { workItem, approval, task: { ...task, state: "RUNNING" as const }, run };
+        return { workItem, approval, task: { ...task, state: nextSignedTaskState(task.state, { tag: "ADMIT" }) }, run };
       }
       return null;
     });

@@ -22,6 +22,7 @@ import type {
   WorkItemDecision,
   WorkStage,
 } from "./contracts.ts";
+import { executionAggregateIsBlocked, executionTaskIsEligible } from "./execution.ts";
 import {
   earliestStage,
   preSignoffResumeOwnerIsAdmitted,
@@ -257,9 +258,6 @@ export const latestApprovalTasks = (tasks: readonly ExecutionTask[]): readonly E
   return approval === undefined ? [] : tasks.filter((task) => task.approvalId === approval);
 };
 export const deriveExecutionOwner = (tasks: readonly ExecutionTask[], runs: readonly Run[]): ExecutionOwner => {
-  const blocked = tasks.find((task) => task.state === "BLOCKED");
-  if (blocked !== undefined) return { tag: "BLOCKED_TASK", taskId: blocked.id };
-
   const running = tasks.find((task) => task.state === "RUNNING");
   if (running !== undefined) return { tag: "CURRENT_TASK", taskId: running.id };
 
@@ -277,25 +275,15 @@ export const deriveExecutionOwner = (tasks: readonly ExecutionTask[], runs: read
     return { tag: "CURRENT_TASK", taskId: activeTaskId };
   }
 
-  const successfulTaskIds = new Set(
-    tasks
-      .filter((task) => task.state === "CANDIDATE_DONE" || task.state === "ALREADY_SATISFIED")
-      .map((task) => task.id),
-  );
-  const eligible = tasks.find(
-    (task) => task.state === "TODO" && task.dependsOn.every((dependencyId) => successfulTaskIds.has(dependencyId)),
-  );
-  return eligible === undefined ? { tag: "NONE" } : { tag: "CURRENT_TASK", taskId: eligible.id };
+  const eligible = tasks.find((task) => executionTaskIsEligible(task, tasks));
+  if (eligible !== undefined) return { tag: "CURRENT_TASK", taskId: eligible.id };
+  const blocked = tasks.find((task) => task.state === "BLOCKED");
+  return blocked === undefined ? { tag: "NONE" } : { tag: "BLOCKED_TASK", taskId: blocked.id };
 };
 export const deriveExecutionTaskStates = (
   tasks: readonly ExecutionTask[],
   runs: readonly Run[],
 ): readonly ExecutionTaskStateObservation[] => {
-  const satisfied = new Set<ExecutionTaskId>(
-    tasks
-      .filter((task) => task.state === "CANDIDATE_DONE" || task.state === "ALREADY_SATISFIED")
-      .map((task) => task.id),
-  );
   return tasks.map((task) => {
     const taskRuns = executionTaskRuns(task.id, runs);
     const activeRun = taskRuns.find((run) => run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT") ?? null;
@@ -316,7 +304,7 @@ export const deriveExecutionTaskStates = (
           ? ({ ...observation, tag: "RUNNING_BETWEEN_ROLES" } as const)
           : ({ ...observation, tag: "RUNNING_WITH_ACTIVE_RUN" } as const);
       case "TODO":
-        return task.dependsOn.every((dependencyId) => satisfied.has(dependencyId))
+        return executionTaskIsEligible(task, tasks)
           ? ({ ...observation, tag: "ELIGIBLE_TODO" } as const)
           : ({ ...observation, tag: "DEPENDENCY_WAITING" } as const);
     }
@@ -576,18 +564,8 @@ export const deriveObservationCoherence = (
     if (state.tag === "RUNNING_BETWEEN_ROLES" && state.latestRunId === null) return "CONVERGING";
   }
   if (workItem.stage === "EXECUTION") {
-    const blocked = taskStates.some((state) => state.tag === "BLOCKED");
-    const progressing = taskStates.some(
-      (state) =>
-        state.tag === "RUNNING_WITH_ACTIVE_RUN" ||
-        state.tag === "RUNNING_BETWEEN_ROLES" ||
-        state.tag === "ELIGIBLE_TODO",
-    );
-    if (
-      (workItem.status === "BLOCKED" && (!blocked || progressing)) ||
-      (workItem.status === "ACTIVE" && blocked && !progressing)
-    )
-      return "CONVERGING";
+    const blocked = executionAggregateIsBlocked(tasks);
+    if ((workItem.status === "BLOCKED" && !blocked) || (workItem.status === "ACTIVE" && blocked)) return "CONVERGING";
   }
 
   return "COHERENT";
@@ -614,7 +592,7 @@ export const deriveCurrentAttention = (
   // required question precedes a pending draft; a processing turn with a
   // retained draft remains PROCESSING until its exact final result settles.
   if (input.workItem.stage === "AWAITING_ACCEPTANCE" && input.currentness.tag === "STALE") return "STALE_AUTHORITY";
-  if (input.workItem.status === "BLOCKED" || input.executionOwner.tag === "BLOCKED_TASK") return "BLOCKER";
+  if (input.workItem.status === "BLOCKED") return "BLOCKER";
   if (input.currentness.tag === "STALE") return "STALE_AUTHORITY";
   if (input.workItem.stage !== "AWAITING_ACCEPTANCE") {
     if (input.proposal.tag === "ADOPTION_IN_PROGRESS") return "PROPOSAL_ADOPTION";

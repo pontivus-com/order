@@ -1,5 +1,5 @@
 import type { Run, RunId } from "../core/contracts.ts";
-import { executionTaskActionIsAdmitted } from "../core/execution.ts";
+import { executionTaskActionIsAdmitted, nextSignedRunSettlement, nextSignedTaskState } from "../core/execution.ts";
 import {
   type AdmittedDraftStage,
   type DraftHeadInput,
@@ -66,20 +66,24 @@ const cancelRunUnlocked = async (runtime: CoordinatorRuntime, runId: RunId): Pro
     }
     if (current.executionTaskId !== null) {
       const owner = getWorkItem(runtime, current.workItemId);
+      const taskState =
+        approval === null
+          ? undefined
+          : loadTaskStatesForApproval(runtime.database, approval.id).find(
+              ([id]) => id === current.executionTaskId,
+            )?.[1];
       if (
         approval === null ||
         plan === null ||
         currentApprovalForWorkItem(runtime, owner.id)?.id !== approval.id ||
         latestRunForTask(runtime, current.executionTaskId)?.id !== current.id ||
         !runtime.executionDrives.has(current.executionTaskId) ||
-        !loadTaskStatesForApproval(runtime.database, approval.id).some(
-          ([id, state]) =>
-            id === current.executionTaskId && executionTaskActionIsAdmitted(owner, { state }, "CANCEL", current, true),
-        )
+        taskState === undefined ||
+        !executionTaskActionIsAdmitted(owner, { state: taskState }, "CANCEL", current, true)
       ) {
         throw new TypeError("execution cancellation owner changed before Cancel commit");
       }
-      markTaskState(runtime, current.executionTaskId, "BLOCKED");
+      markTaskState(runtime, current.executionTaskId, nextSignedTaskState(taskState, { tag: "BLOCK" }));
       applyExecutionBlockDecision(runtime, approval, plan);
     }
     // A lawful Cancel discards the exact current unaccepted head in the same
@@ -90,7 +94,9 @@ const cancelRunUnlocked = async (runtime: CoordinatorRuntime, runId: RunId): Pro
       if (pending !== null) recordPendingProposalRejection(runtime, pending.proposal);
     }
     return updateRun(runtime, current.id, {
-      status: current.role === "STAGE" ? nextStageRunStatus(current, { tag: "RETIRE" }) : "CANCELLED",
+      ...(current.role === "STAGE"
+        ? { status: nextStageRunStatus(current, { tag: "RETIRE" }) }
+        : nextSignedRunSettlement(current, { tag: "CANCEL" })),
       endedAt: nowIsoDateTime(),
       providerSessionId: null,
     });

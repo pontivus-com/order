@@ -22,7 +22,13 @@ import {
   type RunRole,
   type WorkItemId,
 } from "../core/contracts.ts";
-import { aggregateTaskCompletion, decideOperationalRecovery, executionAggregateIsBlocked } from "../core/execution.ts";
+import {
+  aggregateTaskCompletion,
+  decideOperationalRecovery,
+  executionAggregateIsBlocked,
+  nextSignedRunSettlement,
+  nextSignedTaskState,
+} from "../core/execution.ts";
 import { transitionWorkItem } from "../core/lifecycle";
 import { newCandidateReviewEventId, nowIsoDateTime, sha256Text } from "../shell/runtime.ts";
 import {
@@ -194,8 +200,7 @@ export const blockOldApprovalAndReturn = (
       (sibling.status === "RUNNING" || sibling.status === "WAITING_FOR_INPUT")
     ) {
       updateRun(runtime, sibling.id, {
-        status: "CANCELLED",
-        terminalClassification: null,
+        ...nextSignedRunSettlement(sibling, { tag: "UPSTREAM_RETURN" }),
         providerSessionId: null,
         endedAt: nowIsoDateTime(),
       });
@@ -249,8 +254,7 @@ export const recoverInterruptedExecutionRun = async (
     if (listRunEvents(runtime, run.id).some((value) => value.event.tag === "CANDIDATE_STATE_RECORDED"))
       throw new TypeError("active interrupted Run already contains a candidate publication");
     updateRun(runtime, run.id, {
-      status: "FAILED",
-      terminalClassification: "COORDINATOR_INTERRUPTED",
+      ...nextSignedRunSettlement(getRun(runtime, run.id), { tag: "INTERRUPTED" }),
       endedAt: nowIsoDateTime(),
       providerSessionId: null,
     });
@@ -261,8 +265,10 @@ export const recoverInterruptedExecutionRun = async (
         triggerEventId: run.triggerEventId,
       }) === "BLOCK"
     ) {
-      markTaskState(runtime, task.id, "BLOCKED");
+      markTaskState(runtime, task.id, nextSignedTaskState(task.state, { tag: "BLOCK" }));
       applyExecutionBlockDecision(runtime, approval, plan);
+    } else {
+      nextSignedTaskState(task.state, { tag: "REPAIRABLE_FAILURE" });
     }
   });
 };
@@ -297,8 +303,10 @@ export const settleExecutionRunFailure = async (
         triggerEventId: run.triggerEventId,
       }) === "BLOCK"
     ) {
-      markTaskState(runtime, task.id, "BLOCKED");
+      markTaskState(runtime, task.id, nextSignedTaskState(task.state, { tag: "BLOCK" }));
       applyExecutionBlockDecision(runtime, approval, plan);
+    } else {
+      nextSignedTaskState(task.state, { tag: "REPAIRABLE_FAILURE" });
     }
   });
 };
