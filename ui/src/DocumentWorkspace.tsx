@@ -8,7 +8,7 @@ import {
   type WorkItemSchemaCatalogEntry,
 } from "../../src/core/contracts.ts";
 import { admitSignedTaskBlockForSchema, parseSignedTaskBlockFromPlan } from "../../src/core/execution.ts";
-import { artifactDirectEditIsAllowed } from "../../src/core/lifecycle.ts";
+import { artifactDirectEditIsAllowed, artifactReturnOwner } from "../../src/core/lifecycle.ts";
 import type { SettledStageWriteFence } from "../../src/core/stage-admission";
 import type { MaterialPresentationState } from "../../src/core/workflow-observation";
 import {
@@ -29,7 +29,11 @@ import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { WorkbenchStatus, type WorkbenchStatusTone } from "./primitives/WorkbenchStatus.tsx";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
-import { lifecycleArtifactLabel, materialPresentationStateLabel } from "./workbench-presentation.ts";
+import {
+  lifecycleArtifactLabel,
+  materialPresentationStateLabel,
+  workflowPresentation,
+} from "./workbench-presentation.ts";
 
 // The accepted-save toast is document-local and out of flow: its anchor and
 // overlay positions use inline geometry so the source body never shifts when
@@ -265,7 +269,7 @@ export const SourceDocumentMaterial = ({
               saveConsequence={
                 workItem.stage === "IDEA"
                   ? undefined
-                  : "Saving changes preserves your selected phase and invalidates affected material and approval. Prior material remains available for inspection."
+                  : "Saving a changed Work request returns workflow ownership to Research and invalidates affected downstream conformance. Prior material remains available for inspection."
               }
               onDirtyChange={(value) => {
                 setDirty(value);
@@ -331,7 +335,6 @@ export const LifecycleDocumentMaterial = ({
   onOpenArtifactEvidence,
   onContextDocumentChange,
   onMutationError,
-  onSaved,
   embeddedReadOnly = false,
   historicalArtifact,
 }: Readonly<{
@@ -348,7 +351,6 @@ export const LifecycleDocumentMaterial = ({
   onOpenArtifactEvidence: (artifactId: ArtifactRef["id"]) => void;
   onContextDocumentChange: (path: string | null, sha256: Sha256 | null, artifactId?: ArtifactRef["id"] | null) => void;
   onMutationError?: (error: unknown) => void;
-  onSaved?: (artifact: ArtifactRef) => void;
 }>) => {
   const queryClient = useQueryClient();
   const [dirty, setDirty] = useState(false);
@@ -462,6 +464,7 @@ export const LifecycleDocumentMaterial = ({
     historicalArtifact !== undefined ||
     retainingDirtyDocument ||
     materialState === null ||
+    materialState?.tag === "DRAFT" ||
     materialState?.tag === "HISTORICAL" ||
     materialState?.tag === "SIGNED_LOCKED" ||
     !artifactDirectEditIsAllowed(workItem, selectedArtifact);
@@ -509,15 +512,18 @@ export const LifecycleDocumentMaterial = ({
           readOnly={artifactReadOnly}
           saveDisabled={mutationsDisabled || retainingDirtyDocument}
           currentReadbackUnavailable={retainingDirtyDocument}
-          saveConsequence="Saving changes preserves your selected phase and invalidates affected material and approval. Prior material remains available for inspection."
+          saveConsequence={
+            "Saving a changed document returns workflow ownership to " +
+            workflowPresentation(artifactReturnOwner(selectedArtifact)).label +
+            " and invalidates affected downstream conformance. Prior material remains available for inspection."
+          }
           onDirtyChange={(value) => {
             setDirty(value);
             onDirtyChange(value);
           }}
           onSave={async (expectedSha256, value) => {
-            let result: Awaited<ReturnType<typeof api.saveArtifactContent>>;
             try {
-              result = await api.saveArtifactContent(selectedArtifact.id, {
+              return await api.saveArtifactContent(selectedArtifact.id, {
                 expectedSha256,
                 markdown: value,
                 ...(settledWriteFence ?? {}),
@@ -528,23 +534,6 @@ export const LifecycleDocumentMaterial = ({
             } finally {
               await invalidateWorkbenchMutation(queryClient, workItem.id);
             }
-            if (result.tag === "UPDATED" && onSaved !== undefined) {
-              const savedHash = result.sha256;
-              const current =
-                queryClient.getQueryData<readonly ArtifactRef[]>(workbenchQueryKeys.lifecycleArtifacts(workItem.id)) ??
-                [];
-              const matches = current.filter(
-                (artifact) =>
-                  artifact.workItemId === workItem.id &&
-                  artifact.role === selectedArtifact.role &&
-                  artifact.repositoryPath === selectedArtifact.repositoryPath &&
-                  artifact.authorityLayer === selectedArtifact.authorityLayer &&
-                  artifact.sha256 === savedHash,
-              );
-              if (matches.length !== 1) throw new TypeError("saved document current identity is unavailable");
-              onSaved(matches[0]!);
-            }
-            return result;
           }}
         />
         {artifactReadOnly ? null : <DocumentationGitFeedback projection={git} />}

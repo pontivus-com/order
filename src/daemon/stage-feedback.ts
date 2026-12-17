@@ -134,8 +134,8 @@ export const stageDecisionEvidence = (
       }
       causalIds.add(event.id);
     } else if (payload.tag === "STAGE_OUTCOME_PROPOSED" || payload.tag === "STAGE_DECISION_RECORDED") {
-      // Retained outcomes and historical Run decisions are advice/evidence.
-      // Current human phase receipts belong to the WorkItem stream.
+      // Nonterminal typed outcome and the one human decision are canonical
+      // feedback for the accepted conformance turn, never consent by themselves.
       causalIds.add(event.id);
     }
   }

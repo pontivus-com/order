@@ -38,7 +38,6 @@ import {
   SetWorkItemArchivedSchema,
   Sha256Schema,
   StageDecisionCommandSchema,
-  StageDocumentInitCommandSchema,
   StartOpenCodeAccountLoginSchema,
   StartWorkItemRunSchema,
   UpdateRepositoryGitIdentitySchema,
@@ -89,7 +88,6 @@ import {
   getWorkItem,
   getWorkItemSource,
   getWorkItemSourceDiagnostics,
-  createHumanStageDocument,
   listArtifacts,
   listCurrentLifecycleArtifacts,
   listProjects,
@@ -97,7 +95,6 @@ import {
   listRuns,
   listWorkItemSchemas,
   listWorkItems,
-  listWorkItemDecisions,
   pauseCoordinatorScheduler,
   readReferencedEvidence,
   reconcileAcceptanceSource,
@@ -141,6 +138,8 @@ import { cancelRun } from "./run-control";
 import {
   type CoordinatorRuntimeOwner,
   createCoordinatorRuntimeOwner,
+  pendingStageSave,
+  requireRepositorySourceAvailable,
   requireRuntimeProcessSettlement,
   retainUnprovedInfrastructureFailure,
   retainUnprovedProcessSettlement,
@@ -1038,7 +1037,9 @@ const routeApi = async (
 
     if (parts.length === 3 && request.method === "GET") {
       if (url.searchParams.size === 0) {
-        return jsonResponse(getWorkItem(runtime, workItemId));
+        const item = getWorkItem(runtime, workItemId);
+        if (pendingStageSave(runtime, item.id) === null) requireRepositorySourceAvailable(runtime, item.repositoryRoot);
+        return jsonResponse(item);
       }
       const stage = url.searchParams.get("expectedStage");
       const identityKey = stage === "EXECUTION" ? "expectedApprovalId" : "expectedRunId";
@@ -1065,13 +1066,6 @@ const routeApi = async (
           identity === "none" ? null : await parseRequest(() => RunIdSchema.parse(identity)),
         ),
       );
-    }
-    if (parts[3] === "decisions" && parts.length === 4 && request.method === "GET") {
-      return jsonResponse(listWorkItemDecisions(runtime, workItemId));
-    }
-    if (parts[3] === "stage-document" && parts.length === 4 && request.method === "POST") {
-      const body = await parseRequest(async () => StageDocumentInitCommandSchema.parse(await readJsonBody(request)));
-      return jsonResponse(await createHumanStageDocument(runtime, workItemId, body));
     }
     if (parts[3] === "artifacts" && parts.length === 4 && request.method === "GET") {
       return jsonResponse(listArtifacts(runtime, workItemId));

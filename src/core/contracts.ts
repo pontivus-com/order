@@ -1508,84 +1508,16 @@ export const StageDecisionSchema = z.discriminatedUnion("tag", [
 ]);
 export type StageDecision = Readonly<z.infer<typeof StageDecisionSchema>>;
 
-const HumanStageDecisionSchema = z.discriminatedUnion("tag", [
-  z.strictObject({ tag: z.literal("START_RESEARCH") }),
-  z.strictObject({
-    tag: z.literal("ACCEPT"),
-    completion: StageCompletionSchema,
-    target: z.union([
-      z.strictObject({ tag: z.literal("PROPOSAL"), proposalEventId: RunEventIdSchema }),
-      z.strictObject({ tag: z.literal("ARTIFACT"), artifactRefId: ArtifactRefIdSchema }),
-    ]),
-  }),
-  StageDecisionSchema.options[1],
-]);
-
 // P6 §18: the exact owned stage-decision command body. The guard fields bind
 // the command to one exact current pre-signoff owner before any effect.
-export const StageDecisionCommandBodySchema = z
-  .strictObject({
-    expectedStage: z.enum([
-      "IDEA",
-      "R1",
-      "R2",
-      "DESIGN",
-      "PLAN",
-      "R3",
-      "AWAITING_SIGNOFF",
-      "EXECUTION",
-      "AWAITING_ACCEPTANCE",
-    ]),
-    expectedApprovalId: ApprovalIdSchema.nullable().default(null),
-    expectedDecisionSequence: z.number().int().nonnegative(),
-    expectedSourceSha256: Sha256Schema,
-    expectedRunId: RunIdSchema.nullable(),
-    expectedRunEventSequence: z.number().int().nonnegative(),
-    decision: HumanStageDecisionSchema,
-  })
-  .refine(
-    (command) => command.expectedRunId !== null || command.expectedRunEventSequence === 0,
-    "a decision without an AI Run requires sequence zero",
-  )
-  .refine(
-    (command) =>
-      (command.expectedStage !== "EXECUTION" && command.expectedStage !== "AWAITING_ACCEPTANCE") ||
-      (command.decision.tag === "RETURN" && command.expectedApprovalId !== null),
-    "signed human Return requires its exact Approval identity",
-  );
+export const StageDecisionCommandBodySchema = z.strictObject({
+  expectedStage: z.enum(["R1", "R2", "DESIGN", "PLAN", "R3", "AWAITING_SIGNOFF"]),
+  expectedRunId: RunIdSchema,
+  expectedRunEventSequence: z.number().int().nonnegative(),
+  decision: StageDecisionSchema,
+});
 export const StageDecisionCommandSchema = StageDecisionCommandBodySchema;
 export type StageDecisionCommand = Readonly<z.infer<typeof StageDecisionCommandBodySchema>>;
-
-export const WorkItemDecisionSchema = z.strictObject({
-  id: RunEventIdSchema,
-  workItemId: WorkItemIdSchema,
-  sequence: z.number().int().positive(),
-  occurredAt: IsoDateTimeSchema,
-  sourceSha256: Sha256Schema,
-  event: z.strictObject({
-    tag: z.literal("STAGE_DECISION_RECORDED"),
-    owningStage: z.enum([
-      "IDEA",
-      "R1",
-      "R2",
-      "DESIGN",
-      "PLAN",
-      "R3",
-      "AWAITING_SIGNOFF",
-      "EXECUTION",
-      "AWAITING_ACCEPTANCE",
-    ]),
-    decision: HumanStageDecisionSchema,
-  }),
-});
-export type WorkItemDecision = Readonly<z.infer<typeof WorkItemDecisionSchema>>;
-
-export const StageDocumentInitCommandSchema = z.strictObject({
-  expectedStage: z.enum(["R1", "R2", "DESIGN", "PLAN", "R3"]),
-  expectedSourceSha256: Sha256Schema,
-  expectedDecisionSequence: z.number().int().nonnegative(),
-});
-export type StageDocumentInitCommand = Readonly<z.infer<typeof StageDocumentInitCommandSchema>>;
 
 const evidenceArray = z.array(EvidenceRefSchema).readonly();
 const ContinuationFailureSummarySchema = z
@@ -1652,7 +1584,6 @@ const RunEventPayloadBaseSchema = z.union([
     contextHash: Sha256Schema,
     continuedFromRunId: RunIdSchema.optional(),
     acceptedDecisionEventId: RunEventIdSchema.optional(),
-    humanDecisionId: RunEventIdSchema.optional(),
     entryEventId: RunEventIdSchema.nullable(),
     initialEntry: z.boolean(),
   }),
@@ -1678,7 +1609,6 @@ const RunEventPayloadBaseSchema = z.union([
     discardProposalEventId: RunEventIdSchema.nullable(),
   }),
   z.strictObject({ tag: z.literal("STAGE_SAVE_ABORTED"), requestEventId: RunEventIdSchema }),
-  z.strictObject({ tag: z.literal("STAGE_SAVE_COMPLETED"), requestEventId: RunEventIdSchema }),
   z.strictObject({
     tag: z.literal("STAGE_CONTINUATION_HELD"),
     operation: StageContinuationOperationSchema,

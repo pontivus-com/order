@@ -114,11 +114,6 @@ const defaultRules = Object.fromEntries(
 );
 const workLifecycle = definition("GW-DOC-WORK-LIFECYCLE-V1", "P3", sections(1, 2, 3, 4, 5, 6));
 const workLifecycleCurrent = definition("GW-DOC-WORK-LIFECYCLE-V2", "P3", [h("### GW-FR-002-REPRODUCIBLE-AUTHORITY")]);
-const workLifecycleV3 = definition("GW-DOC-WORK-LIFECYCLE-V3", "P3", [
-  sub("2.1"),
-  sub("2.2"),
-  h("### GW-FR-002-REPRODUCIBLE-AUTHORITY"),
-]);
 const validation = definition("GW-DOC-VALIDATION-STANDARD-V1", "P3", sections(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12));
 const lifecycleV1 = definition(`${lifecycle}-V1`, "P3", sections(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13), [
   oldLifecycle,
@@ -136,14 +131,6 @@ const lifecycleV4 = definition(`${lifecycle}-V4`, "P3", [
   p("Execution context is selected from the verified signed Approval closure"),
   p("For R1/R2/DESIGN/PLAN/R3, the productive prompt makes the applicable stage conformance questions explicit"),
 ]);
-const lifecycleV5 = definition(`${lifecycle}-V5`, "P3", [
-  ...lifecycleV3.include,
-  p("R1, R2, DESIGN, PLAN and R3 assistance is requested explicitly"),
-  p("Execution context is selected from the verified signed Approval closure"),
-  p("Requested assistance resolves applicable higher authority"),
-  p("Preapproval conformance is review evidence for the human"),
-  p("Assistance prompts expose the applicable assessment questions"),
-]);
 const technicalV1 = definition(`${technical}-V1`, "P4", sections(9, 10, 11));
 const technicalV2 = definition(`${technical}-V2`, "P4", [...sections(9, 10, 11), sub("35.2"), sub("35.3")]);
 const technicalV3 = definition(`${technical}-V3`, "P4", [
@@ -152,7 +139,6 @@ const technicalV3 = definition(`${technical}-V3`, "P4", [
   p("The selected \x60authority.p1\x60–\x60authority.p6\x60 sources"),
   p("The pure resolved projection must preserve enough ref/source identity"),
 ]);
-const technicalV4 = { ...technicalV3, ownerVersion: `${technical}-V4` };
 const contractsV1 = definition(`${contracts}-V1`, "P6", sections(7, 13, 14), [
   oldTaskLookup,
   oldRefLookup,
@@ -221,27 +207,6 @@ const contractsV3 = currentContracts(
   currentConcerns.flatMap((value) => value.include),
   currentConcerns.flatMap((value) => value.exclude),
 );
-const currentContractConcerns = currentConcerns.map((selection) => ({
-  ...selection,
-  ownerVersion: `${contracts}-V4`,
-  include:
-    selection === productiveAdmission
-      ? [...selection.include, p("Explicit AI assistance is admitted only at the selected authoring phase")]
-      : selection.include,
-}));
-const contractsV4 = definition(
-  `${contracts}-V4`,
-  "P6",
-  currentContractConcerns.flatMap((value) => value.include),
-  currentContractConcerns.flatMap((value) => value.exclude),
-);
-const contractConcernRefs = [
-  sourceBindingRef,
-  authorityDecisionsRef,
-  productiveAdmissionRef,
-  signedExecutionRef,
-  candidateAcceptanceRef,
-] as const;
 
 const documentsV1 = definition(`${documents}-V1`, "P3", sections(3, 4, 5, 6, 7, 9));
 const disposition = h("### GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION");
@@ -254,30 +219,30 @@ export const orderAuthoritySelectors: Readonly<Record<string, Selection>> = {
   ...defaultRules,
   [defaultOwner]: kernel,
   "GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID": kernel,
-  "GW-DOC-WORK-LIFECYCLE": workLifecycleV3,
+  "GW-DOC-WORK-LIFECYCLE": workLifecycleCurrent,
   "GW-DOC-WORK-LIFECYCLE-V1": workLifecycle,
   "GW-DOC-WORK-LIFECYCLE-V2": workLifecycleCurrent,
-  "GW-DOC-WORK-LIFECYCLE-V3": workLifecycleV3,
-  "GW-FR-002-REPRODUCIBLE-AUTHORITY": definition("GW-DOC-WORK-LIFECYCLE-V3", "P3", workLifecycleCurrent.include),
+  "GW-FR-002-REPRODUCIBLE-AUTHORITY": workLifecycleCurrent,
   "GW-DOC-VALIDATION-STANDARD": validation,
   "GW-DOC-VALIDATION-STANDARD-V1": validation,
-  [lifecycle]: lifecycleV5,
+  [lifecycle]: lifecycleV4,
   [`${lifecycle}-V1`]: lifecycleV1,
   [`${lifecycle}-V2`]: lifecycleV2,
   [`${lifecycle}-V3`]: lifecycleV3,
   [`${lifecycle}-V4`]: lifecycleV4,
-  [`${lifecycle}-V5`]: lifecycleV5,
-  [technical]: technicalV4,
+  [technical]: technicalV3,
   [`${technical}-V1`]: technicalV1,
   [`${technical}-V2`]: technicalV2,
   [`${technical}-V3`]: technicalV3,
-  [`${technical}-V4`]: technicalV4,
-  [contracts]: contractsV4,
+  [contracts]: contractsV3,
   [`${contracts}-V1`]: contractsV1,
   [`${contracts}-V2`]: contractsV2,
   [`${contracts}-V3`]: contractsV3,
-  [`${contracts}-V4`]: contractsV4,
-  ...Object.fromEntries(contractConcernRefs.map((ref, index) => [ref, currentContractConcerns[index]!])),
+  [sourceBindingRef]: sourceBinding,
+  [authorityDecisionsRef]: authorityDecisions,
+  [productiveAdmissionRef]: productiveAdmission,
+  [signedExecutionRef]: signedExecution,
+  [candidateAcceptanceRef]: candidateAcceptance,
   [documents]: documentsV2,
   [`${documents}-V1`]: documentsV1,
   [`${documents}-V2`]: documentsV2,
@@ -300,28 +265,11 @@ const runtimeRefsByStageV4: Readonly<Record<AuthorityStage, readonly AuthorityRe
   PLAN: planRuntimeRefs,
   R3: [...planRuntimeRefs, candidateAcceptanceRef, "GW-DOC-VALIDATION-STANDARD-V1"],
 };
-const humanControlRuntimeRefs = (refs: readonly AuthorityRef[]): readonly AuthorityRef[] =>
-  refs.map((ref) =>
-    ref === `${lifecycle}-V4`
-      ? `${lifecycle}-V5`
-      : ref === `${technical}-V3`
-        ? `${technical}-V4`
-        : ref === "GW-DOC-WORK-LIFECYCLE-V2"
-          ? "GW-DOC-WORK-LIFECYCLE-V3"
-          : ref,
-  );
-const runtimeRefsByStageV5: Readonly<Record<AuthorityStage, readonly AuthorityRef[]>> = {
-  R1: humanControlRuntimeRefs(runtimeRefsByStageV4.R1),
-  R2: humanControlRuntimeRefs(runtimeRefsByStageV4.R2),
-  DESIGN: humanControlRuntimeRefs(runtimeRefsByStageV4.DESIGN),
-  PLAN: humanControlRuntimeRefs(runtimeRefsByStageV4.PLAN),
-  R3: humanControlRuntimeRefs(runtimeRefsByStageV4.R3),
-};
 export const mandatoryOrderRuntimeRefs = (stage: AuthorityStage): readonly AuthorityRef[] =>
-  runtimeRefsByStageV5[stage];
+  runtimeRefsByStageV4[stage];
 export const signedV4RuntimeRefs = (): readonly AuthorityRef[] => runtimeRefsByStageV4.R3;
 export const mandatoryOrderInstallationRefs = (): readonly AuthorityRef[] =>
-  [...new Set([...defaultRuleIds, ...Object.values(runtimeRefsByStageV5).flat()])].sort();
+  [...new Set([...defaultRuleIds, ...Object.values(runtimeRefsByStageV4).flat()])].sort();
 
 export const coalesceAuthorityRanges = (ranges: readonly Range[]): readonly Range[] => {
   const merged: [number, number][] = [];
@@ -383,19 +331,8 @@ export const selectOrderAuthorityRanges = (
   ranges: readonly Range[];
   conditional: OrderAuthorityCatalog["entries"][number]["conditional"];
 }> => {
-  const historicalConcern =
-    retainedOwnerVersion === `${contracts}-V3`
-      ? currentConcerns[contractConcernRefs.indexOf(ref as (typeof contractConcernRefs)[number])]
-      : undefined;
-  const historicalRule =
-    ref === "GW-FR-002-REPRODUCIBLE-AUTHORITY" && retainedOwnerVersion === "GW-DOC-WORK-LIFECYCLE-V2"
-      ? workLifecycleCurrent
-      : undefined;
-  const selectorRef =
-    retainedOwnerVersion !== undefined && [lifecycle, technical, contracts, "GW-DOC-WORK-LIFECYCLE"].includes(ref)
-      ? retainedOwnerVersion
-      : ref;
-  const selected = historicalConcern ?? historicalRule ?? orderAuthoritySelectors[selectorRef];
+  const selectorRef = ref === lifecycle && retainedOwnerVersion === `${lifecycle}-V3` ? retainedOwnerVersion : ref;
+  const selected = orderAuthoritySelectors[selectorRef];
   if (selected === undefined || (retainedOwnerVersion !== undefined && selected.ownerVersion !== retainedOwnerVersion))
     throw new TypeError(`Order reference/owner version is not admitted: ${ref}`);
   const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -519,14 +456,11 @@ export const assertSignedClosureMembers = (
 export const signedContextUsesV4 = (material: readonly ArtifactRef[]): boolean => {
   const prefix = "GW-DOC-LIFECYCLE-CONTEXT";
   const pins = material.filter(
-    (value) =>
-      value.orderSource?.ref === `${prefix}-V3` ||
-      value.orderSource?.ref === `${prefix}-V4` ||
-      value.orderSource?.ref === `${prefix}-V5`,
+    (value) => value.orderSource?.ref === `${prefix}-V3` || value.orderSource?.ref === `${prefix}-V4`,
   );
   if (pins.length !== 1 || pins[0]?.orderSource?.ref !== pins[0]?.orderSource?.ownerVersion)
     throw new TypeError("signed execution lifecycle-context runtime pin is absent or ambiguous");
-  return pins[0]?.orderSource?.ref !== `${prefix}-V3`;
+  return pins[0]?.orderSource?.ref === `${prefix}-V4`;
 };
 
 export type SignedPromptSelectionInput = Readonly<{
@@ -574,12 +508,8 @@ export const selectSignedExecutionPromptMaterial = (input: SignedPromptSelection
     const catalogRefs = orderMembers
       .map((value) => value.orderSource?.ref)
       .filter((ref): ref is AuthorityRef => ref !== undefined && !replaced.has(ref));
-    const runtimePin = orderMembers.find(
-      (value) => value.orderSource?.ref === `${lifecycle}-V4` || value.orderSource?.ref === `${lifecycle}-V5`,
-    )?.orderSource?.ref;
-    if (runtimePin === undefined) throw new TypeError("signed execution runtime pin is absent");
     const mandatory = [
-      ...(runtimePin === `${lifecycle}-V5` ? runtimeRefsByStageV5.R3 : signedV4RuntimeRefs()),
+      ...signedV4RuntimeRefs(),
       ...authority.inheritedDefaultRuleIds,
       ...declarations.flatMap((value) => value.mandatory),
     ];

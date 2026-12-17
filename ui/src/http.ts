@@ -87,8 +87,6 @@ import {
   SignoffPackageSchema,
   type StageDecisionCommand,
   StageDecisionCommandSchema,
-  type StageDocumentInitCommand,
-  StageDocumentInitCommandSchema,
   type StartOpenCodeAccountLogin,
   StartOpenCodeAccountLoginSchema,
   type StartWorkItemRun,
@@ -98,8 +96,6 @@ import {
   type UpdateWorkItemTitle,
   UpdateWorkItemTitleSchema,
   type WorkItem,
-  type WorkItemDecision,
-  WorkItemDecisionSchema,
   type WorkItemDocumentationCommit,
   WorkItemDocumentationCommitSchema,
   type WorkItemDocumentationGitStatus,
@@ -518,29 +514,11 @@ export const submitRunInput = async (
 export const cancelRun = async (runId: RunId): Promise<Run> =>
   RunSchema.parse(await json(`/api/runs/${encodeURIComponent(runId)}/cancel`, mutation("POST", {})));
 
-export const listWorkItemDecisions = async (workItemId: WorkItemId): Promise<readonly WorkItemDecision[]> =>
-  z
-    .array(WorkItemDecisionSchema)
-    .readonly()
-    .parse(await json(`/api/work-items/${encodeURIComponent(workItemId)}/decisions`));
-
-export const createStageDocument = async (
-  workItemId: WorkItemId,
-  command: StageDocumentInitCommand,
-): Promise<ArtifactRef> =>
-  ArtifactRefSchema.parse(
-    await json(
-      `/api/work-items/${encodeURIComponent(workItemId)}/stage-document`,
-      mutation("POST", StageDocumentInitCommandSchema.parse(command)),
-    ),
-  );
-
-// Human phase decisions belong to the WorkItem, independently of AI attempts.
-export const submitStageDecision = async (
-  workItemId: WorkItemId,
-  command: StageDecisionCommand,
-): Promise<WorkItemDecision> => {
-  const event = WorkItemDecisionSchema.parse(
+// P6 §10/§11.1/§18: the one human-owned stage progression decision. The
+// browser submits the exact typed value with fresh owner identity; publication,
+// conformance and successor admission are internally entitled daemon effects.
+export const submitStageDecision = async (workItemId: WorkItemId, command: StageDecisionCommand): Promise<RunEvent> => {
+  const event = RunEventSchema.parse(
     await json(
       `/api/work-items/${encodeURIComponent(workItemId)}/stage-decision`,
       mutation("POST", StageDecisionCommandSchema.parse(command)),

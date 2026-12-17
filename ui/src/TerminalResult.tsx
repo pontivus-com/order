@@ -74,12 +74,6 @@ export const TerminalResult = ({
 }>) => {
   const evidenceBacked = workItem.outcome === "INVESTIGATION_COMPLETE" || workItem.outcome === "AUDIT_COMPLETE";
   const candidateDone = workItem.outcome === "CANDIDATE_DONE";
-  const decisionsQuery = useQuery({
-    queryKey: workbenchQueryKeys.workItemDecisions(workItem.id),
-    queryFn: () => api.listWorkItemDecisions(workItem.id),
-    enabled: workItem.stage === "COMPLETE" && !candidateDone,
-    retry: false,
-  });
 
   const finalApprovalQuery = useQuery({
     queryKey: workbenchQueryKeys.currentApproval(workItem.id),
@@ -135,27 +129,13 @@ export const TerminalResult = ({
   const eventsPending = runsQuery.isPending || eventQueries.some((query) => query.isPending);
   const eventsFailed = runsQuery.isError || eventQueries.some((query) => query.isError);
   // The canonical current/final Approval observation returns null only after
-  // terminal R1 has been proven by the daemon. The canonical selector binds
-  // human decision material or retained Run evidence; no last-artifact guess.
+  // schema-admitted terminal R1 has been proven by the daemon. Reuse the exact
+  // pure same-Run output selector; never pick a current or last R1 artifact.
   const selectedArtifact = ((): ArtifactRef | null => {
-    if (
-      !terminalR1 ||
-      !decisionsQuery.isSuccess ||
-      eventsPending ||
-      eventsFailed ||
-      !artifactsQuery.isSuccess ||
-      workItem.outcome === null
-    )
+    if (!terminalR1 || eventsPending || eventsFailed || !artifactsQuery.isSuccess || workItem.outcome === null)
       return null;
     try {
-      return admittedTerminalR1Artifact(
-        workItem,
-        relevantRuns,
-        allEvents,
-        artifactsQuery.data,
-        [workItem.outcome],
-        decisionsQuery.data,
-      );
+      return admittedTerminalR1Artifact(workItem, relevantRuns, allEvents, artifactsQuery.data, [workItem.outcome]);
     } catch {
       return null;
     }
@@ -193,18 +173,15 @@ export const TerminalResult = ({
   const events = exactProofEvents === null ? undefined : qaHistoryQuery.data;
   const verified = events?.find((entry) => entry.event.tag === "VERIFIED");
   const accepted = events?.find((entry) => entry.event.tag === "ACCEPT");
-  const terminalDecision = terminalR1 && selectedArtifact !== null ? decisionsQuery.data?.at(-1) : undefined;
   const completionProvenance = proofPending
     ? "Loading completion proof…"
     : verified !== undefined
       ? `Verified automatically · ${new Date(verified.occurredAt).toLocaleString()}`
       : accepted !== undefined && accepted.actor !== null
         ? `Historical human acceptance by ${accepted.actor} · ${new Date(accepted.occurredAt).toLocaleString()}`
-        : terminalDecision !== undefined
-          ? `Human phase decision · ${new Date(terminalDecision.occurredAt).toLocaleString()}`
-          : exactProofEvents !== null
-            ? "Completion proof unavailable."
-            : "Completion provenance unavailable.";
+        : exactProofEvents !== null
+          ? "Completion proof unavailable."
+          : "Completion provenance unavailable.";
   const historicalAcceptance =
     verified !== undefined && accepted !== undefined && accepted.actor !== null
       ? `Accepted by ${accepted.actor} · ${new Date(accepted.occurredAt).toLocaleString()}`
@@ -337,13 +314,11 @@ export const TerminalResult = ({
               {
                 content: (
                   <div data-testid="result-material">
-                    {finalApprovalQuery.isPending ||
-                    (terminalR1 && (eventsPending || artifactsQuery.isPending || decisionsQuery.isPending)) ? (
+                    {finalApprovalQuery.isPending || (terminalR1 && (eventsPending || artifactsQuery.isPending)) ? (
                       <WorkbenchState kind="loading" title="Loading result…" />
                     ) : finalApprovalQuery.isError ||
                       eventsFailed ||
                       artifactsQuery.isError ||
-                      decisionsQuery.isError ||
                       selectedArtifact === null ? (
                       <WorkbenchState
                         kind="error"

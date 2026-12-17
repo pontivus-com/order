@@ -18,6 +18,7 @@ import {
 } from "./candidate-proof.ts";
 import { activeRunStatuses, listRunEvents, listRuns } from "./run.ts";
 import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
+import { recordStageEntry, stageEntryAnchor, writeStageEntryEvidence } from "./run-history.ts";
 
 const reconcileWorkItemAuthorityUnlocked = async (
   runtime: CoordinatorRuntime,
@@ -61,8 +62,17 @@ const reconcileWorkItemAuthorityUnlocked = async (
   return withTransaction(runtime.database, () => {
     assertDrained();
     const current = getWorkItem(runtime, workItemId);
-    const transition =
-      current.status === "BLOCKED" ? current : transitionWorkItem(current, { tag: "BLOCK_CURRENT_OWNER" });
+    const transition = transitionWorkItem(current, {
+      tag: "RECONCILE_AUTHORITY",
+      owner: expected,
+    });
+    const anchor = stageEntryAnchor(runtime, current);
+    const evidence = writeStageEntryEvidence(runtime, anchor, { inspectedOwner, recheckedOwner, expected, current });
+    recordStageEntry(runtime, anchor, current.stage, expected, {
+      tag: "AUTHORITY_CHANGED",
+      dispositionEventId: null,
+      evidence: [evidence],
+    });
     updateWorkItemLifecycle(runtime.database, workItemId, transition);
     return getWorkItem(runtime, workItemId);
   });
@@ -118,13 +128,21 @@ export const reconcileWorkItemAuthority = (
         !acceptanceEffectsDrained(runtime, current)
       )
         throw new TypeError("Acceptance authority return identity or effect drain changed");
+      const anchor = stageEntryAnchor(runtime, current.workItem);
+      const evidence = writeStageEntryEvidence(runtime, anchor, { expectedOwner, expectedApprovalId, observations });
+      recordStageEntry(runtime, anchor, current.workItem.stage, expectedOwner, {
+        tag: "SIGNED_RETURN",
+        approvalId: expectedApprovalId,
+        reason: "APPROVAL_STALE",
+        controllingRunEventId: null,
+        candidateReviewEventId: null,
+        evidence: [evidence],
+      });
       blockExecutionTasksForApproval(runtime.database, expectedApprovalId);
       updateWorkItemLifecycle(
         runtime.database,
         workItemId,
-        current.workItem.status === "BLOCKED"
-          ? current.workItem
-          : transitionWorkItem(current.workItem, { tag: "BLOCK_CURRENT_OWNER" }),
+        transitionWorkItem(current.workItem, { tag: "RECONCILE_AUTHORITY", owner: expectedOwner }),
       );
       return getWorkItem(runtime, workItemId);
     });

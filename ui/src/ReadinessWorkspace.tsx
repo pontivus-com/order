@@ -9,18 +9,13 @@ import {
   type RunEvent,
   type Sha256,
   type WorkItem,
-  type WorkItemDecision,
   type WorkStage,
 } from "../../src/core/contracts.ts";
-import {
-  admittedStageCompletion,
-  type SettledStageWriteFence,
-  type StageRunInteraction,
-} from "../../src/core/stage-admission";
+import { admittedStageCompletion, type StageRunInteraction } from "../../src/core/stage-admission";
 import type { CurrentAttentionTag, MaterialPresentationState } from "../../src/core/workflow-observation";
 
 import { StageRunMaterial } from "./ActivityWorkspace.tsx";
-import { LifecycleDocumentMaterial } from "./DocumentWorkspace.tsx";
+import { ReadOnlyLifecycleDocumentMaterial } from "./DocumentWorkspace.tsx";
 import { EvidenceViewer } from "./EvidenceViewer.tsx";
 import * as api from "./http.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
@@ -61,7 +56,8 @@ const decodeCanonicalMarkdown = (bytes: Uint8Array): string | null => {
   }
 };
 
-// Recorded assessments are evidence beside the human-owned readiness document.
+// The typed Run owns the verdict. Project only the governed findings into the
+// Findings section; the complete document stays available through its resource.
 const readinessFindingsMarkdown = (markdown: string): string | null => {
   const selected: string[] = [];
   let findingsHeadingLevel: number | null = null;
@@ -103,7 +99,6 @@ const readinessFindingsMarkdown = (markdown: string): string | null => {
 
 export const ReadinessWorkspace = ({
   workItem,
-  decisions,
   reachedStages,
   onOpenSourceClarification,
   runs,
@@ -124,12 +119,6 @@ export const ReadinessWorkspace = ({
   activityDraft,
   onActivityDraftChange,
   mutationsDisabled = false,
-  decisionMutationsDisabled = mutationsDisabled,
-  authoringMutationsDisabled = false,
-  settledWriteFence = null,
-  authoringBlockedReason,
-  onDirtyChange,
-  onDocumentSaved,
   onRequiredInputFocused,
   onSelectMaterial,
   onOpenArtifactEvidence,
@@ -144,7 +133,6 @@ export const ReadinessWorkspace = ({
   onMutationError,
 }: Readonly<{
   workItem: WorkItem;
-  decisions: readonly WorkItemDecision[];
   reachedStages: ReadonlySet<WorkStage>;
   onOpenSourceClarification: (body: string) => void;
   runs: readonly Run[];
@@ -166,12 +154,6 @@ export const ReadinessWorkspace = ({
   activityDraft: ActivityDraft | null;
   onActivityDraftChange: ActivityDraftUpdate;
   mutationsDisabled?: boolean;
-  decisionMutationsDisabled?: boolean;
-  authoringMutationsDisabled?: boolean;
-  settledWriteFence?: SettledStageWriteFence | null;
-  authoringBlockedReason?: string;
-  onDirtyChange: (dirty: boolean) => void;
-  onDocumentSaved: (previousArtifactId: ArtifactRef["id"], artifact: ArtifactRef) => void;
   onRequiredInputFocused: (eventId: RunEvent["id"]) => void;
   onSelectMaterial: (material: WorkflowMaterial) => void;
   onOpenArtifactEvidence: (artifactId: ArtifactRef["id"]) => void;
@@ -206,13 +188,7 @@ export const ReadinessWorkspace = ({
             artifact.workItemId === workItem.id &&
             artifact.role === "R3",
         );
-  const currentReadinessArtifacts = currentLifecycleArtifacts.filter((artifact) => artifact.role === "R3");
-  const readinessArtifact =
-    material.kind !== "STAGE_RUN" && currentReadinessArtifacts.length === 1
-      ? currentReadinessArtifacts[0]!
-      : matchingArtifacts.length === 1
-        ? matchingArtifacts[0]!
-        : null;
+  const readinessArtifact = matchingArtifacts.length === 1 ? matchingArtifacts[0]! : null;
   const readinessContentQuery = useQuery({
     queryKey: workbenchQueryKeys.artifactContent(readinessArtifact?.id ?? null),
     queryFn: () => {
@@ -270,10 +246,43 @@ export const ReadinessWorkspace = ({
       ? completion.completion.outcome
       : null;
 
-  const verdict = workItem.stage === "AWAITING_SIGNOFF" ? "Ready for approval" : "Human readiness review";
-  const verdictTone = workItem.stage === "AWAITING_SIGNOFF" ? "success" : "neutral";
-  const verdictDescription =
-    "Review and edit readiness, then choose Advance or Return. AI assessments are advisory. Final package approval starts automated implementation and QA.";
+  const verdict =
+    outcome !== null
+      ? readinessOutcomeLabel(outcome)
+      : latestRun === null
+        ? "Not started"
+        : latestRun.status === "BLOCKED"
+          ? "Blocked"
+          : latestRun.status === "FAILED"
+            ? "Review failed"
+            : latestRun.status === "CANCELLED"
+              ? "Review cancelled"
+              : latestRun.status === "COMPLETED"
+                ? "No recorded verdict"
+                : "Review in progress";
+  const readyForSignoff = outcome !== null && verdict === "Ready for sign-off";
+  const verdictTone = readyForSignoff
+    ? "success"
+    : outcome !== null
+      ? "warning"
+      : latestRun?.status === "BLOCKED" || latestRun?.status === "FAILED"
+        ? "danger"
+        : latestRun === null || latestRun.status === "CANCELLED"
+          ? "neutral"
+          : latestRun.status === "COMPLETED"
+            ? "warning"
+            : "info";
+  const verdictDescription = readyForSignoff
+    ? "The package passed readiness review. Human authorization takes place in Approval."
+    : outcome === null
+      ? latestRun === null
+        ? "Start the independent review of the exact package."
+        : latestRun.status === "FAILED" || latestRun.status === "BLOCKED"
+          ? "The review has not established readiness. Resolve the current review condition."
+          : "The independent review has not yet recorded a verdict."
+      : outcome.startsWith("RETURN_TO_")
+        ? "Readiness returned ownership to the upstream stage named in the findings."
+        : "The review did not establish readiness for sign-off.";
 
   const prospectivePackageQuery = useQuery({
     queryKey: workbenchQueryKeys.signoffPackage(workItem.id),
@@ -317,11 +326,10 @@ export const ReadinessWorkspace = ({
   // current sign-off stage. Earlier selected attempts use their exact signed
   // Approval membership, even while a newer package is awaiting sign-off.
   const currentProspectiveReview =
-    workItem.stage === "AWAITING_SIGNOFF" &&
-    (material.kind !== "STAGE_RUN" || (selectedRun !== null && selectedRun.id === latestRun?.id));
+    workItem.stage === "AWAITING_SIGNOFF" && selectedRun !== null && selectedRun.id === latestRun?.id;
   // Before any review has established a verdict, current upstream documents
   // are inspection inputs, not a claim about a reviewed dependency closure.
-  const beforeReview = workItem.stage === "R3";
+  const beforeReview = workItem.stage === "R3" && latestRun === null;
   const packageArtifacts = beforeReview
     ? currentLifecycleArtifacts.filter(
         (artifact) =>
@@ -359,8 +367,8 @@ export const ReadinessWorkspace = ({
         title={latestRun === null ? "No review findings yet" : "No recorded review findings"}
         description={
           latestRun === null
-            ? "Request an AI assessment when useful. You own readiness and phase decisions."
-            : "Recorded advisory findings will appear here when available."
+            ? "Start Readiness review to obtain the independent findings."
+            : "The governed review findings will appear here when available."
         }
       />
     ) : readinessContentQuery.isPending ? (
@@ -393,7 +401,8 @@ export const ReadinessWorkspace = ({
     material.runId === currentRunId &&
     currentAttention === "REQUIRED_INPUT";
 
-  // An adopted draft is material for human review, separate from final approval.
+  // An adopted R3 draft is inspectable before conformance. It is not a
+  // completed verdict or an exact reviewed package.
   const currentDialogue = workItem.stage === "R3" && material.kind === "STAGE_RUN" && material.runId === currentRunId;
   const adoptedDraftEvent = currentDialogue
     ? runEvents.findLast(
@@ -421,7 +430,6 @@ export const ReadinessWorkspace = ({
         return (
           <StageRunMaterial
             workItem={workItem}
-            decisions={decisions}
             reachedStages={reachedStages}
             stage="R3"
             runs={runs}
@@ -436,12 +444,12 @@ export const ReadinessWorkspace = ({
                   title="Governed readiness draft"
                   description={
                     draftMaterialState === null
-                      ? "Adopted — review before advancing"
+                      ? "Adopted — conformance required"
                       : materialPresentationStateLabel(draftMaterialState)
                   }
                   action={
                     <WorkbenchAction
-                      label="Review and edit readiness"
+                      label="Read readiness review"
                       icon={<WorkbenchIcon name="document" />}
                       iconOnly
                       tone="ghost"
@@ -460,7 +468,6 @@ export const ReadinessWorkspace = ({
             activityDraft={activityDraft}
             onActivityDraftChange={onActivityDraftChange}
             mutationsDisabled={mutationsDisabled}
-            decisionMutationsDisabled={decisionMutationsDisabled}
             onRequiredInputFocused={onRequiredInputFocused}
             onSelectedRunChange={(runId) => onSelectMaterial({ kind: "STAGE_RUN", runId })}
             onOpenEvidence={onOpenEvidence}
@@ -478,7 +485,7 @@ export const ReadinessWorkspace = ({
         return selectedSupportingArtifact === null ? (
           <WorkbenchState kind="empty" title="Supporting document is no longer current" />
         ) : (
-          <LifecycleDocumentMaterial
+          <ReadOnlyLifecycleDocumentMaterial
             workItem={workItem}
             artifactId={selectedSupportingArtifact.id}
             materialState={selectedSupportingMaterialState}
@@ -488,19 +495,8 @@ export const ReadinessWorkspace = ({
                 ? selectedSupportingArtifact
                 : undefined
             }
-            settledWriteFence={settledWriteFence}
-            mutationsDisabled={authoringMutationsDisabled}
-            authoringBlockedReason={authoringBlockedReason}
-            onDirtyChange={onDirtyChange}
-            onSaved={
-              selectedSupportingArtifact.role === "R3" &&
-              currentLifecycleArtifacts.some((artifact) => artifact.id === selectedSupportingArtifact.id)
-                ? (artifact) => onDocumentSaved(selectedSupportingArtifact.id, artifact)
-                : undefined
-            }
             onOpenArtifactEvidence={onOpenArtifactEvidence}
             onContextDocumentChange={onContextDocumentChange}
-            onMutationError={onMutationError}
           />
         );
 
@@ -535,7 +531,6 @@ export const ReadinessWorkspace = ({
             <WorkbenchAction label="Back to Readiness review" tone="ghost" onClick={onReturnFromTransient} />
           </div>
         )}
-        {material.kind === "SUPPORTING_DOCUMENT" ? returnAction : null}
         {selectedSecondary}
       </div>
     );
@@ -612,7 +607,7 @@ export const ReadinessWorkspace = ({
     <div className="order-review-workspace" data-testid="review-workspace">
       <WorkbenchReview
         title="Readiness review"
-        description="Human-owned readiness with advisory assessments."
+        description="Independent package readiness."
         verdict={{
           label: verdict,
           description: verdictDescription,
@@ -622,7 +617,7 @@ export const ReadinessWorkspace = ({
         sections={[
           {
             id: "findings",
-            title: "Advisory findings",
+            title: outcome?.startsWith("RETURN_TO_") ? "Findings and return owner" : "Findings",
             content: (
               <>
                 {reviewNotice}
@@ -675,7 +670,7 @@ export const ReadinessWorkspace = ({
                       detail: "Governed findings and decision basis",
                       action: (
                         <WorkbenchAction
-                          label="Review and edit readiness"
+                          label="Read readiness review"
                           icon={<WorkbenchIcon name="document" />}
                           tone="secondary"
                           onClick={() =>

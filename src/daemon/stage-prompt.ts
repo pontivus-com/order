@@ -77,28 +77,28 @@ export const stagePrompt = async (
       : "",
     signedTaskBlockPromptContract(stage, workItem.schemaId),
     [
-      "Advisory review questions for the human-selected phase:",
+      "Stage conformance questions:",
       ...stageConformanceQuestions[stage].map((question) => `- ${question}`),
-      "- Explain the selected inputs, current bytes and any missing coverage. Recommend edits or ask questions when needed. Your assessment is advice: only the human advances, returns, closes or approves the WorkItem; no model verdict is required for that decision.",
+      "- For every selected input, identify the exact input/request identity and explain its disposition in the final-message rationale accompanying completion. Distinguish nonmaterial explanatory feedback, material intent already represented in the exact current canonical source or adopted authority (cite current path/hash), and explicit supersession using current durable authority. A new attempt, unrelated adoption or prior chat answer alone is not coverage. Do not complete while material coverage is absent; seek governed correction or clarification.",
       ...(workItem.schemaId.endsWith("-v2")
         ? [
             "- Does the exact pinned first-line authority declaration include every materially governing ref, encoded canonically, plus all required refs? Structured R2/PLAN references are also governing inputs. Never rely on prose mentions.",
-            "- Identify any governing input missing from the supplied context and explain its effect on your advice.",
+            "- If a newly declared governing input was absent from the producing Run's context, do not claim conformance until a fresh productive turn resolves that input.",
           ]
         : []),
     ].join("\n"),
     reviewArtifacts.length === 0
       ? [
-          "No current stage output ArtifactRef is supplied yet.",
-          "Help the human draft the current document. Publication and phase selection require their explicit decision.",
+          "Completion is not yet admissible: no current stage output ArtifactRef exists.",
+          "Create/propose and have the canonical stage artifact adopted before emitting STAGE_COMPLETED.",
         ].join("\n")
       : [
           "Current stage draft for review (own-stage output, not higher authority):",
           await renderArtifacts(workItem, reviewArtifacts, stateRoot),
-          `Exact current output identities for advice: ${canonicalJson(completionBindings)}`,
+          `Coordinator-owned completion bindings: ${canonicalJson(completionBindings)}`,
           completionBindings.length === 0
-            ? "No exact current output identity is supplied."
-            : "Use only the supplied exact output identities in any advisory completion assessment. This does not authorize a phase change.",
+            ? "Completion is not yet admissible: no exact current completion binding exists."
+            : "If and only if the stage is conformant, STAGE_COMPLETED.artifactRefIds must contain exactly one id from the binding above for the canonical output path.",
         ].join("\n"),
     causalFeedback.length === 0 && decisionEvidence.length === 0
       ? ""
@@ -119,7 +119,7 @@ export const stagePrompt = async (
       ? [
           "Compact admitted upstream conformance/input projection (review evidence, not new authority):",
           canonicalJson(context.upstreamConformance),
-          "Review the current R3 output and explain upstream deficiencies. Recommend corrections; the human alone decides whether to return or proceed to final approval.",
+          "Review/adopt only the current R3 output. A material upstream deficiency returns to its owning stage; do not rewrite upstream output here.",
         ].join("\n")
       : "",
     referenceRoots.length === 0
@@ -148,12 +148,12 @@ export const stagePrompt = async (
   })}`;
 };
 export const stageDecisionText: Record<PreSignoffStage, string> = {
-  R1: "Help the human establish facts/root cause. Do not invent product behavior, architecture, or implementation.",
-  R2: "Help the human draft product intent/functional requirements and reconcile them to canonical P3 authority. Do not create a shadow specification or decide architecture/implementation.",
+  R1: "Establish facts/root cause only. Do not invent product behavior, architecture, or implementation.",
+  R2: "Resolve product intent/functional requirements only. Reconcile every material requirement to canonical P3 authority; do not create a shadow specification or decide architecture/implementation.",
   DESIGN:
-    "Help the human draft architecture/decisions/contracts within higher authority. Explain traceability to functional authority; do not change product intent.",
-  PLAN: "Help the human define the minimum repository transition and task traceability. Do not invent requirements or architecture.",
-  R3: "Advise the human on readiness, canonical ownership and P1-P7 traceability. State missing evidence; the human owns progression and final approval. Do not rewrite requirements, design, or plan.",
+    "Resolve technical architecture/decisions/contracts within higher authority. Prove every design decision traces to accepted functional authority; do not change product intent.",
+  PLAN: "Define the exact minimum repository transition. Prove every task traces to resolved requirement/design authority; do not invent requirements or architecture.",
+  R3: "Independently evaluate readiness, including canonical authority ownership, shadow-specification risk and complete P1-P7 traceability. Do not rewrite requirements, design, or plan.",
 };
 const signedTaskBlockPromptContract = (stage: PreSignoffStage, schemaId: WorkItem["schemaId"]): string => {
   const currentV2NonVacuity =
@@ -179,7 +179,7 @@ const signedTaskBlockPromptContract = (stage: PreSignoffStage, schemaId: WorkIte
     : stage === "R3"
       ? [
           "R3 task-contract check:",
-          "Advise whether PLAN contains exactly one ```order-tasks fenced JSON object satisfying the canonical SignedTaskBlock JSON Schema below. Actual final approval independently validates this executable contract.",
+          "Before READY_FOR_SIGNOFF, verify the PLAN contains exactly one ```order-tasks fenced JSON object satisfying the canonical SignedTaskBlock JSON Schema below.",
           currentV2NonVacuity,
           `Canonical SignedTaskBlock JSON Schema: ${SignedTaskBlockJsonSchemaText}`,
         ]
@@ -228,7 +228,7 @@ const stageConformanceQuestions: Record<PreSignoffStage, readonly string[]> = {
     "Does the output avoid product, architecture and implementation decisions?",
   ],
   R2: [
-    "Is missing or ambiguous P2 intent reported for human clarification without inferring behavior or blocking the human-selected phase?",
+    "Is missing or ambiguous P2 intent sent for exact human clarification when possible, with BLOCKED or NEEDS_DECISION reserved for genuine unresolved prerequisites or authority conflicts and no product behavior inferred?",
     "Does every material functional requirement identify its relationship to existing canonical P3 authority as REFERENCE, DELTA or LOCAL?",
     "Does any LOCAL requirement duplicate an existing canonical concern or any DELTA silently weaken an existing owner?",
     "Are acceptance, failure/negative behavior, scope/exclusions and open product/authority questions closed?",
@@ -270,7 +270,7 @@ const stageConformanceQuestions: Record<PreSignoffStage, readonly string[]> = {
     "Is P1-P7 traceability complete in both directions?",
     "Is the lifecycle document package complete/current and are blocking questions/conflicts zero?",
     "Is READY_FOR_SIGNOFF supported by current evidence rather than earlier completion claims?",
-    "For each signed acceptanceRef, does the PLAN task specify gates and review capable of proving its observable obligation? Identify missing proof and human-only criteria as findings for the human's final approval.",
+    "For each signed acceptanceRef, does the exact PLAN task specify gates and independent review capable of proving its observable obligation from its baseline and candidate? Verify cumulative obligations in one cumulative task, and resolve genuinely human-only criteria before sign-off. Refuse readiness when proof is unavailable (P6 §38.1).",
     generatedConformanceQuestion(
       r3ConcurrencyQuestionKeys.concurrentPairIsolation,
       "For every pair of planTaskIds proposed for concurrent execution, independently prove there is no shared mutation, contract, effect boundary or verification coupling; any unproven overlap defeats that concurrency.",
@@ -285,7 +285,7 @@ const stageConformanceQuestions: Record<PreSignoffStage, readonly string[]> = {
     ),
     generatedConformanceQuestion(
       r3ConcurrencyQuestionKeys.returnNotRepair,
-      "On a concurrency defect, recommend PLAN or DESIGN correction with the exact defective layer. Only the human chooses a Return; R3 advice must not repair those artifacts in place.",
+      "On any concurrency defect, return to PLAN for decomposition/reasoning defects or DESIGN for unresolved semantic ownership/effect-boundary defects, with the exact defective layer; R3 must never repair the PLAN or DESIGN artifact in place.",
     ),
   ],
 };

@@ -24,7 +24,6 @@ import {
   loadArtifactsForWorkItem,
   loadCandidateReviewEvents,
   loadWorkItem,
-  loadWorkItemDecisions,
 } from "../shell/sqlite.ts";
 import { newRunEventId } from "../shell/runtime.ts";
 import { writeRunEvidence } from "./run-evidence.ts";
@@ -48,13 +47,7 @@ export const stageEntryHistory = (runtime: CoordinatorRuntime, workItemId: WorkI
 
 export const stageContinuationHold = (runtime: CoordinatorRuntime, workItem: WorkItem, resumed = false) => {
   const { runs, events } = stageEntryHistory(runtime, workItem.id);
-  return currentStageContinuationHold(
-    workItem,
-    runs,
-    events,
-    resumed,
-    loadWorkItemDecisions(runtime.database, workItem.id),
-  );
+  return currentStageContinuationHold(workItem, runs, events, resumed);
 };
 
 export const pendingStageEntry = (runtime: CoordinatorRuntime, workItem: WorkItem): RunEvent | null => {

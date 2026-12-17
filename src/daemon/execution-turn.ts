@@ -57,7 +57,7 @@ import {
   drainRetiredExecutionEffects,
   settleExecutionRunFailure,
 } from "./execution-settlement";
-import { applyExecutionBlockDecision, pauseOldApprovalForHuman, markTaskState } from "./execution-settlement.ts";
+import { applyExecutionBlockDecision, blockOldApprovalAndReturn, markTaskState } from "./execution-settlement.ts";
 import {
   type BoundInstructionMethod,
   hasInstructionBinding,
@@ -789,7 +789,7 @@ export const reviewFailureReaction = async (
       const controllingEvent = persisted.at(-1);
       if (controllingEvent?.event.tag !== "VALIDATION_FAILED")
         throw new TypeError("signed return lacks persisted failure");
-      pauseOldApprovalForHuman(runtime, approval);
+      blockOldApprovalAndReturn(runtime, approval, route, classification, controllingEvent);
       return true;
     }
     if (!canRepair) {

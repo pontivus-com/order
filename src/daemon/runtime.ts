@@ -15,11 +15,7 @@ import {
   type WorkItemId,
 } from "../core/contracts.ts";
 import type { AdmittedDraftStage } from "../core/stage-admission";
-import {
-  deriveProposalDecision,
-  unsettledHumanStagePublications,
-  unresolvedStageSaveRequest,
-} from "../core/stage-admission";
+import { deriveProposalDecision, unresolvedStageSaveRequest } from "../core/stage-admission";
 import type { OpenCodeProviderProcess, OpenCodeServer } from "../shell/opencode.ts";
 import { processSettlementUnproved } from "../shell/process.ts";
 import {
@@ -27,7 +23,6 @@ import {
   loadRunEvents,
   loadRunsForWorkItem,
   loadWorkItems,
-  loadWorkItemDecisions,
   transactionRollbackProved,
   transactionSettlementUnproved,
 } from "../shell/sqlite.ts";
@@ -225,24 +220,6 @@ export const overlappingDurableAdoption = (
       if (workItem.repositoryRoot !== repositoryRoot) continue;
       const allRuns = loadRunsForWorkItem(runtime.database, workItem.id);
       const allEvents = allRuns.flatMap((value) => loadRunEvents(runtime.database, value.id));
-      for (const receipt of unsettledHumanStagePublications(
-        loadWorkItemDecisions(runtime.database, workItem.id),
-        allEvents,
-      )) {
-        const target = receipt.event.decision;
-        if (
-          target.tag === "ACCEPT" &&
-          target.target.tag === "PROPOSAL" &&
-          target.target.proposalEventId !== exactProposalEventId
-        ) {
-          const proposalId = target.target.proposalEventId;
-          const proposal = allEvents.find((event) => event.id === proposalId);
-          if (proposal?.event.tag !== "ARTIFACT_PROPOSAL_CREATED")
-            throw new TypeError("unsettled human publication has no exact proposal owner");
-          const targetPath = proposal.event.targetPath;
-          if (paths.some((path) => repositoryPathsOverlap(path, targetPath))) return true;
-        }
-      }
       for (const run of allRuns) {
         if (run.role !== "STAGE" || !isAdmittedDraftStage(run.stage)) continue;
         const events = allEvents.filter((event) => event.runId === run.id);

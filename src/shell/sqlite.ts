@@ -32,8 +32,6 @@ import {
   type Sha256,
   Sha256Schema,
   type WorkItem,
-  type WorkItemDecision,
-  WorkItemDecisionSchema,
   type WorkItemId,
   WorkItemIdSchema,
   WorkItemSchema,
@@ -59,18 +57,6 @@ CREATE TABLE candidateReviewEvents (
   actor TEXT CHECK (actor IS NULL OR length(trim(actor)) > 0),
   eventJson TEXT NOT NULL CHECK (json_valid(eventJson)),
   UNIQUE (approvalId, sequence)
-) STRICT;
-`;
-
-export const workItemDecisionsSchemaSql = `
-CREATE TABLE workItemDecisions (
-  id TEXT PRIMARY KEY,
-  workItemId TEXT NOT NULL REFERENCES workItems(id),
-  sequence INTEGER NOT NULL CHECK (sequence >= 1),
-  occurredAt TEXT NOT NULL,
-  sourceSha256 TEXT NOT NULL,
-  eventJson TEXT NOT NULL CHECK (json_valid(eventJson)),
-  UNIQUE (workItemId, sequence)
 ) STRICT;
 `;
 
@@ -172,7 +158,6 @@ CREATE TABLE runEvents (
   UNIQUE (runId, sequence)
 ) STRICT;
 ${candidateReviewSchemaSql}
-${workItemDecisionsSchemaSql}
 `;
 
 export const recordRow = (value: unknown): Readonly<Record<string, unknown>> => {
@@ -321,11 +306,10 @@ export const requireV6ProvenanceSchema = (database: Database): void => {
 
 export const initializeSchema = (database: Database): void => {
   const version = userVersion(database);
-  if (version === 7) {
+  if (version === 6) {
     requireV4ReviewSchema(database);
     requireV5ArtifactSchema(database);
     requireV6ProvenanceSchema(database);
-    requireV7DecisionSchema(database);
     return;
   }
   if (version !== 0) {
@@ -336,97 +320,9 @@ export const initializeSchema = (database: Database): void => {
     requireV4ReviewSchema(database);
     requireV5ArtifactSchema(database);
     requireV6ProvenanceSchema(database);
-    requireV7DecisionSchema(database);
-    database.exec("PRAGMA user_version = 7;");
+    database.exec("PRAGMA user_version = 6;");
   })();
-  if (userVersion(database) !== 7) throw new TypeError("Order SQLite schema initialization did not set user_version=7");
-};
-
-export const requireV7DecisionSchema = (database: Database): void => {
-  const columns = database.query("PRAGMA table_info(workItemDecisions);").all().map(recordRow);
-  const expected = ["id", "workItemId", "sequence", "occurredAt", "sourceSha256", "eventJson"];
-  const normalizedSql = (sql: string) => sql.replace(/\s+/g, " ").trim().replace(/;$/, "");
-  const sql = queryTextScalar(
-    database,
-    "SELECT sql FROM sqlite_master WHERE type='table' AND name='workItemDecisions';",
-    "sql",
-  );
-  const foreignKeys = database.query("PRAGMA foreign_key_list(workItemDecisions);").all().map(recordRow);
-  const table = database
-    .query("PRAGMA table_list('workItemDecisions');")
-    .all()
-    .map(recordRow)
-    .find((row) => row.schema === "main");
-  const indexes = database.query("PRAGMA index_list(workItemDecisions);").all().map(recordRow);
-  const uniqueSequence = indexes.some((index) => {
-    if (index.unique !== 1 || typeof index.name !== "string") return false;
-    const indexed = database
-      .query(`PRAGMA index_info("${index.name.replaceAll('"', '""')}");`)
-      .all()
-      .map(recordRow);
-    return indexed.length === 2 && indexed[0]?.name === "workItemId" && indexed[1]?.name === "sequence";
-  });
-  if (
-    normalizedSql(sql) !== normalizedSql(workItemDecisionsSchemaSql) ||
-    table?.strict !== 1 ||
-    columns.length !== expected.length ||
-    columns.some(
-      (column, index) =>
-        column.name !== expected[index] ||
-        column.type !== (index === 2 ? "INTEGER" : "TEXT") ||
-        column.notnull !== 1 ||
-        column.pk !== (index === 0 ? 1 : 0),
-    ) ||
-    foreignKeys.length !== 1 ||
-    foreignKeys[0]?.table !== "workItems" ||
-    foreignKeys[0]?.from !== "workItemId" ||
-    foreignKeys[0]?.to !== "id" ||
-    !uniqueSequence
-  )
-    throw new TypeError("Order SQLite v7 human decision schema is inconsistent");
-};
-
-export const loadWorkItemDecisions = (database: Database, workItemId: WorkItemId): readonly WorkItemDecision[] => {
-  const rows = database
-    .query(
-      "SELECT id,workItemId,sequence,occurredAt,sourceSha256,eventJson FROM workItemDecisions WHERE workItemId=?1 ORDER BY sequence;",
-    )
-    .all(WorkItemIdSchema.parse(workItemId));
-  return rows.map((value, index) => {
-    const row = recordRow(value);
-    const decision = WorkItemDecisionSchema.parse({
-      id: row.id,
-      workItemId: row.workItemId,
-      sequence: row.sequence,
-      occurredAt: row.occurredAt,
-      sourceSha256: row.sourceSha256,
-      event: persistedJson(row.eventJson),
-    });
-    if (decision.sequence !== index + 1 || canonicalJson(decision.event) !== row.eventJson)
-      throw new TypeError("persisted WorkItem decision stream is not canonical");
-    return decision;
-  });
-};
-
-export const storeWorkItemDecision = (database: Database, input: WorkItemDecision): void => {
-  const decision = WorkItemDecisionSchema.parse(input);
-  const prior = loadWorkItemDecisions(database, decision.workItemId);
-  if (decision.sequence !== prior.length + 1 || prior.some((entry) => entry.id === decision.id))
-    throw new TypeError("WorkItem decision append identity or sequence conflict");
-  database
-    .query(
-      "INSERT INTO workItemDecisions(id,workItemId,sequence,occurredAt,sourceSha256,eventJson) VALUES(?1,?2,?3,?4,?5,?6);",
-    )
-    .run(
-      decision.id,
-      decision.workItemId,
-      decision.sequence,
-      decision.occurredAt,
-      decision.sourceSha256,
-      canonicalJson(decision.event),
-    );
-  if (canonicalJson(loadWorkItemDecisions(database, decision.workItemId).at(-1)) !== canonicalJson(decision))
-    throw new TypeError("WorkItem decision append readback differs");
+  if (userVersion(database) !== 6) throw new TypeError("Order SQLite schema initialization did not set user_version=6");
 };
 
 const removeSqliteFiles = (path: string): void => {
@@ -486,7 +382,7 @@ export const openOrderDatabase = (stateRoot: string): Database => {
 
   try {
     const version = userVersion(database);
-    if (version !== 0 && version !== 7)
+    if (version !== 0 && version !== 6)
       throw new TypeError(`unsupported Order SQLite schema version: ${version}; installer migration required`);
     configureDatabase(database);
     verifyCapabilities(database);

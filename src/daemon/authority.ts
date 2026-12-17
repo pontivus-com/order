@@ -55,21 +55,13 @@ import {
   resolveAuthoritySources,
   resolveConcernAuthoritySources,
 } from "../shell/project.ts";
-import {
-  readCommittedFile,
-  readWorkingTreeFile,
-  readWorkingTreeFileIfPresent,
-  resolveHeadCommit,
-} from "../shell/repository.ts";
+import { readCommittedFile, readWorkingTreeFile, resolveHeadCommit } from "../shell/repository.ts";
 import { byteEqual, newArtifactRefId, sha256, sha256Text } from "../shell/runtime.ts";
 import {
   findArtifactSnapshot,
   loadApproval,
   loadArtifact,
   loadArtifactsForWorkItem,
-  loadApprovalsForWorkItem,
-  loadArtifactDependencyEdges,
-  loadWorkItemDecisions,
   loadCurrentApprovalForWorkItem,
   loadWorkItem,
   storeArtifact,
@@ -153,39 +145,6 @@ export const inspectCurrentFileArtifact = async (
   });
 };
 
-const unsignedArtifactSnapshot = (
-  runtime: CoordinatorRuntime,
-  workItem: WorkItem,
-  identity: ArtifactRef,
-): ArtifactRef | null => {
-  const signed = new Set(
-    loadApprovalsForWorkItem(runtime.database, workItem.id).flatMap((approval) => [
-      approval.planArtifactRefId,
-      approval.r3ArtifactRefId,
-    ]),
-  );
-  const edges = loadArtifactDependencyEdges(runtime.database);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const [owner, dependency] of edges)
-      if (signed.has(owner) && !signed.has(dependency)) {
-        signed.add(dependency);
-        changed = true;
-      }
-  }
-  return (
-    listArtifacts(runtime, workItem.id).find(
-      (artifact) =>
-        !signed.has(artifact.id) &&
-        artifact.repositoryPath === identity.repositoryPath &&
-        artifact.role === identity.role &&
-        artifact.authorityLayer === identity.authorityLayer &&
-        artifact.sha256 === identity.sha256,
-    ) ?? null
-  );
-};
-
 export const currentFileArtifact = async (
   runtime: CoordinatorRuntime,
   workItem: WorkItem,
@@ -194,16 +153,6 @@ export const currentFileArtifact = async (
   authorityLayer: ArtifactRef["authorityLayer"],
 ): Promise<ArtifactRef> => {
   const inspected = await inspectCurrentFileArtifact(workItem, path, role, authorityLayer);
-  if (
-    ["R1", "R2", "DESIGN", "PLAN", "R3"].includes(role) &&
-    !["EXECUTION", "AWAITING_ACCEPTANCE", "COMPLETE"].includes(workItem.stage)
-  ) {
-    const unsigned = unsignedArtifactSnapshot(runtime, workItem, inspected);
-    if (unsigned !== null) return unsigned;
-    const current = ArtifactRefSchema.parse({ ...inspected, gitCommit: null });
-    storeArtifact(runtime.database, current);
-    return current;
-  }
   const existing = findArtifactSnapshot(runtime.database, {
     workItemId: inspected.workItemId,
     repositoryPath: inspected.repositoryPath,
@@ -707,19 +656,13 @@ export const currentLifecycleArtifacts = async (
     for (const candidate of persisted) {
       if (
         candidate.role !== role ||
-        candidate.authorityLayer !== null ||
         candidate.repositoryPath !== workItemDocumentPath(selected.manifest.workItems.root, workItem.id, role)
       ) {
         continue;
       }
       const key = canonicalJson([candidate.repositoryPath, candidate.role, candidate.authorityLayer]);
       const snapshot = persistedCurrentArtifactSnapshot(runtime, workItem, candidate);
-      if (snapshot !== null && !semantic.has(key)) {
-        const selectedSnapshot = ["EXECUTION", "AWAITING_ACCEPTANCE", "COMPLETE"].includes(workItem.stage)
-          ? snapshot
-          : (unsignedArtifactSnapshot(runtime, workItem, snapshot) ?? snapshot);
-        semantic.set(key, selectedSnapshot);
-      }
+      if (snapshot !== null) semantic.set(key, snapshot);
     }
     current.push(...semantic.values());
   }
@@ -742,9 +685,17 @@ export const currentProducingStageArtifact = async (
   manifest: ProjectManifest,
   stage: PreSignoffStage,
 ): Promise<ArtifactRef | null> => {
+  if (stage === "R3") return currentStageCompletionArtifacts(runtime, workItem, stage)[0] ?? null;
+
   const expected = workItemDocumentPath(manifest.workItems.root, workItem.id, stage);
-  if (readWorkingTreeFileIfPresent(workItem.repositoryRoot, expected) === null) return null;
-  return currentFileArtifact(runtime, workItem, expected, stage, null);
+  const selected = deduplicateArtifacts(
+    [
+      ...currentStageCompletionArtifacts(runtime, workItem, stage),
+      ...(await currentStageDraftArtifacts(runtime, workItem, stage, false)),
+    ].filter((artifact) => artifact.repositoryPath === expected),
+  );
+  if (selected.length > 1) throw new TypeError("ambiguous current producing-stage output");
+  return selected[0] ?? null;
 };
 
 // One evaluation-local memo and Order catalog eliminate repeated recursive
@@ -907,24 +858,6 @@ const resolveStageConformanceStateWithMemo = async (
   memo: Map<PreSignoffStage, StageConformanceResolution>,
   catalog: OrderAuthorityCatalog,
 ): Promise<StageConformanceResolution> => {
-  if (loadWorkItemDecisions(runtime.database, workItem.id).length !== 0) {
-    const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
-    const output = await currentProducingStageArtifact(runtime, workItem, manifest, stage);
-    const state = await resolveStageContextStateWithMemo(
-      runtime,
-      workItem,
-      stage,
-      materializeArtifacts,
-      memo,
-      catalog,
-      output,
-    );
-    return {
-      context: state.context,
-      outputs: output === null ? [] : [output],
-      staleStage: state.staleStage ?? (output === null ? stage : null),
-    };
-  }
   const runs = listRuns(runtime, workItem.id);
   const latestRun = currentStageConformanceRun(
     workItem,

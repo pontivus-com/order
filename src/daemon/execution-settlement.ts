@@ -18,6 +18,7 @@ import {
   type ExecutionTaskId,
   type Run,
   type RunEvent,
+  type RunEventPayload,
   type RunRole,
   type WorkItemId,
 } from "../core/contracts.ts";
@@ -41,6 +42,7 @@ import { assertExecutionRunIdentity, reconcileInterruptedCandidate } from "./exe
 import { executionAdmissionHasCapacity, runHistoryForTask } from "./execution-history.ts";
 import { getRun, listRunEvents, listRuns, runAcceptsFinalization, stopActiveProvider, updateRun } from "./run.ts";
 import { persistRunFailure, runFailurePayload } from "./run-failure.ts";
+import { recordStageEntry, stageEntryAnchor, writeStageEntryEvidence } from "./run-history.ts";
 import { type CoordinatorRuntime, rethrowUnprovedInfrastructureFailure } from "./runtime.ts";
 
 export const markTaskState = (
@@ -167,30 +169,53 @@ export const completeExecutionAggregate = (
   );
 };
 
-export const pauseOldApprovalForHuman = (runtime: CoordinatorRuntime, approval: Approval): void => {
+export const blockOldApprovalAndReturn = (
+  runtime: CoordinatorRuntime,
+  approval: Approval,
+  targetStage: "R1" | "R2" | "DESIGN" | "PLAN" | "R3",
+  reason: Extract<
+    Extract<RunEventPayload, { tag: "STAGE_ENTRY_RECORDED" }>["cause"],
+    { tag: "SIGNED_RETURN" }
+  >["reason"],
+  controllingEvent: RunEvent | null,
+  observation?: unknown,
+): void => {
   const current = getWorkItem(runtime, approval.workItemId);
-  if (
-    (current.stage !== "EXECUTION" && current.stage !== "AWAITING_ACCEPTANCE") ||
-    currentApprovalForWorkItem(runtime, current.id)?.id !== approval.id
-  )
-    throw new TypeError("signed pause Approval identity changed");
+  const transition = transitionWorkItem(current, {
+    tag: "EXECUTION_RETURN",
+    owner: targetStage,
+  });
+  if (currentApprovalForWorkItem(runtime, current.id)?.id !== approval.id)
+    throw new TypeError("upstream return Approval identity changed");
   const taskIds = new Set(loadTaskStatesForApproval(runtime.database, approval.id).map(([id]) => id));
-  for (const run of listRuns(runtime, current.id)) {
+  for (const sibling of listRuns(runtime, current.id)) {
     if (
-      run.executionTaskId !== null &&
-      taskIds.has(run.executionTaskId) &&
-      (run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT")
-    )
-      updateRun(runtime, run.id, {
+      sibling.executionTaskId !== null &&
+      taskIds.has(sibling.executionTaskId) &&
+      (sibling.status === "RUNNING" || sibling.status === "WAITING_FOR_INPUT")
+    ) {
+      updateRun(runtime, sibling.id, {
         status: "CANCELLED",
         terminalClassification: null,
         providerSessionId: null,
         endedAt: nowIsoDateTime(),
       });
+    }
   }
+  const anchor =
+    controllingEvent === null ? stageEntryAnchor(runtime, current) : getRun(runtime, controllingEvent.runId);
+  if (anchor.workItemId !== current.id) throw new TypeError("foreign signed return anchor");
+  const evidence = observation === undefined ? [] : [writeStageEntryEvidence(runtime, anchor, observation)];
+  recordStageEntry(runtime, anchor, current.stage, targetStage, {
+    tag: "SIGNED_RETURN",
+    approvalId: approval.id,
+    reason,
+    controllingRunEventId: controllingEvent?.id ?? null,
+    candidateReviewEventId: null,
+    evidence,
+  });
   blockExecutionTasksForApproval(runtime.database, approval.id);
-  if (current.status !== "BLOCKED")
-    updateWorkItemLifecycle(runtime.database, current.id, transitionWorkItem(current, { tag: "BLOCK_CURRENT_OWNER" }));
+  updateWorkItemLifecycle(runtime.database, approval.workItemId, transition);
 };
 // Only a cold-custody or previously drained, unowned active Run can reach
 // this owner. Missing evidence and failed proof have different consequences.
