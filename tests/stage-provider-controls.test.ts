@@ -12,6 +12,7 @@ import { startStageRun, submitRunInput, submitStageDecision } from "../src/daemo
 import { createWorkItemFromSource } from "../src/daemon/work-item-source.ts";
 import { readAgentInstructionsState, writeAgentInstructionsExpected } from "../src/shell/agent-instructions-config.ts";
 import { writeOrderConfig } from "../src/shell/config.ts";
+import { sha256Text } from "../src/shell/runtime.ts";
 import { initializeSchema, loadRun, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItemDecisions } from "../src/shell/sqlite.ts";
 
 const fixtures: { root: string; runtime: CoordinatorRuntime; restore: () => void }[] = [];
@@ -69,16 +70,18 @@ async function fixture(mode: "BATCH" | "HOLD" | "LOCAL" | "PROVIDER", batch: Bat
   fixtures.push({ root, runtime, restore: () => network.mockRestore() });
   item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v2", title: "Input", concernIds: [] });
   const decision = await submitStageDecision(runtime, item.id, { expectedStage: "IDEA", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceSha256: item.sourceSha256, expectedRunId: null, expectedRunEventSequence: 0, decision: { tag: "START_RESEARCH" } });
-  return mode === "BATCH" ? { runtime, item, decision, run: await startStageRun(runtime, item.id, { mode: "INTERACTIVE" }) } : { runtime, item, decision };
+  const run = loadRunsForWorkItem(runtime.database, item.id).at(-1);
+  if (mode === "BATCH" && run === undefined) throw new TypeError("human Research entry did not start its Run");
+  return mode === "BATCH" ? { runtime, item, decision, run: run! } : { runtime, item, decision };
 }
 
 const final: RunEventPayload = { tag: "AGENT_MESSAGE_FINAL", text: "Discuss the output", evidence: [] };
 const question: RunEventPayload = { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Which requirement?" };
 const draft = (item: WorkItem, supersedesProposalEventId?: RunEventId | null): RunEventPayload => {
   const targetPath = `docs/order/work-items/${item.id}/research.md`;
-  const lines = stageTemplateForSchema("change-v2", "R1")!.trimEnd().split("\n");
-  return { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, targetPath, baseSha256: null,
-    unifiedDiff: `--- /dev/null\n+++ b/${targetPath}\n@@ -0,0 +1,${lines.length} @@\n${lines.map(line => `+${line}`).join("\n")}\n`,
+  const template = stageTemplateForSchema("change-v2", "R1")!, lines = template.trimEnd().split("\n");
+  return { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R1", authorityLayer: null, targetPath, baseSha256: sha256Text(template),
+    unifiedDiff: `--- a/${targetPath}\n+++ b/${targetPath}\n@@ -${lines.length} +${lines.length},2 @@\n ${lines.at(-1)}\n+Reviewed\n`,
     rationale: "Review Research", ...(supersedesProposalEventId === undefined ? {} : { supersedesProposalEventId }) };
 };
 const invalidBatches: readonly (readonly RunEventPayload[])[] = [
