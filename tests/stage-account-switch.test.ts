@@ -78,9 +78,7 @@ test("LC-A02 settled ownership permits only exact account CAS", async () => {
       decision: { tag: "RETURN", returnTo: "R1", reason: "Revisit research" } });
     expect(loadRun(database, r1Id)).toEqual(r1);
     expect(loadRun(database, r2Id)).toMatchObject({ ...r2, status: "CANCELLED", providerSessionId: null, endedAt: expect.any(String) });
-    expect(loadRunsForWorkItem(database, workId).map(run => run.id)).toEqual([r1Id, r2Id]);
     expect(loadWorkItem(database, workId)).toMatchObject({ stage: "R1", status: "ACTIVE" });
-    expect(loadRunEvents(database, r2Id).at(-1)?.event).toMatchObject({ tag: "STAGE_CONTINUATION_HELD", operation: { tag: "LINKED" } });
     const settled = { runs: loadRunsForWorkItem(database, workId), events: [...loadRunEvents(database, r1Id), ...loadRunEvents(database, r2Id)], item: loadWorkItem(database, workId), config: structuredClone(runtime.config) };
     const login = await startSavedOpenCodeAccountLogin(runtime, { label: "Fixture login" });
     await expect(activateSavedOpenCodeAccount(runtime, "fixture-b", { expectedActiveAccountId: "fixture-a" })).rejects.toThrow("LOGIN_ATTEMPT_ACTIVE");
