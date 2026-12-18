@@ -207,9 +207,9 @@ The project integration is an authority map, not a second architecture repositor
 
 v1 materializes this integration as project-root `pontivus-order.toml`. Its integration role is defined here and in [GW-DOC-TECHNICAL-ARCHITECTURE](../architecture/technical-architecture.md); its exact P6 grammar is owned by [GW-DOC-CANONICAL-CONTRACTS](../contracts/canonical-contracts.md). It stores authority source patterns, explicit same-layer precedence, override/extension references, direct P1 fitness-gate bindings and verification bindings only; it must not duplicate project semantic authority.
 
-Order uses that map as an input to [GW-DOC-LIFECYCLE-CONTEXT](lifecycle-context.md), which selects the applicable authority for each lifecycle stage without copying project semantics into Order-owned duplicates.
+Order resolves productive Project identity only through the installation's `OrderConfig.repositoryRoots` and each exact connected root's validated current `pontivus-order.toml` manifest, as governed by canonical Settings and P6 contracts. A source checkout, reference repository or bundled example manifest does **not** register a Project in another user's installation; no built-in, internal or implicit `order` Project exists. The manifest's literal `projectId` becomes an effective Project identity only when that exact repository is connected and READY. Order uses the registered Project's manifest as input to [GW-DOC-LIFECYCLE-CONTEXT](lifecycle-context.md), without copying project semantics into an Order-owned duplicate.
 
-The same manifest may define project concern ids, deterministic path/surface mappings, concern-specific authority references, and concern-required logical validation gates. Concern ids are applicability metadata only; they do not create new lifecycle states or semantic owners.
+The registered Project's manifest may define concern IDs, deterministic path/surface mappings, concern-specific authority references and required logical gates. **All editable productive workflow settings are scoped to that exact registered Project**: its effective default/provider model, assignment-specific model choices, prompt/method content and skill selection. Shared packaged workflow templates and the reusable skill/prompt library are definitions, not configuration of an implicit Project; editing one Project must not alter another Project's effective settings. An explicit Project selection is required before a settings write or new Run binds an effective method/model. A saved Project configuration is fenced by **both** the exact manifest ProjectId and the connected canonical repository root; an unrelated repository that later reuses the ProjectId cannot activate those saved settings without explicit re-adoption. The root is identity evidence, not a second Project registry. Concern-scoped methods additionally require a real resolved manifest concern; concerns are optional for Project-level configuration. No fabricated/internal `order` Project, cross-Project inheritance, implicit cloned settings, globally effective operator assignment edit, automatic legacy adoption or silent model fallback is permitted. The reusable framework's unedited baseline may be resolved for any registered READY Project, but Project-specific overrides and a confirmed Project default model alone determine the effective configurable method.
 
 ## 12. Reference integration boundary
 
@@ -259,11 +259,11 @@ At minimum:
 
 ### GW-FR-103-OPENCODE-INTEGRATION-CERTIFICATION-COVERAGE
 
-**Required behavior:** permanent certification proves the productive OpenCode boundary through positive, negative and adversarial fixtures representative of the actual installed application, not only minimal temporary workspaces.
+**Required behavior:** the productive OpenCode boundary preserves the admitted installed-workspace permissions and instruction isolation for every productive role.
 
-**Acceptance criterion:** permanent unit, shell, integration, daemon, browser and architecture certification covers the productive boundary, and every productive role has at least one real productive-path proof plus shared adversarial boundary proofs.
+**Acceptance criterion:** every productive role uses the shared admission boundary and retains its declared permissions and instruction isolation. Evidence is assessed under `GW-DOC-VALIDATION-STANDARD`.
 
-**Failure/negative behavior:** a test that creates only root AGENTS.md plus one intentionally nested project AGENTS.md is insufficient certification of the installed-workspace boundary.
+**Failure/negative behavior:** a minimal fixture or a passing check must not be reported as proof of installed-workspace behavior it did not exercise.
 
 ### GW-FR-104-STAGE-WORKSPACE-FRESHNESS
 

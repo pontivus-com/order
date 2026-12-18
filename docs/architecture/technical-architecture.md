@@ -2,7 +2,7 @@
 
 **Status:** Binding technical design standard
 **Canonical concern ID:** `GW-DOC-TECHNICAL-ARCHITECTURE`  
-**Versioned concern ID:** `GW-DOC-TECHNICAL-ARCHITECTURE-V2`  
+**Versioned concern ID:** `GW-DOC-TECHNICAL-ARCHITECTURE-V4`
 
 ## 1. Purpose
 
@@ -42,7 +42,7 @@ These ids classify the existing material P4 constraints; the detailed contracts 
 
 This document does not create a second lifecycle or governance system. Functional ownership remains:
 
-- lifecycle and transitions -> [GW-DOC-WORK-LIFECYCLE-V1](../requirements/work-lifecycle.md);
+- lifecycle and transitions -> [GW-DOC-WORK-LIFECYCLE](../requirements/work-lifecycle.md);
 - validation semantics -> [GW-DOC-VALIDATION-STANDARD-V1](../requirements/validation-standard.md);
 - OpenCode semantics -> [GW-DOC-OPENCODE-INTEGRATION-V1](opencode-integration.md);
 - project authority -> [GW-DOC-PROJECT-GOVERNANCE-INTEGRATION-V1](../requirements/project-governance-integration.md);
@@ -86,35 +86,36 @@ The Vite, Vitest and Playwright Test builds bound by `GW-DOC-EXTERNAL-FACTS` hav
 
 - **Node**, pinned in `.node-version` to the exact value owned by `GW-DOC-EXTERNAL-FACTS`;
 - Vite build: `node node_modules/vite/bin/vite.js build`;
-- Vitest: `node node_modules/vitest/vitest.mjs run`;
+- Vitest uses its local Node entry point with task-specific file and full-name selection;
 - Playwright browser install: `node node_modules/@playwright/test/cli.js install chromium`;
-- Playwright tests: `node node_modules/@playwright/test/cli.js test`;
+- browser cases use the local Node Playwright entry point with task-specific file and case selection;
 - Bun remains package manager and production Order runtime.
 
-These entry points come from the exact pinned package manifests recorded in [GW-DOC-EXTERNAL-FACTS](../references/external-facts.md). Order does not invoke those CLIs through Bun or an ambient/global binary. Node compatibility is accepted because the pinned tools' documented requirements are satisfied and the build/test certification in [GW-DOC-CANONICAL-CONTRACTS](../contracts/canonical-contracts.md) passes.
+These entry points come from the pinned package manifests recorded in `GW-DOC-EXTERNAL-FACTS`. Order does not invoke those CLIs through Bun or an ambient/global binary. Test design is owned by `GW-DOC-VALIDATION-STANDARD`; Order repository agent permission and execution are owned by `GW-DOC-AGENT-OPERATING-RULES`.
 
 ### Productive installation, guided setup and launcher
 
 The productive v1 installation surface is one user-invoked command and one continuous Order-owned installer experience. Root `install.sh` is deliberately minimal: after Linux/source-integrity checks it downloads the exact pinned Bun bootstrap runtime into a temporary directory and executes `src/installer.ts` from the verified source commit. It does not install Node/OpenCode/application dependencies, write Order configuration, invoke `order setup`, create launchers/services, or perform daemon health logic.
 
-`src/installer.ts` is the sole productive installer orchestrator. It owns the staged application/runtime installation, guided first-run/update choices, launcher and user-service materialization, activation/rollback, and final health proof. After the staged application dependency graph exists it may reuse exactly the canonical guided-setup boundary plus the shell-owned state-path and SQLite installer-upgrade functions required by the P6 update contract; it does not gain a general shell dependency and does not route first-run work through the ordinary CLI. It may ask for operator intent while it is running, but once it reports success no additional mandatory configuration or daemon-start action remains.
+`src/installer.ts` is the sole productive installer orchestrator. It owns the staged application/runtime installation, guided first-run/update choices, launcher and user-service materialization, activation/rollback, and final health plus fresh productive-readiness proof. After the staged application dependency graph exists it may reuse exactly the canonical guided-setup boundary plus the shell-owned state-path, §21 process-custody and SQLite installer-upgrade functions required by the P6 update contract; it does not gain a general shell dependency and does not route first-run work through the ordinary CLI. It may ask for operator intent while it is running, but once it reports fresh-install success no additional mandatory configuration or daemon-start action remains. Established update success proves installation and liveness, not productive readiness; existing Settings exposes any remaining productive blockers.
 
 For the normal user-local install it must:
 
-- require Linux plus the grounded host transfer/archive and user-systemd capabilities; it never invokes `sudo` or a distro package manager;
-- stage the application/runtime installation before replacement. Re-running the installer is the supported update path: it detects an existing installation, quiesces the existing user service before any persisted-state transition, retains current configuration/provider credentials, upgrades supported previous configuration by preserving existing valid fields and supplying only newly introduced defaultable fields, and applies the P6 beta persisted-state transition policy before starting the new daemon;
+- require Linux plus the grounded host transfer/archive, descriptor-lock and user-systemd capabilities under GW-DOC-EXTERNAL-FACTS; it never invokes `sudo` or a distro package manager;
+- stage the application/runtime installation before replacement. Re-running the installer is the supported update path: it detects an existing installation, establishes predecessor physical settlement and exclusive state-root custody under §21 before any persisted-state transition, retains current configuration/provider credentials, upgrades supported previous configuration by preserving existing valid fields and supplying only newly introduced defaultable fields, and applies the P6 beta persisted-state transition policy before starting the new daemon;
 - install the exact Bun, Node and OpenCode versions owned by `GW-DOC-EXTERNAL-FACTS` beneath the Order installation root instead of depending on ambient runtime binaries;
 - install the committed application dependency graph with pinned Bun, build production `dist/` with the pinned Node/Vite entry point, and refuse completion unless the expected runtime versions and `dist/index.html` are present;
 - install one `order` launcher in the user-local bin directory. The launcher prepends only the Order-private Bun/Node runtime paths, fixes `PONTIVUS_ORDER_OPENCODE_BIN` to the installed exact OpenCode binary, fixes the resolved Order state root for installed operation, and executes installed `src/cli.ts` with installed Bun;
 - make the default user-local launcher directory available to future login shells idempotently;
-- run the installer's own guided configuration phase before daemon activation through the installer-only `runInstallerGuidedSetup` adapter. The ordinary `order setup` adapter remains current-config-only. Both reuse the same internal provider/model/root orchestration, but only the installer adapter may parse a supported immediately preceding config. It preserves the existing model/reference choices. For an already-configured v1 target that proves to be the exact Git top-level root, missing `pontivus-order.toml` is treated as a newly introduced integration artifact rather than changed operator intent: the installer writes a minimal manifest whose `projectId` is derived from the existing root basename and whose P1 authority contains only root `AGENTS.md` when present, validates it through the canonical project-manifest owner, and retains the same target. It does not infer refs, concerns, verification gates or other authority layers. The installer records any manifest it creates so a later update failure removes that file during rollback. For a legacy broad target that is not itself an exact Git root, the installer may read the quiesced v1 database only to obtain distinct persisted WorkItem `repositoryRoot` values; each candidate is handled by the same exact-root/manifest rule and must remain contained by an old configured target. This is bounded state-derived migration evidence, not recursive filesystem discovery. Only when no exact Git target can be established does guided update ask for the exact target-repository field before persisting canonical v2; newly introduced defaultable fields still come from P6;
-- collect and persist at least one exact target Git repository, validating its Git top-level realpath, root `pontivus-order.toml` and unique `projectId`; broad parent roots are never recursively crawled or treated as a project catalog;
+- run the installer's own guided configuration phase before daemon activation through the installer-only `runInstallerGuidedSetup` adapter. The ordinary `order setup` adapter remains current-config-only. Both reuse the same internal provider/model/root orchestration, but only the installer adapter may parse a supported immediately preceding config. It preserves the exact original model/reference bytes as protected conversion evidence; effective v5/v3 model and Project reference grants require explicit Project-specific operator adoption. For an already-configured v1 target that proves to be the exact Git top-level root, missing `pontivus-order.toml` is treated as a newly introduced integration artifact rather than changed operator intent: the installer writes a minimal manifest whose `projectId` is derived from the existing root basename and whose P1 authority contains only root `AGENTS.md` when present, validates it through the canonical project-manifest owner, and retains the same target. It does not infer refs, concerns, verification gates or other authority layers. The existing project-manifest shell owner establishes invocation-local creation custody at the exclusive file creation boundary, including failure before validation returns. The installer compensates only a positively proven invocation-owned creation through that owner; an existing, replaced, altered or unprovable object is never treated as a created file merely because of its pathname. Preserve primary and secondary failure, retained material and dependent-restart blocking under the reversible transaction rule below. For a legacy broad target that is not itself an exact Git root, the installer may read the quiesced v1 database only to obtain distinct persisted WorkItem `repositoryRoot` values; each candidate is handled by the same exact-root/manifest rule and must remain contained by an old configured target. This is bounded state-derived migration evidence, not recursive filesystem discovery. Only when no exact Git target can be established does guided update ask for the exact target-repository field before persisting canonical v2; newly introduced defaultable fields still come from P6;
+- apply the fresh/unproven versus established-installation admission decision in §34.13; fresh productive setup collects or retains at least one exact validated target Git repository, while established update/recovery retains structurally valid configuration even if no target is currently available. Validate added/changed roots through the existing project owner; broad parent roots are never recursively crawled or treated as a project catalog;
 - resolve each target repository's project-local WorkItem documentation root from its validated `pontivus-order.toml`, defaulting to repository-relative `docs/order/work-items`; the installer does not collect an installation-global WorkItem root;
 - when upgrading the immediately preceding config/source layout, migrate external WorkItem source Markdown into the deterministic selected-repository location under the P6 v2→v3 migration contract before activating the new daemon; the old external root is migration input only and is never a productive v3 source boundary;
 - collect optional read-only STAGE reference roots separately, defaulting to none; choosing `$HOME` or another broad reference root is an explicit operator decision and never a target-project discovery mechanism;
 - install/update one user-level `pontivus-order.service` in the standard user-unit configuration location, reload the user manager, enable it, then restart it so both first install and update run the newly activated application; systemd remains limited to process supervision;
-- treat application/config/state activation as one rollback boundary: on update failure, restore the prior application/launcher/config and any installer-archived legacy database, remove any project manifest created by that failed update attempt, then restore the prior service activity state where host supervision remains available;
-- refuse success until the service is active and the normal `GET /api/health` / `order status` path succeeds.
+- treat predecessor migration, application/launcher replacement, config/state transition and service activation as one reversible transaction until installation commit. Before each effect capture the corresponding existing rollback input; record each successful reversible mutation in the invocation's transient typed state. Failure after any intermediate mutation restores only completed changes in reverse dependency order, including partially moved predecessor install/state/database namespaces, application and launcher independently, config, archived database, installer-created manifests and prior service unit/enablement/activity. Establish candidate physical settlement and exclusive custody under §21 before restoring application/state; restart the prior service only after restoration where host supervision permits. Capture the previous service unit and supported enablement/activity before the first service mutation; ambiguous unsupported host state stops before mutation rather than being guessed. A failed rollback reports the original failure and the remaining recovery material, never deletes the only recoverable copy or reports success. No persistent transaction ledger or second owner;
+- installer namespace custody relies on the existing sole Order state writer rule: supported installation/update is a maintenance interval with only the admitted installer migration and then the supervised Order daemon writing the Order database/state. Before installation mutation, tell the operator to stop other Order instances, external database clients and concurrent edits to installer-created integration files until completion. Arbitrary concurrent external writers or pathname replacement are outside supported transactional isolation; systemd inactivity alone cannot establish their absence and ordinary SQLite locks do not serialize namespace renames/unlinks. At each admitted effect boundary verify exact expected object identity, bytes where immutable, membership and recovery material; observed interference or unprovable custody blocks dependent effects or compensation, preserves affected objects and recovery copies, and prohibits unsafe prior-service restart. Never promote an unexpected object into invocation custody merely by observing it after startup. Do not assert race-free protection against an independent same-user writer, introduce a second state writer, or change ordinary SQLite access policy;
+- refuse installation commit until normal service liveness and the applicable readiness admission in §34.13 pass. Atomically publish the existing source marker at that boundary for fresh and established attempts. Publication failure is pre-commit failure. After successful publication, do not enter the reversible rollback handler: retire only superseded predecessor artifacts/backups and update the shell profile as post-commit finalization. If finalization fails, preserve the committed application, config and service; retain remaining recovery material, identify incomplete cleanup with safe actionable diagnostics and return failure (nonzero), explicitly stating the installation was committed but finalization did not complete. Never print ordinary success in that case. An uninterrupted successful invocation reports fresh/update success only after finalization completes. Reruns resolve history under §34.13 and may clean only positively identified superseded material; do not scan/guess/delete ambiguous backup paths. When retained predecessor material causes the existing migration-conflict guard to block a rerun, identify the conflicting canonical paths and instruct the operator to resolve the conflict before retry; never automatically delete or combine installations. Process interruption before commit is not proof of completion; after commit, cleanup interruption does not authorize destructive rollback.
 
 The default application/runtime installation root is `$HOME/.local/share/pontivus-order`; the default launcher path is `$HOME/.local/bin/order`. `PONTIVUS_ORDER_INSTALL_ROOT` and `PONTIVUS_ORDER_BIN_DIR` may override those packaging locations when supplied as absolute paths. The productive installer resolves the P6 state root and loopback bind once and binds the installed launcher/service to those values; callers are not required to export state/model/bind variables after installation.
 
@@ -132,13 +133,13 @@ The user-level systemd unit is a host supervisor only. It starts exactly the ins
 - **Zod** for canonical runtime schemas, exact pin from `GW-DOC-EXTERNAL-FACTS`;
 - **Vitest** and **`@playwright/test`** for UI/integration validation, exact pins from `GW-DOC-EXTERNAL-FACTS`.
 
-The automated v1 browser compatibility target is the exact Playwright-owned Chromium build bound by `GW-DOC-EXTERNAL-FACTS`. P7/CI explicitly installs that browser through the local Playwright CLI; package installation alone is not treated as browser installation. Order does not claim Firefox/WebKit compatibility in v1 without an explicit later certification change.
+The v1 browser compatibility target is the Playwright-owned Chromium build bound by `GW-DOC-EXTERNAL-FACTS`. A browser check requires that binary separately from package installation. Order does not claim Firefox/WebKit compatibility in v1 without an explicit support decision.
 
 The UI is a static client SPA built by Vite and mounted with `react-dom/client.createRoot`; there is no SSR/hydration framework. Limited URL/search state uses the platform `URL`, `URLSearchParams` and History APIs; there is no router dependency.
 
 Vite already transforms TSX; Order does not add `@vitejs/plugin-react` merely for TSX compilation because its additional React Fast Refresh capability is not a v1 requirement. Tailwind integration is exactly one `@tailwindcss/vite` plugin in `vite.config.ts` plus one application stylesheet `@import "tailwindcss";`; no parallel PostCSS/Tailwind build path exists. Order's client-only SPA has no React Server Component consumer for dependency `"use client"` directives. The production build therefore disables only Rolldown's `moduleLevelDirective` diagnostic through Vite's supported `build.rolldownOptions.checks` surface; it does not install a generic warning filter or suppress unrelated build diagnostics.
 
-Vitest is explicitly Node-environment-only for functional-core, shell-unit and non-browser integration tests. DOM/browser behavior is validated by the pinned Playwright Chromium suite, so P7 does not add jsdom, happy-dom, React Testing Library or a Vitest browser package.
+Vitest uses the Node environment; DOM cases use the Playwright Chromium boundary. P7 does not add jsdom, happy-dom, React Testing Library or a Vitest browser package.
 
 The complete permitted direct package set is closed by [GW-DOC-EXTERNAL-FACTS §8](../references/external-facts.md). P7 may not add convenience packages for TOML, UUIDs, hashing, globbing, SQLite, HTTP, scheduling, browser state, routing, DOM emulation/testing or other already-covered facilities.
 
@@ -166,7 +167,7 @@ The visual enforcement boundary is closed by `GW-DOC-WORKBENCH-THEME-V1`: one ro
 
 Order does not introduce a replacement primitive framework merely to recreate behavior the pinned design system already owns. Under `GW-TR-103-ASTRYX-FOUNDATION-CONFORMANCE` and `GW-DOC-EXTERNAL-FACTS`, a local semantic primitive composes the suitable Astryx component for low-level interaction/accessibility/state mechanics, exhausts supported props/layout/density/public theme tokens before custom CSS, and never targets private `--_` variables or generated/internal selectors. The local primitive continues to own the narrower Order semantic API and composition rule; Astryx does not own Order information architecture, domain semantics, browser/server state or lifecycle behavior.
 
-Generic foundation guidance remains subordinate to the P3 product contract. The nine-stage rail therefore is not forced into Astryx Stepper (whose pinned guidance recommends another pattern above seven steps), no AppShell SideNav is added to Order's single-navigation-axis Workbench, and a wide docked Context does not become a floating Drawer merely because Drawer exists.
+Generic foundation guidance remains subordinate to the P3 product contract. The canonical ten-stage rail (including Acceptance) therefore is not forced into Astryx Stepper (whose pinned guidance recommends another pattern above seven steps), no AppShell SideNav is added to Order's single-navigation-axis Workbench, and a wide docked Context does not become a floating Drawer merely because Drawer exists.
 
 ### Workbench technical boundary
 
@@ -340,29 +341,9 @@ The exact canonical types are owned by [GW-DOC-CANONICAL-CONTRACTS](../contracts
 
 ## 7. Minimum physical implementation shape
 
-The architectural boundaries are fixed; a directory/file per concept is **not** required.
+The architectural boundaries are semantic: pure canonical decisions, concrete imperative effects, guarded daemon orchestration and transactions, browser presentation of admitted facts, and thin operational commands. A directory/file per concept is **not** required, and no physical repository shape, filename map or source-location inventory is an architectural invariant. Physical file and module arrangement is an implementation decision governed by the cohesion and decomposition law below.
 
-The smallest permitted v1 repository shape is:
-
-```text
-order/
-├── src/
-│   ├── core/       # canonical schemas + pure lifecycle/governance/reaction functions
-│   ├── shell/      # SQLite, Git/files, OpenCode, verification
-│   ├── daemon/     # functional control-plane orchestration + HTTP/startup
-│   └── cli.ts      # thin operational commands
-├── ui/
-│   └── src/        # React application + copied approved primitives
-├── tests/          # only tests required to prove the implementation
-├── pontivus-order.toml.example
-├── package.json
-├── tsconfig.json
-├── .bun-version
-├── .node-version
-└── bun.lock
-```
-
-Implementation uses the **fewest physical modules that preserve the dependency boundaries below**. Physical module count is subordinate to semantic cohesion: a smaller file set is not preferred when it couples distinct present responsibilities.
+Implementation uses the **fewest physical modules that preserve the semantic and effect boundaries below**. Physical module count is subordinate to semantic cohesion: a smaller file set is not preferred when it couples distinct present responsibilities.
 
 It must not create:
 
@@ -383,11 +364,11 @@ A boundary may start as a small number of functions in one module. Split it when
 
 The physical module surface follows the semantic/effect boundaries above; it is not a license to accumulate unrelated responsibilities in one authorized file.
 
-- each production module owns one current architectural responsibility within its layer;
-- `src/daemon/coordinator.ts` owns only top-level control-plane composition: task/run scheduling, recovery, operator commands and scheduler decisions. Pre-signoff stage, authority/sign-off, validation and post-signoff execution orchestration are owned by their exact daemon modules below. The coordinator does not own lifecycle/governance policy, SQLite mechanics, filesystem/workspace mechanics, provider/process mechanics or HTTP transport semantics;
-- `src/daemon/server.ts` owns loopback HTTP/startup transport behavior and does not become a second workflow/policy owner;
-- `src/core/*` owns canonical typed meaning and pure policy/transformation only;
-- `src/shell/sqlite.ts`, `repository.ts`, `runtime.ts`, `config.ts`, `process.ts`, `project.ts` and `opencode.ts` own their concrete effect mechanics and do not decide lifecycle/governance policy.
+- each production module owns one current architectural responsibility within its layer, established by the decisions, facts and effects it owns and not by its filename or location;
+- top-level control-plane composition — task/run scheduling, recovery, operator commands and scheduler decisions — is owned by one daemon control-plane responsibility. Pre-signoff stage, authority/sign-off, validation and post-signoff execution orchestration are owned by their distinct daemon responsibilities; none becomes a generic workflow controller. Top-level composition does not own lifecycle/governance policy, persistence mechanics, filesystem/workspace mechanics, provider/process mechanics or HTTP transport semantics;
+- loopback HTTP/startup transport is one concrete transport responsibility and does not become a second workflow/policy owner;
+- the pure canonical core owns canonical typed meaning and pure policy/transformation only and performs no effects;
+- concrete persistence, Git/filesystem, configuration, process custody and provider mechanics remain at shell effect boundaries and do not decide lifecycle/governance policy.
 
 A same-layer split is **required** when current implementation evidence shows that one module contains two or more present responsibilities that can be tested or changed independently, or when preserving an existing semantic/effect boundary would otherwise require the module to own another boundary's mechanics. The required split remains functions over canonical typed data and does not introduce a service/repository/controller object, DTO family, mapper layer, provider registry or speculative abstraction.
 
@@ -395,105 +376,41 @@ A minimal same-layer physical split required to preserve an already-binding resp
 
 If a split requires a new semantic owner, public contract, state model, effect boundary, dependency direction, external dependency, or behavior outside the approved task, that is an architecture change and returns to DESIGN/PLAN. It is not compliant to keep adding functions to a catch-all module merely to avoid a physical split.
 
-When an architecture-preserving split introduces a new production module, the same implementation change must register the module's explicit same-layer dependency allowance and any mechanically checkable owner constraint in permanent architecture fitness. Ordinarily this extends `tests/architecture.test.ts`. When that file is part of the signed Approval's `VERIFICATION_MATERIAL` closure and is therefore immutable under `GW-DOC-CANONICAL-CONTRACTS`, the Workbench V2 change instead adds its new module/owner/primitive/renderer/forbidden-mechanic assertions to the existing `tests/certification.test.ts`, executed by the signed `test` gate. This is a physical sensor-placement rule, not permission to alter `tests/architecture.test.ts`, bypass the `architecture` gate, reduce the baseline dependency DAG, omit required assertions or weaken the architecture fitness standard. The candidate must pass both gates, and any future change requiring alteration of immutable verification material returns to the owning authority before sign-off.
+An architecture-preserving split introduces no registration obligation and no source-topology sensor requirement. Its correctness is established by the actual semantic owner, effect boundary and dependency direction of the moved declarations, by compiler-resolved acyclic dependency evidence, and by independent review against the functional pyramid. A physical file name, module count, historical import allowlist or source-location assertion cannot substitute for that evidence or override a higher-order engineering principle. Mechanical fitness, where applicable, checks the semantic or contractual proposition itself and never a required physical arrangement.
 
 Raw file length, LOC and function count are diagnostic review signals only. They may trigger investigation, but architecture compliance is decided by responsibility ownership and boundary preservation rather than a numeric size limit.
 
-### v1 canonical module-responsibility map
+### Standing first-principles architecture rules
 
-The P7-14 decomposition is now the canonical v1 physical ownership map. These are functional modules, not objects or service layers. Continuous implementation extends these owners according to the cohesion/extension law above rather than re-aggregating responsibilities into generic or orchestration modules.
+These rules are the current architecture authority; the physical module arrangement is their realization, not a separate invariant.
 
-```text
-src/core/
-  contracts.ts    # canonical strict schemas/types only
-  canonical.ts    # canonical deterministic representations/transforms
-  governance.ts   # authority/context applicability, concern/material resolution, freshness/invalidation
-  lifecycle.ts    # WorkItem transition policy + closed browser-safe workflow-state/attention/recovery/rail derivation
-  execution.ts    # signed-task parsing/materialization, eligibility/completion, provider admission, repair/recovery policy
+- Each semantic decision has one canonical owner and is consumed directly by its actual producers, carriers and effect boundaries. Competing determinations, forwarding facades and compatibility mutation routes are defects.
+- Functional core remains pure over canonical typed facts. Concrete process, filesystem, provider and database effects remain in the shell; transactions, orchestration and admission rechecks remain in the daemon; the browser projects admitted facts and owns only local presentation state.
+- Dependencies point from consumer toward lower owners. A lower owner never imports its orchestration consumer, and the production import graph is acyclic by compiler-resolved review. Correct dependency direction is a semantic boundary, not an import allowlist.
+- No parallel state representation, DTO family, service/repository/controller layer, generic workflow controller, event bus, dependency-injection framework or speculative abstraction is admitted.
+- Module boundaries are determined by responsibility and effect boundaries, never by filename, module count, directory inventory, registration list or source-location assertion. Decomposition may relocate any declaration when the semantic owner and dependency direction stay correct.
+- Architecture is verified by strict production compilation, canonical schema and contract checks, actual effect-boundary review, compiler-resolved dependency evidence and independent review of semantic cohesion. A structural source scan proves none of these propositions.
 
-src/shell/
-  config.ts     # canonical OrderConfig file materialization/canonical root normalization
+### Semantic responsibility boundaries and dependency direction
 
-src/daemon/
-  runtime.ts      # ephemeral daemon runtime data + constructor + process-local synchronization guards
-  run.ts          # common Run/RunEvent/evidence/provider-session mechanics
-  authority.ts    # resolved stage/approval context, signed authority closure, sign-off package/materialization
-  stage.ts        # pre-signoff R1/R2/DESIGN/PLAN/R3 orchestration and proposal disposition
-  validation.ts   # V0-V7 validation/evidence/gate orchestration
-  execution.ts    # post-signoff BUILDER/REVIEWER/REMEDIATOR and candidate orchestration
-  coordinator.ts  # top-level work/task scheduling, recovery, cancel/resume and public control-plane commands
-  server.ts       # loopback HTTP/startup transport
-```
+The current architecture is defined by semantic owners and effect boundaries, not by a physical module map. The historical P7-14 physical ownership inventory is implementation provenance; it is not current architecture authority and is not a canonical filename map or import allowlist. Continuous implementation extends existing semantic owners under the cohesion and decomposition law above rather than re-aggregating responsibilities into generic orchestration or catch-all modules.
 
-`src/core/policy.ts` has no canonical owner and must remain absent rather than return as a compatibility/barrel module. No new `index.ts`, façade-only module, service/repository/controller object, DTO/model family or mapper layer is introduced.
+Production responsibilities are:
 
-The daemon same-layer dependency direction is:
+- pure canonical core: canonical strict schemas and types, deterministic representations and transforms, authority/context applicability and freshness, WorkItem transition and closed browser-safe workflow-state/attention/recovery/rail decisions, signed-task parsing and pure execution/repair policy. These are functions over canonical typed facts with no effects;
+- shell: concrete persistence, Git/filesystem, configuration, process custody and provider mechanics. Each owns one effect boundary and decides no lifecycle/governance policy;
+- daemon: ephemeral process state and synchronization (never canonical workflow authority), common Run/Event/evidence/session mechanics, resolved stage/approval context and signed authority closure, pre-signoff stage orchestration and proposal disposition, validation/gate orchestration, post-signoff execution orchestration, top-level scheduling/recovery/commands and loopback HTTP/startup transport. Each orchestration responsibility is distinct; none becomes a generic workflow controller;
+- browser: presentation of admitted facts and local presentation state only; no workflow authority, persistence or provider effect.
 
-```text
-runtime
-  ↑
-run
-  ↑
-authority
-  ↑        ↖
-stage    validation
-           ↑
-        execution
+No compatibility or barrel module, service/repository/controller object, DTO/model family or mapper layer is introduced. A module name has no canonical authority merely because it appeared in a historical inventory.
 
-coordinator -> runtime + run + authority + stage + validation + execution
-server      -> runtime + coordinator
-```
-
-More exactly:
-
-- `runtime.ts` imports no other daemon module and owns only ephemeral process state/synchronization such as active provider/turn tracking and the per-WorkItem operator-mutation guard; none of that state is canonical workflow authority;
-- `run.ts` may depend on `runtime.ts`;
-- `authority.ts` may depend on `runtime.ts` and `run.ts`;
-- `stage.ts` may depend on `runtime.ts`, `run.ts` and `authority.ts`;
-- `validation.ts` may depend on `runtime.ts`, `run.ts` and `authority.ts`;
-- `execution.ts` may depend on `runtime.ts`, `run.ts`, `authority.ts` and `validation.ts`;
-- `coordinator.ts` may compose all lower daemon modules but none of those modules imports `coordinator.ts`;
-- `server.ts` may depend on `runtime.ts` and `coordinator.ts`; no lower daemon module imports `server.ts`;
-- `stage.ts` and `execution.ts` do not depend on each other.
-
-The core policy modules depend only on `contracts.ts` and `canonical.ts` where required. They do not depend on each other merely to share helpers; shared semantic meaning stays with its canonical owner and callers compose the exported pure functions.
-
-The existing large files `src/shell/sqlite.ts`, `src/shell/opencode.ts`, `src/daemon/server.ts` and `src/core/contracts.ts` remain centered on one concrete integration/transport/schema owner. Size alone is not sufficient reason to split them. Their current boundary contracts include:
-
-- signed `order-tasks` Markdown extraction/validation is pure execution-contract parsing owned by `core/execution.ts`; SQLite owns only concrete persistence/reconstruction mechanics;
-- byte equality is owned by the runtime utility boundary and is not duplicated in coordinator orchestration.
+Dependencies point from consumer toward lower owner: the browser consumes pure canonical policy plus the daemon HTTP interface; the CLI consumes daemon transport and the shell bootstrap, configuration, provider-login and process-custody effect boundaries; the daemon consumes core and shell; shell consumes core schemas where needed; core depends on no effectful Order module. A lower owner never imports its orchestration consumer, and the production graph is acyclic by compiler-resolved review. This is a semantic dependency direction, not a permitted-import list. A concrete integration, transport or schema owner keeps one effect or schema boundary; size alone is never a reason to split a module or to tolerate a second present responsibility. Signed-task block parsing remains pure at the execution-contract owner, persistence owns only persistence mechanics, and byte equality has one canonical utility owner.
 
 Additional same-layer physical splits are permitted only by the architecture-preserving extension law above. Opportunistic fragmentation remains prohibited, but a cohesive split needed to prevent a second present responsibility from accumulating is required and does not by itself trigger another governance cycle.
 
-Dependency direction:
+### Browser-safe consumption and effect-boundary restrictions
 
-```text
-ui -------------> browser-safe core schemas + pure lifecycle policy
-ui -------------> daemon HTTP
-
-cli ------------> daemon startup/HTTP transport
-cli ------------> shell/runtime for local state-root/token bootstrap
-cli ------------> shell/config for guided operator configuration
-cli ------------> shell/opencode for guided setup and operator provider login
-
-daemon ---------> core
-daemon ---------> shell
-shell ----------> core schemas where needed
-
-core -----------> no effectful Order module
-```
-
-The browser-safe UI/core boundary is exact: UI may import canonical schemas/types from `src/core/contracts.ts` and the pure lifecycle policy owner `src/core/lifecycle.ts`. UI consumes that lifecycle owner for WorkItem transition/editability policy and the closed `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2` workflow-state language: STAGE interaction/input, reached state, proposal decision/adoption, currentness normalization, execution owner/validation boundary, recovery, coherence, current attention and workflow-rail projection. These are pure in-process decisions over canonical facts only; they are not persistence/transport/browser-state models. No other core policy module becomes a UI workflow-semantics dependency through this exception.
-
-Forbidden dependency directions:
-
-- core -> shell;
-- core -> daemon;
-- core -> UI;
-- UI -> SQLite/Git/OpenCode;
-- shell -> UI;
-- shell deciding lifecycle/governance policy;
-- CLI -> shell modules other than the explicit `runtime`, `config` and `opencode` bootstrap/setup boundaries.
+The browser consumes only canonical schemas and types plus pure decisions over admitted facts from the effect-free core boundary, together with the daemon loopback HTTP interface. It may project the closed `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2` workflow-state language — STAGE interaction/input, reached state, proposal decision/adoption, currentness normalization, execution owner/validation boundary, recovery, coherence, current attention and workflow-rail projection — because those are pure in-process decisions over canonical facts, not persistence, transport or browser-state models. The browser never imports persistence, Git, provider, process or daemon orchestration facilities, and no named-import or source-location permission grants workflow authority. Where a specific pure decision is needed in the browser, that decision belongs to the effect-free canonical core owner and is consumed directly; the edge is established by semantic ownership, compiler-resolved dependency direction and independent review, never by a physical import allowlist or a consumer-and-symbol-specific exception. Browser-local selection, editor and presentation state remains local; sign-off, signed-task, execution, source-write and provider effects remain with their daemon and shell owners. PLAN or source inspection grants no execution or mutation authority. CLI and installer consume only the bootstrap, configuration, provider-login and process-custody effect boundaries they require; shell never decides lifecycle/governance policy; core imports no shell, daemon or browser module; no lower daemon module imports its orchestration consumer.
 
 ## 8. Canonical P6 model ownership
 
@@ -507,6 +424,7 @@ The initial top-level semantic concepts are:
 - `ExecutionTask`;
 - `Run`;
 - `RunEvent`.
+- `WorkItemDecision`, the human phase-decision stream defined by `GW-DOC-CANONICAL-CONTRACTS` §11.1, independent of assistance Runs.
 
 Nested value types may exist where they represent part of one of those concepts, but they do not create parallel owners.
 
@@ -600,22 +518,22 @@ Rules:
 
 v1 uses SHA-256 over exact bytes.
 
-Each material `ArtifactRef` identifies an exact repository file at an exact baseline.
+Each project material `ArtifactRef` identifies an exact target-repository file. Order-owned framework material identifies an exact independently committed distribution source and selected byte ranges under `GW-DOC-CANONICAL-CONTRACTS` §5.
 
 Approval package hashing uses Order canonical JSON defined in [GW-DOC-CANONICAL-CONTRACTS](../contracts/canonical-contracts.md).
 
 Before sign-off:
 
 - one Git commit is selected as approval baseline;
-- every material artifact is reachable at that commit;
-- the working-tree version of each material artifact is byte-identical to that commit;
+- every project material artifact is reachable at that commit and the working-tree bytes match it;
+- every Order framework ArtifactRef retains its independently admitted Order source commit and exact verified full source bytes in immutable state-root custody;
 - `pontivus-order.toml` and material verification scripts/config/lockfiles are included where applicable.
 
-Material uncommitted authority blocks sign-off.
+Material uncommitted project authority or missing/corrupt admitted Order authority blocks sign-off. Order source identity cannot authorize a project file mutation or substitute for the project execution baseline.
 
 ## 13. Interactive stage runs
 
-IDEA, R1, R2, DESIGN and PLAN may be interactive. R3 may also accept human navigation/inspection, but its readiness judgment remains independent.
+Human phase authority and stage Run entitlement follow `GW-DOC-WORK-LIFECYCLE`. This architecture keeps WorkItem decisions and Runs as separate owners under `GW-DOC-CANONICAL-CONTRACTS` §§10–12/18; context resolution and R3 assessment follow `GW-DOC-LIFECYCLE-CONTEXT`.
 
 Interactive execution does not create a second workflow.
 
@@ -627,7 +545,7 @@ Conversation is evidence and collaboration, not hidden authority.
 
 A human statement may be an investigation lead, evidence, a stage-local preference allowed by the current stage, or a higher-layer authority decision.
 
-Where an interactive Run statement changes canonical authority, Order creates an explicit artifact proposal and requires adoption before treating it as authority. The governed Markdown workbench is the separate explicit human-authoring ingress defined by `GW-DOC-MARKDOWN-WORKBENCH-V1`: direct Save of an authorized WorkItem/R1/R2/DESIGN/PLAN Markdown document writes canonical bytes through the guarded mutation path, invalidates downstream conformance and returns ownership to the edited stage without creating a synthetic proposal.
+Where an interactive statement proposes changed authority, the existing artifact proposal/adoption boundary applies. Direct human Markdown authoring uses `GW-DOC-MARKDOWN-WORKBENCH-V1`; Save preserves the selected phase and invalidates affected proof under the canonical P6 write-custody contract. Neither path automatically starts another assistance Run.
 
 ## 14. Artifact proposals
 
@@ -638,22 +556,24 @@ The proposal is an `ARTIFACT_PROPOSAL_CREATED` `RunEvent` containing:
 - target repository path;
 - base artifact hash, or null for a new file;
 - governing authority layer;
-- exact unified diff;
+- exact complete desired document content;
 - concise rationale.
 
-The event id is the proposal identity.
+The event id is the proposal identity. A proposal is content-bearing, not patch-bearing: its content is the complete postimage against the pinned base/absence, with exact UTF-8 bytes; content is literal document text, never interpreted as patch syntax, and has no terminal-LF requirement. Git is the sole authority for unified-diff format, generation and application; Order does not implement a diff parser, hunk interpreter, patch repair or normalization. Any diff used for human inspection or retained as evidence is derived presentation from the exact base and proposal content by Git, never proposal transport or publication authority.
 
-The UI exposes only **Adopt** and **Reject** in v1. Editing a proposal is not a second mutation path: the user rejects the old proposal and a different patch is produced as a new proposal event.
+Lifecycle publication consumes the exact WorkItem-owned human receipt under `GW-DOC-CANONICAL-CONTRACTS` §11.1; permanent-governance Adopt remains separate. Reject discards the exact unaccepted head. Refinement uses the same proposal/supersession owner, not a second content writer.
 
 Adoption:
 
 1. loads the exact persisted proposal event;
-2. verifies its persisted base hash still matches;
-3. applies that exact persisted patch to the user's local repository;
+2. verifies its persisted base hash still matches or the target remains absent, and proves regular-file Git mode;
+3. verifies the exact persisted content UTF-8 bytes are distinct from any existing base, and publishes those exact bytes as the postimage with the admitted mode;
 4. records a new `ArtifactRef`;
 5. emits `ARTIFACT_PROPOSAL_DISPOSITIONED`;
 6. invalidates affected downstream conformance;
 7. re-resolves context before the next productive agent turn.
+
+Retained historical `unifiedDiff` proposals remain immutable evidence and retain their original exact applicability proof; Git alone governs any historical patch application.
 
 Conversation text alone never mutates an authoritative artifact.
 
@@ -733,11 +653,10 @@ The UI supports:
 
 - creating an IDEA;
 - listing/inspecting work;
-- starting/resuming interactive stage runs;
-- agent/user investigation dialogue;
+- starting Research and exact admitted recovery;
+- agent/user stage dialogue and current draft refinement, including exact required questions;
 - evidence and authority inspection;
-- reviewing/adopting/rejecting artifact proposals;
-- continuing an active interactive STAGE Run after a non-blocking turn/proposal boundary, including a proposal disposition that did not also emit `HUMAN_INPUT_REQUESTED`; the same input surface shows the exact blocking question when the Run is `WAITING_FOR_INPUT`;
+- explicit stage Advance/Return and separate governance consent/discard under GW-DOC-CANONICAL-CONTRACTS §§10–11; advisory conformance and Run admission follow the human decision without deciding the phase;
 - viewing blockers/open questions;
 - reviewing R3;
 - explicit sign-off;
@@ -755,7 +674,7 @@ The v1 CLI is a thin client/host edge. Its fixed command surface is:
 ```text
 order daemon
 order setup [--reconfigure]
-order open
+order open [--no-tunnel]
 order status
 order tick
 order provider login <provider>
@@ -764,21 +683,14 @@ order provider login <provider>
 - `daemon` runs `orderd` in the foreground for the installed user service and explicit diagnostics; ordinary installed operation is supervised by the user-level `pontivus-order.service`;
 - `setup` is the explicit post-install reconfiguration/recovery surface for the same canonical P6 configuration. Bare `order setup` reuses an already-valid configuration/credential binding without prompting; `order setup --reconfigure` explicitly reopens model/root choices. The productive installer does not invoke either CLI form; both the installer and CLI reuse one canonical guided-configuration functional boundary;
 - `provider login <provider>` remains a narrow maintenance/recovery command for the same private OpenCode credential namespace; normal first-run authentication is driven directly by the custom installer through the same canonical provider shell functions;
-- `open` performs the one-time browser-session bootstrap in [GW-DOC-CANONICAL-CONTRACTS](../contracts/canonical-contracts.md) and emits the authenticated connect URL; core v1 does not depend on a host default-browser opener;
-- `status` and `tick` call daemon HTTP contracts through CLI Bearer authentication. `tick` is an operational/global coordinator command and is not the Workbench task-local Start action. Lifecycle resume, exact current-task start and sign-off remain Workbench actions rather than duplicate CLI workflows.
+- `open` is the P6 §24 browser-session bootstrap and the VM-side temporary UAT gateway owner. Bare `open` opens TLS listeners on the VM's private non-loopback IPv4 interfaces, on the daemon port but independent of the still-loopback-only daemon, mints the ordinary one-time connect token, and prints externally reachable HTTPS URLs and the short-lived certificate fingerprint. The foreground command owns gateway shutdown. `open --no-tunnel` retains exactly the existing direct loopback URL and no gateway. Certificate generation uses the host OpenSSL CLI only for this optional runtime entry point, without installer, daemon, Project, credential, or workflow-state changes;
+- `status` uses the public liveness/version query; the installer separately uses the authenticated readiness query under P6 §35.3 for fresh completion. `tick` uses daemon/CLI Bearer authentication. `tick` is an operational/global coordinator command and is not the Workbench task-local Start action. Explicit Research Start, exact admitted recovery and sign-off remain Workbench actions rather than duplicate CLI workflows; normal task admission is coordinator-owned.
 
-`orderd` owns periodic scheduling directly:
-
-1. start daemon;
-2. complete startup/database/provider preflight and interruption recovery;
-3. run one coordinator tick immediately;
-4. arm one 3600-second `setTimeout`;
-5. on each timer firing, start a coordinator tick only when no coordinator tick is already active;
-6. after each completed/failed tick, preserve the normal durable task/Run reaction semantics and wait for the next interval.
+`orderd` owns the existing coordinator scheduler. Establish §21 invocation custody and P6 §21 shared integrity and exact owner recovery admission before admitting work; locally deferred recovery is governed by P6 §§21/23, not a startup-wide productive barrier. The single timer, coalesced refill, exact admission and acknowledgment follow GW-DOC-CANONICAL-CONTRACTS §23; the decision lock does not extend over productive task lifetimes.
 
 Manual `order tick` invokes the same global coordinator operation. It does not create another scheduler, queue or mutation path.
 
-The Workbench's manual **Start current task** command is not a scheduler scan. It identifies the exact current approved WorkItem/task, proves final eligibility under the same global single-running-task exclusion, atomically creates that task's BUILDER Run, and then enters the same coordinator execution loop asynchronously. Automatic ticks retain the existing global eligible-task ordering.
+Signed task and QA request admission consume the existing coordinator §17/23 scheduler and execution drive. The Workbench exposes no ordinary Start task action; it observes actual processing, exact blockers and recovery. QA settlement uses the existing proof/owner path under P6 §38, not another scheduler.
 
 No model call occurs merely because the timer fires: a tick with no eligible approved task is `NO_WORK`.
 
@@ -798,7 +710,7 @@ Rules:
 - verify workspace HEAD equals the approved commit;
 - require `git status --porcelain=v1 -z` to be empty before builder invocation;
 - invoke Order Git commands with system/global Git config disabled and terminal prompting disabled;
-- one repository writer at a time;
+- one writer to the operator checkout at a time, while every admitted task writes only its own fresh isolated checkout at the immutable Approval baseline;
 - OpenCode is scoped to the run workspace;
 - submodules/gitlinks are not initialized/fetched automatically; work inside a gitlink is unsupported in v1;
 - Order artifact/proposal writes never follow a symlink outside repository root;
@@ -816,9 +728,9 @@ A signed `ExecutionTask` names logical gate ids.
 
 Order resolves each gate through `pontivus-order.toml` and executes the exact argv in the isolated workspace.
 
-Every unattended/correctness-bearing external process uses argv, explicit cwd, an explicit allowlisted environment, bounded output and `Bun.spawn({ detached: true, ... })` so the child owns a separate Linux process group. The sole v1 exception is operator-invoked `order provider login <provider>`: the OpenCode build bound by `GW-DOC-EXTERNAL-FACTS` requires an interactive stdin/stdout TTY for authentication for legitimate key/form/code flows, so the process shell passes through the current terminal while still owning the explicit argv/cwd/private provider environment and detached process-group lifecycle. Order does not parse that interactive output as semantic evidence.
+Every unattended/correctness-bearing external process uses argv, explicit cwd, an explicit allowlisted environment, bounded output and `Bun.spawn({ detached: true, ... })` so the child owns a separate Linux process group. The sole productive output-capture exception is operator-invoked OpenCode authentication, including guided setup and `order provider login <provider>`: the OpenCode build bound by `GW-DOC-EXTERNAL-FACTS` requires an interactive stdin/stdout TTY for authentication for legitimate key/form/code flows, so the process shell passes through the current terminal while still owning the explicit argv/cwd/private provider environment and detached process-group lifecycle. Order does not parse that interactive output as semantic evidence.
 
-Order does not pass Bun's child-only `timeout`/AbortSignal as the cancellation authority. One shell helper owns timeout and explicit cancellation: it sends `SIGTERM` to the whole group with `process.kill(-pgid, "SIGTERM")`, waits at most 5 seconds for group disappearance, then sends `SIGKILL` to the same group if it still exists. Group existence is checked with signal `0`. The operation is not considered cancelled until the child has settled and the group no longer exists. The exact Linux semantics and descendant fixture are owned by [GW-DOC-EXTERNAL-FACTS](../references/external-facts.md) and [GW-DOC-CANONICAL-CONTRACTS](../contracts/canonical-contracts.md).
+Order does not pass Bun's child-only `timeout`/AbortSignal as the cancellation authority. One shell helper owns timeout and explicit cancellation: it sends `SIGTERM` to the whole group with `process.kill(-pgid, "SIGTERM")`, waits at most 5 seconds for group disappearance, then sends `SIGKILL` to the same group if it still exists. Group existence is checked with signal `0`. The operation is not considered settled on any exit path until the child has settled and the owned group no longer exists. Normal leader exit and output EOF do not establish group drainage; drain any remaining owned group before returning success or releasing custody. Failed proof retains effect ownership. The exact Linux semantics and descendant fixture are owned by [GW-DOC-EXTERNAL-FACTS](../references/external-facts.md) and [GW-DOC-CANONICAL-CONTRACTS](../contracts/canonical-contracts.md). Before a daemon, direct guided-setup or CLI login invocation opens productive DB state, creates or changes private runtime state, or performs repository/provider/gate effects, the shell process owner acquires one nonblocking exclusive Linux kernel file lock on a stable private regular non-symlink lock inode at the canonical state root. Hold its descriptor (passed only to the bounded lock-acquisition command, never inherited by productive descendants) until shutdown settlement and custody publication; never unlink or replace the lock inode during ordinary operation, or treat mere lock availability as prior descendant drainage. A competing claim refuses before effects, including within the same process and under aliased paths. The shell process owner under that claim durably establishes one private state-root invocation custody record with strict version and two closed variants: DRAINED (confirmed prior closure) or OWNED (Linux boot ID and either FOREGROUND or exact verified installed systemd unit/control-group/invocation identity). Absence is admissible only for fresh state with no prior productive/configuration/provider/evidence footprint (an empty root and the reserved lock inode alone do not establish prior execution), or the existing installer's exact stopped-predecessor maintenance handoff. The installer proves prior settlement and establishes its own OWNED custody before maintenance state effects, then publishes DRAINED under the claim before daemon activation. An existing unmarked direct-launch state cannot be silently assumed drained. The record is not a Run/task state or process registry. Reuse existing state-root paths and atomic file owner; publish OWNED before launch, retain it on uncertain shutdown and atomically replace it with DRAINED only after ingress prevents new effect-bearing admissions, all already admitted launch/turn/gate/drive/account/command and effectful-read operations drain, and database/HTTP close. Release the claim last. CLI token reads for authenticated daemon requests and the installer’s exact post-handoff observation and disjoint recovery-copy finalization under §2 are not independent productive state writers. All installer rollback writes to the active state namespace require proved candidate stop and reacquired custody. The §2 maintenance interval excludes competing installation invocations across the handoff; the state-root claim is not a second deployment-wide transaction lock. Partial startup/shutdown failure follows the same drainage proof or retains OWNED; never publish DRAINED merely because cancellation started. Retain DRAINED across restart so clean closure is distinguishable from an unmarked predecessor. On cold start accept DRAINED, or prove settlement of OWNED: a different actual host boot proves old local effects gone; on the same boot an installed predecessor requires proved exact prior service containment and an empty old control group including descendant groups (except the new verified main process if in that group) before any productive effects. Verify effective systemd KillMode=control-group, SendSIGKILL=yes and FinalKillSignal=SIGKILL (including effective defaults on older supported hosts) and actual unit/main-process/cgroup/invocation membership under GW-DOC-EXTERNAL-FACTS §4.7, not an environment claim or PID alone. No new supervisor, service, package, daemon mode or process scan. Ordinary clean foreground start/restart remains supported; after uncontained same-boot foreground loss refuse recovery until actual old-effect containment/drain can be proved or the host has rebooted. Unknown/malformed custody or unsupported host proof refuses, never silently deletes the record. Preserve the existing sole Order writer and supported effect-containment boundary; do not claim protection against independent same-user writers or effects escaping the supported host containment. P6 §21 owns lifecycle consequences.
 
 The builder cannot invent, weaken, replace or omit a required gate.
 
@@ -828,9 +740,9 @@ Gate results become typed evidence for [GW-DOC-VALIDATION-STANDARD-V1](../requir
 
 Order does not use an event bus.
 
-`RunEvent` is the canonical persisted semantic event boundary.
+`RunEvent` carries assistance/execution evidence; `WorkItemDecision` independently carries human phase decisions. Exact carrier ownership is `GW-DOC-CANONICAL-CONTRACTS` §§10–12/16–18.
 
-Pure reaction policy maps current state + admitted RunEvent/turn batch + governing policy to promotion, return, invalidation, bounded remediation, operational retry, linked IDEA creation or block. For STAGE Runs, the complete provider-result batch is validated before persistence and the provider batch plus coordinator reaction is committed atomically when no filesystem effect intervenes.
+Pure reaction policy consumes canonical facts at the appropriate owner. Human authoring progression uses the WorkItem decision transaction; STAGE batches settle assistance only. Signed task/QA remediation, retry and proof settlement remain automatic within the approved boundary. Validate complete provider batches before atomic persistence; filesystem effects retain their explicit readback/settlement boundary.
 
 The exact event union is defined in [GW-DOC-CANONICAL-CONTRACTS](../contracts/canonical-contracts.md).
 
@@ -840,9 +752,9 @@ Artifact dependencies are explicit and machine-resolvable.
 
 When a material artifact changes, Order invalidates only its recorded downstream dependents.
 
-Pre-signoff, work returns to the earliest owning stage whose conformance is stale.
+Before approval, invalidation retains the human-selected phase and exposes affected proof/currentness.
 
-Post-signoff, material authority drift yields `APPROVAL_STALE`.
+After approval, material authority drift yields APPROVAL_STALE and pauses the existing signed owner; human handback uses the one canonical Return command in `GW-DOC-CANONICAL-CONTRACTS` §11.1. Diagnostics do not choose the authoring destination.
 
 ## 24. Candidate handoff
 
@@ -854,7 +766,7 @@ The patch bytes are persisted under the producing Run evidence directory, read b
 
 A `REVIEWER` or `REMEDIATOR` always starts from its own fresh baseline checkout, replays the exact referenced binary patch, regenerates the candidate patch/changed-path projection and requires exact hash/path equality before provider work. A mismatch blocks the control plane; it is never delegated to the model.
 
-Final success is one `CANDIDATE_RECORDED` RunEvent emitted by the final `REVIEWER` Run. That Run's `triggerEventId` is the exact final candidate-state event, and it owns the complete current coordinator-generated `VALIDATION_PASSED` set for V0-V7; no pass event from an earlier candidate/Run is reusable. That linkage supplies:
+Final success is one `CANDIDATE_RECORDED` RunEvent emitted by the final `REVIEWER` Run. That Run owns the complete current coordinator-generated `VALIDATION_PASSED` set for V0–V7; no pass event from an earlier candidate/Run is reusable. Under P6 §§8/10/38, its trigger is the exact final `CANDIDATE_STATE_RECORDED` for ordinary review, or the exact prior `CANDIDATE_RECORDED` linked to the admitted QA submission for direct QA replay. In the latter case resolve and verify that prior event's exact `candidateStateEventId`; the newly emitted `CANDIDATE_RECORDED` binds that same replayed state event and only the new reviewer's own V0–V7 pass set. A remediated successor binds the actual new candidate-state event; never synthesize a candidate-state event for a read-only replay. That linkage supplies:
 
 - work item/task through the Run/ExecutionTask;
 - approved baseline through the Run/Approval;
@@ -863,7 +775,7 @@ Final success is one `CANDIDATE_RECORDED` RunEvent emitted by the final `REVIEWE
 - exact changed surfaces through `changedPaths`;
 - verification/reviewer/governance/minimum-change evidence through V0-V7 events.
 
-After terminal success Order does not mutate the retained final reviewer workspace.
+After technical success Order does not mutate the retained final reviewer workspace. P6 §38 settles the exact independent proof and membership automatically, including held/resumed QA and coordinator correction requests. The existing fresh replay reviewer/remediator path owns correction and retest; no duplicate review where current evidence suffices. Historical evidence and explicit isolated test-copy inspection retain their original custody; human-run tests do not manufacture gate PASS. No automatic application, merge or integration of independent task patches.
 
 Commit, push, pull request, merge and deployment remain outside v1.
 
@@ -961,7 +873,7 @@ v1 does not add:
 - global client-state store;
 - generic provider/persistence/scheduler/transport abstraction for a single implementation;
 - generic Markdown/document platform or arbitrary repository file editor;
-- direct R3 rewriting or code/test/config/candidate/evidence/runtime-state editing;
+- code/test/config/candidate/evidence/runtime-state editing through the Markdown workspace;
 - semantic-diff materiality heuristics, automatic Markdown merge/rebase or filesystem watcher;
 - Markdown AST/rendering/editor, YAML/frontmatter, diff or Git-library dependency for this feature;
 - database migration or legacy-compatibility path for this feature; the source-backed implementation materializes only the current productive schema.
@@ -1029,11 +941,11 @@ src/shell/file-write.ts
 It owns only regular-file create/replace mechanics after the caller has already resolved and authorized the absolute target path:
 
 - exact current-byte SHA-256 comparison against an expected hash;
-- one synchronous no-yield expected-hash-check -> same-directory non-`.md` exclusive temp write -> file fsync -> rename -> parent-directory fsync -> read-back/hash sequence;
+- one synchronous no-yield expected-hash-check -> same-directory non-`.md` exclusive temp write -> file fsync -> recheck admitted identity -> guarded publication -> parent-directory fsync -> read-back/hash sequence;
 - preservation of existing target permission bits on replacement;
-- exclusive new-file creation/read-back proof.
+- exclusive atomic no-overwrite new-file publication/read-back proof; the admitted proposal effect additionally verifies expected base mode, reserved staging ownership and exact postimage/mode under P6 §§10–11.
 
-It owns no root/path-containment policy, WorkItem semantics, Git semantics or lifecycle policy. `src/shell/work-item-source.ts` and `src/shell/repository.ts` are its two feature consumers and remain responsible for authorizing their different roots/paths before invoking it. Existing config/evidence writers are not refactored merely for textual reuse because they have different immutability/private-mode contracts and are outside this feature's change necessity.
+It owns no root/path-containment policy, WorkItem semantics, Git semantics or lifecycle policy. `src/shell/work-item-source.ts` and `src/shell/repository.ts` remain responsible for authorizing their different roots/paths before invoking it. The Order distribution catalog and immutable authority custody owners (`src/shell/authority-catalog.ts`, `src/shell/authority-bytes.ts`) may consume only its exclusive create operation after proving their respective non-project output or custody paths; they may not replace existing retained bytes. The shell process owner may consume these primitives for private state-root invocation custody under §21, but owns the distinct kernel lock, path/descriptor proof and process settlement. Existing config/evidence writers are not refactored merely for textual reuse because they have different immutability/private-mode contracts and are outside this change necessity.
 
 #### Portable-source filesystem shell
 
@@ -1106,7 +1018,7 @@ Exact same-layer rules:
 - `coordinator.ts` composes public source commands/queries with existing lifecycle commands;
 - `server.ts` continues to call coordinator-owned public commands and does not become a source-policy owner.
 
-`tests/architecture.test.ts` must be extended in the same implementation to encode this exact owner/dependency addition without weakening existing rules. The permanent shell effect-owner sensor must additionally permit expected-hash/temp-rename/fsync mechanics only in `src/shell/file-write.ts` for this feature, while source-root discovery remains owned by `src/shell/work-item-source.ts` and repository containment remains owned by `src/shell/repository.ts`.
+The exact owner/dependency addition is established by the semantic effect boundary and compiler-resolved dependency direction, not by a source-location sensor. Guarded expected-hash/temp-rename/fsync mechanics remain with the shared file-publication effect owner, source-root discovery with the source effect owner and repository containment with the repository effect owner.
 
 #### UI decomposition
 
@@ -1141,7 +1053,7 @@ Presentation-local selection/editor/dirty state remains React component state. T
 
 #### Portable source location and discovery
 
-Productive `OrderConfig` v3 contains exact target `repositoryRoots` and STAGE `referenceRoots` only. WorkItem source location is project-owned inside the selected target repository under the resolved `pontivus-order.toml [workItems].root`, defaulting to `docs/order/work-items`. The exact contract is owned by [GW-DOC-CANONICAL-CONTRACTS §32](../contracts/canonical-contracts.md).
+The historical OrderConfig v3 contained exact target repositoryRoots and unscoped STAGE referenceRoots only; current productive v5 has the same exact registered repository identity and **Project-specific** reference grants under P6 §35.12. WorkItem source location remains project-owned under the selected manifest's workItems.root, defaulting to docs/order/work-items.
 
 The daemon reconciles only deterministic `<workItems.root>/<WorkItemId>/work-request.md` candidates for each exact configured repository. It does not recursively inspect unrelated Markdown and does not adopt a moved source path. Symlinks are not followed as source files or traversal boundaries.
 
@@ -1198,8 +1110,8 @@ Existing WorkItem/artifact/run/task/signoff keys remain canonical.
 
 Successful mutations invalidate only affected keys:
 
-- source reconcile -> workItems + selected WorkItem + sourceDiagnostics + affected source/lifecycle-artifact keys;
-- Approval authority reconcile -> workItems + selected WorkItem + runs/tasks/lifecycleArtifacts/artifacts/source/signoff/sourceDiagnostics observation keys for that WorkItem; this command changes lifecycle ownership only and never routes through source reconciliation;
+- source reconcile -> workItems + selected WorkItem + sourceDiagnostics + affected source/lifecycle-artifact keys; exact Acceptance return also reobserves affected Approval/tasks/Runs/events and QA history/current-proof keys as required by P6 §38.3;
+- authority reconcile -> affected WorkItem/Run/task/artifact/package/diagnostic queries; reconciliation observes/pauses under P6 and never chooses an authoring destination;
 - create -> workItems + sourceDiagnostics; select created item/source;
 - WorkItem source save -> workItems + selected WorkItem + selected source + lifecycleArtifacts + runs/artifacts/signoff package for that WorkItem;
 - lifecycle Markdown save -> workItems + selected WorkItem + lifecycleArtifacts + artifacts + runs/signoff package for that WorkItem;
@@ -1252,6 +1164,7 @@ Before:
 - stage promotion;
 - sign-off mutation;
 - V0/V1 post-signoff execution preflight;
+- current Approval QA-review admission and automatic verification settlement under P6 §38;
 
 the daemon performs targeted read-only inspection of the affected source. If the recorded source requires reconciliation, the productive command is rejected with the owning reconciliation/precondition reason; it does not apply the reconciliation and then fail the requested command.
 
@@ -1261,17 +1174,17 @@ The inspection reads only the affected source; it does not rescan the full queue
 
 External source edits while the daemon is running are therefore observed by diagnostics/read-only productive inspection and become canonical workflow transitions only through explicit reconcile/save.
 
-During `EXECUTION`, reconciliation may update the current source projection but cannot authorize continued work: the approval/source comparison yields `APPROVAL_STALE` and returns to the earliest changed-material owner before another productive execution Run. Direct browser source/artifact editing remains disabled in EXECUTION.
+In EXECUTION/QA, actual source/material drift prevents further signed work and pauses the current owner under `GW-DOC-CANONICAL-CONTRACTS` §§21/38.3. Direct source/artifact editing remains read-only; targeted external-source reconciliation retains exact custody and never adopts invalid bytes/classification. Signed package snapshots remain immutable. Only the WorkItem human Return command selects a reached authoring phase after exact Approval/effect drainage; diagnostics/reconciliation do not choose it. Missing source preserves persisted metadata and human Return while source-dependent publication/provider/sign-off proof remains unavailable.
 
 For a WorkItem already in `COMPLETE`, inspection/reconciliation does not reinterpret or reopen the historical lifecycle result. If source bytes change or disappear, Order preserves the completed runtime projection and reports `COMPLETED_SOURCE_CHANGED` or `COMPLETED_SOURCE_MISSING`. The operator must create a new WorkItem for new/changed intent rather than repurpose the completed stable id.
 
 #### Direct operator Markdown save versus artifact proposal
 
-Agent-proposed repository-authority mutations remain governed by the existing `ARTIFACT_PROPOSAL_CREATED` -> explicit adopt/reject flow. For lifecycle proposals, the proposal role must equal the current STAGE Run stage, the proposal is admitted only from an OPEN turn, and adoption keeps lifecycle ownership at that same stage while invalidating/re-resolving conformance/context.
+Agent proposals use the existing publication owner under GW-DOC-CANONICAL-CONTRACTS §§10–12/18. Current lifecycle acceptance is a WorkItem-owned human receipt; proposal publication settles its exact reviewed effect independently of the selected phase. Permanent authority consent remains distinct. Existing file-publication/transaction owners are reused, with no second proposal state or writer.
 
 A direct human edit made through the Markdown workspace is a different ingress: the operator is explicitly authoring the canonical lifecycle Markdown and presses Save against an exact expected hash. That Save is the explicit human mutation action; no synthetic agent proposal RunEvent is created.
 
-The save does not confer conformance. It returns the WorkItem to the document's owning stage and requires the normal stage conformance path before progression.
+Save does not confer human phase acceptance or conformance. Its phase-preserving invalidation and exact write settlement are owned by `GW-DOC-CANONICAL-CONTRACTS` §§10–12/18.
 
 Interactive chat text still cannot mutate authority directly. If a chat clarification changes durable intent, the operator must make the corresponding explicit Markdown/authority edit before progression.
 
@@ -1279,13 +1192,13 @@ Interactive chat text still cannot mutate authority directly. If a chat clarific
 
 The sign-off view is a read-only composition of canonical source/package state plus the existing explicit sign-off command.
 
-Opening an editable pre-signoff document from sign-off exits the ready package state through normal save/invalidation semantics; the old package hash cannot be reused.
+Editing a reached document invalidates the prospective package without selecting a different phase; final approval must reprove the current exact package and hash.
 
-EXECUTION/COMPLETE views expose no Markdown mutation action for signed package artifacts or production outcomes. Existing signed material remains inspectable, but editing it requires returning through the canonical upstream lifecycle rather than changing bytes under active approval.
+EXECUTION/AWAITING_ACCEPTANCE/COMPLETE views expose no Markdown mutation action for signed package artifacts or production outcomes. Existing signed material remains inspectable, but editing it requires returning through the canonical upstream lifecycle rather than changing bytes under active approval.
 
 #### Verification obligations
 
-Permanent tests must prove at least:
+The source/document implementation preserves these boundary obligations:
 
 ##### Core
 
@@ -1316,19 +1229,18 @@ Permanent tests must prove at least:
 - source hash participates in context identity;
 - source edit during active daemon invalidates promotion/approval as required;
 - source-bound sign-off/V0/V1 freshness with required non-null Approval source binding;
-- fresh SQLite initialization creates the complete current schema with `user_version = 3`;
-- unsupported legacy SQLite schema versions fail before mutation and no migration/backfill path is present;
+- SQLite initialization/current-only opening and stopped installer transitions obey `GW-DOC-CANONICAL-CONTRACTS` §§15–16/35.12; historical rows and evidence remain immutable;
+- ordinary startup rejects unsupported versions; only stopped-daemon installer migrates supported predecessors under P6 §§32/38;
 - current lifecycle-artifact query selects only canonical current role snapshots and excludes superseded history;
-- direct R1/R2/DESIGN/PLAN Markdown save is hash-guarded and returns to owner;
-- R3 direct write rejected;
+- editable lifecycle Markdown Save follows `GW-FR-022-GOVERNED-MARKDOWN-EDITING` and is hash-guarded while retaining the selected human phase;
 - arbitrary repository artifact direct write rejected;
 - downstream historical lifecycle artifact edit rejected while an earlier stage owns the WorkItem;
-- human-edited current stage draft is supplied for reconformance.
-- every promotable R1/R2/DESIGN/PLAN/R3 completion passes the functional-core `evaluateStageConformance` decision for exactly one current deterministic output before coordinator-owned `CONFORMANCE_PASSED` and lifecycle transition;
-- PLAN completion additionally parses exactly one canonical `order-tasks` block from those exact current PLAN bytes before promotion; prompt wording or a section heading alone is not task-contract conformance;
+- human-edited current stage draft is supplied to the next entitled stage turn under `GW-DOC-LIFECYCLE-CONTEXT`;
+- human progression consumes exactly the reviewed role/path/material and typed completion under the P6 decision owner, independently of AI outcomes/conformance;
+- final sign-off proves exactly one canonical executable task block from the current PLAN bytes; prompt wording or a section heading is not task-contract proof;
 - R3 `READY_FOR_SIGNOFF` additionally validates that the current PLAN task definitions resolve every signed gate, concern and authority/acceptance ref, include concern-required gates, keep each change-surface path inside signed scope/outside exclusions, and do not mutate the current material authority closure; a return-to-* R3 outcome remains available when PLAN is defective;
 - delivery-schema v2 stage Markdown satisfies its pinned ordered structural template before promotion; v2 R2 additionally has a non-empty `REFERENCE | DELTA | LOCAL` authority-disposition ledger with canonical `GW-*` owners where required; historical v1 schema pins retain their original structural semantics.
-- the permanent architecture fitness sensor scans repository v2 WorkItem documents for shadow-authority hygiene: they cannot declare canonical concern ownership, cannot introduce the retired `WF-FR-*` namespace, and their R2 authority ledger cannot be absent or structurally empty.
+- repository v2 WorkItem documents must not declare canonical concern ownership, introduce the retired `WF-FR-*` namespace, or leave the R2 authority ledger absent or structurally empty; this is a semantic hygiene proposition established by review and applicable content validation, not by a source-topology sensor.
 
 ##### Browser
 
@@ -1337,8 +1249,8 @@ Permanent tests must prove at least:
 - lifecycle document navigation in order;
 - exact Markdown source editor Save/Cancel/dirty behavior;
 - stale save conflict does not overwrite;
-- source/lifecycle edit visibly changes owning lifecycle state;
-- R3 is read-only;
+- source/lifecycle editing visibly invalidates affected proof while preserving phase;
+- readiness presentation consumes `GW-DOC-MARKDOWN-WORKBENCH` editing eligibility and `GW-DOC-LIFECYCLE-CONTEXT` stage assessment;
 - sign-off shows source freshness/package/task/hash and becomes unavailable after edit;
 - investigation/audit terminal view and same-project linked-remediation creation;
 - execution candidate/code/evidence surfaces have no editing action;
@@ -1346,15 +1258,15 @@ Permanent tests must prove at least:
 
 ##### Architecture
 
-The exact open/rename/fsync semantics used by Markdown writes must remain grounded by the current external-facts snapshot and deterministic filesystem integration tests.
+The open/rename/fsync semantics used by Markdown writes remain grounded by `GW-DOC-EXTERNAL-FACTS`.
 
-`tests/architecture.test.ts` must:
+Architecture review must:
 
-- register the new core, shared file-write shell, source shell and daemon modules in the explicit ownership/dependency sensors;
+- establish the actual semantic owners and dependency direction of the new core, shell and daemon responsibilities by compiler-resolved source review and independent semantic review; no module registration or source-topology sensor applies;
 - keep UI imports limited to browser-safe canonical contracts;
 - preserve filesystem effect ownership at shell boundaries;
-- detect forbidden alternative source parsers/catalogs where mechanically practical;
-- preserve current no-class/no-DTO/no-service/repository/controller constraints.
+- detect forbidden alternative source parsers/catalogs by source review;
+- preserve the current no-class/no-DTO/no-service/repository/controller constraints.
 
 #### Explicit exclusions
 
@@ -1390,7 +1302,7 @@ Order runtime state remains outside the project repository under the existing Or
 
 ### 30.2 Productive configuration
 
-> Historical v3 cutover contract. The current configuration contract is v4 under §34.13; v3 remains migration input only.
+> Historical v3 cutover contract. Current productive configuration is v5 under P6 §35.12; v4 under §35.11 and v3 here are migration inputs only.
 
 The v3 cutover advanced `OrderConfig` to contain only:
 
@@ -1414,7 +1326,7 @@ One pure core owner computes WorkItem documentation paths from:
 
 The path mapping is deterministic and shared by source creation, source reconciliation, stage prompting, proposal admission, document navigation and Git persistence.
 
-The stage provider receives the exact canonical target path in its prompt. A provider-emitted proposal whose `targetPath` or unified-diff path differs from the computed path is rejected as invalid provider output before repository mutation. The provider therefore supplies content/diff, not placement policy.
+The stage provider receives the exact canonical target path in its prompt. A provider-emitted proposal whose `targetPath` differs from the computed path is rejected as invalid provider output before repository mutation. There is no second diff-path channel: the provider supplies complete proposal content, not placement policy or a unified diff.
 
 Existing pre-v3 lifecycle ArtifactRefs remain immutable historical records at their already-governed repository paths. Migration materializes the current bytes for each lifecycle role at the deterministic v3 path and treats those deterministic copies as drafts requiring normal revalidation. Productive v3 therefore has one current placement policy for both migrated and new WorkItems. The external pre-v3 WorkItem source is likewise copied to the deterministic repository path because v3 has no productive external source root.
 
@@ -1444,7 +1356,7 @@ Its inputs are canonical state only:
 
 It does not search for semantically similar Markdown.
 
-It calls the existing Git shell boundary to obtain exact path-scoped Git status and to create an explicit documentation commit. UI modules never invoke Git directly.
+It calls the existing Git shell boundary to obtain exact path-scoped Git status and to create an explicit documentation commit. The daemon documentation owner may depend on `work-item-source.ts` for the shared source-settlement diagnostic only; it retains ownership of documentation commit admission and settlement. UI modules never invoke Git directly.
 
 ### 30.6 Exact path-scoped documentation commit
 
@@ -1591,7 +1503,7 @@ The Git shell proves the operation-state condition by resolving Git-internal pat
 
 Detached HEAD and in-progress Git operations are ordinary typed blockers. Order does not attempt to finish, abort or otherwise manipulate the external Git operation.
 
-Implementation/Complete are always ineligible even if WorkItem Markdown happens to differ in the working tree.
+Implementation/Acceptance/Complete are always ineligible even if WorkItem Markdown happens to differ in the working tree.
 
 ### 30.14 Repository-local Git identity
 
@@ -1640,7 +1552,7 @@ This avoids a dual approval semantic and ensures every new v3 Approval is formed
 
 **Required behavior:** daemon eligibility plus Git-shell repository-state probes reject documentation commits outside the permitted pre-signoff/no-active-Run/attached-clean-operation-state boundary.
 
-**Acceptance criterion:** detached HEAD, in-progress Git operations, active Run, Implementation/Complete and noncommittable document states cause no Git mutation and return a specific blocker.
+**Acceptance criterion:** detached HEAD, in-progress Git operations, active Run, Implementation/Acceptance/Complete and noncommittable document states cause no Git mutation and return a specific blocker.
 
 **Failure/negative behavior:** `git commit` process failure must not be used as the primary eligibility check.
 
@@ -1675,7 +1587,7 @@ Order browser
 Order daemon account-control boundary
     |
     v
-private pinned OpenCode v2.2.6 control process
+private pinned OpenCode v2.4.4 control process
     |
     v
 OpenCode private credential database
@@ -1683,7 +1595,7 @@ OpenCode private credential database
 
 Order SQLite/configuration stores neither credential secrets nor a duplicate active-account selection.
 
-The active account is read from OpenCode each time account state is queried. The configured Order model remains owned by `OrderConfig.model` and is not rewritten by account activation.
+The active account is read from OpenCode each time account state is queried. Account activation does not edit any Project's persisted model selection; `OrderConfig.model` is not a productive target under the v5 contract.
 
 ### 31.2 Account-control process
 
@@ -1796,7 +1708,7 @@ Before passing the id to OpenCode, the daemon refreshes the projection and prove
 
 The shell calls only the pinned credential-activation operation. It then refreshes the integration projection and proves that the target id is now the first/active stored credential.
 
-The operation does not change `OrderConfig.model`.
+The operation does not change any Project-scoped model selection.
 
 A future productive Run starts a fresh provider process/session and performs the ordinary configured-model authentication/availability proof. Account switching does not bypass that preflight.
 
@@ -1979,7 +1891,7 @@ Runtime code must not retain a second literal such as `orderVersion = "0.x.y"`. 
 - release bundle manifest generation;
 - installer/version reporting where required.
 
-Permanent tests prove these surfaces equal the package version.
+These surfaces expose the package version consistently.
 
 ### 33.2 PR verification workflow
 
@@ -1989,7 +1901,7 @@ Retain one permanent workflow:
 .github/workflows/ci.yml
 ```
 
-It runs for pull requests targeting `master` and may also run on `master` for post-merge signal.
+It runs for the PR targets admitted by `GW-DOC-PUBLIC-REPOSITORY-DELIVERY` §10, using the same exact-base/head/merge-candidate checkout and verification job for each target. It may also run on `master` for post-merge signal.
 
 PR execution must be secret-free. It:
 
@@ -2184,7 +2096,7 @@ The blocker computation is owned once in the daemon and reused by readiness/sett
 
 `src/shell/project.ts` continues to prove exact Git roots and validated project manifests.
 
-The daemon settings owner derives `ConnectedRepositoryState` directly from:
+The manifest shell delegates non-mutating structural WorkItem-root containment to `src/shell/work-item-source.ts` through the single `assertWorkItemsDirectory` import. That filesystem owner proves every existing directory component and rejects dangling or intermediate symbolic links; absent directories remain valid until explicitly created. Manifest observation does not require productive authority material to be present. The daemon settings owner derives `ConnectedRepositoryState` directly from:
 
 ```text
 OrderConfig.repositoryRoots
@@ -2193,9 +2105,9 @@ OrderConfig.repositoryRoots
   -> effective workItems.root
 ```
 
-No repository registry/database table is added.
+No repository registry/database table is added. The **only** installation Project set is the currently configured `OrderConfig.repositoryRoots` resolved by `loadConfiguredProjects()` and the existing `ConnectedRepositoryState` READY/ATTENTION projection. `GET /api/projects` returns validated manifests for that configured set. Effective workflow prompt/skill/method choices and productive default/assignment models must resolve against the exact admitted WorkItem `projectId` and the Project-scoped Settings configuration; the shared skill/prompt catalog and provider model catalog do not create cross-Project choices. No source checkout becomes an internal Order Project. A Project with no concerns still admits Project-wide settings; unknown/unregistered/ATTENTION Projects cannot become new effective settings targets. The daemon and UI use the one installed registry and one pure effective-setting selector, not a product-name fallback, source manifest guess, browser registry or duplicate matching rule.
 
-Reference-root changes remain ordinary `OrderConfig.referenceRoots` mutations through the same expected-hash activation boundary. They are validated as canonical directories and retain STAGE-only read semantics; they never become target repositories or WorkItem source roots.
+Reference-root grants are v5 OrderConfig.projectReferences entries for an **exact registered READY Project**, changed only through the existing expected-SHA activation owner. Grant paths are validated, disjoint from all target Git roots and supplied to STAGE only for the admitted Run Project; old installation-global referenceRoots have no productive meaning.
 
 Connect repository:
 
@@ -2245,7 +2157,7 @@ Inputs are:
 
 - current `OrderConfig`;
 - validated connected repository states;
-- configured model preflight facts;
+- exact selected Project/assignment model readiness and provider preflight facts;
 - current safe `OpenCodeAccountState`;
 - exact installed-provider effective-instruction isolation capability required by `GW-DOC-OPENCODE-INTEGRATION-V1`.
 
@@ -2279,11 +2191,11 @@ The shell utility becomes a concise active-account/status shortcut that navigate
 
 ### 34.8 Model configuration architecture
 
-The configured model remains `OrderConfig.model`.
+The productive default model is **Project-scoped**, obtained by the existing instruction-configuration custody for the exact registered READY Project; no `OrderConfig.model` or shared assignment model may supply a productive default for a different Project. `OrderConfig` v4's model is historical upgrade input only under P6's v5 transition. WorkItem/Run project identity comes from the registered repository; individual assignment model choices may override that Project's explicit default, and immutable Run evidence retains the selected effective identity.
 
-Settings model changes use the same canonical OpenCode model listing/preflight capability already used by guided setup; they do not introduce a browser-maintained provider catalog.
+Settings model changes use the same canonical OpenCode model listing/preflight capability already used by guided setup, but select and save against the operator's exact READY Project through the existing serialized instruction-Settings expected-SHA mutation. The shared provider model catalog and OpenCode account remain installation-owned capabilities; they are not productive model selections.
 
-A proposed model is preflighted before runtime activation. Account selection remains semantically separate from model selection.
+A proposed Project model is preflighted before its Project-scoped save and again at each productive provider admission. A missing or unavailable model blocks only affected Project/role work; another Project is not substituted and no global default is consulted. Account selection remains semantically separate from every Project's model selection.
 
 ### 34.9 WorkItem source authoring architecture
 
@@ -2342,7 +2254,7 @@ Do not create configuration/repository/account service classes, repositories, ma
 
 ### 34.11 Verification consequences
 
-Permanent tests must cover:
+The Settings implementation preserves these boundary obligations:
 
 - config expected-hash stale rejection;
 - candidate-runtime activation succeeds and requests thereafter observe the new config snapshot;
@@ -2404,39 +2316,39 @@ Permanent tests must cover:
 
 The daemon must be able to serve authenticated Settings while configuration is valid but not productively ready.
 
-Config loading therefore does not fail merely because a previously proven external repository/reference path is currently missing or no longer proves the same Git/project identity. Stored v4 path identities remain readable; the settings/readiness owner performs live proof and classifies unavailable/invalid repositories/reference roots as attention/blocker state. Only malformed config bytes, invalid stored path syntax/duplication or state-root security violations are config-load failures.
+Current v5 config loading does not fail because a previously proven configured repository or Project-scoped reference path becomes unavailable; the Settings/readiness owner classifies exact Project attention and blocks affected new work. Historical v4 model/reference and repository paths remain readable only as protected migration evidence. Malformed config/path identity/security remains a structural failure.
 
-For `OrderConfig v4`:
+For productive OrderConfig **v5** (historical v4 remains migration input):
 
 - zero configured repositories is valid configuration state;
-- `model = null` is valid configuration state;
-- repository/source reconciliation runs only for currently READY repositories;
-- provider/model preflight runs only when a model exists and a repository context required by that preflight can be resolved;
+- absent Project-specific default models are structurally valid but block affected new work lacking a Project assignment-specific model; there is no global productive model field;
+- repository/source reconciliation uses coherent-root admission under GW-DOC-CANONICAL-CONTRACTS §35.7; productive readiness remains a separate admission prerequisite;
+- model preflight applies only to the exact Project/assignment model selected for the affected new productive Run; never substitute another Project or v4 model;
 - productive Run start/tick commands enforce readiness and return a canonical configuration blocker instead of crashing startup.
 
-The installer/update path reuses the same config owner.
+The installer/update path reuses the same config and archived-original/candidate custody owners. P6 §§15–16/35.12 owns the stopped predecessor migration chain, exact historical-provenance carrier/Run anchor and additive empty WorkItem-decision table. Current runtime opens only schema7; installer v6→v7 neither rewrites old facts nor generates retrospective human receipts. The immutable anchored history remains inspection-only through the existing authenticated model-selection reader, with no historical decoder in productive admission. Failed migration/activation uses the existing reverse-order rollback and physical custody proof.
 
 Update from 0.2.0/v3:
 
-1. preserve existing repository/model/reference choices exactly;
-2. convert config version 3 -> 4 deterministically;
+1. preserve the original exact repository/model/reference bytes and SHA as protected historical evidence; carry only existing registered repository roots into current v5 productive configuration, never globally apply the old model/references;
+2. perform supported predecessor v3→v4→v5 configuration and v1/v2→v3 instruction conversion **only inside the stopped installer-owned one-way tool**; ordinary CLI/setup, daemon and browser import no predecessor parser, and ambiguous Project attribution requires separate explicit operator adoption rather than guessed choices;
 3. preserve the installation-owned OpenCode private state directory as part of state-root continuity;
 4. never import ambient/global OpenCode secrets;
-5. retain the existing v2 repository-document migration before final v4 activation where applicable;
+5. retain the existing v2 repository-document migration before final v5 activation where applicable;
 6. start the daemon even when post-update account readiness requires operator action;
-7. expose unresolved readiness through Settings instead of treating it as installation corruption.
+7. expose missing exact Project settings/readiness through authenticated Settings without treating an otherwise valid installation as corrupt or blocking an unrelated READY Project.
 
-Fresh install may complete with an incomplete v4 config and route the operator into Settings. Guided terminal setup remains available, but it is no longer the only way to reach a valid daemon.
+Fresh installer admission consumes `GW-FR-007-GUIDED-PRODUCTIVE-BOOTSTRAP` and `GW-FR-079-PRODUCTIVE-INSTALLATION-READINESS` (including §2 historical ambiguity). Resolve one invocation-local established-installation decision before migration or staging. Inspect only the exact current or supported predecessor install root and its corresponding launcher/unit: regular readable `SOURCE_COMMIT` containing one lowercase 40-hex commit plus newline, `app/src/cli.ts`, `app/dist/index.html`, executable `runtime/bun/bin/bun`, executable launcher and regular user-service unit. Do not follow symlinks as proof or combine parts across roots; existing conflict checks remain authoritative. A complete footprint identifies a candidate deployment, not completed installation history: v0.2.0–v0.5.0 publish the identical marker before completion and its bytes cannot distinguish historical or newer publication semantics. Use the existing terminal-question boundary for every otherwise complete footprint, identifying its exact install root and asking whether installation admission previously completed (ordinary successful installation/update or explicitly reported committed with finalization incomplete) [y/N]. Only explicit y/yes, case-insensitive after trimming, confirms the established exemption; n/no, blank or unknown means fresh/unproven, other input is rejected and re-prompted, and cancellation/EOF/unavailable input stops before mutation. This consumes the history disposition owned by P3 §2, not a new current readiness test. Do not infer prior completion from liveness, marker, version, timestamps, config, account or database residue. Missing/malformed/partial footprint takes fresh/unproven admission or explicit recovery if existing conflict prevents safe continuation. Preserve valid retained configuration and private provider state; keep legacy migration permission independent of this decision. Use the resolved decision consistently for guided setup, readiness gating and operator-facing start/completion classification; broad footprint detection is restricted to migration/conflict/rollback. Fresh/unproven attempts consume the existing daemon-owned readiness query (P6 §35.3) after service activation and liveness; blocked or unproven observation fails the reversible transaction. Established update/recovery does not require productive readiness. Remove source-marker publication from staging for all attempts; the unchanged marker bytes are published only at the §2 installation commit boundary, not as retrospective proof of previous completion. No new installation-history marker, schema, alternate setup flow, CLI command or readiness owner; invocation custody is owned by §21.
 
-Permanent migration tests must prove v3 choices survive byte-for-semantic-value conversion, retained private OpenCode state remains in place, and missing account/repository/model conditions reach Settings rather than daemon startup failure.
+Migration preserves exact historical v4 configuration and v1/v2 instruction preimages, the immutable history-anchor proof, current v5/v3 Project settings with no automatic global choice copy, retained OpenCode state and explicit per-Project adoption. Persistence version transitions follow P6 §§15–16 rather than a parallel architecture schema contract.
 
 #### GW-TR-070-CONFIGURATION-CAPABLE-DAEMON-BOOT
 
-**Required behavior:** the daemon starts from structurally valid OrderConfig v4 even when repository/model productive prerequisites are absent, and exposes canonical readiness/Settings while blocking only affected productive commands.
+**Required behavior:** the daemon starts from structurally valid productive OrderConfig v5 when a registered Project's model/method configuration remains incomplete, serves Settings and blocks only the affected new productive work. Historical v4 is installer migration input and cannot act as a global model fallback.
 
-**Acceptance criterion:** fresh or upgraded installations can reach authenticated Settings with zero repositories and/or no configured model; existing valid v3 choices migrate unchanged.
+**Acceptance criterion:** already-installed or upgraded systems can reach authenticated Settings with zero repositories and/or no READY Project model; fresh installer success is forbidden without an explicitly configured initial Project default. Valid historical v4 repository registrations remain registered when their exact canonical roots can be proved; v4 global model/reference choices remain protected pre-migration evidence and are never implicitly adopted into productive Project models or reference grants.
 
-**Failure/negative behavior:** daemon startup must not require fake/default repository/model values, silently reset existing config, or force account/model/repository completion exclusively through installer prompts.
+**Failure/negative behavior:** daemon startup must not require fake/default repository/model values, silently reset existing config, or force already-installed recovery exclusively through installer prompts.
 
 #### GW-TR-071-OPENCODE-ACCOUNT-INTEGRATION-READINESS
 
@@ -2475,9 +2387,9 @@ The selected `authority.p1`–`authority.p6` sources are a **reachable authority
 
 The pure resolved projection must preserve enough ref/source identity to make that applicability deterministic. The daemon materializes only the applicable authority sources for the current stage and schema pin, then applies explicit same-layer precedence among sources that are simultaneously applicable. It must not turn `projectAuthorityForLayers(...)` or raw layer membership into an "include every selected file" context policy. Historical schema pins remain resolvable under their exact versioned authority while current v2 work consumes current stable owners unless a governing template/task explicitly names an older versioned ref.
 
-`src/shell/project.ts` remains the repository-pattern/I/O owner. It expands authority and precedence selections against normalized repository-relative paths and validates that every referenced/precedence/override/extension source is reachable. It does not decide semantic authority.
+`src/shell/authority-catalog.ts` owns distribution catalog derivation and exact source verification. `src/shell/authority-bytes.ts` owns immutable full-byte retention and the common ArtifactRef read boundary; historical reads do not depend on the current installation. Catalog entries are derived from the committed Order manifest and explicit exact selectors, not a second semantic registry. The catalog consumes `parseProjectManifestText` and `repositoryPatternMatches` from the existing manifest shell owner; it does not independently parse TOML or interpret repository patterns. The installed candidate validates catalog/source commit and bytes before daemon activation. Retained source blobs are included in state backup/restore. `src/shell/project.ts` remains the repository-pattern/I/O owner. It expands authority and precedence selections against normalized repository-relative paths and validates that every referenced/precedence/override/extension source is reachable. It does not decide semantic authority.
 
-`src/daemon/authority.ts` consumes the pure resolved result before constructing stage context. The provider receives the exact current manifest plus material authority artifacts in the resolved layer/precedence order; the daemon never asks the provider to invent precedence/default/override semantics. A same-layer semantic contradiction for which the resolved relation supplies no winner remains `CONTRADICTORY_AUTHORITY` and blocks through the existing stage/conformance path.
+`src/daemon/authority.ts` composes the pure project result with exact source-purpose selections under `GW-DOC-LIFECYCLE-CONTEXT` before constructing stage context. The immutable source-byte shell validates, retains and reads exact Order source bytes; it never supplies project precedence or changes target files. The provider receives the exact current manifest plus material authority artifacts in the resolved layer/precedence order; the daemon never asks the provider to invent precedence/default/override semantics. A same-layer semantic contradiction for which the resolved relation supplies no winner remains `CONTRADICTORY_AUTHORITY` and blocks through the existing stage/conformance path.
 
 The resolved projection is transient functional-core output only. No new DTO, persisted table, HTTP model, ArtifactRole, lifecycle state or shadow authority document is introduced.
 
@@ -2489,20 +2401,14 @@ The existing `ARTIFACT_PROPOSAL_CREATED` / adoption path is extended rather than
 - During DESIGN, a non-lifecycle proposal may target only an existing manifest-resolved P4, P5 or P6 authority path and must declare `role = GOVERNANCE` plus the exact matching authority layer.
 - The target path must already be selected by the current resolved authority graph for that exact layer; this 0.6.0 design does not authorize creation of a new permanent authority owner.
 - The proposal `baseSha256` must match the current target bytes. Adoption re-resolves the project manifest/authority immediately before mutation and again before disposition.
-- Lifecycle-document proposals retain their current stage-role/path semantics.
-- Lifecycle and permanent-authority proposals share the same one-pending-proposal interaction grammar and disposition state. There is no second proposal queue/state machine.
+- Lifecycle-document proposals retain their current stage-role/path semantics. Current proposals carry complete desired document content against the pinned base/absence; retained historical `unifiedDiff` proposals remain decodable under their original proof law.
+- Lifecycle and permanent-authority proposals share the single-head refinement/custody grammar under P6 §11; their consent boundaries differ. No second proposal queue/state machine.
 
 An adopted permanent-authority proposal creates the ordinary immutable `GOVERNANCE` ArtifactRef for the changed bytes and uses existing dependency/freshness invalidation. The WorkItem lifecycle document records only the package consequence; it does not become a second permanent owner.
 
 ### 35.3 Durable-decision human input remains input, never authority
 
-The existing HumanInput categories remain the only input taxonomy.
-
-`INFORMATION` and `EVIDENCE` may be consumed as ordinary conversational facts.
-
-`STAGE_CHOICE`, `AUTHORITY_DECISION` and `AUTHORITY_CONFLICT` are durable-decision categories. A human reply may supply the decision input, but the reply event itself never becomes durable product/technical authority. Before a STAGE Run can complete after the most recent answered durable-decision request, a later adopted artifact proposal must exist in that Run history (current lifecycle output or an admitted permanent-authority proposal as applicable). Otherwise completion admission fails and the stage remains with its current owner.
-
-This is enforced by pure Run-event-history admission logic plus the existing daemon stage owner. No decision database or conversational-authority record is added.
+GW-DOC-CANONICAL-CONTRACTS §§11.1/37.3 owns the separation between human phase decisions and conversational input. The pure core validates exact batch/input/epoch lineage; daemon assistance retains prepared/confirmed request and advisory conformance evidence. Human receipt persistence uses the canonical WorkItem decision table, not an AI Run or conversational-authority surrogate. Do not infer semantic coverage from chronology, another write or rationale presence, and do not gate human progression on model review.
 
 ### 35.4 Existing source, queue and Workbench owners are corrected in place
 
@@ -2529,4 +2435,4 @@ No new production module is required.
 - `src/daemon/execution.ts` + `src/daemon/validation.ts`: signed checkpoint request/reaction using the existing verification effect owner.
 - existing Workbench feature renderers remain presentation adapters over canonical values.
 
-If implementation would require another state model, transport shape, persistence table, service/class abstraction, new production module or dependency, it returns to DESIGN before such a change is made.
+Changes outside these resolved boundaries require DESIGN authority. The current human-control realization consumes the WorkItem decision carrier/table and commands owned by GW-DOC-CANONICAL-CONTRACTS §§11.1/15–18; it introduces no parallel workflow state, service/class abstraction or dependency.

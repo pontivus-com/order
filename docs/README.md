@@ -54,7 +54,7 @@ The WorkItem is the campaign tracking and lifecycle package, not a replacement f
 
 ## Functional requirements
 
-- [Work lifecycle](requirements/work-lifecycle.md) — `GW-DOC-WORK-LIFECYCLE-V1`
+- [Work lifecycle](requirements/work-lifecycle.md) — `GW-DOC-WORK-LIFECYCLE`
 - [Specification standard](requirements/specification-standard.md) — `GW-DOC-SPECIFICATION-STANDARD`
 - [Validation standard](requirements/validation-standard.md) — `GW-DOC-VALIDATION-STANDARD-V1`
 - [Project governance integration](requirements/project-governance-integration.md) — `GW-DOC-PROJECT-GOVERNANCE-INTEGRATION-V1`

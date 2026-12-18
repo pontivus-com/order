@@ -256,25 +256,26 @@ The root public foundation families are set to the system stacks required by Ord
 
 Order does not load the optional Neutral-theme Figtree font.
 
-### 7.2 Role mapping
+### 7.2 Role mapping and visual hierarchy
 
-| Order role | Foundation/public token |
+The pinned Astryx text roles and supported component size/typography props are primary. **One screen/WorkItem title** is subordinate only to a genuine terminal result; a section heading gains hierarchy through weight and grouping without becoming a second title. Form selected-resource identity, Activity heading, stage name and common status are not new screen titles.
+
+| Text responsibility | Typography owner |
 |---|---|
-| secondary/help/row metadata | `--text-supporting-*` / `--font-size-sm` |
-| body/control | `--text-body-*` / `--font-size-base` |
-| ordinary label | `--text-label-*` |
-| screen/work-item title | `--font-size-xl` + semibold |
-| terminal result | `--font-size-2xl` + bold |
-| code/technical identity | `--text-code-*` + `--font-family-code` |
-
-Two compact Order roles are not exact foundation text roles and may remain explicit Order-only tokens:
+| one screen/current WorkItem title | `--font-size-xl` semibold, compact single identity region; truncate only with complete name accessible |
+| section/material/local editor identity | `--order-font-size-section` (1rem) or corresponding public foundation role, semibold; no `xl` promotion by nesting |
+| ordinary body, required human decision, button/control, field value, Markdown, dialogue and event summary | `--text-body-*` / `--font-size-base`, its normal readable line-height; not shrunk for compactness |
+| field label | `--text-label-*` plus foundation label weight/field spacing |
+| help, timestamp, resource-row details and other supporting text | `--text-supporting-*` / `--font-size-sm`; keep required meaning readable |
+| technical code/hash/id within explicit Context, diagnostics or Evidence | `--text-code-*` / `--font-family-code`; exceptional `--order-font-size-technical-xs` only for optional technical exactness |
+| true terminal-result classification | `--font-size-2xl` bold only in terminal result, not routine success/ready feedback |
 
 ```css
 --order-font-size-technical-xs: 0.6875rem;
 --order-font-size-section: 1rem;
 ```
 
-Those are role tokens, not a second scale. Feature selectors may not invent intermediate `.72rem/.78rem/.85rem/.9rem/.95rem` values.
+These are two exceptional Order roles, not a second type scale. A technical-extra-small text role cannot be used for ordinary productive controls, status/blocker messages, event rows or metadata to meet height budgets. Normal text retains foundation line-height and weight for its role. Features may not introduce `.72rem/.78rem/.85rem/.9rem/.95rem` values, CSS-scaled text, arbitrary line-height overrides or component-local type variants. Remove redundant headings, double padding and unsupported bands before changing font size. Never clip or hide meaningful text, weaken semantic heading order, or replace an actual operator action with tiny metadata to meet density targets. The component architecture owns heading/form/list structure; this owner governs shared visual roles and cross-component typography parity.
 
 ## 8. Spacing, density and geometry tokens
 
@@ -300,17 +301,18 @@ The Astryx layout law is binding inside Workbench composition: the container own
 
 Astryx element-size/density props own ordinary controls and collections. Pinned foundation sizes (`--size-element-*`) are used through component `size`/`density` props before CSS.
 
-Order owns only the structural/readability dimensions that the foundation cannot infer:
+Order owns only the structural/readability dimensions that the foundation cannot infer. These are **target semantic geometry values**, not evidence that the current selectors/component APIs implementing them are reusable:
 
 ```css
---order-toolbar-height: 3.25rem;
---order-identity-height: 3rem;
+--order-toolbar-height: 2.75rem;
 --order-context-width: 22rem;
 --order-context-max-width: 24rem;
 --order-master-width: 18rem;
 --order-prose-max-width: 52rem;
 --order-review-max-width: 72rem;
 ```
+
+The merged toolbar has a 2.75rem minimum (44px with a default 16px root) and no reserved identity-height token or second identity band. The measured toolbar at the baseline desktop must satisfy the P3/W5 40–44px target; constrained widths and zoom may reflow utilities using the canonical overflow affordance, never clip actual controls. The separate ten-stage rail occupies 44–56px. During the current 0.6.0 destructive foundation reconstruction, the old structural selectors that consume these tokens are removed before fresh composition primitives are authored. A token value may reappear only because this canonical theme owner requires it for the reconstructed P3/P4 geometry; no current CSS rule, class name, DOM hierarchy or primitive API is preserved merely because it currently consumes the same token.
 
 Operational tables/lists choose foundation `compact | balanced | spacious` density from the interaction frequency; they do not invent per-feature row heights. The Workbench target normally uses compact for high-volume operational/event data and balanced for ordinary review/settings collections unless the owning P3 interaction requires otherwise.
 
@@ -332,7 +334,7 @@ ordinary transition       -> --duration-fast / foundation component motion
 
 Rules:
 
-- persistent region separation uses the foundation border role; Workbench structural divisions remain 1px where the owning composition requires a line;
+- semantic grouping is spacing/component-anatomy first; a horizontal line is not a generic section separator. Use the foundation border role only for a real owner-defined structural boundary, table/resource-row separation, control boundary or overlay boundary; repeated full-width section `border-bottom`/`<hr>` grammar is prohibited;
 - pill radius is reserved for actual pill/segmented/status semantics, not arbitrary feature chrome;
 - persistent Workbench surfaces do not use decorative box shadows;
 - temporary overlays use the foundation-owned elevation behavior; feature CSS does not recreate it;
@@ -349,6 +351,7 @@ Component structure is owned by `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2`; th
 
 | Component role | Canonical visual treatment |
 |---|---|
+| application toolbar | persistent-surface treatment in both light and dark; brand blue/deep navy is an identity/interaction accent, not a mandatory full-width filled header. Orientation, Project context and global utilities remain one compact row. |
 | primary action | Astryx `Button` primary variant with accent/on-accent foundation treatment, one dominant primary command, and foundation hover/press/loading/focus behavior |
 | secondary action | Astryx secondary variant with foundation surface/border/state behavior and the same size family as peer controls |
 | ghost action | Astryx ghost variant; no feature-restyled chrome |
@@ -357,10 +360,11 @@ Component structure is owned by `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2`; th
 | status | compact neutral/info/success/warning/danger treatment; text/icon accompanies color |
 | notice | inline semantic info/success/warning/danger surface; action remains subordinate unless it is the current workflow action |
 | table/resource row | dense row height, border separation, consistent current/selected treatment |
-| section/material heading | heading token + stable subordinate description/action alignment |
+| section/material heading | shared WorkbenchSectionHeader/owning semantic component and §7.2 section typography, without duplicate page identity or enlarged status |
 | workflow rail | component architecture owns geometry; theme owns accent/current/historical/unreached visual roles without changing cell size |
-| disclosure/technical detail | secondary/technical typography, muted role, bounded code treatment |
-| task panel / Context overlay / confirmation | Task panel = Dialog; medium/narrow Context = Drawer; destructive/irreversible confirmation = AlertDialog. Each inherits the pinned foundation focus/dismissal/elevation mechanics; no caller chooses among them as interchangeable variants |
+| semantic disclosure | compact subordinate expansion for a specifically named same-task detail only; never generic Technical-details/Supporting-history chrome |
+| technical inspection | Context/Settings-diagnostics inspection uses secondary/technical typography and bounded code treatment inside the explicit inspection surface, not as a productive-surface strip |
+| task panel / Context overlay / confirmation | Task panel = Dialog with stable header/body/footer regions and footer-owned Cancel + one primary command; medium/narrow Context = Drawer; `WorkbenchConfirmation kind="safety"` = Dialog for explicitly authorized informed-consent safety mutations; `kind="destructive"` = AlertDialog for destructive/irreversible consent. The semantic kind fixes substrate/action role; callers do not choose arbitrary variants. Each inherits pinned foundation focus/dismissal/elevation mechanics |
 | Markdown/code/evidence | content mechanics may differ; surrounding type/color/focus remains canonical |
 | source editor | specialist mechanics only; all colors/type/focus derive from canonical roles |
 
@@ -444,7 +448,7 @@ The target stylesheet is ordered:
 
 1. **root public-Astryx-token bridge** containing only the exact Order brand/base overrides in §6.2 plus the system/light/dark selector mapping;
 2. **Order-only structural/readability tokens** from §§7-8 that have no equivalent foundation role;
-3. **closed Workbench primitive selectors** consuming component props/public Astryx tokens/Order-only tokens;
+3. **reconstructed closed Workbench primitive selectors** consuming component props/public Astryx tokens/Order-only tokens; current design-bearing primitive selectors are not migration baselines;
 4. **specialist content/editor selectors** consuming the same semantic roles;
 5. **responsive overrides at canonical Workbench breakpoints only**.
 
@@ -485,7 +489,7 @@ Architecture fitness keeps an explicit allowlist of the public token names Order
 
 ### 13.5 Selector ownership
 
-Reusable recurring visual mechanics belong to primitive selectors.
+Reusable recurring visual mechanics belong to primitive selectors owned by the **current canonical primitive responsibilities**. Existing selector names/declarations have no preservation authority: when their owning design-bearing primitive is in the §16.6 destructive set of `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2`, those selectors are removed at the foundation purge checkpoint and recreated only as required by the new primitive implementation.
 
 Feature/service selectors are permitted only for semantic content layout that is genuinely feature-specific and not already primitive-owned. Such selectors:
 
@@ -498,9 +502,7 @@ The end-state target is that most current feature-era selectors disappear as ren
 
 ## 14. Current CSS audit and required migration
 
-The existing `ui/src/theme.css` is implementation evidence, not authority.
-
-At the design head audited for this document it contains approximately 1,480 lines and materially violates the target system:
+The existing `ui/src/theme.css` is implementation evidence, not authority. The following is historical evidence from the original design audit, not a current inventory: at that head it contained approximately 1,480 lines and materially violated the target system:
 
 - hex-derived `--order-color-*` palette variables are publicly consumable by later selectors;
 - light/dark exact values are duplicated across multiple root/media blocks;
@@ -513,28 +515,30 @@ At the design head audited for this document it contains approximately 1,480 lin
 - the obsolete `999px`/content-era layout system and feature-era visual selectors remain alongside newer Workbench styles;
 - `styles.css` still contains Order feature styling that belongs in `theme.css`.
 
-P7 therefore replaces these mechanisms rather than preserving them behind aliases.
+At the December 10 Project configuration planning head the stylesheet already uses public font-size tokens in many selectors, but still has a 3.25rem toolbar minimum and an additional 3rem identity-height token, conflicting with the one-toolbar 40–44px requirement. The current candidate must be inspected and measured for genuine font-role, duplicate heading, spacing and wrapper errors rather than assuming every historical defect persists. P7 replaces only demonstrated nonconformity, not current styling as a preservation target. For 0.6.0 this includes the old design-bearing Workbench structural/composition selectors themselves: they are purged with the old primitive implementation and are not retained as hidden compatibility CSS for the reconstructed foundation.
 
 The implementation migration must:
 
 1. establish the §6.2 public-Astryx-token bridge over the already-installed built Neutral theme;
 2. establish only the Order-specific typography/structural/readability tokens retained by §§7-8;
-3. migrate primitives to pinned Astryx props/variants/density/layout first, then public token styling only for residual Order semantics;
+3. destructively reconstruct the design-bearing primitive subset defined by `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2 §16.6` over pinned Astryx props/variants/density/layout, then add public-token styling only for residual Order semantics; the retained atomic subset is positively revalidated rather than rewritten;
 4. migrate specialist Markdown/CodeMirror/evidence rendering onto the same public semantic roles;
 5. migrate every renderer in the component-architecture coverage matrix;
 6. remove legacy raw palette variables, raw selector colors and one-to-one `--order-color-*` aliases;
-7. remove ad-hoc type/spacing/radius/control values that duplicate foundation props/public tokens;
-8. remove duplicate/dead/obsolete visual selectors and any targeting of Astryx internals;
+7. align toolbar/identity geometry with §8.2; correct actual computed font-size/line-height/weight misuse at the primitive/theme owner and remove ad-hoc type/spacing/radius/control values duplicating foundation props/public tokens, without shrinking substantive text;
+8. remove duplicate/dead/obsolete visual selectors, every superseded structural selector owned by the destructive primitive set, and any targeting of Astryx internals;
 9. reduce `styles.css` to its §13.1 ownership;
 10. prove light/dark/system and cross-component parity on the real SPA.
 
 A compatibility alias may exist only transiently inside one implementation commit while migrating call sites and must be absent from the final candidate. A permanent legacy token alias is not an accepted completion state.
 
-## 15. Verification and architecture fitness
+## 15. Theme conformance
+
+Theme assessment consumes `GW-DOC-VALIDATION-STANDARD`; Order repository agent permission and execution consume `GW-DOC-AGENT-OPERATING-RULES`. The obligations below define theme conformance.
 
 ### 15.1 Token completeness
 
-Mechanical tests prove:
+Token ownership requires:
 
 - every §6.2 Order override targets an audited public Astryx token and has the exact Light/Dark value;
 - inherited info/success/warning/error roles resolve from the pinned built Neutral theme in both modes;
@@ -554,29 +558,29 @@ Architecture fitness proves:
 - structural media queries use only the component architecture's canonical breakpoints;
 - `styles.css` contains no Order feature/primitive selector.
 
-### 15.3 Component parity browser matrix
+### 15.3 Component parity
 
-Browser tests render representative instances of each reusable primitive role across at least two materially different services and prove the same computed semantic design values for:
+The same reusable semantic role has consistent computed design values across services for:
 
 - action variants;
 - fields;
 - status/notice tones;
 - operational rows;
-- headings;
+- headings, body/control, supporting and technical-only typography, including computed font-size/weight/line-height and vertical hierarchy;
 - disclosure;
 - confirmation/task panel/overlay.
 
-The test compares semantic roles/computed CSS properties, not screenshot pixels alone.
+The same role resolves to the same public foundation text token and comparable computed size/weight/line-height; different roles retain readable hierarchy. The 0.6875rem technical role may never style ordinary productive copy. Correct duplicate identity, content clipping or false density from hidden text at its existing owner.
 
-### 15.4 Theme parity browser matrix
+### 15.4 Theme parity
 
-The real SPA is certified in Light and Dark, and System is certified against both mocked effective color schemes.
+The real SPA preserves its semantic theme behavior in Light, Dark and the effective System scheme.
 
-Coverage includes:
+This applies to:
 
 - queue;
 - creation task panel;
-- Settings;
+- Installation Settings and Project configuration Models/Workflows/References separately;
 - workflow rail/current attention;
 - document/Markdown;
 - Dialogue;
@@ -588,9 +592,9 @@ Coverage includes:
 - confirmation/overlay;
 - CodeMirror source editor.
 
-For every representative state, tests prove semantic meaning and visible focus/selection/error distinction remain intact.
+Preserve semantic meaning, legible hierarchy, usable hit targets and visible focus/selection/error distinction. The baseline desktop geometry remains a 40–44px toolbar, 44–56px rail, no second identity band and first Work request content ≤160px; do not conceal text/controls to meet geometry.
 
-Theme change also proves:
+Theme changes preserve:
 
 - no reload;
 - selected destination/WorkItem/material retained;
@@ -600,7 +604,7 @@ Theme change also proves:
 
 ### 15.5 Contrast and accessibility
 
-Automated/browser checks cover the canonical token pairings used by ordinary text, large text, focus and meaningful boundaries. Any pairing that cannot meet the §9 contrast contract must be corrected in this canonical theme owner rather than overridden by a feature.
+The canonical token pairings used by ordinary text, large text, focus and meaningful boundaries satisfy §9. Correct a failing pairing in this canonical theme owner rather than overriding it in a feature.
 
 ## 16. Technical requirements
 
@@ -618,7 +622,7 @@ Automated/browser checks cover the canonical token pairings used by ordinary tex
 
 **Required behavior:** one root `ThemePreference` owner and one Astryx `Theme` substrate control System/Light/Dark for the complete SPA; browser-local preference is non-domain presentation state and effective theme changes only rendering tokens/foundation theme.
 
-**Acceptance:** System/Light/Dark browser certification covers every representative surface without reload, theme island, workflow-state change, selection loss or dirty-buffer loss.
+**Acceptance:** System/Light/Dark changes preserve the complete application's theme without reload, theme islands, workflow-state change, selection loss or dirty-buffer loss.
 
 ### GW-TR-101-COMPONENT-VISUAL-PARITY
 
@@ -626,7 +630,7 @@ Automated/browser checks cover the canonical token pairings used by ordinary tex
 
 **Required behavior:** the complete primitive/approved-leaf set from `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2` consumes this theme language so the same semantic primitive variant has the same visual treatment in every service.
 
-**Acceptance:** cross-service component-parity certification proves equivalent roles use the same semantic tokens/computed treatment and architecture fitness rejects feature overrides of primitive internals.
+**Acceptance:** equivalent roles use the same semantic tokens/computed treatment, and feature code does not override primitive internals. Assess the affected change through the canonical owner and permitted targeted check.
 
 ### GW-TR-102-THEME-STYLESHEET-GOVERNANCE
 
