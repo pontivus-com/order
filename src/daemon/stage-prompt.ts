@@ -289,6 +289,7 @@ const stageConformanceQuestions: Record<PreSignoffStage, readonly string[]> = {
       r3ConcurrencyQuestionKeys.returnNotRepair,
       "On any concurrency defect, return to PLAN for decomposition/reasoning defects or DESIGN for unresolved semantic ownership/effect-boundary defects, with the exact defective layer; R3 must never repair the PLAN or DESIGN artifact in place.",
     ),
+    "For every RETURN_TO_* outcome, include a machine-readable returnTarget in the completion payload: the exact defective upstream ArtifactRef id, repositoryPath, role, sha256, its owning stage, and a nonblank findingId. This only identifies what the owning stage must correct after the human Return; R3 still never repairs it in place.",
   ],
 };
 export type AdmittedProposalTuple = AdmittedArtifactProposalTuple;

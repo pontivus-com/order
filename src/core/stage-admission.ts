@@ -14,6 +14,7 @@ import {
   type RunEventId,
   type RunEventPayload,
   type RunId,
+  type ReadinessReturnTarget,
   type StageCompletion,
   StageCompletionSchema,
   type StageDecision,
@@ -1533,6 +1534,38 @@ export const validateStageProviderTurn = (
   void historicalDecisionEvidence;
 };
 // Admission is a same-Run fact, independent of later material freshness.
+/** The advisory defective-artifact target belongs to the pure decision owner,
+ * not to the browser or the settlement orchestrator. Both consumers reuse it. */
+export const admittedReadinessReturnTarget = (
+  workItemId: WorkItem["id"],
+  run: Run,
+  events: readonly RunEvent[],
+): ReadinessReturnTarget | null => {
+  if (run.workItemId !== workItemId || run.role !== "STAGE" || run.stage !== "R3") return null;
+  const proposed = events.findLast((event) => event.runId === run.id && event.event.tag === "STAGE_OUTCOME_PROPOSED");
+  if (proposed?.event.tag !== "STAGE_OUTCOME_PROPOSED" || proposed.event.completion.stage !== "R3") return null;
+  return proposed.event.completion.returnTarget ?? null;
+};
+
+export const readinessReturnTargetIsAdmitted = (
+  target: ReadinessReturnTarget,
+  workItemId: WorkItem["id"],
+  completion: StageCompletion,
+  artifacts: readonly ArtifactRef[],
+): boolean => {
+  if (completion.stage !== "R3" || !completion.outcome.startsWith("RETURN_TO_")) return false;
+  if (target.owner !== stageCompletionDestination(completion)) return false;
+  const artifact = artifacts.find((member) => member.id === target.artifactRefId);
+  return (
+    artifact !== undefined &&
+    artifact.workItemId === workItemId &&
+    artifact.role === target.role &&
+    artifact.repositoryPath === target.repositoryPath &&
+    artifact.sha256 === target.sha256 &&
+    artifact.authorityLayer === null
+  );
+};
+
 export const admittedStageCompletion = (
   workItemId: WorkItem["id"],
   run: Run,

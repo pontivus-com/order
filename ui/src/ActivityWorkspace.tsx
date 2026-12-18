@@ -126,6 +126,8 @@ export const StageDecisionRegion = ({
   onRevise,
   footerActions,
   returnOnly = false,
+  defaultReturnTo = null,
+  defaultReason = null,
 }: Readonly<{
   workItem: WorkItem;
   run: Run | null;
@@ -145,11 +147,18 @@ export const StageDecisionRegion = ({
   /** Already-owned compact sibling controls (Cancel/local state action) shown in the same action row. */
   footerActions?: ReactNode;
   returnOnly?: boolean;
+  /** Advisory R3 finding target; the operator still commits the Return decision. */
+  defaultReturnTo?: (typeof RETURN_TARGETS)[number] | null;
+  defaultReason?: string | null;
 }>) => {
   const queryClient = useQueryClient();
   const [returnOpen, setReturnOpen] = useState(false);
   const [returnTo, setReturnTo] = useState<(typeof RETURN_TARGETS)[number] | "">("");
   const [reason, setReason] = useState("");
+  // The advisory target is a default only: operator edits win, and no state
+  // synchronization effect is needed to let it arrive after mount.
+  const effectiveReturnTo: (typeof RETURN_TARGETS)[number] | "" = returnTo === "" ? (defaultReturnTo ?? "") : returnTo;
+  const effectiveReason = reason === "" ? (defaultReason ?? "") : reason;
   const [regionError, setRegionError] = useState<string | null>(null);
   const [failedDecision, setFailedDecision] = useState<StageDecisionCommand | null>(null);
   const decisionsQuery = useQuery({
@@ -404,15 +413,15 @@ export const StageDecisionRegion = ({
           className="order-stage-decision-return"
           onSubmit={(event) => {
             event.preventDefault();
-            if (returnTo === "" || reason.trim().length === 0) return;
-            dispatch.mutate({ tag: "RETURN", returnTo, reason: reason.trim() });
+            if (effectiveReturnTo === "" || effectiveReason.trim().length === 0) return;
+            dispatch.mutate({ tag: "RETURN", returnTo: effectiveReturnTo, reason: effectiveReason.trim() });
           }}
         >
           <Selector
             label="Return to"
             width="100%"
             isRequired
-            value={returnTo}
+            value={effectiveReturnTo}
             onChange={(value) => setReturnTo(RETURN_TARGETS.find((candidate) => candidate === value) ?? "")}
             options={returnOptions.map((candidate) => ({
               value: candidate,
@@ -423,7 +432,7 @@ export const StageDecisionRegion = ({
             label="Reason for return"
             width="100%"
             isRequired
-            value={reason}
+            value={effectiveReason}
             onChange={setReason}
             isDisabled={dispatch.isPending}
           />
@@ -434,7 +443,7 @@ export const StageDecisionRegion = ({
               type="submit"
               tone="primary"
               loading={dispatch.isPending}
-              disabled={dispatch.isPending || returnTo === "" || reason.trim().length === 0}
+              disabled={dispatch.isPending || effectiveReturnTo === "" || effectiveReason.trim().length === 0}
             />
             <WorkbenchAction
               label="Cancel return"

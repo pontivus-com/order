@@ -24,6 +24,7 @@ import {
   currentUnacceptedDraftHead,
   durableDecisionCompletionIsAdmitted,
   nextStageRunStatus,
+  readinessReturnTargetIsAdmitted,
   unresolvedStageSaveRequest,
   stageDecisionIsAdmitted,
   stageDecisionInputForCurrent,
@@ -230,6 +231,13 @@ export const persistStageCompletionBatch = async (
       }
     }
   }
+
+  if (
+    completion.stage === "R3" &&
+    completion.returnTarget !== undefined &&
+    !readinessReturnTargetIsAdmitted(completion.returnTarget, workItem.id, completion, current.context.artifacts)
+  )
+    throw new TypeError("R3 returnTarget does not name the exact current upstream artifact for its advisory owner");
 
   const allowedR1Completions = completion.stage === "R1" ? allowedR1CompletionsForSchema(workItem.schemaId) : null;
   const invalidR1Outcome =

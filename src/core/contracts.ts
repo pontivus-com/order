@@ -1500,6 +1500,16 @@ export const StageProviderBatchAdmissionDiagnosticSchema = z.strictObject({
   truncated: z.boolean(),
 });
 
+export const ReadinessReturnTargetSchema = z.strictObject({
+  artifactRefId: ArtifactRefIdSchema,
+  repositoryPath: RepositoryPathSchema,
+  role: z.enum(["R1", "R2", "DESIGN", "PLAN"]),
+  sha256: Sha256Schema,
+  owner: UpstreamReturnStageSchema,
+  findingId: z.string().min(1),
+});
+export type ReadinessReturnTarget = Readonly<z.infer<typeof ReadinessReturnTargetSchema>>;
+
 export const StageCompletionSchema = z.discriminatedUnion("stage", [
   z.strictObject({
     stage: z.literal("R1"),
@@ -1524,6 +1534,9 @@ export const StageCompletionSchema = z.discriminatedUnion("stage", [
       "RETURN_TO_DESIGN",
       "RETURN_TO_PLAN",
     ]),
+    // Advisory only. The human Return decision remains the sole progression
+    // authority; this target only says which exact upstream artifact to correct.
+    returnTarget: ReadinessReturnTargetSchema.optional(),
   }),
 ]);
 

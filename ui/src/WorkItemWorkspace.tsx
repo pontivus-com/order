@@ -21,6 +21,7 @@ import {
   currentLifecycleOutput,
   currentSettledStageWriteFence,
   currentStageContinuationHold,
+  admittedReadinessReturnTarget,
   deriveProposalDecision,
   ordinaryStageStartIsAdmitted,
   selectAdmittedAuthorityReconciliation,
@@ -1712,6 +1713,13 @@ export const WorkItemWorkspace = ({
       />
     ) : null;
 
+  const currentR3ReturnTarget =
+    currentStageRun === null ? null : admittedReadinessReturnTarget(workItem.id, currentStageRun, allRunEvents);
+  const currentR3ReturnReason =
+    currentR3ReturnTarget === null
+      ? null
+      : `Return to ${currentR3ReturnTarget.owner} to incorporate R3 finding ${currentR3ReturnTarget.findingId} for ${currentR3ReturnTarget.repositoryPath}`;
+
   const returnOnlyRegion =
     currentStepSelected &&
     (!inspectedHistorical || currentR3Review) &&
@@ -1754,6 +1762,8 @@ export const WorkItemWorkspace = ({
           mutationsDisabled={workflowMutationsDisabled}
           onMutationRefresh={refreshWorkbenchMutation}
           onMutationError={reportMutationError}
+          defaultReturnTo={currentR3ReturnTarget?.owner ?? null}
+          defaultReason={currentR3ReturnReason}
         />
       </Suspense>
     ) : null;

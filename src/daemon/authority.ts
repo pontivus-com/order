@@ -52,6 +52,7 @@ import { readCurrentOrderAuthorityCatalog, readCurrentOrderAuthoritySource } fro
 import {
   expandRepositoryPatterns,
   loadValidatedProjectManifest,
+  readProjectManifestSnapshot,
   resolveAuthoritySources,
   resolveConcernAuthoritySources,
 } from "../shell/project.ts";
@@ -201,8 +202,9 @@ export const resolvedContext = (
   authority: ResolvedProjectAuthority,
   artifacts: readonly ArtifactRef[],
   upstreamConformance: readonly StageUpstreamConformance[] = [],
+  currentProjectManifestSha256?: Sha256,
 ): ResolvedContext => {
-  const resolved = deduplicateArtifactsPreservingOrder(artifacts);
+  const resolved = deduplicateArtifactsPreservingOrder(artifacts, currentProjectManifestSha256);
   return {
     source,
     authority,
@@ -764,6 +766,7 @@ const resolveStageContextStateWithMemo = async (
   workItem = validated.workItem;
   const source = validated.source;
   const [manifest, authority] = await resolveCurrentStageAuthority(workItem, stage, catalog);
+  const currentProjectManifestSha256 = readProjectManifestSnapshot(workItem.repositoryRoot).sha256;
   const resolveCurrentArtifact = (
     path: RepositoryPath,
     role: ArtifactRef["role"],
@@ -876,6 +879,7 @@ const resolveStageContextStateWithMemo = async (
       materialAuthority,
       artifacts,
       stage === "R3" ? upstreamConformance : [],
+      currentProjectManifestSha256,
     ),
     staleStage,
   };

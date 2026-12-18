@@ -186,7 +186,12 @@ const readCapturedStageFeedback = (
     throw new TypeError("captured stage feedback section pair is incomplete");
   }
   const admittedRuns = new Set(stageContinuationChain(runtime, run, undefined).map((member) => member.id));
-  const readSection = (start: number, end: number): readonly RunEvent[] => {
+  // Durable owning-stage decision evidence is deliberately selected across
+  // attempts (see stageFeedback), so it may belong to a Run outside the
+  // current continuation chain. Validate it against the WorkItem's whole Run
+  // history instead; causal feedback still belongs to the admitted chain.
+  const workItemRuns = new Set(listRuns(runtime, run.workItemId).map((member) => member.id));
+  const readSection = (start: number, end: number, allowedRuns: ReadonlySet<string>): readonly RunEvent[] => {
     const body = lines.slice(start + 1, end === -1 ? undefined : end).find((line) => line.trim().length > 0);
     if (body === undefined) return [];
     let parsed: unknown;
@@ -204,15 +209,15 @@ const readCapturedStageFeedback = (
       if (
         canonicalJson(persisted.event) !== canonicalJson(event.event) ||
         persisted.runId !== event.runId ||
-        !admittedRuns.has(event.runId)
+        !allowedRuns.has(event.runId)
       ) {
         throw new TypeError("captured stage feedback does not match its persisted admitted event");
       }
       return persisted;
     });
   };
-  const causal = readSection(positions[0]!, positions[1]!);
-  const durable = readSection(positions[1]!, -1);
+  const causal = readSection(positions[0]!, positions[1]!, admittedRuns);
+  const durable = readSection(positions[1]!, -1, workItemRuns);
   return [causal, durable];
 };
 

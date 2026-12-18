@@ -6,12 +6,17 @@ import {
   type ArtifactRef,
   MarkdownTextSchema,
   type Run,
+  type ReadinessReturnTarget,
   type RunEvent,
   type Sha256,
   type WorkItem,
   type WorkStage,
 } from "../../src/core/contracts.ts";
-import { admittedStageCompletion, type StageRunInteraction } from "../../src/core/stage-admission";
+import {
+  admittedReadinessReturnTarget,
+  admittedStageCompletion,
+  type StageRunInteraction,
+} from "../../src/core/stage-admission";
 import type { CurrentAttentionTag, MaterialPresentationState } from "../../src/core/workflow-observation";
 
 import { StageRunMaterial } from "./ActivityWorkspace.tsx";
@@ -96,6 +101,19 @@ const readinessFindingsMarkdown = (markdown: string): string | null => {
   const value = selected.join("\n").trim();
   return value.length === 0 ? null : value;
 };
+
+const ReadinessReturnTargetNotice = ({ target }: { target: ReadinessReturnTarget }) => (
+  <WorkbenchNotice
+    tone="info"
+    title="Exact defect owner for human Return"
+    description={
+      <>
+        Finding {target.findingId} names {target.repositoryPath} ({target.role}, {target.artifactRefId}) as the artifact
+        to correct in {target.owner}. The Return selector is preset to that owner; the human decision remains required.
+      </>
+    }
+  />
+);
 
 export const ReadinessWorkspace = ({
   workItem,
@@ -187,6 +205,8 @@ export const ReadinessWorkspace = ({
             artifact.role === "R3",
         );
   const readinessArtifact = matchingArtifacts.length === 1 ? matchingArtifacts[0]! : null;
+  const readinessReturnTarget =
+    selectedRun === null ? null : admittedReadinessReturnTarget(workItem.id, selectedRun, runEvents);
   const readinessContentQuery = useQuery({
     queryKey: workbenchQueryKeys.artifactContent(readinessArtifact?.id ?? null),
     queryFn: () => {
@@ -633,6 +653,7 @@ export const ReadinessWorkspace = ({
                   />
                 ) : null}
                 {outcome?.startsWith("RETURN_TO_") ? <strong>{readinessOutcomeLabel(outcome)}</strong> : null}
+                {readinessReturnTarget !== null ? <ReadinessReturnTargetNotice target={readinessReturnTarget} /> : null}
                 {reviewMaterial}
               </>
             ),

@@ -458,20 +458,26 @@ export const dependencyClosure = (runtime: CoordinatorRuntime, rootId: ArtifactR
 const expandLifecycleMaterialDependencies = (
   runtime: CoordinatorRuntime,
   artifacts: readonly ArtifactRef[],
+  currentProjectManifestSha256?: Sha256,
+  preferredArtifactIds?: ReadonlySet<ArtifactRefId>,
 ): readonly ArtifactRef[] =>
-  deduplicateArtifacts([
-    ...artifacts,
-    ...artifacts
-      .filter(
-        (artifact) =>
-          artifact.role === "R1" ||
-          artifact.role === "R2" ||
-          artifact.role === "DESIGN" ||
-          artifact.role === "PLAN" ||
-          artifact.role === "R3",
-      )
-      .flatMap((artifact) => dependencyClosure(runtime, artifact.id).map((id) => getArtifact(runtime, id))),
-  ]);
+  deduplicateArtifacts(
+    [
+      ...artifacts,
+      ...artifacts
+        .filter(
+          (artifact) =>
+            artifact.role === "R1" ||
+            artifact.role === "R2" ||
+            artifact.role === "DESIGN" ||
+            artifact.role === "PLAN" ||
+            artifact.role === "R3",
+        )
+        .flatMap((artifact) => dependencyClosure(runtime, artifact.id).map((id) => getArtifact(runtime, id))),
+    ],
+    currentProjectManifestSha256,
+    preferredArtifactIds,
+  );
 export const approvalClosure = (
   runtime: CoordinatorRuntime,
   approval: Approval,
@@ -996,6 +1002,8 @@ export const rematerializeCommittedApprovalClosure = async (
   workItem: WorkItem,
   baselineCommit: GitCommit,
   priorR3: ArtifactRef,
+  currentProjectManifestSha256?: Sha256,
+  preferredArtifactIds?: ReadonlySet<ArtifactRefId>,
 ): Promise<
   Readonly<{
     plan: ArtifactRef;
@@ -1019,6 +1027,15 @@ export const rematerializeCommittedApprovalClosure = async (
   const rematerializedFrom = new Map<ArtifactRefId, ArtifactRefId>();
 
   for (const prior of priorArtifacts) {
+    if (
+      currentProjectManifestSha256 !== undefined &&
+      prior.role === "PROJECT_MANIFEST" &&
+      prior.repositoryPath === "pontivus-order.toml" &&
+      prior.sha256 !== currentProjectManifestSha256
+    )
+      continue;
+    if (preferredArtifactIds !== undefined && prior.orderSource === undefined && !preferredArtifactIds.has(prior.id))
+      continue;
     if (prior.orderSource !== undefined) {
       if (prior.workItemId !== workItem.id) throw new TypeError("foreign WorkItem authority in closure");
       readRetainedOrderAuthority(runtime.stateRoot, prior);
@@ -1181,20 +1198,43 @@ export const computeSignoffPackage = async (
   if (latestR3Root(runtime, workItem.id).id !== r3Root.id) {
     throw new TypeError("current R3 sign-off root identity is inconsistent");
   }
-  const conformedClosure = deduplicateArtifacts([
-    r3Root,
-    ...dependencyClosure(runtime, r3Root.id).map((id) => getArtifact(runtime, id)),
-  ]);
+  const baselineCommit = await resolveHeadCommit(workItem.repositoryRoot);
+  const currentProjectManifestSha256 = sha256(
+    await readCommittedFile(workItem.repositoryRoot, baselineCommit, "pontivus-order.toml"),
+  );
+  const committedArtifactIds = new Set<ArtifactRefId>();
+  for (const artifact of [...currentR3.context.artifacts, r3Root]) {
+    if (artifact.orderSource !== undefined) {
+      committedArtifactIds.add(artifact.id);
+      continue;
+    }
+    try {
+      if (
+        sha256(await readCommittedFile(workItem.repositoryRoot, baselineCommit, artifact.repositoryPath)) ===
+        artifact.sha256
+      )
+        committedArtifactIds.add(artifact.id);
+    } catch {
+      // Not committed at the selected baseline; it cannot be sign-off material.
+    }
+  }
   const currentMaterial = expandLifecycleMaterialDependencies(
     runtime,
-    deduplicateArtifacts([...currentR3.context.artifacts, r3Root]),
+    deduplicateArtifacts([...currentR3.context.artifacts, r3Root], currentProjectManifestSha256, committedArtifactIds),
+    currentProjectManifestSha256,
+    committedArtifactIds,
+  );
+  const preferredArtifactIds = new Set([...currentMaterial.map((artifact) => artifact.id), ...committedArtifactIds]);
+  const conformedClosure = deduplicateArtifacts(
+    [r3Root, ...dependencyClosure(runtime, r3Root.id).map((id) => getArtifact(runtime, id))],
+    currentProjectManifestSha256,
+    preferredArtifactIds,
   );
   if (!approvalMaterialIsFresh(conformedClosure, currentMaterial)) {
     const owner = routeApprovalStale(changedMaterialOwners(conformedClosure, currentMaterial));
     throw staleAuthorityFailure(owner, "R3 dependency closure does not match the current resolved material set");
   }
 
-  const baselineCommit = await resolveHeadCommit(workItem.repositoryRoot);
   let committedSource: Uint8Array;
   try {
     committedSource = await readCommittedFile(workItem.repositoryRoot, baselineCommit, workItem.sourcePath);
@@ -1205,7 +1245,14 @@ export const computeSignoffPackage = async (
     throw new TypeError("WorkItem source bytes do not match the selected sign-off baseline");
   }
 
-  const committedClosure = await rematerializeCommittedApprovalClosure(runtime, workItem, baselineCommit, r3Root);
+  const committedClosure = await rematerializeCommittedApprovalClosure(
+    runtime,
+    workItem,
+    baselineCommit,
+    r3Root,
+    currentProjectManifestSha256,
+    preferredArtifactIds,
+  );
   const { plan, r3, material, rematerializedFrom } = committedClosure;
   const conformedPlans = conformedClosure.filter((artifact) => artifact.role === "PLAN");
   if (conformedPlans.length !== 1 || conformedPlans[0] === undefined) {

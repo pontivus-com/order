@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Carry an advisory R3 readiness return as a typed exact defective-artifact target so the human-approved Return preselects the owning stage and names the artifact to correct, avoiding wholesale upstream re-runs. Harden sign-off artifact-identity resolution for resumed campaigns and durable stage feedback across attempts. Release impact: minor; target: `release/v0.6.0`.
+
 - Make authoring through readiness human-directed, with WorkItem-owned decisions, editable readiness and optional AI assistance. Preserve phases during edits/recovery, pause delivery for explicit human handback, and admit automation only after exact package approval. Add schema7 installer conversion preserving historical rows. Release impact: patch; target: `release/v0.6.0`.
 
 - Include signed package artifacts when presenting reached authoring phases for explicit delivery Return. Align the three remaining named legacy cases with human-owned decisions and recoverable publication, restoring strict compilation. Release impact: patch; target: `release/v0.6.0`.

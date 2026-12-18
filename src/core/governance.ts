@@ -18,6 +18,7 @@ import {
   type RepositoryPath,
   type Run,
   type RunEventPayload,
+  type Sha256,
   type WorkItemId,
   type WorkStage,
 } from "./contracts.ts";
@@ -454,20 +455,50 @@ export const priorStagesForStage = (stage: PreSignoffStage): readonly PreSignoff
 export const stageContextIncludesArtifact = (stage: PreSignoffStage, artifact: Pick<ArtifactRef, "role">): boolean =>
   artifactRoleRank[artifact.role] > 0 && artifactRoleRank[artifact.role] <= outputRankByStage[stage];
 
-export const deduplicateArtifacts = (artifacts: readonly ArtifactRef[]): readonly ArtifactRef[] => {
+export const deduplicateArtifacts = (
+  artifacts: readonly ArtifactRef[],
+  currentProjectManifestSha256?: Sha256,
+  preferredArtifactIds?: ReadonlySet<ArtifactRefId>,
+): readonly ArtifactRef[] => {
   const byIdentity = new Map<string, ArtifactRef>();
   for (const artifact of artifacts) {
     const key = artifactSemanticIdentityKey(artifact);
     const current = byIdentity.get(key);
     if (current !== undefined && materialIdentity(current) !== materialIdentity(artifact)) {
-      throw new TypeError("resolved context contains contradictory semantic artifact identity");
+      // A resumed campaign can retain older observations beside the current
+      // one. Both share the semantic identity key; select the exact artifact
+      // matching the committed manifest or present in the current resolved
+      // context. Every other contradictory identity still fails.
+      const manifestConflict =
+        currentProjectManifestSha256 !== undefined &&
+        current.role === "PROJECT_MANIFEST" &&
+        artifact.role === "PROJECT_MANIFEST" &&
+        current.repositoryPath === "pontivus-order.toml" &&
+        artifact.repositoryPath === "pontivus-order.toml" &&
+        (current.sha256 === currentProjectManifestSha256 || artifact.sha256 === currentProjectManifestSha256);
+      const currentPreferred = preferredArtifactIds?.has(current.id) ?? false;
+      const artifactPreferred = preferredArtifactIds?.has(artifact.id) ?? false;
+      if (!manifestConflict && currentPreferred === artifactPreferred)
+        throw new TypeError("resolved context contains contradictory semantic artifact identity");
+      const keep = manifestConflict
+        ? current.sha256 === currentProjectManifestSha256
+          ? current
+          : artifact
+        : artifactPreferred
+          ? artifact
+          : current;
+      byIdentity.set(key, keep);
+      continue;
     }
     byIdentity.set(key, artifact);
   }
   return [...byIdentity.values()].sort(compareArtifactSemanticIdentity);
 };
 
-export const deduplicateArtifactsPreservingOrder = (artifacts: readonly ArtifactRef[]): readonly ArtifactRef[] => {
+export const deduplicateArtifactsPreservingOrder = (
+  artifacts: readonly ArtifactRef[],
+  currentProjectManifestSha256?: Sha256,
+): readonly ArtifactRef[] => {
   const byIdentity = new Map<string, ArtifactRef>();
   const result: ArtifactRef[] = [];
   for (const artifact of artifacts) {
@@ -475,7 +506,19 @@ export const deduplicateArtifactsPreservingOrder = (artifacts: readonly Artifact
     const current = byIdentity.get(key);
     if (current !== undefined) {
       if (materialIdentity(current) !== materialIdentity(artifact)) {
-        throw new TypeError("resolved context contains contradictory semantic artifact identity");
+        const manifestConflict =
+          currentProjectManifestSha256 !== undefined &&
+          current.role === "PROJECT_MANIFEST" &&
+          artifact.role === "PROJECT_MANIFEST" &&
+          current.repositoryPath === "pontivus-order.toml" &&
+          artifact.repositoryPath === "pontivus-order.toml" &&
+          (current.sha256 === currentProjectManifestSha256 || artifact.sha256 === currentProjectManifestSha256);
+        if (!manifestConflict)
+          throw new TypeError("resolved context contains contradictory semantic artifact identity");
+        const keep = current.sha256 === currentProjectManifestSha256 ? current : artifact;
+        const index = result.findIndex((member) => member.id === current.id);
+        if (index >= 0) result[index] = keep;
+        byIdentity.set(key, keep);
       }
       continue;
     }
