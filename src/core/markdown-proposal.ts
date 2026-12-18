@@ -1,3 +1,8 @@
+// Historical-only decode helper. This is the sole model-diff parser for
+// RETAINED unifiedDiff proposal events and is consumed only by the historical
+// Git-scratch application proof in src/shell/proposal-patch.ts. No current
+// content-bearing ARTIFACT_PROPOSAL_CREATED path may import or call it: current
+// proposals carry their complete text in `content` as exact UTF-8 bytes.
 import { type RepositoryPath, RepositoryPathSchema, type Sha256 } from "./contracts.ts";
 
 type ChangeRun = Readonly<{ kind: "context" | "removed" | "added"; text: string }>;

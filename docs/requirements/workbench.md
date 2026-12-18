@@ -786,7 +786,7 @@ Examples:
 
 - source/lifecycle document being authored;
 - active conversation;
-- proposal diff;
+- proposed document change;
 - readiness findings;
 - sign-off task scope;
 - current execution task and blocker;

@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Run, WorkItem } from "../../src/core/contracts.ts";
 
-import { interpretMarkdownProposal } from "../../src/core/markdown-proposal.ts";
 import {
   type DraftHeadInput,
   deriveProposalDecision,
   proposalDecisionMatchesPhase,
   proposalEligibilityMatchesCreated,
+  proposalIsCurrentContent,
   type StageRunInteraction,
   stageProposalDecisionIsCurrent,
 } from "../../src/core/stage-admission";
@@ -38,6 +38,14 @@ const failureTitle = (error: unknown): string => {
       return "Work request source is stale";
     default:
       return "Proposal action failed";
+  }
+};
+
+const decodeBase = (bytes: Uint8Array): string | undefined => {
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return undefined;
   }
 };
 
@@ -104,6 +112,9 @@ export const ProposalReview = ({
   const events = eventsQuery.data ?? [];
   const proposalEvent = events.find((event) => event.id === selection.eventId);
   const proposal = proposalEvent?.event.tag === "ARTIFACT_PROPOSAL_CREATED" ? proposalEvent.event : null;
+  // Only the current content encoding has a primary review projection. A
+  // retained patch-encoded event stays immutable history, not a current draft.
+  const currentContentProposal = proposal !== null && proposalIsCurrentContent(proposal) ? proposal : null;
   const targetQuery = useQuery({
     queryKey: workbenchQueryKeys.proposalTarget(selection.eventId),
     queryFn: () => api.readProposalTarget(selection.eventId),
@@ -214,17 +225,13 @@ export const ProposalReview = ({
         description="Return to the owning workflow step to select a current proposal event."
       />
     );
-  const interpretation =
-    targetQuery.data !== undefined
-      ? proposal.baseSha256 === null && targetQuery.data.length !== 0
-        ? { kind: "failure" as const, reason: "New proposal target observation did not establish absence." }
-        : interpretMarkdownProposal(
-            proposal.targetPath,
-            proposal.baseSha256,
-            proposal.baseSha256 === null ? null : targetQuery.data,
-            proposal.unifiedDiff,
-          )
-      : null;
+  // The primary review surface is a projection of the exact proposed `content`
+  // against the exact pinned base. No model-authored patch syntax is parsed and
+  // no read authority is added; a base that could not be read simply leaves the
+  // complete proposed document inspectable without claimed change markers.
+  const baseBytes =
+    currentContentProposal === null ? undefined : currentContentProposal.baseSha256 === null ? null : targetQuery.data;
+  const base = baseBytes === undefined || baseBytes === null ? baseBytes : decodeBase(baseBytes);
 
   const adoptionRequested = proposalDecisionMatchesPhase(currentDecision, selection.eventId, "ADOPTION_IN_PROGRESS");
   const verdict =
@@ -267,7 +274,7 @@ export const ProposalReview = ({
                   <WorkbenchNotice
                     tone="warning"
                     title="Exact proposal base unavailable"
-                    description="The original target cannot be read at its expected identity. Adoption is unavailable; the recorded proposal and exact diff remain inspectable."
+                    description="The original target cannot be read at its expected identity. Adoption is unavailable; the complete proposed document remains inspectable."
                     action={
                       <WorkbenchAction
                         label="Retry target inspection"
@@ -278,7 +285,15 @@ export const ProposalReview = ({
                     }
                   />
                 ) : null}
-                <DocumentChangeView interpretation={interpretation} unifiedDiff={proposal.unifiedDiff} />
+                {currentContentProposal !== null ? (
+                  <DocumentChangeView content={currentContentProposal.content} base={base} />
+                ) : (
+                  <WorkbenchState
+                    kind="empty"
+                    title="Retained patch proposal"
+                    description="This historical proposal remains immutable evidence; it has no current content projection."
+                  />
+                )}
               </>
             ),
           },

@@ -506,10 +506,9 @@ const providerOutputContract = (projection: ProviderOutputProjection): string =>
           "STAGE_OUTCOME_PROPOSED carries only { completion }, the StageCompletion allowed by the owning stage and pinned schema. It is a nonterminal suggestion and never selects a WorkItem phase.",
           "STAGE_COMPLETED settles only the assistance Run against exact offered output; it never selects or approves a WorkItem phase.",
           "ARTIFACT_PROPOSAL_CREATED is a working draft, not a turn lock: it may accompany HUMAN_INPUT_REQUESTED or STAGE_OUTCOME_PROPOSED, never STAGE_COMPLETED.",
-          "ARTIFACT_PROPOSAL_CREATED carries supersedesProposalEventId = null for the first draft, or the exact current unaccepted head event id for a replacement; each replacement is a complete diff against the same proved base, not a patch chain.",
+          "ARTIFACT_PROPOSAL_CREATED carries content: the complete desired document text against the pinned base (or against absence when no base exists), plus explicit supersedesProposalEventId = null for the first draft, or the exact current unaccepted head event id for a replacement; state the full resulting document text, never diff, hunk, or patch text, and never a patch chain.",
           "A non-controlling turn and a STAGE_OUTCOME_PROPOSED each require exactly one non-blank AGENT_MESSAGE_FINAL stating the rationale. STAGE_COMPLETED with selected operator input also requires a non-blank final-message rationale; otherwise it needs no reply message. HUMAN_INPUT_REQUESTED is itself the conversational anchor.",
           "OBSERVATION_RECORDED is observational and never satisfies the conversational-anchor rule.",
-          "For ARTIFACT_PROPOSAL_CREATED, unifiedDiff must be a complete Git unified diff whose decoded string ends with LF (U+000A); in JSON encode that final LF as \\n immediately before the closing quote. Do not omit it and do not rely on Order to append or normalize patch bytes.",
         ].join(" ")
       : "",
     `Canonical role-specific RunEventPayload JSON Schema: ${projection.schemaText}`,
@@ -805,7 +804,7 @@ export const productiveRequestText = (projection: ProviderOutputProjection | Run
 
 export const formatRepairPrompt = (projection: ProviderOutputProjection | RunRole): string =>
   [
-    "Re-encode the immediately preceding answer without changing its meaning.",
+    "Re-encode the immediately preceding answer for JSON formatting only: preserve every content string's bytes exactly, including its line endings; do not append or trim text and do not normalize line endings.",
     "Return only a valid JSON array. Do not add commentary, markdown fences, or new substantive content.",
     providerOutputContract(asProviderOutputProjection(projection)),
   ].join("\n\n");

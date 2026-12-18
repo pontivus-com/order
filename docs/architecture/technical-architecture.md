@@ -556,22 +556,24 @@ The proposal is an `ARTIFACT_PROPOSAL_CREATED` `RunEvent` containing:
 - target repository path;
 - base artifact hash, or null for a new file;
 - governing authority layer;
-- exact unified diff;
+- exact complete desired document content;
 - concise rationale.
 
-The event id is the proposal identity.
+The event id is the proposal identity. A proposal is content-bearing, not patch-bearing: its content is the complete postimage against the pinned base/absence, with exact UTF-8 bytes; content is literal document text, never interpreted as patch syntax, and has no terminal-LF requirement. Git is the sole authority for unified-diff format, generation and application; Order does not implement a diff parser, hunk interpreter, patch repair or normalization. Any diff used for human inspection or retained as evidence is derived presentation from the exact base and proposal content by Git, never proposal transport or publication authority.
 
-Lifecycle publication consumes the exact WorkItem-owned human receipt under `GW-DOC-CANONICAL-CONTRACTS` §11.1; permanent-governance Adopt remains separate. Reject discards the exact unaccepted head. Refinement uses the same proposal/supersession owner, not a second patch writer.
+Lifecycle publication consumes the exact WorkItem-owned human receipt under `GW-DOC-CANONICAL-CONTRACTS` §11.1; permanent-governance Adopt remains separate. Reject discards the exact unaccepted head. Refinement uses the same proposal/supersession owner, not a second content writer.
 
 Adoption:
 
 1. loads the exact persisted proposal event;
-2. verifies its persisted base hash still matches;
-3. applies that exact persisted patch to the user's local repository;
+2. verifies its persisted base hash still matches or the target remains absent, and proves regular-file Git mode;
+3. verifies the exact persisted content UTF-8 bytes are distinct from any existing base, and publishes those exact bytes as the postimage with the admitted mode;
 4. records a new `ArtifactRef`;
 5. emits `ARTIFACT_PROPOSAL_DISPOSITIONED`;
 6. invalidates affected downstream conformance;
 7. re-resolves context before the next productive agent turn.
+
+Retained historical `unifiedDiff` proposals remain immutable evidence and retain their original exact applicability proof; Git alone governs any historical patch application.
 
 Conversation text alone never mutates an authoritative artifact.
 
@@ -1324,7 +1326,7 @@ One pure core owner computes WorkItem documentation paths from:
 
 The path mapping is deterministic and shared by source creation, source reconciliation, stage prompting, proposal admission, document navigation and Git persistence.
 
-The stage provider receives the exact canonical target path in its prompt. A provider-emitted proposal whose `targetPath` or unified-diff path differs from the computed path is rejected as invalid provider output before repository mutation. The provider therefore supplies content/diff, not placement policy.
+The stage provider receives the exact canonical target path in its prompt. A provider-emitted proposal whose `targetPath` differs from the computed path is rejected as invalid provider output before repository mutation. There is no second diff-path channel: the provider supplies complete proposal content, not placement policy or a unified diff.
 
 Existing pre-v3 lifecycle ArtifactRefs remain immutable historical records at their already-governed repository paths. Migration materializes the current bytes for each lifecycle role at the deterministic v3 path and treats those deterministic copies as drafts requiring normal revalidation. Productive v3 therefore has one current placement policy for both migrated and new WorkItems. The external pre-v3 WorkItem source is likewise copied to the deterministic repository path because v3 has no productive external source root.
 
@@ -2399,7 +2401,7 @@ The existing `ARTIFACT_PROPOSAL_CREATED` / adoption path is extended rather than
 - During DESIGN, a non-lifecycle proposal may target only an existing manifest-resolved P4, P5 or P6 authority path and must declare `role = GOVERNANCE` plus the exact matching authority layer.
 - The target path must already be selected by the current resolved authority graph for that exact layer; this 0.6.0 design does not authorize creation of a new permanent authority owner.
 - The proposal `baseSha256` must match the current target bytes. Adoption re-resolves the project manifest/authority immediately before mutation and again before disposition.
-- Lifecycle-document proposals retain their current stage-role/path semantics.
+- Lifecycle-document proposals retain their current stage-role/path semantics. Current proposals carry complete desired document content against the pinned base/absence; retained historical `unifiedDiff` proposals remain decodable under their original proof law.
 - Lifecycle and permanent-authority proposals share the single-head refinement/custody grammar under P6 §11; their consent boundaries differ. No second proposal queue/state machine.
 
 An adopted permanent-authority proposal creates the ordinary immutable `GOVERNANCE` ArtifactRef for the changed bytes and uses existing dependency/freshness invalidation. The WorkItem lifecycle document records only the package consequence; it does not become a second permanent owner.

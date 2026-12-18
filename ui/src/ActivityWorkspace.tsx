@@ -614,9 +614,16 @@ export const StageRunMaterial = ({
       /* an incoherent history has no current draft */
     }
   }
+  // A retained patch-encoded draft has no current content projection. It stays
+  // immutable inspection history; only a current content draft is previewed.
+  const draftContent =
+    draftEvent !== null && draftEvent.event.tag === "ARTIFACT_PROPOSAL_CREATED" && "content" in draftEvent.event
+      ? draftEvent.event.content
+      : null;
   const draftPreview =
     draftEvent === null ||
     draftEvent.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
+    draftContent === null ||
     onOpenProposalReview === undefined ? null : (
       <div className="order-draft-preview" data-testid="current-draft-preview">
         <WorkbenchSectionHeader
@@ -635,7 +642,7 @@ export const StageRunMaterial = ({
             />
           }
         />
-        <pre className="order-draft-preview-change">{draftEvent.event.unifiedDiff}</pre>
+        <pre className="order-draft-preview-change">{draftContent}</pre>
       </div>
     );
 

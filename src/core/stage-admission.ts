@@ -577,6 +577,15 @@ export const stageInputIsAdmitted = (interaction: StageRunInteraction, requestEv
   }
 };
 type ArtifactProposalPayload = Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>;
+type CurrentContentProposal = ArtifactProposalPayload & { readonly content: string };
+type HistoricalPatchProposal = ArtifactProposalPayload & { readonly unifiedDiff: string };
+
+/** Current content-bearing proposal: its exact UTF-8 bytes are the postimage. */
+export const proposalIsCurrentContent = (payload: RunEventPayload): payload is CurrentContentProposal =>
+  payload.tag === "ARTIFACT_PROPOSAL_CREATED" && "content" in payload;
+/** Retained unified-diff proposal: immutable evidence, never a current draft. */
+export const proposalIsHistoricalPatch = (payload: RunEventPayload): payload is HistoricalPatchProposal =>
+  payload.tag === "ARTIFACT_PROPOSAL_CREATED" && "unifiedDiff" in payload;
 
 type PermanentAuthorityProposalAdmission = (proposal: ArtifactProposalPayload) => boolean;
 const artifactProposalPayload = (run: Run, payload: RunEventPayload): payload is ArtifactProposalPayload => {
@@ -691,6 +700,15 @@ export const currentUnacceptedDraftHead = (input: DraftHeadInput): CurrentDraftH
   const admittedRunIds = new Set(chain.map((run) => run.id));
   const events = input.events.filter((event) => admittedRunIds.has(event.runId));
   const created = events.filter((event) => event.event.tag === "ARTIFACT_PROPOSAL_CREATED");
+  // Explicitly separate the current content path from the retained patch path.
+  // Both share this single head/supersession identity owner; the historical
+  // patch encoding is immutable evidence and is never parsed, repaired or
+  // normalized here (Git alone owns unified-diff format and application).
+  const currentContent = created.filter((event) => proposalIsCurrentContent(event.event));
+  const historicalPatch = created.filter((event) => proposalIsHistoricalPatch(event.event));
+  if (currentContent.length + historicalPatch.length !== created.length) {
+    throw new TypeError("unrecognized artifact proposal encoding");
+  }
   const controls = events.filter(
     (event) =>
       event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" ||
@@ -747,8 +765,8 @@ export const currentUnacceptedDraftHead = (input: DraftHeadInput): CurrentDraftH
     if (!proposalById.has(prior)) throw new TypeError("draft supersedes a foreign proposal");
     superseded.add(prior);
   }
-  // A retained fieldless CREATED keeps its original first-draft meaning. It
-  // can be the sole current head until a current replacement names it exactly.
+  // Retained historical unifiedDiff CREATEDs keep their original meaning. One
+  // can be the sole current head until a current content draft names it exactly.
   const heads = created.filter((event) => !superseded.has(event.id) && !disposed.has(event.id));
   if (heads.length === 0) return null;
   if (heads.length !== 1) throw new TypeError("linked draft lineage has multiple unaccepted heads");
@@ -832,9 +850,10 @@ export const deriveProposalDecision = (input: DraftHeadInput): ProposalDecision 
     : { tag: "PENDING", proposalEventId: head.proposal.id };
 };
 
-/** P6 §11.1: a replacement is one complete diff against the same proved base,
- * naming the exact current unaccepted head. A sole retained fieldless CREATED
- * keeps its first-draft meaning; durable publication intent is never superseded. */
+/** P6 §11.1: a replacement is one complete content document against the same
+ * proved base, naming the exact current unaccepted head. A sole retained
+ * historical patch CREATED keeps its first-draft meaning; durable publication
+ * intent is never superseded. */
 export const proposalSupersessionIsAdmitted = (input: DraftHeadInput, proposal: WorkingDraft, run: Run): boolean => {
   if (proposal.supersedesProposalEventId === undefined || admittedDraftChain(input)[0]?.id !== run.id) return false;
   if (deriveProposalDecision(input).tag === "ADOPTION_IN_PROGRESS") return false;
@@ -1317,8 +1336,8 @@ export const stageProviderBatchRejectionCode = (
       return "PROPOSAL_ROLE_MISMATCH";
     }
     // P6 §10/§11.1: a replacement must name the exact current unaccepted head
-    // of the admitted authoring chain. A retained fieldless first draft may be
-    // that head; new proposals must always carry the explicit field.
+    // of the admitted authoring chain. A retained historical patch first draft
+    // may be that head; current content proposals always carry the explicit field.
     const draft = proposal as WorkingDraft;
     const input = draftInput ?? draftInputForRun(run, priorEvents);
     if (draft.supersedesProposalEventId === undefined || !proposalSupersessionIsAdmitted(input, draft, run)) {

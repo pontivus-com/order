@@ -156,9 +156,15 @@ const projectRunEventPayloadJsonSchema = (
     if (!allowed.has(tag ?? "")) return [];
     const properties = branch.properties;
     if (properties === undefined) return [branch];
-    // Fieldless proposal branches remain decodable history, never current
-    // provider output. The first new draft explicitly carries null.
-    if (tag === "ARTIFACT_PROPOSAL_CREATED" && properties.supersedesProposalEventId === undefined) return [];
+    // Historical unifiedDiff CREATED branches (fieldless or superseding) stay
+    // decodable evidence, never current provider output. Only the content
+    // encoding with an explicit head is productive or format-repairable; the
+    // first new draft explicitly carries null.
+    if (
+      tag === "ARTIFACT_PROPOSAL_CREATED" &&
+      (properties.supersedesProposalEventId === undefined || properties.unifiedDiff !== undefined)
+    )
+      return [];
 
     // P6 §25: one correlated tuple per admitted proposal. Expanding the single
     // canonical branch into const-constrained branches keeps role/layer/path/
@@ -462,8 +468,14 @@ export const runEventPayloadSchemaForTags = (
     if (!allowedTags.includes(value.tag)) {
       ctx.addIssue({ code: "custom", message: `provider event tag ${value.tag} is not admitted` });
     }
-    if (value.tag === "ARTIFACT_PROPOSAL_CREATED" && !("supersedesProposalEventId" in value)) {
-      ctx.addIssue({ code: "custom", message: "current proposal requires explicit supersedesProposalEventId" });
+    if (
+      value.tag === "ARTIFACT_PROPOSAL_CREATED" &&
+      (!("content" in value) || !("supersedesProposalEventId" in value))
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message: "current proposal requires content encoding and explicit supersedesProposalEventId",
+      });
     }
     if (
       value.tag === "ARTIFACT_PROPOSAL_CREATED" &&

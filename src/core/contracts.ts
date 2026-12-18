@@ -345,6 +345,27 @@ const UnifiedDiffSchema = z
   .min(1)
   .refine((value) => value.endsWith("\n"), "unifiedDiff must end with LF");
 
+// Current proposals carry the complete desired document text. Its exact UTF-8
+// bytes are the postimage against the pinned base/absence: no terminal-LF rule
+// and no trim, BOM or line-ending normalization. TextEncoder maps lone
+// surrogates to U+FFFD, so a strict encode/decode round trip rejects any string
+// that would not reproduce itself exactly.
+const proposalContentEncoder = new TextEncoder();
+// ignoreBOM keeps a literal leading U+FEFF in the decoded string so the
+// round trip is exact; the default decoder would strip it and reject content
+// whose bytes must be preserved byte-for-byte.
+const proposalContentDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+export const proposalContentIsExactUtf8 = (value: string): boolean => {
+  try {
+    return proposalContentDecoder.decode(proposalContentEncoder.encode(value)) === value;
+  } catch {
+    return false;
+  }
+};
+export const ProposalContentSchema = z
+  .string()
+  .refine(proposalContentIsExactUtf8, "content must be exact, lossless UTF-8");
+
 export const WorkItemIdSchema = z.string().regex(new RegExp(`^work_${uuidV4}$`));
 export const ArtifactRefIdSchema = z.string().regex(new RegExp(`^artifact_${uuidV4}$`));
 export const ApprovalIdSchema = z.string().regex(new RegExp(`^approval_${uuidV4}$`));
@@ -906,6 +927,22 @@ export const AdmittedArtifactProposalTupleSchema = z.strictObject({
 export type AdmittedArtifactProposalTuple = Readonly<z.infer<typeof AdmittedArtifactProposalTupleSchema>>;
 
 type ArtifactProposalCreated = Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>;
+
+// Current CREATED encoding: content is the complete desired document text and
+// its exact UTF-8 bytes are the postimage. Every draft names the exact head it
+// supersedes (null for the first draft). The two unifiedDiff shapes in the
+// RunEventPayload union below remain decodable immutable history only.
+export const ArtifactProposalCreatedContentSchema = z.strictObject({
+  tag: z.literal("ARTIFACT_PROPOSAL_CREATED"),
+  targetPath: RepositoryPathSchema,
+  baseSha256: Sha256Schema.nullable(),
+  role: ArtifactRoleSchema,
+  authorityLayer: AuthorityLayerSchema.nullable(),
+  content: ProposalContentSchema,
+  rationale: z.string(),
+  supersedesProposalEventId: RunEventIdSchema.nullable(),
+});
+export type ArtifactProposalCreatedContent = Readonly<z.infer<typeof ArtifactProposalCreatedContentSchema>>;
 
 /** True only when a proposal's identity is exactly one admitted correlated tuple. */
 export const artifactProposalMatchesAdmittedTuple = (
@@ -1728,8 +1765,8 @@ const RunEventPayloadBaseSchema = z.union([
     unifiedDiff: UnifiedDiffSchema,
     rationale: z.string(),
   }),
-  // Current encoding: every ordinary draft names the exact head it supersedes
-  // (null for the first draft). The preceding shape is retained history only.
+  // Retained historical encoding: a superseding unified-diff draft. Immutable
+  // evidence under its original exact proof law, never current provider output.
   z.strictObject({
     tag: z.literal("ARTIFACT_PROPOSAL_CREATED"),
     targetPath: RepositoryPathSchema,
@@ -1740,6 +1777,9 @@ const RunEventPayloadBaseSchema = z.union([
     rationale: z.string(),
     supersedesProposalEventId: RunEventIdSchema.nullable(),
   }),
+  // Current encoding: the exact document text is the postimage; no diff
+  // parsing is involved and Git alone owns unified-diff format and application.
+  ArtifactProposalCreatedContentSchema,
   z.strictObject({
     tag: z.literal("ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"),
     proposalEventId: RunEventIdSchema,

@@ -40,11 +40,13 @@ import { workItemDocumentPath } from "../core/work-item-source.ts";
 import { productiveInvocationFailure } from "../shell/opencode.ts";
 import { loadValidatedProjectManifest } from "../shell/project.ts";
 import {
+  adoptProposalContent,
   adoptProposalPatch,
   type ProposalPatchVerification,
   readProposalBase,
   requireProposalIntentPostimage,
   requireProposalIntentStagingAbsent,
+  verifyProposalContentAdoption,
   verifyProposalPatchAdoption,
 } from "../shell/proposal-patch.ts";
 import { readWorkingTreeFileIfPresent } from "../shell/repository.ts";
@@ -75,6 +77,15 @@ import {
   withWorkItemOperatorMutationSync,
 } from "./runtime.ts";
 import type { AdmittedProposalTuple } from "./stage-prompt.ts";
+
+// A current proposal carries exact `content`; a retained historical proposal
+// carries only `unifiedDiff`. Content presence is the sole routing discriminator:
+// current events take the exact-content proof, retained events the historical
+// Git-scratch patch proof. Both share the same verification facts and intent form.
+type CurrentArtifactProposal = Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }> & { content: string };
+const isCurrentArtifactProposal = (
+  proposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>,
+): proposal is CurrentArtifactProposal => typeof (proposal as { content?: unknown }).content === "string";
 
 export const proposalDisposition = (runtime: CoordinatorRuntime, proposal: RunEvent): RunEvent | null =>
   listRunEvents(runtime, proposal.runId).find(
@@ -205,12 +216,19 @@ export const verifyStageProposalApplicability = async (
   }
 
   try {
-    return await verifyProposalPatchAdoption(
-      workItem.repositoryRoot,
-      proposal.targetPath,
-      proposal.baseSha256,
-      proposal.unifiedDiff,
-    );
+    return isCurrentArtifactProposal(proposal)
+      ? verifyProposalContentAdoption(
+          workItem.repositoryRoot,
+          proposal.targetPath,
+          proposal.baseSha256,
+          proposal.content,
+        )
+      : await verifyProposalPatchAdoption(
+          workItem.repositoryRoot,
+          proposal.targetPath,
+          proposal.baseSha256,
+          proposal.unifiedDiff,
+        );
   } catch (error) {
     if (proposalCurrentDrift(error)) {
       throw productiveInvocationFailure("PRECONDITION_FAILED", error);
@@ -612,14 +630,23 @@ export const adoptArtifactProposalUnlocked = async (
     "stageDecisionEventId" in admittedIntent.event
   )
     requireProposalPublicationConsent(runtime, proposal, run, admittedIntent.event.stageDecisionEventId);
-  const resultingHash = await adoptProposalPatch(
-    workItem.repositoryRoot,
-    proposal.event.targetPath,
-    proposal.event.baseSha256,
-    proposal.event.unifiedDiff,
-    admittedIntent,
-    verification,
-  );
+  const resultingHash = isCurrentArtifactProposal(createdProposalEvent)
+    ? adoptProposalContent(
+        workItem.repositoryRoot,
+        proposal.event.targetPath,
+        proposal.event.baseSha256,
+        createdProposalEvent.content,
+        admittedIntent,
+        verification,
+      )
+    : await adoptProposalPatch(
+        workItem.repositoryRoot,
+        createdProposalEvent.targetPath,
+        createdProposalEvent.baseSha256,
+        createdProposalEvent.unifiedDiff,
+        admittedIntent,
+        verification,
+      );
   if (proposal.event.role === "GOVERNANCE") {
     const [, currentAuthority] = await resolveCurrentStageAuthority(workItem, run.stage);
     if (!permanentAuthorityProposalIsAdmitted(run.stage, proposal.event, currentAuthority)) {
