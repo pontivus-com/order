@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Document unattended implementation and QA recovery after repeated interruptions, including independent verification of shared effects. Design only. Release impact is documentation for `release/v0.6.0`.
+
 - Carry an advisory R3 readiness return as a typed exact defective-artifact target so the human-approved Return preselects the owning stage and names the artifact to correct, avoiding wholesale upstream re-runs. Harden sign-off artifact-identity resolution for resumed campaigns and durable stage feedback across attempts. Release impact: minor; target: `release/v0.6.0`.
 
 - Make authoring through readiness human-directed, with WorkItem-owned decisions, editable readiness and optional AI assistance. Preserve phases during edits/recovery, pause delivery for explicit human handback, and admit automation only after exact package approval. Add schema7 installer conversion preserving historical rows. Release impact: patch; target: `release/v0.6.0`.
