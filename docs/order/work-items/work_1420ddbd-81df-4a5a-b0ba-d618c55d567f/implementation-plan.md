@@ -8,7 +8,7 @@ Target `release/v0.6.0` under GW-DOC-PUBLIC-REPOSITORY-DELIVERY. The current cha
 
 T1 is one cumulative task with no sibling dependencies. Implement the six steps below in order on the same candidate. The task must be independently executable from Approval.baselineCommit under GW-DOC-CANONICAL-CONTRACTS-V4 §7. One writer owns each path.
 
-Before R3, trace the five acceptance references to the actual WorkItem source and requirement dispositions under GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM. Resolve how the observed outcomes below will be obtained within the available verification authority. An unresolved proof path prevents readiness. R3 must assess the exact revised package under GW-DOC-SPECIFICATION-STANDARD-V2 §S12. Approval is a subsequent runtime decision under GW-DOC-CANONICAL-CONTRACTS-V4 §6. Verify it against the signed bytes before execution. This plan supplies neither a readiness verdict nor evidence of admission.
+The [request](work-request.md), [R1 evidence](research.md) and [R2 dispositions](requirements.md) identify the outcome, current gaps and acceptance references for the [design](solution-design.md). The [R3 assessment](readiness-review.md) reviews this package under GW-DOC-SPECIFICATION-STANDARD-V2 §S12. Before execution verify runtime Approval against the exact signed bytes under GW-DOC-CANONICAL-CONTRACTS-V4 §6.
 
 Verify the baseline supports the §37.6 checkpoint path through `src/core/provider-contract.ts`, `src/daemon/execution-turn.ts` and `src/daemon/validation.ts`. The block uses the pre-extension §13 grammar. Verify actual runtime and admission time. If signing under the extended grammar, regenerate the PLAN with complete §40 bindings and repeat readiness. Never assume grandfathering or rely on capabilities produced by this candidate.
 
@@ -67,6 +67,10 @@ The signed typecheck and build gates establish compilation and bundling. The fol
 Twenty-one existing production files. Extend signed data and the existing event union without new tables, dependencies, commands in the project manifest, browser authority or transport surfaces. No test paths or unrelated cleanup. Audit forecast variance against GW-DOC-SPECIFICATION-STANDARD-V2 §§S8–S10.
 
 ## Verification contract
+
+Use the implemented candidate for a focused manual comparison in a disposable project under operator control. Select a harmless authorized change with an observable persistent outcome, an independent state check and a known initial value. Record the candidate revision, task, Run and event identities, evidence hashes and independently observed state before and after each interruption. Compare with an uninterrupted execution of the same work from the same initial state. An independent count of actual writes must distinguish a single effect from two writes with identical final state. Inspect the displayed verdict against the event history and compare the final diff with the forecast.
+
+Use existing evidence inspection for rejected inputs and historical records. For a missing observation, record the exact outstanding obligation. If it cannot be exercised manually or through an existing authorized check, obtain separate authority for the specific verification before claiming completion. The checkpoint gates neither launch this assessment nor prove its results. No automated harness or fault injection into production is part of T1.
 
 - Confirm repeated interruption before invocation, after a persistent effect, during candidate publication, during review and before QA commit. Expect one settled request per admission, no duplicate mutation and no repeated completed transition.
 - Verify transient access restoration, explicit Cancel, stale authority and actual provider/repair exhaustion take distinct paths. Check concurrent key conflict, unavailable observation and loss of a dirty workspace.
