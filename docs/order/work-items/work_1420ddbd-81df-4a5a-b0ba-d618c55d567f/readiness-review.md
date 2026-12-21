@@ -41,7 +41,7 @@ The reviewed repository inputs are the following Git blobs. The production sourc
 | Input | Git blob |
 |---|---|
 | [Request](work-request.md) | `db70b7ec140ef4842abda863217234feab422e05` |
-| [Research](research.md) | `d89ec09232302dbb19363cb8c7712b1bb19035a2` |
+| [Research](research.md) | `caec10998cbd401765a3bed696c39dcc2d80f419` |
 | [Requirements](requirements.md) | `3a36a038603f28c6d4808d543048fdda3fb89e6a` |
 | [Design](solution-design.md) | `92be0fc92a4c6929df8824e4e928d3dec95186a3` |
 | [Plan](implementation-plan.md) | `abbe1503d398b77bc7709dab5d4bfc217a81846d` |

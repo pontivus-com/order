@@ -12,7 +12,7 @@ At Order commit `974eb2242742ba40199f25d44f4eb7d770e6980f`, the coordinator alre
 |---|---|
 | `src/core/execution.ts` · `decideOperationalRecovery`, `executionRecoveryBudgetIsExhausted` | Both loss causes feed the replacement decision. A second involuntary loss can block an unchanged task. |
 | `src/core/contracts.ts` · `SignedTaskBlockSchema`, `RunEventPayloadSchema` | The strict task decoder accepts the current block. The prospective operation fields and events need implementation. |
-| `src/core/provider-contract.ts`, `src/daemon/execution-turn.ts`, `src/daemon/validation.ts` · `runCheckpointGate` | A builder can request a signed gate and receive its result in the same session. This provides intermediate feedback while implementing the new capability. |
+| `src/core/provider-contract.ts` · `GATE_CHECKPOINT_REQUESTED` projection; `src/daemon/execution-turn.ts`, `src/daemon/validation.ts` · `runCheckpointGate` | A builder can request a signed gate and receive its result in the same session. This provides intermediate feedback while implementing the new capability. |
 | `src/daemon/run-control.ts` · `cancelRunUnlocked` and `src/daemon/execution-settlement.ts` · `recoverInterruptedExecutionRun` | Explicit cancellation and startup recovery have distinct entry points. Preserve their different consequences. |
 | `tsconfig.json`, `ui/src/run-event-presentation.ts` · `runEventDisposition`, `runEventPresentation` | The project typecheck includes two exhaustive event consumers. Extending the union without both handlers would break the first checkpoint. |
 
