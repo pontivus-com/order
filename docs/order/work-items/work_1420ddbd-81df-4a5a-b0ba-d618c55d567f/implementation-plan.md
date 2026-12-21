@@ -8,7 +8,9 @@ Target `release/v0.6.0` under GW-DOC-PUBLIC-REPOSITORY-DELIVERY. The current cha
 
 T1 is one cumulative task with no sibling dependencies. Implement the six steps below in order on the same candidate. The task must be independently executable from Approval.baselineCommit under GW-DOC-CANONICAL-CONTRACTS-V4 §7. One writer owns each path.
 
-Before sign-off verify the actual baseline admits the §37.6 checkpoint protocol and the existing gates. This task implements the extended grammar and uses only the prior signed-block capability. Admit the block below only on the pre-extension runtime under its existing §13 rules. If first signed after activation, regenerate the PLAN with complete §40 bindings and repeat readiness. Do not grant this task candidate-only capabilities or infer an earlier Approval. The current checkpoint path runs through `src/core/provider-contract.ts`, `src/daemon/execution-turn.ts` and `src/daemon/validation.ts`.
+Before R3, trace the five acceptance references to the actual WorkItem source and requirement dispositions under GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM. Resolve how the observed outcomes below will be obtained within the available verification authority. An unresolved proof path prevents readiness. R3 must assess the exact revised package under GW-DOC-SPECIFICATION-STANDARD-V2 §S12. Approval is a subsequent runtime decision under GW-DOC-CANONICAL-CONTRACTS-V4 §6. Verify it against the signed bytes before execution. This plan supplies neither a readiness verdict nor evidence of admission.
+
+Verify the baseline supports the §37.6 checkpoint path through `src/core/provider-contract.ts`, `src/daemon/execution-turn.ts` and `src/daemon/validation.ts`. The block uses the pre-extension §13 grammar. Verify actual runtime and admission time. If signing under the extended grammar, regenerate the PLAN with complete §40 bindings and repeat readiness. Never assume grandfathering or rely on capabilities produced by this candidate.
 
 ## Requirement/design traceability
 
@@ -16,18 +18,20 @@ The numbers below identify ordered steps inside T1. Each row connects the soluti
 
 | Step | Requirement and design | Change and observable result |
 |---|---|---|
-| 1 | GW-FR-002-REPRODUCIBLE-AUTHORITY · Authorize and execute | Extend strict manifest, task, event and proof schemas, pure decisions, signed admission, PLAN/R3 guidance and reconstruction. Refuse unsafe effects, incomplete bindings and stale material. Reconstruct old approvals unchanged. |
+| 1 | GW-FR-002-REPRODUCIBLE-AUTHORITY · Authorize and execute | Extend strict manifest, task, event and proof schemas, pure decisions, signed admission, PLAN/R3 guidance and reconstruction. Handle the new events in both exhaustive UI switches before the first checkpoint. Refuse unsafe effects, incomplete bindings and stale material. Reconstruct old approvals unchanged. |
 | 2 | GW-FR-003-DURABLE-BOUNDED-EXECUTION · Authorize and execute | Narrow the provider projection and decoder together. Reject unsigned, foreign, wrong-role and multiple terminal requests without changing tool access. |
 | 3 | GW-FR-003-DURABLE-BOUNDED-EXECUTION · Authorize and execute | Extend process and copy custody. Compare source and replayed patch hashes and paths, collect bounded verified evidence before disposal, and preserve the original workspace on every outcome. |
 | 4 | GW-FR-003-DURABLE-BOUNDED-EXECUTION · Recover by inspecting outstanding work | Wire admission, execution, refusal, restart, prechecks, successor selection and readiness rechecks through existing transactions. Repeated interruptions continue the exact task without duplicate effects, publication or budget charges. |
 | 5 | GW-FR-004-INDEPENDENT-VALIDATION · Verify and present | Offer and validate exact evidence at review and settlement. Independent review rejects missing or ineligible evidence. Completion is automatic for valid candidates and for proved V1 no-ops. |
-| 6 | GW-FR-005-LOCAL-WORKBENCH · Verify and present | Render operation and review facts read-only. Historical events remain readable without new actions. |
+| 6 | GW-FR-005-LOCAL-WORKBENCH · Verify and present | Integrate step 1 event rendering into the execution and review views with evidence and citation attribution. Historical events remain readable without new actions. |
 
 ## Module ownership/decomposition constraints and architecture-feedback checkpoints
 
 Apply GW-DOC-TECHNICAL-ARCHITECTURE-V4 and GW-DOC-MINIMUM-CHANGE-V1. Core owns pure decisions, shell owns concrete effects, daemon owns transactions and sequencing, UI consumes admitted facts. No new semantic owner. Permit only §7 minimum same-layer decomposition. Stop for DESIGN/PLAN if a responsibility, contract, dependency direction or authority boundary must change.
 
-After each of steps 1–5 request the existing `typecheck` checkpoint and inspect the result before proceeding. Keep the schema additions compatible with existing consumers at each boundary. After step 6 check `typecheck` and `build`. Inspect compiler-resolved dependencies and effect ownership at each boundary. Repair a failed checkpoint within existing entitlement. Preserve independent V3/V5/V7 proof under GW-DOC-VALIDATION-STANDARD-V1.
+The first checkpoint compiles the UI too. When extending RunEventPayload, add explicit OPERATION_REQUESTED and OPERATION_RESULT cases to both `runEventDisposition` and `runEventPresentation` in the same step. Use the existing read-only presentation primitives for the operation id, class and outcome. Keep both `never` checks. Do not add a catch-all or defer variant handling to step 6.
+
+After each of steps 1–5 request the existing `typecheck` checkpoint and inspect the result before proceeding. Keep the schema additions compatible with existing consumers at each boundary. After step 6 check `typecheck` and `build` in separate turns. Inspect compiler-resolved dependencies and effect ownership at each boundary. Repair a failed checkpoint within existing entitlement. Preserve independent V3/V5/V7 proof under GW-DOC-VALIDATION-STANDARD-V1.
 
 ## Expected production and test/validation surface
 
@@ -35,12 +39,12 @@ Paths are relative to the named directory and expanded in the task block.
 
 | Step | Existing owners |
 |---|---|
-| 1 | `src/core` contracts.ts, execution.ts · `src/daemon` approval-authority.ts, stage-prompt.ts · `src/shell` sqlite.ts |
+| 1 | `src/core` contracts.ts, execution.ts · `src/daemon` approval-authority.ts, stage-prompt.ts · `src/shell` sqlite.ts · `ui/src` run-event-presentation.ts |
 | 2 | `src/core` provider-contract.ts |
 | 3 | `src/shell` process.ts, candidate-workspace.ts |
 | 4 | `src/daemon` coordinator.ts, execution.ts, execution-actions.ts, execution-turn.ts, execution-settlement.ts, validation.ts, runtime.ts · settle open requests in the existing run-control.ts Cancel transaction · reuse step 1 pure policy |
 | 5 | `src/daemon` candidate-proof.ts, qa-settlement.ts · reuse step 4 reviewer input and result admission |
-| 6 | `ui/src` run-event-presentation.ts, ExecutionWorkspace.tsx, SignoffReview.tsx |
+| 6 | `ui/src` ExecutionWorkspace.tsx, SignoffReview.tsx · consume the step 1 presentation functions |
 
 ## Required deletions/replacements
 
@@ -48,7 +52,15 @@ Remove combined provider/interruption counting, gate-membership-only sufficiency
 
 ## Completion evidence
 
-Record the actual candidate diff, checked dependencies, gate results and independent review under GW-FR-006-MINIMUM-VERIFIED-CANDIDATE. Match each step to observed evidence. Missing proof stays unverified and prevents a completion claim.
+The signed typecheck and build gates establish compilation and bundling. The following observations are future candidate validation. Record the candidate identity and evidence for each. Missing or contradictory proof prevents a completion claim.
+
+| Acceptance reference | Evidence producer and required observation | Reject when |
+|---|---|---|
+| GW-FR-002-REPRODUCIBLE-AUTHORITY | Admission and reconstruction compare signed PLAN and manifest bytes with admitted operations and historical tasks. | A foreign command runs, stale material is accepted or an old task gains authority. |
+| GW-FR-003-DURABLE-BOUNDED-EXECUTION | Coordinator history and independent resource inspection establish progress after repeated interruption and the number of actual shared effects. | A mutation repeats, a Cancel resumes, or interruption alone consumes entitlement. |
+| GW-FR-004-INDEPENDENT-VALIDATION | Independent reviewer and settlement evidence link each required proof to its exact candidate and demonstrate V1 handling for no-op members. | A refusal, wrong Run or incomplete binding earns credit, or no-op alone forces a hold. |
+| GW-FR-005-LOCAL-WORKBENCH | Compare the rendered execution and review views with admitted event identities and evidence. | Attribution differs, historical entries fail to render or the view grants new actions. |
+| GW-FR-006-MINIMUM-VERIFIED-CANDIDATE | Independent review compares the candidate diff, resolved dependencies and final gate evidence with the approved scope. | Unnecessary changes, an ownership violation or missing final proof remains. |
 
 ## Minimum-change forecast
 
