@@ -2437,3 +2437,5 @@ No new production module is required.
 - existing Workbench feature renderers remain presentation adapters over canonical values.
 
 Changes outside these resolved boundaries require DESIGN authority. The current human-control realization consumes the WorkItem decision carrier/table and commands owned by GW-DOC-CANONICAL-CONTRACTS §§11.1/15–18; it introduces no parallel workflow state, service/class abstraction or dependency.
+
+Signed operations (`GW-DOC-CANONICAL-CONTRACTS-V4` §40) stay inside these resolved responsibility boundaries: pure grammar, membership, proof and effect-key policy in core; exact array-form process execution and disposable-copy effects in shell; coordinator request/result admission, transactions and orchestration in daemon; read-only event and citation presentation in Workbench. No new semantic owner, module, DTO, service/repository/controller, generic workflow controller, event bus, dependency-injection framework, second representation or sandbox is introduced, and the production dependency graph remains acyclic by compiler-resolved review.

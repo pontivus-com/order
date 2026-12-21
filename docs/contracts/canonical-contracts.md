@@ -330,13 +330,15 @@ type ExecutionTask = Readonly<{
   acceptanceRefs: readonly AuthorityRef[];
   changeSurface: readonly RepositoryPath[];
   gateIds: readonly GateId[];
+  operationIds: readonly OperationId[];
+  criterionProofs: readonly CriterionProofBinding[];
   authorityRefs: readonly AuthorityRef[];
   concernIds: readonly ConcernId[];
   state: ExecutionTaskState;
 }>;
 ```
 
-Task content other than `state` is immutable after materialization.
+Task content other than `state` is immutable after materialization. `operationIds` and `criterionProofs` are additive optional fields owned by §40; historical tasks without them keep original semantics and gain no operation capability.
 
 `scope` plus `exclusions` is the signed task's hard repository-reach boundary. `changeSurface` contains the exact literal `RepositoryPath` values forecast by PLAN as the expected physical implementation surface; it is immutable signed review material, but it is **not** an exhaustive physical-path whitelist.
 
@@ -665,6 +667,7 @@ type RunEventPayload =
       minimumChangeSummary: string | null;
       evidence: readonly EvidenceRef[];
       qaAssessments?: readonly QaFindingAssessment[]; // required exactly for QA-linked reviewer, forbidden otherwise (§38)
+      criterionProofCitations?: readonly CriterionProofCitation[]; // §40.3, required for extended-grammar tasks
     }
   | { tag: "TASK_ALREADY_SATISFIED"; summary: string }
   | { tag: "REVIEW_FAILED"; classification: "REVIEW_FAILURE"; summary: string; evidence: readonly EvidenceRef[]; qaAssessments?: readonly QaFindingAssessment[] }
@@ -699,8 +702,12 @@ type RunEventPayload =
   | { tag: "CANDIDATE_RECORDED"; candidateStateEventId: RunEventId; validationEventIds: readonly RunEventId[] }
   | { tag: "AUTHORITY_CHANGED"; priorArtifactRefId: ArtifactRefId; newArtifactRefId: ArtifactRefId }
   | { tag: "REPOSITORY_DRIFTED"; expectedCommit: GitCommit; actualCommit: GitCommit }
+  | { tag: "OPERATION_REQUESTED"; operationId: OperationId; operationClass: OperationClassification }
+  | { tag: "OPERATION_RESULT"; requestEventId: RunEventId; operationId: OperationId; result: "EXECUTED" | "NOT_EXECUTED"; exitCode: number | null; evidence: readonly EvidenceRef[] }
   | { tag: "OBSERVATION_RECORDED"; title: string; detail: string; evidence: readonly EvidenceRef[] };
 ```
+
+`OPERATION_REQUESTED` and `OPERATION_RESULT` are additive variants owned by §40.3; historical encodings and readers of earlier variants are unchanged.
 
 RunEvent invariants:
 
@@ -815,11 +822,15 @@ type SignedTaskBlock = Readonly<{
     acceptanceRefs: readonly AuthorityRef[];
     changeSurface: readonly RepositoryPath[];
     gateIds: readonly GateId[];
+    operationIds?: readonly OperationId[];
+    criterionProofs?: readonly CriterionProofBinding[];
     authorityRefs: readonly AuthorityRef[];
     concernIds: readonly ConcernId[];
   }>[];
 }>;
 ```
+
+`operationIds` and `criterionProofs` are additive optional signed-block fields owned by §40 and copied unchanged by `materializeExecutionTasks`. A block admitted before this grammar existed and omitting them is grandfathered under original §38 semantics: it is neither rewritten nor retroactively rejected and gains no operation capability. New sign-off under the extended grammar rejects a task whose `acceptanceRefs` lack complete resolvable proof bindings.
 
 Task ids are unique, dependencies are acyclic and local to the block, arrays contain unique values, every `changeSurface` value has a final path segment other than `AGENTS.md`, and all gate/concern ids must resolve through `pontivus-order.toml`. For each task, every forecast `changeSurface` path must be admitted by signed `scope` and no exclusion. `concernIds` must cover every manifest concern selected by the task's forecast production paths and any broader production `scope` pattern the task intentionally signs; the task may not omit an applicable concern merely because another concern already contributes the same logical gate. `gateIds` must include every logical gate required by every signed `concernId`; concern-required gates are resolved before sign-off and become part of the immutable signed task rather than being appended dynamically during execution.
 
@@ -927,6 +938,7 @@ Exact schema:
 - `concerns.<ConcernId>.paths`: RepositoryPattern values selecting deterministic repository surfaces;
 - `concerns.<ConcernId>.gates`: GateId array;
 - `verification.<GateId>.argv`: non-empty string array;
+- the additive optional `operations.<OperationId>` record is owned by §40 and is not a second gate registry;
 - `cwd`: RepositoryPath, default ".";
 - `timeoutSeconds`: integer 1..86400;
 - `inheritEnv`: environment variable names only;
@@ -1422,7 +1434,7 @@ Every browser mutation requires both a currently valid `pontivus_order_session` 
 
 ## 21. Interruption recovery
 
-v1 has no worker lease subsystem and no retry counter/table.
+v1 has no worker lease subsystem and no retry counter/table. Signed operation recovery and `effectKey` retirement are owned by §40.2/§40.4 and consume this section's fresh-baseline replacement and physical-settlement law without a new state table or provider-invented command.
 
 For post-signoff operational recovery Order derives the action key:
 
@@ -1583,9 +1595,9 @@ Provider-emittable tags by Run role are:
 | Run role | Allowed provider tags |
 |---|---|
 | `STAGE` | `AGENT_MESSAGE_FINAL`, `HUMAN_INPUT_REQUESTED`, `ARTIFACT_PROPOSAL_CREATED`, `STAGE_OUTCOME_PROPOSED`, `STAGE_COMPLETED` (assistance result only), `OBSERVATION_RECORDED` |
-| `BUILDER` | `AGENT_MESSAGE_FINAL`, `TASK_ALREADY_SATISFIED`, `GATE_CHECKPOINT_REQUESTED` (§37.6), `STAGE_BLOCKED` with `owningStage = EXECUTION`, `OBSERVATION_RECORDED` |
-| `REMEDIATOR` | `AGENT_MESSAGE_FINAL`, `STAGE_BLOCKED` with `owningStage = EXECUTION`, `OBSERVATION_RECORDED` |
-| `REVIEWER` | `REVIEW_PASSED`, `REVIEW_FAILED`, `OBSERVATION_RECORDED` |
+| `BUILDER` | `AGENT_MESSAGE_FINAL`, `TASK_ALREADY_SATISFIED`, `GATE_CHECKPOINT_REQUESTED` (§37.6), `OPERATION_REQUESTED` (§40.3), `STAGE_BLOCKED` with `owningStage = EXECUTION`, `OBSERVATION_RECORDED` |
+| `REMEDIATOR` | `AGENT_MESSAGE_FINAL`, `OPERATION_REQUESTED` (§40.3), `STAGE_BLOCKED` with `owningStage = EXECUTION`, `OBSERVATION_RECORDED` |
+| `REVIEWER` | `REVIEW_PASSED`, `REVIEW_FAILED`, `OPERATION_REQUESTED` (§40.3, `READ_ONLY` only), `OBSERVATION_RECORDED` |
 
 All other RunEvent tags are coordinator/human-owned, including `STAGE_STARTED`, retained `STAGE_ENTRY_RECORDED`/`STAGE_DECISION_RECORDED`, `STAGE_SAVE_REQUESTED`, `STAGE_SAVE_ABORTED`, `STAGE_SAVE_COMPLETED`, `STAGE_CONTINUATION_HELD`, `STAGE_CONTINUATION_RESUMED`, `HUMAN_INPUT_RECEIVED`, `AGENT_ACTIVITY_RECORDED`, proposal disposition, conformance, `PRODUCTIVE_INVOCATION_FAILED`, `EXECUTION_CONTINUATION_FAILED`, provider failure, gates, authority/repository drift, `VALIDATION_*` and `CANDIDATE_*`. `STAGE_BLOCKED` remains decodable for retained STAGE history and current signed execution roles, but a current STAGE producer cannot emit it. Current WorkItemDecision receipts are never provider-emittable. A valid-shaped but role-forbidden provider event is invalid output.
 
@@ -3974,7 +3986,7 @@ Because same-Approval task dependencies do not transport candidate bytes and eve
 
 ## 38. Candidate acceptance canonical contracts
 
-Authority: GW-DOC-WORK-LIFECYCLE §§2.2–2.4, GW-DOC-WORKBENCH-UX §14.8A, GW-DOC-VALIDATION-STANDARD §11.1 and GW-DOC-EXECUTION-CONTROL-PLANE. This section owns the carrier and command grammar; historical v3 records remain immutable.
+Authority: GW-DOC-WORK-LIFECYCLE §§2.2–2.4, GW-DOC-WORKBENCH-UX §14.8A, GW-DOC-VALIDATION-STANDARD §11.1 and GW-DOC-EXECUTION-CONTROL-PLANE. This section owns the carrier and command grammar; historical v3 records remain immutable. For tasks signed with the extended grammar, executable criterion proof, `criterionProofCitations` and the mixed-round no-op hold are owned by §40.3/§40.4 and consumed here; historical tasks keep their original §38 gate/reviewer proof requirements.
 
 ### 38.1 Exact membership and stage invariants
 
@@ -4060,3 +4072,65 @@ Historical v4 schema is v3 plus this table. Stopped-only additive migration veri
 The full bytes are retained once per hash before dependent material persistence; observation never creates custody.
 
 The source-aware ArtifactRef law in §§5–6 uses additive artifactRefs.orderSourceJson TEXT, NULL for old project rows and canonical JSON for Order material. Non-null requires valid JSON, GOVERNANCE role, non-null layer/commit; exact identity uses NULL-safe source equality and legacy parsing omits the member. The stopped v4→v5 migration verifies old rows, all new values NULL, foreign keys, integrity and schema before advancing its marker. Supported predecessor routes then consume §35.12's history-anchor migration and §15's current v7 transition under the same archive/candidate and rollback custody, without historical rebind, row rewriting or auto-promotion. Historical/current material reads share the source-aware shell reader; immutable authority/sha256/<hex> blobs remain in backup/restore. Project permissions, changeSurface, proposal targets and V2/V5 protection do not turn Order material into project paths. The distribution catalog remains derived data.
+
+## 40. Signed operations and executable criterion proof
+
+This section owns the grammar and invariants for post-signoff operations and executable acceptance proof. The additive scalar and nested values are:
+
+```ts
+type OperationId = string;      // same grammar as GateId
+type EffectKey = string;        // same grammar as GateId
+type OperationClassification = "READ_ONLY" | "MUTATING";
+type ObserverClassification = "APPLIED" | "NOT_APPLIED" | "UNAVAILABLE";
+type CriterionProofTarget = Readonly<{ kind: "GATE" | "OPERATION"; id: string }>;
+type CriterionProofBinding = Readonly<{
+  acceptanceRef: AuthorityRef;
+  targets: readonly CriterionProofTarget[];
+}>;
+type CriterionProofCitation = Readonly<{
+  acceptanceRef: AuthorityRef;
+  proofEventIds: readonly RunEventId[];
+}>;
+```
+
+Gates and operations are distinct: gates are fixed validation-stage obligations with pass/fail semantics (§§9–10, 38); operations are signed, role-requested work commands with observation semantics. Neither registry substitutes for the other and no merged registry is introduced. Sign-off authority owns the trust classification; the coordinator enforces it by admission and workspace isolation, never by inspecting effects.
+
+### 40.1 Manifest operation contract
+
+The project manifest gains an additive optional `[operations.<operationId>]` strict record keyed by a canonical `OperationId`:
+
+- `argv`: non-empty readonly array-form strings — the exact executable and arguments. No `shell`, `command`, `script` or interpolation field and no free-form provider text; typed parameters are allowed only if declared in this grammar with a closed value domain.
+- `cwd`: repository-relative path, default `.`, resolved inside the exact Run workspace.
+- `timeoutSeconds`: bounded positive integer under the same envelope as `verification.<GateId>.timeoutSeconds`.
+- `inheritEnv`: unique environment names only, resolved from the daemon runtime environment at execution. Values are never copied into the manifest, any RunEvent, any prompt or any evidence file; only the authorized names and the fact of resolution are recorded. A name absent at runtime is a typed precondition failure, never a substituted or empty value.
+- `outputPaths`: optional unique repository-relative paths whose post-execution regular files are copied into the Run evidence directory, read back and hash-verified; each must be inside the exact workspace or disposable copy and never a symlink or escape.
+- `materialRefs`: repository patterns for freshness and evidence binding only; not an effect boundary and not a sandbox constraint.
+- `classification`: exactly `READ_ONLY` or `MUTATING`. `READ_ONLY` must not mutate shared/external state or canonical candidate state; it may write only inside a disposable copy. `MUTATING` may change the Run working tree or external state. This is a signed trust classification, not a runtime sandbox: misclassification is a sign-off defect returned upstream, never silently repaired by the coordinator.
+- `effectKey`: required for `MUTATING`, the canonical manifest-declared effect boundary.
+- `observeOperationId` and optional `rollbackOperationId`: recovery bindings for `MUTATING` (§40.4).
+
+The key is optional with an empty default. Manifests and signatures predating it remain valid; no second manifest version, migration or rewrite of stored Approval bytes.
+
+### 40.2 Recovery bindings, observer classification and effect exclusion
+
+Every `MUTATING` operation declares a manifest-resolved `READ_ONLY` `observeOperationId` whose result distinguishes applied from not-applied state; without one it is not signable. An optional `rollbackOperationId` is itself `MUTATING` and must also satisfy this rule; it may bind the same observation operation because both observe the same `effectKey` boundary.
+
+The signed observer contract classifies only the exact admitted `OPERATION_RESULT` exit code: `0` → `APPLIED`, `1` → `NOT_APPLIED`, and every other exit code, timeout, cancellation, typed not-executed outcome or missing/unverified evidence → `UNAVAILABLE`. The coordinator never parses stdout or stderr for classification. An observer whose signed command cannot realize the `0`/`1` distinction is not signable.
+
+`effectKey` permits at most one active `MUTATING` operation per key across all Runs. A non-conflicting admitted `OPERATION_REQUESTED` holds the key until its exact coordinator-only `OPERATION_RESULT` is admitted. A conflicting request, or any pre-invocation refusal, settles as a typed not-executed `OPERATION_RESULT` naming the competing request identity, with no effect and no key ownership. A terminal Run alone never retires the key: retirement proof is the bound `observeOperationId`'s `OPERATION_RESULT`, classified `APPLIED` or `NOT_APPLIED`, on a later exact same-task/Approval Run lineage with read-back/hash-verified evidence. `UNAVAILABLE` or unproved observation retains the exclusion. Restart reconstructs active/retired state from admitted `RunEvent` lineage only. Bounded retry: zero automatic `MUTATING` retries and at most one automatic `READ_ONLY` retry in the same Run; existing semantic-repair and checkpoint attempt budgets are unchanged.
+
+### 40.3 Signed task carrier, events and provider admission
+
+`ExecutionTask` gains additive optional `operationIds` (unique, default empty) and `criterionProofs`: exactly one entry per signed `acceptanceRef`, each naming one or more proof targets `{ kind: "GATE" | "OPERATION", id }`, every id already a member of the task's signed `gateIds`/`operationIds` and resolving from the exact Approval closure. All targets are cumulative (AND). New sign-off rejects a task whose `acceptanceRefs` lack complete resolvable bindings; historical tasks without the field retain original semantics and gain no operation capability. The same fields are carried on the signed `order-tasks` carrier (`SignedTaskDefinitionSchema`/`SignedTaskBlockSchema`) and copied through `materializeExecutionTasks`; historical blocks are neither rewritten nor retroactively rejected. The bootstrap WorkItem whose signed `order-tasks` block was admitted before this grammar existed and omits these fields is expressly grandfathered under original §38 semantics.
+
+`RunEventPayload` gains two additive variants. `OPERATION_REQUESTED` is provider-emittable and terminal, admitted like `GATE_CHECKPOINT_REQUESTED` through the role-tag allowlist and output projection with `admittedOperationIds`, role/classification narrowing and at most one terminal action per turn; runtime decoding rejects an unadmitted tag or id. `OPERATION_RESULT` is coordinator-only, carries request/operation identity, classification, exit code or typed not-executed outcome, immutable evidence identities and timing, and is produced exactly once per admitted request. A nonzero exit is an observation for semantic classification, never an automatic failure. Before every REVIEWER turn the coordinator offers the exact admitted proof-event identities in the existing reviewer input so the reviewer can cite them.
+
+`REVIEW_PASSED` gains additive `criterionProofCitations`: one citation per signed criterion as `{ acceptanceRef, proofEventIds: readonly RunEventId[] }`, naming the exact proof event for every bound target. The reviewer classifies semantics; the coordinator mechanically checks that each cited proof is bound to that criterion, belongs to the authorized current member lineage and carries immutable read-back/hash-verified evidence. Historical `REVIEW_PASSED` events without citations remain valid.
+
+### 40.4 Executable proof and no-op consequence
+
+For tasks signed with the extended grammar, QA settlement (§38) requires: every signed `acceptanceRef` has a `criterionProofs` binding; each bound gate has `GATE_PASSED` with non-empty immutable evidence on the exact current member's reviewer Run before `CANDIDATE_RECORDED`; each bound operation has `OPERATION_RESULT` with hash-verified evidence on the authorized lineage — reviewer `READ_ONLY` operations on the member reviewer Run or the QA-linked REVIEWER Run triggered by that member's exact `QA_REVIEW_REQUESTED`, and producer operations including `MUTATING` on the exact BUILDER/REMEDIATOR Run whose `CANDIDATE_STATE_RECORDED` the member cites, with the result before that state record. A no-op BUILDER Run is never candidate or operation-proof lineage. Citations name exact event identities; success is never inferred from an exit code. Historical tasks without the field retain their original §38 gate/reviewer proof requirements.
+
+All-no-op remains `COMPLETE / ALREADY_SATISFIED` at V1 with zero-diff proof and opens no Acceptance. In a mixed round a no-op member with non-empty signed `acceptanceRefs` has no lawful proof path: QA records `VERIFICATION_HELD` with `CANDIDATE_PROOF_UNAVAILABLE` and QA/BLOCKED with the exact round/member/obligation reason, pending human `REANALYSIS_REQUESTED` or §11.1 Return. No candidate, reviewer Run, proof, failure or automatic transition is fabricated; a no-op member without signed criteria remains evidence-only.
+
+After interruption or failure no further `MUTATING` operation is admitted until the bound `observeOperationId` runs and its result is admitted: `APPLIED` continues from observed state without re-applying, `NOT_APPLIED` permits redoing the signed task only after that observation, and `UNAVAILABLE` holds or returns upstream with the exact reason while retaining the `effectKey`. Replacement Runs start from a fresh baseline and assume no lost uncommitted edits; no provider-invented recovery command is admitted.
