@@ -18,7 +18,7 @@ This is the document author's follow-up to the independent audit of `b5fbfa70`. 
 | P4 | GW-DOC-TECHNICAL-ARCHITECTURE, GW-DOC-EXECUTION-CONTROL-PLANE §14, GW-DOC-OPENCODE-INTEGRATION-V1 §6 and GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE retain the existing process, provider and UI boundaries. |
 | P5 | GW-DOC-TECHNICAL-DECISIONS D1, D5, D6 and D10 support fresh workspaces, manifest gates, explicit approval and event-derived decisions. No new decision is needed. |
 | P6 | GW-DOC-CANONICAL-CONTRACTS §§7, 10, 13, 17–18, 21, 23, 25, 37–38 and 40 distinguish the execution baseline from the capability to be delivered. |
-| P7 | One T1 produces a cumulative candidate. The six steps are ordered inside the task. There is no task pair, parallel writer or dependency requiring candidate transfer. |
+| P7 | One T1 produces a cumulative candidate. The six steps stay ordered. Within step 1 the contract and UI writers have disjoint paths and share one checkpoint. No sibling task transfers candidate bytes. |
 
 ## P1-P7 traceability review
 
@@ -44,7 +44,7 @@ The reviewed repository inputs are the following Git blobs. The production sourc
 | [Research](research.md) | `caec10998cbd401765a3bed696c39dcc2d80f419` |
 | [Requirements](requirements.md) | `3a36a038603f28c6d4808d543048fdda3fb89e6a` |
 | [Design](solution-design.md) | `92be0fc92a4c6929df8824e4e928d3dec95186a3` |
-| [Plan](implementation-plan.md) | `abbe1503d398b77bc7709dab5d4bfc217a81846d` |
+| [Plan](implementation-plan.md) | `0fee3f5d9c18399b01cc3bba1e65201133f5253c` |
 
 ## Open decision/conflict ledger
 
@@ -57,6 +57,8 @@ The repository source parser, stage structure validator and signed PLAN parser a
 The PLAN identifies a manual, isolated candidate comparison for the new runtime behavior. Typecheck and build cannot prove it. Preserve unverified status for every observation lacking actual evidence. GW-DOC-AGENT-OPERATING-RULES continues to govern test permissions.
 
 ## Adversarial findings
+
+- **Delegation.** Each forecast path has one writer. The QA implementer cannot perform the independent review. The coordinator checks the joined candidate before moving on. Codex assignments leave Order's runtime permissions unchanged. Reduced context duplication is a design goal. Token savings have not been measured.
 
 - **F1, checkpoint ordering.** At `974eb224` the first step includes both exhaustive UI consumers with the event union. Step 6 consumes that work. The earlier ordering defect is removed. Actual intermediate compilation remains a candidate check.
 - **F2, missing package and proof.** The request, R1, R2, PLAN evidence mapping and this review supply the missing documentary inputs. Approval belongs to the later runtime decision. The reviewer must reject claims based solely on a successful build.

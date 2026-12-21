@@ -35,16 +35,29 @@ After each of steps 1–5 request the existing `typecheck` checkpoint and inspec
 
 ## Expected production and test/validation surface
 
-Paths are relative to the named directory and expanded in the task block.
+### Codex coordination and file ownership
 
-| Step | Existing owners |
-|---|---|
-| 1 | `src/core` contracts.ts, execution.ts · `src/daemon` approval-authority.ts, stage-prompt.ts · `src/shell` sqlite.ts · `ui/src` run-event-presentation.ts |
-| 2 | `src/core` provider-contract.ts |
-| 3 | `src/shell` process.ts, candidate-workspace.ts |
-| 4 | `src/daemon` coordinator.ts, execution.ts, execution-actions.ts, execution-turn.ts, execution-settlement.ts, validation.ts, runtime.ts · settle open requests in the existing run-control.ts Cancel transaction · reuse step 1 pure policy |
-| 5 | `src/daemon` candidate-proof.ts, qa-settlement.ts · reuse step 4 reviewer input and result admission |
-| 6 | `ui/src` ExecutionWorkspace.tsx, SignoffReview.tsx · consume the step 1 presentation functions |
+These assignments guide repository work when delegation is authorized under GW-DOC-AGENT-OPERATING-RULES. They leave T1, its candidate and the provider permissions in GW-DOC-OPENCODE-INTEGRATION-V1 §6 unchanged. A single implementer can follow the same sequence. Use the existing checkout and grant each writer only the listed paths for the active step.
+
+| Step | Writer | Exclusive paths relative to the named directory | Focus for the handoff |
+|---|---|---|---|
+| 1 | A · contracts and admission | `src/core` contracts.ts, execution.ts · `src/daemon` approval-authority.ts, stage-prompt.ts · `src/shell` sqlite.ts | Point C to the event union and field definitions as soon as they are stable. Identify the signed task and recovery decisions for later consumers. |
+| 1 | C · Workbench | `ui/src` run-event-presentation.ts | Handle both new variants in both switches. Confirm exhaustiveness before checkpoint 1. |
+| 2 | A · contracts and admission | `src/core` provider-contract.ts | Identify the projection and decoder used to admit one terminal action. |
+| 3 | B · shell | `src/shell` process.ts, candidate-workspace.ts | Identify process custody, copy cleanup and verified output boundaries for the coordinator. |
+| 4 | Integration coordinator | `src/daemon` coordinator.ts, execution.ts, execution-actions.ts, execution-turn.ts, execution-settlement.ts, validation.ts, runtime.ts, run-control.ts | Integrate A and B. Settle open requests in the existing Cancel transaction. Identify reviewer input and admitted results for D. |
+| 5 | D · QA implementation | `src/daemon` candidate-proof.ts, qa-settlement.ts | Trace proof eligibility and settlement to the step 4 inputs. Identify the evidence C must display. |
+| 6 | C · Workbench | `ui/src` ExecutionWorkspace.tsx, SignoffReview.tsx | Connect the step 1 presentation functions to the admitted evidence and citations. |
+
+The coordinator pins HEAD, checks scope and existing edits, assigns paths and integrates each step. A and C may overlap in step 1 once the event shape is available. Wait for both before checking the combined diff. Later steps may prepare read-only dependency analysis while waiting for the preceding checkpoint. Route cross-file fixes to the owning writer and recheck the affected boundary. The coordinator consolidates verification results, audits the final diff and alone handles authorized Git delivery.
+
+### Context and independent review
+
+Reuse A across steps 1–2 and C across steps 1 and 6 where available. Give each specialist the baseline, step objective, path grant, applicable authority references, relevant symbols and latest checkpoint outcome. Resolve mandatory authorities directly. Fetch additional source when a dependency warrants it. Avoid repeating whole documents, full logs or conversation history in handoffs.
+
+Return changed paths, affected contracts or symbols, evidence locations, unverified items and blockers. The coordinator passes only relevant changes to the next consumer. Escalate unresolved semantic decisions to their owner and pause the affected work.
+
+After step 6, a read-only reviewer independent of all writers, including D, checks the exact candidate against the acceptance table, resolved dependencies and evidence. Report findings with locations and missing proof to the coordinator. Writers correct their own paths and the reviewer reassesses the resulting candidate. This review confers no runtime approval or test authority.
 
 ## Required deletions/replacements
 
