@@ -12,6 +12,7 @@ import type {
 } from "../core/contracts.ts";
 import {
   admittedStageCompletion,
+  repairedStageContextHash,
   currentStageContinuationHold,
   stageEntryHead,
   stageEntryIsConsumed,
@@ -25,6 +26,7 @@ import {
   loadArtifactsForWorkItem,
   loadCandidateReviewEvents,
   loadWorkItem,
+  loadWorkItemDecisions,
 } from "../shell/sqlite.ts";
 import { newRunEventId } from "../shell/runtime.ts";
 import { writeRunEvidence } from "./run-evidence.ts";
@@ -323,7 +325,17 @@ export const acceptedStageConformanceDecision = (
   if (run.status === "COMPLETED") {
     // Historical R3 input reads the original completed conformance, not the
     // current WorkItem's unfinished decision. Keep the exact Run/event proof.
-    const completion = admittedStageCompletion(run.workItemId, run, listRunEvents(runtime, run.id));
+    // Thread the canonical decision/artifact closure already owned by this
+    // module so an admitted repair completion can be reached without new state.
+    const events = listRunEvents(runtime, run.id);
+    const completion = admittedStageCompletion(
+      run.workItemId,
+      run,
+      events,
+      loadWorkItemDecisions(runtime.database, run.workItemId),
+      loadArtifactsForWorkItem(runtime.database, run.workItemId),
+      repairedStageContextHash(events),
+    );
     if (completion === null || canonicalJson(completion.completion) !== canonicalJson(outcome.event.completion))
       throw new TypeError("settled accepted conformance lacks its exact completed outcome");
   } else {

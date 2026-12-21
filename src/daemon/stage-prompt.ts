@@ -287,9 +287,9 @@ const stageConformanceQuestions: Record<PreSignoffStage, readonly string[]> = {
     ),
     generatedConformanceQuestion(
       r3ConcurrencyQuestionKeys.returnNotRepair,
-      "On any concurrency defect, return to PLAN for decomposition/reasoning defects or DESIGN for unresolved semantic ownership/effect-boundary defects, with the exact defective layer; R3 must never repair the PLAN or DESIGN artifact in place.",
+      "On any concurrency defect, return to PLAN for decomposition/reasoning defects or DESIGN for unresolved semantic ownership/effect-boundary defects, with the exact defective layer. On a typed finding R3 may emit exactly one ARTIFACT_PROPOSAL_CREATED for the finding-named upstream artifact ONLY when the human chat reply in that Run confirms that exact correction; otherwise R3 only revises the readiness assessment. R3 never edits signed bytes in place, never emits a repair receipt, consent or conformance event, and never reruns the owning stage.",
     ),
-    "For every RETURN_TO_* outcome, include a machine-readable returnTarget in the completion payload: the exact defective upstream ArtifactRef id, repositoryPath, role, sha256, its owning stage, and a nonblank findingId. This only identifies what the owning stage must correct after the human Return; R3 still never repairs it in place.",
+    "For every RETURN_TO_* outcome, include a machine-readable returnTarget in the completion payload: the exact defective upstream ArtifactRef id, repositoryPath, role, sha256, its owning stage, and a nonblank findingId. It identifies the exact upstream artifact a confirmed repair proposal may name; a repair is only the one human-confirmed proposal applied under the exact hash guard, never an in-place signed-byte edit, a provider-only consent, a new receipt/consent/conformance event from R3, or an owning-stage rerun.",
   ],
 };
 export type AdmittedProposalTuple = AdmittedArtifactProposalTuple;

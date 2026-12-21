@@ -25,6 +25,7 @@ import { isPreSignoffStage, type PreSignoffStage, permanentAuthorityProposalIsAd
 import { stageCompletionDestination, transitionWorkItem } from "../core/lifecycle.ts";
 import type { RunEventPayloadJsonSchemaOptions } from "../core/provider-contract";
 import {
+  admittedReadinessRepairProposal,
   deriveProposalDecision,
   currentUnacceptedDraftHead,
   nextStageRunStatus,
@@ -187,15 +188,24 @@ const persistAndReactStageBatch = async (
   const currentWorkItem = getWorkItem(runtime, currentRun.workItemId);
   const [, currentAuthority] = await resolveCurrentStageAuthority(currentWorkItem, currentStage);
   const project = await loadValidatedProjectManifest(currentWorkItem.repositoryRoot);
-  const tuples = await admittedProposalTuples(currentWorkItem, currentStage, currentAuthority, project);
+  const currentHistory = listRunEvents(runtime, currentRun.id);
+  const tuples = await admittedProposalTuples(currentWorkItem, currentStage, currentAuthority, project, [], {
+    run: currentRun,
+    events: currentHistory,
+  });
+  const repairProposal =
+    currentStage === "R3" ? admittedReadinessRepairProposal(currentWorkItem.id, currentRun, currentHistory) : null;
+  const repairProposalIsAdmitted = (proposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>) =>
+    repairProposal !== null && proposal === repairProposal.proposal;
   validateStageProviderTurn(
     currentRun,
-    listRunEvents(runtime, currentRun.id),
+    currentHistory,
     payloads,
     (proposal) => permanentAuthorityProposalIsAdmitted(currentStage, proposal, currentAuthority),
     historicalDecisionEvidence,
     tuples,
     draftInputForStageRun(runtime, currentRun),
+    repairProposalIsAdmitted,
   );
   const proposals = payloads.filter(
     (payload): payload is Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }> =>
@@ -423,11 +433,14 @@ export const runStageTurn = async (
     const drafts = await currentStageDraftArtifacts(runtime, workItem, run.stage);
     const offeredArtifacts = currentStageCompletionArtifacts(runtime, workItem, run.stage);
     const promptProject = await loadValidatedProjectManifest(workItem.repositoryRoot);
-    const promptTuples = await admittedProposalTuples(workItem, runStage, context.authority, promptProject, [
-      ...drafts,
-      ...offeredArtifacts,
-      ...context.artifacts,
-    ]);
+    const promptTuples = await admittedProposalTuples(
+      workItem,
+      runStage,
+      context.authority,
+      promptProject,
+      [...drafts, ...offeredArtifacts, ...context.artifacts],
+      { run, events: listRunEvents(runtime, run.id) },
+    );
     const capturedDraftHeadEventId =
       currentUnacceptedDraftHead(draftInputForStageRun(runtime, run))?.proposal.id ?? null;
     const stageProjectionOptions: RunEventPayloadJsonSchemaOptions = {
@@ -529,10 +542,18 @@ export const runStageTurn = async (
     if (cancelledAfterAuthority !== null) return cancelledAfterAuthority;
     assertOwner();
     const admittedProject = await loadValidatedProjectManifest(workItem.repositoryRoot);
-    const admittedTuples = await admittedProposalTuples(workItem, runStage, currentAuthority, admittedProject);
     const currentRun = getRun(runtime, run.id);
+    const currentHistory = listRunEvents(runtime, run.id);
+    const admittedTuples = await admittedProposalTuples(workItem, runStage, currentAuthority, admittedProject, [], {
+      run: currentRun,
+      events: currentHistory,
+    });
     const currentDraftInput = draftInputForStageRun(runtime, currentRun);
     const currentDraftHeadEventId = currentUnacceptedDraftHead(currentDraftInput)?.proposal.id ?? null;
+    const repairProposal =
+      runStage === "R3" ? admittedReadinessRepairProposal(workItem.id, currentRun, currentHistory) : null;
+    const repairProposalIsAdmitted = (proposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>) =>
+      repairProposal !== null && proposal === repairProposal.proposal;
     const rejection =
       currentDraftHeadEventId !== capturedDraftHeadEventId
         ? "STALE_DRAFT_SUPERSESSION"
@@ -543,6 +564,7 @@ export const runStageTurn = async (
             (proposal) => permanentAuthorityProposalIsAdmitted(runStage, proposal, currentAuthority),
             admittedTuples,
             currentDraftInput,
+            repairProposalIsAdmitted,
           );
     if (rejection !== null) {
       const admissionEvidence = recordStageProviderBatchAdmissionDiagnostic(
@@ -846,7 +868,7 @@ const stageStartEntry = (
   requestedEntryEventId: RunEventId | null,
 ): Readonly<{ entryEventId: RunEventId | null; initialEntry: boolean; humanDecisionId: RunEventId | null }> => {
   const decision = loadWorkItemDecisions(runtime.database, workItem.id).at(-1);
-  if (decision !== undefined) {
+  if (decision?.event.tag === "STAGE_DECISION_RECORDED") {
     const selected = decision.event.decision;
     const destination =
       selected.tag === "START_RESEARCH"
@@ -1340,7 +1362,12 @@ const wakePendingStageEntryUnlocked = async (
   const decisions = loadWorkItemDecisions(runtime.database, workItemId);
   const currentDecision = decisions.at(-1);
   if (currentDecision === undefined) return null;
-  if (currentDecision.event.stageRunEntry !== true || owner.status !== "ACTIVE" || !isPreSignoffStage(owner.stage))
+  if (
+    currentDecision?.event.tag !== "STAGE_DECISION_RECORDED" ||
+    currentDecision.event.stageRunEntry !== true ||
+    owner.status !== "ACTIVE" ||
+    !isPreSignoffStage(owner.stage)
+  )
     return null;
   const runs = listRuns(runtime, workItemId);
   const events = runs.flatMap((run) => listRunEvents(runtime, run.id));
@@ -1635,8 +1662,10 @@ export const recoverStageContinuation = (runtime: CoordinatorRuntime, workItemId
     if (decisions.length > 0) {
       const entries = listRuns(runtime, workItemId);
       const history = entries.flatMap((run) => listRunEvents(runtime, run.id));
+      const lastDecision = decisions.at(-1);
       if (
-        decisions.at(-1)?.event.stageRunEntry === true &&
+        lastDecision?.event.tag === "STAGE_DECISION_RECORDED" &&
+        lastDecision.event.stageRunEntry === true &&
         ordinaryStageStartIsAdmitted(owner, entries, history, decisions)
       )
         return wakePendingStageEntryUnlocked(runtime, workItemId);
@@ -1933,8 +1962,8 @@ export const submitStageDecision = (
   withWorkItemOperatorMutation(runtime, workItemId, async () => {
     return submitStageDecisionUnlocked(runtime, workItemId, command, async (owner, receipt) => {
       onCommitted?.(receipt);
-      const selected = receipt.event.decision;
-      if (selected.tag === "ACCEPT" && selected.target.tag === "PROPOSAL") {
+      const selected = receipt.event.tag === "STAGE_DECISION_RECORDED" ? receipt.event.decision : null;
+      if (selected?.tag === "ACCEPT" && selected.target.tag === "PROPOSAL") {
         const proposal = getRunEvent(owner, selected.target.proposalEventId);
         if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") throw new TypeError("reviewed proposal is missing");
         await withRepositoryMutation(

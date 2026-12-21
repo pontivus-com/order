@@ -107,11 +107,11 @@ The workbench permits direct operator editing of:
 
 Saving is an explicit operator mutation of the canonical Markdown document. Order performs an optimistic expected-hash check against the current bytes immediately before its atomic write; when the observed current hash differs from the loaded snapshot, the save is rejected without writing and the operator is shown the conflict.
 
-A successful Save updates exact reviewed bytes and exposes affected freshness under `GW-DOC-CANONICAL-CONTRACTS` without selecting a phase. R3 readiness and signed implementation/candidate outputs remain read-only. Phase controls, Run entry and template initialization follow `GW-DOC-WORKBENCH-UX`, `GW-DOC-WORK-LIFECYCLE` and `GW-DOC-CANONICAL-CONTRACTS`; this editor creates no separate path or ArtifactRef authority.
+A successful Save updates exact reviewed bytes and exposes affected freshness under `GW-DOC-CANONICAL-CONTRACTS` without selecting a phase. R3 readiness and signed implementation/candidate outputs remain read-only, except the exact human repair postimage under `GW-DOC-CANONICAL-CONTRACTS` §11.2. Phase controls, Run entry and template initialization follow `GW-DOC-WORKBENCH-UX`, `GW-DOC-WORK-LIFECYCLE` and `GW-DOC-CANONICAL-CONTRACTS`; this editor creates no separate path or ArtifactRef authority.
 
 ### 6.2 R3 independence
 
-R3 readiness Markdown is inspectable but not directly editable. Its assessment, revision and human phase decision are owned by `GW-DOC-LIFECYCLE-CONTEXT`, `GW-DOC-CANONICAL-CONTRACTS` and `GW-DOC-WORK-LIFECYCLE`; this editor exposes no alternate R3 write path.
+R3 readiness Markdown is inspectable but not directly editable. Its assessment, revision and human phase decision are owned by `GW-DOC-LIFECYCLE-CONTEXT`, `GW-DOC-CANONICAL-CONTRACTS` and `GW-DOC-WORK-LIFECYCLE`; this editor exposes no alternate R3 write path, except the exact human readiness-repair postimage under `GW-DOC-CANONICAL-CONTRACTS` §11.2: it is limited to the exact artifact named by a typed R3 finding, the R3 role and an exact current-hash guard, creates a new ArtifactRef rather than editing signed bytes, and is not a general editor or provider write path.
 
 ### 6.3 Project authority outside the lifecycle-owned Markdown set
 
@@ -281,11 +281,11 @@ The Git status/action belongs to the selected WorkItem's Documents/workflow cont
 
 ### GW-FR-022-GOVERNED-MARKDOWN-EDITING
 
-**Required behavior:** the operator can edit and explicitly save WorkItem/R1/R2/DESIGN/PLAN Markdown through their canonical mutation paths with stale-write protection and downstream freshness consequences; R3 readiness is inspectable and revised through the stage Run.
+**Required behavior:** the operator can edit and explicitly save WorkItem/R1/R2/DESIGN/PLAN Markdown through their canonical mutation paths with stale-write protection and downstream freshness consequences; R3 readiness is inspectable and revised through the stage Run, except the exact human repair postimage under `GW-DOC-CANONICAL-CONTRACTS` §11.2.
 
 **Acceptance criterion:** a save carries the loaded snapshot hash; if the daemon-observed current bytes no longer match that hash before the write effect, no write occurs and the operator receives a stale/conflict outcome. Successful Order writes are atomic and are followed by canonical refetch/reconciliation.
 
-**Failure/negative behavior:** R3 readiness, signed material, historical assessments, production code/tests/configuration, candidate/evidence/runtime state and unrelated project authority must not become directly editable through this editor.
+**Failure/negative behavior:** R3 readiness, signed material, historical assessments, production code/tests/configuration, candidate/evidence/runtime state and unrelated project authority must not become directly editable through this editor; the only narrowing is the exact, hash-guarded human repair under `GW-DOC-CANONICAL-CONTRACTS` §11.2, which is not a general editor capability; its sole admitted provider turn is the exact §11.2 R3 repair proposal.
 
 ### GW-FR-023-MARKDOWN-SOURCE-FIDELITY
 
@@ -661,7 +661,7 @@ The Markdown authority/editing semantics in this document are independent of Wor
 
 - Work request Markdown is the primary document material of the **Work request** workflow step.
 - R1, R2, DESIGN and PLAN Markdown are governed document material of **Research**, **Requirements**, **Solution design** and **Implementation plan** respectively.
-- current R3 Markdown is read-only material of **Readiness review**; the stage Run supplies its assessment and revisions.
+- current R3 Markdown is read-only material of **Readiness review**; the stage Run supplies its assessment and revisions, except the exact human repair postimage admitted under `GW-DOC-CANONICAL-CONTRACTS` §11.2.
 - signed lifecycle Markdown is inspectable as read-only package material inside **Approval** and from reached historical workflow steps.
 - execution remains inspection-only under §12.
 - direct-edit, expected-hash, freshness, invalidation, Git-save, exact-source and conflict semantics remain owned here.

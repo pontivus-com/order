@@ -10,6 +10,7 @@ import {
   ExpectedHashWriteResultSchema,
   type WorkItem,
   type WorkItemId,
+  type ReadinessRepairCommand,
   type StageDocumentInitCommand,
   StageDocumentInitCommandSchema,
 } from "../core/contracts.ts";
@@ -243,6 +244,147 @@ const saveArtifactContentUnlocked = async (
   });
   return result;
 };
+
+/**
+ * The one narrow write for an admitted §11.2 readiness repair. It is a new
+ * guarded writer, never a relaxation of the ordinary R3 read-only artifact PUT:
+ * it accepts only the exact upstream target named by an admitted R3 advisory,
+ * with its exact current-hash CAS, and registers a new ArtifactRef for the
+ * owning stage. The caller supplies an async `prepare` (pure context/identity
+ * recomputation after the physical write) and a synchronous `settle` that owns
+ * every additional durable effect; both run before the single atomic DB
+ * settlement, and any mismatch aborts the staged Save and restores base bytes.
+ */
+export const repairReadinessArtifact = async <T>(
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  command: ReadinessRepairCommand,
+  prepare: (next: ArtifactRef) => Promise<T>,
+  settle: (next: ArtifactRef, prepared: T) => void,
+): Promise<ArtifactRef> =>
+  withWorkItemOperatorMutation(runtime, workItemId, async () => {
+    const item = getWorkItem(runtime, workItemId);
+    const target = command.target;
+    const artifact = getArtifact(runtime, target.artifactRefId);
+    if (
+      (item.stage !== "R3" && item.stage !== "AWAITING_SIGNOFF") ||
+      target.owner === "R3" ||
+      artifactRoleForStage(target.owner) !== target.role ||
+      artifact.workItemId !== item.id ||
+      artifact.role !== target.role ||
+      artifact.repositoryPath !== target.repositoryPath ||
+      artifact.sha256 !== target.sha256 ||
+      artifact.authorityLayer !== null ||
+      artifact.orderSource !== undefined
+    )
+      throw new TypeError("readiness repair target is not the exact admitted upstream artifact");
+    const selected = requireSelectedRepositorySourcePaths(runtime, item.repositoryRoot);
+    const validated = await revalidateWorkItemSource(runtime, item.id);
+    requireSelectedRepositorySourcePaths(runtime, item.repositoryRoot, selected.sha256);
+    if (canonicalJson(validated.workItem) !== canonicalJson(item)) throw new TypeError("repair WorkItem owner changed");
+    const runs = listRuns(runtime, item.id);
+    if (
+      runtime.unprovedProcessSettlement !== null ||
+      runs.some(
+        (run) =>
+          run.status === "RUNNING" ||
+          run.status === "WAITING_FOR_INPUT" ||
+          runtime.activeProviders.has(run.id) ||
+          runtime.activeProviderDrains.has(run.id) ||
+          runtime.stageTurnTasks.has(run.id),
+      )
+    )
+      throw new TypeError("readiness repair requires settled material effects");
+    requireRuntimeInfrastructureSound(runtime);
+    return withRepositoryMutation(runtime, item.repositoryRoot, [target.repositoryPath], async () => {
+      const currentHash = sha256(readWorkingTreeFile(item.repositoryRoot, target.repositoryPath));
+      if (currentHash !== target.sha256 || currentHash !== artifact.sha256)
+        throw new TypeError("readiness repair base bytes changed");
+      const postimage = sha256(new TextEncoder().encode(command.markdown));
+      if (postimage === currentHash) throw new TypeError("readiness repair requires a distinct postimage");
+      MarkdownTextSchema.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(new TextEncoder().encode(command.markdown)),
+      );
+      const request = await beginStageSave(
+        runtime,
+        item,
+        { tag: "ARTIFACT", artifactRefId: artifact.id },
+        currentHash,
+        postimage,
+      );
+      const effect = `readiness repair ${target.repositoryPath}`;
+      let result: ExpectedHashWriteResult;
+      try {
+        result = replaceWorkingTreeMarkdown(
+          item.repositoryRoot,
+          target.repositoryPath,
+          currentHash,
+          command.markdown,
+          request?.id,
+        );
+      } catch (error) {
+        if (request !== null || isFilePublicationUncertain(error))
+          throw sourceSettlementFailure(runtime, item.projectId, item.sourcePath, item.id, error, effect);
+        throw error;
+      }
+      if (result.tag === "STALE") {
+        if (request !== null) {
+          try {
+            abortStageSave(runtime, item, request);
+          } catch (error) {
+            throw sourceSettlementFailure(runtime, item.projectId, item.sourcePath, item.id, error, effect);
+          }
+        }
+        throw new TypeError("readiness repair postimage CAS was stale");
+      }
+      const next = ArtifactRefSchema.parse({
+        ...artifact,
+        id: newArtifactRefId(),
+        sha256: result.sha256,
+        gitCommit: null,
+      });
+      let prepared: T;
+      try {
+        prepared = await prepare(next);
+      } catch (error) {
+        if (request !== null) {
+          try {
+            abortStageSave(runtime, item, request);
+          } catch (abortError) {
+            throw sourceSettlementFailure(runtime, item.projectId, item.sourcePath, item.id, abortError, effect);
+          }
+        }
+        throw error;
+      }
+      settlePublishedSourceMutation(runtime, item, effect, () => {
+        requireRuntimeInfrastructureSound(runtime);
+        requireSelectedRepositorySourcePaths(runtime, item.repositoryRoot, selected.sha256);
+        const current = getWorkItem(runtime, item.id);
+        if (
+          canonicalJson(current) !== canonicalJson(item) ||
+          canonicalJson(getArtifact(runtime, artifact.id)) !== canonicalJson(artifact) ||
+          sha256(readWorkingTreeFile(item.repositoryRoot, item.sourcePath)) !== item.sourceSha256 ||
+          sha256(readWorkingTreeFile(item.repositoryRoot, target.repositoryPath)) !== next.sha256
+        )
+          throw new TypeError("readiness repair owner or postimage changed before settlement");
+        if (request !== null)
+          commitStageSave(runtime, item, request, target.owner, {
+            tag: "ARTIFACT_CHANGED",
+            priorArtifactRefId: artifact.id,
+            artifactRefId: next.id,
+            saveRequestEventId: request.id,
+          });
+        storeArtifact(runtime.database, next);
+        updateWorkItemLifecycle(
+          runtime.database,
+          item.id,
+          transitionWorkItem(current, { tag: "LIFECYCLE_ARTIFACT_CHANGED", owner: target.owner }),
+        );
+        settle(next, prepared);
+      });
+      return next;
+    });
+  });
 
 export const recoverArtifactSaveUnlocked = (
   runtime: CoordinatorRuntime,

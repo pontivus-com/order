@@ -39,7 +39,14 @@ import {
   resolveSourceAwareAuthorityRefs,
   sortedMaterialProjection,
 } from "../core/governance.ts";
-import { admittedStageCompletion, currentLifecycleOutput, currentStageConformanceRun } from "../core/stage-admission";
+import {
+  admittedRepairCompletion,
+  admittedStageCompletion,
+  currentLifecycleOutput,
+  currentStageConformanceRun,
+  readinessRepairReceiptArtifact,
+  repairedStageContextHash,
+} from "../core/stage-admission";
 import {
   allowedR1CompletionsForSchema,
   authorityDispositionOwnerRefs,
@@ -468,18 +475,76 @@ const artifactsForIds = (
     .map((id) => getArtifact(runtime, id))
     .filter((artifact) => artifact.workItemId === workItemId && artifact.role === role);
 
+/** §11.2 repair completion lives on the R3 Run with stage=owner, not on an
+ * owning-stage Run. This is the cross-Run consumer of the same pure predicate
+ * used by admittedStageCompletion; no owning-stage Run is fabricated. */
+const repairCompletionForOwner = (
+  runtime: CoordinatorRuntime,
+  workItem: WorkItem,
+  owner: PreSignoffStage,
+): {
+  completion: ReturnType<typeof admittedRepairCompletion>;
+  runId: Run["id"];
+  contextHash: Sha256;
+  evidence: readonly EvidenceRef[];
+} | null => {
+  if (owner === "R3") return null;
+  const decisions = loadWorkItemDecisions(runtime.database, workItem.id);
+  const artifacts = listArtifacts(runtime, workItem.id);
+  for (const run of listRuns(runtime, workItem.id).filter((member) => member.stage === "R3")) {
+    const events = listRunEvents(runtime, run.id);
+    const conformance = events.findLast(
+      (event) =>
+        event.event.tag === "CONFORMANCE_PASSED" &&
+        event.event.repairReceiptEventId != null &&
+        event.event.stage === owner,
+    );
+    if (conformance?.event.tag !== "CONFORMANCE_PASSED") continue;
+    const completion = admittedRepairCompletion(
+      workItem.id,
+      run,
+      events,
+      decisions,
+      artifacts,
+      conformance.event.contextHash,
+    );
+    if (completion !== null)
+      return {
+        completion,
+        runId: run.id,
+        contextHash: conformance.event.contextHash,
+        evidence: conformance.event.evidence,
+      };
+  }
+  return null;
+};
+
 const latestRunCandidateArtifacts = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
   role: LifecycleRole,
   includePriorDrafts: boolean,
 ): readonly ArtifactRef[] => {
+  const decisions = loadWorkItemDecisions(runtime.database, workItemId);
+  const projectArtifacts = listArtifacts(runtime, workItemId);
+  const repaired = repairCompletionForOwner(runtime, getWorkItem(runtime, workItemId), role);
+  if (repaired?.completion != null) {
+    const artifacts = artifactsForIds(runtime, workItemId, repaired.completion.artifactRefIds, role);
+    if (artifacts.length > 0) return artifacts;
+  }
   const runs = listRuns(runtime, workItemId)
     .filter((run) => run.role === "STAGE" && run.stage === role)
     .reverse();
   for (const [index, run] of runs.entries()) {
     const events = listRunEvents(runtime, run.id);
-    const admitted = admittedStageCompletion(workItemId, run, events);
+    const admitted = admittedStageCompletion(
+      workItemId,
+      run,
+      events,
+      decisions,
+      projectArtifacts,
+      repaired?.contextHash ?? repairedStageContextHash(events),
+    );
     if (admitted !== null) {
       const artifacts = artifactsForIds(runtime, workItemId, admitted.artifactRefIds, role);
       if (artifacts.length > 0) return artifacts;
@@ -612,13 +677,33 @@ export const humanAcceptedStageArtifact = (
   workItem: WorkItem,
   stage: PreSignoffStage,
 ): ArtifactRef | null => {
-  const receipt = loadWorkItemDecisions(runtime.database, workItem.id).findLast(
-    (decision) => decision.event.owningStage === stage && decision.event.decision.tag === "ACCEPT",
+  const decisions = loadWorkItemDecisions(runtime.database, workItem.id);
+  const accepted = decisions.findLast(
+    (decision) =>
+      decision.event.tag === "STAGE_DECISION_RECORDED" &&
+      decision.event.owningStage === stage &&
+      decision.event.decision.tag === "ACCEPT",
   );
+  // A repair receipt is a human decision: the last of an ordinary ACCEPT and a
+  // matching READINESS_REPAIR_RECORDED receipt for this owner wins. The pure
+  // selector still requires exact current bytes, role, null layer/source and
+  // postimage identity; the byte proof below is retained for both paths.
+  const repair = decisions.findLast(
+    (decision) =>
+      decision.event.tag === "READINESS_REPAIR_RECORDED" &&
+      decision.workItemId === workItem.id &&
+      decision.sourceSha256 === workItem.sourceSha256 &&
+      decision.event.owner === stage,
+  );
+  if (repair !== undefined && (accepted === undefined || repair.sequence > accepted.sequence)) {
+    const repaired = readinessRepairReceiptArtifact(workItem, stage, decisions, listArtifacts(runtime, workItem.id));
+    return repaired !== null && currentArtifactBytesMatch(workItem, repaired) ? repaired : null;
+  }
+  const receipt = accepted;
   if (
-    receipt === undefined ||
-    receipt.sourceSha256 !== workItem.sourceSha256 ||
-    receipt.event.decision.tag !== "ACCEPT"
+    receipt?.event.tag !== "STAGE_DECISION_RECORDED" ||
+    receipt.event.decision.tag !== "ACCEPT" ||
+    receipt.sourceSha256 !== workItem.sourceSha256
   )
     return null;
   const target = receipt.event.decision.target;
@@ -959,25 +1044,47 @@ const resolveStageConformanceStateWithMemo = async (
     runs,
     runs.flatMap((run) => listRunEvents(runtime, run.id)),
   );
+  const repair = repairCompletionForOwner(runtime, workItem, stage);
+  const decisions = loadWorkItemDecisions(runtime.database, workItem.id);
+  const projectArtifacts = listArtifacts(runtime, workItem.id);
+  const latestEvents = latestRun === null ? [] : listRunEvents(runtime, latestRun.id);
   const completion =
-    latestRun === null ? null : admittedStageCompletion(workItem.id, latestRun, listRunEvents(runtime, latestRun.id));
+    repair?.completion ??
+    (latestRun === null
+      ? null
+      : admittedStageCompletion(
+          workItem.id,
+          latestRun,
+          latestEvents,
+          decisions,
+          projectArtifacts,
+          repair?.contextHash ?? repairedStageContextHash(latestEvents),
+        ));
   const conformanceEvent =
     latestRun === null
       ? null
-      : (listRunEvents(runtime, latestRun.id).findLast(
-          (event) => event.event.tag === "CONFORMANCE_PASSED" && event.event.stage === stage,
-        ) ?? null);
+      : (latestEvents.findLast((event) => event.event.tag === "CONFORMANCE_PASSED" && event.event.stage === stage) ??
+        null);
   const admission =
-    completion !== null && conformanceEvent?.event.tag === "CONFORMANCE_PASSED"
+    repair !== null
       ? {
           stage,
-          runId: latestRun!.id,
-          contextHash: conformanceEvent.event.contextHash,
-          outputArtifactRefIds: conformanceEvent.event.outputArtifactRefIds,
-          evidence: conformanceEvent.event.evidence,
+          runId: repair.runId,
+          contextHash: repair.contextHash,
+          outputArtifactRefIds: repair.completion?.artifactRefIds ?? [],
+          evidence: repair.evidence,
           feedback: null,
         }
-      : undefined;
+      : completion !== null && conformanceEvent?.event.tag === "CONFORMANCE_PASSED"
+        ? {
+            stage,
+            runId: latestRun!.id,
+            contextHash: conformanceEvent.event.contextHash,
+            outputArtifactRefIds: conformanceEvent.event.outputArtifactRefIds,
+            evidence: conformanceEvent.event.evidence,
+            feedback: null,
+          }
+        : undefined;
   // A bare CONFORMANCE_PASSED event is not admitted lifecycle authority.
   const outputs = completion === null ? [] : completion.artifactRefIds.map((id) => getArtifact(runtime, id));
   const currentV2 = workItem.schemaId.endsWith("-v2");

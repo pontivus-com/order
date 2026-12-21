@@ -59,6 +59,8 @@ import {
   ProjectManifestSchema,
   type ProjectReference,
   ProjectReferenceSchema,
+  type ReadinessRepairCommand,
+  ReadinessRepairCommandSchema,
   QaPrepareTestCopyCommandSchema,
   QaReanalysisCommandSchema,
   QaResumeCommandSchema,
@@ -548,6 +550,25 @@ export const submitStageDecision = async (
   );
   if (event.event.tag !== "STAGE_DECISION_RECORDED") {
     throw new TypeError("stage decision response is not the recorded decision");
+  }
+  return event;
+};
+
+// An authorized in-place readiness repair is a human decision, not a stage
+// decision. It selects the exact postimage bytes of the R3 advisory target;
+// no provider turn and no owning-stage rerun is performed by this transport.
+export const submitReadinessRepair = async (
+  workItemId: WorkItemId,
+  command: ReadinessRepairCommand,
+): Promise<WorkItemDecision> => {
+  const event = WorkItemDecisionSchema.parse(
+    await json(
+      `/api/work-items/${encodeURIComponent(workItemId)}/readiness-repair`,
+      mutation("POST", ReadinessRepairCommandSchema.parse(command)),
+    ),
+  );
+  if (event.event.tag !== "READINESS_REPAIR_RECORDED") {
+    throw new TypeError("readiness repair response is not the recorded repair");
   }
   return event;
 };

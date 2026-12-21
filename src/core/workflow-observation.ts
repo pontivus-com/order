@@ -32,6 +32,7 @@ import {
 } from "./lifecycle.ts";
 import {
   admittedStageCompletion,
+  repairedStageContextHash,
   currentProposedStageDecision,
   humanStageCompletionOptions,
   currentUnacceptedDraftHead,
@@ -118,7 +119,7 @@ export const deriveReachedStages = (
   workItem: WorkItem,
   runs: readonly Run[],
   events: readonly RunEvent[],
-  _artifacts: readonly ArtifactRef[],
+  artifacts: readonly ArtifactRef[],
   approvals: readonly Approval[],
   reviewEvents: readonly CandidateReviewEvent[] = [],
   decisions: readonly WorkItemDecision[] = [],
@@ -131,6 +132,10 @@ export const deriveReachedStages = (
   const reached = new Set<WorkStage>(["IDEA", workItem.stage]);
   for (const receipt of decisions) {
     if (receipt.workItemId !== workItem.id) continue;
+    if (receipt.event.tag === "READINESS_REPAIR_RECORDED") {
+      reached.add(receipt.event.owner);
+      continue;
+    }
     reached.add(receipt.event.owningStage);
     const decision = receipt.event.decision;
     reached.add(
@@ -163,8 +168,9 @@ export const deriveReachedStages = (
       reached.add("EXECUTION");
     }
   }
+  const repairContextHash = repairedStageContextHash(events);
   for (const run of runs) {
-    const completion = admittedStageCompletion(workItem.id, run, events);
+    const completion = admittedStageCompletion(workItem.id, run, events, decisions, artifacts, repairContextHash);
     if (completion !== null) reached.add(stageCompletionDestination(completion.completion));
   }
   const admittedApprovals = approvals.filter((approval) => approval.workItemId === workItem.id);

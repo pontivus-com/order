@@ -19,6 +19,7 @@ import {
   type Run,
   type RunEventPayload,
   type Sha256,
+  type WorkItemDecision,
   type WorkItemId,
   type WorkStage,
 } from "./contracts.ts";
@@ -614,6 +615,34 @@ export const currentRunRequiresProviderReplacement = (
 
 export const conformanceEventMatchesRun = (run: Run, payload: RunEventPayload): boolean =>
   payload.tag === "CONFORMANCE_PASSED" && payload.stage === run.stage && payload.contextHash === run.contextHash;
+
+/**
+ * Pure §11.2 repair conformance match. There is no provider Run and no
+ * STAGE_COMPLETED: the coordinator binds the exact human receipt, the owner,
+ * the single repaired ArtifactRef and its postimage hash, the repaired context
+ * and non-empty repair evidence. Ordinary conformance is unaffected.
+ */
+export const conformanceEventMatchesRepair = (
+  payload: RunEventPayload,
+  receipt: WorkItemDecision,
+  artifact: ArtifactRef,
+  contextHash: Sha256,
+): boolean => {
+  if (
+    payload.tag !== "CONFORMANCE_PASSED" ||
+    receipt.event.tag !== "READINESS_REPAIR_RECORDED" ||
+    payload.repairReceiptEventId !== receipt.id ||
+    payload.stage !== receipt.event.owner ||
+    payload.contextHash !== contextHash ||
+    payload.outputArtifactRefIds.length !== 1 ||
+    payload.outputArtifactRefIds[0] !== artifact.id ||
+    artifact.id !== receipt.event.artifactRefId ||
+    artifact.sha256 !== receipt.event.postimageSha256 ||
+    payload.evidence.length === 0
+  )
+    return false;
+  return true;
+};
 
 /** Pure canonical verification-gate resolution (P6 §18): one owner for the
  * manifest gate identity, consumed by the shell process boundary. */

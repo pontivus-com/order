@@ -944,7 +944,7 @@ Primary hierarchy:
 
 If a legitimate required-input request exists, the current Run interaction temporarily becomes the required current task without turning all Readiness into a chat screen.
 
-Readiness review material is read-only.
+Readiness review material is read-only, except the exact, hash-guarded human repair postimage under `GW-DOC-CANONICAL-CONTRACTS` §11.2, which targets only the artifact named by a typed R3 finding in the R3 role, creates a new ArtifactRef without an owning-stage provider rerun, and waives no review PASS or final sign-off.
 
 The ordinary Readiness primary composition is one Review. Its verdict/currentness, findings, supporting package material and review actions remain inside that Review composition; Readiness does not receive a separate `WorkbenchSurface`/`WorkbenchAttention` wrapper merely because the workflow step is current. If an exact required-input interaction is promoted to another primary interaction class, that class replaces the selected primary composition for the duration of that interaction rather than nesting around or inside Review.
 

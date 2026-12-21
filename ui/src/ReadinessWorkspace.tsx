@@ -6,6 +6,7 @@ import {
   type ArtifactRef,
   MarkdownTextSchema,
   type Run,
+  type ReadinessRepairCommand,
   type ReadinessReturnTarget,
   type RunEvent,
   type Sha256,
@@ -13,12 +14,14 @@ import {
   type WorkStage,
 } from "../../src/core/contracts.ts";
 import {
+  admittedReadinessRepairProposal,
   admittedReadinessReturnTarget,
   admittedStageCompletion,
   type StageRunInteraction,
 } from "../../src/core/stage-admission";
 import type { CurrentAttentionTag, MaterialPresentationState } from "../../src/core/workflow-observation";
 
+import { ActivityComposer } from "./ActivityComposer.tsx";
 import { StageRunMaterial } from "./ActivityWorkspace.tsx";
 import { ReadOnlyLifecycleDocumentMaterial } from "./DocumentWorkspace.tsx";
 import { EvidenceViewer } from "./EvidenceViewer.tsx";
@@ -207,6 +210,21 @@ export const ReadinessWorkspace = ({
   const readinessArtifact = matchingArtifacts.length === 1 ? matchingArtifacts[0]! : null;
   const readinessReturnTarget =
     selectedRun === null ? null : admittedReadinessReturnTarget(workItem.id, selectedRun, runEvents);
+  // One pure core selector owns the correlated target/payload match (B9). The
+  // browser only locates the RunEvent wrapper carrying that exact payload to
+  // obtain its id, then narrows to the current content encoding for the exact
+  // postimage bytes; no admission logic is repeated here.
+  const admittedRepair =
+    selectedRun === null ? null : admittedReadinessRepairProposal(workItem.id, selectedRun, runEvents);
+  const repairProposalEvent =
+    admittedRepair?.proposal.tag === "ARTIFACT_PROPOSAL_CREATED" && "content" in admittedRepair.proposal
+      ? admittedRepair.proposal
+      : null;
+  const repairProposal =
+    repairProposalEvent === null ? null : (runEvents.find((event) => event.event === repairProposalEvent) ?? null);
+  const readinessRequiredRequestEventId =
+    currentInteraction?.tag === "REQUIRED_INPUT" ? currentInteraction.requestEventId : null;
+  const readinessCanReply = selectedRun !== null && currentInteraction !== null && currentInteraction.tag !== "CLOSED";
   const readinessContentQuery = useQuery({
     queryKey: workbenchQueryKeys.artifactContent(readinessArtifact?.id ?? null),
     queryFn: () => {
@@ -614,6 +632,72 @@ export const ReadinessWorkspace = ({
     ),
   }));
 
+  // The single consent path (design §2.2): build the guard-bound command from
+  // the §2.4 source table, record the consent with requestEventId = proposal id,
+  // then submit the repair carrying that consent event id. No second chat flow.
+  const acceptRepair = async (): Promise<void> => {
+    if (
+      repairProposal === null ||
+      repairProposal === undefined ||
+      repairProposalEvent === null ||
+      readinessReturnTarget === null ||
+      selectedRun === null ||
+      (workItem.stage !== "R3" && workItem.stage !== "AWAITING_SIGNOFF")
+    ) {
+      return;
+    }
+    try {
+      const consentText = `Accept the exact repair proposal ${repairProposal.id}`;
+      const approvals = await api.listApprovals(workItem.id);
+      const decisions = await api.listWorkItemDecisions(workItem.id);
+      const runEventHistory = await api.listRunEvents(selectedRun.id, 0);
+      const command: Omit<ReadinessRepairCommand, "consentEventId"> = {
+        expectedStage: workItem.stage,
+        expectedApprovalId: approvals.at(-1)?.id ?? null,
+        expectedDecisionSequence: decisions.at(-1)?.sequence ?? 0,
+        expectedSourceSha256: workItem.sourceSha256,
+        expectedRunId: selectedRun.id,
+        expectedRunEventSequence: runEventHistory.at(-1)?.sequence ?? 0,
+        expectedPackageHash:
+          workItem.stage === "AWAITING_SIGNOFF" ? (await api.getSignoffPackage(workItem.id)).packageHash : null,
+        target: readinessReturnTarget,
+        proposalEventId: repairProposal.id,
+        markdown: repairProposalEvent.content,
+        justification: consentText,
+      };
+      const consent = await api.submitRunInput(selectedRun.id, consentText, repairProposal.id);
+      await api.submitReadinessRepair(workItem.id, { ...command, consentEventId: consent.id });
+      await onMutationRefresh();
+    } catch (error) {
+      onMutationError?.(error);
+    }
+  };
+
+  // Redo after Reject (design §2.3): dispose the proposal, then ask for a
+  // different exact correction on the SAME still-active R3 Run. No new Run and
+  // no repair submission.
+  const rejectRepair = async (): Promise<void> => {
+    if (
+      repairProposal === null ||
+      repairProposal === undefined ||
+      readinessReturnTarget === null ||
+      selectedRun === null
+    ) {
+      return;
+    }
+    try {
+      await api.rejectProposal(repairProposal.id);
+      await api.submitRunInput(
+        selectedRun.id,
+        `Propose a different exact correction for finding ${readinessReturnTarget.findingId}`,
+        null,
+      );
+      await onMutationRefresh();
+    } catch (error) {
+      onMutationError?.(error);
+    }
+  };
+
   return (
     <div className="order-review-workspace" data-testid="review-workspace">
       <WorkbenchReview
@@ -654,7 +738,59 @@ export const ReadinessWorkspace = ({
                 ) : null}
                 {outcome?.startsWith("RETURN_TO_") ? <strong>{readinessOutcomeLabel(outcome)}</strong> : null}
                 {readinessReturnTarget !== null ? <ReadinessReturnTargetNotice target={readinessReturnTarget} /> : null}
+                {repairProposal?.event.tag === "ARTIFACT_PROPOSAL_CREATED" && "content" in repairProposal.event ? (
+                  <WorkbenchNotice
+                    tone="info"
+                    title="Exact repair proposal"
+                    description={
+                      <>
+                        <code>{repairProposal.event.targetPath}</code> · proposal {repairProposal.id}. Confirm it in the
+                        reply below to authorize the repair; no other bytes are admitted.
+                        <Markdown>{repairProposal.event.content}</Markdown>
+                      </>
+                    }
+                  />
+                ) : null}
+                {repairProposalEvent !== null && selectedRun !== null && runIsActive(selectedRun) ? (
+                  <div className="order-inline-actions">
+                    <WorkbenchAction
+                      label="Accept"
+                      tone="primary"
+                      disabled={mutationsDisabled}
+                      onClick={() => {
+                        void acceptRepair();
+                      }}
+                    />
+                    <WorkbenchAction
+                      label="Reject"
+                      tone="secondary"
+                      disabled={mutationsDisabled}
+                      onClick={() => {
+                        void rejectRepair();
+                      }}
+                    />
+                  </div>
+                ) : null}
                 {reviewMaterial}
+                {readinessCanReply && selectedRun !== null ? (
+                  <ActivityComposer
+                    run={selectedRun}
+                    pending={null}
+                    focusedRequiredInputEventId={focusedRequiredInputEventId}
+                    mutationsDisabled={mutationsDisabled}
+                    draft={activityDraft}
+                    onDraftChange={onActivityDraftChange}
+                    canReply={readinessCanReply}
+                    canRebindDraft
+                    stateLabel="Reply to readiness finding"
+                    requiredRequestEventId={readinessRequiredRequestEventId}
+                    onRequiredInputFocused={onRequiredInputFocused}
+                    onSubmitted={async () => {
+                      await onMutationRefresh();
+                    }}
+                    onError={onMutationError}
+                  />
+                ) : null}
               </>
             ),
           },

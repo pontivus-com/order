@@ -6,6 +6,7 @@ import {
   type ArtifactRefId,
   type CandidateReviewEvent,
   artifactProposalMatchesAdmittedTuple,
+  type EvidenceRef,
   type ReconcileWorkItemAuthority,
   type ReconcileWorkItemSourcesCommand,
   type ResumeWorkItem,
@@ -15,6 +16,7 @@ import {
   type RunEventPayload,
   type RunId,
   type ReadinessReturnTarget,
+  type Sha256,
   type StageCompletion,
   StageCompletionSchema,
   type StageDecision,
@@ -32,9 +34,11 @@ import {
   artifactReturnOwner,
   evaluateStageCompletion,
   preSignoffResumeOwnerIsAdmitted,
+  signoffOwnerIsAdmitted,
   stageCompletionDestination,
   stageRank,
 } from "./lifecycle.ts";
+import { conformanceEventMatchesRepair } from "./governance.ts";
 import { providerTagsForRole } from "./provider-contract.ts";
 import { allowedR1CompletionsForSchema, prospectiveR1CompletionsForSchema } from "./work-item-source.ts";
 
@@ -1222,6 +1226,23 @@ export const stageRunInputRefusal = (
     return "human input is unavailable while a publication intent owns the draft";
   if (unfinishedAcceptedStageDecision(lineage) !== null) return "accepted stage conformance owns this interaction";
   const refusal = "human input is not admitted by the current STAGE interaction";
+  // Narrow §11.2 allowance: the consent for the exact admitted repair proposal
+  // is a normal HUMAN_INPUT_RECEIVED on the same R3 Run whose requestEventId is
+  // that proposal's id. This does not relax stageInputIsAdmitted, other stages,
+  // PROCESSING/CLOSED, or ordinary chat with a null requestEventId.
+  const repairProposal =
+    run.stage === "R3" &&
+    (interaction.tag === "OPEN" || interaction.tag === "REQUIRED_INPUT") &&
+    requestEventId !== null
+      ? admittedReadinessRepairProposal(run.workItemId, run, events)
+      : null;
+  if (
+    repairProposal !== null &&
+    events.some(
+      (event) => event.id === requestEventId && event.runId === run.id && event.event === repairProposal.proposal,
+    )
+  )
+    return null;
   if (!stageInputIsAdmitted(interaction, requestEventId)) return refusal;
   if (interaction.tag !== "OPEN") return null;
   const trigger = history.findLast(
@@ -1291,6 +1312,9 @@ export const stageProviderBatchRejectionCode = (
   permanentAuthorityProposalIsAdmitted: PermanentAuthorityProposalAdmission = () => false,
   admittedProposalTuples?: readonly AdmittedArtifactProposalTuple[],
   draftInput?: DraftHeadInput,
+  readinessRepairProposalIsAdmitted: (
+    proposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>,
+  ) => boolean = () => false,
 ): StageProviderBatchRejectionCode | null => {
   if (payloads.length === 0) return "EMPTY_BATCH";
   if (payloads.some((payload) => !providerTagsForRole("STAGE").includes(payload.tag))) return "ROLE_FORBIDDEN_EVENT";
@@ -1333,7 +1357,7 @@ export const stageProviderBatchRejectionCode = (
   if (proposal?.tag === "ARTIFACT_PROPOSAL_CREATED") {
     const lifecycleProposal = proposal.role === run.stage;
     const permanentAuthorityProposal = permanentAuthorityProposalIsAdmitted(proposal);
-    if (!lifecycleProposal && !permanentAuthorityProposal) {
+    if (!lifecycleProposal && !permanentAuthorityProposal && !readinessRepairProposalIsAdmitted(proposal)) {
       return "PROPOSAL_ROLE_MISMATCH";
     }
     // P6 §10/§11.1: a replacement must name the exact current unaccepted head
@@ -1505,6 +1529,9 @@ export const validateStageProviderTurn = (
   historicalDecisionEvidence: readonly RunEvent[] = [],
   admittedProposalTuples?: readonly AdmittedArtifactProposalTuple[],
   draftInput?: DraftHeadInput,
+  readinessRepairProposalIsAdmitted: (
+    proposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>,
+  ) => boolean = () => false,
 ): void => {
   if (run.role !== "STAGE" || run.status !== "RUNNING") {
     throw new TypeError("provider turn requires RUNNING STAGE Run");
@@ -1520,6 +1547,7 @@ export const validateStageProviderTurn = (
     permanentAuthorityProposalIsAdmitted,
     admittedProposalTuples,
     draftInput,
+    readinessRepairProposalIsAdmitted,
   );
   if (rejection !== null) {
     throw new TypeError(stageProviderBatchRejectionMessage(rejection));
@@ -1547,6 +1575,36 @@ export const admittedReadinessReturnTarget = (
   return proposed.event.completion.returnTarget ?? null;
 };
 
+/**
+ * The single pure selection of the exact R3 repair proposal for the admitted
+ * advisory target. Callers obtain `run` from `currentStageConformanceRun` so the
+ * proposal, target and consent all share one current R3 Run. Role, null layer,
+ * target path and exact base hash are one correlated identity; no Cartesian
+ * product and no admission-shaped logic outside this core owner.
+ */
+export const admittedReadinessRepairProposal = (
+  workItemId: WorkItemId,
+  run: Run,
+  events: readonly RunEvent[],
+): {
+  target: ReadinessReturnTarget;
+  proposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>;
+} | null => {
+  const target = admittedReadinessReturnTarget(workItemId, run, events);
+  if (target === null) return null;
+  const matched = events.find(
+    (event) =>
+      event.runId === run.id &&
+      event.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
+      event.event.role === target.role &&
+      event.event.authorityLayer === null &&
+      event.event.targetPath === target.repositoryPath &&
+      event.event.baseSha256 === target.sha256,
+  );
+  if (matched?.event.tag !== "ARTIFACT_PROPOSAL_CREATED") return null;
+  return { target, proposal: matched.event };
+};
+
 export const readinessReturnTargetIsAdmitted = (
   target: ReadinessReturnTarget,
   workItemId: WorkItem["id"],
@@ -1566,10 +1624,224 @@ export const readinessReturnTargetIsAdmitted = (
   );
 };
 
+/**
+ * Pure admission of an authorized in-place readiness repair. The WorkItem
+ * stays at its pre-signoff owner (R3 or AWAITING_SIGNOFF): no provider rerun,
+ * no signed Approval and no RETURN/READY progression is created here. Every
+ * binding is an exact identity over canonical values; the caller owns byte
+ * proof and the signed-package equality check at the daemon boundary.
+ */
+export const readinessRepairIsAdmitted = (
+  workItem: Pick<WorkItem, "id" | "schemaId" | "stage" | "status">,
+  target: ReadinessReturnTarget,
+  runs: readonly Run[],
+  events: readonly RunEvent[],
+  decisions: readonly WorkItemDecision[],
+  artifacts: readonly ArtifactRef[],
+  expectedPackageHash: Sha256 | null,
+  proposalEventId: RunEventId,
+  consentEventId: RunEventId,
+  // The exact bytes to write. Fail-closed default: an omitted postimage is
+  // never equal to proposal content, so admission requires the caller to pass
+  // the command's exact postimage. Kept as a string argument for all callers.
+  postimage: string = "",
+): boolean => {
+  // A signed WorkItem has already left pre-signoff delivery, so this stage
+  // fence is also the "no signed Approval" guard.
+  if (workItem.stage !== "R3" && workItem.stage !== "AWAITING_SIGNOFF") return false;
+  // The repaired owner is strictly upstream; R3 never repairs its own output.
+  if (target.owner === "R3") return false;
+
+  // The target and its exact proposal come from one pure core selector on the
+  // current R3 Run, never from a freshly invented or historical upstream tuple.
+  const r3Run = currentStageConformanceRun(workItem, "R3", runs, events);
+  if (r3Run === null) return false;
+  const admitted = admittedReadinessRepairProposal(workItem.id, r3Run, events);
+  if (admitted === null || canonicalJson(admitted.target) !== canonicalJson(target)) return false;
+
+  // The exact correction bytes are carried by that one R3 proposal, and the
+  // human chat reply that confirms them is the consent event. Neither may be
+  // forged: the consent names this exact proposal and the bytes to write are
+  // exactly the proposal postimage.
+  const proposal = events.find((event) => event.id === proposalEventId);
+  if (
+    proposal === undefined ||
+    proposal.runId !== r3Run.id ||
+    proposal.event !== admitted.proposal ||
+    !("content" in admitted.proposal) ||
+    admitted.proposal.content.length === 0 ||
+    postimage !== admitted.proposal.content
+  )
+    return false;
+  const consent = events.find((event) => event.id === consentEventId);
+  if (
+    consent === undefined ||
+    consent.runId !== r3Run.id ||
+    consent.event.tag !== "HUMAN_INPUT_RECEIVED" ||
+    consent.event.requestEventId !== proposalEventId ||
+    consent.sequence <= proposal.sequence
+  )
+    return false;
+
+  // Exact current bytes and identity of the target artifact.
+  const artifact = artifacts.find((member) => member.id === target.artifactRefId);
+  if (
+    artifact === undefined ||
+    artifact.workItemId !== workItem.id ||
+    artifact.role !== target.role ||
+    artifact.repositoryPath !== target.repositoryPath ||
+    artifact.sha256 !== target.sha256 ||
+    artifact.authorityLayer !== null ||
+    artifact.orderSource !== undefined
+  )
+    return false;
+
+  // No competing custody: no active Run, unresolved Save or unsettled human
+  // publication may outrank the repair receipt.
+  if (
+    runs.some(
+      (member) =>
+        member.workItemId === workItem.id && (member.status === "RUNNING" || member.status === "WAITING_FOR_INPUT"),
+    )
+  )
+    return false;
+  if (unresolvedStageSaveRequest(events) !== null) return false;
+  if (unsettledHumanStagePublications(decisions, events).length !== 0) return false;
+
+  // At sign-off the exact package identity is mandatory; before sign-off no
+  // signed package may exist. The daemon compares expectedPackageHash with the
+  // computed signed-package hash; core only owns the presence invariant.
+  if (workItem.stage === "AWAITING_SIGNOFF" && (!signoffOwnerIsAdmitted(workItem) || expectedPackageHash === null))
+    return false;
+  return true;
+};
+
+/**
+ * Pure selection of the repaired artifact for one owning upstream stage. A
+ * READINESS_REPAIR_RECORDED receipt is a human decision (never a provider
+ * assertion): it selects its exact postimage bytes, role, null layer and null
+ * Order source for its owning stage. The last matching receipt wins. The
+ * caller still proves current file bytes and compares its sequence with the
+ * last ordinary ACCEPT receipt.
+ */
+export const readinessRepairReceiptArtifact = (
+  workItem: Pick<WorkItem, "id" | "sourceSha256">,
+  owner: UpstreamReturnStage,
+  decisions: readonly WorkItemDecision[],
+  artifacts: readonly ArtifactRef[],
+): ArtifactRef | null => {
+  let selected: ArtifactRef | null = null;
+  for (const receipt of decisions) {
+    if (
+      receipt.workItemId !== workItem.id ||
+      receipt.sourceSha256 !== workItem.sourceSha256 ||
+      receipt.event.tag !== "READINESS_REPAIR_RECORDED" ||
+      receipt.event.owner !== owner
+    )
+      continue;
+    const event = receipt.event;
+    const artifact = artifacts.find((member) => member.id === event.artifactRefId);
+    if (
+      artifact === undefined ||
+      artifact.workItemId !== workItem.id ||
+      artifact.role !== owner ||
+      artifact.authorityLayer !== null ||
+      artifact.orderSource !== undefined ||
+      artifact.sha256 !== event.postimageSha256
+    ) {
+      selected = null;
+      continue;
+    }
+    selected = artifact;
+  }
+  return selected;
+};
+
+/**
+ * Repair proof carried in the existing EvidenceRef shape: the artifact id,
+ * proposal id and consent id are correlated in the evidence locator, the
+ * postimage hash is the evidence sha256. No new EvidenceRef field or DTO.
+ */
+export const repairEvidenceForReceipt = (receipt: WorkItemDecision, artifact: ArtifactRef): readonly EvidenceRef[] => {
+  if (
+    receipt.event.tag !== "READINESS_REPAIR_RECORDED" ||
+    artifact.id !== receipt.event.artifactRefId ||
+    artifact.sha256 !== receipt.event.postimageSha256
+  )
+    return [];
+  return [
+    Object.freeze({
+      relativePath: `readiness-repair/${artifact.id}/${receipt.event.proposalEventId}/${receipt.event.consentEventId}`,
+      sha256: receipt.event.postimageSha256,
+      mediaType: `application/vnd.pontivus.readiness-repair.${artifact.role}+json`,
+    }),
+  ];
+};
+
+/**
+ * Pure lookup of the repaired owning-stage contextHash from events already in
+ * hand: the §11.2 repair conformance carries it. No I/O and no new state.
+ */
+export const repairedStageContextHash = (events: readonly RunEvent[]): Sha256 | null => {
+  for (const event of events) {
+    if (event.event.tag === "CONFORMANCE_PASSED" && event.event.repairReceiptEventId != null)
+      return event.event.contextHash;
+  }
+  return null;
+};
+
+/**
+ * Pure derivation of an owning-stage completion from a §11.2 repair receipt
+ * and its cross-Run CONFORMANCE_PASSED (emitted on the R3 Run with stage=owner).
+ * No STAGE_COMPLETED event and no provider turn is required or fabricated.
+ */
+export const admittedRepairCompletion = (
+  workItemId: WorkItem["id"],
+  run: Run,
+  events: readonly RunEvent[],
+  decisions: readonly WorkItemDecision[],
+  artifacts: readonly ArtifactRef[],
+  contextHash: Sha256,
+): Extract<RunEventPayload, { tag: "STAGE_COMPLETED" }> | null => {
+  if (run.workItemId !== workItemId) return null;
+  const conformance = events.findLast(
+    (event) => event.event.tag === "CONFORMANCE_PASSED" && event.event.repairReceiptEventId != null,
+  );
+  if (conformance?.event.tag !== "CONFORMANCE_PASSED") return null;
+  const receiptId = conformance.event.repairReceiptEventId;
+  if (receiptId === null || receiptId === undefined) return null;
+  const owner = conformance.event.stage;
+  if (owner !== "R1" && owner !== "R2" && owner !== "DESIGN" && owner !== "PLAN") return null;
+  // The last human decision for that owner must be this exact repair receipt.
+  const last = decisions.findLast(
+    (receipt) =>
+      receipt.workItemId === workItemId &&
+      ((receipt.event.tag === "READINESS_REPAIR_RECORDED" && receipt.event.owner === owner) ||
+        (receipt.event.tag === "STAGE_DECISION_RECORDED" && receipt.event.owningStage === owner)),
+  );
+  if (last === undefined || last.id !== receiptId) return null;
+  const lastEvent = last.event;
+  if (lastEvent.tag !== "READINESS_REPAIR_RECORDED") return null;
+  const artifact = artifacts.find((member) => member.id === lastEvent.artifactRefId);
+  if (artifact === undefined) return null;
+  if (!conformanceEventMatchesRepair(conformance.event, last, artifact, contextHash)) return null;
+  return Object.freeze({
+    tag: "STAGE_COMPLETED" as const,
+    completion:
+      owner === "R1"
+        ? ({ stage: "R1", outcome: "CONFIRMED" } as const)
+        : ({ stage: owner, outcome: "ACCEPTED" } as const),
+    artifactRefIds: [artifact.id],
+  });
+};
+
 export const admittedStageCompletion = (
   workItemId: WorkItem["id"],
   run: Run,
   events: readonly RunEvent[],
+  decisions: readonly WorkItemDecision[] = [],
+  artifacts: readonly ArtifactRef[] = [],
+  repairedContextHash: Sha256 | null = null,
 ): Extract<RunEventPayload, { tag: "STAGE_COMPLETED" }> | null => {
   if (run.workItemId !== workItemId || run.role !== "STAGE" || run.status !== "COMPLETED") return null;
   const history = events.filter((event) => event.runId === run.id);
@@ -1591,7 +1863,9 @@ export const admittedStageCompletion = (
     conformance.event.outputArtifactRefIds.length !== 1 ||
     completion.event.artifactRefIds[0] !== conformance.event.outputArtifactRefIds[0]
   )
-    return null;
+    return decisions.length !== 0 && artifacts.length !== 0 && repairedContextHash !== null
+      ? admittedRepairCompletion(workItemId, run, events, decisions, artifacts, repairedContextHash)
+      : null;
   return completion.event;
 };
 /** A committed promotion names its conformance owner even when retained aliases
@@ -1626,8 +1900,14 @@ export const admittedTerminalR1Artifact = (
   decisions: readonly WorkItemDecision[] = [],
 ): ArtifactRef | null => {
   if (workItem.stage !== "COMPLETE") return null;
-  const human = decisions.findLast((receipt) => receipt.workItemId === workItem.id);
-  if (human?.event.owningStage === "R1" && human.event.decision.tag === "ACCEPT") {
+  const human = decisions.findLast(
+    (receipt) => receipt.workItemId === workItem.id && receipt.event.tag === "STAGE_DECISION_RECORDED",
+  );
+  if (
+    human?.event.tag === "STAGE_DECISION_RECORDED" &&
+    human.event.owningStage === "R1" &&
+    human.event.decision.tag === "ACCEPT"
+  ) {
     const accepted = human.event.decision;
     if (
       accepted.completion.stage !== "R1" ||
@@ -1658,8 +1938,9 @@ export const admittedTerminalR1Artifact = (
       ) ?? null
     );
   }
+  const repairContextHash = repairedStageContextHash(events);
   const terminal = runs.flatMap((run) => {
-    const completion = admittedStageCompletion(workItem.id, run, events);
+    const completion = admittedStageCompletion(workItem.id, run, events, decisions, artifacts, repairContextHash);
     return completion?.completion.stage === "R1" && completion.completion.outcome !== "CONFIRMED" ? [completion] : [];
   });
   if (terminal.length === 0) return null;
@@ -2136,6 +2417,7 @@ export const unsettledHumanStagePublications = (
   events: readonly RunEvent[],
 ): readonly WorkItemDecision[] =>
   decisions.filter((receipt) => {
+    if (receipt.event.tag !== "STAGE_DECISION_RECORDED") return false;
     const decision = receipt.event.decision;
     if (decision.tag !== "ACCEPT" || decision.target.tag !== "PROPOSAL") return false;
     const proposalId = decision.target.proposalEventId;
@@ -2282,8 +2564,11 @@ export const ordinaryStageStartIsAdmitted = (
   events: readonly RunEvent[] = [],
   decisions: readonly WorkItemDecision[] = [],
 ): boolean => {
-  const current = decisions.filter((decision) => decision.workItemId === workItem.id).at(-1);
-  if (current === undefined || workItem.status !== "ACTIVE") return false;
+  const current = decisions
+    .filter((decision) => decision.workItemId === workItem.id && decision.event.tag === "STAGE_DECISION_RECORDED")
+    .at(-1);
+  if (current === undefined || workItem.status !== "ACTIVE" || current.event.tag !== "STAGE_DECISION_RECORDED")
+    return false;
   const selected = current.event.decision;
   const destination =
     selected.tag === "START_RESEARCH"

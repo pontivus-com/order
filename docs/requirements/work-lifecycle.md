@@ -176,9 +176,10 @@ Human readiness actions:
 
 - `READY_FOR_SIGNOFF`;
 - explicit Return to an earlier reached authoring phase;
-- request revision of the readiness document through the established stage dialogue.
+- request revision of the readiness document through the established stage dialogue;
+- an explicit human readiness-repair decision supplying one exact UTF-8 postimage for the exact upstream artifact named by a typed R3 finding, under `GW-DOC-CANONICAL-CONTRACTS` §11.2. It registers a new owning-stage ArtifactRef and recomputes the sign-off package hash without an owning-stage provider rerun; it is not authority to author replacement requirements, design or plan, and a provider assertion is never consent.
 
-Historical readiness verdicts remain evidence. The human's selected action owns progression.
+Historical readiness verdicts remain evidence. The human's selected action owns progression. R3 does not author replacement requirement/design/plan; the §11.2 repair applies only the exact human-confirmed repair proposal for the named artifact, and no review PASS, independent validation or final sign-off is waived.
 
 ### 2.1 Canonical lifecycle state-transition model
 
@@ -254,6 +255,7 @@ The following table is exhaustive for phase changes. Preapproval human commands 
 | DESIGN | human accepts reviewed material and `ACCEPTED` | PLAN / ACTIVE |
 | PLAN | human accepts reviewed material and `ACCEPTED` | R3 / ACTIVE |
 | R3 | human selects `READY_FOR_SIGNOFF` for reviewed readiness | AWAITING_SIGNOFF / ACTIVE |
+| R3 | explicit human readiness-repair decision for the exact artifact named by a typed R3 finding (`GW-DOC-CANONICAL-CONTRACTS` §11.2) | remain R3 / ACTIVE; new owning-stage ArtifactRef, appended repair receipt and recomputed package hash; no owning-stage Run |
 | R1/R2/DESIGN/PLAN/R3 or AWAITING_SIGNOFF | explicit human Return to an earlier reached owner | selected owner / ACTIVE; affected proof invalidated |
 | any pre-signoff stage or AWAITING_SIGNOFF | source/artifact Save, reconciliation, publication or authority drift | preserve selected phase; update bytes/identity and invalidate affected proof |
 | AWAITING_SIGNOFF | inspect/read current or stale package | no transition |
@@ -320,7 +322,7 @@ An approval identifies an exact package:
 
 For source-backed work governed by `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`, sign-off also binds the exact originating WorkItem source snapshot on which the package depends. A material change to that source invalidates the approval through the same upstream-freshness mechanism before further productive execution.
 
-A material upstream, governance, project-manifest or verification-binding change invalidates the approval automatically. P6 represents the exact package through the signed PLAN/R3 ArtifactRef roots plus their persisted transitive material dependency closure; it does not duplicate every upstream artifact into Approval fields.
+A material upstream, governance, project-manifest or verification-binding change invalidates the approval automatically. P6 represents the exact package through the signed PLAN/R3 ArtifactRef roots plus their persisted transitive material dependency closure; it does not duplicate every upstream artifact into Approval fields. An admitted `GW-DOC-CANONICAL-CONTRACTS` §11.2 readiness repair likewise rebuilds the current readiness position from the new owning-stage ArtifactRef closure and recomputes the package hash; no existing Approval or historical hash is edited.
 
 ```text
 current resolved material source set/bytes

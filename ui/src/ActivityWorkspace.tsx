@@ -251,11 +251,15 @@ export const StageDecisionRegion = ({
     currentAttention !== "MUTATION_CONFLICT" &&
     returnOptions.length > 0;
 
-  const currentReceipt = recordedDecision?.event.owningStage === workItem.stage ? recordedDecision : null;
+  const currentReceipt =
+    recordedDecision?.event.tag === "STAGE_DECISION_RECORDED" && recordedDecision.event.owningStage === workItem.stage
+      ? recordedDecision
+      : null;
   const failedDecisionPersisted =
     failedDecision !== null &&
     decisions.some(
       (receipt) =>
+        receipt.event.tag === "STAGE_DECISION_RECORDED" &&
         receipt.sequence > failedDecision.expectedDecisionSequence &&
         receipt.event.owningStage === failedDecision.expectedStage &&
         canonicalJson(receipt.event.decision) === canonicalJson(failedDecision.decision),
@@ -362,7 +366,7 @@ export const StageDecisionRegion = ({
       </span>
     );
   const receiptStatus =
-    currentReceipt === null ? null : (
+    currentReceipt === null || currentReceipt.event.tag !== "STAGE_DECISION_RECORDED" ? null : (
       <WorkbenchStatus
         tone={currentReceipt.event.decision.tag === "RETURN" ? "warning" : "success"}
         label={currentReceipt.event.decision.tag === "RETURN" ? "Return recorded" : "Advance recorded"}

@@ -26,6 +26,7 @@ import {
 } from "../core/governance.ts";
 import { artifactReturnOwner, transitionWorkItem } from "../core/lifecycle.ts";
 import {
+  admittedReadinessRepairProposal,
   currentUnacceptedDraftHead,
   deriveProposalDecision,
   nextStageRunStatus,
@@ -102,6 +103,7 @@ export const admittedProposalTuples = async (
   authority: ResolvedProjectAuthority,
   project: Awaited<ReturnType<typeof loadValidatedProjectManifest>>,
   material: readonly ArtifactRef[] = [],
+  repairContext?: { run: Run; events: readonly RunEvent[] },
 ): Promise<readonly AdmittedProposalTuple[]> => {
   const tuples: AdmittedProposalTuple[] = [];
   const lifecyclePath = workItemDocumentPath(project.workItems.root, workItem.id, stage);
@@ -152,6 +154,22 @@ export const admittedProposalTuples = async (
           authorityLayer,
           targetPath,
           baseSha256,
+        }),
+      );
+    }
+  }
+  // One correlated §11.2 repair tuple for the finding-named upstream artifact
+  // on the current R3 Run. It flows from this one source into the prompt, the
+  // provider schema and shared pure admission; no context means no new tuple.
+  if (stage === "R3" && repairContext !== undefined) {
+    const repair = admittedReadinessRepairProposal(workItem.id, repairContext.run, repairContext.events);
+    if (repair !== null) {
+      tuples.push(
+        Object.freeze({
+          role: repair.target.role,
+          authorityLayer: null,
+          targetPath: repair.target.repositoryPath,
+          baseSha256: repair.target.sha256,
         }),
       );
     }
@@ -463,12 +481,14 @@ export const observeProposalAdoptionEligibility = async (
 const humanProposalAcceptance = (runtime: CoordinatorRuntime, proposal: RunEvent, run: Run): RunEventId | null => {
   const receipt = loadWorkItemDecisions(runtime.database, run.workItemId).findLast(
     (entry) =>
+      entry.event.tag === "STAGE_DECISION_RECORDED" &&
       entry.event.decision.tag === "ACCEPT" &&
       entry.event.decision.target.tag === "PROPOSAL" &&
       entry.event.decision.target.proposalEventId === proposal.id,
   );
   if (
-    receipt?.event.decision.tag !== "ACCEPT" ||
+    receipt?.event.tag !== "STAGE_DECISION_RECORDED" ||
+    receipt.event.decision.tag !== "ACCEPT" ||
     receipt.event.owningStage !== run.stage ||
     receipt.event.decision.completion.stage !== run.stage ||
     proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
@@ -769,8 +789,8 @@ export const reconcilePendingArtifactProposals = async (
       loadWorkItemDecisions(runtime.database, workItem.id),
       listRuns(runtime, workItem.id).flatMap((run) => listRunEvents(runtime, run.id)),
     )) {
-      const decision = receipt.event.decision;
-      if (decision.tag === "ACCEPT" && decision.target.tag === "PROPOSAL") {
+      const decision = receipt.event.tag === "STAGE_DECISION_RECORDED" ? receipt.event.decision : null;
+      if (decision?.tag === "ACCEPT" && decision.target.tag === "PROPOSAL") {
         const proposal = getRunEvent(runtime, decision.target.proposalEventId);
         try {
           await settleArtifactProposal(

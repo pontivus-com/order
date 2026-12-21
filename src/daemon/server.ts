@@ -37,6 +37,7 @@ import {
   RunIdSchema,
   SetWorkItemArchivedSchema,
   Sha256Schema,
+  ReadinessRepairCommandSchema,
   StageDecisionCommandSchema,
   StageDocumentInitCommandSchema,
   StartOpenCodeAccountLoginSchema,
@@ -171,6 +172,7 @@ import {
 import { connectedRepositoryStates } from "./settings-readiness.ts";
 import { sourceDiagnosticForFailure } from "./source-observation.ts";
 import { startStageRun, submitStageDecision } from "./stage.ts";
+import { submitReadinessRepairUnlocked } from "./stage-settlement.ts";
 import { observeStageAuthorityCurrentness } from "./stage-currentness.ts";
 
 const connectTokenLifetimeMillis = 60_000;
@@ -1235,6 +1237,11 @@ const routeApi = async (
           },
         );
       });
+    }
+    if (parts[3] === "readiness-repair" && parts.length === 4 && request.method === "POST") {
+      const body = await readJsonBody(request);
+      const command = await parseRequest(() => ReadinessRepairCommandSchema.parse(body));
+      return jsonResponse(await submitReadinessRepairUnlocked(runtime, workItemId, command));
     }
     if (parts[3] === "tasks" && parts.length === 4 && request.method === "GET") {
       const entries = [...url.searchParams.entries()];

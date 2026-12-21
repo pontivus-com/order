@@ -10,6 +10,8 @@ Order requires the **minimum sufficient change**.
 
 Change only the production files required to satisfy the requested feature or fix and binding architecture/governance constraints. Keep the diff deterministic and reviewable without unrelated refactoring. Prefer strict types, canonical schema validation and explicit boundary errors to compensating test infrastructure.
 
+The operator-authorized readiness-repair disposition (`GW-DOC-CANONICAL-CONTRACTS` §11.2) obeys this rule: it corrects only the exact artifact named by a typed R3 finding through existing canonical owners, creates no second specification, parallel representation or new state owner, and waives no independent review, validation or final sign-off.
+
 This is not a "fewest lines of code" contest.
 
 A smaller diff that violates architecture, hides complexity, weakens typing, skips required behavior, or makes the system harder to verify is not acceptable.

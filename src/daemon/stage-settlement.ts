@@ -9,6 +9,8 @@ import {
   type RunEvent,
   type RunEventId,
   type RunEventPayload,
+  type ReadinessRepairCommand,
+  ReadinessRepairCommandSchema,
   type RunMode,
   type StageDecisionCommand,
   type StartWorkItemRun,
@@ -24,6 +26,8 @@ import {
   currentUnacceptedDraftHead,
   durableDecisionCompletionIsAdmitted,
   nextStageRunStatus,
+  readinessRepairIsAdmitted,
+  repairEvidenceForReceipt,
   readinessReturnTargetIsAdmitted,
   unresolvedStageSaveRequest,
   stageDecisionIsAdmitted,
@@ -51,7 +55,8 @@ import {
   updateWorkItemLifecycle,
   withTransaction,
 } from "../shell/sqlite.ts";
-import { approvalClosure, validateTaskDefinitions } from "./approval-authority.ts";
+import { approvalClosure, computeSignoffPackage, validateTaskDefinitions } from "./approval-authority.ts";
+import { repairReadinessArtifact } from "./artifact-commands.ts";
 import {
   currentLifecycleArtifacts,
   currentStageCompletionArtifacts,
@@ -539,6 +544,102 @@ const stageReturnEffectsDrained = (
       (run.executionTaskId === null || !runtime.executionDrives.has(run.executionTaskId)),
   );
 
+export const submitReadinessRepairUnlocked = async (
+  runtime: CoordinatorRuntime,
+  workItemId: WorkItemId,
+  input: ReadinessRepairCommand,
+): Promise<WorkItemDecision> => {
+  const command = ReadinessRepairCommandSchema.parse(input);
+  const item = getWorkItem(runtime, workItemId);
+  if (item.stage !== command.expectedStage || item.sourceSha256 !== command.expectedSourceSha256)
+    throw new TypeError("readiness repair WorkItem owner changed");
+  // B11: the approval guard is a CAS against current state, checked before any
+  // effect. Pre-signoff R3 has no current Approval; AWAITING_SIGNOFF requires
+  // the exact current Approval identity.
+  const approval = loadCurrentApprovalForWorkItem(runtime.database, workItemId);
+  if (item.stage === "R3") {
+    if (command.expectedApprovalId !== null) throw new TypeError("pre-signoff readiness repair has no Approval owner");
+  } else if (approval === null || command.expectedApprovalId === null || approval.id !== command.expectedApprovalId) {
+    throw new TypeError("readiness repair requires the exact current Approval");
+  }
+  const decisions = loadWorkItemDecisions(runtime.database, workItemId);
+  if ((decisions.at(-1)?.sequence ?? 0) !== command.expectedDecisionSequence)
+    throw new TypeError("readiness repair decision predecessor changed");
+  const runs = listRuns(runtime, workItemId);
+  const r3Run = runs.find(
+    (run) => run.id === command.expectedRunId && run.workItemId === workItemId && run.stage === "R3",
+  );
+  if (r3Run === undefined) throw new TypeError("readiness repair Run predecessor changed");
+  const events = listRunEvents(runtime, r3Run.id);
+  if ((events.at(-1)?.sequence ?? 0) !== command.expectedRunEventSequence)
+    throw new TypeError("readiness repair event predecessor changed");
+  if (item.stage === "AWAITING_SIGNOFF") {
+    if (command.expectedPackageHash === null) throw new TypeError("readiness repair package hash required");
+    if ((await computeSignoffPackage(runtime, workItemId)).packageHash !== command.expectedPackageHash)
+      throw new TypeError("readiness repair package hash changed");
+  }
+  const artifacts = listArtifacts(runtime, workItemId);
+  if (
+    !readinessRepairIsAdmitted(
+      item,
+      command.target,
+      runs,
+      events,
+      decisions,
+      artifacts,
+      command.expectedPackageHash,
+      command.proposalEventId,
+      command.consentEventId,
+      command.markdown,
+    )
+  )
+    throw new TypeError("readiness repair is not admitted by the exact current advisory, proposal and consent");
+
+  let receipt: WorkItemDecision | null = null;
+  await repairReadinessArtifact(
+    runtime,
+    workItemId,
+    command,
+    async (next) => {
+      const repaired = await resolveStageContextState(runtime, item, command.target.owner, false, next);
+      return { contextHash: repaired.context.contextHash, artifacts: repaired.context.artifacts };
+    },
+    (next, prepared) => {
+      receipt = WorkItemDecisionSchema.parse({
+        id: newRunEventId(),
+        workItemId,
+        sequence: decisions.length + 1,
+        occurredAt: nowIsoDateTime(),
+        sourceSha256: item.sourceSha256,
+        event: {
+          tag: "READINESS_REPAIR_RECORDED",
+          findingId: command.target.findingId,
+          artifactRefId: next.id,
+          postimageSha256: next.sha256,
+          owner: command.target.owner,
+          proposalEventId: command.proposalEventId,
+          consentEventId: command.consentEventId,
+          justification: command.justification,
+        },
+      });
+      storeWorkItemDecision(runtime.database, receipt);
+      appendRunEvent(runtime, r3Run.id, {
+        tag: "CONFORMANCE_PASSED",
+        stage: command.target.owner,
+        outputArtifactRefIds: [next.id],
+        contextHash: prepared.contextHash,
+        evidence: repairEvidenceForReceipt(receipt, next),
+        repairReceiptEventId: receipt.id,
+      });
+      for (const dependency of prepared.artifacts) {
+        if (dependency.id !== next.id) storeArtifactDependency(runtime.database, next.id, dependency.id);
+      }
+    },
+  );
+  if (receipt === null) throw new TypeError("readiness repair receipt was not committed");
+  return receipt;
+};
+
 export const submitStageDecisionUnlocked = async (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
@@ -630,7 +731,14 @@ export const submitStageDecisionUnlocked = async (
         throw new TypeError("human Advance requires the exact reviewed proposal");
       reviewedProposal = proposal.event;
       const [, authority] = await resolveCurrentStageAuthority(workItem, stage);
-      const tuples = await admittedProposalTuples(workItem, stage, authority, manifest);
+      const tuples = await admittedProposalTuples(
+        workItem,
+        stage,
+        authority,
+        manifest,
+        [],
+        run === null ? undefined : { run, events },
+      );
       await verifyStageProposalApplicability(workItem, stage, authority, manifest, proposal.event, tuples);
     }
   }

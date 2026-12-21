@@ -56,7 +56,7 @@ test("LC-P05 Accept binds exact outcome target and receipt", async () => {
     expect(loadWorkItem(f.database, f.item.id)).toMatchObject({ stage: next, status: "ACTIVE" });
     expect(loadRunsForWorkItem(f.database, f.item.id)).toContainEqual(expect.objectContaining({ id: f.run.id, status: "COMPLETED" }));
     expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual([receipt]);
-    expect(receipt.event.stageRunEntry ?? false).toBe(stage !== "R3");
+    expect(receipt.event.tag === "STAGE_DECISION_RECORDED" && receipt.event.stageRunEntry === true).toBe(stage !== "R3");
     expect(ordinaryStageStartIsAdmitted(loadWorkItem(f.database, f.item.id)!, loadRunsForWorkItem(f.database, f.item.id), loadRunEvents(f.database, f.run.id), [receipt])).toBe(stage !== "R3");
     await expect(submitStageDecision(f.runtime, f.item.id, command)).rejects.toThrow();
     expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual([receipt]);

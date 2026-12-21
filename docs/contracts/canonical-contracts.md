@@ -200,7 +200,7 @@ type ArtifactRef = Readonly<{
 
 An ArtifactRef identifies a file snapshot for one WorkItem; project identity is derived from that WorkItem. It does not copy artifact content.
 
-ArtifactRef rows are immutable. A changed file produces a new ArtifactRef. Order persists an ArtifactRef only when the file snapshot participates in a durable stage output, conformance dependency, proposal/adoption, approval, or verification binding; incidental context reads remain ephemeral.
+ArtifactRef rows are immutable. A changed file produces a new ArtifactRef. Order persists an ArtifactRef only when the file snapshot participates in a durable stage output, conformance dependency, proposal/adoption, approval, or verification binding; incidental context reads remain ephemeral. A human-supplied readiness repair (§11.2) therefore registers one new owning-stage ArtifactRef for the repaired bytes; it never rewrites or rehashes an existing ArtifactRef or signed package member in place.
 
 For an adopted or inspected uncommitted pre-signoff file, `gitCommit` is null. Such an ArtifactRef may participate in pre-signoff context/conformance but cannot be used by Approval.
 
@@ -237,6 +237,8 @@ type SignoffPackage = Readonly<{
 ```
 
 `SignoffPackage` is derived from the same current R3 closure and canonical package hash used by the sign-off command. It exists only to let the operator inspect the exact baseline/hash/task records that will be submitted back as `expectedPackageHash`.
+
+After an admitted `READINESS_REPAIR_RECORDED` (§11.2), the current signing position is rebuilt from the new owning-stage ArtifactRef and its dependency closure; the §6 canonical package-hash algorithm is recomputed from that new closure and becomes the current `expectedPackageHash`. No Approval, package hash or signed ArtifactRef is edited in place: every earlier Approval and its package hash remain immutable history, and §6 freshness compares against the repaired closure. A hash displayed before the repair is stale and sign-off refetches it under §18.
 
 For signed document inspection, the exact Approval owns PLAN/R3 roots and their complete transitive material closure, without duplicate IDs; criterion membership is the exact signed task/reference member. At a preapproval authoring position there is no current Approval. EXECUTION/QA requires its exact latest Approval, including while delivery is paused; absence is inconsistent, not unsigned fallback. COMPLETE retains provenance only: current candidate completion requires VERIFIED; retained ACCEPT and historical completions keep original meaning. A current R1 terminal WorkItemDecision, or an independently proved retained R1 completion/pass, has no current Approval despite older Approval/task history. Execution-origin completion requires the exact Approval's full signed task membership and successful §7 aggregate with matching stored outcome, including all-no-op. Never infer origin from outcome, task count or historical reach. Missing/contradictory completion proof fails through the typed observation boundary. Historical membership retains every Approval independently of currentness/task count; explicit history uses exact same-WorkItem ApprovalId. Source remains separately bound by sourceSha256.
 
@@ -520,12 +522,23 @@ type WorkItemDecision = Readonly<{
   sequence: number;
   occurredAt: IsoDateTime;
   sourceSha256: Sha256;
-  event: {
-    tag: "STAGE_DECISION_RECORDED";
-    owningStage: Exclude<WorkStage, "COMPLETE">;
-    decision: HumanStageDecision;
-    stageRunEntry?: true; // present only on new preapproval decisions selecting R1/R2/DESIGN/PLAN/R3
-  };
+  event:
+    | {
+        tag: "STAGE_DECISION_RECORDED";
+        owningStage: Exclude<WorkStage, "COMPLETE">;
+        decision: HumanStageDecision;
+        stageRunEntry?: true; // present only on new preapproval decisions selecting R1/R2/DESIGN/PLAN/R3
+      }
+    | {
+        tag: "READINESS_REPAIR_RECORDED"; // §11.2; append-only human repair receipt, never provider-emittable
+        findingId: string;
+        artifactRefId: ArtifactRefId;
+        postimageSha256: Sha256;
+        proposalEventId: RunEventId; // exact R3 proposal whose postimage the human confirmed
+        consentEventId: RunEventId; // human HUMAN_INPUT_RECEIVED confirming that exact proposal
+        owner: UpstreamReturnStage; // admission requires a strictly upstream owner (R1/R2/DESIGN/PLAN), never R3
+        justification: string; // nonblank, NUL-free human repair rationale
+      };
 }>;
 
 type AgentActivityCategory =
@@ -618,6 +631,7 @@ type RunEventPayload =
       outputArtifactRefIds: readonly ArtifactRefId[];
       contextHash: Sha256;
       evidence: readonly EvidenceRef[];
+      repairReceiptEventId?: RunEventId | null; // §11.2 in-place repair receipt; null/absent for ordinary conformance
     }
   | {
       tag: "CONFORMANCE_FAILED";
@@ -746,7 +760,7 @@ Reject explicitly discards only the exact current unaccepted head, with no durab
 
 ### 11.1 WorkItem-owned human decisions and assistance history
 
-`GW-DOC-WORK-LIFECYCLE` owns human phase selection through final approval. Its exact durable carrier is `WorkItemDecision` (§10), an append-only per-WorkItem stream with contiguous positive sequence, canonical event JSON and an immutable `event_<uuid>` identity. A current human decision is persisted once in this stream, independently of whether its entitled stage Run starts. Never fabricate a Run, provider outcome or RunEvent decision to carry a human action. Published schema/template pins, old RunEvent decisions, completion/conformance events and entry links remain immutable historical evidence; they do not authorize automatic authoring progression or restart.
+`GW-DOC-WORK-LIFECYCLE` owns human phase selection through final approval. Its exact durable carrier is `WorkItemDecision` (§10), an append-only per-WorkItem stream with contiguous positive sequence, canonical event JSON and an immutable `event_<uuid>` identity. A current human decision is persisted once in this stream, independently of whether its entitled stage Run starts. Never fabricate a Run, provider outcome or RunEvent decision to carry a human action. Published schema/template pins, old RunEvent decisions, completion/conformance events and entry links remain immutable historical evidence; they do not authorize automatic authoring progression or restart. The additional human readiness-repair action is the append-only `READINESS_REPAIR_RECORDED` receipt defined in §11.2: it is human-owned, never provider-emittable, and selects a new owning-stage ArtifactRef rather than a phase or a Run.
 
 Under §18's persisted-owner/source/decision-sequence CAS and concrete effect custody, `START_RESEARCH` selects R1 and entitles its ordinary stage Run. `ACCEPT` carries the operator's typed `completion` and exact reviewed lifecycle ArtifactRef or proposal; it does not require `STAGE_OUTCOME_PROPOSED`, a live Run, OPEN interaction, model availability or a subsequent conformance turn. Prove the selected current role/path and exact reviewed bytes or exact proposal content/base proof. New CHANGE/DEFECT R1 acceptance admits only `CONFIRMED`; Investigation/Audit admit their catalog-owned terminal sets. An unrelated permanent-authority proposal still requires its separate consent. Chat, Save, a provider verdict or proposal creation alone is not human phase acceptance.
 
@@ -757,6 +771,16 @@ Commit the exact receipt and selected WorkItem phase atomically after physical e
 The ordinary stage Run is admitted only at the selected authoring phase under §§18/35.12. Its new `STAGE_STARTED.humanDecisionId` binds the exact latest WorkItem decision epoch; linked continuation preserves that epoch. A pending entry exists only for the latest current marked receipt with no consuming Run; same-phase Retry rechecks that identity and physical custody and creates at most one Run using current Project configuration. Preparation failure retains the receipt and selected phase/ACTIVE with the actual diagnostic, without a fabricated Run or failure event. Provider questions, outcomes, conformance and failures, and retained block events, affect only the Run and its evidence. Recovery from a retained provider-blocked preapproval Run without unfinished accepted custody requires a deliberate fresh same-phase attempt; it does not replay the blocked dialogue as linked Retry. Independent human Advance/Return follows its exact decision admission. Unfinished accepted custody retains its exact linked recovery law. Source/material edits invalidate dependent Run decisions/proofs while retaining the human-selected phase; they are not phase decisions or new Run requests.
 
 **Retained consent inspection.** Historical equivalent ACCEPT grouping remains derived from the unique explicit ACCEPT → matching proposal adoption request `stageDecisionEventId` → subsequent ADOPTED ArtifactRef graph, each alias's own exact typed outcome/target and same causal entry, with no intervening material invalidation. Preserve both decisions and their original Run branches; literal `continuedFromRunId` links identify the governing branch's leaf, refusing missing links, cycles, forks or competing roots. Hash equality, timestamps, attempt order and latest-Run selection never establish consent. This historical interpretation neither creates a WorkItem receipt nor dispatches old accepted conformance; new assistance requires the explicit current human epoch. Installer-converted historical bindings remain inspection-only under §35.12.
+
+### 11.2 Signed readiness repair
+
+This section is the single canonical owner of the operator-authorized **signed readiness repair** disposition. It removes the forced owning-stage provider rerun after an R3 finding by admitting one exact in-place-at-R3 human correction of the upstream artifact named by that finding. It introduces no new canonical identifier, aggregate, DTO, persistence table, event stream or parallel specification: it reuses `ArtifactRef` (§5), `WorkItemDecision` (§10/§11.1), conformance (§12), `Approval`/`SignoffPackage` (§6) and the existing guarded write owner (§§10/18/31). Other owners state only their local consequence and cite this section.
+
+**Admission.** At an R3 WorkItem with a retained typed finding naming one upstream `ArtifactRef` and its defective layer (§§10/12/31), R3 may emit exactly one repair proposal for that artifact while answering the human's chat instruction. The proposal carries the exact UTF-8 postimage; the human's chat reply confirming that exact proposal is the consent event. A provider assertion alone is never consent; only the human confirming chat event authorizes the write. R3 still does not decide replacement requirements, design or plan: it proposes only the exact correction named by the finding, and the human owns the confirmed content and its consequences. A repair is refused unless the current owner is R3, the target and base are the exact artifact named by the finding, the postimage is exact valid UTF-8 bytes distinct from the current bytes under the exact current-hash guard, the consent event follows the proposal on the same R3 Run, and effect custody is settled. The exact proposal and its derived diff are presented for review before the confirming chat reply.
+
+**Immutable carriers.** The postimage is published only through the narrow read-only exception in §§18/31 (exact command, R3 role, exact hash guard), after which Order registers one **new** `ArtifactRef` for the owning stage with the same role/path and the new hash. Signed bytes are never edited in place: historical ArtifactRefs, findings, WorkItemDecisions and Approvals remain immutable, and no signed member is rehashed. Order then appends exactly one `READINESS_REPAIR_RECORDED` in the `WorkItemDecision` stream (§11.1) with `owner`, `findingId`, the new ArtifactRef `artifactRefId`, `postimageSha256`, the exact `proposalEventId`, the human `consentEventId`, and a nonblank `justification`. The receipt selects the new owning-stage ArtifactRef for the current readiness position; it is not a phase selection, not an `ACCEPT`, and entitles no owning-stage Run. No human decision, provider turn or conformance event is fabricated by this path.
+
+**Consequence for conformance and sign-off.** Under §12 the coordinator may emit `CONFORMANCE_PASSED` for the repaired owning stage from the repair receipt and exact postimage hash without a provider turn or owning-stage rerun, with retained repair-receipt evidence; for delivery-schema v2 this repair-receipt evidence replaces captured provider feedback under this disposition, and the §12 `contextHash` binds the repaired stage context rather than a provider Run. The current `SignoffPackage` and its package hash are recomputed from the new owning-stage ArtifactRef closure under §6; no existing Approval is edited or re-signed, and any pre-repair displayed hash is stale. Final sign-off, §38 independent review and QA remain mandatory: this disposition waives no review PASS, no independent validation and no final human approval, and is operator-authorized under `GW-DOC-AGENT-OPERATING-RULES`.
 
 
 ## 12. Conformance evidence and dependency persistence
@@ -773,7 +797,7 @@ Current human progression uses §11.1, independently of AI conformance. When a s
 
 A later material authority change walks `artifactDependencies` transitively to identify stale downstream artifacts.
 
-`contextHash` on `CONFORMANCE_PASSED` must equal the Run's contextHash.
+`contextHash` on `CONFORMANCE_PASSED` must equal the Run's contextHash, except under the §11.2 signed readiness repair: where no provider Run exists, the coordinator computes `contextHash` from the repaired owning-stage context, binds the `READINESS_REPAIR_RECORDED` receipt in `CONFORMANCE_PASSED.repairReceiptEventId`, and retains the exact `artifactRefId`/`postimageSha256` proof as repair evidence. For delivery-schema v2 that repair-receipt evidence replaces captured provider feedback under this disposition. The coordinator alone emits the event; no human decision or provider turn is fabricated, and §11.2 waives no independent review or final sign-off.
 
 Conformance events are coordinator-owned. The model cannot emit them.
 
@@ -1296,7 +1320,7 @@ POST /api/work-items/:workItemId/signoff
 body { expectedPackageHash, approvedBy }
 -> Approval
 
-`GET /api/work-items/:workItemId/signoff-package` is valid only for ACTIVE/AWAITING_SIGNOFF after the human readiness decision. It proves the current exact source, R3/PLAN and resolved material, working-tree/baseline bytes, executable task structure/refs, §38.1 verification sufficiency and canonical package hash; no model CONFORMANCE_PASSED gate is required. The read performs no reconciliation, lifecycle mutation or execution authorization. Return the exact package only on proved currentness; preserve actual typed stale/precondition errors.
+`GET /api/work-items/:workItemId/signoff-package` is valid only for ACTIVE/AWAITING_SIGNOFF after the human readiness decision. It proves the current exact source, R3/PLAN and resolved material, working-tree/baseline bytes, executable task structure/refs, §38.1 verification sufficiency and canonical package hash; no model CONFORMANCE_PASSED gate is required. The read performs no reconciliation, lifecycle mutation or execution authorization. Return the exact package only on proved currentness; preserve actual typed stale/precondition errors. Under §11.2 the recompute uses the new owning-stage ArtifactRef closure after a repair; no Approval or historical package hash is edited, and any hash displayed before the repair is stale.
 
 `GET /api/work-items/:workItemId/signoff-package/artifacts?expectedPackageHash=<Sha256>` observes the prospective package, not signed Approval membership. Require exactly one parsed Sha256 query value; malformed/missing/repeated input is 400. Recompute the same ACTIVE/AWAITING_SIGNOFF package and return its persisted exact human-reviewed PLAN/R3 roots and complete material closure, unique and id-ordered, without GET-side snapshots. Prove identical WorkItem/path/role/layer/hash/baseline material; changed hash is 409/CURRENT_STATE_CONFLICT and actual stale/precondition errors retain their types. No partial closure, persistence, reconciliation or lifecycle/Approval/task effect. Exact artifact-content reads never substitute changed bytes. Browser identity binds WorkItem/package hash and discards superseded responses; Sign off independently repeats the proof. Source remains separately sourceSha256-bound; existing Approval/history contracts are unchanged.
 
@@ -2025,7 +2049,7 @@ Direct operator editing admits only the lifecycle ArtifactRef roles owned by `GW
 
 The target must be an existing regular `.md` repository file owned by the selected WorkItem and its current repository root. Direct editing is enabled only when the exact bytes decode as UTF-8 without BOM/NUL and already use LF-only line endings. A Markdown artifact that does not satisfy that text contract remains inspectable through the existing raw-content surface but is read-only; the workbench must not normalize its bytes merely by loading them into a browser textarea.
 
-R3 follows that owner's read-only boundary; stage assessment and human progression follow `GW-DOC-LIFECYCLE-CONTEXT` and `GW-DOC-WORK-LIFECYCLE`.
+R3 follows that owner's read-only boundary; stage assessment and human progression follow `GW-DOC-LIFECYCLE-CONTEXT` and `GW-DOC-WORK-LIFECYCLE`. The only narrowing is the §11.2 signed readiness repair: one exact UTF-8 repair proposal for the artifact named by a typed R3 finding, confirmed by the human's chat reply and applied under an exact current-hash guard, registering a new ArtifactRef. It is not a general editor path, does not edit signed bytes, and authorizes only that exact R3 proposal turn — never an owning-stage rerun or a provider-only decision.
 
 `GOVERNANCE`, `PROJECT_MANIFEST`, `VERIFICATION_MATERIAL`, candidate files/evidence and every other role are not directly editable through the Markdown workspace. In addition, `artifactReturnOwner(artifact)` must be the current lifecycle stage or an already-reached upstream stage. If the WorkItem has returned to an earlier stage, any historical document owned by a later stage is read-only until normal progression reaches that stage again. `IDEA` permits only WorkItem-source editing because no lifecycle artifact stage has yet been reached.
 
@@ -2047,14 +2071,14 @@ The daemon:
 8. reads/hash-verifies resulting bytes;
 9. stores a new ArtifactRef snapshot with the same role/authority layer/path and new hash;
 10. preserves the selected WorkItem phase with ACTIVE/null outcome and invalidates dependent assistance/package proof;
-11. does not fabricate `CONFORMANCE_PASSED`;
+11. does not fabricate `CONFORMANCE_PASSED` except under the §11.2 repair disposition, which binds an explicit human repair receipt and exact postimage hash, never a provider assertion;
 12. returns `ExpectedHashWriteResult { tag: "UPDATED", sha256: <new artifact hash> }`; the browser invalidates/reloads canonical ArtifactRef/WorkItem queries. A hash mismatch returns `STALE` and performs no repository write.
 
 Current invalidation, exact write/receipt custody and post-effect settlement are owned by §§10–12/18/34.5. Explicit reconciliation may register current changed bytes without selecting a phase; GET remains observational. No blind replay or rollback of the human write.
 
 #### Stage assessment of current material
 
-The stage Run entitled by the human selection receives the exact current deterministic stage document as draft material alongside the applicable governing context. Human editing does not select another phase or launch another Run. R3 material is revised through its stage Run, not direct editor Save.
+The stage Run entitled by the human selection receives the exact current deterministic stage document as draft material alongside the applicable governing context. Human editing does not select another phase or launch another Run. R3 material is revised through its stage Run, not direct editor Save, except for the exact §11.2 repair postimage admitted under the R3 role and hash guard; that repair registers a new owning-stage ArtifactRef without an owning-stage Run.
 
 The deterministic path owner and real persisted snapshots remain canonical; drafts are not higher authority and arbitrary Markdown search is forbidden. Absent documents use the explicit phase-entry/Create draft initializer in §18, independently of AI or prior conformance output.
 

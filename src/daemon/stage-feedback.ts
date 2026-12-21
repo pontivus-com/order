@@ -7,7 +7,11 @@ import {
   RunEventSchema,
   type RunId,
 } from "../core/contracts.ts";
-import { isDurableDecisionRequest } from "../core/stage-admission";
+import {
+  admittedReadinessRepairProposal,
+  isDurableDecisionRequest,
+  repairEvidenceForReceipt,
+} from "../core/stage-admission";
 import { openCodePromptId } from "../shell/opencode-turn.ts";
 import {
   instructionBindingEvidenceForRun,
@@ -15,7 +19,9 @@ import {
   resolveRetainedModelForRun,
 } from "./instruction-binding.ts";
 import { readConfirmedProviderTurnEvidence } from "./provider-invocation.ts";
+import { getArtifact } from "./authority.ts";
 import { getRunEvent, listRunEvents, listRuns } from "./run.ts";
+import { loadWorkItemDecisions } from "../shell/sqlite.ts";
 import {
   evidenceRefAtPath,
   parseStrictJson,
@@ -72,6 +78,8 @@ export const stageDecisionEvidence = (
   const chain = new Set(chainFor(current));
   const all = attempts.flatMap((run) => histories.get(run.id)!);
   const causalHistory = all.filter((event) => chain.has(event.runId));
+  const repairProposal =
+    current.stage === "R3" ? admittedReadinessRepairProposal(current.workItemId, current, all) : null;
   const index = new Map(all.map((event, position) => [event.id, position] as const));
   if (index.size !== all.length) throw new TypeError("duplicate stage feedback event identity");
   const causalIds = new Set<RunEventId>();
@@ -119,7 +127,8 @@ export const stageDecisionEvidence = (
     if (payload.tag === "HUMAN_INPUT_REQUESTED" && event.runId !== current.id && !answered.has(event.id)) {
       causalIds.add(event.id);
     } else if (payload.tag === "ARTIFACT_PROPOSAL_CREATED") {
-      if (payload.role !== current.stage && payload.role !== "GOVERNANCE") {
+      const isRepairProposal = repairProposal !== null && payload === repairProposal.proposal;
+      if (payload.role !== current.stage && payload.role !== "GOVERNANCE" && !isRepairProposal) {
         throw new TypeError("stage feedback proposal belongs to another owner");
       }
       proposals.set(event.id, event);
@@ -232,6 +241,21 @@ export const readStageConformanceFeedback = (
     throw new TypeError("upstream conformance does not identify the admitted Run");
   }
   const admitted = conformance.event;
+  if (admitted.repairReceiptEventId != null) {
+    // §11.2/§12 v2 substitution: the repair receipt evidence on this event
+    // replaces captured provider feedback. No STAGE_COMPLETED, no provider
+    // turn and no fabricated human decision is required.
+    const receipt = loadWorkItemDecisions(runtime.database, run.workItemId).find(
+      (entry) => entry.id === admitted.repairReceiptEventId && entry.event.tag === "READINESS_REPAIR_RECORDED",
+    );
+    if (receipt === undefined || receipt.event.tag !== "READINESS_REPAIR_RECORDED")
+      throw new TypeError("repair conformance lacks its exact human receipt");
+    const artifact = getArtifact(runtime, receipt.event.artifactRefId);
+    const evidence = repairEvidenceForReceipt(receipt, artifact);
+    if (evidence.length === 0 || canonicalJson(evidence) !== canonicalJson(admitted.evidence))
+      throw new TypeError("repair conformance lacks its exact repair evidence");
+    return [conformance];
+  }
   const history = listRunEvents(runtime, run.id);
   const completion = history.find((event) => event.event.tag === "STAGE_COMPLETED");
   if (completion === undefined || completion.sequence >= conformance.sequence) {

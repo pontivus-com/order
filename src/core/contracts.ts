@@ -1607,28 +1607,69 @@ export const StageDecisionCommandBodySchema = z
 export const StageDecisionCommandSchema = StageDecisionCommandBodySchema;
 export type StageDecisionCommand = Readonly<z.infer<typeof StageDecisionCommandBodySchema>>;
 
+// An authorized in-place readiness repair corrects the exact upstream artifact
+// named by the admitted R3 advisory return target without rerunning a provider
+// or promoting the WorkItem. Every field binds one current fact; no approval or
+// provider assertion is a repair consent.
+export const ReadinessRepairCommandSchema = z
+  .strictObject({
+    expectedStage: z.enum(["R3", "AWAITING_SIGNOFF"]),
+    expectedApprovalId: ApprovalIdSchema.nullable().default(null),
+    expectedDecisionSequence: z.number().int().nonnegative(),
+    expectedSourceSha256: Sha256Schema,
+    expectedRunId: RunIdSchema.nullable(),
+    expectedRunEventSequence: z.number().int().nonnegative(),
+    expectedPackageHash: Sha256Schema.nullable().default(null),
+    target: ReadinessReturnTargetSchema,
+    proposalEventId: RunEventIdSchema,
+    consentEventId: RunEventIdSchema,
+    markdown: ProposalContentSchema,
+    justification: qaText,
+  })
+  .refine(
+    (command) => command.expectedRunId !== null || command.expectedRunEventSequence === 0,
+    "a repair without a Run requires sequence zero",
+  )
+  .refine(
+    (command) => command.expectedStage !== "AWAITING_SIGNOFF" || command.expectedPackageHash !== null,
+    "AWAITING_SIGNOFF repair requires its exact signed package hash",
+  );
+export type ReadinessRepairCommand = Readonly<z.infer<typeof ReadinessRepairCommandSchema>>;
+
 export const WorkItemDecisionSchema = z.strictObject({
   id: RunEventIdSchema,
   workItemId: WorkItemIdSchema,
   sequence: z.number().int().positive(),
   occurredAt: IsoDateTimeSchema,
   sourceSha256: Sha256Schema,
-  event: z.strictObject({
-    tag: z.literal("STAGE_DECISION_RECORDED"),
-    owningStage: z.enum([
-      "IDEA",
-      "R1",
-      "R2",
-      "DESIGN",
-      "PLAN",
-      "R3",
-      "AWAITING_SIGNOFF",
-      "EXECUTION",
-      "AWAITING_ACCEPTANCE",
-    ]),
-    decision: HumanStageDecisionSchema,
-    stageRunEntry: z.literal(true).optional(),
-  }),
+  event: z.discriminatedUnion("tag", [
+    z.strictObject({
+      tag: z.literal("STAGE_DECISION_RECORDED"),
+      owningStage: z.enum([
+        "IDEA",
+        "R1",
+        "R2",
+        "DESIGN",
+        "PLAN",
+        "R3",
+        "AWAITING_SIGNOFF",
+        "EXECUTION",
+        "AWAITING_ACCEPTANCE",
+      ]),
+      decision: HumanStageDecisionSchema,
+      stageRunEntry: z.literal(true).optional(),
+    }),
+    z.strictObject({
+      tag: z.literal("READINESS_REPAIR_RECORDED"),
+      findingId: z.string().min(1),
+      artifactRefId: ArtifactRefIdSchema,
+      postimageSha256: Sha256Schema,
+      owner: UpstreamReturnStageSchema,
+      proposalEventId: RunEventIdSchema,
+      consentEventId: RunEventIdSchema,
+      justification: qaText,
+    }),
+  ]),
 });
 export type WorkItemDecision = Readonly<z.infer<typeof WorkItemDecisionSchema>>;
 
@@ -1845,6 +1886,9 @@ const RunEventPayloadBaseSchema = z.union([
     outputArtifactRefIds: z.array(ArtifactRefIdSchema).readonly(),
     contextHash: Sha256Schema,
     evidence: evidenceArray,
+    // Optional durable link to the in-place readiness repair receipt that
+    // produced the conformed output; null/absent for ordinary conformance.
+    repairReceiptEventId: RunEventIdSchema.nullable().optional(),
   }),
   z.strictObject({
     tag: z.literal("CONFORMANCE_FAILED"),

@@ -31,6 +31,7 @@ import {
   getArtifact,
   getWorkItem,
   humanAcceptedStageArtifact,
+  listArtifacts,
   resolveStageConformanceState,
   staleAuthorityOwnerForFailure,
 } from "./authority.ts";
@@ -47,7 +48,8 @@ import {
 import { recoverInterruptedExecutionRun } from "./execution-settlement.ts";
 import { reconcilePendingArtifactProposals } from "./proposal-publication.ts";
 import { settleCandidateVerification } from "./qa-settlement.ts";
-import { stopActiveProvider } from "./run.ts";
+import { listRunEvents, listRuns, stopActiveProvider } from "./run.ts";
+import { admittedRepairCompletion } from "../core/stage-admission.ts";
 import { historicalAnchor } from "./run-evidence.ts";
 import {
   type CoordinatorRuntime,
@@ -502,8 +504,34 @@ export const runCoordinatorTick = async (
     for (const workItem of loadWorkItems(runtime.database)) {
       if (!reconciliationRoots.includes(workItem.repositoryRoot) || runtime.operatorMutations.has(workItem.id))
         continue;
-      const receipt = loadWorkItemDecisions(runtime.database, workItem.id).at(-1);
-      if (receipt?.event.decision.tag !== "ACCEPT") continue;
+      const decisions = loadWorkItemDecisions(runtime.database, workItem.id);
+      const receipt = decisions.at(-1);
+      if (receipt?.event.tag === "READINESS_REPAIR_RECORDED") {
+        // A repair is a human decision, not a phase ACCEPT. Its conformance and
+        // dependency edges were committed atomically with the receipt; only an
+        // admitted repair completion may suppress a redundant re-settlement.
+        const r3 = listRuns(runtime, workItem.id).find((member) => member.stage === "R3");
+        if (r3 !== undefined) {
+          const events = listRunEvents(runtime, r3.id);
+          const conformance = events.findLast(
+            (event) => event.event.tag === "CONFORMANCE_PASSED" && event.event.repairReceiptEventId === receipt.id,
+          );
+          if (
+            conformance?.event.tag === "CONFORMANCE_PASSED" &&
+            admittedRepairCompletion(
+              workItem.id,
+              r3,
+              events,
+              decisions,
+              listArtifacts(runtime, workItem.id),
+              conformance.event.contextHash,
+            ) !== null
+          )
+            continue;
+        }
+        continue;
+      }
+      if (receipt?.event.tag !== "STAGE_DECISION_RECORDED" || receipt.event.decision.tag !== "ACCEPT") continue;
       const stage = receipt.event.decision.completion.stage;
       const artifact = humanAcceptedStageArtifact(runtime, workItem, stage);
       if (artifact === null || loadArtifactDependencyEdgesForOwners(runtime.database, [artifact.id]).length > 0)

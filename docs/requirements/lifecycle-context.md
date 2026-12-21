@@ -362,9 +362,9 @@ Depending on the work, Design may create or amend applicable P4, P5, and P6 auth
 
 **Must not decide:**
 
-- replacement requirements/design/plan on behalf of the owning stage.
+- replacement requirements/design/plan on behalf of the owning stage. R3 may emit one exact UTF-8 repair proposal for the artifact named by its typed finding; only the human chat reply confirming that exact proposal authorizes the immutable receipt and new-ArtifactRef owner in `GW-DOC-CANONICAL-CONTRACTS` §11.2. A provider assertion alone is never consent and no owning-stage Run rerun is implied.
 
-**Produces:** an advisory assessment with evidence. Historical typed verdicts remain assessment data; `GW-DOC-WORK-LIFECYCLE` owns the human readiness decision.
+**Produces:** an advisory assessment with evidence and, under §11.2, the human repair receipt bound to the repaired owning-stage ArtifactRef and postimage hash. Historical typed verdicts remain assessment data; `GW-DOC-WORK-LIFECYCLE` owns the human readiness decision.
 
 **Assessment criteria:** applicable pyramid layers are coherent, current and traceable, with implementation decisions resolved. The human's readiness action and final approval are governed by `GW-DOC-WORK-LIFECYCLE`.
 
@@ -487,7 +487,7 @@ The selected stage Run resolves applicable higher authority, assesses the artifa
 
 A lower stage may become more specific. It may not silently weaken an obligation inherited from above.
 
-Preapproval conformance is review evidence for the human; no fresh AI conformance Run or independent R3 model verdict is a phase prerequisite. Independent post-implementation V4 verification remains mandatory within signed automated delivery under `GW-DOC-VALIDATION-STANDARD`.
+Preapproval conformance is review evidence for the human; no fresh AI conformance Run or independent R3 model verdict is a phase prerequisite. Under `GW-DOC-CANONICAL-CONTRACTS` §11.2 the coordinator may emit `CONFORMANCE_PASSED` for a repaired owning stage from a human repair receipt and exact postimage hash without a provider turn; this remains review evidence for the human, not a phase gate, and waives no independent review or final sign-off. Independent post-implementation V4 verification remains mandatory within signed automated delivery under `GW-DOC-VALIDATION-STANDARD`.
 
 Stage prompts expose the applicable assessment questions and unresolved input to the human. R2 assessments cover canonical P3 ownership, scope and acceptance semantics; DESIGN assessments cover functional traceability; PLAN assessments cover task authority and executable completeness. The R3 assessment challenges that evidence independently. These content obligations do not grant a model phase authority. Exact artifact publication and immutable evidence follow `GW-DOC-CANONICAL-CONTRACTS`.
 
