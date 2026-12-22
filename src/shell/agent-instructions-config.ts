@@ -35,43 +35,6 @@ const shippedAgentInstructionsBytes = (): Uint8Array =>
 export type AgentSkillSourceRecord = CuratedSkillSourceRecord;
 export type AgentSkillLibraryCatalog = SkillLibrarySourceCatalog;
 
-/**
- * D05.7 residual competency dispositions. The two unchanged local paragraphs
- * were substantively re-authored from Order's canonical Workbench authority;
- * no upstream text, licence or provenance was copied or invented. D05.6 actual
- * method-quality qualification remains a separate final-acceptance obligation.
- */
-export const RESIDUAL_COMPETENCY_DISPOSITIONS = [
-  {
-    skillId: "ux-design",
-    competency: "UX design",
-    status: "AUTHORED_LOCALLY",
-    basis: [
-      "GW-DOC-WORKBENCH-UX-V2 §§3, 11.4A, 11.5–11.6, 11.7–11.13, 12, 13, 18, 19, 21",
-      "GW-DOC-WORKBENCH-THEME-V1",
-      "GW-DOC-TECHNICAL-ARCHITECTURE §Browser UI / §UI primitive ownership",
-      "R1 research.md UX/UI design screening; W3C WCAG 2.2 used as reference only, not copied",
-    ],
-    disposition:
-      "Original paragraph was unchanged. Re-authored from Order's own Workbench state, information-class, interaction-space, responsive and accessibility authority; R1 prior art is reference-only and no source-backed provenance is claimed.",
-  },
-  {
-    skillId: "ui-engineering",
-    competency: "UI engineering",
-    status: "AUTHORED_LOCALLY",
-    basis: [
-      "GW-DOC-TECHNICAL-ARCHITECTURE §§3, 6, 7, 17 and §UI primitive ownership",
-      "GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2 §§7–8/8.16–8.17",
-      "GW-DOC-WORKBENCH-THEME-V1 §§4/6–13",
-      "GW-DOC-WORKBENCH-UX-V2 §§18–19",
-      "GW-DOC-EXTERNAL-FACTS pinned Astryx public component/token evidence",
-      "GW-DOC-VALIDATION-STANDARD-V1",
-    ],
-    disposition:
-      "R1 screened Vercel React best practices and web-design-guidelines; the inspected guidelines fetched mutable rules at invocation and were rejected as raw execution. Re-authored from Order's canonical component/theme ownership; no upstream text or licence copied.",
-  },
-] as const;
-
 const decodeAgentLibraryBytes = (bytes: Uint8Array): string => new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 
 /** Parse the immutable catalog with the canonical schema and verify reviewed hashes. */
@@ -172,16 +135,15 @@ export const assertInstructionCatalogIntegrity = (
   candidate: IntegrityConfig,
   shipped: IntegrityConfig = parseProjectAgentInstructionsConfig(shippedAgentInstructionsBytes()),
 ): void => {
-  const baseline = new Set(shipped.skills.filter((skill) => !skill.id.startsWith("moka/")).map((skill) => skill.id));
   const shippedIds = new Set(shipped.skills.map((skill) => skill.id));
   const catalog = readAgentSkillLibrary();
   const curated = new Set(catalog.records.map((record) => record.sourceId));
   const present = new Set(candidate.skills.map((skill) => skill.id));
-  for (const id of new Set([...baseline, ...shippedIds])) {
+  for (const id of shippedIds) {
     if (!present.has(id)) throw new TypeError(`agent-instructions preserves the existing skill: ${id}`);
   }
   for (const skill of candidate.skills) {
-    if (baseline.has(skill.id)) continue;
+    if (shippedIds.has(skill.id)) continue;
     if (
       /^local\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(skill.id) &&
       skill.origin.kind === "LOCAL"
@@ -190,7 +152,7 @@ export const assertInstructionCatalogIntegrity = (
     if (!curated.has(skill.id)) {
       throw new TypeError(`agent-instructions references an unqualified skill: ${skill.id}`);
     }
-    if (!shippedIds.has(skill.id) && (skill.origin.kind !== "CURATED" || skill.origin.sourceId !== skill.id)) {
+    if (skill.origin.kind !== "CURATED" || skill.origin.sourceId !== skill.id) {
       throw new TypeError(`new curated skill requires an exact reviewed origin: ${skill.id}`);
     }
   }

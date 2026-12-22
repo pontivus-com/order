@@ -160,6 +160,20 @@ Residual competencies: the previously unchanged `ux-design` and `ui-engineering`
 
 Unresolved and not claimed here: D05.6/D02.2 matched live method-quality and efficiency qualification, rendered/installed proof, and the sources' own evaluation claims. No count-based or checksum-based competence claim is made.
 
+### 2026-12-22 source selection for the twelve discipline skills
+
+The original local definitions and the expanded versions at `acb5e587` lacked reproducible upstream procedure selection. The operator requested source-backed replacements for those twelve identities. The selection below applies the earlier screening to concrete revisions. The records in `resources/agent-skill-library.json` identify each original and supporting blob, retained notices, omissions, adaptation and effective Markdown hash.
+
+| Pinned source | Competency and selected procedure | Applicability boundary |
+|---|---|---|
+| [Superpowers](https://github.com/obra/superpowers/tree/522986dabe61efd8bee711a6ffe30df679cf6195/skills) | Research uses systematic debugging and backward tracing. Planning uses writing plans. Engineering uses test-driven development. QA uses verification before completion. | Separate investigation from implementation. The adopted methods grant no tool, test, delegation or publication rights. |
+| [Spec Kit](https://github.com/github/spec-kit/tree/b99507125d854013ce545171d85d563da5be76cc/templates/commands) | Requirements uses specification and analysis checks for ambiguous, missing, duplicate and unmeasurable obligations. | Retain Order's stage boundaries and templates. Exclude command hooks and invented defaults. |
+| [Seth Hobson's agents](https://github.com/wshobson/agents/tree/9b7e23a38c2224c4e5d04bcda73b690a529f9e97/plugins) | Architecture uses architecture patterns. Backend uses API design principles. DevOps uses deployment pipeline design and workflow review. Documentation uses architecture decision records. QC uses code review excellence. | Retain reasoning, examples and decision criteria. Framework prescriptions, deployment automation and alternate documentation trees are outside scope. |
+| [Anthropic frontend design](https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills/frontend-design) | UX uses subject-specific composition, visual critique and action language. | Apply the existing Workbench hierarchy and theme. The skill-specific Apache-2.0 terms cover this source. No text from doc-coauthoring was selected. |
+| [Vercel React best practices](https://github.com/vercel-labs/agent-skills/tree/18e8440f8e9eebe072fe1617bf19af957e942a97/skills/react-best-practices) | UI engineering uses independent requests, derived state, action handlers and stable component identity. | The source declares MIT. Apply client-side guidance in the existing Workbench. Exclude runtime guideline downloads and server framework assumptions. |
+
+The selection retains the original ten Moka identities. Source comparison and content review cover the procedures and their integration boundaries. They cannot establish quality or cost on live provider turns.
+
 ## Earlier instruction configuration, admission and evidence investigation
 
 Observed at `cb7bf7cc957bc34b871ed269a0bd0bebf3d672fd` before the instruction configuration/binding owners observed in E37–E39; use the following as historical design evidence only.

@@ -148,7 +148,7 @@ export const StageDecisionRegion = ({
   /** Already-owned compact sibling controls (Cancel/local state action) shown in the same action row. */
   footerActions?: ReactNode;
   returnOnly?: boolean;
-  /** Advisory R3 finding target; the operator still commits the Return decision. */
+  /** Advisory target only. The operator chooses and confirms the Return decision. */
   defaultReturnTo?: (typeof RETURN_TARGETS)[number] | null;
   defaultReason?: string | null;
 }>) => {
@@ -158,7 +158,8 @@ export const StageDecisionRegion = ({
   const [reason, setReason] = useState("");
   // The advisory target is a default only: operator edits win, and no state
   // synchronization effect is needed to let it arrive after mount.
-  const effectiveReturnTo: (typeof RETURN_TARGETS)[number] | "" = returnTo === "" ? (defaultReturnTo ?? "") : returnTo;
+  const effectiveReturnTo: (typeof RETURN_TARGETS)[number] | "" =
+    returnTo === "" && workItem.stage !== "AWAITING_SIGNOFF" ? (defaultReturnTo ?? "") : returnTo;
   const effectiveReason = reason === "" ? (defaultReason ?? "") : reason;
   const [regionError, setRegionError] = useState<string | null>(null);
   const [failedDecision, setFailedDecision] = useState<StageDecisionCommand | null>(null);
@@ -414,7 +415,17 @@ export const StageDecisionRegion = ({
             label="Return to an earlier step"
             testId="stage-decision-return"
             tone="secondary"
-            onClick={() => setReturnOpen((value) => !value)}
+            onClick={() => {
+              if (
+                workItem.stage === "AWAITING_SIGNOFF" &&
+                !returnOpen &&
+                returnTo === "" &&
+                defaultReturnTo != null &&
+                returnOptions.includes(defaultReturnTo)
+              )
+                setReturnTo(defaultReturnTo);
+              setReturnOpen((value) => !value);
+            }}
           />
         ) : null}
         {footerActions}
@@ -428,6 +439,13 @@ export const StageDecisionRegion = ({
             dispatch.mutate({ tag: "RETURN", returnTo: effectiveReturnTo, reason: effectiveReason.trim() });
           }}
         >
+          {workItem.stage === "AWAITING_SIGNOFF" ? (
+            <WorkbenchNotice
+              tone="warning"
+              title="Returning starts a new provider run"
+              description="Your existing documents stay in place. The selected step and later steps will need fresh review before approval."
+            />
+          ) : null}
           <Selector
             label="Return to"
             width="100%"
@@ -454,7 +472,13 @@ export const StageDecisionRegion = ({
               type="submit"
               tone="primary"
               loading={dispatch.isPending}
-              disabled={dispatch.isPending || effectiveReturnTo === "" || effectiveReason.trim().length === 0}
+              disabled={
+                !canReturn ||
+                dispatch.isPending ||
+                effectiveReturnTo === "" ||
+                !returnOptions.includes(effectiveReturnTo) ||
+                effectiveReason.trim().length === 0
+              }
             />
             <WorkbenchAction
               label="Cancel return"

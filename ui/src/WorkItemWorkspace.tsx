@@ -938,15 +938,20 @@ export const WorkItemWorkspace = ({
   const authoringBlockedReason = settledAuthoringDisabled
     ? "Document authoring is unavailable until the current workflow state is reconciled."
     : undefined;
-  const workflowMutationsDisabled =
+  const workflowMutationBlocked =
     interactionMutationsDisabled ||
     sourceSettlement !== null ||
     pendingSave !== null ||
     continuationHold !== null ||
     resumedContinuation !== null ||
     (stageAuthorityRequired && !authorityReady && proposalDecision.tag === "NONE") ||
-    (currentness.tag === "STALE" && !activeRunOwnsAuthoring) ||
     validationObservationError !== null;
+  const workflowMutationsDisabled = workflowMutationBlocked || (currentness.tag === "STALE" && !activeRunOwnsAuthoring);
+  // Return is a human stage decision with its own admission. A stale package
+  // blocks sign-off, but cannot prevent returning to a reached authoring step.
+  const returnDisabled = observingPackage
+    ? workflowMutationBlocked || sourceAuthorityRequiresReconciliation || dirty
+    : workflowMutationsDisabled;
 
   const dirtyArtifact =
     dirty && explicitMaterial?.kind === "STAGE_DOCUMENT"
@@ -1884,10 +1889,12 @@ export const WorkItemWorkspace = ({
           reachedStages={reachedStages}
           currentRunId={currentR3ReviewRun?.id ?? null}
           currentAttention={currentAttention}
-          mutationsDisabled={workflowMutationsDisabled}
+          mutationsDisabled={returnDisabled}
           onMutationRefresh={refreshWorkbenchMutation}
           onMutationError={reportMutationError}
-          defaultReturnTo={currentR3ReturnTarget?.owner ?? null}
+          defaultReturnTo={
+            observingPackage ? (staleFailure?.staleAuthorityOwner ?? null) : (currentR3ReturnTarget?.owner ?? null)
+          }
           defaultReason={currentR3ReturnReason}
         />
       </Suspense>
@@ -2130,9 +2137,11 @@ export const WorkItemWorkspace = ({
         label:
           sourceCommand !== null && sourceAuthorityRequiresReconciliation
             ? "Reconcile source authority"
-            : currentness.tag === "STALE"
-              ? `Return to ${workflowPresentation(currentness.owner).label}`
-              : "Reconcile authority",
+            : observingPackage
+              ? "Recheck approval authority"
+              : currentness.tag === "STALE"
+                ? `Return to ${workflowPresentation(currentness.owner).label}`
+                : "Reconcile authority",
         onInvoke: () => {
           reconcileAuthority.reset();
           void reconcileAuthority.mutate();

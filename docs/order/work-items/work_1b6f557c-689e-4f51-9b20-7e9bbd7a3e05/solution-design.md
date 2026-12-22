@@ -227,6 +227,8 @@ R3 and AUDIT receive independent challenge, not execution permissions; pr-tour i
 
 **Exit.** Materialize reviewed source records, actual effective content and exact seed references in existing packaged resource boundary; verify source fidelity and competency coverage above, actual table equality, exact positive/negative applicability and duplicate suppression, explicit existing-install adoption without data loss, fresh defaults and exact productive request bytes. Unproved source or competency qualification remains open, not presumed adequate. This design is not evidence that materialization or qualification has occurred.
 
+**2026-12-22 discipline selection.** Apply the [R1 selection for the twelve discipline skills](research.md#2026-12-22-source-selection-for-the-twelve-discipline-skills) to the existing discipline IDs. Each default now uses its own reviewed source record alongside the ten Moka records. Preserve the applicable upstream method and integrate the project-specific constraints at the point of use. Keep notices in the catalog and use the existing D05.3 selection and rendering path. Refresh only exact prior shipped definitions at upgrade. Keep Project overrides, user edits, retained methods and assignment scope unchanged. Actual provider performance remains subject to D05.6.
+
 ### D06 — Independent per-assignment model selection (F06)
 
 F06 uses the existing instruction configuration, method binding, provider admission and Run inspection owners. R1 E37–E40 supply the revision-bound factual basis; D05.7 owns corrected library/defaults; 13 prompt IDs and 22 assignment keys remain fixed, not the skill count.

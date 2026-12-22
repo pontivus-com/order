@@ -338,9 +338,21 @@ const readSavedAgentInstructionsBytes = (stateRoot: string): Uint8Array | null =
 
 import { parseAgentInstructionsConfig } from "./legacy-codecs.ts";
 
-// Exact v3 definitions from a76a900e, 165e6510, 4b8107d0 and e1fee074. Hash the whole
+// Exact v3 definitions from a76a900e, 165e6510, 4b8107d0, e1fee074 and acb5e587. Hash the whole
 // definition including id, name and origin so a local edit never matches by id.
 const previousShippedSkills = new Set<string>([
+  "sha256:ee663bee298944e8b25fa0c5e716728515999ee88324c1a587c8b60bbf8c7795", // research
+  "sha256:2c2e800eb015e5abc4c2fff6f4c6c83f5d0973e508c9a5424d24cde3b89aa22f", // requirements
+  "sha256:7811bccef1614142344196cb6b42cd3af9af0ef565803f9b6dee2b9a14bf64ea", // architecture
+  "sha256:4ea073a262424c0dc7bdd7369ffccbfbb2ad6c07e6e3c59793cc7d6afb7cd1d5", // planning
+  "sha256:0ce578a4a6ddc1ede74621c0b82404a1f8176aa1bc9d82319739f6543c442df2", // engineering
+  "sha256:4513a459795539329210c53375450a7a66607af2a51291fb3377d18f868d077a", // backend
+  "sha256:2bffd66ef66a4cf7d351883add42b44fd9af60656854bdb1e990329e26cbf495", // ux-design
+  "sha256:3f6a7f08c184c200fd3ebe21f9561a3a3c97625a4ab00989ee24bf59d31bcbf2", // ui-engineering
+  "sha256:daae91ccbbc15d845dd00caa5ee9584648be8b37a6c864c1198f24f76321f44b", // devops
+  "sha256:dbb1bd7b9fac4694a85fad962bb79080f56328fc60a0f977e31a95054d9d2d86", // documentation
+  "sha256:b9c05c0f4e9f9e0e10141523484abe353e17d00741568a2519e782d4ca63abf2", // qa
+  "sha256:22ec7cbc2c25be25eed50d1f76bb2e4176c501fb7565cfb2abaed982ec515ea4", // qc
   "sha256:fbfc8cfb6f37fe7dbf43b1b998ae8c394988fa990ac36ce22e9e469d3e0a2561", // research
   "sha256:775c83a5e0cb4df2e3ef3ab365ce66804f20a4b0235c8589e03c6161334731fb", // requirements
   "sha256:a884ecb3de11c3d298faa127be5d84ded2a6695d61f4550e148a71ac1157e75c", // architecture

@@ -6,7 +6,9 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
-- Expand the Workbench skills with step-by-step procedures, decision criteria, counterexamples and evidence guidance. Include the applicable supporting material from the pinned source skills and keep license notices in the source catalog. Upgrades refresh unchanged shipped definitions while preserving local edits, project overrides and historical runs.
+- Keep human Return available for a stale approval package. Distinguish rechecking authority from returning to an earlier step and show the provider-run consequence before confirmation.
+
+- Base all 22 Workbench skills on pinned upstream methods. Include the applicable procedures, worked examples and supporting material, with source and license notices kept outside agent instructions. Upgrades refresh unchanged shipped definitions while preserving local edits, project overrides and historical runs.
 
 - Require complete proof bindings for new plans. Check every required citation before accepting a review and again at QA settlement. Collect inputs used only by selected operations during planning and readiness review, verify them at sign-off and detect subsequent changes. Patch for `release/v0.6.0`.
 
