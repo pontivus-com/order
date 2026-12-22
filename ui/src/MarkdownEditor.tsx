@@ -37,6 +37,9 @@ export type MarkdownEditorProps = Readonly<{
   cancelRequest?: number;
   onPendingChange?: (pending: boolean) => void;
   externalDraftEntersEditor?: boolean;
+  /** Observation-owned custody/refresh state; gates terminal feedback on settled facts. */
+  pendingSave?: boolean;
+  mutationRefreshPending?: boolean;
 }>;
 
 type MarkdownPresentationMode = "EDIT" | "PREVIEW" | "SPLIT";
@@ -46,6 +49,11 @@ type SubmittedMutation = Readonly<{
   markdown: string;
   resultSha256: Sha256 | null;
 }>;
+
+// A custody-pending classification (§34.5) is not a "save failed" outcome;
+// retain its kind so the raw daemon diagnostic is never rendered as a final
+// workflow result.
+type SaveError = Readonly<{ message: string; custodyPending: boolean }>;
 
 type FormatAction = Readonly<{
   command: MarkdownFormatCommand;
@@ -101,6 +109,8 @@ export const MarkdownEditor = ({
   cancelRequest,
   onPendingChange,
   externalDraftEntersEditor = true,
+  pendingSave = false,
+  mutationRefreshPending = false,
 }: MarkdownEditorProps) => {
   const constrained = useWorkbenchResponsiveClass() !== "wide";
   const sourceEditorRef = useRef<MarkdownSourceEditorHandle | null>(null);
@@ -119,7 +129,7 @@ export const MarkdownEditor = ({
   const [settlementRequired, setSettlementRequired] = useState(false);
   const [submittedMutation, setSubmittedMutation] = useState<SubmittedMutation | null>(null);
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<SaveError | null>(null);
   const [editing, setEditing] = useState(externalSubmit && !readOnly);
   const editablePresentationMode = useRef<MarkdownPresentationMode>(externalSubmit ? "EDIT" : "SPLIT");
   const [presentationMode, setPresentationMode] = useState<MarkdownPresentationMode>(editablePresentationMode.current);
@@ -134,6 +144,17 @@ export const MarkdownEditor = ({
   const sourceVisible = editing && presentationMode !== "PREVIEW";
   const formattingDisabled =
     readOnly || saveDisabled || currentReadbackUnavailable || hasConflict || saving || !sourceVisible;
+
+  // Terminal feedback is admissible only after the exact submitted write and
+  // its custody/refresh observation have settled. `saving`/`inFlight` gate
+  // DISPLAY here; the mutation guard above owns admission independently.
+  const writeInFlight = saving || inFlight.current;
+  const mutationSettled =
+    !writeInFlight &&
+    !pendingSave &&
+    !mutationRefreshPending &&
+    (submittedMutation === null ||
+      (submittedMutation.resultSha256 !== null && sha256 === submittedMutation.resultSha256));
 
   // Keep the owning navigation guard in sync with the rendered dirty state
   // before the browser can act on a newly clean editor.
@@ -222,6 +243,9 @@ export const MarkdownEditor = ({
   const submitDraft = async (): Promise<void> => {
     if (inFlight.current) return;
     if (readOnly || saveDisabled || currentReadbackUnavailable || !dirty || hasConflict || saving) {
+      // No write was attempted: a stale failure must not survive a path that
+      // never reached the daemon.
+      setSaveError(null);
       if (externalSubmit) pendingCallback.current?.(false);
       return;
     }
@@ -272,9 +296,12 @@ export const MarkdownEditor = ({
       // Lane F's typed source-settlement diagnostic is the only signal that
       // locks this buffer into replay-guard state. A busy mutation guard is
       // not a conflict and does not clear the submitted replay identity.
-      if (sourceSettlementDiagnostic(error) !== null) setSettlementRequired(true);
+      const custodyPending = sourceSettlementDiagnostic(error) !== null;
+      if (custodyPending) setSettlementRequired(true);
       else if (externalSubmit || isCurrentStateConflict(error)) setSubmittedMutation(null);
-      setSaveError(error instanceof Error ? error.message : String(error));
+      // Keep the submitted buffer and its exact identity for §34.5 custody so
+      // a pending settlement is never relabelled a final document-save failure.
+      setSaveError({ message: error instanceof Error ? error.message : String(error), custodyPending });
     } finally {
       if (externalSubmit) releasePending.current = true;
       else inFlight.current = false;
@@ -450,7 +477,7 @@ export const MarkdownEditor = ({
         {dirty && !readOnly && !saveDisabled && !hasConflict && saveConsequence !== undefined ? (
           <WorkbenchNotice tone="info" title="Effect of saving" description={saveConsequence} />
         ) : null}
-        {hasConflict ? (
+        {hasConflict && !writeInFlight ? (
           <WorkbenchNotice
             tone="danger"
             title={settlementRequired ? "Source settlement required" : "Canonical document changed"}
@@ -470,7 +497,9 @@ export const MarkdownEditor = ({
             }
           />
         ) : null}
-        {saveError ? <WorkbenchNotice tone="danger" title="Document save failed" description={saveError} /> : null}
+        {saveError !== null && mutationSettled && !saveError.custodyPending ? (
+          <WorkbenchNotice tone="danger" title="Document save failed" description={saveError.message} />
+        ) : null}
       </div>
 
       <div

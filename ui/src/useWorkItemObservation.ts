@@ -1,4 +1,4 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 
 import type { Approval, WorkItem } from "../../src/core/contracts.ts";
 import { isPreSignoffStage } from "../../src/core/governance.ts";
@@ -159,6 +159,10 @@ export const useWorkItemInspectionObservation = ({
     },
     enabled: packageHash !== null,
     retry: false,
+    // A poll-driven hash change must not blank the exact closure already on
+    // screen. Retained data is presentation only; isFetching alone drives the
+    // explicit loading indicator, and a real empty state needs confirmed success.
+    placeholderData: keepPreviousData,
     refetchInterval: workItem.stage === "AWAITING_SIGNOFF" ? 2000 : false,
   });
   const approvalsQuery = useQuery({
@@ -271,8 +275,6 @@ export const useAuthorityCurrentnessObservation = ({
   runsQuery,
   currentStageObservationPending,
   authorityIdentity,
-  stageSequence,
-  currentStageStatus,
   currentApproval,
 }: Readonly<{
   workItem: WorkItem;
@@ -280,18 +282,16 @@ export const useAuthorityCurrentnessObservation = ({
   runsQuery: ReturnType<typeof useWorkItemCoreObservation>["runsQuery"];
   currentStageObservationPending: boolean;
   authorityIdentity: string | null;
+  // Poll-derived inputs stay as accepted inputs but are intentionally not part
+  // of the cache identity: a new sequence/status must not remount the single
+  // canonical observation and flash "unavailable" / "retry" or clear a real
+  // STALE_AUTHORITY. Bounded refetching below keeps the owner fresh instead.
   stageSequence: number;
   currentStageStatus: string | null;
   currentApproval: Approval | null | undefined;
 }>) =>
   useQuery({
-    queryKey: workbenchQueryKeys.authorityCurrentness(
-      workItem.id,
-      workItem.stage,
-      authorityIdentity,
-      stageSequence,
-      currentStageStatus,
-    ),
+    queryKey: workbenchQueryKeys.authorityCurrentness(workItem.id, workItem.stage, authorityIdentity),
     queryFn: () => api.observeWorkItemAuthorityCurrentness(workItem.id, workItem.stage, authorityIdentity),
     enabled:
       authorityRequired &&
@@ -299,6 +299,14 @@ export const useAuthorityCurrentnessObservation = ({
       !currentStageObservationPending &&
       (workItem.stage !== "EXECUTION" || currentApproval != null),
     retry: false,
+    // Retained data is presentation only. A key change on a genuine owner
+    // switch keeps the last observation mounted without authorizing an action;
+    // every mutation independently rechecks authority at dispatch/daemon.
+    placeholderData: keepPreviousData,
+    // Bounded recheck while enabled (the interval timer is not scheduled for a
+    // disabled query) keeps the single canonical stale owner fresh without
+    // churning on the 1s stage poll.
+    refetchInterval: 2000,
   });
 
 export const useQaProofObservation = ({
@@ -319,5 +327,10 @@ export const useQaProofObservation = ({
     },
     enabled: workItem.stage === "AWAITING_ACCEPTANCE" && currentApproval != null && currentReviewSequence !== null,
     retry: false,
+    // Keep the exact-sequence proof mounted across a poll-driven sequence change
+    // so acceptance presentation does not blank. Retained data is presentation
+    // only: the core still requires exact canonicalJson equality with the current
+    // review history before any AUTHORIZATION (see candidate-verification.ts).
+    placeholderData: keepPreviousData,
     refetchInterval: 2000,
   });

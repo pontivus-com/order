@@ -178,7 +178,7 @@ export const DocumentationGitFeedback = ({ projection }: Readonly<{ projection: 
   const blockers = projection.statusQuery.data?.blockers ?? [];
   return projection.statusQuery.isError || blockers.length > 0 || projection.commit.error ? (
     <div className="order-document-git-feedback">
-      {projection.statusQuery.isError ? (
+      {projection.statusQuery.isError && !projection.commit.isPending ? (
         <WorkbenchNotice
           tone="danger"
           title="Git state unavailable"
@@ -193,7 +193,7 @@ export const DocumentationGitFeedback = ({ projection }: Readonly<{ projection: 
           description={gitBlockerText(blocker)}
         />
       ))}
-      {projection.reviewStatus === null && projection.commit.error ? (
+      {projection.reviewStatus === null && !projection.commit.isPending && projection.commit.error ? (
         <WorkbenchNotice
           tone="danger"
           title="Documentation Git save failed"
@@ -234,7 +234,7 @@ export const DocumentationGitReview = ({ projection }: Readonly<{ projection: Do
               </li>
             ))}
           </ul>
-          {projection.commit.error === null ? null : (
+          {projection.commit.error === null || projection.commit.isPending ? null : (
             <WorkbenchNotice
               tone="danger"
               title="Documentation Git save failed"
@@ -249,7 +249,11 @@ export const DocumentationGitReview = ({ projection }: Readonly<{ projection: Do
       confirmLabel="Save documentation to Git"
       pending={projection.commit.isPending}
       onConfirm={() => {
-        if (reviewed !== null) projection.commit.mutate(reviewed);
+        if (reviewed === null) return;
+        // A fresh attempt clears the prior attempt's error; it must not be
+        // displayed as a terminal result while this write is pending.
+        projection.commit.reset();
+        projection.commit.mutate(reviewed);
       }}
     />
   );

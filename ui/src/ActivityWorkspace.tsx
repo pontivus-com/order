@@ -1,7 +1,7 @@
 import { Markdown } from "@astryxdesign/core/Markdown";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { canonicalJson } from "../../src/core/canonical.ts";
 import type {
@@ -216,6 +216,9 @@ export const StageDecisionRegion = ({
     !mutationsDisabled &&
     currentAttention !== "CONVERGING" &&
     currentAttention !== "MUTATION_CONFLICT";
+  // The key embeds the 1s-polled Run-event sequence. Retain the last successful
+  // proposal proof so the decision controls stay mounted through convergence;
+  // only the exact current sequence may authorize Advance.
   const proposalProof = useQuery({
     queryKey: workbenchQueryKeys.proposalEligibility(currentProposalId, proposalRunId, latestSequence),
     queryFn: () => {
@@ -225,12 +228,14 @@ export const StageDecisionRegion = ({
     enabled: canDecide && proposedDecision !== null && target?.tag === "PROPOSAL" && proposalRunId !== null,
     retry: false,
     refetchInterval: 1000,
+    placeholderData: keepPreviousData,
   });
   let canAccept = false;
   if (canDecide && proposedDecision !== null) {
     canAccept =
       proposedDecision.target.tag === "ARTIFACT" ||
       (proposalProof.isSuccess &&
+        !proposalProof.isPlaceholderData &&
         proposalEligibilityMatchesCreated(
           allEvents.find((event) => event.id === currentProposalId),
           proposalProof.data,
@@ -394,11 +399,12 @@ export const StageDecisionRegion = ({
             }}
           />
         )}
-        {!returnOnly && onRevise !== undefined && canDecide && proposedDecision !== null && !dispatch.isPending ? (
+        {!returnOnly && onRevise !== undefined && proposedDecision !== null && !dispatch.isPending ? (
           <WorkbenchAction
             label="Request revision"
             testId="stage-decision-revise"
             tone="secondary"
+            disabled={!canDecide}
             onClick={onRevise}
           />
         ) : null}

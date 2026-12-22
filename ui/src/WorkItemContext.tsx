@@ -483,6 +483,9 @@ export const WorkItemContext = ({
       : instructionEvidence.bindingReference !== null && instructionRunId !== null
         ? { kind: "EVIDENCE", runId: instructionRunId, relativePath: instructionEvidence.bindingReference.relativePath }
         : null;
+  // Only cold absence or a genuine error is unresolved. A 1s-polled Run-event
+  // refetch keeps its retained evidence mounted; isFetching is reserved for
+  // explicit loading indicators and must not blink the provenance state.
   const instructionPending =
     instructionRunId !== null &&
     [
@@ -490,7 +493,7 @@ export const WorkItemContext = ({
       modelSelectionQuery,
       rootBindingQuery,
       ...turnQueries,
-    ].some((query) => query.isFetching);
+    ].some((query) => query.data === undefined && (query.isPending || query.isError));
 
   const sections = [
     <WorkbenchSection

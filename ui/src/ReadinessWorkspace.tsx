@@ -1,5 +1,5 @@
 import { Markdown } from "@astryxdesign/core/Markdown";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
 import {
@@ -341,6 +341,9 @@ export const ReadinessWorkspace = ({
     workItem.stage === "AWAITING_SIGNOFF" && prospectivePackageQuery.isSuccess
       ? prospectivePackageQuery.data.packageHash
       : null;
+  // The closure keys follow the polled package hash / Approval id. Keep the
+  // last successful exact closure mounted for presentation while the next one
+  // resolves; no action is authorized from this retained membership.
   const prospectiveClosureQuery = useQuery({
     queryKey: workbenchQueryKeys.signoffPackageArtifacts(workItem.id, prospectiveHash),
     queryFn: () => {
@@ -349,6 +352,7 @@ export const ReadinessWorkspace = ({
     },
     enabled: readinessArtifact !== null && prospectiveHash !== null,
     retry: false,
+    placeholderData: keepPreviousData,
   });
   const approvalHistoryQuery = useQuery({
     queryKey: workbenchQueryKeys.approvals(workItem.id),
@@ -369,6 +373,7 @@ export const ReadinessWorkspace = ({
     },
     enabled: matchingApproval !== null,
     retry: false,
+    placeholderData: keepPreviousData,
   });
   // The prospective hash belongs only to the latest R3 attempt at the
   // current sign-off stage. Earlier selected attempts use their exact signed
@@ -393,12 +398,16 @@ export const ReadinessWorkspace = ({
         : matchingApproval !== null && signedClosureQuery.isSuccess
           ? exactReadinessPackageDocuments(readinessArtifact, signedClosureQuery.data)
           : null;
+  // Only cold absence shows the settling text. A background refetch keeps the
+  // last exact closure mounted, and a settled terminal error leaves the
+  // unavailable state rather than a perpetual loading indicator.
   const packagePending =
     readinessArtifact !== null &&
-    (approvalHistoryQuery.isFetching ||
+    ((approvalHistoryQuery.data === undefined && approvalHistoryQuery.isPending) ||
       (currentProspectiveReview
-        ? prospectivePackageQuery.isFetching || (prospectiveHash !== null && prospectiveClosureQuery.isFetching)
-        : matchingApproval !== null && signedClosureQuery.isFetching));
+        ? (prospectivePackageQuery.data === undefined && prospectivePackageQuery.isPending) ||
+          (prospectiveHash !== null && prospectiveClosureQuery.data === undefined && prospectiveClosureQuery.isPending)
+        : matchingApproval !== null && signedClosureQuery.data === undefined && signedClosureQuery.isPending));
 
   const selectedSupportingArtifact =
     material.kind === "SUPPORTING_DOCUMENT"

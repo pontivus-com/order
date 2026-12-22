@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Root out remaining Workbench flicker and premature save errors: polling-churned queries retain last successful data for presentation while actions still recheck exact sequence and daemon authority; one canonical stale owner drives the approval blockage; Markdown save errors are dispatched only after custody settles. Release impact: patch; target: `release/v0.6.0`.
+
 - Stop Workbench content from appearing and disappearing on background refetch intervals: loaded package documents, task counts and execution controls now stay mounted across polling, with `isFetching` used only for explicit loading indicators. Release impact: patch; target: `release/v0.6.0`.
 
 - Complete R3 readiness from the recorded human ACCEPT decision when no provider conformance completion exists, without fabricating RunEvents; surface repository documentation Git status and actions in the Workbench. Release impact: minor; target: `release/v0.6.0`.

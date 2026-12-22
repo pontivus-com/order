@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Run, WorkItem } from "../../src/core/contracts.ts";
 
 import {
@@ -154,6 +154,9 @@ export const ProposalReview = ({
   // Authoritative, read-only pending-adoption proof. Raw target inspection is
   // never publication eligibility; the browser does not interpret the patch to
   // grant authority.
+  // The key embeds the 1s-polled Run-event sequence. Keep the last successful
+  // observation mounted while the exact next sequence is in flight so the
+  // refusal surface and controls do not flash on every poll.
   const eligibilityQuery = useQuery({
     queryKey: workbenchQueryKeys.proposalEligibility(selection.eventId, currentRunId, expectedSequence),
     queryFn: () => {
@@ -163,17 +166,20 @@ export const ProposalReview = ({
     enabled: proposal !== null && decisionOpen && !mutationsDisabled,
     retry: false,
     refetchInterval: 1000,
+    placeholderData: keepPreviousData,
   });
-  // Retained matching data stays inspectable, but a failed or superseded
-  // current observation can never authorize Adopt. The proof must be bound to
-  // the exact proposal id and Run sequence of this selection; late responses
-  // for another key cannot supply it.
+  // Retained matching data stays inspectable, but it can never authorize Adopt:
+  // only the response observed for the exact proposal id and Run sequence does.
+  // Placeholder data keeps the refusal mounted; cold absence or a genuine
+  // error with no retained observation is the only pending state.
   const observedProof = eligibilityQuery.data;
   const proofBound = proposalEligibilityMatchesCreated(proposalEvent, observedProof);
   const eligibilityProof =
-    eligibilityQuery.isSuccess && proofBound && observedProof !== undefined ? observedProof : null;
+    eligibilityQuery.isSuccess && !eligibilityQuery.isPlaceholderData && proofBound && observedProof !== undefined
+      ? observedProof
+      : null;
   const adoptRefusal =
-    !decisionOpen || eligibilityProof !== null || eligibilityQuery.isPending
+    !decisionOpen || eligibilityProof !== null || (eligibilityQuery.data === undefined && eligibilityQuery.isPending)
       ? null
       : eligibilityRefusal(eligibilityQuery.error, !eligibilityQuery.isError);
   const refreshFailures = retainedRefreshFailureCount(eventsQuery, targetQuery, eligibilityQuery);

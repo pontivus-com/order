@@ -93,6 +93,8 @@ export const SourceDocumentMaterial = ({
   onDirtyChange,
   onContextDocumentChange,
   onMutationError,
+  pendingSave = false,
+  mutationRefreshPending = false,
 }: Readonly<{
   workItem: WorkItem;
   sourceQuery: ReturnType<typeof useWorkItemCoreObservation>["sourceQuery"];
@@ -103,7 +105,10 @@ export const SourceDocumentMaterial = ({
   authoringBlockedReason?: string;
   onDirtyChange: (dirty: boolean) => void;
   onContextDocumentChange: (path: string | null, sha256: Sha256 | null, artifactId?: ArtifactRef["id"] | null) => void;
-  onMutationError?: (error: unknown) => void;
+  onMutationError?: (error: unknown, settled?: boolean) => void;
+  /** Observation owner supplies custody/refresh state so a failed read is not shown as terminal mid-write. */
+  pendingSave?: boolean;
+  mutationRefreshPending?: boolean;
 }>) => {
   const queryClient = useQueryClient();
   const [dirty, setDirty] = useState(false);
@@ -145,6 +150,10 @@ export const SourceDocumentMaterial = ({
     queryFn: api.listWorkItemSchemas,
   });
   const selectedRepositoryPath = sourceQuery.data?.path ?? workItem.sourcePath;
+  // A failed observation is a status, not a final outcome, while an admitted
+  // write or custody reconciliation is still in flight. Defer the terminal
+  // error surface until the re-read settles (P3 presents admitted facts only).
+  const writeUnsettled = pendingSave || mutationRefreshPending || sourceQuery.isFetching;
   useEffect(() => {
     onContextDocumentChange(selectedRepositoryPath, sourceQuery.data?.sha256 ?? null);
   }, [sourceQuery.data?.sha256, onContextDocumentChange, selectedRepositoryPath]);
@@ -158,6 +167,13 @@ export const SourceDocumentMaterial = ({
   }
 
   if (sourceQuery.data === undefined) {
+    if (writeUnsettled) {
+      return (
+        <div className="order-document-material" data-testid="source-document-material">
+          <WorkbenchState kind="loading" title="Refreshing Work request…" />
+        </div>
+      );
+    }
     return (
       <div className="order-document-material" data-testid="source-document-material">
         <WorkbenchState
@@ -229,7 +245,7 @@ export const SourceDocumentMaterial = ({
         }}
         content={
           <>
-            {sourceQuery.isError ? (
+            {sourceQuery.isError && !writeUnsettled ? (
               <WorkbenchNotice
                 tone="warning"
                 title="Current Work request read unavailable"
@@ -258,6 +274,8 @@ export const SourceDocumentMaterial = ({
               }
               saveDisabled={mutationsDisabled || sourceQuery.isError}
               currentReadbackUnavailable={sourceQuery.isError}
+              pendingSave={pendingSave}
+              mutationRefreshPending={mutationRefreshPending}
               saveConsequence={
                 workItem.stage === "IDEA"
                   ? undefined
@@ -271,6 +289,8 @@ export const SourceDocumentMaterial = ({
                 // A new save supersedes any prior success feedback immediately;
                 // stale/conflict/blocker/error material stays in its own owner.
                 clearAcceptedSaveToast();
+                let failed = false;
+                let failure: unknown;
                 try {
                   const result =
                     settledWriteFence === null
@@ -286,11 +306,16 @@ export const SourceDocumentMaterial = ({
                   if (result.tag === "UPDATED") showAcceptedSaveToast();
                   return result;
                 } catch (error) {
-                  onMutationError?.(error);
-                  throw error;
+                  failed = true;
+                  failure = error;
                 } finally {
+                  // Interpret a classified failure only after the canonical
+                  // re-read settles; a SOURCE_SETTLEMENT_REQUIRED is still
+                  // PENDING custody, not a final workflow outcome (§10/§34.5).
                   await invalidateWorkbenchMutation(queryClient, workItem.id);
+                  if (failed) onMutationError?.(failure, true);
                 }
+                throw failure;
               }}
             />
             {sourceReadOnly ? null : <DocumentationGitFeedback projection={git} />}
@@ -328,6 +353,8 @@ export const LifecycleDocumentMaterial = ({
   onContextDocumentChange,
   onMutationError,
   embeddedReadOnly = false,
+  pendingSave = false,
+  mutationRefreshPending = false,
 }: Readonly<{
   workItem: WorkItem;
   artifact: ArtifactRef;
@@ -340,7 +367,10 @@ export const LifecycleDocumentMaterial = ({
   onDirtyChange: (dirty: boolean) => void;
   onOpenArtifactEvidence: (artifactId: ArtifactRef["id"]) => void;
   onContextDocumentChange: (path: string | null, sha256: Sha256 | null, artifactId?: ArtifactRef["id"] | null) => void;
-  onMutationError?: (error: unknown) => void;
+  onMutationError?: (error: unknown, settled?: boolean) => void;
+  /** Observation owner supplies custody/refresh state so a failed read is not shown as terminal mid-write. */
+  pendingSave?: boolean;
+  mutationRefreshPending?: boolean;
 }>) => {
   const queryClient = useQueryClient();
   const [dirty, setDirty] = useState(false);
@@ -387,6 +417,14 @@ export const LifecycleDocumentMaterial = ({
   }
 
   if (document === null && contentQuery.isError) {
+    // Defer the terminal error until an in-flight write/custody refresh settles.
+    if (pendingSave || mutationRefreshPending || contentQuery.isFetching) {
+      return (
+        <div className="order-document-material" data-testid="lifecycle-document-material">
+          <WorkbenchState kind="loading" title="Refreshing lifecycle document…" />
+        </div>
+      );
+    }
     return (
       <div className="order-document-material" data-testid="lifecycle-document-material">
         <WorkbenchState
@@ -473,6 +511,8 @@ export const LifecycleDocumentMaterial = ({
           readOnly={artifactReadOnly}
           saveDisabled={mutationsDisabled || retainingDirtyDocument}
           currentReadbackUnavailable={retainingDirtyDocument}
+          pendingSave={pendingSave}
+          mutationRefreshPending={mutationRefreshPending}
           saveConsequence={
             "Saving a changed document returns workflow ownership to " +
             workflowPresentation(artifactReturnOwner(selectedArtifact)).label +
@@ -483,6 +523,8 @@ export const LifecycleDocumentMaterial = ({
             onDirtyChange(value);
           }}
           onSave={async (expectedSha256, value) => {
+            let failed = false;
+            let failure: unknown;
             try {
               return await api.saveArtifactContent(selectedArtifact.id, {
                 expectedSha256,
@@ -490,11 +532,15 @@ export const LifecycleDocumentMaterial = ({
                 ...(settledWriteFence ?? {}),
               });
             } catch (error) {
-              onMutationError?.(error);
-              throw error;
+              failed = true;
+              failure = error;
             } finally {
+              // Dispatch only after the canonical re-read settles so custody
+              // diagnostic/workflow conflict state is set against observed facts.
               await invalidateWorkbenchMutation(queryClient, workItem.id);
+              if (failed) onMutationError?.(failure, true);
             }
+            throw failure;
           }}
         />
         {artifactReadOnly ? null : <DocumentationGitFeedback projection={git} />}

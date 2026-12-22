@@ -1,5 +1,5 @@
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { deriveAcceptanceDecision, reconstructCandidateRounds } from "../../src/core/candidate-verification";
@@ -159,7 +159,6 @@ export const WorkItemWorkspace = ({
   workItem,
   schemas,
   selectedWorkItemUpdatedAt,
-  selectedWorkItemError,
   contextOpen,
   onContextOpenChange,
   contextContent,
@@ -418,11 +417,34 @@ export const WorkItemWorkspace = ({
         },
         enabled: run !== null && history?.isSuccess === true && tasksQuery.isSuccess,
         retry: false,
+        // The run-event sequence polled at 1s changes this key. Retain the last
+        // successful observation for presentation while the exact sequence is
+        // refetched; dispatch still rechecks admission in the mutationFn/daemon.
+        placeholderData: keepPreviousData,
       };
     }),
   });
+  // Retain the last fresh success per exact task/run identity. The 1s
+  // run-event sequence churns the key; a retained observation is for labels and
+  // presentation only. Dispatch is still rechecked in mutationFn and the daemon.
+  const confirmedActionObservations = useRef<Map<string, (typeof runningActionQueries)[number]>>(new Map());
   const runningActionObservations = new Map(
-    currentRunningTasks.map((task, index) => [task.id, runningActionQueries[index]!] as const),
+    currentRunningTasks.map((task, index) => {
+      const query = runningActionQueries[index]!;
+      const runId = executionTaskRuns(task.id, runs).at(-1)?.id ?? null;
+      const identity = `${task.id}:${runId ?? "none"}`;
+      const fresh = query.isSuccess && !query.isPlaceholderData;
+      if (fresh) confirmedActionObservations.current.set(identity, query);
+      const retained = confirmedActionObservations.current.get(identity);
+      return [task.id, fresh || query.isError || retained === undefined ? query : retained] as const;
+    }),
+  );
+  // Ownership presentation is keyed to the observed task identity, not to a
+  // raw isSuccess that a new sequence key would momentarily reset.
+  const confirmedRunningTaskIds = new Set(
+    [...runningActionObservations].flatMap(([taskId, observation]) =>
+      observation.data?.id === taskId ? [taskId] : [],
+    ),
   );
   const workflow = workflowPresentation(workItem.stage);
   const selectedWorkflow = workflowPresentation(selectedStep);
@@ -562,7 +584,10 @@ export const WorkItemWorkspace = ({
       (approval, index) => !reviewedApprovalIds.has(approval.id) || qaHistories[index]?.isSuccess === true,
     ) &&
     stageEntryProjectionReady(runs, allRunEvents, qaApprovals, allReviewEvents);
-  const reachedStages = reachedHistoryReady
+  const retainedReachedStages = useRef<ReadonlySet<WorkItem["stage"]>>(
+    new Set<WorkItem["stage"]>(["IDEA", workItem.stage]),
+  );
+  const observedReachedStages = reachedHistoryReady
     ? deriveReachedStages(
         workItem,
         runs,
@@ -573,7 +598,14 @@ export const WorkItemWorkspace = ({
         decisions,
         signedArtifacts,
       )
-    : new Set<WorkItem["stage"]>(["IDEA", workItem.stage]);
+    : retainedReachedStages.current;
+  const reachedStages = observedReachedStages;
+  // A newly mounted Run/Approval query is pending for one poll. Keep the last
+  // coherent reached-stage set mounted so historical steps do not collapse to
+  // "has not been reached" while the new history settles.
+  useEffect(() => {
+    if (reachedHistoryReady) retainedReachedStages.current = observedReachedStages;
+  }, [observedReachedStages, reachedHistoryReady]);
   const currentStageMaterialRole = workItem.stage === "AWAITING_SIGNOFF" ? "R3" : workItem.stage;
   const currentStageArtifactRefId =
     currentLifecycleOutput(workItem.id, currentStageMaterialRole, artifacts)?.id ?? null;
@@ -632,20 +664,25 @@ export const WorkItemWorkspace = ({
     : null;
   const observedStaleOwner = authorityError?.code === "STALE_AUTHORITY" ? authorityError.staleAuthorityOwner : null;
   const stageContinuationRequired = stageAuthorityRequired && authorityError?.code === "STAGE_CONTINUATION_REQUIRED";
+  // One canonical authority-stale owner for this stage. The two observations
+  // are disjoint: authority currentness is not required at AWAITING_SIGNOFF,
+  // where the exact package GET is the only STALE_AUTHORITY producer.
+  const authorityStaleOwner = workItem.stage === "AWAITING_SIGNOFF" ? packageStaleOwner : observedStaleOwner;
   // A linked session replacement is normal productive handoff, not a current
   // failure. The daemon admits the successor internally; observations only
   // continue to report processing while that converges.
   const authorityReady = !authorityRequired || authorityCurrentnessQuery.isSuccess || stageContinuationRequired;
-  const authorityRecoveryReady = authorityReady || observedStaleOwner !== null;
+  const authorityRecoveryReady = authorityReady || authorityStaleOwner !== null;
   const authorityObservationFailed =
-    authorityRequired && authorityCurrentnessQuery.isError && !stageContinuationRequired && observedStaleOwner === null;
+    authorityRequired &&
+    authorityCurrentnessQuery.isError &&
+    !stageContinuationRequired &&
+    authorityStaleOwner === null;
   const changedAuthorityOwners = sourceAuthorityRequiresReconciliation
     ? (["R1"] as const)
-    : observedStaleOwner !== null
-      ? [observedStaleOwner]
-      : packageStaleOwner === null
-        ? []
-        : [packageStaleOwner];
+    : authorityStaleOwner === null
+      ? []
+      : [authorityStaleOwner];
   const currentness = normalizeMaterialCurrentness(changedAuthorityOwners.length === 0, changedAuthorityOwners);
   const executionOwner = deriveExecutionOwner(currentExecutionTasks, runs);
   const currentExecutionObservationRequired = workItem.stage === "EXECUTION";
@@ -675,14 +712,6 @@ export const WorkItemWorkspace = ({
     }
   }
   const recovery = deriveRecoveryDisposition(workItem, runs, currentness, allRunEvents);
-  const currentStageEventsError =
-    currentStageRun === null
-      ? null
-      : runs.reduce<unknown>(
-          (error, run, index) =>
-            error ?? (run.id === currentStageRun.id ? (runEventQueries[index]?.error ?? null) : null),
-          null,
-        );
   const currentExecutionEventsError =
     workItem.stage !== "EXECUTION"
       ? null
@@ -706,26 +735,6 @@ export const WorkItemWorkspace = ({
     executionEventsPending ||
     currentStageObservationPending ||
     (workItem.stage === "AWAITING_SIGNOFF" && signoffPackageQuery.isPending);
-  const currentObservationError =
-    selectedWorkItemError ??
-    runsQuery.error ??
-    artifactsQuery.error ??
-    sourceQuery.error ??
-    diagnosticsQuery.error ??
-    currentStageEventsError ??
-    stageObservationError ??
-    (stageAuthorityRequired &&
-    !sourceAuthorityRequiresReconciliation &&
-    !stageContinuationRequired &&
-    observedStaleOwner === null
-      ? authorityCurrentnessQuery.error
-      : null) ??
-    currentExecutionEventsError ??
-    validationObservationError ??
-    (workItem.stage === "EXECUTION" || workItem.stage === "AWAITING_ACCEPTANCE" || workItem.stage === "COMPLETE"
-      ? (tasksQuery.error ?? currentApprovalQuery.error ?? signedArtifactsQuery.error)
-      : null) ??
-    (workItem.stage === "AWAITING_SIGNOFF" && packageStaleOwner === null ? observedPackageError : null);
   const currentReviewSequence = currentReviewHistory.at(-1)?.sequence ?? null;
   const qaProofQuery = useQaProofObservation({ workItem, currentApproval, currentReviewSequence });
   const acceptanceDiagnostic = api.isOrderHttpRequestFailure(qaProofQuery.error) ? qaProofQuery.error.orderError : null;
@@ -822,9 +831,7 @@ export const WorkItemWorkspace = ({
     currentness,
     executionOwner,
     automaticWorkActive: currentRunningTasks.some(
-      (task) =>
-        executionTaskRuns(task.id, runs).some(runIsActive) &&
-        runningActionObservations.get(task.id)?.isSuccess === true,
+      (task) => executionTaskRuns(task.id, runs).some(runIsActive) && confirmedRunningTaskIds.has(task.id),
     ),
     ordinaryActionAvailable: preSignoff.has(workItem.stage)
       ? ordinaryStageStartIsAdmitted(workItem, runs, allRunEvents, decisions)
@@ -1108,21 +1115,43 @@ export const WorkItemWorkspace = ({
     setUnavailableEventDetail(null);
   }, [workItem.id, selectedStep]);
 
+  // The retained observation's leading fields are the exact submitted request's
+  // work-item identity. A post-invalidation refetch timestamp alone must not
+  // release a settled Save conflict while that identity is unchanged.
+  const retainedConflictIdentity = mutationConflictObservation.current?.split(":").slice(0, 5).join(":") ?? null;
+  const currentConflictIdentity = [
+    workItem.id,
+    workItem.stage,
+    workItem.status,
+    workItem.outcome ?? "",
+    workItem.sourceSha256,
+  ].join(":");
   useEffect(() => {
+    // The conflict is settled only when the exact retained request observation
+    // is superseded by a newer WorkItem readback of a different state, not by a
+    // refetch of the same state after the post-invalidation reporter dispatch.
     if (
       mutationConflict &&
       !transportConverging &&
-      currentObservationError === null &&
       mutationConflictObservation.current !== null &&
       mutationConflictWorkItemUpdatedAt.current !== null &&
-      selectedWorkItemUpdatedAt !== mutationConflictWorkItemUpdatedAt.current &&
-      mutationConflictObservation.current !== observationVersion
+      selectedWorkItemUpdatedAt > mutationConflictWorkItemUpdatedAt.current &&
+      mutationConflictObservation.current !== observationVersion &&
+      retainedConflictIdentity !== null &&
+      retainedConflictIdentity !== currentConflictIdentity
     ) {
       mutationConflictObservation.current = null;
       mutationConflictWorkItemUpdatedAt.current = null;
       setMutationConflict(false);
     }
-  }, [currentObservationError, mutationConflict, observationVersion, selectedWorkItemUpdatedAt, transportConverging]);
+  }, [
+    currentConflictIdentity,
+    mutationConflict,
+    observationVersion,
+    retainedConflictIdentity,
+    selectedWorkItemUpdatedAt,
+    transportConverging,
+  ]);
 
   useEffect(() => {
     onContextSelectionChange(selectedStep, material);
@@ -1195,6 +1224,13 @@ export const WorkItemWorkspace = ({
     mutationConflictWorkItemUpdatedAt,
     setSourceSettlement,
     setMutationConflict,
+    // Identity fence: a classified failure from a different submitted request
+    // cannot be interpreted as this work item's authority/source settlement.
+    submittedRequestIdentity: {
+      projectId: workItem.projectId,
+      workItemId: workItem.id,
+      sourcePath: workItem.sourcePath,
+    },
   });
   const titleMutation = useMutation(
     createTitleMutationConfig({
@@ -1247,6 +1283,10 @@ export const WorkItemWorkspace = ({
   const authorityCommand = selectAdmittedAuthorityReconciliation({
     workItem,
     recoveryReady: authorityRecoveryReady,
+    // The core selector keeps two stage-specific contract slots. Feeding the
+    // canonical owner into both suppresses the AWAITING_SIGNOFF return command
+    // (its first branch returns early), so pass the original disjoint
+    // observations here; currentness and UI notices still use the one owner.
     observedStaleOwner,
     packageStaleOwner,
     currentApproval,
@@ -1560,7 +1600,20 @@ export const WorkItemWorkspace = ({
   );
   const currentProviderFailurePresentation =
     currentProviderFailure === undefined ? null : runEventPresentation(currentProviderFailure);
-  const prerequisite = workItemReadinessRecovery(workItem, start.error ?? resumeCurrent.error);
+  // A failed command is reported only after its observation settles. During a
+  // 1s/2s refresh the exact request may still be outstanding, so raw mutation
+  // errors and mutationConflict must not replace the mounted summary.
+  const mutationCommandsSettled =
+    !transportConverging &&
+    !mutationRefreshPending &&
+    !start.isPending &&
+    !resumeCurrent.isPending &&
+    !reconcileAuthority.isPending &&
+    !startResearch.isPending;
+  const settledStartError = mutationCommandsSettled ? start.error : null;
+  const settledResumeError = mutationCommandsSettled ? resumeCurrent.error : null;
+  const settledReconcileError = mutationCommandsSettled ? reconcileAuthority.error : null;
+  const prerequisite = workItemReadinessRecovery(workItem, settledStartError ?? settledResumeError);
   const summaryBlocker =
     pendingSave !== null
       ? {
@@ -1613,41 +1666,43 @@ export const WorkItemWorkspace = ({
                             ? authorityCurrentnessQuery.error.message
                             : String(authorityCurrentnessQuery.error),
                       }
-                    : currentAttention === "MUTATION_CONFLICT"
+                    : mutationCommandsSettled && currentAttention === "MUTATION_CONFLICT"
                       ? {
                           status: "error" as const,
                           title: "Workflow state changed during the action",
                           description:
                             "Review the refreshed current workflow state before attempting another mutation.",
                         }
-                      : start.error
+                      : settledStartError
                         ? {
                             status: "error" as const,
                             title: "Could not start current workflow step",
                             prerequisite,
                             description:
                               prerequisite?.description ??
-                              (start.error instanceof Error ? start.error.message : String(start.error)),
+                              (settledStartError instanceof Error
+                                ? settledStartError.message
+                                : String(settledStartError)),
                           }
-                        : resumeCurrent.error
+                        : settledResumeError
                           ? {
                               status: "error" as const,
                               title: "Could not resume current workflow owner",
                               prerequisite,
                               description:
                                 prerequisite?.description ??
-                                (resumeCurrent.error instanceof Error
-                                  ? resumeCurrent.error.message
-                                  : String(resumeCurrent.error)),
+                                (settledResumeError instanceof Error
+                                  ? settledResumeError.message
+                                  : String(settledResumeError)),
                             }
-                          : reconcileAuthority.error
+                          : settledReconcileError
                             ? {
                                 status: "error" as const,
                                 title: "Could not reconcile current authority",
                                 description:
-                                  reconcileAuthority.error instanceof Error
-                                    ? reconcileAuthority.error.message
-                                    : String(reconcileAuthority.error),
+                                  settledReconcileError instanceof Error
+                                    ? settledReconcileError.message
+                                    : String(settledReconcileError),
                               }
                             : workItem.stage === "AWAITING_ACCEPTANCE" &&
                                 acceptanceDiagnostic !== null &&
@@ -1787,7 +1842,6 @@ export const WorkItemWorkspace = ({
       <WorkbenchAction
         label="Retry authority observation"
         tone="primary"
-        loading={authorityCurrentnessQuery.isFetching}
         disabled={authorityCurrentnessQuery.isFetching}
         onClick={() => {
           void authorityCurrentnessQuery.refetch();
@@ -2017,6 +2071,7 @@ export const WorkItemWorkspace = ({
         stage: "R1",
         label: "Start Research",
         onInvoke: () => {
+          startResearch.reset();
           void startResearch.mutate();
         },
         disabled: mutationsDisabled || dirty || !decisionsQuery.isSuccess || startResearch.isPending,
@@ -2034,6 +2089,7 @@ export const WorkItemWorkspace = ({
               ? `Return to ${workflowPresentation(currentness.owner).label}`
               : "Reconcile authority",
         onInvoke: () => {
+          reconcileAuthority.reset();
           void reconcileAuthority.mutate();
         },
         disabled: mutationsDisabled || reconcileAuthority.isPending,
@@ -2045,6 +2101,7 @@ export const WorkItemWorkspace = ({
         stage: workItem.stage,
         label: "Resume resolved blocker",
         onInvoke: () => {
+          resumeCurrent.reset();
           void resumeCurrent.mutate();
         },
         disabled: mutationsDisabled || resumeCurrent.isPending,
@@ -2061,6 +2118,7 @@ export const WorkItemWorkspace = ({
               setIndependentPredecessor(retryCommand.expectedTerminalRunId);
             else reportMutationError(new TypeError("fresh stage attempt requires an exact terminal Run"));
           } else {
+            start.reset();
             void start.mutate(null);
           }
         },
@@ -2078,6 +2136,7 @@ export const WorkItemWorkspace = ({
         stage: workItem.stage,
         label: startLabelForStage(workItem.stage),
         onInvoke: () => {
+          start.reset();
           void start.mutate(null);
         },
         disabled: !canStart || dirty || start.isPending,
@@ -2337,12 +2396,15 @@ export const WorkItemWorkspace = ({
             />
           </Suspense>
         ) : selectedStep === "AWAITING_SIGNOFF" ? (
+          // Stable selection identity only: a polled packageHash changed this
+          // key every 2s and cleared the operator's "Approved by" input.
+          // Supersession/staleness stay in the explicit props below.
           <Suspense fallback={<WorkbenchState kind="loading" title="Loading approval package…" />}>
             <SignoffReview
               key={
-                material.kind === "APPROVAL_PACKAGE"
-                  ? (material.approvalId ?? material.packageHash ?? "unresolved")
-                  : "unresolved"
+                material.kind === "APPROVAL_PACKAGE" && material.approvalId !== undefined
+                  ? `approval:${material.approvalId}`
+                  : "prospective"
               }
               workItem={workItem}
               packageSuperseded={supersededProspective}
@@ -2498,6 +2560,8 @@ export const WorkItemWorkspace = ({
                 artifact={selectedSupportingArtifact}
                 materialState={{ tag: "SIGNED_LOCKED" }}
                 readOnly
+                pendingSave={pendingSave !== null}
+                mutationRefreshPending={mutationRefreshPending}
                 onDirtyChange={() => {}}
                 onOpenArtifactEvidence={openArtifactEvidence}
                 onContextDocumentChange={onContextDocumentChange}
@@ -2527,6 +2591,8 @@ export const WorkItemWorkspace = ({
                   sourceQuery={sourceQuery}
                   readOnly={selectedStep !== "IDEA" && selectedStep !== workItem.stage}
                   settledWriteFence={settledWriteFence}
+                  pendingSave={pendingSave !== null}
+                  mutationRefreshPending={mutationRefreshPending}
                   authoringLocked={
                     selectedStep === "IDEA" || selectedStep === workItem.stage
                       ? activeProcessingOwnsAuthoring
@@ -2556,6 +2622,8 @@ export const WorkItemWorkspace = ({
                   artifact={selectedDocumentArtifact}
                   materialState={selectedDocumentMaterialState}
                   settledWriteFence={settledWriteFence}
+                  pendingSave={pendingSave !== null}
+                  mutationRefreshPending={mutationRefreshPending}
                   mutationsDisabled={settledAuthoringDisabled}
                   authoringBlockedReason={authoringBlockedReason}
                   onDirtyChange={setDirtyState}
@@ -2623,8 +2691,10 @@ export const WorkItemWorkspace = ({
           if (!open) setIndependentPredecessor(null);
         }}
         onConfirm={() => {
-          if (independentReady && independentPredecessor !== null) start.mutate(independentPredecessor);
-          else setIndependentPredecessor(null);
+          if (independentReady && independentPredecessor !== null) {
+            start.reset();
+            start.mutate(independentPredecessor);
+          } else setIndependentPredecessor(null);
         }}
       />
       <WorkbenchConfirmation

@@ -81,6 +81,7 @@ export const createWorkItemMutationReporter =
     mutationConflictWorkItemUpdatedAt,
     setSourceSettlement,
     setMutationConflict,
+    submittedRequestIdentity,
   }: Readonly<{
     workItem: WorkItem;
     selectedWorkItemUpdatedAt: number;
@@ -89,8 +90,32 @@ export const createWorkItemMutationReporter =
     mutationConflictWorkItemUpdatedAt: { current: number | null };
     setSourceSettlement: (diagnostic: WorkItemSourceDiagnostic | null) => void;
     setMutationConflict: (conflict: boolean) => void;
+    /**
+     * Exact identity of the submitted request, supplied by the observation
+     * owner. When present it prevents a response from being interpreted
+     * against a different request/work item than the one actually submitted.
+     */
+    submittedRequestIdentity?: {
+      projectId: WorkItem["projectId"];
+      workItemId: WorkItem["id"];
+      sourcePath: WorkItem["sourcePath"];
+    };
   }>) =>
-  (error: unknown): void => {
+  /**
+   * `settled` is true only once the exact submitted request's re-read has
+   * settled. An unsettled classified failure (including a §34.5
+   * SOURCE_SETTLEMENT_REQUIRED, which is PENDING custody) is never interpreted
+   * into workflow-authority state by P3.
+   */
+  (error: unknown, settled = true): void => {
+    if (!settled) return;
+    if (
+      submittedRequestIdentity !== undefined &&
+      (submittedRequestIdentity.projectId !== workItem.projectId ||
+        submittedRequestIdentity.workItemId !== workItem.id ||
+        submittedRequestIdentity.sourcePath !== workItem.sourcePath)
+    )
+      return;
     const diagnostic = api.sourceSettlementDiagnostic(error);
     if (
       diagnostic !== null &&
@@ -122,7 +147,7 @@ export const createTitleMutationConfig = ({
   setTitleError: (error: string | null) => void;
   setTitleEditing: (editing: boolean) => void;
   invalidate: () => Promise<void>;
-  reportMutationError: (error: unknown) => void;
+  reportMutationError: (error: unknown, settled?: boolean) => void;
 }>) => ({
   mutationFn: (command: import("../../src/core/contracts.ts").UpdateWorkItemTitle) => {
     if (documentMutationsDisabled || command.expectedSourceSha256 !== workItem.sourceSha256)
@@ -140,8 +165,9 @@ export const createTitleMutationConfig = ({
     await invalidate();
   },
   onError: async (error: unknown) => {
-    reportMutationError(error);
+    // Interpret the classified failure only after canonical re-read settles.
     await invalidate();
+    reportMutationError(error, true);
   },
 });
 
@@ -159,7 +185,7 @@ export const createArchiveMutationConfig = ({
   sourceSettlement: import("../../src/core/contracts.ts").WorkItemSourceDiagnostic | null;
   setConfirmArchive: (confirm: import("../../src/core/contracts.ts").SetWorkItemArchived | null) => void;
   invalidate: () => Promise<void>;
-  reportMutationError: (error: unknown) => void;
+  reportMutationError: (error: unknown, settled?: boolean) => void;
   onBack: () => void;
 }>) => ({
   mutationFn: (command: import("../../src/core/contracts.ts").SetWorkItemArchived) => {
@@ -173,9 +199,10 @@ export const createArchiveMutationConfig = ({
     onBack();
   },
   onError: async (error: unknown) => {
-    reportMutationError(error);
-    if (api.sourceSettlementDiagnostic(error) !== null) setConfirmArchive(null);
+    // Interpret the classified failure only after canonical re-read settles.
     await invalidate();
+    reportMutationError(error, true);
+    if (api.sourceSettlementDiagnostic(error) !== null) setConfirmArchive(null);
   },
 });
 
@@ -198,7 +225,7 @@ export const createStartMutationConfig = ({
   followCurrentMaterial: () => void;
   setIndependentPredecessor: (id: RunEvent["runId"] | null) => void;
   invalidate: () => Promise<void>;
-  reportMutationError: (error: unknown) => void;
+  reportMutationError: (error: unknown, settled?: boolean) => void;
 }>) => ({
   mutationFn: (independent: RunEvent["runId"] | null = null) => {
     if (!ready || command === null || dirty) throw new TypeError("workflow observation is not ready for Start");
@@ -222,8 +249,9 @@ export const createStartMutationConfig = ({
     await invalidate();
   },
   onError: async (error: unknown) => {
-    reportMutationError(error);
+    // Interpret the classified failure only after canonical re-read settles.
     await invalidate();
+    reportMutationError(error, true);
   },
 });
 
@@ -238,7 +266,7 @@ export const createResumeMutationConfig = ({
   canResume: boolean;
   command: ResumeWorkItem | null;
   invalidate: () => Promise<void>;
-  reportMutationError: (error: unknown) => void;
+  reportMutationError: (error: unknown, settled?: boolean) => void;
 }>) => ({
   mutationFn: () => {
     if (!canResume || command === null) {
@@ -250,8 +278,9 @@ export const createResumeMutationConfig = ({
     await invalidate();
   },
   onError: async (error: unknown) => {
-    reportMutationError(error);
+    // Interpret the classified failure only after canonical re-read settles.
     await invalidate();
+    reportMutationError(error, true);
   },
 });
 
@@ -290,7 +319,7 @@ export const createReconcileAuthorityMutationConfig = ({
   setConfirmArchive: (confirm: import("../../src/core/contracts.ts").SetWorkItemArchived | null) => void;
   setSourceSettlement: (diagnostic: import("../../src/core/contracts.ts").WorkItemSourceDiagnostic | null) => void;
   invalidate: () => Promise<void>;
-  reportMutationError: (error: unknown) => void;
+  reportMutationError: (error: unknown, settled?: boolean) => void;
 }>) => ({
   mutationFn: async (): Promise<Readonly<{ settledPath: string | null }>> => {
     if (!canReconcile) {
@@ -362,7 +391,8 @@ export const createReconcileAuthorityMutationConfig = ({
     }
   },
   onError: async (error: unknown) => {
-    reportMutationError(error);
+    // Interpret the classified failure only after canonical re-read settles.
     await invalidate();
+    reportMutationError(error, true);
   },
 });

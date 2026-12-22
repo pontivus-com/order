@@ -235,6 +235,27 @@ export const SignoffReview = ({
     });
   const [approvedBy, setApprovedBy] = useState("");
 
+  // The daemon is the sole owner of authority currentness; WorkItemWorkspace
+  // supplies that determination as `packageStale`. A failed same-key package
+  // poll can clear the live error observation without the authority becoming
+  // current, so retain a stale result for the exact package under inspection.
+  // This is presentational stability only: the daemon rechecks at sign-off, and
+  // a new package identity or a historical Approval resets the latch.
+  const staleAuthorityKey =
+    selectedApproval !== null
+      ? `approval:${selectedApproval.id}`
+      : `package:${selection.packageHash ?? packageValue?.packageHash ?? "current"}`;
+  const [staleAuthorityLatch, setStaleAuthorityLatch] = useState({
+    key: staleAuthorityKey,
+    stale: packageStale,
+  });
+  if (staleAuthorityLatch.key !== staleAuthorityKey) {
+    setStaleAuthorityLatch({ key: staleAuthorityKey, stale: packageStale });
+  } else if (packageStale && !staleAuthorityLatch.stale) {
+    setStaleAuthorityLatch({ key: staleAuthorityKey, stale: true });
+  }
+  const authorityStale = staleAuthorityLatch.key === staleAuthorityKey ? staleAuthorityLatch.stale : packageStale;
+
   const prospectiveSelection = selectedApproval === null && selection.approvalId === undefined && packageValue !== null;
   const currentApproval =
     !packageSuperseded &&
@@ -273,7 +294,7 @@ export const SignoffReview = ({
   // affected sign-off action is disabled when its required proof is missing.
   const signoffProofMissing = packageSuperseded
     ? "The inspected package was superseded."
-    : packageStale
+    : authorityStale
       ? "The approved authority is stale."
       : packageValue === null
         ? "No exact package observation is available."
@@ -342,7 +363,7 @@ export const SignoffReview = ({
   // stays inspectable and gates only the affected sign-off action.
   if (
     !retainedReview &&
-    (artifactsError !== null || (currentApproval ? packageError !== null && !packageStale : tasksError !== null))
+    (artifactsError !== null || (currentApproval ? packageError !== null && !authorityStale : tasksError !== null))
   ) {
     const error = artifactsError ?? (currentApproval ? packageError : tasksError);
     return (
@@ -382,7 +403,7 @@ export const SignoffReview = ({
             workItem={workItem}
             artifact={selectedArtifact}
             materialState={materialStateForArtifact(selectedArtifact)}
-            embeddedReadOnly={packageStale || packageSuperseded}
+            embeddedReadOnly={authorityStale || packageSuperseded}
             onOpenArtifactEvidence={onOpenArtifactEvidence}
             onContextDocumentChange={onContextDocumentChange}
           />
@@ -453,7 +474,7 @@ export const SignoffReview = ({
         tone: "warning" as const,
         currentness: "Historical package",
       }
-    : packageStale
+    : authorityStale
       ? {
           label: "Package stale",
           description: "Sign-off is unavailable while ownership returns upstream.",

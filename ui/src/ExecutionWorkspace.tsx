@@ -1,4 +1,4 @@
-import { type UseQueryResult, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type UseQueryResult, keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { executionTaskRuns } from "../../src/core/canonical";
 import type {
@@ -446,6 +446,9 @@ export const ExecutionWorkspace = ({
     (latest, event) => (event.runId === latestAttentionRun?.id ? Math.max(latest, event.sequence) : latest),
     0,
   );
+  // The key embeds the 1s-polled Run-event sequence. Retain the last successful
+  // admission for presentation while the exact next sequence is observed; the
+  // mutationFn recheck and the daemon remain the authority for every command.
   const currentEligibility = useQuery({
     queryKey: workbenchQueryKeys.taskAction(
       workItem.id,
@@ -466,6 +469,7 @@ export const ExecutionWorkspace = ({
     },
     enabled: actionKind !== null && !mutationsDisabled,
     retry: false,
+    placeholderData: keepPreviousData,
   });
   const exhaustedEligibility = useQuery({
     queryKey: workbenchQueryKeys.taskAction(
@@ -498,6 +502,7 @@ export const ExecutionWorkspace = ({
         activeAttentionRun !== null,
       ),
     retry: false,
+    placeholderData: keepPreviousData,
   });
   const returnExhausted = useMutation({
     mutationFn: (command: Extract<ReconcileWorkItemAuthority, { reason: "RECOVERY_BUDGET_EXHAUSTED" }>) => {
@@ -546,12 +551,16 @@ export const ExecutionWorkspace = ({
       : actionKind !== null
         ? currentEligibility.error
         : null;
+  // Only cold absence or a genuine error resolves as pending. A retained
+  // admission keeps its control and label mounted across the sequence poll;
+  // isFetching is reserved for explicit loading indicators.
   const eligibilityPending =
     observationReady &&
     (actionKind !== null
-      ? currentEligibility.isPending || currentEligibility.isFetching
+      ? currentEligibility.data === undefined && (currentEligibility.isPending || currentEligibility.isError)
       : attentionTask?.state === "RUNNING" &&
-        (runningEligibility === undefined || runningEligibility.isPending || runningEligibility.isFetching));
+        (runningEligibility === undefined ||
+          (runningEligibility.data === undefined && (runningEligibility.isPending || runningEligibility.isError))));
 
   const currentAction =
     canCancel && activeAttentionRun !== null ? (

@@ -126,8 +126,10 @@ export const AcceptanceWorkspace = ({
     dirtyChangeOwner.current(false);
   }, []);
 
-  // Retain the last successful exact-sequence proof while an ordinary refresh
-  // is in flight; a real error or changed history removes current proof access.
+  // Exact-sequence equality is the authorization gate and is never weakened by
+  // retained data: a real error or changed history removes current proof access
+  // for actions. Presentation keeps the already-mounted proof from the retained
+  // exact facts below while the next sequence resolves.
   const proofMatches =
     !historyPending &&
     historyError == null &&
@@ -175,6 +177,10 @@ export const AcceptanceWorkspace = ({
     return { member, state, validation };
   };
   const proofAvailable = (id: string) => proofMatches && memberProof(id) !== null;
+  // Presentation only: member proof is reconstructed from retained exact facts,
+  // so an in-flight 2s sequence refresh cannot blink already-mounted content.
+  // The exact `proofAvailable` gate above still owns every inspection action.
+  const proofPresented = (id: string) => memberProof(id) !== null;
   const memberMeaning = (id: string) => {
     const proof = memberProof(id);
     if (proof === null) return "Member proof unavailable";
@@ -591,8 +597,11 @@ export const AcceptanceWorkspace = ({
   const acceptanceRefreshFailures = Math.max(refreshFailures, retainedRefreshFailureCount(artifactsQuery));
   const reports = visibleHistory.filter((entry) => entry.event.tag === "REPORT");
   const selectedReport = reports.find((entry) => entry.id === selectedFinding) ?? null;
+  // The assessment binds itself from retained exact facts. Keeping it mounted
+  // while the 2s sequence settles is presentation only; the exact `proofMatches`
+  // gate above still refuses every action without the current sequence proof.
   const selectedAssessment = (() => {
-    if (approval === null || selectedReport?.event.tag !== "REPORT" || !proofMatches || observationError) return null;
+    if (approval === null || selectedReport?.event.tag !== "REPORT" || observationError) return null;
     try {
       const binding = retainedFindingAssessmentForProof(
         {
@@ -670,7 +679,7 @@ export const AcceptanceWorkspace = ({
                   return {
                     id: ref,
                     label: ref,
-                    detail: proofAvailable(task.id)
+                    detail: proofPresented(task.id)
                       ? current
                         ? "Member proof available"
                         : "Historical member proof"
@@ -686,10 +695,11 @@ export const AcceptanceWorkspace = ({
                             void openCriterion(task.id, ref, id);
                           }}
                         />
-                        {proofAvailable(task.id) ? (
+                        {proofPresented(task.id) ? (
                           <WorkbenchAction
                             label="View evidence"
                             testId={proofId}
+                            disabled={!proofAvailable(task.id)}
                             onClick={() => inspectValidation(task.id, proofId)}
                           />
                         ) : null}
@@ -716,7 +726,7 @@ export const AcceptanceWorkspace = ({
                       key={task.id}
                       items={[
                         { id: task.id, label: task.objective, detail: memberMeaning(task.id) },
-                        ...(state?.event.tag === "CANDIDATE_STATE_RECORDED" && proofAvailable(task.id)
+                        ...(state?.event.tag === "CANDIDATE_STATE_RECORDED" && proofPresented(task.id)
                           ? [
                               {
                                 id: changesId,
@@ -725,6 +735,7 @@ export const AcceptanceWorkspace = ({
                                   <WorkbenchAction
                                     label="Inspect changes"
                                     testId={changesId}
+                                    disabled={!proofAvailable(task.id)}
                                     onClick={() =>
                                       onOpenEvidence(
                                         {
@@ -766,7 +777,7 @@ export const AcceptanceWorkspace = ({
                               },
                             ]
                           : []),
-                        ...(proof !== null && proofAvailable(task.id)
+                        ...(proof !== null && proofPresented(task.id)
                           ? [
                               {
                                 id: validationId,
@@ -778,6 +789,7 @@ export const AcceptanceWorkspace = ({
                                   <WorkbenchAction
                                     label="View validation"
                                     testId={validationId}
+                                    disabled={!proofAvailable(task.id)}
                                     onClick={() => inspectValidation(task.id, validationId)}
                                   />
                                 ),

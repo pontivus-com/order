@@ -55,13 +55,12 @@ export const workbenchQueryKeys = {
 
   workItem: (workItemId: WorkItemId) => ["workItem", workItemId] as const,
   workItemDecisions: (workItemId: WorkItemId) => ["workItem", workItemId, "decisions"] as const,
-  authorityCurrentness: (
-    workItemId: WorkItemId,
-    stage: WorkItem["stage"],
-    identity: string | null,
-    sequence: number,
-    status: string | null,
-  ) => ["workItem", workItemId, "authority-currentness", stage, identity, sequence, status] as const,
+  // Bound the observation to the exact stage and expected owner only. The
+  // poll-derived stage sequence/status are deliberately excluded: a new 1s poll
+  // must not remount the single canonical authority observation and blank its
+  // current stale owner. Freshness comes from the query's bounded refetch.
+  authorityCurrentness: (workItemId: WorkItemId, stage: WorkItem["stage"], identity: string | null) =>
+    ["workItem", workItemId, "authority-currentness", stage, identity] as const,
   workItemSource: (workItemId: WorkItemId) => ["workItemSource", workItemId] as const,
   workItemDocumentationGitStatus: (workItemId: WorkItemId) => ["workItemDocumentationGitStatus", workItemId] as const,
   workItemsIncludingArchived: ["workItems", "includeArchived"] as const,
