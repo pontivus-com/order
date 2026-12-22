@@ -436,7 +436,10 @@ export const WorkItemWorkspace = ({
       const fresh = query.isSuccess && !query.isPlaceholderData;
       if (fresh) confirmedActionObservations.current.set(identity, query);
       const retained = confirmedActionObservations.current.get(identity);
-      return [task.id, fresh || query.isError || retained === undefined ? query : retained] as const;
+      return [
+        task.id,
+        fresh || query.isError || query.isPlaceholderData || retained === undefined ? query : retained,
+      ] as const;
     }),
   );
   // Ownership presentation is keyed to the observed task identity, not to a
@@ -1247,9 +1250,9 @@ export const WorkItemWorkspace = ({
       await refreshWorkbenchMutation();
     },
     onError: async (error) => {
-      reportMutationError(error);
       await queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemDecisions(workItem.id) });
       await refreshWorkbenchMutation();
+      reportMutationError(error, true);
     },
   });
   const followCurrentMaterial = (): void => {

@@ -479,9 +479,11 @@ const executeAdmittedOperation = async (
   }
   const workItemRoot = getWorkItem(runtime, run.workItemId).repositoryRoot;
   const role = run.role as "REVIEWER" | "BUILDER" | "REMEDIATOR";
-  // The process group of a shared mutating invocation, retained from spawn
-  // until its one result is committed and physical drain is proved.
-  let spawnedProcessGroupId: number | null = null;
+  // §40.2: a custody receipt is persisted at spawn, but retired only after
+  // runOperation positively proves the process group exited. An unproved
+  // settlement throws from runOperation and never sets this flag, so the
+  // receipt stays on disk for cold-recovery drain of the still-live group.
+  let operationGroupDrainProved = false;
 
   const computeOutcome = async (): Promise<OperationOutcome> => {
     try {
@@ -523,11 +525,13 @@ const executeAdmittedOperation = async (
             // §40.2: persist custody at spawn, before the process is awaited.
             // A SIGKILL mid-invocation then still leaves a receipt that startup
             // can use to drain this exact group before admitting a competitor.
-            spawnedProcessGroupId = processGroupId;
             if (operation.effectKey !== undefined)
               writeOperationCustodyReceipt(runtime.stateRoot, operation.effectKey, processGroupId);
           },
         );
+        // runProcess returns only after it proved the group exited; an unproved
+        // settlement throws from runOperation and never reaches this line.
+        operationGroupDrainProved = true;
         const evidence: EvidenceRef[] = [
           operationObservationEvidence(runtime, run, request.operationId, launched.result, "mutating"),
           ...precheckEvidence,
@@ -598,9 +602,10 @@ const executeAdmittedOperation = async (
           const outcome = await computeOutcome();
           // Commit inside the custody scope: the key is retired only after the
           // one result is admitted. The on-disk receipt is cleared only after
-          // that commit and proved drain, never on a failed/unproved commit.
+          // that commit and a positively proved group drain; an unproved
+          // settlement leaves it on disk for cold-recovery drain.
           const resultEvent = commitOperationResult(runtime, run, requestEvent, outcome);
-          if (spawnedProcessGroupId !== null) clearOperationCustodyReceipt(runtime.stateRoot, effectKey);
+          if (operationGroupDrainProved) clearOperationCustodyReceipt(runtime.stateRoot, effectKey);
           return resultEvent;
         },
       );

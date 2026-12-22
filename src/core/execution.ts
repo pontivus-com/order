@@ -1143,6 +1143,9 @@ export const criterionProofEligibility = (input: CriterionProofEligibilityInput)
       if (request.event.operationClass !== "READ_ONLY") continue;
       if (executed.runId !== reviewerRun.id && resultRun.attempt >= reviewerRun.attempt) continue;
     } else if (resultRun.role === "BUILDER" || resultRun.role === "REMEDIATOR") {
+      // Producer branch credits workspace mutation proof only; observer proof
+      // belongs to the reviewer lineage under §40.4.
+      if (input.operationClassById.get(operationId) === "READ_ONLY") continue;
       if (executed.runId !== candidateState.runId || executed.sequence >= candidateState.sequence) continue;
     } else {
       continue;
