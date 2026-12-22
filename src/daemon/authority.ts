@@ -170,6 +170,7 @@ export const currentFileArtifact = async (
   path: RepositoryPath,
   role: ArtifactRef["role"],
   authorityLayer: ArtifactRef["authorityLayer"],
+  materialize = true,
 ): Promise<ArtifactRef> => {
   const inspected = await inspectCurrentFileArtifact(workItem, path, role, authorityLayer);
   const existing = findArtifactSnapshot(runtime.database, {
@@ -181,7 +182,7 @@ export const currentFileArtifact = async (
     gitCommit: inspected.gitCommit,
   });
   if (existing !== null) return existing;
-  storeArtifact(runtime.database, inspected);
+  if (materialize) storeArtifact(runtime.database, inspected);
   return inspected;
 };
 
@@ -753,6 +754,7 @@ export const currentLifecycleArtifacts = async (
   const current: ArtifactRef[] = [];
 
   const persisted = listArtifacts(runtime, workItemId);
+  const head = await resolveHeadCommit(workItem.repositoryRoot);
   for (const role of lifecycleRoleOrder) {
     const semantic = new Map<string, ArtifactRef>();
     for (const candidate of persisted) {
@@ -764,7 +766,9 @@ export const currentLifecycleArtifacts = async (
       }
       const key = canonicalJson([candidate.repositoryPath, candidate.role, candidate.authorityLayer]);
       const snapshot = persistedCurrentArtifactSnapshot(runtime, workItem, candidate);
-      if (snapshot !== null) semantic.set(key, snapshot);
+      // Equal working bytes can have both draft and committed snapshots.
+      // Keep the current baseline regardless of ArtifactRef UUID ordering.
+      if (snapshot !== null && semantic.get(key)?.gitCommit !== head) semantic.set(key, snapshot);
     }
     current.push(...semantic.values());
   }
@@ -825,10 +829,7 @@ const resolveStageContextStateWithMemo = async (
     path: RepositoryPath,
     role: ArtifactRef["role"],
     authorityLayer: ArtifactRef["authorityLayer"],
-  ): Promise<ArtifactRef> =>
-    materializeArtifacts
-      ? currentFileArtifact(runtime, workItem, path, role, authorityLayer)
-      : inspectCurrentFileArtifact(workItem, path, role, authorityLayer);
+  ): Promise<ArtifactRef> => currentFileArtifact(runtime, workItem, path, role, authorityLayer, materializeArtifacts);
 
   const priorOutputs: ArtifactRef[] = [];
   const upstreamConformance: StageUpstreamConformance[] = [];

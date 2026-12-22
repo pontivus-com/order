@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Prefer the current committed document when identical drafts exist. Reuse exact recorded file identities during read-only approval checks so unchanged verification scripts remain in the sign-off package.
+
 - Keep human Return available for a stale approval package. Distinguish rechecking authority from returning to an earlier step and show the provider-run consequence before confirmation.
 
 - Base all 22 Workbench skills on pinned upstream methods. Include the applicable procedures, worked examples and supporting material, with source and license notices kept outside agent instructions. Upgrades refresh unchanged shipped definitions while preserving local edits, project overrides and historical runs.
