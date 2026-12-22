@@ -559,7 +559,7 @@ export const startOpenCodeProviderProcess = async (
   const environment = buildOpenCodeEnvironment(stateRoot, sourceEnvironment, password, processRoot, productiveConfig);
   await assertOpenCodeBinaryVersion(binary, workspace, environment);
 
-  const child = startManagedProcess(
+  const child = await startManagedProcess(
     [binary, "serve", "--hostname", "127.0.0.1", "--port", "0"],
     workspace,
     environment,

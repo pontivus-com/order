@@ -6,13 +6,11 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
-- Close the independent-audit findings in reviewer proof admission, physical exclusion and Workbench settlement: prospective review of a recorded candidate state is admitted without fabricating a committed member; reviewer lineage and no-op observer proofs use exact QA linkage and run-local ordering; unproved drains retain both the disk receipt and in-process exclusion; invalid-pgid containment awaits termination; Save settlement requires a fresh post-submit readback and a full identity fence, with an explicit custody-reconciliation editor transition; Cancel and Verification controls stay mounted while disabled during refresh, and SignoffReview binds citations to the exact candidate member. Release impact: patch; target: `release/v0.6.0`.
+- Require complete proof bindings for new plans. Check every required citation before accepting a review and again at QA settlement. Preserve historical approvals and include signed operation inputs in freshness checks. Patch for `release/v0.6.0`.
 
-- Close the verified signed-operation remediation findings: admission distinguishes absent from explicitly empty carriers and includes operation material in freshness; live effects are never drained by a scheduler tick and orphan receipts are settled only at cold recovery; one pure proof and no-op decision governs citations and observer evidence; Markdown save errors require exact canonical readback; the Workbench uses one approval stale owner and fresh non-placeholder data for commands. Release impact: patch; target: `release/v0.6.0`.
+- Release shared operation keys after a skipped invocation settles. Keep competing commands blocked when process termination is uncertain, and recover orphaned receipts at startup. Patch for `release/v0.6.0`.
 
-- Root out remaining Workbench flicker and premature save errors: polling-churned queries retain last successful data for presentation while actions still recheck exact sequence and daemon authority; one canonical stale owner drives the approval blockage; Markdown save errors are dispatched only after custody settles. Release impact: patch; target: `release/v0.6.0`.
-
-- Stop Workbench content from appearing and disappearing on background refetch intervals: loaded package documents, task counts and execution controls now stay mounted across polling, with `isFetching` used only for explicit loading indicators. Release impact: patch; target: `release/v0.6.0`.
+- Keep Workbench actions visible but disabled while eligibility is uncertain. Show citations for the selected candidate and retain Markdown drafts through Save recovery. Patch for `release/v0.6.0`.
 
 - Complete R3 readiness from the recorded human ACCEPT decision when no provider conformance completion exists, without fabricating RunEvents; surface repository documentation Git status and actions in the Workbench. Release impact: minor; target: `release/v0.6.0`.
 

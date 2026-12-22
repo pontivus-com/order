@@ -3,7 +3,7 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { type FormEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { ExpectedHashWriteResult, Sha256 } from "../../src/core/contracts.ts";
-import { isCurrentStateConflict, sourceSettlementDiagnostic } from "./http.ts";
+import { sourceSettlementDiagnostic } from "./http.ts";
 import { MarkdownSourceEditor, type MarkdownSourceEditorHandle } from "./MarkdownSourceEditor.tsx";
 import type { MarkdownFormatCommand } from "./markdown-source-formatting.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
@@ -39,6 +39,7 @@ export type MarkdownEditorProps = Readonly<{
   externalDraftEntersEditor?: boolean;
   /** Observation-owned custody/refresh state; gates terminal feedback on settled facts. */
   pendingSave?: boolean;
+  recoveredSha?: Sha256 | null;
   mutationRefreshPending?: boolean;
 }>;
 
@@ -110,6 +111,7 @@ export const MarkdownEditor = ({
   onPendingChange,
   externalDraftEntersEditor = true,
   pendingSave = false,
+  recoveredSha = null,
   mutationRefreshPending = false,
 }: MarkdownEditorProps) => {
   const constrained = useWorkbenchResponsiveClass() !== "wide";
@@ -142,6 +144,16 @@ export const MarkdownEditor = ({
     settlementRequired ||
     (dirty && sha256 !== loadedSha256 && !currentReadbackUnavailable);
   const sourceVisible = editing && presentationMode !== "PREVIEW";
+  const submitDisabled =
+    readOnly ||
+    saveDisabled ||
+    currentReadbackUnavailable ||
+    !dirty ||
+    hasConflict ||
+    saving ||
+    pendingSave ||
+    mutationRefreshPending ||
+    submittedMutation?.resultSha256 != null;
   const formattingDisabled =
     readOnly || saveDisabled || currentReadbackUnavailable || hasConflict || saving || !sourceVisible;
 
@@ -205,21 +217,18 @@ export const MarkdownEditor = ({
         setSaveError(null);
         return;
       }
-      // A §34.5 custody failure retains the exact submission with no result
-      // digest. A changed canonical identity is that outstanding submit's
-      // reconciliation: consume it as an explicit settlement transition,
-      // preserving the submitted buffer. A real conflict exists only when the
-      // reconciled canonical text actually diverges from the submitted text;
-      // otherwise the retained buffer is now the canonical baseline.
-      if (settlementRequired && submittedMutation.resultSha256 === null && sha256 !== submittedMutation.baseSha256) {
+      // Only this submission's explicit reconciliation can settle custody.
+      // Unchanged bytes leave the draft dirty and available for deliberate retry.
+      if (settlementRequired && !pendingSave && recoveredSha === sha256) {
         setLoadedSha256(sha256);
         setLoadedMarkdown(markdown);
         setSubmittedMutation(null);
         setSettlementRequired(false);
         setSaveError(null);
-        setConflicted(markdown !== submittedMutation.markdown);
+        setConflicted(sha256 !== submittedMutation.baseSha256 && markdown !== submittedMutation.markdown);
         return;
       }
+      if (settlementRequired) return;
       // A mutation response is not itself a refreshed canonical projection.
       // Keep the exact submitted buffer while the original base is still in
       // flight; any other observed identity is a real post-submit conflict.
@@ -234,7 +243,19 @@ export const MarkdownEditor = ({
     setLoadedSha256(sha256);
     setLoadedMarkdown(markdown);
     setBuffer(markdown);
-  }, [currentReadbackUnavailable, dirty, hasConflict, loadedSha256, markdown, saving, sha256, submittedMutation]);
+  }, [
+    currentReadbackUnavailable,
+    dirty,
+    hasConflict,
+    loadedSha256,
+    markdown,
+    saving,
+    sha256,
+    submittedMutation,
+    settlementRequired,
+    recoveredSha,
+    pendingSave,
+  ]);
 
   const reloadCurrent = (): void => {
     if (inFlight.current || currentReadbackUnavailable) return;
@@ -261,7 +282,7 @@ export const MarkdownEditor = ({
 
   const submitDraft = async (): Promise<void> => {
     if (inFlight.current) return;
-    if (readOnly || saveDisabled || currentReadbackUnavailable || !dirty || hasConflict || saving) {
+    if (submitDisabled) {
       // No write was attempted: a stale failure must not survive a path that
       // never reached the daemon.
       setSaveError(null);
@@ -312,12 +333,11 @@ export const MarkdownEditor = ({
         );
       }
     } catch (error) {
-      // Lane F's typed source-settlement diagnostic is the only signal that
-      // locks this buffer into replay-guard state. A busy mutation guard is
-      // not a conflict and does not clear the submitted replay identity.
+      // A custody response retains this submission through explicit recovery.
+      // Other failures remain gated by the document owner's pending readback.
       const custodyPending = sourceSettlementDiagnostic(error) !== null;
       if (custodyPending) setSettlementRequired(true);
-      else if (externalSubmit || isCurrentStateConflict(error)) setSubmittedMutation(null);
+      else setSubmittedMutation(null);
       // Keep the submitted buffer and its exact identity for §34.5 custody so
       // a pending settlement is never relabelled a final document-save failure.
       setSaveError({ message: error instanceof Error ? error.message : String(error), custodyPending });
@@ -477,7 +497,7 @@ export const MarkdownEditor = ({
                 label={saving ? "Saving…" : "Save"}
                 tone="primary"
                 loading={saving}
-                disabled={readOnly || saveDisabled || currentReadbackUnavailable || !dirty || hasConflict || saving}
+                disabled={submitDisabled}
               />
               <WorkbenchAction label="Cancel" disabled={saving} onClick={cancel} />
             </>

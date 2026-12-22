@@ -28,6 +28,7 @@ import type {
 import {
   admittedOperationRequestForTurn,
   builderCheckpointRequestForTurn,
+  criterionCitationFailure,
   type CriterionProofEligibility,
   criterionProofEligibility,
   nextSignedRunSettlement,
@@ -179,6 +180,12 @@ export const executionPrompt = async (
   const prompt = [
     `Order execution role: ${role}`,
     roleInstruction,
+    role === "BUILDER" && task.operationIds?.length
+      ? "Before TASK_ALREADY_SATISFIED, request the signed observer for every authorized shared mutation after its last attempt. Confirm the desired state from current evidence even when the workspace has no changes."
+      : "",
+    role === "REVIEWER" && task.criterionProofs !== undefined
+      ? "Before REVIEW_PASSED, request any missing signed READ_ONLY checks on this candidate. In criterionProofCitations cite one offered event for every distinct target across all bindings. Cite shared targets only once. A producer's observer check cannot replace your independent check."
+      : "",
     role === "BUILDER" && task.gateIds.length > 0
       ? `Signed checkpoint gates admitted for this task: ${canonicalJson(task.gateIds)}. Request at most one as the terminal action of a turn.`
       : "",
@@ -342,6 +349,7 @@ const operationCwd = (root: string, cwd: string): string => {
 const operationObservationEvidence = (
   runtime: CoordinatorRuntime,
   run: Run,
+  requestEventId: RunEventId,
   operationId: OperationId,
   result: ProcessResult,
   label: string,
@@ -349,7 +357,7 @@ const operationObservationEvidence = (
   writeRunEvidence(
     runtime,
     run.id,
-    `operations/${operationId}/${label}.json`,
+    `operations/${requestEventId}/${operationId}/${label}.json`,
     new TextEncoder().encode(
       canonicalJson({
         exitCode: result.exitCode,
@@ -404,6 +412,7 @@ const commitOperationResult = (
 const runReadOnlyOperation = async (
   runtime: CoordinatorRuntime,
   run: Run,
+  requestEventId: RunEventId,
   workItemRoot: string,
   approval: Approval,
   expected: CandidateCapture,
@@ -413,6 +422,7 @@ const runReadOnlyOperation = async (
   signal: AbortSignal | undefined,
   label: string,
   liveRepositoryRoot?: string,
+  onSpawn?: () => void,
 ): Promise<OperationOutcome> => {
   let guard: OperationDisclosureGuard | null = null;
   const { value, evidence } = await withReadOnlyOperationWorkspace({
@@ -425,6 +435,7 @@ const runReadOnlyOperation = async (
     ...(liveRepositoryRoot === undefined ? {} : { liveRepositoryRoot }),
     stateRoot: runtime.stateRoot,
     runId: run.id,
+    requestEventId,
     operationId,
     outputPaths: operation.outputPaths ?? [],
     evidenceGuard: (bytes) => guard?.assertBytesUndisclosed(bytes),
@@ -438,13 +449,14 @@ const runReadOnlyOperation = async (
         },
         runtime.environment,
         signal,
+        onSpawn,
       );
       guard = executed.disclosureGuard;
       return executed.result;
     },
   });
   return operationOutcomeForProcess(value, [
-    operationObservationEvidence(runtime, run, operationId, value, label),
+    operationObservationEvidence(runtime, run, requestEventId, operationId, value, label),
     ...evidence,
   ]);
 };
@@ -479,14 +491,15 @@ const executeAdmittedOperation = async (
   }
   const workItemRoot = getWorkItem(runtime, run.workItemId).repositoryRoot;
   const role = run.role as "REVIEWER" | "BUILDER" | "REMEDIATOR";
-  // §40.2: a custody receipt is persisted at spawn, but retired only after
-  // runOperation positively proves the process group exited. An unproved
-  // settlement throws from runOperation and never sets this flag, so the
-  // receipt stays on disk for cold-recovery drain of the still-live group.
-  let operationGroupDrainProved = false;
-  let resultCommitted = false;
+  // A skipped mutation has no group to drain. A launched mutation must
+  // publish its own receipt and prove drain before retiring that receipt.
+  let invoked = false;
+  let receiptPublished = false;
+  let drained = false;
+  let releaseEligible = false;
 
   const computeOutcome = async (): Promise<OperationOutcome> => {
+    let precheckEvidence: readonly EvidenceRef[] = [];
     try {
       if (request.operationClass === "READ_ONLY") {
         const expected =
@@ -499,6 +512,7 @@ const executeAdmittedOperation = async (
         return await runReadOnlyOperation(
           runtime,
           run,
+          requestEvent.id,
           workItemRoot,
           approval,
           expected,
@@ -508,11 +522,14 @@ const executeAdmittedOperation = async (
           signal,
           "read-only",
           role === "REVIEWER" ? undefined : workspace,
+          () => {
+            invoked = true;
+          },
         );
       }
       // §14: a MUTATING operation runs in the exact Run workspace. A command
       // failure is an observation, never a blind replay.
-      const invoke = async (precheckEvidence: readonly EvidenceRef[] = []): Promise<OperationOutcome> => {
+      const invoke = async (): Promise<OperationOutcome> => {
         const launched = await runOperation(
           {
             argv: operation.argv,
@@ -523,18 +540,18 @@ const executeAdmittedOperation = async (
           runtime.environment,
           signal,
           (processGroupId) => {
-            // §40.2: persist custody at spawn, before the process is awaited.
-            // A SIGKILL mid-invocation then still leaves a receipt that startup
-            // can use to drain this exact group before admitting a competitor.
-            if (operation.effectKey !== undefined)
+            invoked = true;
+            if (operation.effectKey !== undefined) {
               writeOperationCustodyReceipt(runtime.stateRoot, operation.effectKey, processGroupId);
+              receiptPublished = true;
+            }
+          },
+          () => {
+            drained = true;
           },
         );
-        // runProcess returns only after it proved the group exited; an unproved
-        // settlement throws from runOperation and never reaches this line.
-        operationGroupDrainProved = true;
         const evidence: EvidenceRef[] = [
-          operationObservationEvidence(runtime, run, request.operationId, launched.result, "mutating"),
+          operationObservationEvidence(runtime, run, requestEvent.id, request.operationId, launched.result, "mutating"),
           ...precheckEvidence,
         ];
         // §40.1: declared outputs are copied after the invocation's process
@@ -543,6 +560,7 @@ const executeAdmittedOperation = async (
         if ((operation.outputPaths?.length ?? 0) > 0) {
           evidence.push(
             ...captureDeclaredOperationOutputs(workspace, runtime.stateRoot, run.id, {
+              requestEventId: requestEvent.id,
               operationId: request.operationId,
               outputPaths: operation.outputPaths ?? [],
               evidenceGuard: (bytes) => launched.disclosureGuard.assertBytesUndisclosed(bytes),
@@ -557,18 +575,19 @@ const executeAdmittedOperation = async (
       // exit 1 invokes once, anything else is inconclusive and refuses.
       const observerId = operation.observeOperationId;
       const observer = observerId === undefined ? undefined : operations.operationById.get(observerId);
-      if (observer === undefined || observer.classification !== "READ_ONLY")
+      if (observerId === undefined || observer === undefined || observer.classification !== "READ_ONLY")
         return { tag: "NOT_EXECUTED", reason: "PRECONDITION", evidence: [] };
       const expected = await captureCandidate(workspace);
       const check = await runReadOnlyOperation(
         runtime,
         run,
+        requestEvent.id,
         workItemRoot,
         approval,
         expected,
         role === "REVIEWER" ? "REVIEWER" : role,
         observer,
-        observerId!,
+        observerId,
         signal,
         "observer",
         workspace,
@@ -577,15 +596,16 @@ const executeAdmittedOperation = async (
       if (check.exitCode === 0) return { tag: "NOT_EXECUTED", reason: "ALREADY_APPLIED", evidence: check.evidence };
       if (check.exitCode !== 1) return { tag: "NOT_EXECUTED", reason: "PRECONDITION", evidence: check.evidence };
       // §40.2: the verified observer evidence travels with the shared result.
-      return await invoke(check.evidence);
+      precheckEvidence = check.evidence;
+      return await invoke();
     } catch (error) {
+      rethrowUnprovedInfrastructureFailure(runtime, error);
       // A proved pre-invocation refusal is PRECONDITION; a timeout, involuntary
       // abort or missing outcome after drain is INTERRUPTED. Never replay and
       // never assert external state from an interrupted command.
-      const classification = productiveInvocationFailureClassification(error);
-      return classification === null
-        ? { tag: "INTERRUPTED", evidence: [] }
-        : { tag: "NOT_EXECUTED", reason: "PRECONDITION", evidence: [] };
+      return invoked
+        ? { tag: "INTERRUPTED", evidence: precheckEvidence }
+        : { tag: "NOT_EXECUTED", reason: "PRECONDITION", evidence: precheckEvidence };
     }
   };
 
@@ -606,14 +626,14 @@ const executeAdmittedOperation = async (
           // that commit and a positively proved group drain; an unproved
           // settlement leaves it on disk for cold-recovery drain.
           const resultEvent = commitOperationResult(runtime, run, requestEvent, outcome);
-          resultCommitted = true;
-          if (operationGroupDrainProved) clearOperationCustodyReceipt(runtime.stateRoot, effectKey);
+          if (receiptPublished && drained) clearOperationCustodyReceipt(runtime.stateRoot, effectKey);
+          releaseEligible = !invoked || (receiptPublished && drained);
           return resultEvent;
         },
         // An unproved drain or a failed commit keeps the effect key excluded
         // in-process, so no successor can reach physical launch before cold
         // recovery proves drain.
-        () => operationGroupDrainProved && resultCommitted,
+        () => releaseEligible,
       );
     } catch (error) {
       if (!(error instanceof TypeError && error.message === "OPERATION_EFFECT_IN_PROGRESS")) throw error;
@@ -674,12 +694,6 @@ const reviewerCriterionProof = (
   const events = runs.flatMap((member) => listRunEvents(runtime, member.id));
   const byId = new Map(events.map((event) => [event.id, event] as const));
   const memberRun = getRun(runtime, candidateEvent.runId);
-  const candidateState =
-    candidateEvent.event.tag === "CANDIDATE_RECORDED"
-      ? (byId.get(candidateEvent.event.candidateStateEventId) ?? null)
-      : candidateEvent.event.tag === "CANDIDATE_STATE_RECORDED"
-        ? candidateEvent
-        : null;
   const eligibility = criterionProofEligibility({
     phase: "PROSPECTIVE",
     task,
@@ -687,12 +701,12 @@ const reviewerCriterionProof = (
     member: { event: candidateEvent, run: memberRun },
     reviewerRun: run,
     review: null,
-    candidateState,
+    candidateState: candidateEvent,
     runs,
     events,
     candidateReviewEvents: loadCandidateReviewEvents(runtime.database, approval.id),
     verifiedEvidenceEventIds: verifiedEvidenceEventIds(runtime, events),
-    operationClassById: operations.signedClassById,
+    operations: operations.operationById,
   });
   const offeredEvents =
     eligibility.tag === "ELIGIBLE"
@@ -824,7 +838,7 @@ const admitReviewerControl = (
   context: ProviderOutputProjection["context"],
   operations: OperationAdmission,
   repairAttempted: boolean,
-  criterionEligibility: CriterionProofEligibility,
+  criterion: ReturnType<typeof reviewerCriterionProof>,
 ): ReviewerControlOutcome => {
   for (const payload of payloads) {
     if (!providerEventIsAdmitted("REVIEWER", payload, context)) {
@@ -867,8 +881,14 @@ const admitReviewerControl = (
   // proof-eligibility decision admits the extended task. Historical and
   // evidence-only no-op members are unaffected; an ineligible binding is a
   // whole-batch refusal before any verdict effect.
-  if (verdict?.tag === "REVIEW_PASSED" && criterionEligibility.tag === "INELIGIBLE")
-    return { tag: "REFUSE", detail: `REVIEW_PASSED refused: ${criterionEligibility.detail}` };
+  if (verdict?.tag === "REVIEW_PASSED") {
+    const decision = criterion.eligibility;
+    if (decision.tag === "INELIGIBLE") return { tag: "REFUSE", detail: decision.detail };
+    if (decision.tag === "ELIGIBLE") {
+      const failure = criterionCitationFailure(decision, verdict.criterionProofCitations, criterion.offeredEvents);
+      if (failure !== null) return { tag: "REFUSE", detail: failure };
+    }
+  }
   return { tag: "PASS" };
 };
 const persistExecutionProviderEvents = (
@@ -1677,7 +1697,7 @@ export const executeReviewerRun = async (
         projection.context,
         operations,
         repairAttempted,
-        criterion.eligibility,
+        criterion,
       );
       if (outcome.tag === "REFUSE") {
         await stopActiveProvider(runtime, run.id);

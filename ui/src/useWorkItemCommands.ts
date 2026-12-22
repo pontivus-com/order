@@ -82,15 +82,7 @@ export const createWorkItemRefreshCommand = ({
  * by the submitting caller at submit time and retained through the readback.
  * It is never sent to or returned by the daemon; no request contract changes.
  *
- * The captured project/workItem, exact target material/role/path, base digest,
- * write fence and attempt id let the reporter fence a classified failure
- * against the request that actually produced it instead of against whatever
- * `workItem` happens to be current when the error is reported (the prior
- * tautological fence bound both sides from the same current workItem).
- *
- * `submittedAt` is the client clock at submit. The caller uses it to require a
- * canonical readback whose observation postdates this exact request; a cached
- * value retained from before the submit is not a readback for it.
+ * Object identity distinguishes two attempts with identical fields.
  */
 export type SubmittedSaveIdentity = Readonly<{
   projectId: ProjectId;
@@ -103,45 +95,8 @@ export type SubmittedSaveIdentity = Readonly<{
   }>;
   baseSha256: Sha256;
   writeFence: SettledStageWriteFence | null;
-  attemptId: number;
-  submittedAt: number;
+  sourcePath: WorkItem["sourcePath"];
 }>;
-
-/**
- * Fence the whole captured submit-time identity, not just its project/WorkItem
- * pair. Every field that can be cross-checked against the current WorkItem is
- * checked, and the remaining captured fields must be well-formed so a partial
- * or foreign submission can never interpret a classified failure.
- */
-const submittedIdentityFencesWorkItem = (submission: SubmittedSaveIdentity, workItem: WorkItem): boolean => {
-  if (
-    submission.projectId !== workItem.projectId ||
-    submission.workItemId !== workItem.id ||
-    submission.repositoryRoot !== workItem.repositoryRoot
-  )
-    return false;
-  if (submission.target.role === "SOURCE") {
-    if (submission.target.artifactId !== null || submission.target.path !== workItem.sourcePath) return false;
-  } else if (submission.target.artifactId === null || submission.target.path.length === 0) {
-    return false;
-  }
-  if (typeof submission.baseSha256 !== "string" || submission.baseSha256.length === 0) return false;
-  if (!Number.isInteger(submission.attemptId) || submission.attemptId < 1) return false;
-  if (!Number.isFinite(submission.submittedAt) || submission.submittedAt <= 0) return false;
-  if (submission.writeFence !== null) {
-    const fence = submission.writeFence;
-    if (
-      typeof fence.expectedStage !== "string" ||
-      typeof fence.expectedRunId !== "string" ||
-      fence.expectedRunId.length === 0 ||
-      !Number.isInteger(fence.expectedRunEventSequence) ||
-      fence.expectedRunEventSequence < 0 ||
-      (fence.discardProposalEventId !== null && typeof fence.discardProposalEventId !== "string")
-    )
-      return false;
-  }
-  return true;
-};
 
 export const createWorkItemMutationReporter =
   ({
@@ -176,20 +131,20 @@ export const createWorkItemMutationReporter =
   (error: unknown, settled = false, submission?: SubmittedSaveIdentity): void => {
     // An unproved readback is never interpreted into workflow-authority state.
     if (!settled) return;
-    // When the caller captured submit-time identity, fence the full captured
-    // request rather than only its project/WorkItem pair.
-    if (submission !== undefined && !submittedIdentityFencesWorkItem(submission, workItem)) return;
+    if (
+      submission !== undefined &&
+      (submission.projectId !== workItem.projectId ||
+        submission.workItemId !== workItem.id ||
+        submission.repositoryRoot !== workItem.repositoryRoot ||
+        submission.sourcePath !== workItem.sourcePath)
+    )
+      return;
     const diagnostic = api.sourceSettlementDiagnostic(error);
     if (
       diagnostic !== null &&
-      (submission === undefined
-        ? diagnostic.projectId === workItem.projectId &&
-          diagnostic.workItemId === workItem.id &&
-          diagnostic.path === workItem.sourcePath
-        : diagnostic.projectId === submission.projectId &&
-          diagnostic.workItemId === submission.workItemId &&
-          diagnostic.path === submission.target.path &&
-          submission.target.role === "SOURCE")
+      diagnostic.projectId === workItem.projectId &&
+      diagnostic.workItemId === workItem.id &&
+      diagnostic.path === workItem.sourcePath
     ) {
       setSourceSettlement(diagnostic);
     }
@@ -389,7 +344,7 @@ export const createReconcileAuthorityMutationConfig = ({
   invalidate: () => Promise<void>;
   reportMutationError: (error: unknown, settled?: boolean) => void;
 }>) => ({
-  mutationFn: async (): Promise<Readonly<{ settledPath: string | null }>> => {
+  mutationFn: async (): Promise<WorkItemSourceDiagnostic | null> => {
     if (!canReconcile) {
       throw new TypeError("workflow observation is not ready for reconciliation");
     }
@@ -430,19 +385,19 @@ export const createReconcileAuthorityMutationConfig = ({
         )
           archiveMutation.reset();
         setConfirmArchive(null);
-        return { settledPath: sourceSettlement.path };
+        return sourceSettlement;
       }
-      return { settledPath: null };
+      return null;
     }
     if (authorityCommand !== null) {
       await api.reconcileWorkItemAuthority(workItem.id, authorityCommand);
-      return { settledPath: null };
+      return null;
     }
     throw new TypeError("no stale authority owner is available for reconciliation");
   },
-  onSuccess: async (result: Readonly<{ settledPath: string | null }>) => {
+  onSuccess: async (result: WorkItemSourceDiagnostic | null) => {
     await invalidate();
-    if (result.settledPath === null) return;
+    if (result === null) return;
     // The mutation response is not itself a settled projection. Release the
     // retained diagnostic only after refreshed source identity and the
     // diagnostic register both prove convergence for this exact WorkItem.
@@ -452,7 +407,7 @@ export const createReconcileAuthorityMutationConfig = ({
     ]);
     if (
       current !== null &&
-      current.sourcePath === result.settledPath &&
+      current.sourcePath === result.path &&
       sourceDiagnosticsForWorkItem(current, diagnostics).length === 0
     ) {
       setSourceSettlement(null);

@@ -691,9 +691,8 @@ export const ReadinessWorkspace = ({
       await api.submitReadinessRepair(workItem.id, { ...command, consentEventId: consent.id });
       await onMutationRefresh();
     } catch (error) {
-      // No canonical re-read belongs to this failure path; report it explicitly
-      // unsettled rather than relying on the reporter's false default.
-      onMutationError?.(error, false);
+      await onMutationRefresh();
+      onMutationError?.(error, true);
     }
   };
 
@@ -718,9 +717,8 @@ export const ReadinessWorkspace = ({
       );
       await onMutationRefresh();
     } catch (error) {
-      // No canonical re-read belongs to this failure path; report it explicitly
-      // unsettled rather than relying on the reporter's false default.
-      onMutationError?.(error, false);
+      await onMutationRefresh();
+      onMutationError?.(error, true);
     }
   };
 
@@ -814,8 +812,9 @@ export const ReadinessWorkspace = ({
                     onSubmitted={async () => {
                       await onMutationRefresh();
                     }}
-                    onError={(error) => {
-                      onMutationError?.(error, false);
+                    onError={async (error) => {
+                      await onMutationRefresh();
+                      onMutationError?.(error, true);
                     }}
                   />
                 ) : null}

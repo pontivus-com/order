@@ -21,8 +21,6 @@ import {
   type AuthorityRef,
   type CandidateReviewEvent,
   type ExecutionTask,
-  type OperationClassification,
-  type OperationId,
   QaPrepareTestCopyCommandSchema,
   type RunEvent,
   type RunEventId,
@@ -31,8 +29,8 @@ import {
 import { discardCandidateTestCopy, prepareCandidateTestCopy as replayTestCopy } from "../shell/candidate-workspace.ts";
 import {
   aggregateTaskCompletion,
+  criterionCitationFailure,
   criterionProofEligibility,
-  type CriterionProofEligibility,
   criterionProofIsAdmitted,
 } from "../core/execution.ts";
 import { validatePayloadEvidence } from "./run-evidence.ts";
@@ -187,59 +185,6 @@ const verifiedProofEvidenceEventIds = (
   return verified;
 };
 
-/** Signed operation classifications read from the immutable manifest closure:
- * the only admissible source for the class bound by the core decision. */
-const signedOperationClassById = async (
-  runtime: CoordinatorRuntime,
-  approval: Approval,
-): Promise<ReadonlyMap<OperationId, OperationClassification>> => {
-  const closure = await verifyApprovalClosureBytes(runtime, approval);
-  const { manifest } = await signedManifestForClosure(runtime, approval, closure);
-  return new Map<OperationId, OperationClassification>(
-    Object.entries(manifest.operations ?? {}).map(([id, operation]) => [id as OperationId, operation.classification]),
-  );
-};
-
-/** Check the one core decision's flat REVIEW_PASSED citation list: exactly one
- * offered event per distinct bound (kind, id), with no omission, duplicate or
- * extra id. Lineage, offering, ordering, supersession and immutable-evidence
- * eligibility were decided by criterionProofEligibility; only target coverage
- * and the citation-time hash-verified evidence read remain here. The reviewer
- * alone classifies semantics. */
-const admitCriterionCitations = (
-  runtime: CoordinatorRuntime,
-  proof: CandidateProofFacts,
-  review: RunEvent,
-  decision: Extract<CriterionProofEligibility, { tag: "ELIGIBLE" }>,
-): void => {
-  const citations = review.event.tag === "REVIEW_PASSED" ? review.event.criterionProofCitations : undefined;
-  if (citations === undefined) proofUnavailable("REVIEW_PASSED lacks criterion proof citations for an extended task");
-  if (new Set(citations).size !== citations.length) proofUnavailable("duplicate criterion proof citation");
-  const covered = new Set<string>();
-  for (const id of citations) {
-    if (!decision.offeredProofEventIds.has(id))
-      proofUnavailable(`unoffered, superseded, future or non-immutable criterion proof citation ${id}`);
-    const event = proof.runEvents.find((candidate) => candidate.id === id);
-    if (event === undefined) proofUnavailable(`criterion proof citation ${id} is missing`);
-    let key: string;
-    if (event.event.tag === "GATE_PASSED") {
-      key = `GATE:${event.event.gateId}`;
-    } else if (event.event.tag === "OPERATION_RESULT" && event.event.result === "EXECUTED") {
-      key = `OPERATION:${event.event.operationId}`;
-    } else {
-      proofUnavailable(`criterion proof citation ${id} is not a gate or executed operation result`);
-    }
-    if (!decision.boundTargets.has(key)) proofUnavailable(`criterion proof citation ${id} is not a bound target`);
-    if (covered.has(key)) proofUnavailable(`duplicate criterion proof citation for target ${key}`);
-    covered.add(key);
-    if (!("evidence" in event.event) || event.event.evidence.length === 0)
-      proofUnavailable(`criterion proof citation ${id} has no immutable evidence`);
-    validatePayloadEvidence(runtime, event.runId, event.event);
-  }
-  for (const key of decision.boundTargets)
-    if (!covered.has(key)) proofUnavailable(`missing criterion proof citation for target ${key}`);
-};
-
 /** §38 settlement / review admission: consume the single pure core eligibility
  * decision for every current extended member. Historical tasks keep their
  * §38 proof; §40.4 V1 no-op members stay evidence-only with no citation or
@@ -257,7 +202,9 @@ export const admitExtendedCriterionProof = async (
         entry.task !== undefined && entry.task.approvalId === proof.approval.id && isExtendedCriterionTask(entry.task),
     );
   if (extended.length === 0) return;
-  const operationClassById = await signedOperationClassById(runtime, proof.approval);
+  const closure = await verifyApprovalClosureBytes(runtime, proof.approval);
+  const { manifest } = await signedManifestForClosure(runtime, proof.approval, closure);
+  const operations = new Map(Object.entries(manifest.operations));
   const verifiedEvidenceEventIds = verifiedProofEvidenceEventIds(runtime, proof.runEvents);
   for (const { task, memberId } of extended) {
     const witness = proof.runEvents.find((event) => event.id === memberId);
@@ -294,13 +241,14 @@ export const admitExtendedCriterionProof = async (
       events: proof.runEvents,
       candidateReviewEvents: proof.history,
       verifiedEvidenceEventIds,
-      operationClassById,
+      operations,
     });
     if (decision.tag === "INELIGIBLE") proofUnavailable(decision.detail);
     // HISTORICAL (§38-only) and NO_OP (evidence-only) carry no citation duty.
     if (decision.tag !== "ELIGIBLE") continue;
-    if (review === null) proofUnavailable("candidate member lacks independent review for criterion proof");
-    admitCriterionCitations(runtime, proof, review, decision);
+    if (review?.event.tag !== "REVIEW_PASSED") proofUnavailable("candidate member lacks independent review");
+    const failure = criterionCitationFailure(decision, review.event.criterionProofCitations, proof.runEvents);
+    if (failure !== null) proofUnavailable(failure);
   }
 };
 

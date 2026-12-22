@@ -163,7 +163,7 @@ export const stageDecisionText: Record<PreSignoffStage, string> = {
 // narrowing and the single-terminal-action rule stay with the existing provider
 // projection and admission owners, never in prompt text as authority.
 const signedOperationGuidance = [
-  "Operations are optional additive signed capabilities. A task that needs no operation may omit operationIds and criterionProofs entirely; such a task keeps its original gate/reviewer proof meaning.",
+  "A task that needs no operations may omit operationIds. Bind each acceptanceRef to signed V3 gates in criterionProofs for that task.",
   "If operationIds is declared, its ids must be unique and must all be declared in the signed project manifest [operations] record; every admitted operation is selected by its exact signed id.",
   "A shared or external mutation is a MUTATING manifest operation declaring the paired effectKey and observeOperationId; READ_ONLY operations must not declare that pair. Its observer must be a different signed READ_ONLY operation in the same task's operationIds, resolvable in the manifest operations record and bound as an OPERATION criterion target. The mutation itself must not be a criterion target.",
   "Every signed acceptanceRef must have exactly one criterionProofs binding with nonempty unique (kind, id) targets; resolve kind GATE only against the task's signed gateIds (a gate target must be available at V3) and kind OPERATION only against the task's signed operationIds. Unresolved, foreign or ambiguous targets and observers are sign-off specification defects, not implementation repairs.",

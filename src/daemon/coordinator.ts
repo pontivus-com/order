@@ -494,9 +494,6 @@ const settleOutstandingOperationCustody = async (
   runtime: CoordinatorRuntime,
   roots: readonly string[],
 ): Promise<void> => {
-  // Cross-restart custody receipt draining belongs to startup/cold recovery
-  // only; on every tick retain only the durable open-request retirement below.
-  await settleColdOperationCustody(runtime);
   for (const workItem of loadWorkItems(runtime.database)) {
     if (!roots.includes(workItem.repositoryRoot)) continue;
     for (const run of listRuns(runtime, workItem.id)) {
@@ -540,6 +537,7 @@ export const runCoordinatorTick = async (
   if (runtime.tickActive) throw new TypeError("TICK_ALREADY_ACTIVE");
   runtime.tickActive = true;
   try {
+    await settleColdOperationCustody(runtime);
     await reconcilePendingArtifactProposals(runtime, reconciliationRoots);
     for (const workItem of loadWorkItems(runtime.database)) {
       if (!reconciliationRoots.includes(workItem.repositoryRoot) || runtime.operatorMutations.has(workItem.id))
@@ -711,14 +709,12 @@ export const recoverInterruptedRuns = async (
   if (runtime.tickActive) throw new TypeError("TICK_ALREADY_ACTIVE");
   runtime.tickActive = true;
   try {
+    requireRuntimeInfrastructureSound(runtime);
+    await settleColdOperationCustody(runtime);
     await reconcilePendingArtifactProposals(runtime, repositoryRoots);
     // Settle lost sessions only on reconciled roots. New admissions remain
     // exclusively owned by the readiness-gated coordinator tick.
     requireRuntimeInfrastructureSound(runtime);
-    // §40.2/§21: this is the cold-recovery entry point. Drain any orphaned
-    // custody receipt from a prior daemon before recovering drives that may
-    // reacquire the same signed effect key. Idempotent across activation paths.
-    await settleColdOperationCustody(runtime);
     for (const run of loadRunningRuns(runtime.database)) {
       if (run.role !== "STAGE") continue;
       const owner = getWorkItem(runtime, run.workItemId);

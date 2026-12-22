@@ -77,8 +77,8 @@ export type CoordinatorRuntime = {
   // signed effectKey. Durable active/retired ownership is derived from admitted
   // OPERATION_REQUESTED/OPERATION_RESULT lineage, never cached here; this map
   // only fences concurrent in-process drives until physical drain and result
-  // commit. No persisted claim, counter or table.
-  readonly operationCustody: Map<EffectKey, OperationCustodyOwner>;
+  // commit. A null entry excludes a cold receipt without inventing a RunEvent.
+  readonly operationCustody: Map<EffectKey, OperationCustodyOwner | null>;
   readonly operatorMutations: Set<WorkItemId>;
   // Exact transient path claims; "." is a repository-wide effect boundary.
   // Durable unresolved proposal ownership is derived from RunEvents, never cached here.
@@ -427,73 +427,44 @@ export const operationCustodyOwner = (
   effectKey: EffectKey,
 ): OperationCustodyOwner | null => runtime.operationCustody.get(effectKey) ?? null;
 
-/** §40.2: an in-process exclusion retained when a live invocation could not prove
- * physical drain. It is never persisted: a competing acquisition is refused
- * before physical launch, and its distinct requestEventId keeps in-process cold
- * receipt settlement from signalling a still-live group. Only a cold restart
- * that positively drains the group lifts the on-disk receipt. */
-const unprovedDrainCustodyOwner: OperationCustodyOwner = Object.freeze({
-  runId: "run_operation_custody_unproved_drain" as RunId,
-  requestEventId: "event_operation_custody_unproved_drain" as RunEventId,
-});
-
-/** §40.2: check and acquire the whole signed effect key synchronously before
- * yielding. A competing owner refuses without taking custody; a reentrant call
- * by the same admitted request reuses its own key. Ownership is retained by the
- * caller until the invocation has drained and its single result is committed,
- * so a terminal Run alone never retires the key. `releaseEligible` gates release
- * on positive physical drain; when false, the key stays excluded in-process. */
+/** §40.2: acquire before yielding. Keep the actual admitted request excluded
+ * until its caller proves physical settlement and commits its single result.
+ * Even the same request must never launch twice. */
 export const withOperationCustody = async <T>(
   runtime: CoordinatorRuntime,
   effectKey: EffectKey,
   owner: OperationCustodyOwner,
   operation: () => Promise<T> | T,
-  releaseEligible: () => boolean = () => true,
+  releaseEligible: () => boolean,
 ): Promise<T> => {
   requireRuntimeInfrastructureSound(runtime);
   if (runtime.schedulerStopped) throw new TypeError("SCHEDULER_STOPPED");
-  const held = runtime.operationCustody.get(effectKey);
-  if (held !== undefined && held.requestEventId !== owner.requestEventId)
-    throw new TypeError("OPERATION_EFFECT_IN_PROGRESS");
+  if (runtime.operationCustody.has(effectKey)) throw new TypeError("OPERATION_EFFECT_IN_PROGRESS");
   runtime.operationCustody.set(effectKey, owner);
   try {
     return await operation();
   } finally {
-    if (runtime.operationCustody.get(effectKey)?.requestEventId === owner.requestEventId) {
-      if (releaseEligible()) runtime.operationCustody.delete(effectKey);
-      else runtime.operationCustody.set(effectKey, unprovedDrainCustodyOwner);
-    }
+    if (releaseEligible()) runtime.operationCustody.delete(effectKey);
   }
 };
-
-// A retained cross-restart receipt has no live request event; this sentinel
-// keeps its effect key excluded from new in-process admissions. It is never
-// persisted as a claim and is removed only after physical drain is proved.
-const retainedOperationCustodyOwner: OperationCustodyOwner = Object.freeze({
-  runId: "run_operation_custody_retained" as RunId,
-  requestEventId: "event_operation_custody_retained" as RunEventId,
-});
 
 /** §40.2 cross-restart custody: drain only process groups left by a prior
  * daemon that have NO live owner, clear only proved-drained receipts, and keep
  * an in-process exclusion for every key whose group could not be proved
  * drained. A real admitted owner (held by an in-process drive through
  * withOperationCustody) owns its receipt for the whole invocation, so its group
- * is never drained here; only the retained cross-restart sentinel is drainable.
- * A drained group is never resumed. Returns the keys still excluded this pass. */
-export const settleOperationCustodyReceipts = async (runtime: CoordinatorRuntime): Promise<readonly EffectKey[]> => {
-  const retained: EffectKey[] = [];
-  for (const receipt of readOperationCustodyReceipts(runtime.stateRoot)) {
-    const held = runtime.operationCustody.get(receipt.effectKey);
-    if (held !== undefined && held.requestEventId !== retainedOperationCustodyOwner.requestEventId) continue;
-    if (await drainOperationProcessGroup(receipt.processGroupId)) {
-      clearOperationCustodyReceipt(runtime.stateRoot, receipt.effectKey);
-      if (held?.requestEventId === retainedOperationCustodyOwner.requestEventId)
-        runtime.operationCustody.delete(receipt.effectKey);
-      continue;
-    }
-    retained.push(receipt.effectKey);
-    if (held === undefined) runtime.operationCustody.set(receipt.effectKey, retainedOperationCustodyOwner);
+ * is never drained here. Fence orphan receipts before the first await.
+ * An unproved drain aborts recovery with the receipt and exclusion intact. */
+export const settleOperationCustodyReceipts = async (runtime: CoordinatorRuntime): Promise<void> => {
+  const receipts = readOperationCustodyReceipts(runtime.stateRoot);
+  for (const { effectKey } of receipts) {
+    if (!runtime.operationCustody.has(effectKey)) runtime.operationCustody.set(effectKey, null);
   }
-  return retained;
+  for (const receipt of receipts) {
+    if (runtime.operationCustody.get(receipt.effectKey) !== null) continue;
+    await drainOperationProcessGroup(receipt.processGroupId);
+    if (runtime.operationCustody.get(receipt.effectKey) !== null) continue;
+    clearOperationCustodyReceipt(runtime.stateRoot, receipt.effectKey);
+    runtime.operationCustody.delete(receipt.effectKey);
+  }
 };

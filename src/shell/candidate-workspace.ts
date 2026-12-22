@@ -14,7 +14,6 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import {
-  type EvidencePath,
   EvidencePathSchema,
   type EvidenceRef,
   EvidenceRefSchema,
@@ -24,6 +23,8 @@ import {
   OperationIdSchema,
   type RepositoryPath,
   RepositoryPathSchema,
+  type RunEventId,
+  RunEventIdSchema,
   type RunId,
   RunIdSchema,
   type Sha256,
@@ -292,6 +293,7 @@ export type ReadOnlyOperationWorkspaceInput<T> = Readonly<{
   expected: CandidateCapture;
   stateRoot: string;
   runId: RunId;
+  requestEventId: RunEventId;
   operationId: OperationId;
   outputPaths: readonly RepositoryPath[];
   mediaType?: string;
@@ -300,11 +302,6 @@ export type ReadOnlyOperationWorkspaceInput<T> = Readonly<{
   /** Must run the signed command and drain its process group before resolving. */
   use: (workspace: string) => Promise<T>;
 }>;
-
-const operationEvidencePath = (operationId: OperationId, outputPath: RepositoryPath): EvidencePath =>
-  EvidencePathSchema.parse(
-    `operations/${OperationIdSchema.parse(operationId)}/${RepositoryPathSchema.parse(outputPath)}`,
-  );
 
 // The canonical escape helper above checks AGENTS.md and symlinks that leave
 // the workspace. This closes the remaining fail-closed cases: any entry that
@@ -342,6 +339,7 @@ export const captureDeclaredOperationOutputs = (
   stateRoot: string,
   runId: RunId,
   input: Readonly<{
+    requestEventId: RunEventId;
     operationId: OperationId;
     outputPaths: readonly RepositoryPath[];
     mediaType?: string;
@@ -350,6 +348,7 @@ export const captureDeclaredOperationOutputs = (
 ): readonly EvidenceRef[] => {
   const root = realpathSync(workspace);
   const canonicalRunId = RunIdSchema.parse(runId);
+  const requestEventId = RunEventIdSchema.parse(input.requestEventId);
   const operationId = OperationIdSchema.parse(input.operationId);
   const mediaType = input.mediaType ?? "application/octet-stream";
   const evidence: EvidenceRef[] = [];
@@ -388,7 +387,9 @@ export const captureDeclaredOperationOutputs = (
       throw new TypeError("operation output exceeded the bounded evidence limit");
     }
     input.evidenceGuard?.(bytes);
-    const relativePath = operationEvidencePath(operationId, repositoryPath);
+    const relativePath = EvidencePathSchema.parse(
+      `operations/${requestEventId}/${operationId}/outputs/${repositoryPath}`,
+    );
     const digest = writeRunEvidenceBytes(stateRoot, canonicalRunId, relativePath, bytes);
     evidence.push(EvidenceRefSchema.parse({ relativePath, sha256: digest, mediaType }));
   }

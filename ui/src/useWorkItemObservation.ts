@@ -210,8 +210,8 @@ export const useWorkItemInspectionObservation = ({
   const executionApprovalId =
     selectedStep === "EXECUTION"
       ? ((originMaterial?.kind === "EXECUTION_TASK" ? originMaterial.approvalId : undefined) ??
-        (currentApprovalRequired && currentApproval != null
-          ? currentApproval.id
+        (currentApprovalRequired && currentApprovalQuery.data != null
+          ? currentApprovalQuery.data.id
           : !currentApprovalRequired || currentApprovalQuery.isSuccess
             ? qaApprovals.at(-1)?.id
             : undefined) ??
@@ -244,8 +244,9 @@ export const useWorkItemInspectionObservation = ({
   });
   const inspectionTasksObservation =
     inspectionApprovalId !== null && inspectionApprovalId === currentApproval?.id ? tasksQuery : inspectionTasksQuery;
-  const inspectionTasks =
-    inspectionApprovalId === null || !inspectionTasksObservation.isSuccess ? [] : inspectionTasksObservation.data;
+  // This exact-key snapshot preserves inspection through a failed refresh.
+  // The current Approval and live eligibility remain separate dispatch gates.
+  const inspectionTasks = inspectionApprovalId === null ? [] : (inspectionTasksObservation.data ?? []);
   return {
     prospectiveArtifactsQuery,
     approvalsQuery,

@@ -566,6 +566,7 @@ const validateSignedTaskDefinition = (
   >,
   manifest: ProjectManifest,
   closureArtifacts: readonly ArtifactRef[],
+  phase: "PLAN" | "SIGNED",
 ): void => {
   // Every failure here is a proved deterministic task-definition defect over
   // already-decoded canonical values, never an operational resolution failure.
@@ -578,6 +579,7 @@ const validateSignedTaskDefinition = (
       task,
       new Set(Object.keys(manifest.operations)),
       new Map(Object.entries(manifest.operations)),
+      phase,
     );
     const materialPaths = new Set(
       closureArtifacts
@@ -629,7 +631,7 @@ export const validateTaskDefinitions = async (
 ): Promise<ReturnType<typeof parseSignedTaskBlockFromPlan>> => {
   await validateProjectManifestResolution(workItem.repositoryRoot, manifest);
   const block = admitSignedTaskBlockForSchema(workItem.schemaId, parseSignedTaskBlockFromPlan(planBytes));
-  for (const task of block.tasks) validateSignedTaskDefinition(task, manifest, closureArtifacts);
+  for (const task of block.tasks) validateSignedTaskDefinition(task, manifest, closureArtifacts, "PLAN");
   // Criterion sufficiency is not decided by gate counts or changeSurface
   // overlap. It is proved at sign-off against the exact signed R3/PLAN closure
   // by verifySignoffCriterionAdequacy; mechanical grammar/ref/gate resolution
@@ -644,7 +646,7 @@ const requireValidSignedTaskDefinition = (
   signed: readonly ArtifactRef[],
 ): void => {
   try {
-    validateSignedTaskDefinition(task, manifest, signed);
+    validateSignedTaskDefinition(task, manifest, signed, "SIGNED");
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;
     throw Object.assign(new TypeError(error.message, { cause: error }), { signedSpecificationInvalid: true });

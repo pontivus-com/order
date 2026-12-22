@@ -675,8 +675,8 @@ export const admitSignedTaskBlockForSchema = (
 };
 
 /** §40.3 signed operation-carrier admission over already-canonical facts.
- * Absence is grandfathered: a task without the additive fields keeps its
- * original §38 meaning and gains no operation capability. When present, every
+ * Only existing signed tasks without either carrier keep §38 semantics.
+ * New PLANs always require complete bindings. When present, every
  * operation id must resolve in the signed manifest operations record, unique
  * operation ids are required, and each signed acceptanceRef has exactly one
  * criterion binding whose unique (kind, id) targets resolve per kind in signed
@@ -686,16 +686,11 @@ export const signedOperationCarrierIsAdmitted = (
   task: Pick<ExecutionTask, "acceptanceRefs" | "gateIds" | "operationIds" | "criterionProofs">,
   admittedOperationIds: ReadonlySet<OperationId>,
   operations: ReadonlyMap<OperationId, Operation>,
+  phase: "PLAN" | "SIGNED" = "SIGNED",
 ): void => {
   const operationIds = task.operationIds ?? [];
   const proofs = task.criterionProofs ?? [];
-  // Grandfathering keys on ABSENCE of the additive fields, not emptiness. Only
-  // a historically signed task with both carriers absent keeps its §38 meaning.
-  // Any present carrier, including an explicitly empty one, runs the full §40
-  // grammar so a newly signed task cannot skip binding completeness by signing
-  // `operationIds: []`/`criterionProofs: []`. An absent field supplies an empty
-  // set here, so an incomplete mixed carrier still fails closed below.
-  if (task.operationIds === undefined && task.criterionProofs === undefined) return;
+  if (phase === "SIGNED" && task.operationIds === undefined && task.criterionProofs === undefined) return;
   if (new Set(operationIds).size !== operationIds.length) {
     throw deterministicTaskBlockFailure("signed task operation ids must be unique");
   }
@@ -997,6 +992,28 @@ export type CriterionProofEligibility =
       boundTargets: ReadonlySet<string>;
     }>;
 
+/** §40.4: both the live verdict and settlement must cite exactly one
+ * hash-verified, offered event for each distinct signed proof target. */
+export const criterionCitationFailure = (
+  decision: Extract<CriterionProofEligibility, { tag: "ELIGIBLE" }>,
+  citations: readonly RunEventId[] | undefined,
+  events: readonly RunEvent[],
+): string | null => {
+  if (!citations?.length) return "REVIEW_PASSED lacks criterion proof citations for an extended task";
+  const remaining = new Set(decision.boundTargets);
+  for (const id of citations) {
+    if (!decision.offeredProofEventIds.has(id)) return `unoffered criterion proof citation ${id}`;
+    const payload = events.find((event) => event.id === id)?.event;
+    let key: string;
+    if (payload?.tag === "GATE_PASSED") key = `GATE:${payload.gateId}`;
+    else if (payload?.tag === "OPERATION_RESULT" && payload.result === "EXECUTED")
+      key = `OPERATION:${payload.operationId}`;
+    else return `invalid criterion proof citation ${id}`;
+    if (!remaining.delete(key)) return `duplicate or unbound criterion proof citation for target ${key}`;
+  }
+  return remaining.size === 0 ? null : `missing criterion proof citation for ${[...remaining].join(", ")}`;
+};
+
 export type CriterionProofEligibilityInput = Readonly<{
   /** Distinguishes prospective candidate-state review from committed-member verification. */
   phase: "PROSPECTIVE" | "RETROSPECTIVE";
@@ -1019,8 +1036,8 @@ export type CriterionProofEligibilityInput = Readonly<{
   candidateReviewEvents: readonly CandidateReviewEvent[];
   /** RunEventIds whose evidence was read back and hash verified by the caller. */
   verifiedEvidenceEventIds: ReadonlySet<RunEventId>;
-  /** Signed class for every admitted operation id in the manifest operations record. */
-  operationClassById: ReadonlyMap<OperationId, OperationClassification>;
+  /** Declarations from the exact signed manifest, scoped below to this task. */
+  operations: ReadonlyMap<OperationId, Operation>;
 }>;
 
 export const criterionProofEligibility = (input: CriterionProofEligibilityInput): CriterionProofEligibility => {
@@ -1055,6 +1072,8 @@ export const criterionProofEligibility = (input: CriterionProofEligibilityInput)
       return refuse("prospective member is not the exact candidate state of its Run");
   } else {
     if (member.event.event.tag !== "CANDIDATE_RECORDED") return refuse("member commit is not a candidate record");
+    if (member.run.id !== reviewerRun.id || review === null || review.sequence >= member.event.sequence)
+      return refuse("member lacks a preceding verdict on its own reviewer Run");
     if (candidateState.id !== member.event.event.candidateStateEventId)
       return refuse("member cites a foreign candidate state");
   }
@@ -1063,6 +1082,15 @@ export const criterionProofEligibility = (input: CriterionProofEligibilityInput)
   const gateTargets = new Set<string>();
   const operationTargets = new Set<string>();
   const signedOperationIds = new Set(task.operationIds ?? []);
+  const observers = new Set<OperationId>();
+  for (const id of signedOperationIds) {
+    const operation = input.operations.get(id);
+    if (operation === undefined) return refuse("signed operation lacks a declaration");
+    if (operation.classification === "MUTATING" && operation.effectKey !== undefined) {
+      if (operation.observeOperationId === undefined) return refuse("shared operation lacks its observer");
+      observers.add(operation.observeOperationId);
+    }
+  }
   const signedGateIds = new Set(task.gateIds);
   for (const binding of bindings) {
     if (bound.has(binding.acceptanceRef) || !task.acceptanceRefs.includes(binding.acceptanceRef))
@@ -1079,109 +1107,77 @@ export const criterionProofEligibility = (input: CriterionProofEligibilityInput)
       } else if (target.kind === "OPERATION") {
         if (!signedOperationIds.has(target.id) || signedGateIds.has(target.id))
           return refuse("operation target is not an unambiguous signed operation");
-        if (!input.operationClassById.has(target.id)) return refuse("operation target lacks a signed classification");
         operationTargets.add(target.id);
       } else {
         return refuse("criterion target kind is not admitted");
       }
     }
   }
+  if (task.acceptanceRefs.some((ref) => !bound.has(ref))) return refuse("signed acceptanceRef lacks a binding");
   const boundTargets = new Set<string>([
     ...[...gateTargets].map((id) => `GATE:${id}`),
     ...[...operationTargets].map((id) => `OPERATION:${id}`),
   ]);
 
-  // Canonical QA admission chain: a reviewer Run is bound to the exact QA
-  // submission that started it (REVIEW_STARTED), following the trigger chain to
-  // an earlier reviewer Run when it replayed a prior verdict. A malformed,
-  // cyclic or ambiguous chain is simply not admitted.
-  const qaSubmission = (run: Run): CandidateReviewEvent | null => {
-    const visited = new Set<Run["id"]>();
-    let cursor = run;
-    for (;;) {
-      if (visited.has(cursor.id)) return null;
-      visited.add(cursor.id);
-      const starts = candidateReviewEvents.filter(
-        (entry) => entry.event.tag === "REVIEW_STARTED" && entry.event.runId === cursor.id,
-      );
-      if (starts.length > 1) return null;
-      if (starts.length === 1) {
-        const start = starts[0];
-        if (start === undefined || start.event.tag !== "REVIEW_STARTED") return null;
-        const submissionId = start.event.submissionId;
-        return candidateReviewEvents.find((entry) => entry.id === submissionId) ?? null;
-      }
-      if (cursor.triggerEventId === null) return null;
-      const trigger = events.find((event) => event.id === cursor.triggerEventId);
-      if (trigger === undefined) return null;
-      const previous = runs.find((value) => value.id === trigger.runId);
-      if (
-        previous === undefined ||
-        previous.workItemId !== run.workItemId ||
-        previous.executionTaskId !== run.executionTaskId ||
-        previous.baselineCommit !== cursor.baselineCommit ||
-        previous.attempt >= cursor.attempt
-      )
-        return null;
-      cursor = previous;
-    }
-  };
+  const producer = runs.find((run) => run.id === candidateState.runId);
+  if (
+    producer === undefined ||
+    (producer.role !== "BUILDER" && producer.role !== "REMEDIATOR") ||
+    producer.workItemId !== approval.workItemId ||
+    producer.executionTaskId !== task.id ||
+    producer.baselineCommit !== reviewerRun.baselineCommit ||
+    producer.attempt >= reviewerRun.attempt
+  )
+    return refuse("candidate state lacks its exact producer");
 
-  // Current reviewer Run, the exact producer of the cited candidate state, and
-  // earlier reviewer Runs admitted by exact QA_REVIEW_REQUESTED/REVIEW_STARTED
-  // linkage for that state. A no-op builder or a sibling Run never enters this
-  // lineage.
-  const lineage = new Set<string>([reviewerRun.id, candidateState.runId]);
-  for (const run of runs) {
-    if (
-      run.workItemId !== approval.workItemId ||
-      run.executionTaskId !== task.id ||
-      run.role !== "REVIEWER" ||
-      run.attempt >= reviewerRun.attempt ||
-      run.triggerEventId === null
-    )
-      continue;
-    const submission = qaSubmission(run);
-    if (
-      submission !== null &&
-      submission.approvalId === approval.id &&
-      submission.event.tag === "QA_REVIEW_REQUESTED" &&
-      submission.event.taskId === task.id &&
-      submission.event.candidateEventId === candidateState.id
-    )
-      lineage.add(run.id);
+  // A QA request names the committed member, whose payload cites the state.
+  // Operational replacements share that exact trigger and submission. A
+  // sibling review of the same bytes under another request confers no proof.
+  const reviewers = new Map([[reviewerRun.id, reviewerRun.attempt]]);
+  if (reviewerRun.triggerEventId !== candidateState.id) {
+    const trigger = events.find((event) => event.id === reviewerRun.triggerEventId);
+    if (trigger?.event.tag !== "CANDIDATE_RECORDED" || trigger.event.candidateStateEventId !== candidateState.id)
+      return refuse("reviewer trigger does not identify the candidate state");
+    const submissionFor = (run: Run) => {
+      const starts = candidateReviewEvents.filter(
+        (entry) =>
+          entry.approvalId === approval.id && entry.event.tag === "REVIEW_STARTED" && entry.event.runId === run.id,
+      );
+      const start = starts[0];
+      if (starts.length !== 1 || start?.event.tag !== "REVIEW_STARTED") return undefined;
+      const { submissionId } = start.event;
+      return candidateReviewEvents.find(
+        (entry) => entry.approvalId === approval.id && entry.id === submissionId && entry.sequence < start.sequence,
+      );
+    };
+    const submission = submissionFor(reviewerRun);
+    if (submission?.event.tag !== "QA_REVIEW_REQUESTED" && submission?.event.tag !== "SUBMIT")
+      return refuse("candidate replay lacks an exact reviewer admission");
+    if (submission.event.tag === "QA_REVIEW_REQUESTED") {
+      if (submission.event.taskId !== task.id || submission.event.candidateEventId !== trigger.id)
+        return refuse("QA review request references another candidate member");
+      for (const run of runs) {
+        if (
+          run.role === "REVIEWER" &&
+          run.workItemId === approval.workItemId &&
+          run.executionTaskId === task.id &&
+          run.baselineCommit === reviewerRun.baselineCommit &&
+          run.triggerEventId === trigger.id &&
+          run.attempt < reviewerRun.attempt &&
+          submissionFor(run)?.id === submission.id
+        )
+          reviewers.set(run.id, run.attempt);
+      }
+    }
   }
 
-  // RunEvent.sequence is Run-local (durable verification: sequence === index+1
-  // within its Run). Compare it only inside one Run; across Runs use causal
-  // ancestry and signed timestamps, never another Run's sequence.
-  const ancestorsOf = (runId: Run["id"]): ReadonlySet<Run["id"]> => {
-    const result = new Set<Run["id"]>();
-    const visited = new Set<Run["id"]>();
-    let cursor = runs.find((value) => value.id === runId);
-    while (cursor !== undefined && cursor.triggerEventId !== null && !visited.has(cursor.id)) {
-      visited.add(cursor.id);
-      const trigger = events.find((event) => event.id === cursor!.triggerEventId);
-      if (trigger === undefined) break;
-      const previous = runs.find((value) => value.id === trigger.runId);
-      if (previous === undefined || previous.id === cursor!.id) break;
-      result.add(previous.id);
-      cursor = previous;
-    }
-    return result;
-  };
-  const before = (left: RunEvent, right: RunEvent): boolean => {
-    if (left.runId === right.runId) return left.sequence < right.sequence;
-    if (left.occurredAt !== right.occurredAt) return left.occurredAt < right.occurredAt;
-    return ancestorsOf(right.runId).has(left.runId);
-  };
-  const beforeReview = (event: RunEvent): boolean => review === null || before(event, review);
+  const beforeReview = (event: RunEvent): boolean =>
+    review === null || event.runId !== reviewerRun.id || event.sequence < review.sequence;
   const isImmutable = (event: RunEvent): boolean =>
     "evidence" in event.event && event.event.evidence.length > 0 && input.verifiedEvidenceEventIds.has(event.id);
   const offered = new Set<RunEventId>();
   for (const event of events) {
     if (
-      lineage.has(event.runId) &&
       beforeReview(event) &&
       isImmutable(event) &&
       event.event.tag === "GATE_PASSED" &&
@@ -1191,63 +1187,45 @@ export const criterionProofEligibility = (input: CriterionProofEligibilityInput)
       offered.add(event.id);
   }
   for (const operationId of operationTargets) {
-    const attempts = events.filter(
-      (event) =>
-        lineage.has(event.runId) &&
-        beforeReview(event) &&
-        (event.event.tag === "OPERATION_REQUESTED" || event.event.tag === "OPERATION_RESULT") &&
-        event.event.operationId === operationId,
-    );
-    const settled = new Set(
-      attempts.flatMap((event) => (event.event.tag === "OPERATION_RESULT" ? [event.event.requestEventId] : [])),
-    );
-    const executed = attempts
-      .filter(
-        (event) => event.event.tag === "OPERATION_RESULT" && event.event.result === "EXECUTED" && isImmutable(event),
+    // §8 orders Runs by task-local attempt. Only compare sequences inside
+    // that Run. Select the last attempt before checking outcome and evidence
+    // so an unresolved, refused or unverifiable successor defeats stale proof.
+    const classification = input.operations.get(operationId)?.classification;
+    let latest: RunEvent | undefined;
+    let latestAttempt = -1;
+    for (const event of events) {
+      if (
+        (event.event.tag !== "OPERATION_REQUESTED" && event.event.tag !== "OPERATION_RESULT") ||
+        event.event.operationId !== operationId ||
+        !beforeReview(event)
       )
-      .sort((left, right) =>
-        left.occurredAt < right.occurredAt
-          ? -1
-          : left.occurredAt > right.occurredAt
-            ? 1
-            : left.sequence - right.sequence,
-      )
-      .at(-1);
-    if (executed === undefined || executed.event.tag !== "OPERATION_RESULT") continue;
-    const result = executed.event;
+        continue;
+      const attempt =
+        classification === "READ_ONLY"
+          ? reviewers.get(event.runId)
+          : event.runId === producer.id && event.sequence < candidateState.sequence
+            ? producer.attempt
+            : undefined;
+      if (attempt === undefined || attempt < latestAttempt) continue;
+      if (latest && latest.runId === event.runId && event.sequence < latest.sequence) continue;
+      latest = event;
+      latestAttempt = attempt;
+    }
+    if (latest?.event.tag !== "OPERATION_RESULT" || latest.event.result !== "EXECUTED" || !isImmutable(latest))
+      continue;
+    const result = latest.event;
+    // Only observers bound by this task must positively establish desired state.
+    if (observers.has(operationId) && result.exitCode !== 0) continue;
     const request = events.find((event) => event.id === result.requestEventId);
     if (
-      request === undefined ||
-      request.event.tag !== "OPERATION_REQUESTED" ||
-      request.runId !== executed.runId ||
-      request.sequence >= executed.sequence ||
+      request?.event.tag !== "OPERATION_REQUESTED" ||
+      request.runId !== latest.runId ||
+      request.sequence >= latest.sequence ||
       request.event.operationId !== operationId ||
-      request.event.operationClass !== input.operationClassById.get(operationId)
+      request.event.operationClass !== classification
     )
       continue;
-    const resultRun = runs.find((run) => run.id === executed.runId);
-    if (resultRun === undefined) continue;
-    if (resultRun.role === "REVIEWER") {
-      if (request.event.operationClass !== "READ_ONLY") continue;
-      if (executed.runId !== reviewerRun.id && resultRun.attempt >= reviewerRun.attempt) continue;
-    } else if (resultRun.role === "BUILDER" || resultRun.role === "REMEDIATOR") {
-      // Producer branch credits workspace mutation proof only; observer proof
-      // belongs to the reviewer lineage under §40.4.
-      if (input.operationClassById.get(operationId) === "READ_ONLY") continue;
-      if (executed.runId !== candidateState.runId || executed.sequence >= candidateState.sequence) continue;
-    } else {
-      continue;
-    }
-    const after = (event: RunEvent): boolean => before(executed, event);
-    const superseded = attempts.some(
-      (event) =>
-        event.id !== executed.id &&
-        after(event) &&
-        ((event.event.tag === "OPERATION_REQUESTED" && !settled.has(event.id)) ||
-          (event.event.tag === "OPERATION_RESULT" && event.event.result !== "EXECUTED")),
-    );
-    if (superseded) continue;
-    offered.add(executed.id);
+    offered.add(latest.id);
   }
   return { tag: "ELIGIBLE", offeredProofEventIds: offered, boundTargets };
 };

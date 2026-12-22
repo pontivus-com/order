@@ -51,45 +51,36 @@ const unprovedSettlement = (cause: unknown): Error =>
     code: "PROCESS_SETTLEMENT_UNPROVED" as const,
   });
 
+// Negative group signalling requires a group above 1. A target of -1 would
+// broadcast to unrelated processes.
+const validProcessGroupId = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 1 && value <= 0x7fffffff;
+
 // The child is already launched when its group id fails validation. Settle that
 // child directly: signal it, observe its exit promise under a bounded wait, and
 // retain every failure in the unproved-settlement cause. The settlement always
 // rejects, because a valid group identity never existed for a drain to prove.
-const containInvalidProcessGroup = (child: Bun.Subprocess, cause: unknown): Promise<never> => {
-  const settlement = (async (): Promise<never> => {
-    const failures: unknown[] = [cause];
-    try {
-      child.kill("SIGKILL");
-    } catch (killFailure) {
-      failures.push(killFailure);
-    }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let observed = false;
-    try {
-      observed = await Promise.race([
-        child.exited.then(
-          () => true,
-          (exitFailure: unknown) => {
-            failures.push(exitFailure);
-            return false;
-          },
-        ),
-        new Promise<boolean>((resolvePromise) => {
-          timer = setTimeout(() => resolvePromise(false), terminationGraceMillis);
-        }),
-      ]);
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
-    }
-    if (!observed) {
-      failures.push(new TypeError("launched child termination was not observed within the containment bound"));
-    }
-    throw unprovedSettlement(new AggregateError(failures, "spawned process did not expose a valid process-group id"));
-  })();
-  // A caller may surface the synchronous throw without awaiting the settlement;
-  // keep the bounded containment alive without an unhandled rejection.
-  void settlement.catch(() => undefined);
-  return settlement;
+const containInvalidProcessGroup = async (child: Bun.Subprocess): Promise<never> => {
+  const failures: unknown[] = [];
+  try {
+    child.kill("SIGKILL");
+  } catch (error) {
+    failures.push(error);
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      child.exited,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("child termination was not observed")), terminationGraceMillis);
+      }),
+    ]);
+  } catch (error) {
+    failures.push(error);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+  throw unprovedSettlement(new AggregateError(failures, "spawned process did not expose a valid process-group id"));
 };
 
 const asErrorCode = (error: unknown): string | null =>
@@ -161,7 +152,7 @@ const validateProcessRequest = (
   }
 };
 
-export const startManagedProcess = (
+export const startManagedProcess = async (
   argv: readonly string[],
   cwd: string,
   environment: Readonly<Record<string, string>>,
@@ -169,8 +160,10 @@ export const startManagedProcess = (
     terminal?: boolean;
     stdin?: Uint8Array;
     fileDescriptor3?: number;
+    onSpawn?: (processGroupId: number) => void;
+    onDrainProved?: () => void;
   }> = {},
-): ManagedProcess => {
+): Promise<ManagedProcess> => {
   validateProcessRequest(argv, cwd, environment);
   if (options.terminal && options.stdin !== undefined) {
     throw new TypeError("terminal process cannot also receive buffered stdin");
@@ -192,22 +185,10 @@ export const startManagedProcess = (
   });
 
   const processGroupId = child.pid;
-  if (!Number.isInteger(processGroupId) || processGroupId <= 0) {
-    // The child was already launched before its group id failed validation. With
-    // no valid id the group drain cannot signal it, so contain the launched child
-    // directly and await its termination under a bound. Every caller surfaces
-    // the same unproved-settlement failure as any other post-spawn drain, with
-    // no child left uncontrolled outside a drain-covered try.
-    const cause = new TypeError("spawned process did not expose a valid process-group id");
-    const settlement = containInvalidProcessGroup(child, cause);
-    throw Object.assign(new Error("process group settlement could not be proved", { cause }), {
-      code: "PROCESS_SETTLEMENT_UNPROVED" as const,
-      settlement,
-    });
-  }
+  if (!validProcessGroupId(processGroupId)) return containInvalidProcessGroup(child);
 
   const exited = child.exited;
-  return {
+  const managed: ManagedProcess = {
     processGroupId,
     stdout: child.stdout,
     stderr: child.stderr,
@@ -220,20 +201,19 @@ export const startManagedProcess = (
       }
     },
   };
-};
-
-// The invalid-pgid throw is synchronous. A custody caller awaits its bounded
-// child containment before the failure reaches it, so no launched child escapes
-// observation; callers that surface the throw directly still leave the bounded
-// containment running.
-const startSettledManagedProcess = async (...args: Parameters<typeof startManagedProcess>): Promise<ManagedProcess> => {
+  // Publish custody synchronously before yielding the spawned process.
   try {
-    return startManagedProcess(...args);
+    options.onSpawn?.(processGroupId);
   } catch (error) {
-    const settlement = (error as { settlement?: Promise<never> }).settlement;
-    if (settlement !== undefined) return await settlement;
+    try {
+      await managed.terminate();
+    } catch (settlement) {
+      throw unprovedSettlement(new AggregateError([error, settlement], "receipt failure and failed drain"));
+    }
+    options.onDrainProved?.();
     throw error;
   }
+  return managed;
 };
 
 // Acquire a Linux open-file-description lock through the bounded helper and
@@ -478,6 +458,7 @@ export const runProcess = async (
   cancellationSignal?: AbortSignal,
   stdin?: Uint8Array,
   onSpawn?: (processGroupId: number) => void,
+  onDrainProved?: () => void,
 ): Promise<ProcessResult> => {
   if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 86400) {
     throw new TypeError("process timeoutSeconds must be an integer from 1 through 86400");
@@ -486,7 +467,7 @@ export const runProcess = async (
   if (cancellationSignal?.aborted) {
     return { exitCode: 1, stdout: new Uint8Array(), stderr: new Uint8Array(), timedOut: false, cancelled: true };
   }
-  const child = await startSettledManagedProcess(argv, cwd, environment, { stdin });
+  const child = await startManagedProcess(argv, cwd, environment, { stdin, onSpawn, onDrainProved });
 
   let stopReason: "TIMEOUT" | "CANCELLED" | "OUTPUT_LIMIT" | null = null;
   let resolveStop!: (reason: "TIMEOUT" | "CANCELLED" | "OUTPUT_LIMIT") => void;
@@ -506,16 +487,13 @@ export const runProcess = async (
   if (cancellationSignal?.aborted) requestStop("CANCELLED");
   cancellationSignal?.addEventListener("abort", abortListener, { once: true });
 
-  let exitCode: number;
+  let drained = false;
   try {
-    // Optional, additive notification for custody persistence; any failure is
-    // settled by the same drain/finally path as the invocation itself.
-    onSpawn?.(child.processGroupId);
     const outcome = await Promise.race([
       child.exited.then((code) => ({ kind: "EXIT" as const, code })),
       stopPromise.then((reason) => ({ kind: "STOP" as const, reason })),
     ]);
-    exitCode = outcome.kind === "EXIT" ? outcome.code : await child.terminate();
+    const exitCode = outcome.kind === "EXIT" ? outcome.code : await child.terminate();
     // A detached leader may exit while descendants still own the group. The
     // process-group proof is the settlement boundary on every exit path.
     if (processGroupExists(child.processGroupId)) {
@@ -524,6 +502,7 @@ export const runProcess = async (
       await child.exited;
     }
 
+    drained = true;
     const [stdout, stderr] = await Promise.all([stdoutPromise, stderrPromise]);
     return {
       exitCode,
@@ -534,11 +513,8 @@ export const runProcess = async (
     };
   } catch (error) {
     try {
-      if (processGroupExists(child.processGroupId)) {
-        await child.terminate();
-      } else {
-        await child.exited;
-      }
+      if (!drained) await child.terminate();
+      drained = true;
       await Promise.allSettled([stdoutPromise, stderrPromise]);
     } catch (settlement) {
       throw unprovedSettlement(new AggregateError([error, settlement], "process failure and failed drain"));
@@ -547,6 +523,7 @@ export const runProcess = async (
   } finally {
     clearTimeout(timeout);
     cancellationSignal?.removeEventListener("abort", abortListener);
+    if (drained) onDrainProved?.();
   }
 };
 
@@ -557,7 +534,7 @@ export const runTerminalProcess = async (
   cancellationSignal?: AbortSignal,
 ): Promise<TerminalProcessResult> => {
   if (cancellationSignal?.aborted) return { exitCode: 130, cancelled: true };
-  const child = await startSettledManagedProcess(argv, cwd, environment, { terminal: true });
+  const child = await startManagedProcess(argv, cwd, environment, { terminal: true });
   let cancelled = false;
   let resolveStop!: () => void;
   const stopPromise = new Promise<void>((resolvePromise) => {
@@ -704,9 +681,7 @@ const operationCustodyDirectory = (stateRoot: string): string => {
 
 export const writeOperationCustodyReceipt = (stateRoot: string, effectKey: string, processGroupId: number): void => {
   const key = EffectKeySchema.parse(effectKey);
-  if (!Number.isSafeInteger(processGroupId) || processGroupId < 1) {
-    throw new TypeError("operation custody receipt requires a positive process-group id");
-  }
+  if (!validProcessGroupId(processGroupId)) throw new TypeError("invalid operation custody process-group id");
   const target = join(operationCustodyDirectory(stateRoot), key);
   // createRegularFileExclusive links a fully fsynced owner-only regular file
   // atomically and refuses an existing receipt for the same key.
@@ -743,13 +718,8 @@ export const readOperationCustodyReceipts = (
       throw new TypeError("malformed operation custody receipt");
     }
     const record = parsed as Record<string, unknown>;
-    if (
-      record.effectKey !== effectKey ||
-      typeof record.processGroupId !== "number" ||
-      !Number.isSafeInteger(record.processGroupId) ||
-      record.processGroupId < 1
-    ) {
-      throw new TypeError("malformed operation custody receipt");
+    if (record.effectKey !== effectKey || !validProcessGroupId(record.processGroupId)) {
+      throw unprovedSettlement(new TypeError("malformed operation custody receipt"));
     }
     receipts.push({ effectKey, processGroupId: record.processGroupId });
   }
@@ -758,14 +728,12 @@ export const readOperationCustodyReceipts = (
   );
 };
 
-export const drainOperationProcessGroup = async (processGroupId: number): Promise<boolean> => {
-  if (!Number.isSafeInteger(processGroupId) || processGroupId < 1) return false;
+export const drainOperationProcessGroup = async (processGroupId: number): Promise<void> => {
   try {
-    if (!processGroupExists(processGroupId)) return true;
-    await terminateProcessGroup(processGroupId, Promise.resolve(0));
-    return !processGroupExists(processGroupId);
-  } catch {
-    return false;
+    if (!validProcessGroupId(processGroupId)) throw new TypeError("invalid operation custody process-group id");
+    if (processGroupExists(processGroupId)) await terminateProcessGroup(processGroupId, Promise.resolve(0));
+  } catch (error) {
+    throw unprovedSettlement(error);
   }
 };
 
@@ -774,6 +742,7 @@ export const runOperation = async (
   environment: NodeJS.ProcessEnv = process.env,
   cancellationSignal?: AbortSignal,
   onSpawn?: (processGroupId: number) => void,
+  onDrainProved?: () => void,
 ): Promise<Readonly<{ result: ProcessResult; disclosureGuard: OperationDisclosureGuard; processGroupId: number }>> => {
   if (!Array.isArray(request.argv) || request.argv.length === 0) {
     throw new TypeError("operation argv must be a non-empty array-form list");
@@ -797,8 +766,9 @@ export const runOperation = async (
       // is awaited; a crash during invocation is then still recoverable.
       onSpawn?.(launched);
     },
+    onDrainProved,
   );
-  if (processGroupId === null || !Number.isSafeInteger(processGroupId) || processGroupId < 1) {
+  if (processGroupId === null) {
     throw new TypeError("operation did not expose a valid launched process-group id");
   }
   // Fail closed before returning any captured bytes that disclose a value.

@@ -6,7 +6,7 @@ import type {
   Approval,
   ArtifactRef,
   ExecutionTask,
-  Run,
+  CandidateMembers,
   RunEvent,
   Sha256,
   SignedTaskDefinition,
@@ -63,29 +63,12 @@ const criterionProofFacts = (task: SignedTaskDefinition | ExecutionTask): readon
 const criterionCitationFacts = (
   task: SignedTaskDefinition | ExecutionTask,
   events: readonly RunEvent[],
-  runs: readonly Run[],
-  workItemId: WorkItem["id"],
+  members: CandidateMembers,
   approval: Approval | null,
 ): readonly WorkbenchFact[] => {
-  // Bind the verdict to this exact task's current reviewer member under the
-  // displayed Approval. The member's CANDIDATE_RECORDED and its REVIEW_PASSED
-  // are committed on one reviewer Run, with the verdict earlier in that same
-  // Run's sequence. Taking the first passing reviewer by attempt instead can
-  // show an earlier reviewer's citations for a later member; both must come
-  // from the single Run bound to (approval.id, task.id, baselineCommit). The
-  // literal RunEventIds below still come only from that one verdict.
-  const reviewerRuns = runs
-    .filter(
-      (run) =>
-        run.role === "REVIEWER" &&
-        run.workItemId === workItemId &&
-        run.executionTaskId === task.id &&
-        (approval === null || run.baselineCommit === approval.baselineCommit),
-    )
-    .sort((left, right) => right.attempt - left.attempt);
-  const member = reviewerRuns
-    .flatMap((run) => events.filter((event) => event.runId === run.id && event.event.tag === "CANDIDATE_RECORDED"))
-    .at(0);
+  if (approval === null || !("approvalId" in task) || task.approvalId !== approval.id) return [];
+  const memberId = members.find(([taskId]) => taskId === task.id)?.[1];
+  const member = events.find((event) => event.id === memberId && event.event.tag === "CANDIDATE_RECORDED");
   const verdict =
     member === undefined
       ? null
@@ -143,12 +126,11 @@ const taskStateLabel = (task: SignedTaskDefinition | ExecutionTask): string | nu
 const taskDetailSections = (
   task: SignedTaskDefinition | ExecutionTask,
   events: readonly RunEvent[],
-  runs: readonly Run[],
-  workItemId: WorkItem["id"],
+  members: CandidateMembers,
   approval: Approval | null,
 ) => {
   const proofFacts = criterionProofFacts(task);
-  const citationFacts = criterionCitationFacts(task, events, runs, workItemId, approval);
+  const citationFacts = criterionCitationFacts(task, events, members, approval);
   return [
     {
       id: "boundaries",
@@ -223,7 +205,7 @@ export const SignoffReview = ({
   tasksPending,
   tasksError,
   events,
-  runs,
+  members,
   refreshFailures = 0,
   mutationsDisabled = false,
   reviewNotice,
@@ -251,7 +233,7 @@ export const SignoffReview = ({
   tasksPending: boolean;
   tasksError: unknown;
   events: readonly RunEvent[];
-  runs: readonly Run[];
+  members: CandidateMembers;
   refreshFailures?: number;
   mutationsDisabled?: boolean;
   reviewNotice?: ReactNode;
@@ -594,7 +576,7 @@ export const SignoffReview = ({
             ),
           },
         ]
-      : [...taskDetailSections(selectedTask, events, runs, workItem.id, selectedApproval)];
+      : [...taskDetailSections(selectedTask, events, members, selectedApproval)];
   const reviewSections = [
     ...(selectedTask === null &&
     (approvals.some((approval) => approval.id !== selectedApproval?.id) ||

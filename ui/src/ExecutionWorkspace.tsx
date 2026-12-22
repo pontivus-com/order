@@ -260,7 +260,9 @@ export const ExecutionWorkspace = ({
   approvals,
   selectedApprovalId,
   currentApprovalId,
+  displayedCurrentApprovalId,
   runningActionObservations,
+  confirmedRunningTaskIds,
   runs,
   runEvents,
   artifacts,
@@ -286,6 +288,8 @@ export const ExecutionWorkspace = ({
   approvals: readonly Approval[];
   selectedApprovalId: Approval["id"] | null;
   currentApprovalId: Approval["id"] | null;
+  displayedCurrentApprovalId: Approval["id"] | null;
+  confirmedRunningTaskIds: ReadonlySet<ExecutionTaskId>;
   runningActionObservations: ReadonlyMap<ExecutionTaskId, UseQueryResult<ExecutionTask>>;
   runs: readonly Run[];
   runEvents: readonly RunEvent[];
@@ -553,30 +557,25 @@ export const ExecutionWorkspace = ({
     ) &&
     exhaustedEligibility.isSuccess &&
     !exhaustedEligibility.isPlaceholderData;
-  // Retained (placeholder) eligibility selects and labels the applicable action
-  // while the exact sequence is refetched. It is deliberately separate from the
-  // authorization flags above: a retained observation keeps the control and its
-  // label mounted, but only a fresh admission enables dispatch.
-  const presentAdmitted = observationReady && !mutationsDisabled && currentEligibility.isSuccess;
-  const presentResume = presentAdmitted && actionKind === "RESUME";
-  const presentCancel =
-    observationReady &&
-    !mutationsDisabled &&
-    attentionTask !== null &&
-    executionTaskActionIsAdmitted(workItem, attentionTask, "CANCEL", latestAttentionRun, activeAttentionRun !== null) &&
-    runningEligibility?.isSuccess === true;
-  const presentReturnExhausted =
-    observationReady &&
-    !mutationsDisabled &&
-    attentionTask !== null &&
-    executionTaskActionIsAdmitted(
-      workItem,
-      attentionTask,
-      "RETURN_EXHAUSTED",
-      latestAttentionRun,
-      activeAttentionRun !== null,
-    ) &&
-    exhaustedEligibility.isSuccess;
+  // Retain only the action label for this exact Approval/task/attempt. No
+  // cached eligibility enters a command predicate or mutation.
+  const labelIdentity =
+    attentionTask === null || latestAttentionRun === null
+      ? null
+      : JSON.stringify([
+          selectedApprovalId,
+          attentionTask.id,
+          attentionTask.state,
+          latestAttentionRun.id,
+          latestAttentionRun.status,
+        ]);
+  const lastAction = useRef<{ identity: string; kind: ExecutionTaskAction } | null>(null);
+  const authorized = canCancel ? "CANCEL" : canResume ? "RESUME" : canReturnExhausted ? "RETURN_EXHAUSTED" : null;
+  if (labelIdentity === null || labelIdentity !== lastAction.current?.identity) lastAction.current = null;
+  if (authorized !== null && labelIdentity !== null) lastAction.current = { identity: labelIdentity, kind: authorized };
+  const presentCancel = lastAction.current?.kind === "CANCEL";
+  const presentResume = lastAction.current?.kind === "RESUME";
+  const presentReturnExhausted = lastAction.current?.kind === "RETURN_EXHAUSTED";
   const eligibilityError =
     (observationReady && attentionState?.tag === "RUNNING_WITH_ACTIVE_RUN") ||
     (observationReady && attentionState?.tag === "RUNNING_BETWEEN_ROLES")
@@ -674,12 +673,12 @@ export const ExecutionWorkspace = ({
         }
         action={currentAction}
       />
-    ) : eligibilityError !== null ? (
+    ) : currentAction === undefined && eligibilityError !== null ? (
       <WorkbenchAttention
         title="Current task action unavailable"
         description={eligibilityError instanceof Error ? eligibilityError.message : String(eligibilityError)}
       />
-    ) : eligibilityPending ? (
+    ) : currentAction === undefined && eligibilityPending ? (
       <WorkbenchAttention title="Checking current task admission" />
     ) : observationReady &&
       attentionState?.tag === "RUNNING_BETWEEN_ROLES" &&
@@ -716,8 +715,8 @@ export const ExecutionWorkspace = ({
             label={
               (currentOwnerTask?.id === task.id ? "Current · " : "") +
               (task.state === "RUNNING" &&
-              task.approvalId === currentApprovalId &&
-              runningActionObservations.get(task.id)?.isSuccess !== true
+              task.approvalId === displayedCurrentApprovalId &&
+              !confirmedRunningTaskIds.has(task.id)
                 ? "Started · ownership unconfirmed"
                 : taskStateLabelFor(stateByTaskId.get(task.id)?.tag))
             }
@@ -766,13 +765,13 @@ export const ExecutionWorkspace = ({
           : { tag: "NONE" };
 
   const detail =
-    stateError !== null ? (
+    stateError !== null && selectedTask === null ? (
       <WorkbenchState
         kind="error"
         title="Implementation state unavailable"
         description={stateError instanceof Error ? stateError.message : String(stateError)}
       />
-    ) : statePending ? (
+    ) : statePending && selectedTask === null ? (
       <WorkbenchState kind="loading" title="Loading implementation state…" />
     ) : selectedTask === null ? (
       material.kind === "EXECUTION_TASK" && material.taskId !== null ? (
@@ -797,7 +796,7 @@ export const ExecutionWorkspace = ({
         <WorkbenchFacts
           label="Task overview"
           items={[
-            ...taskIdentityFacts(selectedTask, currentApprovalId, selectedRun),
+            ...taskIdentityFacts(selectedTask, displayedCurrentApprovalId, selectedRun),
             { id: "objective", label: "Objective", value: selectedTask.objective, emphasis: "strong" },
             {
               id: "attempt",
@@ -851,8 +850,8 @@ export const ExecutionWorkspace = ({
                 <ValidationSummary
                   events={events}
                   active={runIsActive(selectedRun)}
-                  pending={eventsQuery.isPending}
-                  failed={eventsQuery.isError}
+                  pending={eventsQuery.data === undefined && eventsQuery.isPending}
+                  failed={eventsQuery.data === undefined && eventsQuery.isError}
                 />
 
                 {operationFacts.length === 0 ? null : (
@@ -975,7 +974,7 @@ export const ExecutionWorkspace = ({
     );
 
   const primary =
-    material.kind === "EVIDENCE" && stateError === null && !statePending ? (
+    material.kind === "EVIDENCE" ? (
       <EvidenceViewer selection={material.selection} onBack={onReturnFromEvidence} />
     ) : (
       <WorkbenchSurface attention={attention} material={detail} />
@@ -992,7 +991,7 @@ export const ExecutionWorkspace = ({
           items={approvals.map((approval) => ({
             id: approval.id,
             label:
-              approval.id === currentApprovalId
+              approval.id === displayedCurrentApprovalId
                 ? "Current Approval"
                 : `Approved ${new Date(approval.approvedAt).toLocaleString()}`,
             detail: approval.id === selectedApprovalId ? "Selected Approval" : undefined,

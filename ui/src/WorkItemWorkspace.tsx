@@ -6,6 +6,7 @@ import { deriveAcceptanceDecision, reconstructCandidateRounds } from "../../src/
 import { executionTaskRuns, latestCurrentStageRun } from "../../src/core/canonical";
 import type {
   ArtifactRef,
+  CandidateMembers,
   Run,
   RunEvent,
   SetWorkItemArchived,
@@ -424,32 +425,22 @@ export const WorkItemWorkspace = ({
       };
     }),
   });
-  // Retain the last fresh success per exact task/run identity. The 1s
-  // run-event sequence churns the key; a retained observation is for labels and
-  // presentation only. Dispatch is still rechecked in mutationFn and the daemon.
-  const confirmedActionObservations = useRef<Map<string, (typeof runningActionQueries)[number]>>(new Map());
+  // Dispatch consumes only the live exact-sequence observation. Retain task/Run
+  // identities separately for presentation across failed background reads.
   const runningActionObservations = new Map(
-    currentRunningTasks.map((task, index) => {
-      const query = runningActionQueries[index]!;
-      const runId = executionTaskRuns(task.id, runs).at(-1)?.id ?? null;
-      const identity = `${task.id}:${runId ?? "none"}`;
-      const fresh = query.isSuccess && !query.isPlaceholderData;
-      if (fresh) confirmedActionObservations.current.set(identity, query);
-      const retained = confirmedActionObservations.current.get(identity);
-      return [
-        task.id,
-        fresh || query.isError || query.isPlaceholderData || query.isPending || retained === undefined
-          ? query
-          : retained,
-      ] as const;
-    }),
+    currentRunningTasks.map((task, index) => [task.id, runningActionQueries[index]!] as const),
   );
-  // Ownership presentation is keyed to the observed task identity, not to a
-  // raw isSuccess that a new sequence key would momentarily reset.
+  const confirmedOwners = useRef(new Map<string, Run["id"]>());
   const confirmedRunningTaskIds = new Set(
-    [...runningActionObservations].flatMap(([taskId, observation]) =>
-      observation.data?.id === taskId ? [taskId] : [],
-    ),
+    tasks.flatMap((task) => {
+      if (task.state !== "RUNNING" || task.approvalId !== currentApprovalQuery.data?.id) return [];
+      const run = executionTaskRuns(task.id, runs).at(-1);
+      const query = runningActionObservations.get(task.id);
+      if (run === undefined) return [];
+      if (query?.isSuccess && !query.isPlaceholderData && query.data.id === task.id)
+        confirmedOwners.current.set(task.id, run.id);
+      return confirmedOwners.current.get(task.id) === run.id ? [task.id] : [];
+    }),
   );
   const workflow = workflowPresentation(workItem.stage);
   const selectedWorkflow = workflowPresentation(selectedStep);
@@ -845,6 +836,27 @@ export const WorkItemWorkspace = ({
       );
     } catch {
       if (acceptanceDiagnostic === null) acceptanceCoherent = false;
+    }
+  }
+  // Signoff inspection consumes the same admitted round as Acceptance.
+  let inspectedMembers: CandidateMembers = [];
+  if (selectedStep === "AWAITING_SIGNOFF" && selectedApproval !== null) {
+    const { history, latest } = resolveAcceptanceSelection(
+      { kind: "ACCEPTANCE_REVIEW", approvalId: selectedApproval.id },
+      [selectedApproval],
+      allReviewEvents,
+      currentApproval ?? null,
+    );
+    if (latest !== undefined) {
+      try {
+        const rounds =
+          selectedApproval.id === currentApproval?.id
+            ? currentRounds
+            : reconstructCandidateRounds(selectedApproval, inspectionTasks, runs, allRunEvents, history);
+        inspectedMembers = rounds.get(latest.id) ?? [];
+      } catch {
+        // Incomplete observations cannot supply a verdict.
+      }
     }
   }
   const acceptanceInput = {
@@ -1271,7 +1283,9 @@ export const WorkItemWorkspace = ({
     observationVersion,
     mutationConflictObservation,
     mutationConflictWorkItemUpdatedAt,
-    setSourceSettlement,
+    // A failed reconciliation may carry a new diagnostic for the same source.
+    // Keep the outstanding submission's exact receipt until recovery succeeds.
+    setSourceSettlement: (diagnostic) => setSourceSettlement((pending) => pending ?? diagnostic),
     setMutationConflict,
   });
   const titleMutation = useMutation(
@@ -2108,19 +2122,6 @@ export const WorkItemWorkspace = ({
   // adopted-event interpretation happens here.
   const directStageCommand = ((): WorkflowRailCommand | null => {
     if (independentPredecessor !== null) return null;
-    if (workItem.stage === "IDEA" && workItem.status === "ACTIVE" && !workItem.archived) {
-      return {
-        stage: "R1",
-        label: "Start Research",
-        onInvoke: () => {
-          startResearch.reset();
-          void startResearch.mutate();
-        },
-        disabled: mutationsDisabled || dirty || !decisionsQuery.isSuccess || startResearch.isPending,
-        pending: startResearch.isPending,
-      };
-    }
-    if (currentStageRun === null && decisions.length > 0 && preSignoff.has(workItem.stage)) return null;
     if (canReconcile) {
       return {
         stage: workItem.stage,
@@ -2138,6 +2139,19 @@ export const WorkItemWorkspace = ({
         pending: reconcileAuthority.isPending,
       };
     }
+    if (workItem.stage === "IDEA" && workItem.status === "ACTIVE" && !workItem.archived) {
+      return {
+        stage: "R1",
+        label: "Start Research",
+        onInvoke: () => {
+          startResearch.reset();
+          void startResearch.mutate();
+        },
+        disabled: mutationsDisabled || dirty || !decisionsQuery.isSuccess || startResearch.isPending,
+        pending: startResearch.isPending,
+      };
+    }
+    if (currentStageRun === null && decisions.length > 0 && preSignoff.has(workItem.stage)) return null;
     if (canResume) {
       return {
         stage: workItem.stage,
@@ -2464,7 +2478,7 @@ export const WorkItemWorkspace = ({
                 selectedApproval === null && signoffPackageQuery.data === undefined && signoffPackageQuery.isPending
               }
               packageError={selectedApproval === null ? signoffPackageQuery.error : null}
-              runs={runs}
+              members={inspectedMembers}
               packageStale={selectedApproval === null && effectiveStaleOwner !== null}
               selectedApproval={selectedApproval}
               approvals={approvalsQuery.data ?? []}
@@ -2522,9 +2536,11 @@ export const WorkItemWorkspace = ({
               material={material}
               tasks={inspectionTasks}
               runningActionObservations={runningActionObservations}
+              confirmedRunningTaskIds={confirmedRunningTaskIds}
               approvals={qaApprovals}
               selectedApprovalId={executionApprovalId}
               currentApprovalId={currentApproval?.id ?? null}
+              displayedCurrentApprovalId={currentApprovalRequired ? (currentApprovalQuery.data?.id ?? null) : null}
               runs={runs}
               runEvents={allRunEvents}
               artifacts={allArtifacts}
@@ -2540,10 +2556,7 @@ export const WorkItemWorkspace = ({
               stateError={
                 runsQuery.error ??
                 approvalsQuery.error ??
-                (currentApprovalRequired &&
-                (executionApprovalId === null || executionApprovalId === currentApproval?.id)
-                  ? currentApprovalQuery.error
-                  : null) ??
+                (currentApprovalRequired ? currentApprovalQuery.error : null) ??
                 (executionApprovalId === null ? null : inspectionTasksObservation.error) ??
                 (executionApprovalId !== null &&
                 !qaApprovals.some((approval) => approval.id === executionApprovalId) &&
@@ -2556,7 +2569,13 @@ export const WorkItemWorkspace = ({
                   ? (currentExecutionEventsError ?? validationObservationError)
                   : null)
               }
-              executionOwner={executionApprovalId === currentApproval?.id ? executionOwner : { tag: "NONE" }}
+              executionOwner={
+                executionApprovalId !== null && executionApprovalId === currentApprovalQuery.data?.id
+                  ? currentApprovalQuery.isSuccess && tasksQuery.isSuccess
+                    ? executionOwner
+                    : deriveExecutionOwner(inspectionTasks, runs)
+                  : { tag: "NONE" }
+              }
               validationBoundary={executionApprovalId === currentApproval?.id ? validationBoundary : null}
               mutationsDisabled={workflowMutationsDisabled}
               onSelectMaterial={(nextMaterial) =>
@@ -2634,6 +2653,8 @@ export const WorkItemWorkspace = ({
                   sourceQuery={sourceQuery}
                   readOnly={selectedStep !== "IDEA" && selectedStep !== workItem.stage}
                   settledWriteFence={settledWriteFence}
+                  onCustody={setSourceSettlement}
+                  reconciled={sourceSettlement === null ? reconcileAuthority.data : null}
                   pendingSave={pendingSave !== null}
                   mutationRefreshPending={mutationRefreshPending}
                   authoringLocked={
@@ -2665,6 +2686,8 @@ export const WorkItemWorkspace = ({
                   artifact={selectedDocumentArtifact}
                   materialState={selectedDocumentMaterialState}
                   settledWriteFence={settledWriteFence}
+                  onCustody={setSourceSettlement}
+                  reconciled={sourceSettlement === null ? reconcileAuthority.data : null}
                   pendingSave={pendingSave !== null}
                   mutationRefreshPending={mutationRefreshPending}
                   mutationsDisabled={settledAuthoringDisabled}
