@@ -338,9 +338,31 @@ const readSavedAgentInstructionsBytes = (stateRoot: string): Uint8Array | null =
 
 import { parseAgentInstructionsConfig } from "./legacy-codecs.ts";
 
-// Exact v3 definitions from a76a900e, 165e6510 and 4b8107d0. Hash the whole
+// Exact v3 definitions from a76a900e, 165e6510, 4b8107d0 and e1fee074. Hash the whole
 // definition including id, name and origin so a local edit never matches by id.
 const previousShippedSkills = new Set<string>([
+  "sha256:fbfc8cfb6f37fe7dbf43b1b998ae8c394988fa990ac36ce22e9e469d3e0a2561", // research
+  "sha256:775c83a5e0cb4df2e3ef3ab365ce66804f20a4b0235c8589e03c6161334731fb", // requirements
+  "sha256:a884ecb3de11c3d298faa127be5d84ded2a6695d61f4550e148a71ac1157e75c", // architecture
+  "sha256:034247c2e5788ab104fb02950c97b8cef488448d90045c2b372dc764012b136e", // planning
+  "sha256:2eadf5396f230c0331fc7005c43d8bcb4ebf1da2e9d6bd12452559803417c4bf", // engineering
+  "sha256:35b0918206bf6eb5c2597821cb50e0cdd76fd4f2396f881122f083035bf5acaa", // backend
+  "sha256:b6307aa6ff322af7e0c7dc4b7fed7a965268e0f6ab94e8b08909ff223536b378", // ux-design
+  "sha256:edae11298383226dfab2d10eeb0faa7c2a5e8ee89157d6fe705a7b657b8a7bda", // ui-engineering
+  "sha256:35595d626637d4dd38ff316fd209b2c8a645fd3ffd63fac3c665706a901b8c30", // devops
+  "sha256:4730dcc850da8583c98b16e744d80f4f06c75af9c4458b47df53651d75a70655", // documentation
+  "sha256:a27e46c4df2fd8e2476aed7aabc85ddc52180b06b8d7ee222f7ca300cbe981a6", // qa
+  "sha256:3f94517271d2437aed217fc41ffee71a20dd6e1a6df72d3ee6fda9f9b16e02e7", // qc
+  "sha256:e421c168076fd2dc4104b866b9738d2f55ae52825b06d0e7e091aed85a3741e7", // moka/adversarial-tester
+  "sha256:bb94c2a3d4b0259de52951c733ad219ccfb2a87f87fffc3ae401d0e7180af11a", // moka/agent-safety-audit
+  "sha256:cdf09773fb323cf35c7e42fafa6f80af46d0875664ae392d0c550a99e8a3c063", // moka/bug-triage
+  "sha256:d7dd73f9ef4e42a4f386fcd90bd5179dec871d58d48dd697b3b5bbfa8d317462", // moka/grill-me
+  "sha256:56fd97f520a1b4d9cd30e08115b754d9ecbb8a92fb7641866c3282c066ea0c6f", // moka/legacy-testing
+  "sha256:5a651302c22fd7646dd6397c4216d0c62ef782cb6cc6491ad213082ef28d3737", // moka/model-check-design
+  "sha256:cd21338fa7535d79094008493d17e175991b596f31076a40c9c0e78d902d40a7", // moka/mutation-testing
+  "sha256:302288c50e8a0735c3f4ca0979e303a62d7c552f56bda3567b6b48a39a952080", // moka/pr-tour
+  "sha256:7604e04db4436a0d6cd3f8e9ae34e26345fa5b2fd691da13cbe684106767f0c4", // moka/property-testing
+  "sha256:ba6c80eb05f901f2ef158100599517633370faee1f20783c3aca1261e648e6a1", // moka/write-great-skill
   "sha256:4d02626fd5ca3ac4e5625617499c5926e8acecc1fdaafee08577d5abfbc5a915", // planning
   "sha256:07ed8011af117fb138f0286213e2790fe90e37c4ca09a7dffa096697fb825228", // engineering
   "sha256:15ff2c5b96144724a873808266bad97fe897f71060e8120e99d96ff89c8bd3d5", // ui-engineering

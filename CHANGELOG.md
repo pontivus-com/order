@@ -6,7 +6,7 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
-- Restore practical review and verification procedures in the Workbench skill library. Keep license notices in the source catalog and update only unchanged shipped skill definitions during installation. Project overrides and historical runs retain their original content.
+- Expand the Workbench skills with step-by-step procedures, decision criteria, counterexamples and evidence guidance. Include the applicable supporting material from the pinned source skills and keep license notices in the source catalog. Upgrades refresh unchanged shipped definitions while preserving local edits, project overrides and historical runs.
 
 - Require complete proof bindings for new plans. Check every required citation before accepting a review and again at QA settlement. Collect inputs used only by selected operations during planning and readiness review, verify them at sign-off and detect subsequent changes. Patch for `release/v0.6.0`.
 
