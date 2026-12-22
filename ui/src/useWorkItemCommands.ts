@@ -87,6 +87,10 @@ export const createWorkItemRefreshCommand = ({
  * against the request that actually produced it instead of against whatever
  * `workItem` happens to be current when the error is reported (the prior
  * tautological fence bound both sides from the same current workItem).
+ *
+ * `submittedAt` is the client clock at submit. The caller uses it to require a
+ * canonical readback whose observation postdates this exact request; a cached
+ * value retained from before the submit is not a readback for it.
  */
 export type SubmittedSaveIdentity = Readonly<{
   projectId: ProjectId;
@@ -100,7 +104,44 @@ export type SubmittedSaveIdentity = Readonly<{
   baseSha256: Sha256;
   writeFence: SettledStageWriteFence | null;
   attemptId: number;
+  submittedAt: number;
 }>;
+
+/**
+ * Fence the whole captured submit-time identity, not just its project/WorkItem
+ * pair. Every field that can be cross-checked against the current WorkItem is
+ * checked, and the remaining captured fields must be well-formed so a partial
+ * or foreign submission can never interpret a classified failure.
+ */
+const submittedIdentityFencesWorkItem = (submission: SubmittedSaveIdentity, workItem: WorkItem): boolean => {
+  if (
+    submission.projectId !== workItem.projectId ||
+    submission.workItemId !== workItem.id ||
+    submission.repositoryRoot !== workItem.repositoryRoot
+  )
+    return false;
+  if (submission.target.role === "SOURCE") {
+    if (submission.target.artifactId !== null || submission.target.path !== workItem.sourcePath) return false;
+  } else if (submission.target.artifactId === null || submission.target.path.length === 0) {
+    return false;
+  }
+  if (typeof submission.baseSha256 !== "string" || submission.baseSha256.length === 0) return false;
+  if (!Number.isInteger(submission.attemptId) || submission.attemptId < 1) return false;
+  if (!Number.isFinite(submission.submittedAt) || submission.submittedAt <= 0) return false;
+  if (submission.writeFence !== null) {
+    const fence = submission.writeFence;
+    if (
+      typeof fence.expectedStage !== "string" ||
+      typeof fence.expectedRunId !== "string" ||
+      fence.expectedRunId.length === 0 ||
+      !Number.isInteger(fence.expectedRunEventSequence) ||
+      fence.expectedRunEventSequence < 0 ||
+      (fence.discardProposalEventId !== null && typeof fence.discardProposalEventId !== "string")
+    )
+      return false;
+  }
+  return true;
+};
 
 export const createWorkItemMutationReporter =
   ({
@@ -133,12 +174,11 @@ export const createWorkItemMutationReporter =
    * current WorkItem as before. The reporter never decides settlement itself.
    */
   (error: unknown, settled = false, submission?: SubmittedSaveIdentity): void => {
+    // An unproved readback is never interpreted into workflow-authority state.
     if (!settled) return;
-    if (
-      submission !== undefined &&
-      (submission.projectId !== workItem.projectId || submission.workItemId !== workItem.id)
-    )
-      return;
+    // When the caller captured submit-time identity, fence the full captured
+    // request rather than only its project/WorkItem pair.
+    if (submission !== undefined && !submittedIdentityFencesWorkItem(submission, workItem)) return;
     const diagnostic = api.sourceSettlementDiagnostic(error);
     if (
       diagnostic !== null &&
@@ -148,7 +188,8 @@ export const createWorkItemMutationReporter =
           diagnostic.path === workItem.sourcePath
         : diagnostic.projectId === submission.projectId &&
           diagnostic.workItemId === submission.workItemId &&
-          diagnostic.path === submission.target.path)
+          diagnostic.path === submission.target.path &&
+          submission.target.role === "SOURCE")
     ) {
       setSourceSettlement(diagnostic);
     }

@@ -66,7 +66,7 @@ import {
 } from "../shell/opencode-turn.ts";
 import { createFreshCheckout } from "../shell/repository.ts";
 import { newRunEventId, nowIsoDateTime } from "../shell/runtime.ts";
-import { withTransaction } from "../shell/sqlite.ts";
+import { loadCandidateReviewEvents, withTransaction } from "../shell/sqlite.ts";
 import {
   approvalChangedOwners,
   approvalClosure,
@@ -484,6 +484,7 @@ const executeAdmittedOperation = async (
   // settlement throws from runOperation and never sets this flag, so the
   // receipt stays on disk for cold-recovery drain of the still-live group.
   let operationGroupDrainProved = false;
+  let resultCommitted = false;
 
   const computeOutcome = async (): Promise<OperationOutcome> => {
     try {
@@ -605,9 +606,14 @@ const executeAdmittedOperation = async (
           // that commit and a positively proved group drain; an unproved
           // settlement leaves it on disk for cold-recovery drain.
           const resultEvent = commitOperationResult(runtime, run, requestEvent, outcome);
+          resultCommitted = true;
           if (operationGroupDrainProved) clearOperationCustodyReceipt(runtime.stateRoot, effectKey);
           return resultEvent;
         },
+        // An unproved drain or a failed commit keeps the effect key excluded
+        // in-process, so no successor can reach physical launch before cold
+        // recovery proves drain.
+        () => operationGroupDrainProved && resultCommitted,
       );
     } catch (error) {
       if (!(error instanceof TypeError && error.message === "OPERATION_EFFECT_IN_PROGRESS")) throw error;
@@ -671,8 +677,11 @@ const reviewerCriterionProof = (
   const candidateState =
     candidateEvent.event.tag === "CANDIDATE_RECORDED"
       ? (byId.get(candidateEvent.event.candidateStateEventId) ?? null)
-      : null;
+      : candidateEvent.event.tag === "CANDIDATE_STATE_RECORDED"
+        ? candidateEvent
+        : null;
   const eligibility = criterionProofEligibility({
+    phase: "PROSPECTIVE",
     task,
     approval,
     member: { event: candidateEvent, run: memberRun },
@@ -681,6 +690,7 @@ const reviewerCriterionProof = (
     candidateState,
     runs,
     events,
+    candidateReviewEvents: loadCandidateReviewEvents(runtime.database, approval.id),
     verifiedEvidenceEventIds: verifiedEvidenceEventIds(runtime, events),
     operationClassById: operations.signedClassById,
   });

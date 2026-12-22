@@ -3,6 +3,7 @@ import {
   type ApprovalId,
   type ArtifactRef,
   type AuthorityRef,
+  type CandidateReviewEvent,
   type CandidateReviewEventId,
   type EvidenceRef,
   type ExecutionTask,
@@ -966,15 +967,24 @@ export const criterionProofIsAdmitted = (
 
 /**
  * §40.3/§40.4: the single pure proof-eligibility decision for an extended task.
- * It resolves the exact signed task/Approval, the current candidate member and
- * its cited candidate state, the producer/reviewer/QA-linked reviewer lineage,
- * signed operation class, exact admitted request/outcome, latest-attempt
- * ordering and hash-verified immutable evidence into one offered event-id set
- * and one cumulative bound-target set. The reviewer alone judges semantics;
- * every identity/evidence/ordering check here is mechanical. Callers must pass
- * only RunEventIds whose evidence was read back and hash verified, and must not
- * re-derive this lineage or offer ids outside the returned set. Historical
- * carriers keep §38 semantics; evidence-only no-op members carry no obligation.
+ * Two exact phases share one identity/lineage/evidence/ordering decision without
+ * fabricating a member commit:
+ * - PROSPECTIVE: admitting the live REVIEWER turn over a recorded candidate
+ *   state. `member` is that CANDIDATE_STATE_RECORDED event on its producer Run,
+ *   `candidateState` is the same event, and no REVIEW_PASSED/candidate commit
+ *   exists yet.
+ * - RETROSPECTIVE: verifying a committed candidate member. `member` is the
+ *   CANDIDATE_RECORDED commit on the reviewer Run citing `candidateState`, and
+ *   `review` is the REVIEW_PASSED on that Run.
+ * It resolves the exact signed task/Approval, the candidate state, the
+ * producer/reviewer/QA-linked reviewer lineage, signed operation class, exact
+ * admitted request/outcome, latest-attempt ordering and hash-verified immutable
+ * evidence into one offered event-id set and one cumulative bound-target set.
+ * The reviewer alone judges semantics; every identity/evidence/ordering check
+ * here is mechanical. Callers must pass only RunEventIds whose evidence was read
+ * back and hash verified, and must not re-derive this lineage or offer ids
+ * outside the returned set. Historical carriers keep §38 semantics;
+ * evidence-only no-op members carry no obligation.
  */
 export type CriterionProofEligibility =
   | Readonly<{ tag: "HISTORICAL" | "NO_OP" }>
@@ -988,18 +998,25 @@ export type CriterionProofEligibility =
     }>;
 
 export type CriterionProofEligibilityInput = Readonly<{
+  /** Distinguishes prospective candidate-state review from committed-member verification. */
+  phase: "PROSPECTIVE" | "RETROSPECTIVE";
   task: Pick<ExecutionTask, "id" | "approvalId" | "acceptanceRefs" | "gateIds" | "operationIds" | "criterionProofs">;
   approval: Pick<Approval, "id" | "workItemId">;
-  /** Current member commit RunEvent and its owning post-signoff Run. */
+  /**
+   * PROSPECTIVE: CANDIDATE_STATE_RECORDED event and its producer Run.
+   * RETROSPECTIVE: CANDIDATE_RECORDED commit event and its owning reviewer Run.
+   */
   member: Readonly<{ event: RunEvent; run: Run }>;
   /** The current REVIEWER Run producing/continuing the verdict. */
   reviewerRun: Run;
   /** REVIEW_PASSED verdict when admitting; absent while rendering reviewer input. */
   review: RunEvent | null;
-  /** The candidate state the member commits, when it is a candidate member. */
+  /** The exact candidate state: the member itself when prospective, its cited state when retrospective. */
   candidateState: RunEvent | null;
   runs: readonly Run[];
   events: readonly RunEvent[];
+  /** Admitted QA review history supplying REVIEW_STARTED / QA_REVIEW_REQUESTED linkage. */
+  candidateReviewEvents: readonly CandidateReviewEvent[];
   /** RunEventIds whose evidence was read back and hash verified by the caller. */
   verifiedEvidenceEventIds: ReadonlySet<RunEventId>;
   /** Signed class for every admitted operation id in the manifest operations record. */
@@ -1008,7 +1025,8 @@ export type CriterionProofEligibilityInput = Readonly<{
 
 export const criterionProofEligibility = (input: CriterionProofEligibilityInput): CriterionProofEligibility => {
   const refuse = (detail: string): CriterionProofEligibility => ({ tag: "INELIGIBLE", detail });
-  const { task, approval, member, reviewerRun, review, candidateState, runs, events } = input;
+  const { phase, task, approval, member, reviewerRun, review, candidateState, runs, events, candidateReviewEvents } =
+    input;
   const bindings = task.criterionProofs;
   // Absent carrier: historical §38 task, no citation obligation. A present
   // empty carrier is rejected at sign-off by signedOperationCarrierIsAdmitted.
@@ -1020,7 +1038,6 @@ export const criterionProofEligibility = (input: CriterionProofEligibilityInput)
   if (member.run.workItemId !== approval.workItemId || member.run.executionTaskId !== task.id)
     return refuse("member Run is outside the exact signed task/Approval");
   if (member.event.runId !== member.run.id) return refuse("member commit event is outside its Run");
-  if (member.event.event.tag !== "CANDIDATE_RECORDED") return refuse("member commit is not a candidate record");
   if (
     reviewerRun.workItemId !== approval.workItemId ||
     reviewerRun.executionTaskId !== task.id ||
@@ -1031,8 +1048,16 @@ export const criterionProofEligibility = (input: CriterionProofEligibilityInput)
     return refuse("verdict is not REVIEW_PASSED on the reviewer Run");
   if (candidateState === null || candidateState.event.tag !== "CANDIDATE_STATE_RECORDED")
     return refuse("member lacks its exact candidate state");
-  if (candidateState.id !== member.event.event.candidateStateEventId)
-    return refuse("member cites a foreign candidate state");
+  if (phase === "PROSPECTIVE") {
+    if (member.event.event.tag !== "CANDIDATE_STATE_RECORDED")
+      return refuse("prospective member is not the recorded candidate state");
+    if (candidateState.id !== member.event.id || candidateState.runId !== member.run.id)
+      return refuse("prospective member is not the exact candidate state of its Run");
+  } else {
+    if (member.event.event.tag !== "CANDIDATE_RECORDED") return refuse("member commit is not a candidate record");
+    if (candidateState.id !== member.event.event.candidateStateEventId)
+      return refuse("member cites a foreign candidate state");
+  }
 
   const bound = new Set<string>();
   const gateTargets = new Set<string>();
@@ -1066,28 +1091,91 @@ export const criterionProofEligibility = (input: CriterionProofEligibilityInput)
     ...[...operationTargets].map((id) => `OPERATION:${id}`),
   ]);
 
+  // Canonical QA admission chain: a reviewer Run is bound to the exact QA
+  // submission that started it (REVIEW_STARTED), following the trigger chain to
+  // an earlier reviewer Run when it replayed a prior verdict. A malformed,
+  // cyclic or ambiguous chain is simply not admitted.
+  const qaSubmission = (run: Run): CandidateReviewEvent | null => {
+    const visited = new Set<Run["id"]>();
+    let cursor = run;
+    for (;;) {
+      if (visited.has(cursor.id)) return null;
+      visited.add(cursor.id);
+      const starts = candidateReviewEvents.filter(
+        (entry) => entry.event.tag === "REVIEW_STARTED" && entry.event.runId === cursor.id,
+      );
+      if (starts.length > 1) return null;
+      if (starts.length === 1) {
+        const start = starts[0];
+        if (start === undefined || start.event.tag !== "REVIEW_STARTED") return null;
+        const submissionId = start.event.submissionId;
+        return candidateReviewEvents.find((entry) => entry.id === submissionId) ?? null;
+      }
+      if (cursor.triggerEventId === null) return null;
+      const trigger = events.find((event) => event.id === cursor.triggerEventId);
+      if (trigger === undefined) return null;
+      const previous = runs.find((value) => value.id === trigger.runId);
+      if (
+        previous === undefined ||
+        previous.workItemId !== run.workItemId ||
+        previous.executionTaskId !== run.executionTaskId ||
+        previous.baselineCommit !== cursor.baselineCommit ||
+        previous.attempt >= cursor.attempt
+      )
+        return null;
+      cursor = previous;
+    }
+  };
+
   // Current reviewer Run, the exact producer of the cited candidate state, and
-  // earlier QA-linked reviewer Runs replaying that state. A no-op builder or a
-  // sibling Run never enters this lineage.
+  // earlier reviewer Runs admitted by exact QA_REVIEW_REQUESTED/REVIEW_STARTED
+  // linkage for that state. A no-op builder or a sibling Run never enters this
+  // lineage.
   const lineage = new Set<string>([reviewerRun.id, candidateState.runId]);
   for (const run of runs) {
     if (
+      run.workItemId !== approval.workItemId ||
       run.executionTaskId !== task.id ||
       run.role !== "REVIEWER" ||
       run.attempt >= reviewerRun.attempt ||
       run.triggerEventId === null
     )
       continue;
-    const trigger = events.find((event) => event.id === run.triggerEventId);
-    if (trigger === undefined) continue;
+    const submission = qaSubmission(run);
     if (
-      (trigger.event.tag === "CANDIDATE_STATE_RECORDED" && trigger.id === candidateState.id) ||
-      (trigger.event.tag === "CANDIDATE_RECORDED" && trigger.event.candidateStateEventId === candidateState.id)
+      submission !== null &&
+      submission.approvalId === approval.id &&
+      submission.event.tag === "QA_REVIEW_REQUESTED" &&
+      submission.event.taskId === task.id &&
+      submission.event.candidateEventId === candidateState.id
     )
       lineage.add(run.id);
   }
 
-  const beforeReview = (event: RunEvent): boolean => review === null || event.sequence < review.sequence;
+  // RunEvent.sequence is Run-local (durable verification: sequence === index+1
+  // within its Run). Compare it only inside one Run; across Runs use causal
+  // ancestry and signed timestamps, never another Run's sequence.
+  const ancestorsOf = (runId: Run["id"]): ReadonlySet<Run["id"]> => {
+    const result = new Set<Run["id"]>();
+    const visited = new Set<Run["id"]>();
+    let cursor = runs.find((value) => value.id === runId);
+    while (cursor !== undefined && cursor.triggerEventId !== null && !visited.has(cursor.id)) {
+      visited.add(cursor.id);
+      const trigger = events.find((event) => event.id === cursor!.triggerEventId);
+      if (trigger === undefined) break;
+      const previous = runs.find((value) => value.id === trigger.runId);
+      if (previous === undefined || previous.id === cursor!.id) break;
+      result.add(previous.id);
+      cursor = previous;
+    }
+    return result;
+  };
+  const before = (left: RunEvent, right: RunEvent): boolean => {
+    if (left.runId === right.runId) return left.sequence < right.sequence;
+    if (left.occurredAt !== right.occurredAt) return left.occurredAt < right.occurredAt;
+    return ancestorsOf(right.runId).has(left.runId);
+  };
+  const beforeReview = (event: RunEvent): boolean => review === null || before(event, review);
   const isImmutable = (event: RunEvent): boolean =>
     "evidence" in event.event && event.event.evidence.length > 0 && input.verifiedEvidenceEventIds.has(event.id);
   const offered = new Set<RunEventId>();
@@ -1150,9 +1238,7 @@ export const criterionProofEligibility = (input: CriterionProofEligibilityInput)
     } else {
       continue;
     }
-    const after = (event: RunEvent): boolean =>
-      event.occurredAt > executed.occurredAt ||
-      (event.occurredAt === executed.occurredAt && event.sequence > executed.sequence);
+    const after = (event: RunEvent): boolean => before(executed, event);
     const superseded = attempts.some(
       (event) =>
         event.id !== executed.id &&

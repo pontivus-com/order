@@ -438,7 +438,9 @@ export const WorkItemWorkspace = ({
       const retained = confirmedActionObservations.current.get(identity);
       return [
         task.id,
-        fresh || query.isError || query.isPlaceholderData || retained === undefined ? query : retained,
+        fresh || query.isError || query.isPlaceholderData || query.isPending || retained === undefined
+          ? query
+          : retained,
       ] as const;
     }),
   );

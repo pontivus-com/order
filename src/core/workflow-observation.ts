@@ -782,20 +782,25 @@ export const noOpObserverProofIsAdmitted = (input: NoOpObserverProofInput): bool
       null,
     );
     const attempts = attemptsFor(observerId);
+    // Select the latest applicable observer attempt first: the last outcome
+    // settles the desired state. A subsequent EXECUTED non-zero (or
+    // non-executed) result supersedes any earlier exit-0 result.
     const executed = attempts.reduce<RunEvent | null>(
       (latest, event) =>
-        event.event.tag === "OPERATION_RESULT" &&
-        event.event.result === "EXECUTED" &&
-        event.event.exitCode === 0 &&
-        event.event.evidence.length > 0 &&
-        verifiedEvidenceEventIds.has(event.id) &&
-        (latest === null || event.sequence > latest.sequence)
+        event.event.tag === "OPERATION_RESULT" && (latest === null || event.sequence > latest.sequence)
           ? event
           : latest,
       null,
     );
     if (executed === null || executed.event.tag !== "OPERATION_RESULT") return false;
     const result = executed.event;
+    if (
+      result.result !== "EXECUTED" ||
+      result.exitCode !== 0 ||
+      result.evidence.length === 0 ||
+      !verifiedEvidenceEventIds.has(executed.id)
+    )
+      return false;
     const request = events.find((event) => event.id === result.requestEventId);
     if (
       request === undefined ||
@@ -816,8 +821,8 @@ export const noOpObserverProofIsAdmitted = (input: NoOpObserverProofInput): bool
         (event) =>
           event.id !== executed.id &&
           event.sequence > executed.sequence &&
-          ((event.event.tag === "OPERATION_REQUESTED" && !settled.has(event.id)) ||
-            (event.event.tag === "OPERATION_RESULT" && event.event.result !== "EXECUTED")),
+          event.event.tag === "OPERATION_REQUESTED" &&
+          !settled.has(event.id),
       )
     )
       return false;

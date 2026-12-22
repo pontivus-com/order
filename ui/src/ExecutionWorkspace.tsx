@@ -553,6 +553,30 @@ export const ExecutionWorkspace = ({
     ) &&
     exhaustedEligibility.isSuccess &&
     !exhaustedEligibility.isPlaceholderData;
+  // Retained (placeholder) eligibility selects and labels the applicable action
+  // while the exact sequence is refetched. It is deliberately separate from the
+  // authorization flags above: a retained observation keeps the control and its
+  // label mounted, but only a fresh admission enables dispatch.
+  const presentAdmitted = observationReady && !mutationsDisabled && currentEligibility.isSuccess;
+  const presentResume = presentAdmitted && actionKind === "RESUME";
+  const presentCancel =
+    observationReady &&
+    !mutationsDisabled &&
+    attentionTask !== null &&
+    executionTaskActionIsAdmitted(workItem, attentionTask, "CANCEL", latestAttentionRun, activeAttentionRun !== null) &&
+    runningEligibility?.isSuccess === true;
+  const presentReturnExhausted =
+    observationReady &&
+    !mutationsDisabled &&
+    attentionTask !== null &&
+    executionTaskActionIsAdmitted(
+      workItem,
+      attentionTask,
+      "RETURN_EXHAUSTED",
+      latestAttentionRun,
+      activeAttentionRun !== null,
+    ) &&
+    exhaustedEligibility.isSuccess;
   const eligibilityError =
     (observationReady && attentionState?.tag === "RUNNING_WITH_ACTIVE_RUN") ||
     (observationReady && attentionState?.tag === "RUNNING_BETWEEN_ROLES")
@@ -572,28 +596,28 @@ export const ExecutionWorkspace = ({
           (runningEligibility.data === undefined && (runningEligibility.isPending || runningEligibility.isError))));
 
   const currentAction =
-    canCancel && activeAttentionRun !== null ? (
+    presentCancel && activeAttentionRun !== null ? (
       <WorkbenchAction
         label={`Cancel attempt ${activeAttentionRun.attempt}`}
         tone="destructive"
         loading={cancel.isPending && cancel.variables === activeAttentionRun.id}
-        disabled={mutationsDisabled || (cancel.isPending && cancel.variables === activeAttentionRun.id)}
+        disabled={!canCancel || (cancel.isPending && cancel.variables === activeAttentionRun.id)}
         onClick={() => cancel.mutate(activeAttentionRun.id)}
       />
-    ) : canResume && attentionTask !== null ? (
+    ) : presentResume && attentionTask !== null ? (
       <WorkbenchAction
         label="Resume resolved blocker for current task"
         tone="primary"
         loading={resume.isPending && resume.variables === attentionTask.id}
-        disabled={mutationsDisabled || (resume.isPending && resume.variables === attentionTask.id)}
+        disabled={!canResume || (resume.isPending && resume.variables === attentionTask.id)}
         onClick={() => resume.mutate(attentionTask.id)}
       />
-    ) : canReturnExhausted && attentionTask !== null && latestAttentionRun !== null ? (
+    ) : presentReturnExhausted && attentionTask !== null && latestAttentionRun !== null ? (
       <WorkbenchAction
         label="Return to PLAN — recovery budget exhausted"
         tone="primary"
         loading={returnExhausted.isPending}
-        disabled={mutationsDisabled || returnExhausted.isPending}
+        disabled={!canReturnExhausted || returnExhausted.isPending}
         onClick={() =>
           returnExhausted.mutate({
             reason: "RECOVERY_BUDGET_EXHAUSTED",
@@ -640,7 +664,7 @@ export const ExecutionWorkspace = ({
         title={attentionTask === null ? "Implementation is blocked" : `${attentionTask.objective} is blocked`}
         description={
           blockerReason +
-          (canReturnExhausted
+          (presentReturnExhausted
             ? " Return to PLAN to address the exhausted recovery budget."
             : eligibilityError instanceof Error
               ? ` ${eligibilityError.message}`
@@ -666,11 +690,11 @@ export const ExecutionWorkspace = ({
       />
     ) : currentAction === undefined ? undefined : (
       <WorkbenchAttention
-        title={canCancel ? "Current task attempt is active" : "Current task action available"}
+        title={presentCancel ? "Current task attempt is active" : "Current task action available"}
         description={
           attentionTask === null
             ? undefined
-            : canCancel
+            : presentCancel
               ? `${attentionTask.objective} — cancel the exact active attempt.`
               : attentionTask.objective
         }

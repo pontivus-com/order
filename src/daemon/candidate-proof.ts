@@ -283,6 +283,7 @@ export const admitExtendedCriterionProof = async (
     // and outcome binding, latest-attempt ordering, supersession and immutable
     // evidence. No daemon re-derivation supplements or overrides it.
     const decision = criterionProofEligibility({
+      phase: "RETROSPECTIVE",
       task,
       approval: proof.approval,
       member: { event: witness, run: memberRun },
@@ -291,6 +292,7 @@ export const admitExtendedCriterionProof = async (
       candidateState,
       runs: proof.runs,
       events: proof.runEvents,
+      candidateReviewEvents: proof.history,
       verifiedEvidenceEventIds,
       operationClassById,
     });

@@ -427,16 +427,28 @@ export const operationCustodyOwner = (
   effectKey: EffectKey,
 ): OperationCustodyOwner | null => runtime.operationCustody.get(effectKey) ?? null;
 
+/** §40.2: an in-process exclusion retained when a live invocation could not prove
+ * physical drain. It is never persisted: a competing acquisition is refused
+ * before physical launch, and its distinct requestEventId keeps in-process cold
+ * receipt settlement from signalling a still-live group. Only a cold restart
+ * that positively drains the group lifts the on-disk receipt. */
+const unprovedDrainCustodyOwner: OperationCustodyOwner = Object.freeze({
+  runId: "run_operation_custody_unproved_drain" as RunId,
+  requestEventId: "event_operation_custody_unproved_drain" as RunEventId,
+});
+
 /** §40.2: check and acquire the whole signed effect key synchronously before
  * yielding. A competing owner refuses without taking custody; a reentrant call
  * by the same admitted request reuses its own key. Ownership is retained by the
  * caller until the invocation has drained and its single result is committed,
- * so a terminal Run alone never retires the key. */
+ * so a terminal Run alone never retires the key. `releaseEligible` gates release
+ * on positive physical drain; when false, the key stays excluded in-process. */
 export const withOperationCustody = async <T>(
   runtime: CoordinatorRuntime,
   effectKey: EffectKey,
   owner: OperationCustodyOwner,
   operation: () => Promise<T> | T,
+  releaseEligible: () => boolean = () => true,
 ): Promise<T> => {
   requireRuntimeInfrastructureSound(runtime);
   if (runtime.schedulerStopped) throw new TypeError("SCHEDULER_STOPPED");
@@ -447,8 +459,10 @@ export const withOperationCustody = async <T>(
   try {
     return await operation();
   } finally {
-    if (runtime.operationCustody.get(effectKey)?.requestEventId === owner.requestEventId)
-      runtime.operationCustody.delete(effectKey);
+    if (runtime.operationCustody.get(effectKey)?.requestEventId === owner.requestEventId) {
+      if (releaseEligible()) runtime.operationCustody.delete(effectKey);
+      else runtime.operationCustody.set(effectKey, unprovedDrainCustodyOwner);
+    }
   }
 };
 

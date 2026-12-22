@@ -51,6 +51,47 @@ const unprovedSettlement = (cause: unknown): Error =>
     code: "PROCESS_SETTLEMENT_UNPROVED" as const,
   });
 
+// The child is already launched when its group id fails validation. Settle that
+// child directly: signal it, observe its exit promise under a bounded wait, and
+// retain every failure in the unproved-settlement cause. The settlement always
+// rejects, because a valid group identity never existed for a drain to prove.
+const containInvalidProcessGroup = (child: Bun.Subprocess, cause: unknown): Promise<never> => {
+  const settlement = (async (): Promise<never> => {
+    const failures: unknown[] = [cause];
+    try {
+      child.kill("SIGKILL");
+    } catch (killFailure) {
+      failures.push(killFailure);
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let observed = false;
+    try {
+      observed = await Promise.race([
+        child.exited.then(
+          () => true,
+          (exitFailure: unknown) => {
+            failures.push(exitFailure);
+            return false;
+          },
+        ),
+        new Promise<boolean>((resolvePromise) => {
+          timer = setTimeout(() => resolvePromise(false), terminationGraceMillis);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+    if (!observed) {
+      failures.push(new TypeError("launched child termination was not observed within the containment bound"));
+    }
+    throw unprovedSettlement(new AggregateError(failures, "spawned process did not expose a valid process-group id"));
+  })();
+  // A caller may surface the synchronous throw without awaiting the settlement;
+  // keep the bounded containment alive without an unhandled rejection.
+  void settlement.catch(() => undefined);
+  return settlement;
+};
+
 const asErrorCode = (error: unknown): string | null =>
   typeof error === "object" &&
   error !== null &&
@@ -153,13 +194,16 @@ export const startManagedProcess = (
   const processGroupId = child.pid;
   if (!Number.isInteger(processGroupId) || processGroupId <= 0) {
     // The child was already launched before its group id failed validation. With
-    // no valid id the group drain cannot signal it, so settle the launched child
-    // directly and reap its exit promise. Every caller then surfaces the same
-    // unproved-settlement failure as any other post-spawn drain, with no child
-    // left uncontrolled outside a drain-covered try.
-    child.kill("SIGKILL");
-    void child.exited.catch(() => undefined);
-    throw unprovedSettlement(new TypeError("spawned process did not expose a valid process-group id"));
+    // no valid id the group drain cannot signal it, so contain the launched child
+    // directly and await its termination under a bound. Every caller surfaces
+    // the same unproved-settlement failure as any other post-spawn drain, with
+    // no child left uncontrolled outside a drain-covered try.
+    const cause = new TypeError("spawned process did not expose a valid process-group id");
+    const settlement = containInvalidProcessGroup(child, cause);
+    throw Object.assign(new Error("process group settlement could not be proved", { cause }), {
+      code: "PROCESS_SETTLEMENT_UNPROVED" as const,
+      settlement,
+    });
   }
 
   const exited = child.exited;
@@ -176,6 +220,20 @@ export const startManagedProcess = (
       }
     },
   };
+};
+
+// The invalid-pgid throw is synchronous. A custody caller awaits its bounded
+// child containment before the failure reaches it, so no launched child escapes
+// observation; callers that surface the throw directly still leave the bounded
+// containment running.
+const startSettledManagedProcess = async (...args: Parameters<typeof startManagedProcess>): Promise<ManagedProcess> => {
+  try {
+    return startManagedProcess(...args);
+  } catch (error) {
+    const settlement = (error as { settlement?: Promise<never> }).settlement;
+    if (settlement !== undefined) return await settlement;
+    throw error;
+  }
 };
 
 // Acquire a Linux open-file-description lock through the bounded helper and
@@ -428,7 +486,7 @@ export const runProcess = async (
   if (cancellationSignal?.aborted) {
     return { exitCode: 1, stdout: new Uint8Array(), stderr: new Uint8Array(), timedOut: false, cancelled: true };
   }
-  const child = startManagedProcess(argv, cwd, environment, { stdin });
+  const child = await startSettledManagedProcess(argv, cwd, environment, { stdin });
 
   let stopReason: "TIMEOUT" | "CANCELLED" | "OUTPUT_LIMIT" | null = null;
   let resolveStop!: (reason: "TIMEOUT" | "CANCELLED" | "OUTPUT_LIMIT") => void;
@@ -499,7 +557,7 @@ export const runTerminalProcess = async (
   cancellationSignal?: AbortSignal,
 ): Promise<TerminalProcessResult> => {
   if (cancellationSignal?.aborted) return { exitCode: 130, cancelled: true };
-  const child = startManagedProcess(argv, cwd, environment, { terminal: true });
+  const child = await startSettledManagedProcess(argv, cwd, environment, { terminal: true });
   let cancelled = false;
   let resolveStop!: () => void;
   const stopPromise = new Promise<void>((resolvePromise) => {

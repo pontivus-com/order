@@ -67,15 +67,14 @@ const criterionCitationFacts = (
   workItemId: WorkItem["id"],
   approval: Approval | null,
 ): readonly WorkbenchFact[] => {
-  // Bind the verdict to this exact task's reviewer member under the displayed
-  // Approval. Ranking every REVIEW_PASSED by a cross-Run sequence can attribute
-  // another task's cited proof events here; the reviewer Run identity is the
-  // Approval/task/member boundary. The literal RunEventIds below still come
-  // only from that one verdict.
-  const reviewPasses = events.filter(
-    (event) => event.event.tag === "REVIEW_PASSED" && (event.event.criterionProofCitations?.length ?? 0) > 0,
-  );
-  const reviewers = runs
+  // Bind the verdict to this exact task's current reviewer member under the
+  // displayed Approval. The member's CANDIDATE_RECORDED and its REVIEW_PASSED
+  // are committed on one reviewer Run, with the verdict earlier in that same
+  // Run's sequence. Taking the first passing reviewer by attempt instead can
+  // show an earlier reviewer's citations for a later member; both must come
+  // from the single Run bound to (approval.id, task.id, baselineCommit). The
+  // literal RunEventIds below still come only from that one verdict.
+  const reviewerRuns = runs
     .filter(
       (run) =>
         run.role === "REVIEWER" &&
@@ -84,10 +83,19 @@ const criterionCitationFacts = (
         (approval === null || run.baselineCommit === approval.baselineCommit),
     )
     .sort((left, right) => right.attempt - left.attempt);
+  const member = reviewerRuns
+    .flatMap((run) => events.filter((event) => event.runId === run.id && event.event.tag === "CANDIDATE_RECORDED"))
+    .at(0);
   const verdict =
-    reviewers
-      .map((run) => reviewPasses.find((event) => event.runId === run.id))
-      .find((event): event is RunEvent => event !== undefined) ?? null;
+    member === undefined
+      ? null
+      : (events.find(
+          (event) =>
+            event.runId === member.runId &&
+            event.sequence < member.sequence &&
+            event.event.tag === "REVIEW_PASSED" &&
+            (event.event.criterionProofCitations?.length ?? 0) > 0,
+        ) ?? null);
   if (verdict === null || verdict.event.tag !== "REVIEW_PASSED") return [];
   const byId = new Map(events.map((event) => [event.id, event] as const));
   const citations = verdict.event.criterionProofCitations ?? [];

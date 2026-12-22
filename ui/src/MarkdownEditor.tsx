@@ -205,6 +205,21 @@ export const MarkdownEditor = ({
         setSaveError(null);
         return;
       }
+      // A §34.5 custody failure retains the exact submission with no result
+      // digest. A changed canonical identity is that outstanding submit's
+      // reconciliation: consume it as an explicit settlement transition,
+      // preserving the submitted buffer. A real conflict exists only when the
+      // reconciled canonical text actually diverges from the submitted text;
+      // otherwise the retained buffer is now the canonical baseline.
+      if (settlementRequired && submittedMutation.resultSha256 === null && sha256 !== submittedMutation.baseSha256) {
+        setLoadedSha256(sha256);
+        setLoadedMarkdown(markdown);
+        setSubmittedMutation(null);
+        setSettlementRequired(false);
+        setSaveError(null);
+        setConflicted(markdown !== submittedMutation.markdown);
+        return;
+      }
       // A mutation response is not itself a refreshed canonical projection.
       // Keep the exact submitted buffer while the original base is still in
       // flight; any other observed identity is a real post-submit conflict.
