@@ -18,12 +18,7 @@ import {
   terminalExecutionMembers,
   verifyCandidateRoundHashes,
 } from "../core/candidate-verification";
-import {
-  artifactSemanticIdentityKey,
-  canonicalApprovalPackageJson,
-  canonicalJson,
-  signedArtifactIdentity,
-} from "../core/canonical.ts";
+import { canonicalApprovalPackageJson, canonicalJson, signedArtifactIdentity } from "../core/canonical.ts";
 import {
   type Approval,
   ApprovalSchema,
@@ -59,12 +54,11 @@ import {
   signedOperationCarrierIsAdmitted,
 } from "../core/execution.ts";
 import {
-  approvalMaterialIsFresh,
+  changedApprovalMaterial,
   authorityLayerForManifestLayer,
   deduplicateArtifacts,
   deduplicateArtifactsPreservingOrder,
   type ExpandedAuthoritySources,
-  materialIdentity,
   type PreSignoffStage,
   projectAuthorityForSources,
   projectAuthorityLayers,
@@ -924,37 +918,6 @@ const currentApprovalMaterialSet = async (
   // projection. Earliest failed conformance is already the owning return.
   return { material: deduplicateArtifacts(current), staleStage: null };
 };
-const changedMaterialOwners = (
-  signed: readonly ArtifactRef[],
-  current: readonly ArtifactRef[],
-): readonly UpstreamReturnStage[] => {
-  const signedByIdentity = new Map(
-    signed.map((artifact) => [artifactSemanticIdentityKey(artifact), artifact] as const),
-  );
-  const currentByIdentity = new Map(
-    current.map((artifact) => [artifactSemanticIdentityKey(artifact), artifact] as const),
-  );
-  const identities = new Set([...signedByIdentity.keys(), ...currentByIdentity.keys()]);
-  const changedOwners: UpstreamReturnStage[] = [];
-
-  for (const identity of identities) {
-    const signedArtifact = signedByIdentity.get(identity);
-    const currentArtifact = currentByIdentity.get(identity);
-    if (
-      signedArtifact !== undefined &&
-      currentArtifact !== undefined &&
-      materialIdentity(signedArtifact) === materialIdentity(currentArtifact)
-    ) {
-      continue;
-    }
-    const changedArtifact = currentArtifact ?? signedArtifact;
-    if (changedArtifact !== undefined) {
-      changedOwners.push(artifactReturnOwner(changedArtifact));
-    }
-  }
-
-  return [...new Set(changedOwners)];
-};
 export const approvalFreshness = async (
   runtime: CoordinatorRuntime,
   approval: Approval,
@@ -981,14 +944,8 @@ export const approvalFreshness = async (
   const current = await currentApprovalMaterialSet(runtime, approval);
 
   if (current.staleStage !== null) return { fresh: false, changedOwners: [current.staleStage] };
-  if (approvalMaterialIsFresh(signed, current.material)) {
-    return { fresh: true, changedOwners: [] };
-  }
-
-  return {
-    fresh: false,
-    changedOwners: changedMaterialOwners(signed, current.material),
-  };
+  const changes = changedApprovalMaterial(signed, current.material);
+  return { fresh: changes.length === 0, changedOwners: [...new Set(changes.map(artifactReturnOwner))] };
 };
 export const approvalChangedOwners = async (
   runtime: CoordinatorRuntime,
@@ -1254,9 +1211,19 @@ export const computeSignoffPackage = async (
     currentProjectManifestSha256,
     preferredArtifactIds,
   );
-  if (!approvalMaterialIsFresh(conformedClosure, currentMaterial)) {
-    const owner = routeApprovalStale(changedMaterialOwners(conformedClosure, currentMaterial));
-    throw staleAuthorityFailure(owner, "R3 dependency closure does not match the current resolved material set");
+  const changes = changedApprovalMaterial(conformedClosure, currentMaterial);
+  if (changes.length > 0) {
+    const owner = routeApprovalStale(changes.map(artifactReturnOwner));
+    const paths = [
+      ...new Set(
+        changes.map((item) => (item.orderSource === undefined ? item.repositoryPath : `Order/${item.repositoryPath}`)),
+      ),
+    ].sort();
+    const more = paths.length > 3 ? ` and ${paths.length - 3} more` : "";
+    throw staleAuthorityFailure(
+      owner,
+      `Material differs from the readiness review in ${paths.slice(0, 3).join(", ")}${more}.`,
+    );
   }
 
   let committedSource: Uint8Array;
@@ -1410,8 +1377,7 @@ export const observeSignoffPackageArtifacts = async (
   const committed = [prepared.plan, prepared.r3, ...prepared.material];
   if (
     persisted.some((artifact) => artifact.workItemId !== workItemId) ||
-    persisted.length !== committed.length ||
-    !approvalMaterialIsFresh(persisted, committed)
+    changedApprovalMaterial(persisted, committed).length !== 0
   ) {
     throw new TypeError("prospective sign-off closure identity is inconsistent");
   }

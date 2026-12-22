@@ -562,23 +562,30 @@ export const materialIdentity = (
   value: Pick<ArtifactRef, "repositoryPath" | "role" | "authorityLayer" | "sha256" | "orderSource">,
 ): string => canonicalJson(currentArtifactIdentity(value));
 
-export const approvalMaterialIsFresh = (signed: readonly ArtifactRef[], current: readonly ArtifactRef[]): boolean => {
-  const signedByIdentity = new Map(
-    signed.map((artifact) => [artifactSemanticIdentityKey(artifact), materialIdentity(artifact)]),
-  );
-  const currentByIdentity = new Map(
-    current.map((artifact) => [artifactSemanticIdentityKey(artifact), materialIdentity(artifact)]),
-  );
-
-  if (signedByIdentity.size !== signed.length || currentByIdentity.size !== current.length) {
-    return false;
+// A fresh closure has no differences. Duplicate identities on either side
+// remain invalid even if their bytes match. Keep removed members for routing.
+export const changedApprovalMaterial = (
+  reviewed: readonly ArtifactRef[],
+  current: readonly ArtifactRef[],
+): readonly ArtifactRef[] => {
+  const changed = new Map<string, ArtifactRef>();
+  const index = (artifacts: readonly ArtifactRef[]) => {
+    const members = new Map<string, ArtifactRef>();
+    for (const artifact of artifacts) {
+      const key = artifactSemanticIdentityKey(artifact);
+      if (members.has(key)) changed.set(key, artifact);
+      members.set(key, artifact);
+    }
+    return members;
+  };
+  const previous = index(reviewed);
+  for (const [key, artifact] of index(current)) {
+    const prior = previous.get(key);
+    if (prior === undefined || materialIdentity(prior) !== materialIdentity(artifact)) changed.set(key, artifact);
+    previous.delete(key);
   }
-  if (signedByIdentity.size !== currentByIdentity.size) return false;
-
-  for (const [identity, signedMaterial] of signedByIdentity) {
-    if (currentByIdentity.get(identity) !== signedMaterial) return false;
-  }
-  return true;
+  for (const [key, artifact] of previous) changed.set(key, artifact);
+  return [...changed.values()];
 };
 
 export const sortedMaterialProjection = (

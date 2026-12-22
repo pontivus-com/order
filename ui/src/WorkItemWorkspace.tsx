@@ -638,13 +638,6 @@ export const WorkItemWorkspace = ({
   const sourceAuthorityChanged = sourceQuery.data !== undefined && sourceQuery.data.sha256 !== workItem.sourceSha256;
   const sourceAuthorityRequiresReconciliation =
     sourceDiagnostics.length > 0 || sourceAuthorityChanged || sourceSettlement !== null || pendingSave !== null;
-  const observedPackageError = signoffPackageQuery.error ?? prospectiveArtifactsQuery.error;
-  const packageStaleOwner =
-    workItem.stage === "AWAITING_SIGNOFF" &&
-    api.isOrderHttpRequestFailure(observedPackageError) &&
-    observedPackageError.orderError.code === "STALE_AUTHORITY"
-      ? observedPackageError.orderError.staleAuthorityOwner
-      : null;
   const stageAuthorityRequired = preSignoff.has(workItem.stage) && workItem.stage !== "IDEA";
   const authorityRequired = stageAuthorityRequired || workItem.stage === "EXECUTION";
   const authorityIdentity =
@@ -659,15 +652,13 @@ export const WorkItemWorkspace = ({
     currentStageStatus: currentStageRun?.status ?? workItem.status,
     currentApproval,
   });
-  const authorityError = api.isOrderHttpRequestFailure(authorityCurrentnessQuery.error)
-    ? authorityCurrentnessQuery.error.orderError
-    : null;
-  const observedStaleOwner = authorityError?.code === "STALE_AUTHORITY" ? authorityError.staleAuthorityOwner : null;
+  const observingPackage = workItem.stage === "AWAITING_SIGNOFF";
+  const observationError = observingPackage
+    ? (signoffPackageQuery.error ?? prospectiveArtifactsQuery.error)
+    : authorityCurrentnessQuery.error;
+  const authorityError = api.isOrderHttpRequestFailure(observationError) ? observationError.orderError : null;
   const stageContinuationRequired = stageAuthorityRequired && authorityError?.code === "STAGE_CONTINUATION_REQUIRED";
-  // One canonical authority-stale owner for this stage. The two observations
-  // are disjoint: authority currentness is not required at AWAITING_SIGNOFF,
-  // where the exact package GET is the only STALE_AUTHORITY producer.
-  const authorityStaleOwner = workItem.stage === "AWAITING_SIGNOFF" ? packageStaleOwner : observedStaleOwner;
+  const staleFailure = authorityError?.code === "STALE_AUTHORITY" ? authorityError : null;
   // Extend that single owner with one presentational latch. A fresh failed
   // same-key poll can clear the live error before the authority is current;
   // retaining the exact observed owner prevents a transient "Ready" verdict.
@@ -680,7 +671,7 @@ export const WorkItemWorkspace = ({
       : `authority:${workItem.id}:${authorityIdentity ?? "none"}`;
   const [latchedStaleAuthority, setLatchedStaleAuthority] = useState<{
     identity: string;
-    owner: NonNullable<typeof authorityStaleOwner>;
+    failure: NonNullable<typeof staleFailure>;
   } | null>(null);
   const authorityConfirmed = authorityCurrentnessQuery.isSuccess && !authorityCurrentnessQuery.isPlaceholderData;
   const packageConfirmed =
@@ -689,11 +680,9 @@ export const WorkItemWorkspace = ({
     prospectiveArtifactsQuery.isSuccess &&
     !prospectiveArtifactsQuery.isPlaceholderData;
   const authoritativeRecovery = workItem.stage === "AWAITING_SIGNOFF" ? packageConfirmed : authorityConfirmed;
-  const latchedStaleOwner =
-    latchedStaleAuthority !== null && latchedStaleAuthority.identity === staleAuthorityIdentity
-      ? latchedStaleAuthority.owner
-      : null;
-  const effectiveStaleOwner = authorityStaleOwner ?? latchedStaleOwner;
+  const effectiveStaleFailure =
+    staleFailure ?? (latchedStaleAuthority?.identity === staleAuthorityIdentity ? latchedStaleAuthority.failure : null);
+  const effectiveStaleOwner = effectiveStaleFailure?.staleAuthorityOwner ?? null;
   // A retry without data resets the query to pending and clears its error.
   // Only the first observation can be a cold load. The settled stale owner
   // remains visible until the package and its closure prove recovery.
@@ -709,19 +698,16 @@ export const WorkItemWorkspace = ({
     prospectiveArtifactsQuery.errorUpdatedAt === 0;
   useEffect(() => {
     const identity = staleAuthorityIdentity;
-    if (authorityStaleOwner !== null) {
-      setLatchedStaleAuthority((previous) =>
-        previous?.identity === identity && previous.owner === authorityStaleOwner
-          ? previous
-          : { identity, owner: authorityStaleOwner },
-      );
+    if (staleFailure !== null) {
+      if (latchedStaleAuthority?.identity !== identity || latchedStaleAuthority.failure !== staleFailure)
+        setLatchedStaleAuthority({ identity, failure: staleFailure });
     } else if (
       latchedStaleAuthority !== null &&
       (latchedStaleAuthority.identity !== identity || authoritativeRecovery)
     ) {
       setLatchedStaleAuthority(null);
     }
-  }, [authoritativeRecovery, authorityStaleOwner, latchedStaleAuthority, staleAuthorityIdentity]);
+  }, [authoritativeRecovery, staleFailure, latchedStaleAuthority, staleAuthorityIdentity]);
   // A linked session replacement is normal productive handoff, not a current
   // failure. The daemon admits the successor internally; observations only
   // continue to report processing while that converges.
@@ -1353,12 +1339,9 @@ export const WorkItemWorkspace = ({
   const authorityCommand = selectAdmittedAuthorityReconciliation({
     workItem,
     recoveryReady: authorityRecoveryReady,
-    // The core selector keeps two stage-specific contract slots. Feeding the
-    // canonical owner into both suppresses the AWAITING_SIGNOFF return command
-    // (its first branch returns early), so pass the original disjoint
-    // observations here; currentness and UI notices still use the one owner.
-    observedStaleOwner,
-    packageStaleOwner,
+    // Only the live observation can authorize recovery.
+    observedStaleOwner: observingPackage ? null : (staleFailure?.staleAuthorityOwner ?? null),
+    packageStaleOwner: observingPackage ? (staleFailure?.staleAuthorityOwner ?? null) : null,
     currentApproval,
     currentStageRun,
     runs,
@@ -1812,6 +1795,9 @@ export const WorkItemWorkspace = ({
                                         status: "warning" as const,
                                         title: "Approval authority is stale",
                                         description:
+                                          (observingPackage && effectiveStaleFailure !== null
+                                            ? effectiveStaleFailure.message + " "
+                                            : "") +
                                           "Return workflow ownership to " +
                                           workflowPresentation(currentness.owner).label +
                                           " before continuing.",

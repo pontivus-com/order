@@ -41,11 +41,11 @@ No work is authorized for any REFUTED item. Adding a second implementation for a
 
 **Governed execution remains BLOCKED_AUTHORITY.** Preserve the historical block. A new execution needs a regenerated PLAN with §40 bindings, fresh R3 and human sign-off under `GW-DOC-SPECIFICATION-STANDARD-V2` S8–S12 and `GW-DOC-LIFECYCLE-CONTEXT`. Resolve execution-control prerequisites separately under `GW-DOC-CANONICAL-CONTRACTS-V4` §37.8. No test, runtime validation or publication authority follows from local remediation.
 
-The cumulative production diff from the parent of `b5fbfa70` covers 46 paths including the 21 forecast in T1. The following 25 additional paths explain the work for review under `GW-DOC-CANONICAL-CONTRACTS-V4` §§7 and 37.7. V4/V5/V6 evidence remains outstanding. Human acceptance, document Git, Save and polling behavior require explicit scope in the applicable plan. Directory membership alone cannot admit them as physical decomposition.
+The cumulative production diff from the parent of `b5fbfa70` covers 47 paths including the 21 forecast in T1. The following 26 additional paths explain the work for review under `GW-DOC-CANONICAL-CONTRACTS-V4` §§7 and 37.7. V4/V5/V6 evidence remains outstanding. Human acceptance, document Git, Save and polling behavior require explicit scope in the applicable plan. Directory membership alone cannot admit them as physical decomposition.
 
 | Directory | Additional paths | Reason |
 |---|---|---|
-| `src/core` | `authority-selection.ts` | Select operation inputs from the signed material closure. |
+| `src/core` | `authority-selection.ts`, `governance.ts` | Select operation inputs from the signed closure. Compare material once for freshness, routing and the Approval explanation. |
 | `src/core` | `stage-admission.ts`, `workflow-observation.ts` | Resolve current human consent for observation. The latter also owns no-op observer proof. |
 | `src/daemon` | `authority.ts`, `stage-feedback.ts` | Collect selected dependencies and consume the accepted artifact. Read repair evidence through the existing SQLite reader to avoid an authority import cycle. |
 | `src/daemon` | `provider-invocation.ts` | Bind format correction to the original attempt. |
