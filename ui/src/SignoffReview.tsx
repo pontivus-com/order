@@ -16,7 +16,7 @@ import type { MaterialPresentationState } from "../../src/core/workflow-observat
 import { ReadOnlyLifecycleDocumentMaterial } from "./DocumentWorkspace.tsx";
 import * as api from "./http.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
-import { WorkbenchFacts } from "./primitives/WorkbenchFacts.tsx";
+import { type WorkbenchFact, WorkbenchFacts } from "./primitives/WorkbenchFacts.tsx";
 import { WorkbenchIcon } from "./primitives/WorkbenchIcon.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchResourceList } from "./primitives/WorkbenchResourceList.tsx";
@@ -41,6 +41,17 @@ const resourceItems = (prefix: string, label: string, values: readonly string[])
     detail: label,
   }));
 
+// Signed criterion proof bindings and operation ids are immutable review facts
+// carried by the approved task. Naming them read-only lets a human match the
+// displayed acceptance verdict to its exact bound targets; the view neither
+// infers acceptance nor grants any authority and adds no control or route.
+const criterionProofFacts = (task: SignedTaskDefinition | ExecutionTask): readonly WorkbenchFact[] =>
+  (task.criterionProofs ?? []).map((binding, index) => ({
+    id: `criterion-proof:${index}:${binding.acceptanceRef}`,
+    label: binding.acceptanceRef,
+    value: binding.targets.map((target) => `${target.kind} · ${target.id}`).join(", ") || "No signed targets",
+  }));
+
 const taskStateLabel = (task: SignedTaskDefinition | ExecutionTask): string | null => {
   if (!("state" in task)) return null;
   switch (task.state) {
@@ -57,8 +68,9 @@ const taskStateLabel = (task: SignedTaskDefinition | ExecutionTask): string | nu
   }
 };
 
-const taskDetailSections = (task: SignedTaskDefinition | ExecutionTask) =>
-  [
+const taskDetailSections = (task: SignedTaskDefinition | ExecutionTask) => {
+  const proofFacts = criterionProofFacts(task);
+  return [
     {
       id: "boundaries",
       title: "Scope and boundaries",
@@ -79,16 +91,22 @@ const taskDetailSections = (task: SignedTaskDefinition | ExecutionTask) =>
       id: "verification",
       title: "Acceptance and authority",
       content: (
-        <WorkbenchResourceList
-          label="Signed acceptance and authority"
-          items={[
-            ...resourceItems("acceptance", "Acceptance", task.acceptanceRefs),
-            ...resourceItems("gate", "Gate", task.gateIds),
-            ...resourceItems("authority", "Authority", task.authorityRefs),
-            ...resourceItems("concern", "Concern", task.concernIds),
-          ]}
-          empty={<WorkbenchFacts items={[{ id: "verification", label: "Verification", value: "None" }]} />}
-        />
+        <>
+          <WorkbenchResourceList
+            label="Signed acceptance and authority"
+            items={[
+              ...resourceItems("acceptance", "Acceptance", task.acceptanceRefs),
+              ...resourceItems("gate", "Gate", task.gateIds),
+              ...resourceItems("operation", "Signed operation", task.operationIds ?? []),
+              ...resourceItems("authority", "Authority", task.authorityRefs),
+              ...resourceItems("concern", "Concern", task.concernIds),
+            ]}
+            empty={<WorkbenchFacts items={[{ id: "verification", label: "Verification", value: "None" }]} />}
+          />
+          {proofFacts.length === 0 ? null : (
+            <WorkbenchFacts label="Signed criterion proof bindings" items={proofFacts} />
+          )}
+        </>
       ),
     },
     {
@@ -104,6 +122,7 @@ const taskDetailSections = (task: SignedTaskDefinition | ExecutionTask) =>
       ),
     },
   ] as const;
+};
 
 export const SignoffReview = ({
   workItem,

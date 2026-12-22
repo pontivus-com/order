@@ -6,6 +6,8 @@ import {
   type EvidenceRef,
   evidenceRefsInPayload,
   type GateId,
+  type OperationClassification,
+  type OperationId,
   qaAssessmentsAreAdmitted,
   RunEventPayloadSchema,
   type RunEventPayloadTag,
@@ -37,6 +39,13 @@ export type RunEventPayloadJsonSchemaOptions = Readonly<{
   }>;
   /** Exact admitted ExecutionTask.gateIds for a mutating Run. */
   admittedGateIds?: readonly GateId[];
+  /** Exact signed task operationIds admitted for this productive turn. Absence
+   * (or an empty list) grants no OPERATION_REQUESTED capability at all. */
+  admittedOperationIds?: readonly OperationId[];
+  /** Signed classification per admitted operation id, from the manifest
+   * operations record. Preserves the exact (id, class) pair instead of a
+   * Cartesian product of independently chosen ids and classes. */
+  admittedOperationClassById?: Readonly<Partial<Record<OperationId, OperationClassification>>>;
   /** Exact verified same-Run references offered in this productive turn. */
   admittedEvidenceRefs?: readonly EvidenceRef[];
 }>;
@@ -54,14 +63,49 @@ const roleProviderTags: Readonly<Record<RunRole, readonly RunEventPayloadTag[]>>
     "AGENT_MESSAGE_FINAL",
     "TASK_ALREADY_SATISFIED",
     "GATE_CHECKPOINT_REQUESTED",
+    "OPERATION_REQUESTED",
     "STAGE_BLOCKED",
     "OBSERVATION_RECORDED",
   ],
-  REVIEWER: ["REVIEW_PASSED", "REVIEW_FAILED", "OBSERVATION_RECORDED"],
-  REMEDIATOR: ["AGENT_MESSAGE_FINAL", "STAGE_BLOCKED", "OBSERVATION_RECORDED"],
+  // §40.3: REVIEWER may request only signed READ_ONLY operations; the class
+  // narrowing is applied by the shared projection/decoder helper below, never
+  // by expanding the tag allowlist or by tool semantics.
+  REVIEWER: ["REVIEW_PASSED", "REVIEW_FAILED", "OPERATION_REQUESTED", "OBSERVATION_RECORDED"],
+  REMEDIATOR: ["AGENT_MESSAGE_FINAL", "OPERATION_REQUESTED", "STAGE_BLOCKED", "OBSERVATION_RECORDED"],
 };
 
 export const providerTagsForRole = (role: RunRole): readonly RunEventPayloadTag[] => roleProviderTags[role];
+
+type AdmittedOperationTuple = Readonly<{
+  operationId: OperationId;
+  /** null means the signed class map was not supplied for this id; the role
+   * narrowing below still holds, and BUILDER/REMEDIATOR then keep the canonical
+   * class enum. No id is ever paired with more than one projected branch. */
+  operationClass: OperationClassification | null;
+}>;
+
+/** Single canonical policy shared by the JSON-schema projection and the
+ * runtime decoder. Derives exact (id, class) tuples from the signed task's
+ * operationIds and role; no Cartesian product, prose or tool inference. */
+const admittedOperationTuples = (
+  role: RunRole,
+  options: RunEventPayloadJsonSchemaOptions,
+): readonly AdmittedOperationTuple[] => {
+  const ids = options.admittedOperationIds;
+  if (ids === undefined || ids.length === 0) return [];
+  if (new Set(ids).size !== ids.length) throw new TypeError("admitted operation ids must be unique");
+  const classes = options.admittedOperationClassById;
+  return ids.flatMap((operationId): readonly AdmittedOperationTuple[] => {
+    const signedClass = classes?.[operationId];
+    // REVIEWER never gets a MUTATING operation, even when one is signed for a
+    // mutating role; that id simply has no reviewer capability.
+    if (role === "REVIEWER") {
+      if (signedClass !== undefined && signedClass !== "READ_ONLY") return [];
+      return [{ operationId, operationClass: "READ_ONLY" }];
+    }
+    return [{ operationId, operationClass: signedClass ?? null }];
+  });
+};
 
 const providerEventSchemaOptionsForRole = (
   role: RunRole,
@@ -79,11 +123,15 @@ const providerEventSchemaOptionsForRole = (
           requireReviewerMinimumChange: true,
           qaFindingIds: context.qaFindingIds,
           forbidQaAssessments: context.qaFindingIds === undefined,
+          admittedOperationIds: context.admittedOperationIds,
+          admittedOperationClassById: context.admittedOperationClassById,
           admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
         }
       : {
           stageBlockedOwningStage: "EXECUTION",
           admittedGateIds: context.admittedGateIds,
+          admittedOperationIds: context.admittedOperationIds,
+          admittedOperationClassById: context.admittedOperationClassById,
           admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
         };
 
@@ -91,10 +139,14 @@ export const providerEventJsonSchemaTextForRole = (
   role: RunRole,
   context: RunEventPayloadJsonSchemaOptions = {},
 ): string =>
-  runEventPayloadJsonSchemaTextForTags(providerTagsForRole(role), providerEventSchemaOptionsForRole(role, context));
+  runEventPayloadJsonSchemaTextForTags(
+    providerTagsForRole(role),
+    providerEventSchemaOptionsForRole(role, context),
+    role,
+  );
 
 export const providerEventSchemaForRole = (role: RunRole, context: RunEventPayloadJsonSchemaOptions = {}) =>
-  runEventPayloadSchemaForTags(providerTagsForRole(role), providerEventSchemaOptionsForRole(role, context));
+  runEventPayloadSchemaForTags(providerTagsForRole(role), providerEventSchemaOptionsForRole(role, context), role);
 
 export const providerEventIsAdmitted = (
   role: RunRole,
@@ -122,6 +174,7 @@ const jsonSchemaTag = (branch: z.core.JSONSchema.JSONSchema): string | null => {
 const projectRunEventPayloadJsonSchema = (
   allowedTags: readonly RunEventPayloadTag[],
   options: RunEventPayloadJsonSchemaOptions,
+  role?: RunRole,
 ): z.core.JSONSchema.JSONSchema => {
   const full = z.toJSONSchema(RunEventPayloadSchema, { unrepresentable: "any" });
   const branches = full.anyOf;
@@ -366,6 +419,26 @@ const projectRunEventPayloadJsonSchema = (
       projectedProperties.gateId = enumField(properties.gateId, options.admittedGateIds, "gateId");
     }
 
+    // §40.3/§25: one correlated branch per admitted signed operation id, with
+    // its class pinned by role/signed classification. With no admitted ids the
+    // branch is absent, so STAGE/format-repair and tasks without operations have
+    // no operation capability. The same tuples drive the runtime decoder.
+    if (tag === "OPERATION_REQUESTED") {
+      const tuples = admittedOperationTuples(role ?? "STAGE", options);
+      if (tuples.length === 0) return [];
+      return tuples.map((tuple) => ({
+        ...branch,
+        properties: {
+          ...projectedProperties,
+          operationId: constField(properties.operationId, tuple.operationId, "operationId"),
+          operationClass:
+            tuple.operationClass === null
+              ? properties.operationClass
+              : constField(properties.operationClass, tuple.operationClass, "operationClass"),
+        },
+      }));
+    }
+
     // An ordinary REVIEWER turn carries no QA assessments at all.
     if ((tag === "REVIEW_PASSED" || tag === "REVIEW_FAILED") && options.forbidQaAssessments === true) {
       return [{ ...branch, properties: projectedProperties, not: { required: ["qaAssessments"] } }];
@@ -458,11 +531,13 @@ const projectRunEventPayloadJsonSchema = (
 export const runEventPayloadJsonSchemaTextForTags = (
   allowedTags: readonly RunEventPayloadTag[],
   options: RunEventPayloadJsonSchemaOptions = {},
-): string => JSON.stringify(projectRunEventPayloadJsonSchema(allowedTags, options));
+  role?: RunRole,
+): string => JSON.stringify(projectRunEventPayloadJsonSchema(allowedTags, options, role));
 /** Runtime counterpart of the role projection; persisted/history decoding stays canonical. */
 export const runEventPayloadSchemaForTags = (
   allowedTags: readonly RunEventPayloadTag[],
   options: RunEventPayloadJsonSchemaOptions = {},
+  role?: RunRole,
 ) =>
   RunEventPayloadSchema.superRefine((value, ctx) => {
     if (!allowedTags.includes(value.tag)) {
@@ -551,6 +626,19 @@ export const runEventPayloadSchemaForTags = (
       !options.admittedGateIds.includes(value.gateId)
     ) {
       ctx.addIssue({ code: "custom", message: "checkpoint gateId is not an admitted signed gate" });
+    }
+    // §40.3: reject foreign ids and wrong-class requests before persistence.
+    // The single-terminal-action exclusivity for this controlling action stays
+    // with builderCheckpointRequestForTurn in core/execution.ts; do not duplicate
+    // or weaken that shared pure owner here.
+    if (value.tag === "OPERATION_REQUESTED") {
+      const tuples = admittedOperationTuples(role ?? "STAGE", options);
+      const tuple = tuples.find((candidate) => candidate.operationId === value.operationId);
+      if (tuple === undefined) {
+        ctx.addIssue({ code: "custom", message: "operation id is not admitted for this task or role" });
+      } else if (tuple.operationClass !== null && tuple.operationClass !== value.operationClass) {
+        ctx.addIssue({ code: "custom", message: "operation class does not match its signed classification" });
+      }
     }
   });
 export const RunEventPayloadJsonSchemaText = JSON.stringify(

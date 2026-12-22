@@ -12,10 +12,14 @@ import {
   repositoryPathNamesAgentInstruction,
   type ValidationStage,
 } from "../core/contracts.ts";
-import { dependencyIsSatisfied } from "../core/execution.ts";
+import {
+  dependencyIsSatisfied,
+  isDeterministicTaskBlockFailure,
+  signedOperationCarrierIsAdmitted,
+} from "../core/execution.ts";
 import { processSettlementUnproved, runVerificationGate } from "../shell/process.ts";
 import { repositoryPatternMatches, resolveGovernanceGateIds } from "../shell/project.ts";
-import { proveRepositoryRoot, resolveHeadCommit } from "../shell/repository.ts";
+import { isRepositoryUnavailableFailure, proveRepositoryRoot, resolveHeadCommit } from "../shell/repository.ts";
 import { workspacePathForRun } from "../shell/runtime.ts";
 import { withTransaction } from "../shell/sqlite.ts";
 import {
@@ -58,6 +62,37 @@ export const validationFailure = (
   evidence,
 });
 
+// §21/§40.4: distinguish a temporarily inaccessible required resource from a
+// proved blocker before classifying a preparation/execution/QA prerequisite
+// as failed. Only typed unavailability observations and transient OS transport
+// errors defer; a proved missing/invalid declaration is not deferred.
+const transientReadinessCodes = new Set<string>([
+  "OPENCODE_MODEL_OBSERVATION_FAILED",
+  "OPENCODE_ACCOUNT_OBSERVATION_FAILED",
+  "OPENCODE_ACCOUNT_STATE_OBSERVATION_FAILED",
+  "REPOSITORY_UNAVAILABLE",
+]);
+const transientSystemCodes = new Set<string>([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "EHOSTUNREACH",
+  "ENOTFOUND",
+  "EBUSY",
+  "EMFILE",
+  "ENFILE",
+  "EAGAIN",
+  "EPIPE",
+]);
+
+export const prerequisiteIsTransientlyUnavailable = (error: unknown): boolean => {
+  if (error === null || typeof error !== "object") return false;
+  if (isRepositoryUnavailableFailure(error)) return true;
+  if ("orderCode" in error && typeof error.orderCode === "string" && transientReadinessCodes.has(error.orderCode))
+    return true;
+  return "code" in error && typeof error.code === "string" && transientSystemCodes.has(error.code);
+};
+
 export const preflightExecutionRun = async (
   runtime: CoordinatorRuntime,
   run: Run,
@@ -75,11 +110,15 @@ export const preflightExecutionRun = async (
   const events: RunEvent[] = [];
   if (!runAcceptsFinalization(runtime, run.id, approval.id)) return null;
   try {
-    await verifyApprovalClosureBytes(runtime, approval);
+    const closure = await verifyApprovalClosureBytes(runtime, approval);
+    const manifest = (await signedManifestForClosure(runtime, approval, closure)).manifest;
     const tasks = await canonicalTasksForApproval(runtime, approval);
     const currentTask = tasks.find((candidate) => candidate.id === task.id);
     if (currentTask === undefined || canonicalJson(currentTask) !== canonicalJson(task))
       throw new TypeError("ExecutionTask does not match its current signed identity");
+    // §40.3: the additive signed operation carrier is a deterministic signed
+    // specification obligation, admitted separately from V3/V5/V7 gates.
+    signedOperationCarrierIsAdmitted(currentTask, new Set(Object.keys(manifest.operations ?? {})));
     const byId = new Map(tasks.map((candidate) => [candidate.id, candidate] as const));
     if (
       !task.dependsOn.every((id) => {
@@ -91,6 +130,14 @@ export const preflightExecutionRun = async (
   } catch (error) {
     rethrowUnprovedInfrastructureFailure(runtime, error);
     if (!runAcceptsFinalization(runtime, run.id, approval.id)) return null;
+    // §21: a temporarily inaccessible required resource defers under the local
+    // proof rule; the unchanged prerequisite is rechecked once per existing
+    // readiness/refill pass, including after restart. No new Run, retry charge,
+    // hold or block is created for this wait.
+    if (prerequisiteIsTransientlyUnavailable(error)) return null;
+    // A proved signed-carrier defect is a specification failure, not an
+    // operational prerequisite or a gate failure.
+    if (isDeterministicTaskBlockFailure(error)) return [events, validationFailure("V0", "SPEC_INVALID", error.message)];
     // Unavailable or corrupt proof does not establish an invalid signed
     // specification. Preserve the actual prerequisite diagnostic.
     return [

@@ -53,6 +53,7 @@ import {
 import { blockOldApprovalAndReturn, markTaskState } from "./execution-settlement.ts";
 import { listRunEvents, listRuns } from "./run.ts";
 import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
+import { prerequisiteIsTransientlyUnavailable } from "./validation.ts";
 import { revalidateWorkItemSource } from "./work-item-source.ts";
 
 // trackExecutionDrive is supplied by the coordinator at the resume wrapper's
@@ -219,7 +220,18 @@ const resumeExecutionWorkItemUnlocked = async (
   if (runtime.tickActive) throw new TypeError("TICK_ALREADY_ACTIVE");
   runtime.tickActive = true;
   try {
-    const prepared = await prepareExecutionResume(runtime, workItem, approval, task, tasks, latestRun);
+    let prepared: Awaited<ReturnType<typeof prepareExecutionResume>>;
+    try {
+      prepared = await prepareExecutionResume(runtime, workItem, approval, task, tasks, latestRun);
+    } catch (error) {
+      // §21: a temporarily inaccessible prerequisite refuses this explicit
+      // Resume without persisting a block, hold, Run or retry charge; authority,
+      // ownership, capacity, sequence and entitlement are revalidated on the
+      // next unchanged attempt, including after restart.
+      if (prerequisiteIsTransientlyUnavailable(error))
+        throw new TypeError("execution Resume prerequisite is temporarily unavailable");
+      throw error;
+    }
     const before = canonicalJson(tasks.map((value) => [value.id, value.state]).sort());
     const result = withTransaction(runtime.database, () => {
       const current = getWorkItem(runtime, workItem.id);

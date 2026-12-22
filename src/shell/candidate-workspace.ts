@@ -1,17 +1,38 @@
-import { existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import {
+  type EvidencePath,
+  EvidencePathSchema,
+  type EvidenceRef,
+  EvidenceRefSchema,
   type GitCommit,
   GitCommitSchema,
+  type OperationId,
+  OperationIdSchema,
   type RepositoryPath,
   RepositoryPathSchema,
+  type RunId,
+  RunIdSchema,
   type Sha256,
   Sha256Schema,
 } from "../core/contracts.ts";
+import { processOutputLimitBytes } from "./process.ts";
 import { patchPaths } from "./proposal-patch.ts";
 import { createFreshCheckout, proveRepositoryRoot, resolveHeadCommit, runGit, utf8 } from "./repository.ts";
-import { sha256 } from "./runtime.ts";
+import { sha256, writeRunEvidenceBytes } from "./runtime.ts";
 
 export type CandidateCapture = Readonly<{
   patch: Uint8Array;
@@ -248,4 +269,171 @@ const opaqueRepositoryPaths = async (workspace: string, index: string): Promise<
   }
 
   return [...paths].sort();
+};
+
+// §40.1/§14 signed READ_ONLY operation custody. A disposable copy reproduces
+// the exact current Run state; nothing in the copy, its outputs or its state is
+// ever promoted into candidate state. REVIEWER replays the verified candidate;
+// BUILDER/REMEDIATOR replay the captured live Git-visible delta onto a fresh
+// baseline checkout. The copy is reclaimed only after the executing callback
+// has drained its process group.
+export type ReadOnlyOperationRole = "REVIEWER" | "BUILDER" | "REMEDIATOR";
+export type ReadOnlyOperationEvidenceGuard = (bytes: Uint8Array) => void;
+
+export type ReadOnlyOperationWorkspaceInput<T> = Readonly<{
+  sourceRepositoryRoot: string;
+  baselineCommit: GitCommit;
+  role: ReadOnlyOperationRole;
+  /** Signed candidate capture: the verified candidate for REVIEWER, the live
+   * Git-visible capture for BUILDER/REMEDIATOR. */
+  expected: CandidateCapture;
+  stateRoot: string;
+  runId: RunId;
+  operationId: OperationId;
+  outputPaths: readonly RepositoryPath[];
+  mediaType?: string;
+  /** Invoked on each declared output before it is written to Run evidence. */
+  evidenceGuard?: ReadOnlyOperationEvidenceGuard;
+  /** Must run the signed command and drain its process group before resolving. */
+  use: (workspace: string) => Promise<T>;
+}>;
+
+const operationEvidencePath = (operationId: OperationId, outputPath: RepositoryPath): EvidencePath =>
+  EvidencePathSchema.parse(
+    `operations/${OperationIdSchema.parse(operationId)}/${RepositoryPathSchema.parse(outputPath)}`,
+  );
+
+// The canonical escape helper above checks AGENTS.md and symlinks that leave
+// the workspace. This closes the remaining fail-closed cases: any entry that
+// is neither a regular file, a directory nor a contained symlink.
+const proveWorkspaceEntriesAreWellFormed = (workspace: string): void => {
+  const root = realpathSync(workspace);
+  const visit = (directory: string): void => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const absolute = join(directory, entry.name);
+      const stat = lstatSync(absolute);
+      if (stat.isSymbolicLink()) {
+        if (!pathIsInside(root, realpathSync(absolute))) {
+          throw new TypeError(`workspace symlink escapes admitted workspace: ${relative(root, absolute)}`);
+        }
+        continue;
+      }
+      if (stat.isDirectory()) {
+        visit(absolute);
+        continue;
+      }
+      if (!stat.isFile()) {
+        throw new TypeError(`workspace contains a non-regular entry: ${relative(root, absolute)}`);
+      }
+    }
+  };
+  visit(root);
+};
+
+/** Copy declared output paths from a disposable copy into Run evidence. Each
+ * path must be a regular file inside the workspace with no symlink in its
+ * ancestry; bytes are bounded, disclosure-checked before any persistence,
+ * written immutably and read back/hash verified by the evidence owner. */
+export const captureDeclaredOperationOutputs = (
+  workspace: string,
+  stateRoot: string,
+  runId: RunId,
+  input: Readonly<{
+    operationId: OperationId;
+    outputPaths: readonly RepositoryPath[];
+    mediaType?: string;
+    evidenceGuard?: ReadOnlyOperationEvidenceGuard;
+  }>,
+): readonly EvidenceRef[] => {
+  const root = realpathSync(workspace);
+  const canonicalRunId = RunIdSchema.parse(runId);
+  const operationId = OperationIdSchema.parse(input.operationId);
+  const mediaType = input.mediaType ?? "application/octet-stream";
+  const evidence: EvidenceRef[] = [];
+
+  for (const rawPath of input.outputPaths) {
+    const repositoryPath = RepositoryPathSchema.parse(rawPath);
+    const absolute = resolve(root, repositoryPath);
+    if (!pathIsInside(root, absolute)) {
+      throw new TypeError(`operation output path escapes the disposable workspace: ${repositoryPath}`);
+    }
+    let current = root;
+    for (const segment of repositoryPath.split("/")) {
+      current = join(current, segment);
+      const entry = lstatSync(current, { throwIfNoEntry: false });
+      if (entry === undefined) break;
+      if (entry.isSymbolicLink()) {
+        throw new TypeError(`operation output path traverses a symlink: ${repositoryPath}`);
+      }
+      if (!entry.isDirectory() && !entry.isFile()) {
+        throw new TypeError(`operation output path traverses a non-regular entry: ${repositoryPath}`);
+      }
+    }
+    const descriptor = openSync(absolute, constants.O_RDONLY | constants.O_NOFOLLOW);
+    let bytes: Uint8Array;
+    try {
+      const stat = fstatSync(descriptor);
+      if (!stat.isFile()) throw new TypeError(`operation output path is not a regular file: ${repositoryPath}`);
+      if (stat.size > processOutputLimitBytes) {
+        throw new TypeError("operation output exceeded the bounded evidence limit");
+      }
+      bytes = new Uint8Array(readFileSync(descriptor));
+    } finally {
+      closeSync(descriptor);
+    }
+    if (bytes.byteLength > processOutputLimitBytes) {
+      throw new TypeError("operation output exceeded the bounded evidence limit");
+    }
+    input.evidenceGuard?.(bytes);
+    const relativePath = operationEvidencePath(operationId, repositoryPath);
+    const digest = writeRunEvidenceBytes(stateRoot, canonicalRunId, relativePath, bytes);
+    evidence.push(EvidenceRefSchema.parse({ relativePath, sha256: digest, mediaType }));
+  }
+  return evidence;
+};
+
+export const withReadOnlyOperationWorkspace = async <T>(
+  input: ReadOnlyOperationWorkspaceInput<T>,
+): Promise<{ value: T; evidence: readonly EvidenceRef[] }> => {
+  const baseline = GitCommitSchema.parse(input.baselineCommit);
+  const source = await proveRepositoryRoot(input.sourceRepositoryRoot);
+  if ((await resolveHeadCommit(source)) !== baseline) {
+    throw new TypeError("signed READ_ONLY source HEAD does not equal the Run baseline");
+  }
+  proveWorkspaceEscapeConstraints(source);
+  proveWorkspaceEntriesAreWellFormed(source);
+
+  if (input.role !== "REVIEWER") {
+    const live = await captureCandidate(source);
+    if (!candidateCaptureIdentityMatches(input.expected, live)) {
+      throw new TypeError("signed candidate capture does not equal the live Git-visible delta");
+    }
+  }
+
+  // prepareCandidateTestCopy replays the exact capture onto a fresh baseline
+  // checkout and proves the regenerated patch hash and changed-path set before
+  // the disposable copy is returned.
+  const workspace = await prepareCandidateTestCopy(source, baseline, input.expected);
+  try {
+    proveWorkspaceEscapeConstraints(workspace);
+    proveWorkspaceEntriesAreWellFormed(workspace);
+
+    if (input.role !== "REVIEWER") {
+      const after = await captureCandidate(source);
+      if (!candidateCaptureIdentityMatches(input.expected, after)) {
+        throw new TypeError("source Git-visible delta drifted while materializing the disposable copy");
+      }
+      if ((await resolveHeadCommit(source)) !== baseline) {
+        throw new TypeError("source HEAD drifted while materializing the disposable copy");
+      }
+    }
+
+    // The callback drains the operation's process group before resolving; only
+    // then is output collected and the copy reclaimed in the finally block.
+    const value = await input.use(workspace);
+    const evidence = captureDeclaredOperationOutputs(workspace, input.stateRoot, input.runId, input);
+    return { value, evidence };
+  } finally {
+    discardCandidateTestCopy(workspace);
+  }
 };

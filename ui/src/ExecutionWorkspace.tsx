@@ -28,7 +28,7 @@ import * as api from "./http.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchAttention } from "./primitives/WorkbenchAttention.tsx";
 import { WorkbenchDisclosure } from "./primitives/WorkbenchDisclosure.tsx";
-import { WorkbenchFacts } from "./primitives/WorkbenchFacts.tsx";
+import { type WorkbenchFact, WorkbenchFacts } from "./primitives/WorkbenchFacts.tsx";
 import { WorkbenchMasterDetail } from "./primitives/WorkbenchMasterDetail.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchResourceList } from "./primitives/WorkbenchResourceList.tsx";
@@ -40,7 +40,7 @@ import { WorkbenchSurface } from "./primitives/WorkbenchSurface.tsx";
 import { WorkbenchTable } from "./primitives/WorkbenchTable.tsx";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
 import { RunEventTimeline } from "./RunEventTimeline.tsx";
-import { type ActivityTimelineViewState, runEventPresentation } from "./run-event-presentation.ts";
+import { type ActivityTimelineViewState, runEventDisposition, runEventPresentation } from "./run-event-presentation.ts";
 import {
   connectivityNoticeRequired,
   type EvidenceSelection,
@@ -79,6 +79,27 @@ const taskIdentityFacts = (task: ExecutionTask, currentApprovalId: string | null
   { id: "task-identity", label: "Task", value: task.id },
   { id: "run-identity", label: "Run", value: run?.id ?? "No attempt selected" },
 ];
+
+// Read-only operation facts for the selected attempt. The step-1 presentation
+// owner supplies the requesting role, operation id, class/outcome and bounded
+// evidence identity; this layer only selects admitted chronology events. It
+// makes no admission, retry or success decision and adds no control.
+const attemptOperationFacts = (run: Run, events: readonly RunEvent[]): readonly WorkbenchFact[] =>
+  events
+    .filter(
+      (event) =>
+        event.runId === run.id &&
+        (event.event.tag === "OPERATION_REQUESTED" || event.event.tag === "OPERATION_RESULT") &&
+        runEventDisposition(event, run.role).plane === "CHRONOLOGY",
+    )
+    .map((event) => {
+      const presentation = runEventPresentation(event, run.role, events, run);
+      return {
+        id: event.id,
+        label: presentation.label,
+        value: [presentation.subject, presentation.detail].filter(Boolean).join(" — "),
+      };
+    });
 
 const taskStateToneFor = (
   tag: ExecutionTaskStateTag | undefined,
@@ -360,6 +381,7 @@ export const ExecutionWorkspace = ({
     refetchInterval: selectedRun !== null && runIsActive(selectedRun) ? 1000 : false,
   });
   const events = eventsQuery.data ?? [];
+  const operationFacts = selectedRun === null ? [] : attemptOperationFacts(selectedRun, events);
 
   const invalidate = (): Promise<void> => invalidateWorkbenchMutation(queryClient, workItem.id);
   const reportError = async (error: unknown): Promise<void> => {
@@ -790,6 +812,10 @@ export const ExecutionWorkspace = ({
                   pending={eventsQuery.isPending}
                   failed={eventsQuery.isError}
                 />
+
+                {operationFacts.length === 0 ? null : (
+                  <WorkbenchFacts label="Recorded operations" items={operationFacts} />
+                )}
 
                 {refreshDegraded ? (
                   <WorkbenchNotice

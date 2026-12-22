@@ -32,6 +32,7 @@ import { getWorkItem } from "./authority.ts";
 import {
   acceptanceEffectsDrained,
   acceptanceObservationCodeForFailure,
+  admitExtendedCriterionProof,
   observeCurrentCandidateReview,
   requireCurrentAcceptanceIdentity,
   requireCurrentAcceptanceSignedMembership,
@@ -274,6 +275,12 @@ export const settleCandidateVerification = async (
   let proof: Awaited<ReturnType<typeof observeCurrentCandidateReview>>;
   try {
     proof = await observeCurrentCandidateReview(runtime, workItemId, approvalId, sequence);
+    // §40.4: reverify extended criterion citations, exact bound targets,
+    // lineage and hash-verified evidence again at §38 settlement. The reviewer
+    // alone classifies semantics; the coordinator never infers acceptance from
+    // an exit code or a green label. An evidence-only no-op member and an
+    // operational interruption are not proof losses and never hold here.
+    admitExtendedCriterionProof(runtime, proof);
   } catch (error) {
     rethrowUnprovedInfrastructureFailure(runtime, error);
     if (acceptanceObservationCodeForFailure(error) === "CANDIDATE_PROOF_UNAVAILABLE") {

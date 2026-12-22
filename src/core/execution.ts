@@ -9,6 +9,9 @@ import {
   type ExecutionTaskId,
   type ExecutionTaskState,
   type GitCommit,
+  type OperationClassification,
+  type OperationId,
+  type OperationRequestedPayload,
   qaAssessmentsAreAdmitted,
   type Run,
   type RunEvent,
@@ -78,6 +81,10 @@ export const materializeExecutionTasks = (
       acceptanceRefs: [...task.acceptanceRefs],
       changeSurface: [...task.changeSurface],
       gateIds: [...task.gateIds],
+      // §40/§13: copy the additive signed carriers unchanged. Absence is kept
+      // absent so a historical block gains no operation capability.
+      ...(task.operationIds === undefined ? {} : { operationIds: [...task.operationIds] }),
+      ...(task.criterionProofs === undefined ? {} : { criterionProofs: [...task.criterionProofs] }),
       authorityRefs: [...task.authorityRefs],
       concernIds: [...task.concernIds],
       state: "TODO",
@@ -233,14 +240,23 @@ export const builderCheckpointRequestForTurn = (
   );
   const blocks = payloads.filter((payload) => payload.tag === "STAGE_BLOCKED");
   const noOps = payloads.filter((payload) => payload.tag === "TASK_ALREADY_SATISFIED");
+  // §40.3 OPERATION_REQUESTED is another terminal provider action. It is never
+  // a checkpoint and is narrowed by role/classification in the provider
+  // projection, but it shares this single-terminal-action exclusivity so a
+  // batch cannot combine it with a gate checkpoint, block or no-op.
+  const operations = payloads.filter((payload) => payload.tag === "OPERATION_REQUESTED");
 
   // P6 §§10/25/38.3: mutually exclusive controlling terminal actions. This
   // runs even when no checkpoint was requested, so duplicate or contradictory
-  // valid-shaped blocks/no-ops cannot reach event settlement or gate effects.
+  // valid-shaped blocks/no-ops/operations cannot reach settlement or effects.
   if (blocks.length > 1) throw new TypeError("turn may emit at most one STAGE_BLOCKED");
   if (noOps.length > 1) throw new TypeError("turn may emit at most one TASK_ALREADY_SATISFIED");
   if (requests.length > 1) throw new TypeError("turn may emit at most one execution checkpoint");
-  if (Number(blocks.length > 0) + Number(noOps.length > 0) + Number(requests.length > 0) > 1) {
+  if (operations.length > 1) throw new TypeError("turn may emit at most one OPERATION_REQUESTED");
+  if (
+    Number(blocks.length > 0) + Number(noOps.length > 0) + Number(requests.length > 0) + Number(operations.length > 0) >
+    1
+  ) {
     throw new TypeError("turn emitted contradictory controlling terminal actions that cannot coexist");
   }
   if (role !== "BUILDER") {
@@ -253,6 +269,58 @@ export const builderCheckpointRequestForTurn = (
     throw new TypeError("BUILDER checkpoint request must be the terminal turn action");
   }
   return requests[0]!;
+};
+
+/** §25/§40.3: pure resolution of the single admitted OPERATION_REQUESTED in a
+ * provider turn. The shared single-terminal-action owner above is reused rather
+ * than reimplemented: its throws remain programmer-error/contradictory-batch
+ * failures, while every admission refusal here is returned as a typed REFUSE.
+ * No filesystem, effect, logging or persistence is involved. */
+export type AdmittedOperationRequestForTurn =
+  | Readonly<{ tag: "NONE" }>
+  | Readonly<{ tag: "REFUSE"; detail: string }>
+  | Readonly<{
+      tag: "OPERATION";
+      operationId: OperationId;
+      operationClass: OperationClassification;
+      request: OperationRequestedPayload;
+    }>;
+
+export const admittedOperationRequestForTurn = (
+  payloads: readonly RunEventPayload[],
+  admittedOperationIds: ReadonlySet<OperationId>,
+  signedClassById: ReadonlyMap<OperationId, OperationClassification>,
+  role: RunRole,
+): AdmittedOperationRequestForTurn => {
+  // Reuse the canonical exclusivity invariant. A returned checkpoint is another
+  // controlling terminal action; duplicate/contradictory batches throw there.
+  if (builderCheckpointRequestForTurn(role, payloads) !== null) {
+    return { tag: "REFUSE", detail: "turn already requests a gate checkpoint" };
+  }
+  const requests = payloads.filter(
+    (payload): payload is OperationRequestedPayload => payload.tag === "OPERATION_REQUESTED",
+  );
+  if (requests.length === 0) return { tag: "NONE" };
+  const request = requests[0]!;
+  if (role !== "BUILDER" && role !== "REMEDIATOR" && role !== "REVIEWER") {
+    return { tag: "REFUSE", detail: `role ${role} has no operation capability` };
+  }
+  if (!admittedOperationIds.has(request.operationId)) {
+    return { tag: "REFUSE", detail: "operation id is not admitted for this task" };
+  }
+  const signedClass = signedClassById.get(request.operationId);
+  if (signedClass !== undefined && signedClass !== request.operationClass) {
+    return { tag: "REFUSE", detail: "operation class does not match its signed classification" };
+  }
+  if (role === "REVIEWER" && request.operationClass === "MUTATING") {
+    return { tag: "REFUSE", detail: "REVIEWER may request only READ_ONLY operations" };
+  }
+  return {
+    tag: "OPERATION",
+    operationId: request.operationId,
+    operationClass: request.operationClass,
+    request,
+  };
 };
 
 export const semanticRepairIsAllowed = (
@@ -274,16 +342,50 @@ export type OperationalActionKey = Readonly<{
 export const sameActionKey = (run: Run, key: OperationalActionKey): boolean =>
   run.executionTaskId === key.executionTaskId && run.role === key.role && run.triggerEventId === key.triggerEventId;
 
-export const decideOperationalRecovery = (history: readonly Run[], key: OperationalActionKey): "REPLACE" | "BLOCK" => {
-  const losses = history.filter(
+/* PROVIDER_FAILURE and COORDINATOR_INTERRUPTED are the two admitted
+operational-loss classes. §21 keeps them distinct: an involuntary drive loss
+is not a provider failure, never spends the provider replacement budget and
+always entitles continuation. */
+const operationalLossClassifications = ["PROVIDER_FAILURE", "COORDINATOR_INTERRUPTED"] as const;
+
+export const admittedProviderFailureCount = (history: readonly Run[], key: OperationalActionKey): number =>
+  history.filter((run) => sameActionKey(run, key) && run.terminalClassification === "PROVIDER_FAILURE").length;
+
+// The controlling loss is the unique latest-attempt matching Run. Deriving it
+// from the already-read canonical history keeps the pure owner usable by
+// callers that have not been handed an explicit terminal classification.
+const controllingOperationalLoss = (
+  history: readonly Run[],
+  key: OperationalActionKey,
+): RunTerminalClassification | null => {
+  const matching = history.filter(
     (run) =>
       sameActionKey(run, key) &&
-      (run.terminalClassification === "PROVIDER_FAILURE" || run.terminalClassification === "COORDINATOR_INTERRUPTED"),
-  ).length;
-  if (losses === 0) {
+      operationalLossClassifications.some((classification) => run.terminalClassification === classification),
+  );
+  if (matching.length === 0) return null;
+  const latestAttempt = Math.max(...matching.map((run) => run.attempt));
+  const latest = matching.filter((run) => run.attempt === latestAttempt);
+  return latest.length === 1 ? (latest[0]!.terminalClassification ?? null) : null;
+};
+
+export const decideOperationalRecovery = (
+  history: readonly Run[],
+  key: OperationalActionKey,
+  terminalClassification?: RunTerminalClassification | null,
+): "REPLACE" | "BLOCK" => {
+  const controlling =
+    terminalClassification === undefined ? controllingOperationalLoss(history, key) : terminalClassification;
+  // Shutdown/restart/involuntary abort: always replace, regardless of any
+  // prior provider losses. It neither charges nor is charged to that budget.
+  if (controlling === "COORDINATOR_INTERRUPTED") return "REPLACE";
+  // Only admitted PROVIDER_FAILURE runs consume the single replacement: the
+  // first permits one automatic successor, the second blocks the task.
+  const providerLosses = admittedProviderFailureCount(history, key);
+  if (providerLosses === 0) {
     throw new TypeError("operational recovery requires a recorded operational loss");
   }
-  return losses === 1 ? "REPLACE" : "BLOCK";
+  return providerLosses === 1 ? "REPLACE" : "BLOCK";
 };
 
 // The daemon owns context resolution, evidence publication and the guarded
@@ -329,11 +431,15 @@ export const entitledExecutionContinuation = (
     latestRun.terminalClassification === "COORDINATOR_INTERRUPTED"
   ) {
     if (latestRun.status !== "FAILED") return null;
-    const decision = decideOperationalRecovery(input.runHistory, {
-      executionTaskId: task.id,
-      role: latestRun.role,
-      triggerEventId: latestRun.triggerEventId,
-    });
+    const decision = decideOperationalRecovery(
+      input.runHistory,
+      {
+        executionTaskId: task.id,
+        role: latestRun.role,
+        triggerEventId: latestRun.triggerEventId,
+      },
+      latestRun.terminalClassification,
+    );
     return decision === "REPLACE"
       ? {
           executionTaskId: task.id,
@@ -402,11 +508,15 @@ export const executionRecoveryBudgetIsExhausted = (
     latestRun.terminalClassification === "COORDINATOR_INTERRUPTED"
   )
     return (
-      decideOperationalRecovery(history, {
-        executionTaskId: latestRun.executionTaskId,
-        role: latestRun.role,
-        triggerEventId: latestRun.triggerEventId,
-      }) === "BLOCK"
+      decideOperationalRecovery(
+        history,
+        {
+          executionTaskId: latestRun.executionTaskId,
+          role: latestRun.role,
+          triggerEventId: latestRun.triggerEventId,
+        },
+        latestRun.terminalClassification,
+      ) === "BLOCK"
     );
   const failure = events
     .filter((event) => event.runId === latestRun.id)
@@ -554,6 +664,55 @@ export const admitSignedTaskBlockForSchema = (
     }
   }
   return block;
+};
+
+/** §40.3 signed operation-carrier admission over already-canonical facts.
+ * Absence is grandfathered: a task without the additive fields keeps its
+ * original §38 meaning and gains no operation capability. When present, every
+ * operation id must resolve in the signed manifest operations record, unique
+ * operation ids are required, and each signed acceptanceRef has exactly one
+ * criterion binding whose unique targets resolve in signed gateIds/operationIds.
+ * This pure grammar/membership owner makes no filesystem or effect judgment. */
+export const signedOperationCarrierIsAdmitted = (
+  task: Pick<ExecutionTask, "acceptanceRefs" | "gateIds" | "operationIds" | "criterionProofs">,
+  admittedOperationIds: ReadonlySet<OperationId>,
+): void => {
+  const operationIds = task.operationIds ?? [];
+  const proofs = task.criterionProofs ?? [];
+  if (operationIds.length === 0 && proofs.length === 0) return;
+  if (new Set(operationIds).size !== operationIds.length) {
+    throw deterministicTaskBlockFailure("signed task operation ids must be unique");
+  }
+  const signedTargets = new Set<string>([...task.gateIds, ...operationIds]);
+  for (const operationId of operationIds) {
+    if (!admittedOperationIds.has(operationId)) {
+      throw deterministicTaskBlockFailure(`signed task references unresolved manifest operation ${operationId}`);
+    }
+  }
+  const bound = new Set<string>();
+  for (const binding of proofs) {
+    if (bound.has(binding.acceptanceRef)) {
+      throw deterministicTaskBlockFailure(`more than one criterion proof binds ${binding.acceptanceRef}`);
+    }
+    bound.add(binding.acceptanceRef);
+    if (!task.acceptanceRefs.includes(binding.acceptanceRef)) {
+      throw deterministicTaskBlockFailure(`criterion proof binds an unsigned acceptanceRef ${binding.acceptanceRef}`);
+    }
+    const targetIds = binding.targets.map((target) => `${target.kind}:${target.id}`);
+    if (targetIds.length === 0 || new Set(targetIds).size !== targetIds.length) {
+      throw deterministicTaskBlockFailure("criterion proof requires nonempty unique targets");
+    }
+    for (const target of binding.targets) {
+      if (!signedTargets.has(target.id)) {
+        throw deterministicTaskBlockFailure(`criterion proof target ${target.id} is not a signed gate or operation`);
+      }
+    }
+  }
+  for (const acceptanceRef of task.acceptanceRefs) {
+    if (!bound.has(acceptanceRef)) {
+      throw deterministicTaskBlockFailure(`signed acceptanceRef ${acceptanceRef} lacks a criterion proof binding`);
+    }
+  }
 };
 
 /** CL-R06: normal Start/Continue are scheduler-owned, not operator actions.

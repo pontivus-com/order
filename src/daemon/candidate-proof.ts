@@ -20,11 +20,16 @@ import {
   type Approval,
   type AuthorityRef,
   type CandidateReviewEvent,
+  type ExecutionTask,
   QaPrepareTestCopyCommandSchema,
+  type Run,
+  type RunEvent,
+  type RunEventId,
   type WorkItemId,
 } from "../core/contracts.ts";
 import { discardCandidateTestCopy, prepareCandidateTestCopy as replayTestCopy } from "../shell/candidate-workspace.ts";
 import { aggregateTaskCompletion, criterionProofIsAdmitted } from "../core/execution.ts";
+import { validatePayloadEvidence } from "./run-evidence.ts";
 import { routeApprovalStale } from "../core/lifecycle.ts";
 import { sha256Text } from "../shell/runtime.ts";
 import { loadCandidateReviewEvents } from "../shell/sqlite.ts";
@@ -137,12 +142,258 @@ export const requireCurrentAcceptanceSignedMembership = async (
   if (canonicalJson(current) !== canonicalJson(identity))
     throw new TypeError("Acceptance signed task membership changed during proof");
 };
+// §40.3/§40.4: extended-grammar executable criterion proof. Historical tasks
+// omit the additive carriers and keep their original §38 gate/reviewer proof;
+// a §21 V1 no-op member stays evidence-only in every round and acquires no
+// citation or reanalysis obligation merely because it carries acceptanceRefs.
+function proofUnavailable(detail: string): never {
+  throw acceptanceObservationFailure("CANDIDATE_PROOF_UNAVAILABLE", detail);
+}
+
+const isExtendedCriterionTask = (task: ExecutionTask): boolean =>
+  task.criterionProofs !== undefined && task.criterionProofs.length > 0;
+
+/** Reprove the signed binding grammar over the task's own immutable carriers:
+ * exactly one binding per signed reference, nonempty unique cumulative (AND)
+ * targets, each resolving in the correct signed gate/operation id set. The
+ * closure/manifest resolution was already proved at sign-off; this local check
+ * only refuses a task whose carried grammar is incoherent. */
+const extendedBindingsAreAdmitted = (task: ExecutionTask): boolean => {
+  const proofs = task.criterionProofs;
+  if (proofs === undefined || proofs.length === 0) return true;
+  const bound = new Set<AuthorityRef>();
+  for (const binding of proofs) {
+    if (bound.has(binding.acceptanceRef) || !task.acceptanceRefs.includes(binding.acceptanceRef)) return false;
+    bound.add(binding.acceptanceRef);
+    const keys = binding.targets.map((target) => `${target.kind}:${target.id}`);
+    if (keys.length === 0 || new Set(keys).size !== keys.length) return false;
+    for (const target of binding.targets) {
+      if (target.kind === "GATE" ? !task.gateIds.includes(target.id) : !(task.operationIds ?? []).includes(target.id))
+        return false;
+    }
+  }
+  return task.acceptanceRefs.every((ref) => bound.has(ref));
+};
+
+/** The proof-event identities offered to the reviewer, re-derived from the
+ * same immutable member/producer/QA-linked lineage used to render reviewer
+ * input. Only these exact ids may appear in criterionProofCitations; a later
+ * V5/V7 gate, a checkpoint result or a sibling Run is never offered. */
+const offeredProofEventIds = (
+  proof: CandidateProofFacts,
+  task: ExecutionTask,
+  lineage: ReadonlySet<string>,
+): ReadonlySet<RunEventId> => {
+  const targets = new Set(
+    (task.criterionProofs ?? []).flatMap((binding) => binding.targets.map((target) => target.id)),
+  );
+  const offered = new Set<RunEventId>();
+  for (const event of proof.runEvents) {
+    if (!lineage.has(event.runId)) continue;
+    if (event.event.tag === "GATE_PASSED") {
+      if (targets.has(event.event.gateId) && event.event.evidence.length > 0) offered.add(event.id);
+    } else if (event.event.tag === "OPERATION_RESULT" && event.event.result === "EXECUTED") {
+      if (targets.has(event.event.operationId) && event.event.evidence.length > 0) offered.add(event.id);
+    }
+  }
+  return offered;
+};
+
+/** Current member reviewer Run, the exact producer whose CANDIDATE_STATE_RECORDED
+ * the member cites, and any earlier QA-linked reviewer replaying that state.
+ * A no-op builder, an abandoned producer and a sibling Run never enter it. */
+const authorizedProofLineage = (
+  proof: CandidateProofFacts,
+  task: ExecutionTask,
+  reviewerRun: Run,
+  candidateState: RunEvent,
+): ReadonlySet<string> => {
+  const lineage = new Set<string>([reviewerRun.id, candidateState.runId]);
+  for (const run of proof.runs) {
+    if (
+      run.executionTaskId !== task.id ||
+      run.role !== "REVIEWER" ||
+      run.attempt >= reviewerRun.attempt ||
+      run.triggerEventId === null
+    )
+      continue;
+    const trigger = proof.runEvents.find((event) => event.id === run.triggerEventId);
+    if (trigger === undefined) continue;
+    if (
+      (trigger.event.tag === "CANDIDATE_STATE_RECORDED" && trigger.id === candidateState.id) ||
+      (trigger.event.tag === "CANDIDATE_RECORDED" && trigger.event.candidateStateEventId === candidateState.id)
+    )
+      lineage.add(run.id);
+  }
+  return lineage;
+};
+
+/** One bound OPERATION target: the exact latest EXECUTED result for its admitted
+ * request/operation/class on the authorized lineage, with immutable evidence.
+ * No success is inferred from an exit code; a nonzero observation may still be
+ * valid when the reviewer judged it. Refusals, interruptions, no-op builders,
+ * abandoned producers, siblings and precheck-only results carry no proof. */
+const admitOperationProofTarget = (
+  runtime: CoordinatorRuntime,
+  proof: CandidateProofFacts,
+  task: ExecutionTask,
+  result: RunEvent,
+  reviewerRun: Run,
+  candidateState: RunEvent,
+): void => {
+  const payload = result.event;
+  if (payload.tag !== "OPERATION_RESULT" || payload.result !== "EXECUTED")
+    proofUnavailable("operation proof is not an EXECUTED result");
+  const request = proof.runEvents.find((event) => event.id === payload.requestEventId);
+  if (
+    request === undefined ||
+    request.event.tag !== "OPERATION_REQUESTED" ||
+    request.runId !== result.runId ||
+    request.sequence >= result.sequence ||
+    request.event.operationId !== payload.operationId
+  )
+    proofUnavailable("operation result lacks its exact admitted request");
+  if (!(task.operationIds ?? []).includes(payload.operationId))
+    proofUnavailable("operation result is outside the signed task operation ids");
+  const resultRun = proof.runs.find((run) => run.id === result.runId);
+  if (resultRun === undefined) proofUnavailable("operation result Run is missing");
+  // The signed id/class binding was enforced by the provider projection at
+  // admission; a REVIEWER can never hold a MUTATING operation proof, and its
+  // result must belong to this member or an earlier QA-linked review Run.
+  if (resultRun.role === "REVIEWER" && request.event.operationClass !== "READ_ONLY")
+    proofUnavailable("reviewer operation proof is not READ_ONLY");
+  if (resultRun.role === "REVIEWER" && result.runId !== reviewerRun.id && resultRun.attempt >= reviewerRun.attempt)
+    proofUnavailable("reviewer operation proof is from a later or foreign Run");
+  // A producer operation must precede the very candidate state this member
+  // cites; a reviewer READ_ONLY operation is bound by the review-order check
+  // in admitExtendedMemberProof.
+  if (resultRun.role === "BUILDER" || resultRun.role === "REMEDIATOR") {
+    if (result.runId !== candidateState.runId || result.sequence >= candidateState.sequence)
+      proofUnavailable("producer operation result is not before its cited candidate state");
+  }
+  const runEvents = proof.runEvents.filter((event) => event.runId === result.runId);
+  if (
+    runEvents.some(
+      (event) =>
+        event.event.tag === "OPERATION_RESULT" &&
+        event.event.operationId === payload.operationId &&
+        event.sequence > result.sequence,
+    )
+  )
+    proofUnavailable("a later unresolved, refused or interrupted attempt exists for this target");
+  const latestExecuted = runEvents
+    .filter(
+      (event) =>
+        event.event.tag === "OPERATION_RESULT" &&
+        event.event.result === "EXECUTED" &&
+        event.event.operationId === payload.operationId,
+    )
+    .reduce<RunEvent | null>(
+      (latest, event) => (latest === null || event.sequence > latest.sequence ? event : latest),
+      null,
+    );
+  if (latestExecuted?.id !== result.id)
+    proofUnavailable("operation proof is not the latest EXECUTED result for its target");
+  if (payload.evidence.length === 0) proofUnavailable("operation proof has no immutable evidence");
+  validatePayloadEvidence(runtime, result.runId, payload);
+};
+
+/** Check the flat REVIEW_PASSED citation list for one candidate member: exactly
+ * one offered event per distinct bound (kind, id), reusing one id for a shared
+ * target, with no omission, duplicate, extra, future or unoffered id. Identity,
+ * lineage and hash-verified evidence are reverified here, not inferred from a
+ * green label or an exit code. The reviewer alone classifies semantics. */
+const admitExtendedMemberProof = (
+  runtime: CoordinatorRuntime,
+  proof: CandidateProofFacts,
+  task: ExecutionTask,
+  review: RunEvent,
+  reviewerRun: Run,
+  candidateState: RunEvent,
+): void => {
+  if (!extendedBindingsAreAdmitted(task)) proofUnavailable("signed criterion bindings are not admitted");
+  const citations = review.event.tag === "REVIEW_PASSED" ? review.event.criterionProofCitations : undefined;
+  if (citations === undefined) proofUnavailable("REVIEW_PASSED lacks criterion proof citations for an extended task");
+  if (new Set(citations).size !== citations.length) proofUnavailable("duplicate criterion proof citation");
+  const boundTargets = new Set(
+    (task.criterionProofs ?? []).flatMap((binding) => binding.targets.map((target) => `${target.kind}:${target.id}`)),
+  );
+  const offered = offeredProofEventIds(proof, task, authorizedProofLineage(proof, task, reviewerRun, candidateState));
+  const covered = new Set<string>();
+  for (const id of citations) {
+    if (!offered.has(id)) proofUnavailable(`unoffered or future criterion proof citation ${id}`);
+    const event = proof.runEvents.find((candidate) => candidate.id === id);
+    if (event === undefined) proofUnavailable(`criterion proof citation ${id} is missing`);
+    if (event.runId === review.runId && event.sequence >= review.sequence)
+      proofUnavailable(`future criterion proof citation ${id}`);
+    let key: string;
+    if (event.event.tag === "GATE_PASSED") {
+      if (event.runId !== reviewerRun.id || event.sequence >= review.sequence)
+        proofUnavailable(`gate proof citation ${id} is not V3 on the member reviewer Run before review`);
+      key = `GATE:${event.event.gateId}`;
+    } else if (event.event.tag === "OPERATION_RESULT" && event.event.result === "EXECUTED") {
+      admitOperationProofTarget(runtime, proof, task, event, reviewerRun, candidateState);
+      key = `OPERATION:${event.event.operationId}`;
+    } else {
+      proofUnavailable(`criterion proof citation ${id} is not a gate or executed operation result`);
+    }
+    if (!boundTargets.has(key)) proofUnavailable(`criterion proof citation ${id} is not a bound target`);
+    if (covered.has(key)) proofUnavailable(`duplicate criterion proof citation for target ${key}`);
+    covered.add(key);
+    if (!("evidence" in event.event) || event.event.evidence.length === 0)
+      proofUnavailable(`criterion proof citation ${id} has no immutable evidence`);
+    validatePayloadEvidence(runtime, event.runId, event.event);
+  }
+  for (const key of boundTargets)
+    if (!covered.has(key)) proofUnavailable(`missing criterion proof citation for target ${key}`);
+};
+
+/** §38 settlement / review admission: verify extended proof for every current
+ * candidate member. No-op members are skipped as evidence-only; historical
+ * tasks are skipped so their original §38 proof is unmodified. */
+export const admitExtendedCriterionProof = (runtime: CoordinatorRuntime, proof: CandidateProofFacts): void => {
+  const { members } = currentQaRound(proof);
+  const byId = new Map(proof.tasks.map((task) => [task.id, task] as const));
+  for (const [taskId, memberId] of members) {
+    const task = byId.get(taskId);
+    if (task === undefined || task.approvalId !== proof.approval.id || !isExtendedCriterionTask(task)) continue;
+    if (!extendedBindingsAreAdmitted(task))
+      proofUnavailable(`signed criterion bindings are not admitted for ${taskId}`);
+    const witness = proof.runEvents.find((event) => event.id === memberId);
+    if (witness === undefined) proofUnavailable(`current criterion proof member ${memberId} is missing`);
+    // §40.4 V1 no-op: zero-diff proof and existing gate/reviewer evidence only.
+    if (witness.event.tag === "TASK_ALREADY_SATISFIED") continue;
+    if (witness.event.tag !== "CANDIDATE_RECORDED") proofUnavailable("current member is not a candidate");
+    const reviewerRun = proof.runs.find((run) => run.id === witness.runId);
+    if (
+      reviewerRun === undefined ||
+      reviewerRun.workItemId !== proof.approval.workItemId ||
+      reviewerRun.role !== "REVIEWER"
+    )
+      proofUnavailable("candidate member lacks its exact reviewer Run");
+    const review = proof.runEvents.find(
+      (event) =>
+        event.runId === witness.runId &&
+        event.sequence < witness.sequence &&
+        event.event.tag === "REVIEW_PASSED" &&
+        event.event.minimumChange === "MINIMUM_SUFFICIENT",
+    );
+    if (review === undefined) proofUnavailable("candidate member lacks independent review for criterion proof");
+    const candidateStateEventId = witness.event.candidateStateEventId;
+    const candidateState = proof.runEvents.find((event) => event.id === candidateStateEventId);
+    if (candidateState === undefined || candidateState.event.tag !== "CANDIDATE_STATE_RECORDED")
+      proofUnavailable("candidate member lacks its exact candidate state");
+    admitExtendedMemberProof(runtime, proof, task, review, reviewerRun, candidateState);
+  }
+};
+
 // §38.1/§38.3: resolve actual signed criteria and verify current member proof
 // against the same admitted Approval and Run evidence used for observation,
 // settlement and recovery.
 const criterionProofIsSufficient = (
   proof: CandidateProofFacts,
   resolve: Awaited<ReturnType<typeof signedCriterionResolver>>,
+  runtime: CoordinatorRuntime,
 ): boolean => {
   const tasks = proof.tasks;
   const { members } = currentQaRound(proof);
@@ -228,6 +479,10 @@ const criterionProofIsSufficient = (
     )
       return false;
   }
+  // §40.4: extended-grammar proof (gate/operation targets, exact citations and
+  // hash-verified evidence) is verified against the same admitted facts. The
+  // helper is a no-op for historical tasks and evidence-only no-op members.
+  admitExtendedCriterionProof(runtime, proof);
   return true;
 };
 
@@ -280,7 +535,7 @@ export const observeCurrentCandidateReview = async (
     try {
       verifyRetainedCandidateEvidence(runtime, rounds.values(), events, history);
       const facts = { approval, history, tasks, runs, runEvents: events, rounds };
-      if (!criterionProofIsSufficient(facts, resolve))
+      if (!criterionProofIsSufficient(facts, resolve, runtime))
         throw new TypeError("The current signed criterion verification proof is unavailable");
       const decision = deriveAcceptanceDecision({
         ...facts,

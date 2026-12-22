@@ -6,7 +6,7 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
-- Document unattended implementation and QA recovery after repeated interruptions, including independent verification of shared effects. Design only. Release impact is documentation for `release/v0.6.0`.
+- Add signed operations and executable criterion proof so approved work runs unattended: role-limited command requests, disposable-copy and process custody, automatic recovery after repeated interruptions, exact reviewer evidence and read-only Workbench attribution. Extend strict schemas, provider admission, daemon recovery and QA settlement without new state tables, permissions or routes. Release impact: minor; target: `release/v0.6.0`.
 
 - Carry an advisory R3 readiness return as a typed exact defective-artifact target so the human-approved Return preselects the owning stage and names the artifact to correct, avoiding wholesale upstream re-runs. Harden sign-off artifact-identity resolution for resumed campaigns and durable stage feedback across attempts. Release impact: minor; target: `release/v0.6.0`.
 

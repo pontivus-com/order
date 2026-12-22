@@ -55,6 +55,7 @@ import {
   deterministicTaskBlockFailure,
   materializeExecutionTasks,
   parseSignedTaskBlockFromPlan,
+  signedOperationCarrierIsAdmitted,
 } from "../core/execution.ts";
 import {
   approvalMaterialIsFresh,
@@ -552,7 +553,15 @@ export const verifyApprovalClosureBytes = async (
 const validateSignedTaskDefinition = (
   task: Pick<
     ExecutionTask,
-    "gateIds" | "concernIds" | "acceptanceRefs" | "authorityRefs" | "changeSurface" | "scope" | "exclusions"
+    | "gateIds"
+    | "concernIds"
+    | "acceptanceRefs"
+    | "authorityRefs"
+    | "changeSurface"
+    | "scope"
+    | "exclusions"
+    | "operationIds"
+    | "criterionProofs"
   >,
   manifest: ProjectManifest,
   closureArtifacts: readonly ArtifactRef[],
@@ -561,6 +570,10 @@ const validateSignedTaskDefinition = (
   // already-decoded canonical values, never an operational resolution failure.
   // Mark it with the canonical core owner so stage.ts can route to PLAN.
   try {
+    // §40.3: the admitted operation projection is the exact signed task ids
+    // resolved against the signed manifest operations record. A historical
+    // task omitting both carriers is grandfathered untouched by the pure owner.
+    signedOperationCarrierIsAdmitted(task, new Set(Object.keys(manifest.operations)));
     const materialPaths = new Set(
       closureArtifacts
         .filter((artifact) => artifact.orderSource === undefined)

@@ -134,6 +134,10 @@ export const runEventDisposition = (event: RunEvent, role: RunRole): RunEventDis
     case "PROVIDER_FAILED":
     case "EXECUTION_CONTINUATION_FAILED":
       return chronological("Failure or reconciliation", "WORKFLOW", "ISSUES");
+    case "OPERATION_REQUESTED":
+      return chronological("Operation requested", "WORKFLOW");
+    case "OPERATION_RESULT":
+      return chronological("Operation result", "WORKFLOW");
     case "OBSERVATION_RECORDED":
       return chronological(payload.title, "WORKFLOW");
   }
@@ -185,6 +189,16 @@ export type RunEventPresentation = Readonly<{
 
 const activityBasename = (path: string): string => path.split("/").at(-1) ?? path;
 const activityClassification = (value: string): string => value.toLowerCase().replaceAll("_", " ");
+
+// Bounded, read-only evidence identity for an operation result. Unique by path;
+// never reads bytes or infers what the evidence proves.
+const operationEvidenceDetail = (refs: readonly EvidenceRef[]): string => {
+  const unique = uniqueAdmissibleEvidenceRefs(refs) ?? [];
+  if (unique.length === 0) return "No renderable evidence";
+  const shown = unique.slice(0, 3).map((ref) => activityBasename(ref.relativePath));
+  const remainder = unique.length - shown.length;
+  return `Evidence: ${shown.join(", ")}${remainder > 0 ? ` +${remainder} more` : ""}`;
+};
 
 export const runEventPresentation = (
   event: RunEvent,
@@ -453,6 +467,40 @@ export const runEventPresentation = (
           .join(" · "),
         tone: "error",
       };
+    case "OPERATION_REQUESTED":
+      return {
+        label: "Operation requested",
+        subject: `${runRoleLabel(role)} · ${payload.operationId}`,
+        detail: `Class ${activityClassification(payload.operationClass)}`,
+        tone: "neutral",
+      };
+    case "OPERATION_RESULT": {
+      const request = events.find(
+        (candidate) => candidate.runId === event.runId && candidate.id === payload.requestEventId,
+      );
+      const requestClass =
+        request?.event.tag === "OPERATION_REQUESTED" ? activityClassification(request.event.operationClass) : undefined;
+      const outcome =
+        payload.result === "EXECUTED"
+          ? `Exit code ${payload.exitCode}`
+          : payload.result === "INTERRUPTED"
+            ? "Interrupted"
+            : payload.reason === "CONFLICT"
+              ? `Not executed: conflict with ${payload.competingRequestEventId}`
+              : `Not executed: ${activityClassification(payload.reason)}`;
+      return {
+        label: "Operation result",
+        subject: `${runRoleLabel(role)} · ${payload.operationId}`,
+        detail: [
+          requestClass === undefined ? null : `Class ${requestClass}`,
+          outcome,
+          operationEvidenceDetail(payload.evidence),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        tone: "neutral",
+      };
+    }
     case "OBSERVATION_RECORDED":
       return { label: payload.title, detail: payload.detail, tone: "neutral" };
   }

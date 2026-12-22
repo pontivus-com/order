@@ -157,6 +157,19 @@ export const stageDecisionText: Record<PreSignoffStage, string> = {
   PLAN: "Define the exact minimum repository transition. Prove every task traces to resolved requirement/design authority; do not invent requirements or architecture.",
   R3: "Independently evaluate readiness, including canonical authority ownership, shadow-specification risk and complete P1-P7 traceability. Do not rewrite requirements, design, or plan.",
 };
+// §40: additive signed operation carriers. Historical task blocks that omit
+// both fields remain valid and gain no operation capability; this only guides
+// authoring/review under the extended grammar. Role and READ_ONLY/MUTATING
+// narrowing and the single-terminal-action rule stay with the existing provider
+// projection and admission owners, never in prompt text as authority.
+const signedOperationGuidance = [
+  "Operations are optional additive signed capabilities. A task that needs no operation may omit operationIds and criterionProofs entirely; such a task keeps its original gate/reviewer proof meaning.",
+  "If operationIds is declared, its ids must be unique and must all be declared in the signed project manifest [operations] record; every admitted operation is selected by its exact signed id.",
+  "If a shared or external mutation is authorized, its manifest operation must declare the paired effectKey and observeOperationId with a signed READ_ONLY observer operation in the same task; READ_ONLY operations must not declare that pair.",
+  "Every signed acceptanceRef must have exactly one criterionProofs binding, with nonempty unique targets that each resolve to a signed gateId or operationId; a shared mutation also binds its observer.",
+  "A productive execution turn requests at most one terminal action (a gate checkpoint or an operation request); REVIEWER operation requests are READ_ONLY only. Do not put a terminal action in the PLAN/R3 authoring turn.",
+].join("\n");
+
 const signedTaskBlockPromptContract = (stage: PreSignoffStage, schemaId: WorkItem["schemaId"]): string => {
   const currentV2NonVacuity =
     schemaId === "change-v2" || schemaId === "defect-v2"
@@ -174,6 +187,7 @@ const signedTaskBlockPromptContract = (stage: PreSignoffStage, schemaId: WorkIte
         "The fence body must be one JSON object satisfying the canonical SignedTaskBlock JSON Schema below.",
         "Do not rename fields or replace the outer object with a bare task array.",
         currentV2NonVacuity,
+        signedOperationGuidance,
         `Canonical SignedTaskBlock JSON Schema: ${SignedTaskBlockJsonSchemaText}`,
       ]
         .filter((value) => value.length > 0)
@@ -183,6 +197,7 @@ const signedTaskBlockPromptContract = (stage: PreSignoffStage, schemaId: WorkIte
           "R3 task-contract check:",
           "Before READY_FOR_SIGNOFF, verify the PLAN contains exactly one ```order-tasks fenced JSON object satisfying the canonical SignedTaskBlock JSON Schema below.",
           currentV2NonVacuity,
+          signedOperationGuidance,
           `Canonical SignedTaskBlock JSON Schema: ${SignedTaskBlockJsonSchemaText}`,
         ]
           .filter((value) => value.length > 0)

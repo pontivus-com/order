@@ -541,6 +541,109 @@ const inheritedEnvironment = (names: readonly string[], source: NodeJS.ProcessEn
   return result;
 };
 
+// §40.1/§14 signed operation execution. Array-form argv only: this request
+// has no shell, command, script or interpolation field and the executor never
+// constructs one. inheritEnv names are resolved from the daemon runtime; their
+// values stay inside this module, are never returned, serialized or persisted,
+// and are only ever compared against captured bytes in memory.
+export type OperationExecutionRequest = Readonly<{
+  argv: readonly string[];
+  cwd: string;
+  timeoutSeconds: number;
+  inheritEnv: readonly string[];
+  stdin?: Uint8Array;
+}>;
+
+export type OperationDisclosureGuard = Readonly<{
+  assertUndisclosed: (stdout: Uint8Array, stderr: Uint8Array, evidence: readonly Uint8Array[]) => void;
+  assertBytesUndisclosed: (bytes: Uint8Array) => void;
+}>;
+
+const utf8Encoder = new TextEncoder();
+
+const byteSequenceOccurs = (haystack: Uint8Array, needle: Uint8Array): boolean => {
+  if (needle.length === 0 || needle.length > haystack.length) return false;
+  for (let start = 0; start <= haystack.length - needle.length; start += 1) {
+    let matched = true;
+    for (let offset = 0; offset < needle.length; offset += 1) {
+      if (haystack[start + offset] !== needle[offset]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+  }
+  return false;
+};
+
+const resolveInheritedEnvironmentStrict = (
+  names: readonly string[],
+  source: NodeJS.ProcessEnv,
+): Record<string, string> => {
+  const result: Record<string, string> = {};
+  for (const name of names) {
+    if (name.length === 0 || name.includes("=") || name.includes("\0")) {
+      throw new TypeError("operation inheritEnv contains an invalid environment name");
+    }
+    const value = source[name];
+    if (value === undefined) {
+      throw new TypeError(`operation inheritEnv name is absent at runtime: ${name}`);
+    }
+    result[name] = value;
+  }
+  return result;
+};
+
+export const inheritedEnvironmentDisclosureGuard = (
+  names: readonly string[],
+  source: NodeJS.ProcessEnv,
+): OperationDisclosureGuard => {
+  const forbidden: Uint8Array[] = [];
+  for (const value of Object.values(resolveInheritedEnvironmentStrict(names, source))) {
+    if (value.length > 0) forbidden.push(utf8Encoder.encode(value));
+  }
+  const assertBytesUndisclosed = (bytes: Uint8Array): void => {
+    if (forbidden.some((value) => byteSequenceOccurs(bytes, value))) {
+      // The disclosed value is never named here and never persisted anywhere.
+      throw new TypeError("inherited environment value was disclosed in operation output or evidence");
+    }
+  };
+  return {
+    assertBytesUndisclosed,
+    assertUndisclosed: (stdout, stderr, evidence) => {
+      assertBytesUndisclosed(stdout);
+      assertBytesUndisclosed(stderr);
+      for (const bytes of evidence) assertBytesUndisclosed(bytes);
+    },
+  };
+};
+
+export const runOperation = async (
+  request: OperationExecutionRequest,
+  environment: NodeJS.ProcessEnv = process.env,
+  cancellationSignal?: AbortSignal,
+): Promise<Readonly<{ result: ProcessResult; disclosureGuard: OperationDisclosureGuard }>> => {
+  if (!Array.isArray(request.argv) || request.argv.length === 0) {
+    throw new TypeError("operation argv must be a non-empty array-form list");
+  }
+  const disclosureGuard = inheritedEnvironmentDisclosureGuard(request.inheritEnv, environment);
+  const inherited = resolveInheritedEnvironmentStrict(request.inheritEnv, environment);
+  // runProcess owns array validation, process-group custody, bounded timeout
+  // and output capture, and drains the group on success, refusal and
+  // interruption. No disposable copy is reclaimed until this settles.
+  const result = await runProcess(
+    request.argv,
+    request.cwd,
+    inherited,
+    request.timeoutSeconds,
+    cancellationSignal,
+    request.stdin,
+  );
+  // Fail closed before returning any captured bytes that disclose a value.
+  disclosureGuard.assertUndisclosed(result.stdout, result.stderr, []);
+  return { result, disclosureGuard };
+};
+
 const resolveGateCwd = (repositoryRoot: string, cwd: string): string => {
   const lexicalRoot = resolve(repositoryRoot);
   const root = realpathSync(lexicalRoot);

@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import {
+  type EffectKey,
   type ExecutionTaskId,
   type OpenCodeAccountId,
   type OpenCodeAccountLabel,
@@ -48,6 +49,10 @@ export type OpenCodeAccountLoginControl = {
   readonly expiresAt: string;
 };
 
+/** Transient owner of a signed shared effect. The request event id is the
+ * exact admitted custody receipt; the Run id identifies the owning drive. */
+export type OperationCustodyOwner = Readonly<{ runId: RunId; requestEventId: RunEventId }>;
+
 export type CoordinatorRuntime = {
   readonly database: Database;
   readonly stateRoot: string;
@@ -63,6 +68,12 @@ export type CoordinatorRuntime = {
   // Never persisted: RUNNING task links are the durable ownership record.
   readonly executionDrives: Map<ExecutionTaskId, Promise<void>>;
   readonly executionGateAborts: Map<RunId, AbortController>;
+  // §40.2 shared-effect custody: transient in-process exclusion keyed by the
+  // signed effectKey. Durable active/retired ownership is derived from admitted
+  // OPERATION_REQUESTED/OPERATION_RESULT lineage, never cached here; this map
+  // only fences concurrent in-process drives until physical drain and result
+  // commit. No persisted claim, counter or table.
+  readonly operationCustody: Map<EffectKey, OperationCustodyOwner>;
   readonly operatorMutations: Set<WorkItemId>;
   // Exact transient path claims; "." is a repository-wide effect boundary.
   // Durable unresolved proposal ownership is derived from RunEvents, never cached here.
@@ -97,6 +108,7 @@ export const createCoordinatorRuntime = (
   stageTurnTasks: new Map(),
   executionDrives: new Map(),
   executionGateAborts: new Map(),
+  operationCustody: new Map(),
   operatorMutations: new Set(),
   repositoryPathMutations: new Map(),
   repositorySourceEffects: new Set(),
@@ -401,5 +413,36 @@ export const withWorkItemOperatorMutationSync = <T>(
     return operation();
   } finally {
     runtime.operatorMutations.delete(workItemId);
+  }
+};
+
+/** §40.2: the exact in-process owner of a signed shared effect, if any. */
+export const operationCustodyOwner = (
+  runtime: CoordinatorRuntime,
+  effectKey: EffectKey,
+): OperationCustodyOwner | null => runtime.operationCustody.get(effectKey) ?? null;
+
+/** §40.2: check and acquire the whole signed effect key synchronously before
+ * yielding. A competing owner refuses without taking custody; a reentrant call
+ * by the same admitted request reuses its own key. Ownership is retained by the
+ * caller until the invocation has drained and its single result is committed,
+ * so a terminal Run alone never retires the key. */
+export const withOperationCustody = async <T>(
+  runtime: CoordinatorRuntime,
+  effectKey: EffectKey,
+  owner: OperationCustodyOwner,
+  operation: () => Promise<T> | T,
+): Promise<T> => {
+  requireRuntimeInfrastructureSound(runtime);
+  if (runtime.schedulerStopped) throw new TypeError("SCHEDULER_STOPPED");
+  const held = runtime.operationCustody.get(effectKey);
+  if (held !== undefined && held.requestEventId !== owner.requestEventId)
+    throw new TypeError("OPERATION_EFFECT_IN_PROGRESS");
+  runtime.operationCustody.set(effectKey, owner);
+  try {
+    return await operation();
+  } finally {
+    if (runtime.operationCustody.get(effectKey)?.requestEventId === owner.requestEventId)
+      runtime.operationCustody.delete(effectKey);
   }
 };

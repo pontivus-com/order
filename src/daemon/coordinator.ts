@@ -45,7 +45,7 @@ import {
   runHistoryForTask,
   runningTaskById,
 } from "./execution-history.ts";
-import { recoverInterruptedExecutionRun } from "./execution-settlement.ts";
+import { recoverInterruptedExecutionRun, settleOpenOperationRequestsInterrupted } from "./execution-settlement.ts";
 import { reconcilePendingArtifactProposals } from "./proposal-publication.ts";
 import { settleCandidateVerification } from "./qa-settlement.ts";
 import { listRunEvents, listRuns, stopActiveProvider } from "./run.ts";
@@ -472,6 +472,27 @@ const recoverExactRunningTask = async (
   return running;
 };
 
+// §40.2/§21: before any competing effect is admitted (including on cold
+// startup), derive outstanding operation custody from admitted RunEvent lineage
+// and retire every open request on an unowned Run as INTERRUPTED. A live drive
+// that owns the effect is left untouched; a terminal Run alone never retires a
+// shared key, so this runs before the recovery/refill scan on every tick.
+const settleOutstandingOperationCustody = (runtime: CoordinatorRuntime, roots: readonly string[]): void => {
+  for (const workItem of loadWorkItems(runtime.database)) {
+    if (!roots.includes(workItem.repositoryRoot)) continue;
+    for (const run of listRuns(runtime, workItem.id)) {
+      if (run.executionTaskId === null || runtime.executionDrives.has(run.executionTaskId)) continue;
+      if (
+        runtime.activeProviders.has(run.id) ||
+        runtime.activeProviderDrains.has(run.id) ||
+        runtime.executionGateAborts.has(run.id)
+      )
+        continue;
+      settleOpenOperationRequestsInterrupted(runtime, run.id);
+    }
+  }
+};
+
 // No productive launch here. Already-admitted interrupted work must settle
 // even when provider readiness prevents a replacement Run from starting.
 const settleInterruptedExecutionOwners = async (
@@ -546,6 +567,9 @@ export const runCoordinatorTick = async (
       }
     }
     requireRuntimeInfrastructureSound(runtime);
+    // §40.2/§21: settle prior operation custody from admitted lineage first,
+    // before candidate reconciliation, Run retirement or new admission.
+    settleOutstandingOperationCustody(runtime, reconciliationRoots);
     const repositoryRoots = productiveRoots === undefined ? reconciliationRoots : await productiveRoots();
     requireRuntimeInfrastructureSound(runtime);
     // Shutdown has fenced new scheduler-owned work. Do not enter the

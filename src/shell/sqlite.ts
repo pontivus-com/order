@@ -1256,6 +1256,11 @@ export const reconstructExecutionTasksForApproval = (
       acceptanceRefs: definition.acceptanceRefs,
       changeSurface: definition.changeSurface,
       gateIds: definition.gateIds,
+      // §40/§13: carry the additive signed carriers from the verified PLAN
+      // block unchanged; a block predating them keeps them absent. No new
+      // column, migration or parallel representation is introduced.
+      ...(definition.operationIds === undefined ? {} : { operationIds: definition.operationIds }),
+      ...(definition.criterionProofs === undefined ? {} : { criterionProofs: definition.criterionProofs }),
       authorityRefs: definition.authorityRefs,
       concernIds: definition.concernIds,
       state: ExecutionTaskStateSchema.parse(row.state),

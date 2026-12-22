@@ -21,6 +21,7 @@ import {
   executionRecoveryBudgetIsExhausted,
   executionTaskIsEligible,
   isPostSignoffRole,
+  nextSignedRunSettlement,
   nextSignedTaskState,
 } from "../core/execution.ts";
 import { transitionWorkItem } from "../core/lifecycle.ts";
@@ -63,7 +64,11 @@ import {
   priorSemanticRepairClassifications,
   runHistoryForTask,
 } from "./execution-history.ts";
-import { drainRetiredExecutionEffects, settleExecutionRunFailure } from "./execution-settlement";
+import {
+  appendInterruptedResultsForOpenRequests,
+  drainRetiredExecutionEffects,
+  settleExecutionRunFailure,
+} from "./execution-settlement";
 import { applyExecutionBlockDecision, blockOldApprovalAndReturn, markTaskState } from "./execution-settlement.ts";
 import { executeMutatingRun, executeReviewerRun, reviewFailureReaction } from "./execution-turn.ts";
 import {
@@ -75,12 +80,14 @@ import {
 } from "./instruction-binding.ts";
 import {
   appendRunEvent,
+  getRun,
   insertRun,
   listRunEvents,
   listRuns,
   nextAttempt,
   runAcceptsFinalization,
   stopActiveProvider,
+  updateRun,
 } from "./run.ts";
 import { historicalAnchor, readEvidenceRef } from "./run-evidence.ts";
 import { readinessFailure, requireAvailableProjectModel } from "./settings-readiness.ts";
@@ -89,7 +96,7 @@ import {
   rethrowUnprovedInfrastructureFailure,
   withWorkItemOperatorMutation,
 } from "./runtime.ts";
-import { validationFailure } from "./validation.ts";
+import { prerequisiteIsTransientlyUnavailable, validationFailure } from "./validation.ts";
 
 /** Observe availability before admitting a Run. Publish the exact checked
  * binding under the caller's existing task/Approval transaction. */
@@ -304,6 +311,11 @@ export const continuationForRunningTask = async (
       );
     } catch (error) {
       rethrowUnprovedInfrastructureFailure(runtime, error);
+      // §21 local proof rule: a temporarily inaccessible prerequisite defers
+      // without an EXECUTION_CONTINUATION_FAILED event, block, Run or retry
+      // charge. The same unchanged entitlement is rechecked by the next
+      // readiness/refill pass, including after restart.
+      if (prerequisiteIsTransientlyUnavailable(error)) return null;
       const returnTo = staleAuthorityOwnerForFailure(error);
       const plan = returnTo === null ? await signedPlanBytes(runtime, approval) : null;
       const returned = withTransaction(runtime.database, () => {
@@ -429,6 +441,22 @@ export const executePostSignoffRun = async (
         task,
         validationFailure("V1", "APPROVAL_STALE", error instanceof Error ? error.message : String(error)),
       );
+      return;
+    }
+    // §21 local proof rule: a temporarily inaccessible prerequisite is not a
+    // proved task blocker. Terminalize only this drive as COORDINATOR_INTERRUPTED
+    // (no provider or semantic charge); its §17 successor entitlement survives
+    // and the next readiness/refill pass rechecks the unchanged prerequisite.
+    if (prerequisiteIsTransientlyUnavailable(error)) {
+      withTransaction(runtime.database, () => {
+        if (!runAcceptsFinalization(runtime, run.id, approval.id)) return;
+        appendInterruptedResultsForOpenRequests(runtime, run.id);
+        updateRun(runtime, run.id, {
+          ...nextSignedRunSettlement(getRun(runtime, run.id), { tag: "INTERRUPTED" }),
+          endedAt: nowIsoDateTime(),
+          providerSessionId: null,
+        });
+      });
       return;
     }
     // An exception outside the admitted provider action is a local

@@ -16,9 +16,11 @@ import {
   type EvidenceRef,
   type ExecutionTask,
   type ExecutionTaskId,
+  type OperationResultPayload,
   type Run,
   type RunEvent,
   type RunEventPayload,
+  type RunId,
   type RunRole,
   type WorkItemId,
 } from "../core/contracts.ts";
@@ -46,7 +48,15 @@ import { currentApprovalForWorkItem, getWorkItem } from "./authority";
 import { assertExecutionRunIdentity, reconcileInterruptedCandidate } from "./execution-candidate";
 
 import { executionAdmissionHasCapacity, runHistoryForTask } from "./execution-history.ts";
-import { getRun, listRunEvents, listRuns, runAcceptsFinalization, stopActiveProvider, updateRun } from "./run.ts";
+import {
+  appendRunEvent,
+  getRun,
+  listRunEvents,
+  listRuns,
+  runAcceptsFinalization,
+  stopActiveProvider,
+  updateRun,
+} from "./run.ts";
 import { persistRunFailure, runFailurePayload } from "./run-failure.ts";
 import { type CoordinatorRuntime, rethrowUnprovedInfrastructureFailure } from "./runtime.ts";
 
@@ -57,6 +67,58 @@ export const markTaskState = (
 ): void => {
   setExecutionTaskState(runtime.database, taskId, state);
 };
+
+// §40.2/§40.3 operation result custody. A request event owns its effect key
+// until its one paired result is admitted; ownership is derived from the
+// admitted RunEvent lineage only, never from a persisted claim or a terminal
+// Run status.
+export const interruptedOperationResultFor = (request: RunEvent): OperationResultPayload => {
+  if (request.event.tag !== "OPERATION_REQUESTED")
+    throw new TypeError("an INTERRUPTED result requires the exact OPERATION_REQUESTED event");
+  return {
+    tag: "OPERATION_RESULT",
+    requestEventId: request.id,
+    operationId: request.event.operationId,
+    evidence: [],
+    result: "INTERRUPTED",
+  };
+};
+
+/** Append the single paired result for a request. A second call for the same
+ * request is a no-op and returns the admitted result, so no request can ever
+ * acquire two results. Call inside the owning transaction. */
+export const appendOperationResultOnce = (
+  runtime: CoordinatorRuntime,
+  runId: RunId,
+  payload: OperationResultPayload,
+): RunEvent => {
+  const prior = listRunEvents(runtime, runId).find(
+    (event) => event.event.tag === "OPERATION_RESULT" && event.event.requestEventId === payload.requestEventId,
+  );
+  if (prior !== undefined) return prior;
+  return appendRunEvent(runtime, runId, payload);
+};
+
+/** Call inside a transaction. Settle every open request on a Run as
+ * INTERRUPTED atomically with the caller's retirement/cancellation, including
+ * across restart, and never append a second result. */
+export const appendInterruptedResultsForOpenRequests = (runtime: CoordinatorRuntime, runId: RunId): number => {
+  const events = listRunEvents(runtime, runId);
+  const settled = new Set(
+    events.flatMap((event) => (event.event.tag === "OPERATION_RESULT" ? [event.event.requestEventId] : [])),
+  );
+  let count = 0;
+  for (const request of events) {
+    if (request.event.tag !== "OPERATION_REQUESTED" || settled.has(request.id)) continue;
+    appendOperationResultOnce(runtime, runId, interruptedOperationResultFor(request));
+    count += 1;
+  }
+  return count;
+};
+
+export const settleOpenOperationRequestsInterrupted = (runtime: CoordinatorRuntime, runId: RunId): number =>
+  withTransaction(runtime.database, () => appendInterruptedResultsForOpenRequests(runtime, runId));
+
 // Called within the task mutation transaction, after the task's state is
 // written. Only immutable signed PLAN bytes may cross the async boundary.
 export const applyExecutionBlockDecision = (
@@ -251,6 +313,11 @@ export const recoverInterruptedExecutionRun = async (
   if (await reconcileInterruptedCandidate(runtime, run, approval, assertOwner)) return;
   withTransaction(runtime.database, () => {
     assertOwner();
+    // §40.2/§21: derive outstanding shared-effect custody from admitted
+    // OPERATION_REQUESTED/OPERATION_RESULT lineage and retire every open
+    // request as INTERRUPTED atomically with this retirement, before any
+    // competing effect may be admitted by a successor.
+    appendInterruptedResultsForOpenRequests(runtime, run.id);
     if (listRunEvents(runtime, run.id).some((value) => value.event.tag === "CANDIDATE_STATE_RECORDED"))
       throw new TypeError("active interrupted Run already contains a candidate publication");
     updateRun(runtime, run.id, {

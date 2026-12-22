@@ -79,6 +79,10 @@ const unique = (values: readonly string[]): boolean => new Set(values).size === 
 export const ProjectIdSchema = z.string().regex(projectIdPattern);
 export const ConcernIdSchema = z.string().regex(projectIdPattern);
 export const GateIdSchema = z.string().regex(projectIdPattern);
+// §40: operations and effect keys share the GateId grammar; they are distinct
+// registries and never substitute for each other or for a gate.
+export const OperationIdSchema = z.string().regex(projectIdPattern);
+export const EffectKeySchema = z.string().regex(projectIdPattern);
 export const AuthorityRefSchema = z.string();
 export const RepositoryPathSchema = z.string().refine(isRepositoryPath, "invalid RepositoryPath");
 export const repositoryPathNamesAgentInstruction = (value: string): boolean => value.split("/").at(-1) === "AGENTS.md";
@@ -374,9 +378,28 @@ export const RunIdSchema = z.string().regex(new RegExp(`^run_${uuidV4}$`));
 export const RunEventIdSchema = z.string().regex(new RegExp(`^event_${uuidV4}$`));
 export const CandidateReviewEventIdSchema = z.string().regex(new RegExp(`^review_${uuidV4}$`));
 
+// §40 canonical additive scalar/nested values. These are immutable value
+// shapes, not a second semantic owner, registry or DTO layer.
+export const OperationClassificationSchema = z.enum(["READ_ONLY", "MUTATING"]);
+export const CriterionProofTargetSchema = z.strictObject({
+  kind: z.enum(["GATE", "OPERATION"]),
+  id: z.string(),
+});
+export const CriterionProofBindingSchema = z.strictObject({
+  acceptanceRef: AuthorityRefSchema,
+  targets: z.array(CriterionProofTargetSchema).readonly(),
+});
+export const CriterionProofCitationsSchema = z.array(RunEventIdSchema).readonly();
+
 export type ProjectId = z.infer<typeof ProjectIdSchema>;
 export type ConcernId = z.infer<typeof ConcernIdSchema>;
 export type GateId = z.infer<typeof GateIdSchema>;
+export type OperationId = z.infer<typeof OperationIdSchema>;
+export type EffectKey = z.infer<typeof EffectKeySchema>;
+export type OperationClassification = z.infer<typeof OperationClassificationSchema>;
+export type CriterionProofTarget = Readonly<z.infer<typeof CriterionProofTargetSchema>>;
+export type CriterionProofBinding = Readonly<z.infer<typeof CriterionProofBindingSchema>>;
+export type CriterionProofCitations = Readonly<z.infer<typeof CriterionProofCitationsSchema>>;
 export type AuthorityRef = z.infer<typeof AuthorityRefSchema>;
 export type RepositoryPath = z.infer<typeof RepositoryPathSchema>;
 export type RepositoryPattern = z.infer<typeof RepositoryPatternSchema>;
@@ -988,6 +1011,17 @@ export const ExecutionTaskSchema = z.strictObject({
   acceptanceRefs: z.array(AuthorityRefSchema).refine(unique, "duplicate acceptance refs").readonly(),
   changeSurface: z.array(ChangeSurfacePathSchema).refine(unique, "duplicate change-surface paths").readonly(),
   gateIds: z.array(GateIdSchema).refine(unique, "duplicate gate ids").readonly(),
+  // §40 additive optional carriers; historical tasks omit both and keep their
+  // exact §7/§38 meaning and gain no operation capability.
+  operationIds: z.array(OperationIdSchema).refine(unique, "duplicate operation ids").readonly().optional(),
+  criterionProofs: z
+    .array(CriterionProofBindingSchema)
+    .refine(
+      (bindings) => unique(bindings.map((binding) => binding.acceptanceRef)),
+      "duplicate criterion proof acceptance refs",
+    )
+    .readonly()
+    .optional(),
   authorityRefs: z.array(AuthorityRefSchema).refine(unique, "duplicate authority refs").readonly(),
   concernIds: z.array(ConcernIdSchema).refine(unique, "duplicate concern ids").readonly(),
   state: ExecutionTaskStateSchema,
@@ -1737,6 +1771,40 @@ const StageContinuationOperationSchema = z.discriminatedUnion("tag", [
   z.strictObject({ tag: z.literal("LINKED"), predecessorRunId: RunIdSchema, predecessorEventId: RunEventIdSchema }),
 ]);
 
+// §40.3 additive terminal provider action and its coordinator-only result.
+// The result is a union of strict objects rather than a merged loose object so
+// each discriminant carries exactly its own fields under the canonical grammar.
+const OperationRequestedSchema = z.strictObject({
+  tag: z.literal("OPERATION_REQUESTED"),
+  operationId: OperationIdSchema,
+  operationClass: OperationClassificationSchema,
+});
+export type OperationRequestedPayload = Readonly<z.infer<typeof OperationRequestedSchema>>;
+
+const operationResultBase = {
+  tag: z.literal("OPERATION_RESULT"),
+  requestEventId: RunEventIdSchema,
+  operationId: OperationIdSchema,
+  evidence: evidenceArray,
+} as const;
+
+const OperationResultSchema = z.union([
+  z.strictObject({ ...operationResultBase, result: z.literal("EXECUTED"), exitCode: z.number() }),
+  z.strictObject({
+    ...operationResultBase,
+    result: z.literal("NOT_EXECUTED"),
+    reason: z.enum(["PRECONDITION", "ALREADY_APPLIED"]),
+  }),
+  z.strictObject({
+    ...operationResultBase,
+    result: z.literal("NOT_EXECUTED"),
+    reason: z.literal("CONFLICT"),
+    competingRequestEventId: RunEventIdSchema,
+  }),
+  z.strictObject({ ...operationResultBase, result: z.literal("INTERRUPTED") }),
+]);
+export type OperationResultPayload = Readonly<z.infer<typeof OperationResultSchema>>;
+
 const RunEventPayloadBaseSchema = z.union([
   z.strictObject({
     tag: z.literal("STAGE_STARTED"),
@@ -1945,6 +2013,8 @@ const RunEventPayloadBaseSchema = z.union([
     }),
   z.strictObject({ tag: z.literal("PROVIDER_FAILED"), detail: z.string(), evidence: evidenceArray }),
   z.strictObject({ tag: z.literal("GATE_CHECKPOINT_REQUESTED"), gateId: GateIdSchema }),
+  OperationRequestedSchema,
+  OperationResultSchema,
   z.strictObject({ tag: z.literal("GATE_PASSED"), gateId: GateIdSchema, evidence: evidenceArray }),
   z.strictObject({
     tag: z.literal("GATE_FAILED"),
@@ -1958,6 +2028,8 @@ const RunEventPayloadBaseSchema = z.union([
       minimumChange: z.enum(["MINIMUM_SUFFICIENT", "CHANGE_BLOAT"]).optional(),
       minimumChangeSummary: z.string().min(1).nullable().optional(),
       qaAssessments: qaAssessments.optional(),
+      // §40.3 flat exact proof-event citations; historical events omit it.
+      criterionProofCitations: CriterionProofCitationsSchema.optional(),
       evidence: evidenceArray,
     })
     .superRefine((value, ctx) => {
@@ -2144,6 +2216,17 @@ const SignedTaskDefinitionSchema = z.strictObject({
   acceptanceRefs: uniqueStringArray(AuthorityRefSchema),
   changeSurface: uniqueStringArray(ChangeSurfacePathSchema),
   gateIds: uniqueStringArray(GateIdSchema),
+  // §40 additive signed carriers; absence is preserved end-to-end and keeps
+  // the original §38 meaning of a historically signed task.
+  operationIds: uniqueStringArray(OperationIdSchema).optional(),
+  criterionProofs: z
+    .array(CriterionProofBindingSchema)
+    .refine(
+      (bindings) => unique(bindings.map((binding) => binding.acceptanceRef)),
+      "duplicate criterion proof acceptance refs",
+    )
+    .readonly()
+    .optional(),
   authorityRefs: uniqueStringArray(AuthorityRefSchema),
   concernIds: uniqueStringArray(ConcernIdSchema),
 });
@@ -2258,6 +2341,45 @@ const VerificationSchema = z.strictObject({
   materialRefs: z.array(RepositoryPatternSchema).readonly(),
 });
 
+// §40.1 signed operation declaration. Array-form argv only: no shell,
+// command, script or interpolation field exists, and strictObject refuses any
+// such unknown field at ingress. Shared/external effects require the paired
+// effectKey/observeOperationId and a signed READ_ONLY observer; the
+// shared-vs-workspace-resource judgment itself stays in signed admission.
+const OperationSchema = z
+  .strictObject({
+    argv: z.array(z.string().min(1)).min(1).readonly(),
+    cwd: RepositoryPathSchema.default("."),
+    timeoutSeconds: z.number().int().min(1).max(86400),
+    inheritEnv: z
+      .array(z.string().regex(envNamePattern))
+      .refine(unique, "duplicate inherited environment names")
+      .readonly(),
+    outputPaths: z.array(RepositoryPathSchema).refine(unique, "duplicate output paths").readonly().optional(),
+    materialRefs: z.array(RepositoryPatternSchema).refine(unique, "duplicate material refs").readonly().default([]),
+    classification: OperationClassificationSchema,
+    effectKey: EffectKeySchema.optional(),
+    observeOperationId: OperationIdSchema.optional(),
+    rollbackOperationId: OperationIdSchema.optional(),
+  })
+  .superRefine((value, ctx) => {
+    const hasEffectKey = value.effectKey !== undefined;
+    const hasObserver = value.observeOperationId !== undefined;
+    if (hasEffectKey !== hasObserver) {
+      ctx.addIssue({
+        code: "custom",
+        message: "effectKey and observeOperationId must be declared together or both be absent",
+      });
+    }
+    if (value.classification === "READ_ONLY" && (hasEffectKey || hasObserver)) {
+      ctx.addIssue({
+        code: "custom",
+        message: "READ_ONLY operations cannot declare effectKey or observeOperationId",
+      });
+    }
+  });
+export type Operation = Readonly<z.infer<typeof OperationSchema>>;
+
 const ProjectWorkItemsRootSchema = RepositoryPathSchema.refine(
   (value) => value !== "." && value !== ".git" && !value.startsWith(".git/"),
   "workItems.root must be a repository-contained non-Git directory",
@@ -2297,6 +2419,9 @@ export const ProjectManifestSchema = z
       .default({ overrides: [], extensions: [], fitness: {} }),
     concerns: z.record(ConcernIdSchema, ConcernSchema).optional().default({}),
     verification: z.record(GateIdSchema, VerificationSchema).optional().default({}),
+    // §40 additive operation registry; record keys are inherently unique and
+    // the empty default keeps every historical manifest byte-compatible.
+    operations: z.record(OperationIdSchema, OperationSchema).optional().default({}),
     workItems: ProjectWorkItemsSchema.optional().default({ root: "docs/order/work-items" }),
   })
   .superRefine((value, ctx) => {

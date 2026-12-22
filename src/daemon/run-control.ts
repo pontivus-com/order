@@ -13,7 +13,11 @@ import { signedPlanBytes } from "./approval-authority.ts";
 import { recordPendingProposalRejection } from "./proposal-publication.ts";
 import { currentApprovalForWorkItem, getWorkItem } from "./authority";
 import { latestRunForTask } from "./execution-history.ts";
-import { applyExecutionBlockDecision, markTaskState } from "./execution-settlement.ts";
+import {
+  appendInterruptedResultsForOpenRequests,
+  applyExecutionBlockDecision,
+  markTaskState,
+} from "./execution-settlement.ts";
 import { getRun, listRunEvents, listRuns, stopActiveProvider, updateRun } from "./run.ts";
 import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
 import { stageContinuationHold } from "./run-history.ts";
@@ -93,6 +97,11 @@ const cancelRunUnlocked = async (runtime: CoordinatorRuntime, runId: RunId): Pro
       const pending = currentUnacceptedDraftHead(stageDraftInputForRun(runtime, current));
       if (pending !== null) recordPendingProposalRejection(runtime, pending.proposal);
     }
+    // §40.2/§18: an explicit Cancel settles any still-open signed operation
+    // request as INTERRUPTED in this same transaction. Exactly one result is
+    // appended; physical exclusion is retained by the owning drive through
+    // the drain awaited below, including across a restart.
+    appendInterruptedResultsForOpenRequests(runtime, current.id);
     return updateRun(runtime, current.id, {
       ...(current.role === "STAGE"
         ? { status: nextStageRunStatus(current, { tag: "RETIRE" }) }
