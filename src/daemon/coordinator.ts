@@ -57,6 +57,7 @@ import {
   pendingStageSave,
   requireRuntimeInfrastructureSound,
   rethrowUnprovedInfrastructureFailure,
+  settleOperationCustodyReceipts,
   withWorkItemOperatorMutation,
   withRepositorySaveRecovery,
 } from "./runtime.ts";
@@ -477,7 +478,15 @@ const recoverExactRunningTask = async (
 // and retire every open request on an unowned Run as INTERRUPTED. A live drive
 // that owns the effect is left untouched; a terminal Run alone never retires a
 // shared key, so this runs before the recovery/refill scan on every tick.
-const settleOutstandingOperationCustody = (runtime: CoordinatorRuntime, roots: readonly string[]): void => {
+const settleOutstandingOperationCustody = async (
+  runtime: CoordinatorRuntime,
+  roots: readonly string[],
+): Promise<void> => {
+  // Cross-restart custody: drain any operation process group left by the prior
+  // daemon before admitting a competing effect. Receipts that cannot be proved
+  // drained stay on disk and keep their in-process exclusion; a drained group
+  // is never resumed.
+  await settleOperationCustodyReceipts(runtime);
   for (const workItem of loadWorkItems(runtime.database)) {
     if (!roots.includes(workItem.repositoryRoot)) continue;
     for (const run of listRuns(runtime, workItem.id)) {
@@ -569,7 +578,7 @@ export const runCoordinatorTick = async (
     requireRuntimeInfrastructureSound(runtime);
     // §40.2/§21: settle prior operation custody from admitted lineage first,
     // before candidate reconciliation, Run retirement or new admission.
-    settleOutstandingOperationCustody(runtime, reconciliationRoots);
+    await settleOutstandingOperationCustody(runtime, reconciliationRoots);
     const repositoryRoots = productiveRoots === undefined ? reconciliationRoots : await productiveRoots();
     requireRuntimeInfrastructureSound(runtime);
     // Shutdown has fenced new scheduler-owned work. Do not enter the

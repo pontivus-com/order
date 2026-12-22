@@ -18,7 +18,12 @@ import {
 import type { AdmittedDraftStage } from "../core/stage-admission";
 import { deriveProposalDecision, unresolvedStageSaveRequest } from "../core/stage-admission";
 import type { OpenCodeProviderProcess, OpenCodeServer } from "../shell/opencode.ts";
-import { processSettlementUnproved } from "../shell/process.ts";
+import {
+  clearOperationCustodyReceipt,
+  drainOperationProcessGroup,
+  processSettlementUnproved,
+  readOperationCustodyReceipts,
+} from "../shell/process.ts";
 import {
   loadArtifact,
   loadRunEvents,
@@ -445,4 +450,33 @@ export const withOperationCustody = async <T>(
     if (runtime.operationCustody.get(effectKey)?.requestEventId === owner.requestEventId)
       runtime.operationCustody.delete(effectKey);
   }
+};
+
+// A retained cross-restart receipt has no live request event; this sentinel
+// keeps its effect key excluded from new in-process admissions. It is never
+// persisted as a claim and is removed only after physical drain is proved.
+const retainedOperationCustodyOwner: OperationCustodyOwner = Object.freeze({
+  runId: "run_operation_custody_retained" as RunId,
+  requestEventId: "event_operation_custody_retained" as RunEventId,
+});
+
+/** §40.2 cross-restart custody: drain every process group left by a prior
+ * daemon, clear only proved-drained receipts, and keep an in-process exclusion
+ * for every key whose group could not be proved drained. A drained group is
+ * never resumed. Returns the keys still excluded this pass. */
+export const settleOperationCustodyReceipts = async (runtime: CoordinatorRuntime): Promise<readonly EffectKey[]> => {
+  const retained: EffectKey[] = [];
+  for (const receipt of readOperationCustodyReceipts(runtime.stateRoot)) {
+    if (await drainOperationProcessGroup(receipt.processGroupId)) {
+      clearOperationCustodyReceipt(runtime.stateRoot, receipt.effectKey);
+      const held = runtime.operationCustody.get(receipt.effectKey);
+      if (held?.requestEventId === retainedOperationCustodyOwner.requestEventId)
+        runtime.operationCustody.delete(receipt.effectKey);
+      continue;
+    }
+    retained.push(receipt.effectKey);
+    if (!runtime.operationCustody.has(receipt.effectKey))
+      runtime.operationCustody.set(receipt.effectKey, retainedOperationCustodyOwner);
+  }
+  return retained;
 };

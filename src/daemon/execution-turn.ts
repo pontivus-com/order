@@ -38,6 +38,7 @@ import { workItemKindForSchema } from "../core/work-item-source.ts";
 import {
   type CandidateCapture,
   captureCandidate,
+  captureDeclaredOperationOutputs,
   replayAndVerifyCandidate,
   withReadOnlyOperationWorkspace,
 } from "../shell/candidate-workspace.ts";
@@ -46,7 +47,13 @@ import {
   productiveInvocationFailureClassification,
   stopOpenCodeServer,
 } from "../shell/opencode";
-import { type OperationDisclosureGuard, type ProcessResult, runOperation } from "../shell/process.ts";
+import {
+  clearOperationCustodyReceipt,
+  type OperationDisclosureGuard,
+  type ProcessResult,
+  runOperation,
+  writeOperationCustodyReceipt,
+} from "../shell/process.ts";
 import { admitProductiveOpenCode } from "../shell/opencode.ts";
 import {
   type ProviderOutputProjection,
@@ -83,7 +90,11 @@ import {
   resolveBoundInstructionMethod,
   resolveRetainedModelForRun,
 } from "./instruction-binding.ts";
-import { createInvocationEvidenceSink, readConfirmedProviderTurnEvidence } from "./provider-invocation.ts";
+import {
+  createInvocationEvidenceSink,
+  providerTurnUsedFormatRepair,
+  readConfirmedProviderTurnEvidence,
+} from "./provider-invocation.ts";
 import {
   appendRunEvent,
   getRun,
@@ -103,6 +114,7 @@ import {
   writeRunEvidence,
 } from "./run-evidence";
 import {
+  readEvidenceRef,
   readRequiredTextEvidence,
   renderArtifacts,
   renderRequiredEventEvidence,
@@ -395,6 +407,7 @@ const runReadOnlyOperation = async (
   operationId: OperationId,
   signal: AbortSignal | undefined,
   label: string,
+  liveRepositoryRoot?: string,
 ): Promise<OperationOutcome> => {
   let guard: OperationDisclosureGuard | null = null;
   const { value, evidence } = await withReadOnlyOperationWorkspace({
@@ -402,6 +415,9 @@ const runReadOnlyOperation = async (
     baselineCommit: approval.baselineCommit,
     role,
     expected,
+    // §14: a non-REVIEWER replay must prove the live Git-visible delta of the
+    // exact Run workspace; REVIEWER stays on the verified candidate replay.
+    ...(liveRepositoryRoot === undefined ? {} : { liveRepositoryRoot }),
     stateRoot: runtime.stateRoot,
     runId: run.id,
     operationId,
@@ -458,6 +474,9 @@ const executeAdmittedOperation = async (
   }
   const workItemRoot = getWorkItem(runtime, run.workItemId).repositoryRoot;
   const role = run.role as "REVIEWER" | "BUILDER" | "REMEDIATOR";
+  // The process group of a shared mutating invocation, retained from spawn
+  // until its one result is committed and physical drain is proved.
+  let spawnedProcessGroupId: number | null = null;
 
   const computeOutcome = async (): Promise<OperationOutcome> => {
     try {
@@ -480,12 +499,13 @@ const executeAdmittedOperation = async (
           request.operationId,
           signal,
           "read-only",
+          role === "REVIEWER" ? undefined : workspace,
         );
       }
       // §14: a MUTATING operation runs in the exact Run workspace. A command
       // failure is an observation, never a blind replay.
       const invoke = async (precheckEvidence: readonly EvidenceRef[] = []): Promise<OperationOutcome> => {
-        const result = await runOperation(
+        const launched = await runOperation(
           {
             argv: operation.argv,
             cwd: operationCwd(workspace, operation.cwd),
@@ -494,11 +514,32 @@ const executeAdmittedOperation = async (
           },
           runtime.environment,
           signal,
+          (processGroupId) => {
+            // §40.2: persist custody at spawn, before the process is awaited.
+            // A SIGKILL mid-invocation then still leaves a receipt that startup
+            // can use to drain this exact group before admitting a competitor.
+            spawnedProcessGroupId = processGroupId;
+            if (operation.effectKey !== undefined)
+              writeOperationCustodyReceipt(runtime.stateRoot, operation.effectKey, processGroupId);
+          },
         );
-        return operationOutcomeForProcess(result.result, [
-          operationObservationEvidence(runtime, run, request.operationId, result.result, "mutating"),
+        const evidence: EvidenceRef[] = [
+          operationObservationEvidence(runtime, run, request.operationId, launched.result, "mutating"),
           ...precheckEvidence,
-        ]);
+        ];
+        // §40.1: declared outputs are copied after the invocation's process
+        // group has drained and before the result is committed. The disclosure
+        // guard checks each byte before any evidence is written.
+        if ((operation.outputPaths?.length ?? 0) > 0) {
+          evidence.push(
+            ...captureDeclaredOperationOutputs(workspace, runtime.stateRoot, run.id, {
+              operationId: request.operationId,
+              outputPaths: operation.outputPaths ?? [],
+              evidenceGuard: (bytes) => launched.disclosureGuard.assertBytesUndisclosed(bytes),
+            }),
+          );
+        }
+        return operationOutcomeForProcess(launched.result, evidence);
       };
       if (operation.effectKey === undefined) return await invoke();
       // §40.2: the bound observer runs under the same key before every shared
@@ -520,6 +561,7 @@ const executeAdmittedOperation = async (
         observerId!,
         signal,
         "observer",
+        workspace,
       );
       if (check.tag !== "EXECUTED") return { tag: "NOT_EXECUTED", reason: "PRECONDITION", evidence: check.evidence };
       if (check.exitCode === 0) return { tag: "NOT_EXECUTED", reason: "ALREADY_APPLIED", evidence: check.evidence };
@@ -537,20 +579,24 @@ const executeAdmittedOperation = async (
     }
   };
 
-  if (operation.effectKey !== undefined) {
-    const competing = operationCustodyOwner(runtime, operation.effectKey)?.requestEventId ?? null;
+  const effectKey = operation.effectKey;
+  if (effectKey !== undefined) {
+    const competing = operationCustodyOwner(runtime, effectKey)?.requestEventId ?? null;
     try {
       // Retain custody until the invocation has drained and its single result
       // is committed; a terminal Run alone never retires the key.
       return await withOperationCustody(
         runtime,
-        operation.effectKey,
+        effectKey,
         { runId: run.id, requestEventId: requestEvent.id },
         async () => {
           const outcome = await computeOutcome();
           // Commit inside the custody scope: the key is retired only after the
-          // one result is admitted.
-          return commitOperationResult(runtime, run, requestEvent, outcome);
+          // one result is admitted. The on-disk receipt is cleared only after
+          // that commit and proved drain, never on a failed/unproved commit.
+          const resultEvent = commitOperationResult(runtime, run, requestEvent, outcome);
+          if (spawnedProcessGroupId !== null) clearOperationCustodyReceipt(runtime.stateRoot, effectKey);
+          return resultEvent;
         },
       );
     } catch (error) {
@@ -581,9 +627,20 @@ const reviewerProofEvents = (
   run: Run,
   task: ExecutionTask,
   candidate: RunEvent | null,
+  beforeSequence: number,
 ): readonly RunEvent[] => {
   if (task.criterionProofs === undefined || task.criterionProofs.length === 0) return [];
-  const targets = new Set(task.criterionProofs.flatMap((binding) => binding.targets.map((target) => target.id)));
+  const bindings = task.criterionProofs;
+  const gateTargets = new Set(
+    bindings.flatMap((binding) =>
+      binding.targets.filter((target) => target.kind === "GATE").map((target) => target.id),
+    ),
+  );
+  const operationTargets = new Set(
+    bindings.flatMap((binding) =>
+      binding.targets.filter((target) => target.kind === "OPERATION").map((target) => target.id),
+    ),
+  );
   const lineage = new Set<string>([run.id]);
   if (candidate !== null) {
     lineage.add(candidate.runId);
@@ -604,14 +661,78 @@ const reviewerProofEvents = (
       if (sameCandidate) lineage.add(member.id);
     }
   }
-  const events = listRuns(runtime, run.workItemId)
-    .filter((member) => member.executionTaskId === task.id && lineage.has(member.id))
-    .flatMap((member) => listRunEvents(runtime, member.id));
-  return events.filter((event) => {
-    if (event.event.tag === "GATE_PASSED") return targets.has(event.event.gateId) && event.event.evidence.length > 0;
-    if (event.event.tag !== "OPERATION_RESULT" || event.event.result !== "EXECUTED") return false;
-    return targets.has(event.event.operationId) && event.event.evidence.length > 0;
-  });
+  const members = listRuns(runtime, run.workItemId).filter(
+    (member) => member.executionTaskId === task.id && lineage.has(member.id),
+  );
+  const events = members.flatMap((member) => listRunEvents(runtime, member.id));
+  // §40.4: only immutable, read-back/hash-verified evidence may be offered.
+  const hasVerifiedEvidence = (event: RunEvent): boolean => {
+    if (!("evidence" in event.event) || !Array.isArray(event.event.evidence)) return false;
+    const refs = event.event.evidence as readonly EvidenceRef[];
+    if (refs.length === 0) return false;
+    return refs.every((ref) => {
+      try {
+        readEvidenceRef(runtime, event.runId, ref);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+  };
+  const offered: RunEvent[] = [];
+  for (const event of events) {
+    if (
+      event.event.tag === "GATE_PASSED" &&
+      gateTargets.has(event.event.gateId) &&
+      // The gate pass must be the exact V3 pass on this authorized reviewing
+      // Run before the review, never a builder checkpoint or another Run's
+      // independently sequenced event.
+      event.runId === run.id &&
+      event.sequence <= beforeSequence &&
+      hasVerifiedEvidence(event)
+    )
+      offered.push(event);
+  }
+  for (const operationId of operationTargets) {
+    const attempts = events.filter(
+      (event) =>
+        (event.event.tag === "OPERATION_REQUESTED" || event.event.tag === "OPERATION_RESULT") &&
+        event.event.operationId === operationId,
+    );
+    const settled = new Set(
+      attempts.flatMap((event) => (event.event.tag === "OPERATION_RESULT" ? [event.event.requestEventId] : [])),
+    );
+    const after = (event: RunEvent, than: RunEvent): boolean =>
+      event.occurredAt > than.occurredAt || (event.occurredAt === than.occurredAt && event.sequence > than.sequence);
+    const executed = attempts
+      .filter(
+        (event) =>
+          event.event.tag === "OPERATION_RESULT" &&
+          event.event.result === "EXECUTED" &&
+          event.event.evidence.length > 0 &&
+          hasVerifiedEvidence(event),
+      )
+      .sort((left, right) =>
+        left.occurredAt < right.occurredAt
+          ? -1
+          : left.occurredAt > right.occurredAt
+            ? 1
+            : left.sequence - right.sequence,
+      )
+      .at(-1);
+    if (executed === undefined) continue;
+    // The latest EXECUTED result is usable only when no later unresolved,
+    // refused or interrupted attempt targets the same operation.
+    const superseded = attempts.some((event) => {
+      if (event.id === executed.id || !after(event, executed)) return false;
+      return (
+        (event.event.tag === "OPERATION_REQUESTED" && !settled.has(event.id)) ||
+        (event.event.tag === "OPERATION_RESULT" && event.event.result !== "EXECUTED")
+      );
+    });
+    if (!superseded) offered.push(executed);
+  }
+  return offered;
 };
 
 const reviewerProofInputs = (runtime: CoordinatorRuntime, events: readonly RunEvent[]): string => {
@@ -648,12 +769,18 @@ const admitMutatingControl = (
   task: ExecutionTask,
   context: ProviderOutputProjection["context"],
   operations: OperationAdmission,
+  repairAttempted: boolean,
 ): MutatingControlOutcome => {
   for (const payload of payloads) {
     if (!providerEventIsAdmitted(role, payload, context)) {
       return { tag: "REFUSE", detail: `provider output ${payload.tag} is not admitted for ${role}` };
     }
   }
+  // §25/§40.3: a deny-all format-repair turn may only re-encode its preceding
+  // answer. It can never originate a signed operation, even if a shell parse
+  // would have admitted one.
+  if (repairAttempted && payloads.some((payload) => payload.tag === "OPERATION_REQUESTED"))
+    return { tag: "REFUSE", detail: "a format-repair turn cannot originate an OPERATION_REQUESTED" };
   // The core shared policy already refuses duplicate/contradictory controlling
   // actions for the whole batch, including when no checkpoint was requested.
   let checkpoint: ReturnType<typeof builderCheckpointRequestForTurn> = null;
@@ -727,12 +854,15 @@ const admitReviewerControl = (
   submitted: readonly CandidateReviewEventId[] | null,
   context: ProviderOutputProjection["context"],
   operations: OperationAdmission,
+  repairAttempted: boolean,
 ): ReviewerControlOutcome => {
   for (const payload of payloads) {
     if (!providerEventIsAdmitted("REVIEWER", payload, context)) {
       return { tag: "REFUSE", detail: `provider output ${payload.tag} is not admitted for REVIEWER` };
     }
   }
+  if (repairAttempted && payloads.some((payload) => payload.tag === "OPERATION_REQUESTED"))
+    return { tag: "REFUSE", detail: "a format-repair turn cannot originate an OPERATION_REQUESTED" };
   // §40.3: a REVIEWER may request a signed READ_ONLY operation as its terminal
   // action and continue the same Run with the result before a verdict. It can
   // never combine an operation with a verdict in one batch.
@@ -1036,9 +1166,10 @@ export const executeMutatingRun = async (
       assertExecutionTransportOwner(runtime, run, approval.id, active);
       confirmTurn();
       assertExecutionTransportOwner(runtime, run, approval.id, active);
+      const repairAttempted = providerTurnUsedFormatRepair(runtime, run, triggerId);
       // Admit the whole batch as one mutually exclusive controlling outcome
       // before any provider event persistence, gate launch or terminal effect.
-      const outcome = admitMutatingControl(run.role, payloads, task, projection.context, operations);
+      const outcome = admitMutatingControl(run.role, payloads, task, projection.context, operations, repairAttempted);
       providerPhase = false;
       if (outcome.tag === "REFUSE") {
         await settleExecutionRunFailure(
@@ -1416,24 +1547,30 @@ export const executeReviewerRun = async (
   let diagnosticEvidence: readonly EvidenceRef[] = [];
   try {
     let triggeringEvent: RunEvent = v3;
-    let reviewPrompt = await executionPrompt(
-      workItem,
-      "REVIEWER",
-      task,
-      context,
-      undefined,
-      [
-        reviewerInputs(runtime, candidateEvent, capture, [...preflight, v2, v3]),
-        // §40.3: offer only the exact admitted proof-event identities on the
-        // authorized current member lineage for criterionProofCitations.
-        reviewerProofInputs(runtime, reviewerProofEvents(runtime, run, task, candidateEvent)),
-        renderRequiredQaEvidence(runtime, context.qa?.events ?? []),
-      ]
-        .filter(Boolean)
-        .join("\n\n"),
-      runtime.stateRoot,
-      boundMethodForExecutionRun(runtime, run, workItem, task, context),
-    );
+    // §40.3: the full reviewer input set is rebuilt on EVERY turn. Proof-event
+    // identities are recomputed so a freshly obtained read-only result is
+    // offered for citation, and operator results are appended rather than
+    // replacing the reviewer inputs or the offered-evidence set.
+    let operationResultText = "";
+    const offeredEvents: RunEvent[] = [...preflight, v2, v3];
+    const renderReviewPrompt = (): Promise<string> =>
+      executionPrompt(
+        workItem,
+        "REVIEWER",
+        task,
+        context,
+        undefined,
+        [
+          reviewerInputs(runtime, candidateEvent, capture, [...preflight, v2, v3]),
+          reviewerProofInputs(runtime, reviewerProofEvents(runtime, run, task, candidateEvent, v3.sequence)),
+          renderRequiredQaEvidence(runtime, context.qa?.events ?? []),
+          operationResultText,
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+        runtime.stateRoot,
+        boundMethodForExecutionRun(runtime, run, workItem, task, context),
+      );
     if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return;
     const active = await startProviderForExecutionRun(runtime, run, task, context, workspace);
     if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) {
@@ -1452,18 +1589,14 @@ export const executeReviewerRun = async (
     while (true) {
       if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return;
       const triggerId = triggeringEvent.id;
-      const turnPrompt = reviewPrompt;
+      const turnPrompt = await renderReviewPrompt();
       // QA-linked REVIEWER binds the exact submitted finding IDs in the one
       // projection used for both transport schema and same-turn confirmation.
       // §40.3 narrows OPERATION_REQUESTED to signed READ_ONLY ids for REVIEWER.
       const projection: ProviderOutputProjection = providerOutputProjectionForRole("REVIEWER", {
         ...(submitted === null ? {} : { qaFindingIds: submitted }),
         ...operationProjectionContext(operations),
-        admittedEvidenceRefs: offeredProviderEvidence(
-          runtime,
-          run,
-          triggeringEvent.id === v3.id ? [...preflight, v2, v3] : [triggeringEvent],
-        ),
+        admittedEvidenceRefs: offeredProviderEvidence(runtime, run, offeredEvents),
       });
       confirmReviewTurn = () =>
         confirmProviderResultEvidence(runtime, run, payloads, () =>
@@ -1504,8 +1637,9 @@ export const executeReviewerRun = async (
       assertExecutionTransportOwner(runtime, run, approval.id, active);
       confirmReviewTurn();
       assertExecutionTransportOwner(runtime, run, approval.id, active);
+      const repairAttempted = providerTurnUsedFormatRepair(runtime, run, triggerId);
       // Admit the whole batch before any operation, validation/event effect.
-      const outcome = admitReviewerControl(payloads, submitted, projection.context, operations);
+      const outcome = admitReviewerControl(payloads, submitted, projection.context, operations, repairAttempted);
       if (outcome.tag === "REFUSE") {
         await stopActiveProvider(runtime, run.id);
         await settleExecutionRunFailure(
@@ -1540,12 +1674,16 @@ export const executeReviewerRun = async (
           active.cancellation.signal,
         );
         triggeringEvent = resultEvent;
-        reviewPrompt = [
+        offeredEvents.push(requestEvent, resultEvent);
+        operationResultText = [
+          operationResultText,
           "Coordinator operation result:",
           canonicalJson(resultEvent.event),
           renderRequiredEventEvidence(runtime, [resultEvent]),
           "This read-only result is an observation, not a semantic verdict. Continue this same Run/session; a nonzero exit code alone proves no acceptance, and a not-executed result confers no criterion credit.",
-        ].join("\n\n");
+        ]
+          .filter(Boolean)
+          .join("\n\n");
         continue;
       }
       reviewOutcome = outcome.tag;

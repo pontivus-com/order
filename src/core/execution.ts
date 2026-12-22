@@ -9,6 +9,7 @@ import {
   type ExecutionTaskId,
   type ExecutionTaskState,
   type GitCommit,
+  type Operation,
   type OperationClassification,
   type OperationId,
   type OperationRequestedPayload,
@@ -308,8 +309,13 @@ export const admittedOperationRequestForTurn = (
   if (!admittedOperationIds.has(request.operationId)) {
     return { tag: "REFUSE", detail: "operation id is not admitted for this task" };
   }
+  // §40.3: an admitted id without a signed class is not a capability. Never
+  // fall open by skipping the class check when the map lacks the id.
+  if (!signedClassById.has(request.operationId)) {
+    return { tag: "REFUSE", detail: "operation id lacks a signed classification" };
+  }
   const signedClass = signedClassById.get(request.operationId);
-  if (signedClass !== undefined && signedClass !== request.operationClass) {
+  if (signedClass !== request.operationClass) {
     return { tag: "REFUSE", detail: "operation class does not match its signed classification" };
   }
   if (role === "REVIEWER" && request.operationClass === "MUTATING") {
@@ -671,25 +677,31 @@ export const admitSignedTaskBlockForSchema = (
  * original §38 meaning and gains no operation capability. When present, every
  * operation id must resolve in the signed manifest operations record, unique
  * operation ids are required, and each signed acceptanceRef has exactly one
- * criterion binding whose unique targets resolve in signed gateIds/operationIds.
+ * criterion binding whose unique (kind, id) targets resolve per kind in signed
+ * gateIds/operationIds, with signed READ_ONLY observers for shared effects.
  * This pure grammar/membership owner makes no filesystem or effect judgment. */
 export const signedOperationCarrierIsAdmitted = (
   task: Pick<ExecutionTask, "acceptanceRefs" | "gateIds" | "operationIds" | "criterionProofs">,
   admittedOperationIds: ReadonlySet<OperationId>,
+  operations: ReadonlyMap<OperationId, Operation>,
 ): void => {
   const operationIds = task.operationIds ?? [];
   const proofs = task.criterionProofs ?? [];
+  // Grandfathering: a historically signed task with both carriers absent keeps
+  // its original §38 meaning and gains no operation capability.
   if (operationIds.length === 0 && proofs.length === 0) return;
   if (new Set(operationIds).size !== operationIds.length) {
     throw deterministicTaskBlockFailure("signed task operation ids must be unique");
   }
-  const signedTargets = new Set<string>([...task.gateIds, ...operationIds]);
+  const signedOperationIds = new Set<OperationId>(operationIds);
+  const signedGateIds = new Set<string>(task.gateIds);
   for (const operationId of operationIds) {
-    if (!admittedOperationIds.has(operationId)) {
+    if (!admittedOperationIds.has(operationId) || !operations.has(operationId)) {
       throw deterministicTaskBlockFailure(`signed task references unresolved manifest operation ${operationId}`);
     }
   }
   const bound = new Set<string>();
+  const targets = new Set<string>();
   for (const binding of proofs) {
     if (bound.has(binding.acceptanceRef)) {
       throw deterministicTaskBlockFailure(`more than one criterion proof binds ${binding.acceptanceRef}`);
@@ -699,18 +711,75 @@ export const signedOperationCarrierIsAdmitted = (
       throw deterministicTaskBlockFailure(`criterion proof binds an unsigned acceptanceRef ${binding.acceptanceRef}`);
     }
     const targetIds = binding.targets.map((target) => `${target.kind}:${target.id}`);
+    // (kind, id) uniqueness per binding; the union across all bindings is the
+    // cumulative set each §40.4 proof must discharge.
     if (targetIds.length === 0 || new Set(targetIds).size !== targetIds.length) {
       throw deterministicTaskBlockFailure("criterion proof requires nonempty unique targets");
     }
     for (const target of binding.targets) {
-      if (!signedTargets.has(target.id)) {
-        throw deterministicTaskBlockFailure(`criterion proof target ${target.id} is not a signed gate or operation`);
+      // §40.3/F2: resolve per kind. A merged gate+operation union would let a
+      // foreign id pass by colliding with the other registry's id.
+      if (target.kind === "GATE") {
+        if (!signedGateIds.has(target.id)) {
+          throw deterministicTaskBlockFailure(`criterion proof target gate ${target.id} is not a signed gate`);
+        }
+      } else if (target.kind === "OPERATION") {
+        if (!signedOperationIds.has(target.id)) {
+          throw deterministicTaskBlockFailure(
+            `criterion proof target operation ${target.id} is not a signed operation`,
+          );
+        }
+      } else {
+        throw deterministicTaskBlockFailure(`criterion proof target kind ${String(target.kind)} is not admitted`);
       }
+      if (signedGateIds.has(target.id) && signedOperationIds.has(target.id)) {
+        throw deterministicTaskBlockFailure(
+          `criterion proof target ${target.id} is ambiguous between a gate and an operation`,
+        );
+      }
+      targets.add(`${target.kind}:${target.id}`);
     }
   }
   for (const acceptanceRef of task.acceptanceRefs) {
     if (!bound.has(acceptanceRef)) {
       throw deterministicTaskBlockFailure(`signed acceptanceRef ${acceptanceRef} lacks a criterion proof binding`);
+    }
+  }
+  // §40.1/§40.3: an effectKey signs a shared/external mutation, paired with a
+  // different signed READ_ONLY observer in the same task. The observer, never
+  // the mutation, is the criterion target so independent review survives
+  // producer loss. Unresolved, foreign or ambiguous bindings are sign-off
+  // defects (SPEC_INVALID), never silently repaired here.
+  for (const operationId of operationIds) {
+    const declaration = operations.get(operationId);
+    if (declaration === undefined) continue; // already rejected above
+    const hasEffectKey = declaration.effectKey !== undefined;
+    const observerId = declaration.observeOperationId;
+    if (hasEffectKey !== (observerId !== undefined)) {
+      throw deterministicTaskBlockFailure(`operation ${operationId} has an unresolved effect/observer pair`);
+    }
+    if (!hasEffectKey || observerId === undefined) continue;
+    if (declaration.classification === "READ_ONLY") {
+      throw deterministicTaskBlockFailure(`READ_ONLY operation ${operationId} cannot declare a shared effect`);
+    }
+    if (observerId === operationId) {
+      throw deterministicTaskBlockFailure(`operation ${operationId} cannot observe its own shared effect`);
+    }
+    const observer = operations.get(observerId);
+    if (observer === undefined) {
+      throw deterministicTaskBlockFailure(`operation ${operationId} references an unresolved observer ${observerId}`);
+    }
+    if (observer.classification !== "READ_ONLY") {
+      throw deterministicTaskBlockFailure(`observer ${observerId} is not a signed READ_ONLY operation`);
+    }
+    if (!signedOperationIds.has(observerId) || signedGateIds.has(observerId)) {
+      throw deterministicTaskBlockFailure(`observer ${observerId} is not an unambiguous signed operation of this task`);
+    }
+    if (!targets.has(`OPERATION:${observerId}`)) {
+      throw deterministicTaskBlockFailure(`observer ${observerId} is not a criterion proof target`);
+    }
+    if (targets.has(`OPERATION:${operationId}`)) {
+      throw deterministicTaskBlockFailure(`shared mutation ${operationId} cannot be a criterion proof target`);
     }
   }
 };

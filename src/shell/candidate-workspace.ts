@@ -281,7 +281,10 @@ export type ReadOnlyOperationRole = "REVIEWER" | "BUILDER" | "REMEDIATOR";
 export type ReadOnlyOperationEvidenceGuard = (bytes: Uint8Array) => void;
 
 export type ReadOnlyOperationWorkspaceInput<T> = Readonly<{
+  /** Clean baseline repository used as the fresh-checkout clone source. */
   sourceRepositoryRoot: string;
+  /** Live Run workspace holding the BUILDER/REMEDIATOR Git-visible delta. */
+  liveRepositoryRoot?: string;
   baselineCommit: GitCommit;
   role: ReadOnlyOperationRole;
   /** Signed candidate capture: the verified candidate for REVIEWER, the live
@@ -396,35 +399,44 @@ export const withReadOnlyOperationWorkspace = async <T>(
   input: ReadOnlyOperationWorkspaceInput<T>,
 ): Promise<{ value: T; evidence: readonly EvidenceRef[] }> => {
   const baseline = GitCommitSchema.parse(input.baselineCommit);
+  // The clone source is the clean baseline. The live workspace, when supplied,
+  // is where the BUILDER/REMEDIATOR uncommitted Git-visible delta actually lives.
   const source = await proveRepositoryRoot(input.sourceRepositoryRoot);
+  const live =
+    input.role === "REVIEWER"
+      ? source
+      : await proveRepositoryRoot(input.liveRepositoryRoot ?? input.sourceRepositoryRoot);
   if ((await resolveHeadCommit(source)) !== baseline) {
     throw new TypeError("signed READ_ONLY source HEAD does not equal the Run baseline");
   }
-  proveWorkspaceEscapeConstraints(source);
-  proveWorkspaceEntriesAreWellFormed(source);
+  if (live !== source && (await resolveHeadCommit(live)) !== baseline) {
+    throw new TypeError("signed READ_ONLY live workspace HEAD does not equal the Run baseline");
+  }
+  proveWorkspaceEscapeConstraints(live);
+  proveWorkspaceEntriesAreWellFormed(live);
 
   if (input.role !== "REVIEWER") {
-    const live = await captureCandidate(source);
-    if (!candidateCaptureIdentityMatches(input.expected, live)) {
+    const delta = await captureCandidate(live);
+    if (!candidateCaptureIdentityMatches(input.expected, delta)) {
       throw new TypeError("signed candidate capture does not equal the live Git-visible delta");
     }
   }
 
   // prepareCandidateTestCopy replays the exact capture onto a fresh baseline
-  // checkout and proves the regenerated patch hash and changed-path set before
-  // the disposable copy is returned.
+  // checkout cloned from the clean source and proves the regenerated patch hash
+  // and changed-path set before the disposable copy is returned.
   const workspace = await prepareCandidateTestCopy(source, baseline, input.expected);
   try {
     proveWorkspaceEscapeConstraints(workspace);
     proveWorkspaceEntriesAreWellFormed(workspace);
 
     if (input.role !== "REVIEWER") {
-      const after = await captureCandidate(source);
+      const after = await captureCandidate(live);
       if (!candidateCaptureIdentityMatches(input.expected, after)) {
-        throw new TypeError("source Git-visible delta drifted while materializing the disposable copy");
+        throw new TypeError("live Git-visible delta drifted while materializing the disposable copy");
       }
-      if ((await resolveHeadCommit(source)) !== baseline) {
-        throw new TypeError("source HEAD drifted while materializing the disposable copy");
+      if ((await resolveHeadCommit(live)) !== baseline) {
+        throw new TypeError("live workspace HEAD drifted while materializing the disposable copy");
       }
     }
 

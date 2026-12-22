@@ -14,12 +14,12 @@ import {
   type RunEventPayloadTag,
   type RunRole,
 } from "../core/contracts.ts";
+import type { RunEventPayloadJsonSchemaOptions } from "../core/provider-contract";
 import {
   providerEventJsonSchemaTextForRole,
   providerEventSchemaForRole,
   providerTagsForRole,
 } from "../core/provider-contract";
-import type { RunEventPayloadJsonSchemaOptions } from "../core/provider-contract";
 
 import {
   boundedDiagnosticLine,
@@ -459,6 +459,21 @@ export const providerOutputProjectionForRole = (
 const asProviderOutputProjection = (value: ProviderOutputProjection | RunRole): ProviderOutputProjection =>
   typeof value === "string" ? providerOutputProjectionForRole(value, {}) : value;
 
+/** Deny-all format-repair boundary. Rebuild the canonical role projection with
+ * no signed operation ids/classes and no OPERATION_REQUESTED tag, so the repair
+ * prompt, parser and admission all have zero operation capability. The
+ * productive projection and gate/checkpoint behavior are unchanged. */
+export const operationFreeProjection = (projection: ProviderOutputProjection): ProviderOutputProjection => {
+  const context = { ...projection.context };
+  delete context.admittedOperationIds;
+  delete context.admittedOperationClassById;
+  const rebuilt = providerOutputProjectionForRole(projection.role, context);
+  return Object.freeze({
+    ...rebuilt,
+    tags: rebuilt.tags.filter((tag) => tag !== "OPERATION_REQUESTED"),
+  });
+};
+
 const parseCanonicalProviderEvents = (text: string, projection: ProviderOutputProjection): readonly RunEventPayload[] =>
   parseProviderJsonArray(text).map((value) => projection.canonicalParseEvent(value));
 
@@ -827,6 +842,9 @@ export const runOpenCodeTurn = async (
   projection?: ProviderOutputProjection | RunRole,
 ): Promise<readonly RunEventPayload[]> => {
   const output = asProviderOutputProjection(projection ?? role);
+  // Productive admission uses the exact supplied projection; a successful
+  // deny-all repair switches admission to the operation-free projection.
+  let admissionProjection = output;
   const requiredPermissions = openCodePermissionRules(role, task, referenceRoots);
   const promptId = openCodePromptId(run, triggeringRunEventId);
   const startedAt = nowIsoDateTime();
@@ -931,6 +949,7 @@ export const runOpenCodeTurn = async (
     } catch {
       formatRepairAttempted = true;
       formatRepairSucceeded = false;
+      const repairOutput = operationFreeProjection(output);
       try {
         assertOwner();
         await server.client.session.update({
@@ -947,7 +966,7 @@ export const runOpenCodeTurn = async (
         server.client,
         sessionID,
         formatRepairPromptId(promptId),
-        formatRepairPrompt(output),
+        formatRepairPrompt(repairOutput),
         productiveTurnTimeoutMillis,
         admittedModel,
         [denyAllRule()],
@@ -977,7 +996,11 @@ export const runOpenCodeTurn = async (
       }
 
       try {
-        events = parseCanonicalProviderEvents(repairedText, output);
+        events = parseCanonicalProviderEvents(repairedText, repairOutput);
+        if (events.some((event) => event.tag === "OPERATION_REQUESTED")) {
+          throw new TypeError("deny-all format repair cannot emit OPERATION_REQUESTED (zero operation capability)");
+        }
+        admissionProjection = repairOutput;
       } catch (error) {
         throw providerTurnFailure("INVALID_OUTPUT", "FORMAT_REPAIR", error);
       }
@@ -992,7 +1015,7 @@ export const runOpenCodeTurn = async (
     }
     assertOwner();
     try {
-      events = validateProviderAdmission(output, events);
+      events = validateProviderAdmission(admissionProjection, events);
     } catch (error) {
       throw providerTurnFailure("INVALID_OUTPUT", "ADMISSION", error);
     }

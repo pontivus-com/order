@@ -18,6 +18,7 @@ import {
   formatRepairPrompt,
   formatRepairPromptId,
   openCodePromptId,
+  operationFreeProjection,
   type ProviderInvocationCapture,
   type ProviderOutputProjection,
   productiveRequestText,
@@ -379,7 +380,9 @@ export const readConfirmedProviderTurnEvidence = (
     ? confirmed(
         repairId,
         "FORMAT_REPAIR",
-        prompt === null || currentProjection === null ? null : formatRepairPrompt(currentProjection),
+        prompt === null || currentProjection === null
+          ? null
+          : formatRepairPrompt(operationFreeProjection(currentProjection)),
         productive.sequence,
       )
     : null;
@@ -392,4 +395,20 @@ export const readConfirmedProviderTurnEvidence = (
     throw new TypeError("unreported provider format repair capture");
   }
   return [...productive.refs, ...(repair?.refs ?? []), diagnosticCapture.ref];
+};
+
+/** §25/§40.3: whether the exact confirmed productive turn used its one
+ * deny-all format-repair turn. A signed operation request may never originate
+ * from that repair turn: the daemon control admission refuses it even if a
+ * shell projection would have admitted it. */
+export const providerTurnUsedFormatRepair = (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  triggeringRunEventId: RunEventId,
+): boolean => {
+  const path = `provider/${openCodePromptId(run, triggeringRunEventId)}/diagnostic.json`;
+  const ref = evidenceRefAtPath(runtime, run.id, path);
+  if (ref === null) return false;
+  const diagnostic = parseStrictJson(readEvidenceRef(runtime, run.id, ref), ProviderDiagnosticRecordSchema);
+  return diagnostic.formatRepairAttempted;
 };

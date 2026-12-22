@@ -118,7 +118,11 @@ export const preflightExecutionRun = async (
       throw new TypeError("ExecutionTask does not match its current signed identity");
     // §40.3: the additive signed operation carrier is a deterministic signed
     // specification obligation, admitted separately from V3/V5/V7 gates.
-    signedOperationCarrierIsAdmitted(currentTask, new Set(Object.keys(manifest.operations ?? {})));
+    signedOperationCarrierIsAdmitted(
+      currentTask,
+      new Set(Object.keys(manifest.operations ?? {})),
+      new Map(Object.entries(manifest.operations ?? {})),
+    );
     const byId = new Map(tasks.map((candidate) => [candidate.id, candidate] as const));
     if (
       !task.dependsOn.every((id) => {

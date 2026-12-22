@@ -78,10 +78,9 @@ export const providerTagsForRole = (role: RunRole): readonly RunEventPayloadTag[
 
 type AdmittedOperationTuple = Readonly<{
   operationId: OperationId;
-  /** null means the signed class map was not supplied for this id; the role
-   * narrowing below still holds, and BUILDER/REMEDIATOR then keep the canonical
-   * class enum. No id is ever paired with more than one projected branch. */
-  operationClass: OperationClassification | null;
+  /** Always pinned: READ_ONLY for REVIEWER, the exact signed class otherwise.
+   * No id is ever paired with more than one projected branch. */
+  operationClass: OperationClassification;
 }>;
 
 /** Single canonical policy shared by the JSON-schema projection and the
@@ -103,7 +102,12 @@ const admittedOperationTuples = (
       if (signedClass !== undefined && signedClass !== "READ_ONLY") return [];
       return [{ operationId, operationClass: "READ_ONLY" }];
     }
-    return [{ operationId, operationClass: signedClass ?? null }];
+    // An admitted id without its signed class is a programming error in the
+    // caller, not a licence to project an unpinned class enum.
+    if (signedClass === undefined) {
+      throw new TypeError(`admitted operation ${operationId} lacks a signed classification`);
+    }
+    return [{ operationId, operationClass: signedClass }];
   });
 };
 
@@ -431,10 +435,7 @@ const projectRunEventPayloadJsonSchema = (
         properties: {
           ...projectedProperties,
           operationId: constField(properties.operationId, tuple.operationId, "operationId"),
-          operationClass:
-            tuple.operationClass === null
-              ? properties.operationClass
-              : constField(properties.operationClass, tuple.operationClass, "operationClass"),
+          operationClass: constField(properties.operationClass, tuple.operationClass, "operationClass"),
         },
       }));
     }
@@ -636,7 +637,7 @@ export const runEventPayloadSchemaForTags = (
       const tuple = tuples.find((candidate) => candidate.operationId === value.operationId);
       if (tuple === undefined) {
         ctx.addIssue({ code: "custom", message: "operation id is not admitted for this task or role" });
-      } else if (tuple.operationClass !== null && tuple.operationClass !== value.operationClass) {
+      } else if (tuple.operationClass !== value.operationClass) {
         ctx.addIssue({ code: "custom", message: "operation class does not match its signed classification" });
       }
     }

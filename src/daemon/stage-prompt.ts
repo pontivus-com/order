@@ -165,8 +165,8 @@ export const stageDecisionText: Record<PreSignoffStage, string> = {
 const signedOperationGuidance = [
   "Operations are optional additive signed capabilities. A task that needs no operation may omit operationIds and criterionProofs entirely; such a task keeps its original gate/reviewer proof meaning.",
   "If operationIds is declared, its ids must be unique and must all be declared in the signed project manifest [operations] record; every admitted operation is selected by its exact signed id.",
-  "If a shared or external mutation is authorized, its manifest operation must declare the paired effectKey and observeOperationId with a signed READ_ONLY observer operation in the same task; READ_ONLY operations must not declare that pair.",
-  "Every signed acceptanceRef must have exactly one criterionProofs binding, with nonempty unique targets that each resolve to a signed gateId or operationId; a shared mutation also binds its observer.",
+  "A shared or external mutation is a MUTATING manifest operation declaring the paired effectKey and observeOperationId; READ_ONLY operations must not declare that pair. Its observer must be a different signed READ_ONLY operation in the same task's operationIds, resolvable in the manifest operations record and bound as an OPERATION criterion target. The mutation itself must not be a criterion target.",
+  "Every signed acceptanceRef must have exactly one criterionProofs binding with nonempty unique (kind, id) targets; resolve kind GATE only against the task's signed gateIds (a gate target must be available at V3) and kind OPERATION only against the task's signed operationIds. Unresolved, foreign or ambiguous targets and observers are sign-off specification defects, not implementation repairs.",
   "A productive execution turn requests at most one terminal action (a gate checkpoint or an operation request); REVIEWER operation requests are READ_ONLY only. Do not put a terminal action in the PLAN/R3 authoring turn.",
 ].join("\n");
 

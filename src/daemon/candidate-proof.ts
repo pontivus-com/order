@@ -31,6 +31,7 @@ import { discardCandidateTestCopy, prepareCandidateTestCopy as replayTestCopy } 
 import { aggregateTaskCompletion, criterionProofIsAdmitted } from "../core/execution.ts";
 import { validatePayloadEvidence } from "./run-evidence.ts";
 import { routeApprovalStale } from "../core/lifecycle.ts";
+import { productiveInvocationFailureClassification } from "../shell/opencode.ts";
 import { sha256Text } from "../shell/runtime.ts";
 import { loadCandidateReviewEvents } from "../shell/sqlite.ts";
 import {
@@ -52,7 +53,11 @@ import {
   staleAuthorityOwnerForFailure,
 } from "./authority.ts";
 import { listRunEvents, listRuns } from "./run.ts";
-import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
+import {
+  type CoordinatorRuntime,
+  rethrowUnprovedInfrastructureFailure,
+  withWorkItemOperatorMutation,
+} from "./runtime.ts";
 import { loadCandidateCapture } from "./execution-candidate.ts";
 import { isSourceBoundaryFailure } from "./source-observation";
 import { currentWorkItemSource } from "./work-item-source.ts";
@@ -357,12 +362,14 @@ export const admitExtendedCriterionProof = (runtime: CoordinatorRuntime, proof: 
   for (const [taskId, memberId] of members) {
     const task = byId.get(taskId);
     if (task === undefined || task.approvalId !== proof.approval.id || !isExtendedCriterionTask(task)) continue;
-    if (!extendedBindingsAreAdmitted(task))
-      proofUnavailable(`signed criterion bindings are not admitted for ${taskId}`);
     const witness = proof.runEvents.find((event) => event.id === memberId);
     if (witness === undefined) proofUnavailable(`current criterion proof member ${memberId} is missing`);
     // §40.4 V1 no-op: zero-diff proof and existing gate/reviewer evidence only.
+    // It stays evidence-only even when it carries acceptanceRefs: no binding
+    // re-proof, citation, hold or reanalysis is owed for an evidence-only member.
     if (witness.event.tag === "TASK_ALREADY_SATISFIED") continue;
+    if (!extendedBindingsAreAdmitted(task))
+      proofUnavailable(`signed criterion bindings are not admitted for ${taskId}`);
     if (witness.event.tag !== "CANDIDATE_RECORDED") proofUnavailable("current member is not a candidate");
     const reviewerRun = proof.runs.find((run) => run.id === witness.runId);
     if (
@@ -552,6 +559,13 @@ export const observeCurrentCandidateReview = async (
       )
         throw new TypeError("Exact current independent resolution of a retained finding is unavailable");
     } catch (error) {
+      // Preserve unproved infrastructure and typed operational failures (for
+      // example a transient evidence read or precondition failure) with their
+      // own classification, exactly as explicit settlement does. Only genuine
+      // proof loss over sound infrastructure becomes a QA hold; a temporary
+      // inability to read evidence is not fabricated candidate-proof loss.
+      rethrowUnprovedInfrastructureFailure(runtime, error);
+      if (productiveInvocationFailureClassification(error) !== null) throw error;
       if (!(error instanceof TypeError)) throw error;
       throw acceptanceObservationFailure("CANDIDATE_PROOF_UNAVAILABLE", error.message);
     }

@@ -573,7 +573,11 @@ const validateSignedTaskDefinition = (
     // §40.3: the admitted operation projection is the exact signed task ids
     // resolved against the signed manifest operations record. A historical
     // task omitting both carriers is grandfathered untouched by the pure owner.
-    signedOperationCarrierIsAdmitted(task, new Set(Object.keys(manifest.operations)));
+    signedOperationCarrierIsAdmitted(
+      task,
+      new Set(Object.keys(manifest.operations)),
+      new Map(Object.entries(manifest.operations)),
+    );
     const materialPaths = new Set(
       closureArtifacts
         .filter((artifact) => artifact.orderSource === undefined)

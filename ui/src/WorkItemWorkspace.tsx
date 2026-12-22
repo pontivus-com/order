@@ -2379,6 +2379,7 @@ export const WorkItemWorkspace = ({
               tasks={selectedApproval === null ? [] : inspectionTasks}
               tasksPending={selectedApproval !== null && inspectionTasksObservation.isPending}
               tasksError={selectedApproval === null ? null : inspectionTasksObservation.error}
+              events={allRunEvents}
               refreshFailures={signoffRefreshFailures}
               mutationsDisabled={workflowMutationsDisabled}
               onOpenArtifactEvidence={openArtifactEvidence}

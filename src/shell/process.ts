@@ -1,8 +1,10 @@
-import { lstatSync, readdirSync, readFileSync, realpathSync, statfsSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statfsSync, unlinkSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 
-import { type GateId, GateIdSchema, type ProjectManifest } from "../core/contracts.ts";
+import { canonicalJson } from "../core/canonical.ts";
+import { EffectKeySchema, type GateId, GateIdSchema, type ProjectManifest } from "../core/contracts.ts";
 import { resolveVerificationGate } from "../core/governance.ts";
+import { createRegularFileExclusive, fsyncParent } from "./file-write.ts";
 
 export const processOutputLimitBytes = 64 * 1024 * 1024;
 const terminationGraceMillis = 5_000;
@@ -410,6 +412,7 @@ export const runProcess = async (
   timeoutSeconds: number,
   cancellationSignal?: AbortSignal,
   stdin?: Uint8Array,
+  onSpawn?: (processGroupId: number) => void,
 ): Promise<ProcessResult> => {
   if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 86400) {
     throw new TypeError("process timeoutSeconds must be an integer from 1 through 86400");
@@ -440,6 +443,9 @@ export const runProcess = async (
 
   let exitCode: number;
   try {
+    // Optional, additive notification for custody persistence; any failure is
+    // settled by the same drain/finally path as the invocation itself.
+    onSpawn?.(child.processGroupId);
     const outcome = await Promise.race([
       child.exited.then((code) => ({ kind: "EXIT" as const, code })),
       stopPromise.then((reason) => ({ kind: "STOP" as const, reason })),
@@ -618,11 +624,92 @@ export const inheritedEnvironmentDisclosureGuard = (
   };
 };
 
+// §40.2 cross-restart physical custody. Receipts are owner-only regular files
+// named by the sanitized EffectKey; a group id is persisted only for a launched
+// group and is reclaimed only after drainage.
+const operationCustodyDirectory = (stateRoot: string): string => {
+  const directory = join(resolve(stateRoot), "operation-custody");
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const stat = lstatSync(directory, { throwIfNoEntry: false });
+  if (stat === undefined || !stat.isDirectory() || stat.isSymbolicLink()) {
+    throw new TypeError("operation custody directory must be a real directory");
+  }
+  return directory;
+};
+
+export const writeOperationCustodyReceipt = (stateRoot: string, effectKey: string, processGroupId: number): void => {
+  const key = EffectKeySchema.parse(effectKey);
+  if (!Number.isSafeInteger(processGroupId) || processGroupId < 1) {
+    throw new TypeError("operation custody receipt requires a positive process-group id");
+  }
+  const target = join(operationCustodyDirectory(stateRoot), key);
+  // createRegularFileExclusive links a fully fsynced owner-only regular file
+  // atomically and refuses an existing receipt for the same key.
+  createRegularFileExclusive(target, utf8Encoder.encode(canonicalJson({ effectKey: key, processGroupId })), 0o600);
+};
+
+export const clearOperationCustodyReceipt = (stateRoot: string, effectKey: string): void => {
+  const target = join(operationCustodyDirectory(stateRoot), EffectKeySchema.parse(effectKey));
+  const stat = lstatSync(target, { throwIfNoEntry: false });
+  if (stat === undefined) return;
+  if (!stat.isFile() || stat.isSymbolicLink()) {
+    throw new TypeError("operation custody receipt is not a regular file");
+  }
+  unlinkSync(target);
+  fsyncParent(target);
+};
+
+export const readOperationCustodyReceipts = (
+  stateRoot: string,
+): readonly { effectKey: string; processGroupId: number }[] => {
+  const directory = operationCustodyDirectory(stateRoot);
+  const receipts: { effectKey: string; processGroupId: number }[] = [];
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const absolute = join(directory, entry.name);
+    const stat = lstatSync(absolute);
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      throw new TypeError("unsafe operation custody entry");
+    }
+    const effectKey = EffectKeySchema.parse(entry.name);
+    const parsed: unknown = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(readFileSync(absolute))),
+    );
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      throw new TypeError("malformed operation custody receipt");
+    }
+    const record = parsed as Record<string, unknown>;
+    if (
+      record.effectKey !== effectKey ||
+      typeof record.processGroupId !== "number" ||
+      !Number.isSafeInteger(record.processGroupId) ||
+      record.processGroupId < 1
+    ) {
+      throw new TypeError("malformed operation custody receipt");
+    }
+    receipts.push({ effectKey, processGroupId: record.processGroupId });
+  }
+  return receipts.sort((left, right) =>
+    left.effectKey < right.effectKey ? -1 : left.effectKey > right.effectKey ? 1 : 0,
+  );
+};
+
+export const drainOperationProcessGroup = async (processGroupId: number): Promise<boolean> => {
+  if (!Number.isSafeInteger(processGroupId) || processGroupId < 1) return false;
+  try {
+    if (!processGroupExists(processGroupId)) return true;
+    await terminateProcessGroup(processGroupId, Promise.resolve(0));
+    return !processGroupExists(processGroupId);
+  } catch {
+    return false;
+  }
+};
+
 export const runOperation = async (
   request: OperationExecutionRequest,
   environment: NodeJS.ProcessEnv = process.env,
   cancellationSignal?: AbortSignal,
-): Promise<Readonly<{ result: ProcessResult; disclosureGuard: OperationDisclosureGuard }>> => {
+  onSpawn?: (processGroupId: number) => void,
+): Promise<Readonly<{ result: ProcessResult; disclosureGuard: OperationDisclosureGuard; processGroupId: number }>> => {
   if (!Array.isArray(request.argv) || request.argv.length === 0) {
     throw new TypeError("operation argv must be a non-empty array-form list");
   }
@@ -631,6 +718,7 @@ export const runOperation = async (
   // runProcess owns array validation, process-group custody, bounded timeout
   // and output capture, and drains the group on success, refusal and
   // interruption. No disposable copy is reclaimed until this settles.
+  let processGroupId: number | null = null;
   const result = await runProcess(
     request.argv,
     request.cwd,
@@ -638,10 +726,19 @@ export const runOperation = async (
     request.timeoutSeconds,
     cancellationSignal,
     request.stdin,
+    (launched) => {
+      processGroupId = launched;
+      // Notify at spawn time so custody can be persisted before the process
+      // is awaited; a crash during invocation is then still recoverable.
+      onSpawn?.(launched);
+    },
   );
+  if (processGroupId === null || !Number.isSafeInteger(processGroupId) || processGroupId < 1) {
+    throw new TypeError("operation did not expose a valid launched process-group id");
+  }
   // Fail closed before returning any captured bytes that disclose a value.
   disclosureGuard.assertUndisclosed(result.stdout, result.stderr, []);
-  return { result, disclosureGuard };
+  return { result, disclosureGuard, processGroupId };
 };
 
 const resolveGateCwd = (repositoryRoot: string, cwd: string): string => {

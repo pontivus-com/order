@@ -6,6 +6,7 @@ import type {
   Approval,
   ArtifactRef,
   ExecutionTask,
+  RunEvent,
   Sha256,
   SignedTaskDefinition,
   SignoffPackage,
@@ -52,6 +53,49 @@ const criterionProofFacts = (task: SignedTaskDefinition | ExecutionTask): readon
     value: binding.targets.map((target) => `${target.kind} · ${target.id}`).join(", ") || "No signed targets",
   }));
 
+// Read-only projection of the proof-event identities cited by the reviewer
+// verdict. It names only RunEventIds already recorded in the canonical event
+// stream and the exact signed gate/operation target each one cites; admission
+// and semantic acceptance stay with the daemon and the human reviewer. A
+// package without recorded citations renders nothing new.
+const criterionCitationFacts = (
+  task: SignedTaskDefinition | ExecutionTask,
+  events: readonly RunEvent[],
+): readonly WorkbenchFact[] => {
+  const verdict = events
+    .filter((event) => event.event.tag === "REVIEW_PASSED" && (event.event.criterionProofCitations?.length ?? 0) > 0)
+    .reduce<RunEvent | null>(
+      (latest, event) => (latest === null || event.sequence > latest.sequence ? event : latest),
+      null,
+    );
+  if (verdict === null || verdict.event.tag !== "REVIEW_PASSED") return [];
+  const byId = new Map(events.map((event) => [event.id, event] as const));
+  const citations = verdict.event.criterionProofCitations ?? [];
+  return (task.criterionProofs ?? []).flatMap((binding, index) => {
+    const targets = new Set(binding.targets.map((target) => `${target.kind}:${target.id}`));
+    const ids = citations.filter((id) => {
+      const cited = byId.get(id);
+      if (cited === undefined) return false;
+      const key =
+        cited.event.tag === "GATE_PASSED"
+          ? `GATE:${cited.event.gateId}`
+          : cited.event.tag === "OPERATION_RESULT" && cited.event.result === "EXECUTED"
+            ? `OPERATION:${cited.event.operationId}`
+            : null;
+      return key !== null && targets.has(key);
+    });
+    return ids.length === 0
+      ? []
+      : [
+          {
+            id: `citation:${verdict.id}:${index}:${binding.acceptanceRef}`,
+            label: `${binding.acceptanceRef} · cited proof events`,
+            value: ids.join(", "),
+          },
+        ];
+  });
+};
+
 const taskStateLabel = (task: SignedTaskDefinition | ExecutionTask): string | null => {
   if (!("state" in task)) return null;
   switch (task.state) {
@@ -68,8 +112,9 @@ const taskStateLabel = (task: SignedTaskDefinition | ExecutionTask): string | nu
   }
 };
 
-const taskDetailSections = (task: SignedTaskDefinition | ExecutionTask) => {
+const taskDetailSections = (task: SignedTaskDefinition | ExecutionTask, events: readonly RunEvent[]) => {
   const proofFacts = criterionProofFacts(task);
+  const citationFacts = criterionCitationFacts(task, events);
   return [
     {
       id: "boundaries",
@@ -106,6 +151,7 @@ const taskDetailSections = (task: SignedTaskDefinition | ExecutionTask) => {
           {proofFacts.length === 0 ? null : (
             <WorkbenchFacts label="Signed criterion proof bindings" items={proofFacts} />
           )}
+          {citationFacts.length === 0 ? null : <WorkbenchFacts label="Cited proof events" items={citationFacts} />}
         </>
       ),
     },
@@ -142,6 +188,7 @@ export const SignoffReview = ({
   tasks,
   tasksPending,
   tasksError,
+  events,
   refreshFailures = 0,
   mutationsDisabled = false,
   reviewNotice,
@@ -168,6 +215,7 @@ export const SignoffReview = ({
   tasks: readonly ExecutionTask[];
   tasksPending: boolean;
   tasksError: unknown;
+  events: readonly RunEvent[];
   refreshFailures?: number;
   mutationsDisabled?: boolean;
   reviewNotice?: ReactNode;
@@ -506,7 +554,7 @@ export const SignoffReview = ({
             ),
           },
         ]
-      : [...taskDetailSections(selectedTask)];
+      : [...taskDetailSections(selectedTask, events)];
   const reviewSections = [
     ...(selectedTask === null &&
     (approvals.some((approval) => approval.id !== selectedApproval?.id) ||
