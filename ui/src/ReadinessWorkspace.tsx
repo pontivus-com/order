@@ -67,7 +67,7 @@ const decodeCanonicalMarkdown = (bytes: Uint8Array): string | null => {
   }
 };
 
-// The typed Run owns the verdict. Project only the governed findings into the
+// The admitted completion owns the verdict. Project only the governed findings into the
 // Findings section; the complete document stays available through its resource.
 const readinessFindingsMarkdown = (markdown: string): string | null => {
   const selected: string[] = [];
@@ -202,13 +202,14 @@ export const ReadinessWorkspace = ({
   const latestRun = stageRuns[0] ?? null;
   const selectedRun =
     material.kind === "STAGE_RUN" ? (stageRuns.find((run) => run.id === material.runId) ?? null) : latestRun;
+  // Direct human acceptance can establish the reviewed artifact without a Run.
+  const latestReviewSelected = material.kind !== "STAGE_RUN" || (selectedRun !== null && selectedRun === latestRun);
+  const humanCompletion =
+    latestReviewSelected && workItem.stage !== "R3"
+      ? humanAcceptedStageCompletion(workItem, "R3", decisions, runEvents, artifacts)
+      : null;
   const completion =
-    selectedRun === null
-      ? null
-      : (admittedStageCompletion(workItem.id, selectedRun, runEvents) ??
-        (selectedRun.id === latestRun?.id && workItem.stage !== "R3"
-          ? humanAcceptedStageCompletion(workItem, "R3", decisions, runEvents, artifacts)
-          : null));
+    humanCompletion ?? (selectedRun === null ? null : admittedStageCompletion(workItem.id, selectedRun, runEvents));
   const matchingArtifacts =
     completion === null
       ? []
@@ -379,8 +380,7 @@ export const ReadinessWorkspace = ({
   // The prospective hash belongs only to the latest R3 attempt at the
   // current sign-off stage. Earlier selected attempts use their exact signed
   // Approval membership, even while a newer package is awaiting sign-off.
-  const currentProspectiveReview =
-    workItem.stage === "AWAITING_SIGNOFF" && selectedRun !== null && selectedRun.id === latestRun?.id;
+  const currentProspectiveReview = workItem.stage === "AWAITING_SIGNOFF" && latestReviewSelected;
   // Before any review has established a verdict, current upstream documents
   // are inspection inputs, not a claim about a reviewed dependency closure.
   const beforeReview = workItem.stage === "R3" && latestRun === null;

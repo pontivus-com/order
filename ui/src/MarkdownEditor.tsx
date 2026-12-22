@@ -217,9 +217,9 @@ export const MarkdownEditor = ({
         setSaveError(null);
         return;
       }
-      // Only this submission's explicit reconciliation can settle custody.
+      // The document owner resolves both explicit custody and lost responses.
       // Unchanged bytes leave the draft dirty and available for deliberate retry.
-      if (settlementRequired && !pendingSave && recoveredSha === sha256) {
+      if (saveError !== null && !pendingSave && recoveredSha === sha256) {
         setLoadedSha256(sha256);
         setLoadedMarkdown(markdown);
         setSubmittedMutation(null);
@@ -228,7 +228,10 @@ export const MarkdownEditor = ({
         setConflicted(sha256 !== submittedMutation.baseSha256 && markdown !== submittedMutation.markdown);
         return;
       }
-      if (settlementRequired) return;
+      if (saveError !== null) {
+        if (!pendingSave && !settlementRequired && recoveredSha === null) setSubmittedMutation(null);
+        return;
+      }
       // A mutation response is not itself a refreshed canonical projection.
       // Keep the exact submitted buffer while the original base is still in
       // flight; any other observed identity is a real post-submit conflict.
@@ -252,6 +255,7 @@ export const MarkdownEditor = ({
     saving,
     sha256,
     submittedMutation,
+    saveError,
     settlementRequired,
     recoveredSha,
     pendingSave,
@@ -337,7 +341,7 @@ export const MarkdownEditor = ({
       // Other failures remain gated by the document owner's pending readback.
       const custodyPending = sourceSettlementDiagnostic(error) !== null;
       if (custodyPending) setSettlementRequired(true);
-      else setSubmittedMutation(null);
+      else if (externalSubmit) setSubmittedMutation(null);
       // Keep the submitted buffer and its exact identity for §34.5 custody so
       // a pending settlement is never relabelled a final document-save failure.
       setSaveError({ message: error instanceof Error ? error.message : String(error), custodyPending });

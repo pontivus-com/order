@@ -94,6 +94,8 @@ export type SubmittedSaveIdentity = Readonly<{
     artifactId: ArtifactRef["id"] | null;
   }>;
   baseSha256: Sha256;
+  markdown: string;
+  sourceMarkdown: string | null;
   writeFence: SettledStageWriteFence | null;
   sourcePath: WorkItem["sourcePath"];
 }>;

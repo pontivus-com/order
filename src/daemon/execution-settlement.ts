@@ -99,25 +99,19 @@ export const appendOperationResultOnce = (
   return appendRunEvent(runtime, runId, payload);
 };
 
-/** Call inside a transaction. Settle every open request on a Run as
- * INTERRUPTED atomically with the caller's retirement/cancellation, including
- * across restart, and never append a second result. */
-export const appendInterruptedResultsForOpenRequests = (runtime: CoordinatorRuntime, runId: RunId): number => {
+export const openOperationRequests = (runtime: CoordinatorRuntime, runId: RunId) => {
   const events = listRunEvents(runtime, runId);
   const settled = new Set(
     events.flatMap((event) => (event.event.tag === "OPERATION_RESULT" ? [event.event.requestEventId] : [])),
   );
-  let count = 0;
-  for (const request of events) {
-    if (request.event.tag !== "OPERATION_REQUESTED" || settled.has(request.id)) continue;
-    appendOperationResultOnce(runtime, runId, interruptedOperationResultFor(request));
-    count += 1;
-  }
-  return count;
+  return events.filter((event) => event.event.tag === "OPERATION_REQUESTED" && !settled.has(event.id));
 };
 
-export const settleOpenOperationRequestsInterrupted = (runtime: CoordinatorRuntime, runId: RunId): number =>
-  withTransaction(runtime.database, () => appendInterruptedResultsForOpenRequests(runtime, runId));
+// Request settlement belongs inside the Run's retirement/cancellation transaction.
+export const appendInterruptedResultsForOpenRequests = (runtime: CoordinatorRuntime, runId: RunId): void => {
+  for (const request of openOperationRequests(runtime, runId))
+    appendOperationResultOnce(runtime, runId, interruptedOperationResultFor(request));
+};
 
 // Called within the task mutation transaction, after the task's state is
 // written. Only immutable signed PLAN bytes may cross the async boundary.
@@ -261,6 +255,7 @@ export const blockOldApprovalAndReturn = (
       taskIds.has(sibling.executionTaskId) &&
       (sibling.status === "RUNNING" || sibling.status === "WAITING_FOR_INPUT")
     ) {
+      appendInterruptedResultsForOpenRequests(runtime, sibling.id);
       updateRun(runtime, sibling.id, {
         ...nextSignedRunSettlement(sibling, { tag: "UPSTREAM_RETURN" }),
         providerSessionId: null,

@@ -1,4 +1,9 @@
-import { applicableOrderSource, mandatoryOrderRuntimeRefs } from "../core/authority-selection.ts";
+import {
+  applicableOrderSource,
+  mandatoryOrderRuntimeRefs,
+  operationMaterialPatterns,
+  type StageAuthorityDeclarations,
+} from "../core/authority-selection.ts";
 
 import { canonicalJson, normalizeRepositoryPath } from "../core/canonical.ts";
 import {
@@ -13,6 +18,7 @@ import {
   type OrderAuthorityCatalog,
   type ProjectManifest,
   type RepositoryPath,
+  type RepositoryPattern,
   type Run,
   type RunEvent,
   type RunEventId,
@@ -44,6 +50,8 @@ import {
   admittedStageCompletion,
   currentLifecycleOutput,
   currentStageConformanceRun,
+  humanAcceptedStageCompletion,
+  latestStageAuthorityDecision,
   readinessRepairReceiptArtifact,
   repairedStageContextHash,
 } from "../core/stage-admission";
@@ -269,11 +277,7 @@ export const stageArtifactAuthorityRefs = (
   artifact: ArtifactRef,
   bytes: Uint8Array,
   includeAllPlanTasks = true,
-): Readonly<{
-  mandatory: readonly AuthorityRef[];
-  explicit: readonly AuthorityRef[];
-  projectOnly: readonly AuthorityRef[];
-}> => {
+): StageAuthorityDeclarations => {
   const role = artifact.role;
   if (role !== "R1" && role !== "R2" && role !== "DESIGN" && role !== "PLAN" && role !== "R3")
     throw new TypeError("authority declarations require a lifecycle output");
@@ -298,14 +302,14 @@ export const stageArtifactAuthorityRefs = (
     : authority.authorityRefs
         .map(([ref]) => ref)
         .filter((ref) => !mandatory.includes(ref) && bodyContainsAuthorityRef(legacyProse, ref));
+  const tasks = role === "PLAN" && includeAllPlanTasks ? parseSignedTaskBlockFromPlan(bytes).tasks : [];
   return {
     mandatory,
-    explicit: [
-      ...explicit,
-      ...(role === "PLAN" && includeAllPlanTasks
-        ? parseSignedTaskBlockFromPlan(bytes).tasks.flatMap((task) => [...task.acceptanceRefs, ...task.authorityRefs])
-        : []),
-    ],
+    explicit: [...explicit, ...tasks.flatMap((task) => [...task.acceptanceRefs, ...task.authorityRefs])],
+    operationPatterns: operationMaterialPatterns(
+      manifest,
+      tasks.flatMap((task) => task.operationIds ?? []),
+    ),
     projectOnly: authorityDispositionOwnerRefs(workItem.schemaId, role, markdown),
   };
 };
@@ -326,6 +330,7 @@ const applicableAuthorityPaths = async (
     }>[];
     concernOnly: readonly RepositoryPath[];
     orderRefs: readonly AuthorityRef[];
+    operationPatterns: readonly RepositoryPattern[];
   }>
 > => {
   const currentV2 = workItem.schemaId.endsWith("-v2");
@@ -417,6 +422,7 @@ const applicableAuthorityPaths = async (
     resolved,
     concernOnly: concernPaths.filter((path) => !resolvedPaths.has(path)),
     orderRefs: refs.orderRefs,
+    operationPatterns: [...new Set(declarations.flatMap((declaration) => declaration.operationPatterns))],
   };
 };
 
@@ -678,57 +684,20 @@ export const humanAcceptedStageArtifact = (
   stage: PreSignoffStage,
 ): ArtifactRef | null => {
   const decisions = loadWorkItemDecisions(runtime.database, workItem.id);
-  const accepted = decisions.findLast(
-    (decision) =>
-      decision.event.tag === "STAGE_DECISION_RECORDED" &&
-      decision.event.owningStage === stage &&
-      decision.event.decision.tag === "ACCEPT",
-  );
-  // A repair receipt is a human decision: the last of an ordinary ACCEPT and a
-  // matching READINESS_REPAIR_RECORDED receipt for this owner wins. The pure
-  // selector still requires exact current bytes, role, null layer/source and
-  // postimage identity; the byte proof below is retained for both paths.
-  const repair = decisions.findLast(
-    (decision) =>
-      decision.event.tag === "READINESS_REPAIR_RECORDED" &&
-      decision.workItemId === workItem.id &&
-      decision.sourceSha256 === workItem.sourceSha256 &&
-      decision.event.owner === stage,
-  );
-  if (repair !== undefined && (accepted === undefined || repair.sequence > accepted.sequence)) {
-    const repaired = readinessRepairReceiptArtifact(workItem, stage, decisions, listArtifacts(runtime, workItem.id));
+  const receipt = latestStageAuthorityDecision(workItem.id, stage, decisions);
+  if (receipt === undefined) return null;
+  const artifacts = listArtifacts(runtime, workItem.id);
+  if (receipt.event.tag === "READINESS_REPAIR_RECORDED") {
+    const repaired = readinessRepairReceiptArtifact(workItem, stage, decisions, artifacts);
     return repaired !== null && currentArtifactBytesMatch(workItem, repaired) ? repaired : null;
   }
-  const receipt = accepted;
-  if (
-    receipt?.event.tag !== "STAGE_DECISION_RECORDED" ||
-    receipt.event.decision.tag !== "ACCEPT" ||
-    receipt.sourceSha256 !== workItem.sourceSha256
-  )
-    return null;
+  if (receipt.event.decision.tag !== "ACCEPT") return null;
   const target = receipt.event.decision.target;
-  let artifactId: ArtifactRefId | null = target.tag === "ARTIFACT" ? target.artifactRefId : null;
-  if (target.tag === "PROPOSAL") {
-    const proposal = getRunEvent(runtime, target.proposalEventId);
-    const disposition = listRunEvents(runtime, proposal.runId).find(
-      (event) =>
-        event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-        event.event.proposalEventId === target.proposalEventId &&
-        event.event.disposition === "ADOPTED",
-    );
-    artifactId =
-      disposition?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" ? disposition.event.adoptedArtifactRefId : null;
-  }
-  if (artifactId === null) return null;
-  const artifact = getArtifact(runtime, artifactId);
-  if (
-    artifact.workItemId !== workItem.id ||
-    artifact.role !== stage ||
-    artifact.authorityLayer !== null ||
-    !currentArtifactBytesMatch(workItem, artifact)
-  )
-    return null;
-  return artifact;
+  const events =
+    target.tag === "PROPOSAL" ? listRunEvents(runtime, getRunEvent(runtime, target.proposalEventId).runId) : [];
+  const completion = humanAcceptedStageCompletion(workItem, stage, decisions, events, artifacts);
+  const artifact = artifacts.find((member) => member.id === completion?.artifactRefIds[0]);
+  return artifact !== undefined && currentArtifactBytesMatch(workItem, artifact) ? artifact : null;
 };
 
 export const currentStageDraftArtifacts = async (
@@ -948,11 +917,14 @@ const resolveStageContextStateWithMemo = async (
   );
 
   if (stage === "PLAN" || stage === "R3") {
-    for (const gate of Object.values(manifest.verification)) {
-      for (const path of await expandRepositoryPatterns(workItem.repositoryRoot, gate.materialRefs)) {
-        artifacts.push(await resolveCurrentArtifact(path, "VERIFICATION_MATERIAL", null));
-      }
+    const paths = new Set<RepositoryPath>();
+    for (const patterns of [
+      ...Object.values(manifest.verification).map((gate) => gate.materialRefs),
+      applicable.operationPatterns,
+    ]) {
+      for (const path of await expandRepositoryPatterns(workItem.repositoryRoot, patterns)) paths.add(path);
     }
+    for (const path of paths) artifacts.push(await resolveCurrentArtifact(path, "VERIFICATION_MATERIAL", null));
   }
 
   artifacts.push(...priorOutputs);

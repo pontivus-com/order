@@ -530,6 +530,12 @@ export const updateRepositoryGitIdentity = async (
 
 const proposedRuntime = (current: CoordinatorRuntime, config: OrderConfigV5): CoordinatorRuntime => {
   const candidate = createCoordinatorRuntime(current.database, current.stateRoot, current.environment, config);
+  // Carry all exclusions across the drained handoff. Even after physical
+  // drain, failed receipt publication can require a true cold restart.
+  candidate.unresolvedOperationCustody = current.unresolvedOperationCustody;
+  for (const [key, owner] of current.operationCustody) {
+    candidate.operationCustody.set(key, owner);
+  }
   candidate.openCodeAccountLoginTerminal = current.openCodeAccountLoginTerminal;
   for (const root of current.repositorySourceAttention)
     if (config.repositoryRoots.includes(root)) candidate.repositorySourceAttention.add(root);

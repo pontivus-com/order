@@ -115,6 +115,7 @@ const cancelRunUnlocked = async (runtime: CoordinatorRuntime, runId: RunId): Pro
   runtime.executionGateAborts.get(run.id)?.abort();
   const active = runtime.activeProviders.get(run.id);
   if (active !== undefined) {
+    active.cancellation.abort();
     await active.server.client.session.interrupt({ sessionID: active.sessionId, resume: false }).catch(() => undefined);
   }
   await stopActiveProvider(runtime, run.id);

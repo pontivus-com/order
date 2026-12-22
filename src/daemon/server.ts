@@ -50,6 +50,7 @@ import {
   WorkItemSourceDiagnosticsSchema,
 } from "../core/contracts.ts";
 import { readOrderConfig } from "../shell/config.ts";
+import { readOperationCustodyKeys } from "../shell/operation-receipts.ts";
 import { processSettlementUnproved } from "../shell/process.ts";
 import { gitVersion } from "../shell/repository.ts";
 import {
@@ -1567,6 +1568,11 @@ export const startOrderDaemon = async (environment: NodeJS.ProcessEnv = process.
     database = openOrderDatabase(stateRoot);
     const initial = createCoordinatorRuntime(database, stateRoot, environment, config);
     requireDurableCoordinatorOwnership(initial);
+    // §21: claimDaemonStateRootCustody already proved predecessor drainage.
+    // Only this cold entry point may adopt old receipts. Keep each key fenced
+    // through durable request settlement, never signal a potentially reused id.
+    initial.unresolvedOperationCustody = true;
+    for (const key of readOperationCustodyKeys(stateRoot)) initial.operationCustody.set(key, null);
     const daemonToken = loadOrCreateDaemonToken(stateRoot);
     owner = createCoordinatorRuntimeOwner(initial);
 

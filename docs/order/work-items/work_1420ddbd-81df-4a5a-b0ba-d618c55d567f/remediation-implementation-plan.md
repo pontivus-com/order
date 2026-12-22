@@ -37,22 +37,33 @@ No work is authorized for any REFUTED item. Adding a second implementation for a
 
 ## 2. T0 — Authority and scope gate (integration coordinator)
 
-**Status: BLOCKED_AUTHORITY.** No other task may write until this gate is resolved and recorded.
+**Local remediation** proceeds by explicit operator direction under §8. The follow-up starts at `134e1d366321220aa2e8834d3be71a2a91ea5bd8` on `release/v0.6.0`. The original allocation in §4 records the first wave. For the follow-up, the material owner also handles human acceptance, the custody owner handles startup and settings handoff, and the stage feedback owner removes the daemon dependency cycle.
 
-- Re-pin HEAD and resolve authorities through `pontivus-order.toml [refs]` and `AGENTS.md`.
-- Do **not** newly sign the pre-extension block. Regenerate the PLAN/`order-tasks` with complete §40 `operationIds` and `criterionProofs` (one resolvable binding per `acceptanceRef`, cumulative AND), then repeat R3 readiness and human sign-off. Owner: `GW-DOC-SPECIFICATION-STANDARD-V2` S8/S9/S10/S12 with stage admission under `GW-DOC-LIFECYCLE-CONTEXT`.
-- Map each of the 17 off-forecast production paths to its governing grant and minimum-change forecast. For any genuinely off-forecast path, establish V4/V5/V6 minimum-same-layer-decomposition proof or record an explicit open prerequisite and stop. Owner: `GW-DOC-CANONICAL-CONTRACTS-V4` §7/§37.7.
-- Apply §37.8: separately govern any execution-control prerequisite before a dependent task relies on it.
-- Decide the recoverable-ownership boundary: whether §21 daemon OWNED plus §40.2 in-process effect-key custody is accepted, or an OS launch fence is required (the latter needs authority and a technical disposition).
-- Decide whether the human-ACCEPT currentness check is admitted under "absent = historical" rather than a new marker field, and whether adding operation `materialRefs` to the prompt projection may change `contextHash` for existing approvals.
+**Governed execution remains BLOCKED_AUTHORITY.** Preserve the historical block. A new execution needs a regenerated PLAN with §40 bindings, fresh R3 and human sign-off under `GW-DOC-SPECIFICATION-STANDARD-V2` S8–S12 and `GW-DOC-LIFECYCLE-CONTEXT`. Resolve execution-control prerequisites separately under `GW-DOC-CANONICAL-CONTRACTS-V4` §37.8. No test, runtime validation or publication authority follows from local remediation.
 
-Acceptance: every confirmed finding has one owner and one path set; every authority gap has a disposition; no signed task mutation; no scope expansion.
+The cumulative production diff from the parent of `b5fbfa70` covers 46 paths including the 21 forecast in T1. The following 25 additional paths explain the work for review under `GW-DOC-CANONICAL-CONTRACTS-V4` §§7 and 37.7. V4/V5/V6 evidence remains outstanding. Human acceptance, document Git, Save and polling behavior require explicit scope in the applicable plan. Directory membership alone cannot admit them as physical decomposition.
+
+| Directory | Additional paths | Reason |
+|---|---|---|
+| `src/core` | `authority-selection.ts` | Select operation inputs from the signed material closure. |
+| `src/core` | `stage-admission.ts`, `workflow-observation.ts` | Resolve current human consent for observation. The latter also owns no-op observer proof. |
+| `src/daemon` | `authority.ts`, `stage-feedback.ts` | Collect selected dependencies and consume the accepted artifact. Read repair evidence through the existing SQLite reader to avoid an authority import cycle. |
+| `src/daemon` | `provider-invocation.ts` | Bind format correction to the original attempt. |
+| `src/daemon` | `server.ts`, `settings.ts` | Adopt exclusions at cold startup and preserve them on runtime replacement. |
+| `src/shell` | `opencode-turn.ts`, `opencode.ts` | Restrict repair turns and await process containment. |
+| `src/shell` | `operation-receipts.ts`, `file-write.ts` | Separate receipt I/O from process management to break the shell import cycle. Identify interrupted temporary writes at their existing file owner. |
+| `ui/src` | `AcceptanceWorkspace.tsx`, `ActivityWorkspace.tsx`, `ProposalReview.tsx`, `ReadinessWorkspace.tsx` | Keep evidence visible during refresh, present admitted decisions and report settled failures. |
+| `ui/src` | `DocumentWorkspace.tsx`, `MarkdownEditor.tsx`, `useWorkItemCommands.ts` | Carry the submitted target through Save and retain the draft during reconciliation. |
+| `ui/src` | `WorkItemWorkspace.tsx`, `useWorkItemObservation.ts`, `query-keys.ts` | Separate retained presentation from current authority and own Save outcomes. |
+| `ui/src` | `WorkItemContext.tsx`, `WorkItemQueue.tsx`, `documentation-git.tsx` | Preserve queue context and counts on refresh and clear obsolete Git errors. |
+
+Historical plans without operation selections keep their gate inputs. Selected operation inputs enter the signed context and can change its hash. Missing evidence requires renewed authority. Human ACCEPT uses the WorkItem decision and its target without a new marker or synthetic RunEvent.
 
 ## 3. Confirmed solution designs
 
 ### T1 — Core admission, freshness and proof decisions (Agent A)
 
-Preserve absence of carriers as the historical marker and run the full §40 grammar for any present carrier, including `[]`, so a newly signed task cannot skip binding completeness. Resolve `manifest.operations[id].materialRefs` for `task.operationIds` through the existing `patternMembers` closure and include them in `currentApprovalMaterialSet`/`currentMaterialFresh` so operation-only dependency drift makes authority stale. Add one pure proof-eligibility selector resolving signed task, exact Approval, candidate identity, producer/reviewer/QA-linked relationships, operation class, current request/outcome, latest-attempt ordering and hash-verified immutable evidence; one pure no-op observer-proof selector requiring desired persistent state with verified evidence ordered after the last mutation attempt. Require criterion citations in `REVIEW_PASSED` schema for extended tasks. Add the `stageAcceptanceIsCurrent` guard to the human-ACCEPT conformance path by reusing the existing owner. Do not re-specify observer rejection; do not add a new marker field or a second decision owner.
+Preserve historical absence and apply §40 to present carriers, including `[]`. Collect selected operation inputs at PLAN and R3 and verify their signed membership so dependency drift makes authority stale. Use the pure proof selectors for exact reviewer and candidate attribution, verified evidence, attempt ordering and no-op observer results. Require criterion citations in `REVIEW_PASSED` for extended tasks. Resolve current WorkItem decisions once in core for both daemon and browser. Retain `stageAcceptanceIsCurrent` for historical RunEvent decisions under `GW-DOC-CANONICAL-CONTRACTS-V4` §11. Do not require a historical provider event for a direct human decision.
 
 ### T2 — Physical process custody (Agent B)
 
@@ -60,7 +71,7 @@ Move `startManagedProcess` inside the drain-covered `try`, or drain explicitly o
 
 ### T3 — Daemon ownership, settlement and integration (integration coordinator)
 
-Make `settleOperationCustodyReceipts` consult live `operationCustody`/drives and drain only receipts with no live owner; never clear a receipt that was not proved drained. Restrict cross-restart receipt settlement to startup/cold recovery (`coordinator.ts`), keeping open-request retirement on ticks. Retain a single committed `OPERATION_RESULT` per admitted request and release the effect key only after physical drain plus that commit. Gate productive `REVIEW_PASSED` and reviewer prompt projection on the T1 decision; require the T1 no-op observer proof before finalizing `TASK_ALREADY_SATISFIED`. Preserve COORDINATOR_INTERRUPTED separation, explicit Cancel fence and daemon authority recheck.
+Use the existing §21 predecessor settlement proof before adopting cold receipts. Never signal a saved numeric group ID. Keep live custody with the invoking drive. Retire abandoned requests with their Run and release the effect key only after physical settlement and the single committed `OPERATION_RESULT`. Gate productive `REVIEW_PASSED` and reviewer prompt projection on the T1 decision. Require the T1 no-op observer proof before finalizing `TASK_ALREADY_SATISFIED`. Preserve COORDINATOR_INTERRUPTED separation, explicit Cancel fence and daemon authority recheck.
 
 ### T4 — Proof and QA settlement consolidation (Agent C)
 

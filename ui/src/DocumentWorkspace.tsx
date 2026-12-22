@@ -10,7 +10,12 @@ import {
 } from "../../src/core/contracts.ts";
 import { admitSignedTaskBlockForSchema, parseSignedTaskBlockFromPlan } from "../../src/core/execution.ts";
 import { artifactDirectEditIsAllowed, artifactReturnOwner } from "../../src/core/lifecycle.ts";
-import { type SettledStageWriteFence, unresolvedStageSaveRequest } from "../../src/core/stage-admission";
+import {
+  type SettledStageWriteFence,
+  stageSaveSettlementRequestId,
+  unresolvedStageSaveRequest,
+} from "../../src/core/stage-admission";
+import { recomposeWorkItemSourceBody } from "../../src/core/work-item-source.ts";
 import type { MaterialPresentationState } from "../../src/core/workflow-observation";
 import {
   DocumentationGitAction,
@@ -83,7 +88,7 @@ const decodeCanonicalMarkdown = (bytes: Uint8Array): string | null => {
 
 // Read directly after the response. An unrelated cache update is only a retry
 // opportunity and cannot stand in for reading this request's target.
-const readSaveTarget = async (submitted: SubmittedSaveIdentity): Promise<Sha256 | null> => {
+const readSaveTarget = async (submitted: SubmittedSaveIdentity, rejected: boolean) => {
   const current = await api.readReconciledWorkItem(
     submitted.projectId,
     submitted.workItemId,
@@ -92,14 +97,16 @@ const readSaveTarget = async (submitted: SubmittedSaveIdentity): Promise<Sha256 
   );
   if (current === null) return null;
   const fence = submitted.writeFence;
+  let completedPostimage: Sha256 | null = null;
   if (fence !== null) {
     const events = await api.listRunEvents(fence.expectedRunId, 0);
     if (unresolvedStageSaveRequest(events) !== null || (events.at(-1)?.sequence ?? 0) < fence.expectedRunEventSequence)
       return null;
     const request = events.find((event) => event.sequence === fence.expectedRunEventSequence + 1);
-    if (request?.event.tag === "STAGE_SAVE_REQUESTED") {
+    if (!rejected && request?.event.tag === "STAGE_SAVE_REQUESTED") {
       const save = request.event;
       if (
+        request.runId !== fence.expectedRunId ||
         save.expectedRunId !== fence.expectedRunId ||
         save.expectedRunEventSequence !== fence.expectedRunEventSequence ||
         save.owningStage !== fence.expectedStage ||
@@ -108,16 +115,38 @@ const readSaveTarget = async (submitted: SubmittedSaveIdentity): Promise<Sha256 
         (save.target.tag === "SOURCE" ? null : save.target.artifactRefId) !== submitted.target.artifactId
       )
         return null;
+      const terminal = events.find((event) => stageSaveSettlementRequestId(event.event) === request.id);
+      if (terminal === undefined) return null;
+      if (terminal.event.tag === "STAGE_SAVE_COMPLETED") completedPostimage = save.postimageSha256;
     }
   }
-  if (submitted.target.artifactId === null) return current.sourceSha256;
-  const matches = (await api.listLifecycleArtifacts(current.id)).filter(
-    (item) =>
-      item.workItemId === current.id &&
-      item.role === submitted.target.role &&
-      item.repositoryPath === submitted.target.path,
-  );
-  return matches.length === 1 ? (matches[0]?.sha256 ?? null) : null;
+  let digest = current.sourceSha256;
+  if (submitted.target.artifactId !== null) {
+    const matches = (await api.listLifecycleArtifacts(current.id)).filter(
+      (item) =>
+        item.workItemId === current.id &&
+        item.role === submitted.target.role &&
+        item.repositoryPath === submitted.target.path,
+    );
+    if (matches.length !== 1 || matches[0] === undefined) return null;
+    digest = matches[0].sha256;
+  }
+  // A lost response can converge on the submitted bytes. A fenced Save also
+  // needs its own completion receipt. Aborted requests never establish success.
+  if (rejected || (fence !== null && completedPostimage === null)) return { digest, recovered: false };
+  if (completedPostimage !== null && completedPostimage !== digest) return null;
+  let text = submitted.markdown;
+  if (submitted.sourceMarkdown !== null) {
+    try {
+      text = recomposeWorkItemSourceBody(submitted.sourceMarkdown, submitted.markdown);
+    } catch {
+      // An invalid body cannot have been admitted even when transport failed.
+      return { digest, recovered: false };
+    }
+  }
+  const hash = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  const postimage = `sha256:${[...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+  return { digest, recovered: digest === postimage && (fence === null || completedPostimage === postimage) };
 };
 
 const useSettledSaveFailureReport = (
@@ -126,6 +155,7 @@ const useSettledSaveFailureReport = (
   onMutationError: ((error: unknown, settled?: boolean, submission?: SubmittedSaveIdentity) => void) | undefined,
   onCustody: ((diagnostic: WorkItemSourceDiagnostic) => void) | undefined,
   reconciled: WorkItemSourceDiagnostic | null,
+  pendingSave: boolean,
 ) => {
   const [pending, setPending] = useState<{ submission: SubmittedSaveIdentity; error: unknown } | null>(null);
   const [recoveredSha, setRecoveredSha] = useState<Sha256 | null>(null);
@@ -133,7 +163,7 @@ const useSettledSaveFailureReport = (
   report.current = onMutationError;
   const active = useRef<SubmittedSaveIdentity | null>(null);
   useEffect(() => {
-    if (pending === null) return;
+    if (pending === null || pendingSave) return;
     const { submission, error } = pending;
     const diagnostic = api.sourceSettlementDiagnostic(error);
     // §32.3 excludes custody diagnostics from scan results. Require the
@@ -152,11 +182,11 @@ const useSettledSaveFailureReport = (
       if (reading || cancelled || active.current !== submission) return;
       reading = true;
       try {
-        const digest = await readSaveTarget(submission);
-        if (cancelled || active.current !== submission || digest === null) return;
+        const result = await readSaveTarget(submission, diagnostic === null && api.isOrderHttpRequestFailure(error));
+        if (cancelled || active.current !== submission || result === null) return;
         active.current = null;
         setPending(null);
-        if (diagnostic !== null) setRecoveredSha(digest);
+        if (diagnostic !== null || result.recovered) setRecoveredSha(result.digest);
         else report.current?.(error, true, submission);
       } catch {
         // Unavailable canonical readback keeps the buffer and classification.
@@ -172,7 +202,16 @@ const useSettledSaveFailureReport = (
       cancelled = true;
       unsubscribe();
     };
-  }, [pending, queryClient, reconciled, workItem.id, workItem.projectId, workItem.repositoryRoot, workItem.sourcePath]);
+  }, [
+    pending,
+    pendingSave,
+    queryClient,
+    reconciled,
+    workItem.id,
+    workItem.projectId,
+    workItem.repositoryRoot,
+    workItem.sourcePath,
+  ]);
 
   const begin = (submission: SubmittedSaveIdentity | null): void => {
     active.current = submission;
@@ -230,7 +269,7 @@ export const SourceDocumentMaterial = ({
   mutationRefreshPending?: boolean;
 }>) => {
   const queryClient = useQueryClient();
-  const save = useSettledSaveFailureReport(queryClient, workItem, onMutationError, onCustody, reconciled);
+  const save = useSettledSaveFailureReport(queryClient, workItem, onMutationError, onCustody, reconciled, pendingSave);
   const [dirty, setDirty] = useState(false);
   const [acceptedSave, setAcceptedSave] = useState(false);
   const acceptedSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -420,6 +459,8 @@ export const SourceDocumentMaterial = ({
                   repositoryRoot: workItem.repositoryRoot,
                   target: { role: "SOURCE", path: workItem.sourcePath, artifactId: null },
                   baseSha256: expectedSha256,
+                  markdown: value,
+                  sourceMarkdown: source.markdown,
                   writeFence: settledWriteFence,
                   sourcePath: workItem.sourcePath,
                 };
@@ -515,7 +556,7 @@ export const LifecycleDocumentMaterial = ({
   mutationRefreshPending?: boolean;
 }>) => {
   const queryClient = useQueryClient();
-  const save = useSettledSaveFailureReport(queryClient, workItem, onMutationError, onCustody, reconciled);
+  const save = useSettledSaveFailureReport(queryClient, workItem, onMutationError, onCustody, reconciled, pendingSave);
   const [dirty, setDirty] = useState(false);
 
   const contentQuery = useQuery({
@@ -681,6 +722,8 @@ export const LifecycleDocumentMaterial = ({
                 artifactId: selectedArtifact.id,
               },
               baseSha256: expectedSha256,
+              markdown: value,
+              sourceMarkdown: null,
               writeFence: settledWriteFence,
               sourcePath: workItem.sourcePath,
             };

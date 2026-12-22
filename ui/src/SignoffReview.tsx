@@ -304,7 +304,7 @@ export const SignoffReview = ({
             ? "Current package observation failed."
             : artifactsError !== null
               ? "Package artifact proof failed."
-              : artifacts.length === 0
+              : artifactsPending || artifacts.length === 0
                 ? "The exact package closure is unavailable."
                 : null;
   const signoff = useMutation({
@@ -483,12 +483,19 @@ export const SignoffReview = ({
           currentness: "Historical package",
         }
       : currentApproval
-        ? {
-            label: "Ready for sign-off",
-            description: "The current readiness result admits this exact package for authorization.",
-            tone: "success" as const,
-            currentness: "Current package",
-          }
+        ? signoffProofMissing === null
+          ? {
+              label: "Ready for sign-off",
+              description: "The current readiness result admits this exact package for authorization.",
+              tone: "success" as const,
+              currentness: "Current package",
+            }
+          : {
+              label: "Sign-off unavailable",
+              description: signoffProofMissing,
+              tone: "warning" as const,
+              currentness: "Unconfirmed package",
+            }
         : approvalCompleted
           ? {
               label: "Approved",

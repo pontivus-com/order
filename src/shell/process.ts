@@ -1,10 +1,8 @@
-import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statfsSync, unlinkSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, realpathSync, statfsSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 
-import { canonicalJson } from "../core/canonical.ts";
-import { EffectKeySchema, type GateId, GateIdSchema, type ProjectManifest } from "../core/contracts.ts";
+import { type GateId, GateIdSchema, type ProjectManifest } from "../core/contracts.ts";
 import { resolveVerificationGate } from "../core/governance.ts";
-import { createRegularFileExclusive, fsyncParent } from "./file-write.ts";
 
 export const processOutputLimitBytes = 64 * 1024 * 1024;
 const terminationGraceMillis = 5_000;
@@ -53,7 +51,7 @@ const unprovedSettlement = (cause: unknown): Error =>
 
 // Negative group signalling requires a group above 1. A target of -1 would
 // broadcast to unrelated processes.
-const validProcessGroupId = (value: unknown): value is number =>
+export const validProcessGroupId = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 1 && value <= 0x7fffffff;
 
 // The child is already launched when its group id fails validation. Settle that
@@ -664,77 +662,6 @@ export const inheritedEnvironmentDisclosureGuard = (
       for (const bytes of evidence) assertBytesUndisclosed(bytes);
     },
   };
-};
-
-// §40.2 cross-restart physical custody. Receipts are owner-only regular files
-// named by the sanitized EffectKey; a group id is persisted only for a launched
-// group and is reclaimed only after drainage.
-const operationCustodyDirectory = (stateRoot: string): string => {
-  const directory = join(resolve(stateRoot), "operation-custody");
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const stat = lstatSync(directory, { throwIfNoEntry: false });
-  if (stat === undefined || !stat.isDirectory() || stat.isSymbolicLink()) {
-    throw new TypeError("operation custody directory must be a real directory");
-  }
-  return directory;
-};
-
-export const writeOperationCustodyReceipt = (stateRoot: string, effectKey: string, processGroupId: number): void => {
-  const key = EffectKeySchema.parse(effectKey);
-  if (!validProcessGroupId(processGroupId)) throw new TypeError("invalid operation custody process-group id");
-  const target = join(operationCustodyDirectory(stateRoot), key);
-  // createRegularFileExclusive links a fully fsynced owner-only regular file
-  // atomically and refuses an existing receipt for the same key.
-  createRegularFileExclusive(target, utf8Encoder.encode(canonicalJson({ effectKey: key, processGroupId })), 0o600);
-};
-
-export const clearOperationCustodyReceipt = (stateRoot: string, effectKey: string): void => {
-  const target = join(operationCustodyDirectory(stateRoot), EffectKeySchema.parse(effectKey));
-  const stat = lstatSync(target, { throwIfNoEntry: false });
-  if (stat === undefined) return;
-  if (!stat.isFile() || stat.isSymbolicLink()) {
-    throw new TypeError("operation custody receipt is not a regular file");
-  }
-  unlinkSync(target);
-  fsyncParent(target);
-};
-
-export const readOperationCustodyReceipts = (
-  stateRoot: string,
-): readonly { effectKey: string; processGroupId: number }[] => {
-  const directory = operationCustodyDirectory(stateRoot);
-  const receipts: { effectKey: string; processGroupId: number }[] = [];
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    const absolute = join(directory, entry.name);
-    const stat = lstatSync(absolute);
-    if (!stat.isFile() || stat.isSymbolicLink()) {
-      throw new TypeError("unsafe operation custody entry");
-    }
-    const effectKey = EffectKeySchema.parse(entry.name);
-    const parsed: unknown = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(readFileSync(absolute))),
-    );
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      throw new TypeError("malformed operation custody receipt");
-    }
-    const record = parsed as Record<string, unknown>;
-    if (record.effectKey !== effectKey || !validProcessGroupId(record.processGroupId)) {
-      throw unprovedSettlement(new TypeError("malformed operation custody receipt"));
-    }
-    receipts.push({ effectKey, processGroupId: record.processGroupId });
-  }
-  return receipts.sort((left, right) =>
-    left.effectKey < right.effectKey ? -1 : left.effectKey > right.effectKey ? 1 : 0,
-  );
-};
-
-export const drainOperationProcessGroup = async (processGroupId: number): Promise<void> => {
-  try {
-    if (!validProcessGroupId(processGroupId)) throw new TypeError("invalid operation custody process-group id");
-    if (processGroupExists(processGroupId)) await terminateProcessGroup(processGroupId, Promise.resolve(0));
-  } catch (error) {
-    throw unprovedSettlement(error);
-  }
 };
 
 export const runOperation = async (

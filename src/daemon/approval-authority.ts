@@ -475,7 +475,11 @@ const expandLifecycleMaterialDependencies = (
             artifact.role === "PLAN" ||
             artifact.role === "R3",
         )
-        .flatMap((artifact) => dependencyClosure(runtime, artifact.id).map((id) => getArtifact(runtime, id))),
+        .flatMap((artifact) => dependencyClosure(runtime, artifact.id).map((id) => getArtifact(runtime, id)))
+        // R3 resolves the complete current gate and operation patterns. A
+        // historical dependency edge cannot restore deleted verification
+        // material or override its freshly observed digest.
+        .filter((artifact) => artifact.role !== "VERIFICATION_MATERIAL"),
     ],
     currentProjectManifestSha256,
     preferredArtifactIds,
@@ -916,31 +920,6 @@ const currentApprovalMaterialSet = async (
     }
   }
 
-  // §40.3/§40.4: an operation-only materialRef drift must make Approval
-  // authority stale. Resolve the signed operation material through the single
-  // pure decision also used by the prompt projection, then inspect the current
-  // working-tree bytes of each member so its present identity enters the
-  // freshness comparison. Historical approvals have no operations and resolve
-  // to an empty set; no new marker field or second decision owner is introduced.
-  const { manifest } = await signedManifestForClosure(runtime, approval, closure);
-  const baselineTree = signedContextUsesV4(signed)
-    ? await enumerateCommittedTree(workItem.repositoryRoot, approval.baselineCommit)
-    : [];
-  const tasks = await canonicalTasksForApproval(runtime, approval);
-  for (const task of tasks) {
-    for (const member of signedOperationMaterialMembers(
-      manifest,
-      task,
-      signed,
-      repositoryPatternMatches,
-      baselineTree,
-    )) {
-      current.push(
-        await inspectCurrentFileArtifact(workItem, member.repositoryPath, member.role, member.authorityLayer),
-      );
-    }
-  }
-
   // Do not combine stale historical dependency rows with the replacement
   // projection. Earliest failed conformance is already the owning return.
   return { material: deduplicateArtifacts(current), staleStage: null };
@@ -1326,6 +1305,13 @@ export const computeSignoffPackage = async (
   const planBytes = await readCommittedFile(workItem.repositoryRoot, baselineCommit, plan.repositoryPath);
   const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
   const taskBlock = await validateTaskDefinitions(workItem, manifest, [plan, r3, ...material], planBytes);
+  // A missing or partially resolved pattern must fail before Approval, even
+  // if its missing files are invisible to the working-tree glob scan.
+  if (taskBlock.tasks.some((task) => task.operationIds?.length)) {
+    const baselineTree = await enumerateCommittedTree(workItem.repositoryRoot, baselineCommit);
+    for (const task of taskBlock.tasks)
+      signedOperationMaterialMembers(manifest, task, material, repositoryPatternMatches, baselineTree);
+  }
   await verifySignoffCriterionAdequacy(
     runtime,
     workItem,

@@ -78,6 +78,11 @@ const verifyRegularTarget = (target: string): Readonly<{ bytes: Uint8Array; mode
   return { bytes: new Uint8Array(readFileSync(target)), mode: stat.mode & 0o777 };
 };
 
+// Only anonymous writes use a PID and a random v4 UUID. Intent staging
+// names carry durable ownership and must never match this predicate.
+export const isAnonymousWriteTemporaryName = (name: string): boolean =>
+  /^\.order-write-[1-9][0-9]*-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/.test(name);
+
 const writeTemporary = (target: string, bytes: Uint8Array, mode: number, intentTemporary?: string): string => {
   const temporary = intentTemporary ?? join(dirname(target), `.order-write-${process.pid}-${crypto.randomUUID()}.tmp`);
   const descriptor = openSync(

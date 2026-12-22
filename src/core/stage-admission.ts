@@ -1181,7 +1181,7 @@ export const stageReturnIsAdmitted = (
   return input.workItem.stage !== "IDEA" && input.workItem.stage !== "COMPLETE";
 };
 
-/** No promotion without an exact, still-current human ACCEPT of the typed
+/** Historical RunEvent encoding. No promotion without an exact, still-current human ACCEPT of the typed
  * outcome proposal. A later draft, question or competing decision invalidates
  * earlier consent; the entitled conformance turn itself does not. */
 export const stageAcceptanceIsCurrent = (events: readonly RunEvent[], completion: StageCompletion): boolean => {
@@ -1716,13 +1716,29 @@ export const readinessRepairIsAdmitted = (
   return true;
 };
 
+// Receipt order, never Run-local sequences, controls current human consent.
+// Returning to this stage or further upstream reopens its reviewed output.
+export const latestStageAuthorityDecision = (
+  workItemId: WorkItem["id"],
+  owner: AdmittedDraftStage,
+  decisions: readonly WorkItemDecision[],
+): WorkItemDecision | undefined =>
+  decisions.findLast((receipt) => {
+    if (receipt.workItemId !== workItemId) return false;
+    const event = receipt.event;
+    if (event.tag === "READINESS_REPAIR_RECORDED") return event.owner === owner;
+    return (
+      event.owningStage === owner ||
+      (event.decision.tag === "RETURN" && stageRank(event.decision.returnTo) <= stageRank(owner))
+    );
+  });
+
 /**
  * Pure selection of the repaired artifact for one owning upstream stage. A
  * READINESS_REPAIR_RECORDED receipt is a human decision (never a provider
  * assertion): it selects its exact postimage bytes, role, null layer and null
  * Order source for its owning stage. The last matching receipt wins. The
- * caller still proves current file bytes and compares its sequence with the
- * last ordinary ACCEPT receipt.
+ * caller still proves current file bytes.
  */
 export const readinessRepairReceiptArtifact = (
   workItem: Pick<WorkItem, "id" | "sourceSha256">,
@@ -1730,31 +1746,20 @@ export const readinessRepairReceiptArtifact = (
   decisions: readonly WorkItemDecision[],
   artifacts: readonly ArtifactRef[],
 ): ArtifactRef | null => {
-  let selected: ArtifactRef | null = null;
-  for (const receipt of decisions) {
-    if (
-      receipt.workItemId !== workItem.id ||
-      receipt.sourceSha256 !== workItem.sourceSha256 ||
-      receipt.event.tag !== "READINESS_REPAIR_RECORDED" ||
-      receipt.event.owner !== owner
-    )
-      continue;
-    const event = receipt.event;
-    const artifact = artifacts.find((member) => member.id === event.artifactRefId);
-    if (
-      artifact === undefined ||
-      artifact.workItemId !== workItem.id ||
-      artifact.role !== owner ||
-      artifact.authorityLayer !== null ||
-      artifact.orderSource !== undefined ||
-      artifact.sha256 !== event.postimageSha256
-    ) {
-      selected = null;
-      continue;
-    }
-    selected = artifact;
-  }
-  return selected;
+  const receipt = latestStageAuthorityDecision(workItem.id, owner, decisions);
+  if (receipt?.event.tag !== "READINESS_REPAIR_RECORDED" || receipt.sourceSha256 !== workItem.sourceSha256) return null;
+  const event = receipt.event;
+  const artifact = artifacts.find((member) => member.id === event.artifactRefId);
+  if (
+    artifact === undefined ||
+    artifact.workItemId !== workItem.id ||
+    artifact.role !== owner ||
+    artifact.authorityLayer !== null ||
+    artifact.orderSource !== undefined ||
+    artifact.sha256 !== event.postimageSha256
+  )
+    return null;
+  return artifact;
 };
 
 /**
@@ -1813,12 +1818,7 @@ export const admittedRepairCompletion = (
   const owner = conformance.event.stage;
   if (owner !== "R1" && owner !== "R2" && owner !== "DESIGN" && owner !== "PLAN") return null;
   // The last human decision for that owner must be this exact repair receipt.
-  const last = decisions.findLast(
-    (receipt) =>
-      receipt.workItemId === workItemId &&
-      ((receipt.event.tag === "READINESS_REPAIR_RECORDED" && receipt.event.owner === owner) ||
-        (receipt.event.tag === "STAGE_DECISION_RECORDED" && receipt.event.owningStage === owner)),
-  );
+  const last = latestStageAuthorityDecision(workItemId, owner, decisions);
   if (last === undefined || last.id !== receiptId) return null;
   const lastEvent = last.event;
   if (lastEvent.tag !== "READINESS_REPAIR_RECORDED") return null;
@@ -1883,41 +1883,19 @@ export const humanAcceptedStageCompletion = (
   events: readonly RunEvent[],
   artifacts: readonly ArtifactRef[],
 ): Extract<RunEventPayload, { tag: "STAGE_COMPLETED" }> | null => {
-  const decision = decisions.findLast(
-    (receipt) =>
-      receipt.workItemId === workItem.id &&
-      receipt.sourceSha256 === workItem.sourceSha256 &&
-      receipt.event.tag === "STAGE_DECISION_RECORDED" &&
-      receipt.event.owningStage === stage &&
-      receipt.event.decision.tag === "ACCEPT",
-  );
+  const decision = latestStageAuthorityDecision(workItem.id, stage, decisions);
   if (
     decision?.event.tag !== "STAGE_DECISION_RECORDED" ||
+    decision.sourceSha256 !== workItem.sourceSha256 ||
     decision.event.decision.tag !== "ACCEPT" ||
     decision.event.decision.completion.stage !== stage
   )
     return null;
   const accepted = decision.event.decision;
-  // Reuse the same currentness owner as provider conformance and proposal
-  // publication: a later draft, question or competing decision invalidates
-  // earlier human consent. No second decision owner or marker field is added.
-  if (!stageAcceptanceIsCurrent(events, accepted.completion)) return null;
   const target = accepted.target;
   let artifactRefId: ArtifactRefId | null = target.tag === "ARTIFACT" ? target.artifactRefId : null;
   if (target.tag === "PROPOSAL") {
-    const proposal = events.find(
-      (event) => event.id === target.proposalEventId && event.event.tag === "ARTIFACT_PROPOSAL_CREATED",
-    );
-    if (proposal?.event.tag !== "ARTIFACT_PROPOSAL_CREATED") return null;
-    const disposition = events.find(
-      (event) =>
-        event.runId === proposal.runId &&
-        event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-        event.event.proposalEventId === proposal.id &&
-        event.event.disposition === "ADOPTED",
-    );
-    artifactRefId =
-      disposition?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" ? disposition.event.adoptedArtifactRefId : null;
+    artifactRefId = publishedHumanProposalArtifact(decision, events);
   }
   if (artifactRefId === null) return null;
   const artifact = artifacts.find((member) => member.id === artifactRefId);
@@ -2479,38 +2457,53 @@ export const stageSaveSettlementRequestId = (payload: RunEventPayload): RunEvent
   return null;
 };
 
+const publishedHumanProposalArtifact = (
+  receipt: WorkItemDecision,
+  events: readonly RunEvent[],
+): ArtifactRefId | null => {
+  if (receipt.event.tag !== "STAGE_DECISION_RECORDED") return null;
+  const decision = receipt.event.decision;
+  if (decision.tag !== "ACCEPT" || decision.target.tag !== "PROPOSAL") return null;
+  const proposalId = decision.target.proposalEventId;
+  const proposal = events.find((event) => event.id === proposalId && event.event.tag === "ARTIFACT_PROPOSAL_CREATED");
+  if (
+    proposal?.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
+    proposal.event.role !== receipt.event.owningStage ||
+    proposal.event.authorityLayer !== null
+  )
+    return null;
+  const request = events.find(
+    (event) =>
+      event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
+      event.runId === proposal.runId &&
+      event.sequence > proposal.sequence &&
+      event.event.proposalEventId === proposalId &&
+      "stageDecisionEventId" in event.event &&
+      event.event.stageDecisionEventId === receipt.id,
+  );
+  if (request === undefined) return null;
+  const disposition = events.find(
+    (event) =>
+      event.runId === request.runId &&
+      event.sequence > request.sequence &&
+      event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+      event.event.proposalEventId === proposalId &&
+      event.event.disposition === "ADOPTED",
+  );
+  return disposition?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" ? disposition.event.adoptedArtifactRefId : null;
+};
+
 export const unsettledHumanStagePublications = (
   decisions: readonly WorkItemDecision[],
   events: readonly RunEvent[],
 ): readonly WorkItemDecision[] =>
-  decisions.filter((receipt) => {
-    if (receipt.event.tag !== "STAGE_DECISION_RECORDED") return false;
-    const decision = receipt.event.decision;
-    if (decision.tag !== "ACCEPT" || decision.target.tag !== "PROPOSAL") return false;
-    const proposalId = decision.target.proposalEventId;
-    const proposal = events.find((event) => event.id === proposalId && event.event.tag === "ARTIFACT_PROPOSAL_CREATED");
-    if (proposal === undefined) return true;
-    const request = events.find(
-      (event) =>
-        event.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
-        event.runId === proposal.runId &&
-        event.sequence > proposal.sequence &&
-        event.event.proposalEventId === proposalId &&
-        "stageDecisionEventId" in event.event &&
-        event.event.stageDecisionEventId === receipt.id,
-    );
-    return (
-      request === undefined ||
-      !events.some(
-        (event) =>
-          event.runId === request.runId &&
-          event.sequence > request.sequence &&
-          event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
-          event.event.proposalEventId === proposalId &&
-          event.event.disposition === "ADOPTED",
-      )
-    );
-  });
+  decisions.filter(
+    (receipt) =>
+      receipt.event.tag === "STAGE_DECISION_RECORDED" &&
+      receipt.event.decision.tag === "ACCEPT" &&
+      receipt.event.decision.target.tag === "PROPOSAL" &&
+      publishedHumanProposalArtifact(receipt, events) === null,
+  );
 
 /** Save custody is retained in the exact WorkItem's Run history. */
 export const unresolvedStageSaveRequest = (events: readonly RunEvent[]): StageSaveRequest | null => {

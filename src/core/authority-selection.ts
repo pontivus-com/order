@@ -7,6 +7,7 @@ import {
   defaultRuleIds,
   type ExecutionTask,
   type GitCommit,
+  type OperationId,
   type OrderAuthorityCatalog,
   type ProjectManifest,
   type RepositoryPath,
@@ -394,6 +395,7 @@ export type StageAuthorityDeclarations = Readonly<{
   mandatory: readonly AuthorityRef[];
   explicit: readonly AuthorityRef[];
   projectOnly: readonly AuthorityRef[];
+  operationPatterns: readonly RepositoryPattern[];
 }>;
 
 export type SignedClosure = Readonly<{
@@ -537,11 +539,19 @@ const signedPatternMembers = (
   });
 };
 
-/** §40.3/§40.4: the single pure resolution of signed operation materialRefs for
- * a task's operationIds through the same immutable baseline pattern closure as
- * gate material. The returned signed VERIFICATION_MATERIAL members are consumed
- * both by the prompt projection and by the daemon freshness owner so an
- * operation-only dependency drift makes Approval authority stale. */
+// PLAN/R3 collection and immutable baseline verification select the same
+// dependencies. Unselected manifest operations contribute no material.
+export const operationMaterialPatterns = (
+  manifest: ProjectManifest,
+  operationIds: readonly OperationId[],
+): readonly RepositoryPattern[] =>
+  operationIds.flatMap((id) => {
+    const operation = manifest.operations[id];
+    if (operation === undefined) throw new TypeError(`unresolved signed operation: ${id}`);
+    return operation.materialRefs;
+  });
+
+/** §40.3: verify the exact baseline members at sign-off and prompt selection. */
 export const signedOperationMaterialMembers = (
   manifest: ProjectManifest,
   task: Pick<ExecutionTask, "operationIds">,
@@ -551,12 +561,8 @@ export const signedOperationMaterialMembers = (
 ): readonly ArtifactRef[] => {
   const ordered = [...signed].sort(comparePromptArtifacts);
   const members: ArtifactRef[] = [];
-  for (const operationId of task.operationIds ?? []) {
-    const operation = manifest.operations[operationId];
-    if (operation === undefined) throw new TypeError(`unresolved signed operation: ${operationId}`);
-    for (const pattern of operation.materialRefs)
-      members.push(...signedPatternMembers(manifest, ordered, baselineTree, matcher, pattern, false));
-  }
+  for (const pattern of operationMaterialPatterns(manifest, task.operationIds ?? []))
+    members.push(...signedPatternMembers(manifest, ordered, baselineTree, matcher, pattern, false));
   return deduplicateArtifactsPreservingOrder(members);
 };
 
@@ -598,8 +604,15 @@ export const selectSignedExecutionPromptMaterial = (input: SignedPromptSelection
       ...authority.extensions.map((rule) => rule.authorityRef),
       ...declarations.flatMap((value) => value.projectOnly),
     ];
+    // Retain the original common gate inputs, including material also used
+    // by operations. Operation-only inputs belong to their selecting tasks.
+    const gatePatterns = Object.values(manifest.verification).flatMap((gate) => gate.materialRefs);
     const common = ordered.filter(
-      (value) => value.id !== closure.r3.id && (value.role !== "GOVERNANCE" || value.authorityLayer === "P1"),
+      (value) =>
+        value.id !== closure.r3.id &&
+        (value.role !== "VERIFICATION_MATERIAL" ||
+          gatePatterns.some((pattern) => matcher(pattern, value.repositoryPath))) &&
+        (value.role !== "GOVERNANCE" || value.authorityLayer === "P1"),
     );
     const patternMembers = (pattern: RepositoryPattern, concern: boolean): readonly ArtifactRef[] =>
       signedPatternMembers(manifest, ordered, baselineTree, matcher, pattern, concern);

@@ -12,6 +12,7 @@ import type {
   WorkItemId,
 } from "../core/contracts.ts";
 import { workItemSchemaCatalog } from "../core/work-item-source.ts";
+import { clearOperationCustodyReceipt } from "../shell/operation-receipts.ts";
 import { loadConfiguredProjects } from "../shell/project.ts";
 import {
   loadCandidateReviewEvents,
@@ -20,14 +21,20 @@ import {
   loadArtifactDependencyEdgesForOwners,
   loadWorkItems,
   loadWorkItemDecisions,
+  withTransaction,
 } from "../shell/sqlite.ts";
 import { saveArtifactContent as writeArtifactContent, recoverArtifactSaveUnlocked } from "./artifact-commands.ts";
 export { createHumanStageDocument } from "./artifact-commands.ts";
 import { stageSaveTargetPath } from "./stage-save.ts";
-import { signOffWorkItem as commitSignOffWorkItem } from "./approval-authority.ts";
+import {
+  approvalClosure,
+  signedManifestForClosure,
+  signOffWorkItem as commitSignOffWorkItem,
+} from "./approval-authority.ts";
 import {
   currentApprovalForWorkItem,
   currentLifecycleArtifacts,
+  getApproval,
   getArtifact,
   getWorkItem,
   humanAcceptedStageArtifact,
@@ -45,7 +52,12 @@ import {
   runHistoryForTask,
   runningTaskById,
 } from "./execution-history.ts";
-import { recoverInterruptedExecutionRun, settleOpenOperationRequestsInterrupted } from "./execution-settlement.ts";
+import {
+  appendInterruptedResultsForOpenRequests,
+  recoverInterruptedExecutionRun,
+  openOperationRequests,
+} from "./execution-settlement.ts";
+import { originalInstructionApprovalId } from "./instruction-binding.ts";
 import { reconcilePendingArtifactProposals } from "./proposal-publication.ts";
 import { settleCandidateVerification } from "./qa-settlement.ts";
 import { listRunEvents, listRuns, stopActiveProvider } from "./run.ts";
@@ -57,7 +69,6 @@ import {
   pendingStageSave,
   requireRuntimeInfrastructureSound,
   rethrowUnprovedInfrastructureFailure,
-  settleOperationCustodyReceipts,
   withWorkItemOperatorMutation,
   withRepositorySaveRecovery,
 } from "./runtime.ts";
@@ -468,45 +479,61 @@ const recoverExactRunningTask = async (
   if (abandoned !== null) {
     if (historicalAnchor(runtime, abandoned) !== null) return null;
     await recoverInterruptedExecutionRun(runtime, abandoned, running.approval, running.task);
+    await reconcileDeferredOperationCustody(runtime);
     running = await runningTaskById(runtime, taskId);
   }
   return running;
 };
 
-// §40.2: draining cross-restart custody receipts is a one-time startup/cold
-// recovery action, not a scheduler-tick action. A runtime settles at most once
-// before it admits competing effects; every later pass only retires open
-// requests from admitted lineage. A live operation's receipt is never drained
-// by a tick (settleOperationCustodyReceipts also refuses to drain a live owner).
-const coldOperationCustodySettled = new WeakSet<CoordinatorRuntime>();
-const settleColdOperationCustody = async (runtime: CoordinatorRuntime): Promise<void> => {
-  if (coldOperationCustodySettled.has(runtime)) return;
-  await settleOperationCustodyReceipts(runtime);
-  coldOperationCustodySettled.add(runtime);
-};
-
-// §40.2/§21: before any competing effect is admitted (including on cold
-// startup), derive outstanding operation custody from admitted RunEvent lineage
-// and retire every open request on an unowned Run as INTERRUPTED. A live drive
-// that owns the effect is left untouched; a terminal Run alone never retires a
-// shared key, so this runs before the recovery/refill scan on every tick.
-const settleOutstandingOperationCustody = async (
-  runtime: CoordinatorRuntime,
-  roots: readonly string[],
-): Promise<void> => {
-  for (const workItem of loadWorkItems(runtime.database)) {
-    if (!roots.includes(workItem.repositoryRoot)) continue;
-    for (const run of listRuns(runtime, workItem.id)) {
-      if (run.executionTaskId === null || runtime.executionDrives.has(run.executionTaskId)) continue;
-      if (
-        runtime.activeProviders.has(run.id) ||
-        runtime.activeProviderDrains.has(run.id) ||
-        runtime.executionGateAborts.has(run.id)
-      )
-        continue;
-      settleOpenOperationRequestsInterrupted(runtime, run.id);
+// §21 has proved physical settlement before startup. Only release a cold
+// receipt once no abandoned request can still own its key. Deferred Runs
+// retain their facts until exact recovery commits the result with retirement.
+const reconcileDeferredOperationCustody = async (runtime: CoordinatorRuntime): Promise<void> => {
+  const releasable = new Set([...runtime.operationCustody].flatMap(([key, owner]) => (owner === null ? [key] : [])));
+  if (!runtime.unresolvedOperationCustody && !releasable.size) return;
+  // Older upstream returns could terminalize a sibling without its result.
+  // Repair only after cold containment, respecting any pending Save fence.
+  if (runtime.unresolvedOperationCustody) {
+    for (const item of loadWorkItems(runtime.database)) {
+      for (const run of listRuns(runtime, item.id)) {
+        if (run.executionTaskId === null || run.status === "RUNNING" || run.status === "WAITING_FOR_INPUT") continue;
+        if (!openOperationRequests(runtime, run.id).length) continue;
+        if (pendingStageSave(runtime, item.id) !== null) return;
+        withTransaction(runtime.database, () => appendInterruptedResultsForOpenRequests(runtime, run.id));
+      }
     }
   }
+  for (const run of loadRunningRuns(runtime.database)) {
+    if (run.executionTaskId === null || runtime.executionDrives.has(run.executionTaskId)) continue;
+    const operationIds = openOperationRequests(runtime, run.id).flatMap(({ event }) =>
+      event.tag === "OPERATION_REQUESTED" && event.operationClass === "MUTATING" ? [event.operationId] : [],
+    );
+    if (!operationIds.length) continue;
+    try {
+      const approvalId = originalInstructionApprovalId(runtime, run);
+      if (approvalId === null) return;
+      const approval = getApproval(runtime, approvalId);
+      const { manifest } = await signedManifestForClosure(runtime, approval, approvalClosure(runtime, approval));
+      for (const id of operationIds) {
+        const declaration = manifest.operations[id];
+        if (declaration === undefined) return;
+        const key = declaration.effectKey;
+        if (key === undefined) continue;
+        releasable.delete(key);
+        if (!runtime.operationCustody.has(key)) runtime.operationCustody.set(key, null);
+      }
+    } catch (error) {
+      rethrowUnprovedInfrastructureFailure(runtime, error);
+      // Missing signed bytes leave the association unproved. Retry after
+      // recovery rather than guessing from a receipt's process group id.
+      return;
+    }
+  }
+  for (const key of releasable) {
+    clearOperationCustodyReceipt(runtime.stateRoot, key);
+    runtime.operationCustody.delete(key);
+  }
+  runtime.unresolvedOperationCustody = false;
 };
 
 // No productive launch here. Already-admitted interrupted work must settle
@@ -537,7 +564,6 @@ export const runCoordinatorTick = async (
   if (runtime.tickActive) throw new TypeError("TICK_ALREADY_ACTIVE");
   runtime.tickActive = true;
   try {
-    await settleColdOperationCustody(runtime);
     await reconcilePendingArtifactProposals(runtime, reconciliationRoots);
     for (const workItem of loadWorkItems(runtime.database)) {
       if (!reconciliationRoots.includes(workItem.repositoryRoot) || runtime.operatorMutations.has(workItem.id))
@@ -584,9 +610,7 @@ export const runCoordinatorTick = async (
       }
     }
     requireRuntimeInfrastructureSound(runtime);
-    // §40.2/§21: settle prior operation custody from admitted lineage first,
-    // before candidate reconciliation, Run retirement or new admission.
-    await settleOutstandingOperationCustody(runtime, reconciliationRoots);
+    await reconcileDeferredOperationCustody(runtime);
     const repositoryRoots = productiveRoots === undefined ? reconciliationRoots : await productiveRoots();
     requireRuntimeInfrastructureSound(runtime);
     // Shutdown has fenced new scheduler-owned work. Do not enter the
@@ -710,7 +734,6 @@ export const recoverInterruptedRuns = async (
   runtime.tickActive = true;
   try {
     requireRuntimeInfrastructureSound(runtime);
-    await settleColdOperationCustody(runtime);
     await reconcilePendingArtifactProposals(runtime, repositoryRoots);
     // Settle lost sessions only on reconciled roots. New admissions remain
     // exclusively owned by the readiness-gated coordinator tick.
@@ -721,6 +744,7 @@ export const recoverInterruptedRuns = async (
       if (repositoryRoots.includes(owner.repositoryRoot)) settleAbandonedStageSession(runtime, run);
     }
     await settleInterruptedExecutionOwners(runtime, repositoryRoots);
+    await reconcileDeferredOperationCustody(runtime);
   } catch (error) {
     rethrowUnprovedInfrastructureFailure(runtime, error);
     throw error;

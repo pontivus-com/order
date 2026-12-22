@@ -19,9 +19,8 @@ import {
   resolveRetainedModelForRun,
 } from "./instruction-binding.ts";
 import { readConfirmedProviderTurnEvidence } from "./provider-invocation.ts";
-import { getArtifact } from "./authority.ts";
 import { getRunEvent, listRunEvents, listRuns } from "./run.ts";
-import { loadWorkItemDecisions } from "../shell/sqlite.ts";
+import { loadArtifact, loadWorkItemDecisions } from "../shell/sqlite.ts";
 import {
   evidenceRefAtPath,
   parseStrictJson,
@@ -250,7 +249,7 @@ export const readStageConformanceFeedback = (
     );
     if (receipt === undefined || receipt.event.tag !== "READINESS_REPAIR_RECORDED")
       throw new TypeError("repair conformance lacks its exact human receipt");
-    const artifact = getArtifact(runtime, receipt.event.artifactRefId);
+    const artifact = loadArtifact(runtime.database, receipt.event.artifactRefId);
     const evidence = repairEvidenceForReceipt(receipt, artifact);
     if (evidence.length === 0 || canonicalJson(evidence) !== canonicalJson(admitted.evidence))
       throw new TypeError("repair conformance lacks its exact repair evidence");

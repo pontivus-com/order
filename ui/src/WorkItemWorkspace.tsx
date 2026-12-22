@@ -676,18 +676,18 @@ export const WorkItemWorkspace = ({
   // package/authority identity replacement.
   const staleAuthorityIdentity =
     workItem.stage === "AWAITING_SIGNOFF"
-      ? selectedApproval !== null
-        ? `approval:${selectedApproval.id}`
-        : `package:${packageHash ?? "current"}`
+      ? `package:${workItem.id}:${signoffPackageQuery.data?.packageHash ?? "current"}`
       : `authority:${workItem.id}:${authorityIdentity ?? "none"}`;
   const [latchedStaleAuthority, setLatchedStaleAuthority] = useState<{
     identity: string;
     owner: NonNullable<typeof authorityStaleOwner>;
   } | null>(null);
+  const authorityConfirmed = authorityCurrentnessQuery.isSuccess && !authorityCurrentnessQuery.isPlaceholderData;
+  const packageClosureConfirmed = prospectiveArtifactsQuery.isSuccess && !prospectiveArtifactsQuery.isPlaceholderData;
   const authoritativeRecovery =
     workItem.stage === "AWAITING_SIGNOFF"
-      ? signoffPackageQuery.isSuccess && observedPackageError === null
-      : authorityCurrentnessQuery.isSuccess;
+      ? signoffPackageQuery.isSuccess && packageClosureConfirmed
+      : authorityConfirmed;
   const latchedStaleOwner =
     latchedStaleAuthority !== null && latchedStaleAuthority.identity === staleAuthorityIdentity
       ? latchedStaleAuthority.owner
@@ -711,7 +711,7 @@ export const WorkItemWorkspace = ({
   // A linked session replacement is normal productive handoff, not a current
   // failure. The daemon admits the successor internally; observations only
   // continue to report processing while that converges.
-  const authorityReady = !authorityRequired || authorityCurrentnessQuery.isSuccess || stageContinuationRequired;
+  const authorityReady = !authorityRequired || authorityConfirmed || stageContinuationRequired;
   const authorityRecoveryReady = authorityReady || effectiveStaleOwner !== null;
   const authorityObservationFailed =
     authorityRequired &&
@@ -2503,9 +2503,7 @@ export const WorkItemWorkspace = ({
                   currentApprovalQuery.isPending) ||
                 (selectedApproval !== null
                   ? selectedApprovalArtifactsQuery.data === undefined && selectedApprovalArtifactsQuery.isPending
-                  : packageHash !== null &&
-                    prospectiveArtifactsQuery.data === undefined &&
-                    prospectiveArtifactsQuery.isPending)
+                  : packageHash !== null && !packageClosureConfirmed && !prospectiveArtifactsQuery.isError)
               }
               artifactsError={
                 approvalsQuery.error ??

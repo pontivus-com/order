@@ -52,13 +52,8 @@ import {
   productiveInvocationFailureClassification,
   stopOpenCodeServer,
 } from "../shell/opencode";
-import {
-  clearOperationCustodyReceipt,
-  type OperationDisclosureGuard,
-  type ProcessResult,
-  runOperation,
-  writeOperationCustodyReceipt,
-} from "../shell/process.ts";
+import { clearOperationCustodyReceipt, writeOperationCustodyReceipt } from "../shell/operation-receipts.ts";
+import { type OperationDisclosureGuard, type ProcessResult, runOperation } from "../shell/process.ts";
 import { admitProductiveOpenCode } from "../shell/opencode.ts";
 import {
   type ProviderOutputProjection,
@@ -82,6 +77,7 @@ import { candidateForRun, loadCandidateCapture, publishCandidate, workspaceForRu
 import { priorSemanticRepairClassifications } from "./execution-history.ts";
 import {
   appendOperationResultOnce,
+  openOperationRequests,
   completeExecutionAggregate,
   drainRetiredExecutionEffects,
   settleExecutionRunFailure,
@@ -246,12 +242,7 @@ type MutatingControlOutcome = Readonly<
   | { tag: "REFUSE"; detail: string }
   | { tag: "NONE" }
   | { tag: "CHECKPOINT"; gateId: GateId }
-  | {
-      tag: "OPERATION";
-      operationId: OperationId;
-      operationClass: OperationClassification;
-      request: OperationRequestedPayload;
-    }
+  | { tag: "OPERATION" }
   | { tag: "BLOCK" }
   | { tag: "NO_OP" }
 >;
@@ -316,11 +307,7 @@ const admitOperationAdmissionIsCurrent = (
     throw new TypeError("signed operation request workspace scope changed");
   // Sequence guard: at most one unresulted request may exist on the Run, and a
   // new request may not be admitted while a prior one is still open.
-  const events = listRunEvents(runtime, run.id);
-  const settled = new Set(
-    events.flatMap((event) => (event.event.tag === "OPERATION_RESULT" ? [event.event.requestEventId] : [])),
-  );
-  if (events.some((event) => event.event.tag === "OPERATION_REQUESTED" && !settled.has(event.id)))
+  if (openOperationRequests(runtime, run.id).length > 0)
     throw new TypeError("another signed operation request is still open on this Run");
 };
 
@@ -470,8 +457,9 @@ const executeAdmittedOperation = async (
   requestEvent: RunEvent,
   workspace: string,
   candidate: RunEvent | null,
-  signal: AbortSignal | undefined,
+  active: ActiveProvider,
 ): Promise<RunEvent> => {
+  const signal = active.cancellation.signal;
   const operation = operations.operationById.get(request.operationId);
   if (operation === undefined) {
     return commitOperationResult(runtime, run, requestEvent, {
@@ -530,6 +518,10 @@ const executeAdmittedOperation = async (
       // §14: a MUTATING operation runs in the exact Run workspace. A command
       // failure is an observation, never a blind replay.
       const invoke = async (): Promise<OperationOutcome> => {
+        // Cancel or upstream return may have retired this Run during the
+        // observer. Recheck at the last synchronous boundary before launch.
+        assertExecutionTransportOwner(runtime, run, approval.id, active);
+        signal.throwIfAborted();
         const launched = await runOperation(
           {
             argv: operation.argv,
@@ -611,45 +603,28 @@ const executeAdmittedOperation = async (
 
   const effectKey = operation.effectKey;
   if (effectKey !== undefined) {
-    const competing = operationCustodyOwner(runtime, effectKey)?.requestEventId ?? null;
-    try {
-      // Retain custody until the invocation has drained and its single result
-      // is committed; a terminal Run alone never retires the key.
-      return await withOperationCustody(
-        runtime,
-        effectKey,
-        { runId: run.id, requestEventId: requestEvent.id },
-        async () => {
-          const outcome = await computeOutcome();
-          // Commit inside the custody scope: the key is retired only after the
-          // one result is admitted. The on-disk receipt is cleared only after
-          // that commit and a positively proved group drain; an unproved
-          // settlement leaves it on disk for cold-recovery drain.
-          const resultEvent = commitOperationResult(runtime, run, requestEvent, outcome);
-          if (receiptPublished && drained) clearOperationCustodyReceipt(runtime.stateRoot, effectKey);
-          releaseEligible = !invoked || (receiptPublished && drained);
-          return resultEvent;
-        },
-        // An unproved drain or a failed commit keeps the effect key excluded
-        // in-process, so no successor can reach physical launch before cold
-        // recovery proves drain.
-        () => releaseEligible,
-      );
-    } catch (error) {
-      if (!(error instanceof TypeError && error.message === "OPERATION_EFFECT_IN_PROGRESS")) throw error;
-      if (competing === null)
-        return commitOperationResult(runtime, run, requestEvent, {
-          tag: "NOT_EXECUTED",
-          reason: "PRECONDITION",
-          evidence: [],
-        });
-      return commitOperationResult(runtime, run, requestEvent, {
-        tag: "NOT_EXECUTED",
-        reason: "CONFLICT",
-        competingRequestEventId: competing,
-        evidence: [],
-      });
-    }
+    // No yield between request commit and acquisition. Conflicts have
+    // already been settled inside the request transaction.
+    return withOperationCustody(
+      runtime,
+      effectKey,
+      { runId: run.id, requestEventId: requestEvent.id },
+      async () => {
+        const outcome = await computeOutcome();
+        // Commit inside the custody scope: the key is retired only after the
+        // one result is admitted. The on-disk receipt is cleared only after
+        // that commit and a positively proved group drain; an unproved
+        // settlement leaves it on disk for cold-recovery drain.
+        const resultEvent = commitOperationResult(runtime, run, requestEvent, outcome);
+        if (receiptPublished && drained) clearOperationCustodyReceipt(runtime.stateRoot, effectKey);
+        releaseEligible = !invoked || (receiptPublished && drained);
+        return resultEvent;
+      },
+      // An unproved drain or a failed commit keeps the effect key excluded
+      // in-process, so no successor can reach physical launch before cold
+      // recovery proves drain.
+      () => releaseEligible,
+    );
   }
   const outcome = await computeOutcome();
   return commitOperationResult(runtime, run, requestEvent, outcome);
@@ -793,14 +768,7 @@ const admitMutatingControl = (
     return { tag: "REFUSE", detail: error instanceof Error ? error.message : String(error) };
   }
   if (operation.tag === "REFUSE") return { tag: "REFUSE", detail: operation.detail };
-  if (operation.tag === "OPERATION") {
-    return {
-      tag: "OPERATION",
-      operationId: operation.operationId,
-      operationClass: operation.operationClass,
-      request: operation.request,
-    };
-  }
+  if (operation.tag === "OPERATION") return { tag: "OPERATION" };
   const blocks = payloads.filter((payload) => payload.tag === "STAGE_BLOCKED");
   const noOps = payloads.filter((payload) => payload.tag === "TASK_ALREADY_SATISFIED");
   if (blocks.length === 1) return { tag: "BLOCK" };
@@ -814,15 +782,7 @@ const admitMutatingControl = (
 };
 
 type ReviewerControlOutcome = Readonly<
-  | { tag: "REFUSE"; detail: string }
-  | {
-      tag: "OPERATION";
-      operationId: OperationId;
-      operationClass: OperationClassification;
-      request: OperationRequestedPayload;
-    }
-  | { tag: "FAIL" }
-  | { tag: "PASS" }
+  { tag: "REFUSE"; detail: string } | { tag: "OPERATION" } | { tag: "FAIL" } | { tag: "PASS" }
 >;
 
 /**
@@ -865,12 +825,7 @@ const admitReviewerControl = (
   if (operation.tag === "OPERATION") {
     if (payloads.some((payload) => payload.tag === "REVIEW_PASSED" || payload.tag === "REVIEW_FAILED"))
       return { tag: "REFUSE", detail: "REVIEWER cannot combine an operation request with a verdict" };
-    return {
-      tag: "OPERATION",
-      operationId: operation.operationId,
-      operationClass: operation.operationClass,
-      request: operation.request,
-    };
+    return { tag: "OPERATION" };
   }
   if (!reviewerProviderTurnIsAdmitted(payloads, submitted)) {
     return { tag: "REFUSE", detail: "REVIEWER batch is not an admitted verdict set" };
@@ -897,6 +852,7 @@ const persistExecutionProviderEvents = (
   approval: Approval,
   payloads: readonly RunEventPayload[],
   confirmTurn: () => readonly EvidenceRef[],
+  operations: OperationAdmission,
 ): readonly RunEvent[] | null =>
   withTransaction(runtime.database, () => {
     if (!runAcceptsFinalization(runtime, run.id, approval.id)) return null;
@@ -905,8 +861,57 @@ const persistExecutionProviderEvents = (
       throw new TypeError(`execution Run cannot accept provider result from status ${current.status}`);
     }
     confirmTurn();
-    return persistProviderEvents(runtime, current, payloads);
+    const events = persistProviderEvents(runtime, current, payloads);
+    const request = events.find((event) => event.event.tag === "OPERATION_REQUESTED");
+    if (request?.event.tag !== "OPERATION_REQUESTED") return events;
+    const key = operations.operationById.get(request.event.operationId)?.effectKey;
+    if (key === undefined) return events;
+    const owner = operationCustodyOwner(runtime, key);
+    if (owner === undefined) return events;
+    // The losing request and its one refusal must survive a crash together.
+    const refusal = operationResultPayload(
+      request,
+      owner === null
+        ? { tag: "NOT_EXECUTED", reason: "PRECONDITION", evidence: [] }
+        : { tag: "NOT_EXECUTED", reason: "CONFLICT", competingRequestEventId: owner.requestEventId, evidence: [] },
+    );
+    return [...events, appendOperationResultOnce(runtime, run.id, refusal)];
   });
+
+const executeOperationTurn = async (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  task: ExecutionTask,
+  approval: Approval,
+  workspace: string,
+  active: ActiveProvider,
+  operations: OperationAdmission,
+  payloads: readonly RunEventPayload[],
+  confirmTurn: () => readonly EvidenceRef[],
+  candidate: RunEvent | null,
+): Promise<readonly [RunEvent, RunEvent] | null> => {
+  admitOperationAdmissionIsCurrent(runtime, run, task, approval, workspace);
+  const persisted = persistExecutionProviderEvents(runtime, run, approval, payloads, confirmTurn, operations);
+  if (persisted === null) return null;
+  const request = persisted.find((event) => event.event.tag === "OPERATION_REQUESTED");
+  if (request?.event.tag !== "OPERATION_REQUESTED")
+    throw new TypeError("admitted OPERATION_REQUESTED was not persisted");
+  const result =
+    persisted.find((event) => event.event.tag === "OPERATION_RESULT") ??
+    (await executeAdmittedOperation(
+      runtime,
+      run,
+      approval,
+      operations,
+      request.event,
+      request,
+      workspace,
+      candidate,
+      active,
+    ));
+  return [request, result];
+};
+
 export const startProviderForExecutionRun = async (
   runtime: CoordinatorRuntime,
   run: Run,
@@ -1181,25 +1186,20 @@ export const executeMutatingRun = async (
         return;
       }
       if (outcome.tag === "OPERATION") {
-        // §40.3: recheck ownership/scope under the coordinator guard before the
-        // request is persisted, then execute once and commit its one result.
-        admitOperationAdmissionIsCurrent(runtime, run, task, approval, workspace);
-        const persisted = persistExecutionProviderEvents(runtime, run, approval, payloads, confirmTurn);
-        if (persisted === null) return;
-        const requestEvent = persisted.find((event) => event.event.tag === "OPERATION_REQUESTED");
-        if (requestEvent === undefined || requestEvent.event.tag !== "OPERATION_REQUESTED")
-          throw new TypeError("admitted OPERATION_REQUESTED was not persisted");
-        const resultEvent = await executeAdmittedOperation(
+        const turn = await executeOperationTurn(
           runtime,
           run,
+          task,
           approval,
-          operations,
-          outcome.request,
-          requestEvent,
           workspace,
+          active,
+          operations,
+          payloads,
+          confirmTurn,
           null,
-          active.cancellation.signal,
         );
+        if (turn === null) return;
+        const [, resultEvent] = turn;
         triggeringEvent = resultEvent;
         prompt = [
           "Coordinator operation result:",
@@ -1229,7 +1229,7 @@ export const executeMutatingRun = async (
         break;
       }
       assertExecutionTransportOwner(runtime, run, approval.id, active);
-      const accepted = persistExecutionProviderEvents(runtime, run, approval, payloads, confirmTurn);
+      const accepted = persistExecutionProviderEvents(runtime, run, approval, payloads, confirmTurn, operations);
       if (accepted === null) return;
       if (outcome.tag === "NONE") break;
 
@@ -1713,25 +1713,20 @@ export const executeReviewerRun = async (
         return;
       }
       if (outcome.tag === "OPERATION") {
-        // §40.3: recheck ownership/scope before persistence, execute once and
-        // continue this same Run/session with the result and its evidence.
-        admitOperationAdmissionIsCurrent(runtime, run, task, approval, workspace);
-        const persisted = persistExecutionProviderEvents(runtime, run, approval, payloads, confirmReviewTurn);
-        if (persisted === null) return;
-        const requestEvent = persisted.find((event) => event.event.tag === "OPERATION_REQUESTED");
-        if (requestEvent === undefined || requestEvent.event.tag !== "OPERATION_REQUESTED")
-          throw new TypeError("admitted OPERATION_REQUESTED was not persisted");
-        const resultEvent = await executeAdmittedOperation(
+        const turn = await executeOperationTurn(
           runtime,
           run,
+          task,
           approval,
-          operations,
-          outcome.request,
-          requestEvent,
           workspace,
+          active,
+          operations,
+          payloads,
+          confirmReviewTurn,
           candidateEvent,
-          active.cancellation.signal,
         );
+        if (turn === null) return;
+        const [requestEvent, resultEvent] = turn;
         triggeringEvent = resultEvent;
         offeredEvents.push(requestEvent, resultEvent);
         operationResultText = [

@@ -18,12 +18,7 @@ import {
 import type { AdmittedDraftStage } from "../core/stage-admission";
 import { deriveProposalDecision, unresolvedStageSaveRequest } from "../core/stage-admission";
 import type { OpenCodeProviderProcess, OpenCodeServer } from "../shell/opencode.ts";
-import {
-  clearOperationCustodyReceipt,
-  drainOperationProcessGroup,
-  processSettlementUnproved,
-  readOperationCustodyReceipts,
-} from "../shell/process.ts";
+import { processSettlementUnproved } from "../shell/process.ts";
 import {
   loadArtifact,
   loadRunEvents,
@@ -77,8 +72,11 @@ export type CoordinatorRuntime = {
   // signed effectKey. Durable active/retired ownership is derived from admitted
   // OPERATION_REQUESTED/OPERATION_RESULT lineage, never cached here; this map
   // only fences concurrent in-process drives until physical drain and result
-  // commit. A null entry excludes a cold receipt without inventing a RunEvent.
+  // commit. A null entry excludes a cold key pending request settlement.
   readonly operationCustody: Map<EffectKey, OperationCustodyOwner | null>;
+  // A crash can precede receipt publication. Until every deferred mutation
+  // has a known signed key (or none), shared invocations cannot start.
+  unresolvedOperationCustody: boolean;
   readonly operatorMutations: Set<WorkItemId>;
   // Exact transient path claims; "." is a repository-wide effect boundary.
   // Durable unresolved proposal ownership is derived from RunEvents, never cached here.
@@ -114,6 +112,7 @@ export const createCoordinatorRuntime = (
   executionDrives: new Map(),
   executionGateAborts: new Map(),
   operationCustody: new Map(),
+  unresolvedOperationCustody: false,
   operatorMutations: new Set(),
   repositoryPathMutations: new Map(),
   repositorySourceEffects: new Set(),
@@ -421,11 +420,14 @@ export const withWorkItemOperatorMutationSync = <T>(
   }
 };
 
-/** §40.2: the exact in-process owner of a signed shared effect, if any. */
+/** §40.2: only undefined is free. A cold exclusion has no live request to cite. */
 export const operationCustodyOwner = (
   runtime: CoordinatorRuntime,
   effectKey: EffectKey,
-): OperationCustodyOwner | null => runtime.operationCustody.get(effectKey) ?? null;
+): OperationCustodyOwner | null | undefined => {
+  const owner = runtime.operationCustody.get(effectKey);
+  return owner === undefined && runtime.unresolvedOperationCustody ? null : owner;
+};
 
 /** §40.2: acquire before yielding. Keep the actual admitted request excluded
  * until its caller proves physical settlement and commits its single result.
@@ -439,32 +441,11 @@ export const withOperationCustody = async <T>(
 ): Promise<T> => {
   requireRuntimeInfrastructureSound(runtime);
   if (runtime.schedulerStopped) throw new TypeError("SCHEDULER_STOPPED");
-  if (runtime.operationCustody.has(effectKey)) throw new TypeError("OPERATION_EFFECT_IN_PROGRESS");
+  if (operationCustodyOwner(runtime, effectKey) !== undefined) throw new TypeError("OPERATION_EFFECT_IN_PROGRESS");
   runtime.operationCustody.set(effectKey, owner);
   try {
     return await operation();
   } finally {
     if (releaseEligible()) runtime.operationCustody.delete(effectKey);
-  }
-};
-
-/** §40.2 cross-restart custody: drain only process groups left by a prior
- * daemon that have NO live owner, clear only proved-drained receipts, and keep
- * an in-process exclusion for every key whose group could not be proved
- * drained. A real admitted owner (held by an in-process drive through
- * withOperationCustody) owns its receipt for the whole invocation, so its group
- * is never drained here. Fence orphan receipts before the first await.
- * An unproved drain aborts recovery with the receipt and exclusion intact. */
-export const settleOperationCustodyReceipts = async (runtime: CoordinatorRuntime): Promise<void> => {
-  const receipts = readOperationCustodyReceipts(runtime.stateRoot);
-  for (const { effectKey } of receipts) {
-    if (!runtime.operationCustody.has(effectKey)) runtime.operationCustody.set(effectKey, null);
-  }
-  for (const receipt of receipts) {
-    if (runtime.operationCustody.get(receipt.effectKey) !== null) continue;
-    await drainOperationProcessGroup(receipt.processGroupId);
-    if (runtime.operationCustody.get(receipt.effectKey) !== null) continue;
-    clearOperationCustodyReceipt(runtime.stateRoot, receipt.effectKey);
-    runtime.operationCustody.delete(receipt.effectKey);
   }
 };
