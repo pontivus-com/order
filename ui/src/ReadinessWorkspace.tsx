@@ -11,12 +11,14 @@ import {
   type RunEvent,
   type Sha256,
   type WorkItem,
+  type WorkItemDecision,
   type WorkStage,
 } from "../../src/core/contracts.ts";
 import {
   admittedReadinessRepairProposal,
   admittedReadinessReturnTarget,
   admittedStageCompletion,
+  humanAcceptedStageCompletion,
   type StageRunInteraction,
 } from "../../src/core/stage-admission";
 import type { CurrentAttentionTag, MaterialPresentationState } from "../../src/core/workflow-observation";
@@ -123,6 +125,7 @@ export const ReadinessWorkspace = ({
   reachedStages,
   runs,
   runEvents,
+  decisions,
   artifacts,
   currentLifecycleArtifacts,
   currentArtifactRefId,
@@ -156,6 +159,7 @@ export const ReadinessWorkspace = ({
   reachedStages: ReadonlySet<WorkStage>;
   runs: readonly Run[];
   runEvents: readonly RunEvent[];
+  decisions: readonly WorkItemDecision[];
   artifacts: readonly ArtifactRef[];
   currentLifecycleArtifacts: readonly ArtifactRef[];
   currentArtifactRefId: ArtifactRef["id"] | null;
@@ -197,7 +201,13 @@ export const ReadinessWorkspace = ({
   const latestRun = stageRuns[0] ?? null;
   const selectedRun =
     material.kind === "STAGE_RUN" ? (stageRuns.find((run) => run.id === material.runId) ?? null) : latestRun;
-  const completion = selectedRun === null ? null : admittedStageCompletion(workItem.id, selectedRun, runEvents);
+  const completion =
+    selectedRun === null
+      ? null
+      : (admittedStageCompletion(workItem.id, selectedRun, runEvents) ??
+        (selectedRun.id === latestRun?.id && workItem.stage !== "R3"
+          ? humanAcceptedStageCompletion(workItem, "R3", decisions, runEvents, artifacts)
+          : null));
   const matchingArtifacts =
     completion === null
       ? []

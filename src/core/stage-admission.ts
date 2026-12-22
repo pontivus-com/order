@@ -1868,6 +1868,69 @@ export const admittedStageCompletion = (
       : null;
   return completion.event;
 };
+
+/**
+ * The human ACCEPT decision itself selects the exact reviewed lifecycle output
+ * as that stage's completion. The human-directed authoring path records the
+ * decision on the WorkItem rather than fabricating STAGE_COMPLETED or
+ * CONFORMANCE_PASSED RunEvents. This selector shares the same completion shape
+ * and artifact identity proof with provider conformance without binding bytes.
+ */
+export const humanAcceptedStageCompletion = (
+  workItem: Pick<WorkItem, "id" | "sourceSha256">,
+  stage: AdmittedDraftStage,
+  decisions: readonly WorkItemDecision[],
+  events: readonly RunEvent[],
+  artifacts: readonly ArtifactRef[],
+): Extract<RunEventPayload, { tag: "STAGE_COMPLETED" }> | null => {
+  const decision = decisions.findLast(
+    (receipt) =>
+      receipt.workItemId === workItem.id &&
+      receipt.sourceSha256 === workItem.sourceSha256 &&
+      receipt.event.tag === "STAGE_DECISION_RECORDED" &&
+      receipt.event.owningStage === stage &&
+      receipt.event.decision.tag === "ACCEPT",
+  );
+  if (
+    decision?.event.tag !== "STAGE_DECISION_RECORDED" ||
+    decision.event.decision.tag !== "ACCEPT" ||
+    decision.event.decision.completion.stage !== stage
+  )
+    return null;
+  const accepted = decision.event.decision;
+  const target = accepted.target;
+  let artifactRefId: ArtifactRefId | null = target.tag === "ARTIFACT" ? target.artifactRefId : null;
+  if (target.tag === "PROPOSAL") {
+    const proposal = events.find(
+      (event) => event.id === target.proposalEventId && event.event.tag === "ARTIFACT_PROPOSAL_CREATED",
+    );
+    if (proposal?.event.tag !== "ARTIFACT_PROPOSAL_CREATED") return null;
+    const disposition = events.find(
+      (event) =>
+        event.runId === proposal.runId &&
+        event.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" &&
+        event.event.proposalEventId === proposal.id &&
+        event.event.disposition === "ADOPTED",
+    );
+    artifactRefId =
+      disposition?.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" ? disposition.event.adoptedArtifactRefId : null;
+  }
+  if (artifactRefId === null) return null;
+  const artifact = artifacts.find((member) => member.id === artifactRefId);
+  if (
+    artifact === undefined ||
+    artifact.workItemId !== workItem.id ||
+    artifact.role !== stage ||
+    artifact.authorityLayer !== null ||
+    artifact.orderSource !== undefined
+  )
+    return null;
+  return Object.freeze({
+    tag: "STAGE_COMPLETED" as const,
+    completion: accepted.completion,
+    artifactRefIds: [artifactRefId],
+  });
+};
 /** A committed promotion names its conformance owner even when retained aliases
  * have later attempt numbers. Re-entry leaves the new stage attempt in control. */
 export const currentStageConformanceRun = (

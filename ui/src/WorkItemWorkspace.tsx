@@ -52,6 +52,12 @@ import {
   reachStateForStage,
 } from "../../src/core/workflow-observation";
 import * as api from "./http.ts";
+import {
+  DocumentationGitAction,
+  DocumentationGitReview,
+  repositoryPathForGit,
+  useDocumentationGitProjection,
+} from "./documentation-git.tsx";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchAttention } from "./primitives/WorkbenchAttention.tsx";
 import { WorkbenchConfirmation } from "./primitives/WorkbenchConfirmation.tsx";
@@ -218,6 +224,7 @@ export const WorkItemWorkspace = ({
   const mutationConflictWorkItemUpdatedAt = useRef<number | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const priorWorkItemStage = useRef<WorkItem["stage"]>(workItem.stage);
+  const documentationGit = useDocumentationGitProjection(workItem, dirty, repositoryPathForGit(workItem, null));
 
   const {
     runsQuery,
@@ -1009,7 +1016,14 @@ export const WorkItemWorkspace = ({
       current,
       reach,
       materialCurrentnessForStage(currentness, owner),
-      artifactHasCurrentStageConformance(artifact, runs, allRunEvents),
+      artifactHasCurrentStageConformance(
+        artifact,
+        runs,
+        allRunEvents,
+        decisions,
+        inspectionArtifacts,
+        workItem.sourceSha256,
+      ),
       signedArtifactIds.has(artifact.id) && reach !== "UNREACHED",
     );
   };
@@ -1863,6 +1877,7 @@ export const WorkItemWorkspace = ({
     semanticWorkItemKind === undefined
       ? "Work item"
       : semanticWorkItemKind.charAt(0) + semanticWorkItemKind.slice(1).toLowerCase();
+  const documentMaterialSelected = material.kind === "SOURCE_DOCUMENT" || material.kind === "STAGE_DOCUMENT";
 
   const identity = (
     <WorkItemIdentityRow
@@ -1922,6 +1937,13 @@ export const WorkItemWorkspace = ({
       }
       utilities={
         <>
+          {documentMaterialSelected ? null : (
+            <DocumentationGitAction
+              dirty={dirty}
+              projection={documentationGit}
+              mutationsDisabled={documentMutationsDisabled}
+            />
+          )}
           {!titleEditing &&
           workItem.stage !== "EXECUTION" &&
           workItem.stage !== "AWAITING_ACCEPTANCE" &&
@@ -2277,6 +2299,7 @@ export const WorkItemWorkspace = ({
               reachedStages={reachedStages}
               runs={runs}
               runEvents={allRunEvents}
+              decisions={decisions}
               artifacts={inspectionArtifacts}
               currentLifecycleArtifacts={artifacts}
               currentArtifactRefId={workItem.stage === "R3" ? currentStageArtifactRefId : null}
@@ -2586,6 +2609,8 @@ export const WorkItemWorkspace = ({
           content: contextContent,
         }}
       />
+
+      {documentMaterialSelected ? null : <DocumentationGitReview projection={documentationGit} />}
 
       <WorkbenchConfirmation
         kind="safety"

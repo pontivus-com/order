@@ -16,6 +16,7 @@ import type {
   RunEvent,
   RunEventPayload,
   RunId,
+  Sha256,
   UpstreamReturnStage,
   ValidationStage,
   WorkItem,
@@ -32,6 +33,7 @@ import {
 } from "./lifecycle.ts";
 import {
   admittedStageCompletion,
+  humanAcceptedStageCompletion,
   repairedStageContextHash,
   currentProposedStageDecision,
   humanStageCompletionOptions,
@@ -246,16 +248,37 @@ export const artifactHasCurrentStageConformance = (
   artifact: ArtifactRef,
   runs: readonly Run[],
   events: readonly RunEvent[],
+  decisions: readonly WorkItemDecision[] = [],
+  artifacts: readonly ArtifactRef[] = [],
+  workItemSourceSha256?: Sha256,
 ): boolean => {
   const owner = artifactOwnerStage(artifact);
   if (owner !== "R1" && owner !== "R2" && owner !== "DESIGN" && owner !== "PLAN" && owner !== "R3") {
     return false;
   }
-  return runs.some((run) => {
-    if (run.stage !== owner) return false;
-    const completion = admittedStageCompletion(artifact.workItemId, run, events);
+  const repairContextHash = repairedStageContextHash(events);
+  const conformed = runs.some((run) => {
+    if (run.workItemId !== artifact.workItemId || run.stage !== owner) return false;
+    const completion = admittedStageCompletion(
+      artifact.workItemId,
+      run,
+      events,
+      decisions,
+      artifacts,
+      repairContextHash,
+    );
     return completion !== null && completion.artifactRefIds[0] === artifact.id;
   });
+  if (conformed) return true;
+  if (workItemSourceSha256 === undefined) return false;
+  const human = humanAcceptedStageCompletion(
+    { id: artifact.workItemId, sourceSha256: workItemSourceSha256 },
+    owner,
+    decisions,
+    events,
+    artifacts,
+  );
+  return human !== null && human.artifactRefIds[0] === artifact.id;
 };
 // Task API projects approvals in canonical approvedAt/id order; the last group
 // is the only authority for an active or successfully completed execution.
