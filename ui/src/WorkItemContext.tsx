@@ -27,6 +27,7 @@ import { WorkbenchSection } from "./primitives/WorkbenchSection.tsx";
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
 import { workbenchQueryKeys } from "./query-keys.ts";
 import { eventEvidence } from "./run-event-presentation.ts";
+import { useSignoffPackageObservation } from "./useWorkItemObservation.ts";
 import {
   type ContextDocumentIdentity,
   type EvidenceSelection,
@@ -82,12 +83,7 @@ export const WorkItemContext = ({
     queryFn: () => (proposalRunId === null ? Promise.resolve([]) : api.listRunEvents(proposalRunId, 0)),
     enabled: proposalRunId !== null,
   });
-  const signoffPackageQuery = useQuery({
-    queryKey: workbenchQueryKeys.signoffPackage(workItem.id),
-    queryFn: () => api.getSignoffPackage(workItem.id),
-    enabled: material.kind === "APPROVAL_PACKAGE" && workItem.stage === "AWAITING_SIGNOFF",
-    retry: false,
-  });
+  const signoffPackageQuery = useSignoffPackageObservation(workItem.id, false);
   const diagnosticsQuery = useQuery({
     queryKey: workbenchQueryKeys.workItemSourceDiagnostics,
     queryFn: api.listWorkItemSourceDiagnostics,

@@ -10,7 +10,7 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 - Release shared operation keys after a skipped invocation settles. Keep competing commands blocked when termination is uncertain. Recover interrupted operations after proving the previous daemon's processes have stopped, without signaling a potentially reused process group ID. Patch for `release/v0.6.0`.
 
-- Keep Workbench actions visible but disabled while eligibility is uncertain, including when switching approvals. Show citations for the selected candidate and retain Markdown drafts through Save recovery. Recognize current human acceptance even when no provider Run exists. Patch for `release/v0.6.0`.
+- Keep the Approval step's stale-authority notice visible during retries, including when no package has loaded. Share the same package observation across Approval, Readiness and the context panel. Keep actions disabled while eligibility is uncertain. Show citations for the selected candidate, retain Markdown drafts through Save recovery and recognize current human acceptance even when no provider Run exists. Patch for `release/v0.6.0`.
 
 - Complete R3 readiness from the recorded human ACCEPT decision when no provider conformance completion exists, without fabricating RunEvents; surface repository documentation Git status and actions in the Workbench. Release impact: minor; target: `release/v0.6.0`.
 

@@ -683,16 +683,30 @@ export const WorkItemWorkspace = ({
     owner: NonNullable<typeof authorityStaleOwner>;
   } | null>(null);
   const authorityConfirmed = authorityCurrentnessQuery.isSuccess && !authorityCurrentnessQuery.isPlaceholderData;
-  const packageClosureConfirmed = prospectiveArtifactsQuery.isSuccess && !prospectiveArtifactsQuery.isPlaceholderData;
-  const authoritativeRecovery =
-    workItem.stage === "AWAITING_SIGNOFF"
-      ? signoffPackageQuery.isSuccess && packageClosureConfirmed
-      : authorityConfirmed;
+  const packageConfirmed =
+    packageHash !== null &&
+    signoffPackageQuery.isSuccess &&
+    prospectiveArtifactsQuery.isSuccess &&
+    !prospectiveArtifactsQuery.isPlaceholderData;
+  const authoritativeRecovery = workItem.stage === "AWAITING_SIGNOFF" ? packageConfirmed : authorityConfirmed;
   const latchedStaleOwner =
     latchedStaleAuthority !== null && latchedStaleAuthority.identity === staleAuthorityIdentity
       ? latchedStaleAuthority.owner
       : null;
   const effectiveStaleOwner = authorityStaleOwner ?? latchedStaleOwner;
+  // A retry without data resets the query to pending and clears its error.
+  // Only the first observation can be a cold load. The settled stale owner
+  // remains visible until the package and its closure prove recovery.
+  const initialPackageLoad =
+    workItem.stage === "AWAITING_SIGNOFF" &&
+    effectiveStaleOwner === null &&
+    signoffPackageQuery.isPending &&
+    signoffPackageQuery.errorUpdatedAt === 0;
+  const initialClosureLoad =
+    packageHash !== null &&
+    effectiveStaleOwner === null &&
+    prospectiveArtifactsQuery.isPending &&
+    prospectiveArtifactsQuery.errorUpdatedAt === 0;
   useEffect(() => {
     const identity = staleAuthorityIdentity;
     if (authorityStaleOwner !== null) {
@@ -774,7 +788,7 @@ export const WorkItemWorkspace = ({
     (currentApprovalRequired && currentApprovalQuery.isPending) ||
     executionEventsPending ||
     currentStageObservationPending ||
-    (workItem.stage === "AWAITING_SIGNOFF" && signoffPackageQuery.isPending);
+    initialPackageLoad;
   const currentReviewSequence = currentReviewHistory.at(-1)?.sequence ?? null;
   const qaProofQuery = useQaProofObservation({ workItem, currentApproval, currentReviewSequence });
   const acceptanceDiagnostic = api.isOrderHttpRequestFailure(qaProofQuery.error) ? qaProofQuery.error.orderError : null;
@@ -1802,14 +1816,14 @@ export const WorkItemWorkspace = ({
                                           workflowPresentation(currentness.owner).label +
                                           " before continuing.",
                                       }
-                                    : workItem.stage === "AWAITING_SIGNOFF" && signoffPackageQuery.isError
+                                    : workItem.stage === "AWAITING_SIGNOFF" &&
+                                        !initialPackageLoad &&
+                                        !signoffPackageQuery.isSuccess
                                       ? {
                                           status: "error" as const,
                                           title: "Approval package unavailable",
                                           description:
-                                            signoffPackageQuery.error instanceof Error
-                                              ? signoffPackageQuery.error.message
-                                              : String(signoffPackageQuery.error),
+                                            "The current package could not be confirmed. Order will retry automatically.",
                                         }
                                       : null;
 
@@ -2122,7 +2136,9 @@ export const WorkItemWorkspace = ({
   // adopted-event interpretation happens here.
   const directStageCommand = ((): WorkflowRailCommand | null => {
     if (independentPredecessor !== null) return null;
-    if (canReconcile) {
+    // Keep the recovery label mounted on a retry. Only a live, admitted
+    // command can enable it or reach the mutation.
+    if (canReconcile || (workItem.stage === "AWAITING_SIGNOFF" && effectiveStaleOwner !== null)) {
       return {
         stage: workItem.stage,
         label:
@@ -2135,7 +2151,7 @@ export const WorkItemWorkspace = ({
           reconcileAuthority.reset();
           void reconcileAuthority.mutate();
         },
-        disabled: mutationsDisabled || reconcileAuthority.isPending,
+        disabled: !canReconcile || reconcileAuthority.isPending,
         pending: reconcileAuthority.isPending,
       };
     }
@@ -2411,6 +2427,10 @@ export const WorkItemWorkspace = ({
           <Suspense fallback={<WorkbenchState kind="loading" title="Loading readiness review…" />}>
             <ReadinessWorkspace
               workItem={workItem}
+              prospectiveArtifacts={
+                prospectiveArtifactsQuery.isPlaceholderData ? undefined : prospectiveArtifactsQuery.data
+              }
+              prospectivePending={initialPackageLoad || initialClosureLoad}
               reachedStages={reachedStages}
               runs={runs}
               runEvents={allRunEvents}
@@ -2464,7 +2484,12 @@ export const WorkItemWorkspace = ({
               }
               workItem={workItem}
               packageSuperseded={supersededProspective}
-              reviewNotice={currentReviewNotice}
+              reviewNotice={
+                currentReviewNotice ??
+                (initialPackageLoad && selectedApproval === null && !selectedApprovalUnresolved ? (
+                  <WorkbenchState kind="loading" title="Resolving approval package…" />
+                ) : undefined)
+              }
               reviewAction={historicalReturn ?? currentMaterialAction}
               returnAction={returnOnlyRegion}
               packageValue={
@@ -2474,12 +2499,9 @@ export const WorkItemWorkspace = ({
                     ? (signoffPackageQuery.data ?? null)
                     : null
               }
-              packageFetching={
-                selectedApproval === null && signoffPackageQuery.data === undefined && signoffPackageQuery.isPending
-              }
-              packageError={selectedApproval === null ? signoffPackageQuery.error : null}
+              packageConfirmed={packageConfirmed}
               members={inspectedMembers}
-              packageStale={selectedApproval === null && effectiveStaleOwner !== null}
+              packageStale={selectedApproval === null && !selectedApprovalUnresolved && effectiveStaleOwner !== null}
               selectedApproval={selectedApproval}
               approvals={approvalsQuery.data ?? []}
               selection={material.kind === "APPROVAL_PACKAGE" ? material : { kind: "APPROVAL_PACKAGE" }}
@@ -2503,7 +2525,7 @@ export const WorkItemWorkspace = ({
                   currentApprovalQuery.isPending) ||
                 (selectedApproval !== null
                   ? selectedApprovalArtifactsQuery.data === undefined && selectedApprovalArtifactsQuery.isPending
-                  : packageHash !== null && !packageClosureConfirmed && !prospectiveArtifactsQuery.isError)
+                  : initialClosureLoad)
               }
               artifactsError={
                 approvalsQuery.error ??

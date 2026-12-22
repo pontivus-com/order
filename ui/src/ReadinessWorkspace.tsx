@@ -123,6 +123,8 @@ const ReadinessReturnTargetNotice = ({ target }: { target: ReadinessReturnTarget
 
 export const ReadinessWorkspace = ({
   workItem,
+  prospectiveArtifacts,
+  prospectivePending,
   reachedStages,
   runs,
   runEvents,
@@ -157,6 +159,8 @@ export const ReadinessWorkspace = ({
   onMutationError,
 }: Readonly<{
   workItem: WorkItem;
+  prospectiveArtifacts: readonly ArtifactRef[] | undefined;
+  prospectivePending: boolean;
   reachedStages: ReadonlySet<WorkStage>;
   runs: readonly Run[];
   runEvents: readonly RunEvent[];
@@ -332,30 +336,6 @@ export const ReadinessWorkspace = ({
         ? "Readiness returned ownership to the upstream stage named in the findings."
         : "The review did not establish readiness for sign-off.";
 
-  const prospectivePackageQuery = useQuery({
-    queryKey: workbenchQueryKeys.signoffPackage(workItem.id),
-    queryFn: () => api.getSignoffPackage(workItem.id),
-    enabled: readinessArtifact !== null && workItem.stage === "AWAITING_SIGNOFF",
-  });
-  // A background refetch must not blank already-observed content: isFetching
-  // only drives explicit loading indicators, never whether data is displayed.
-  const prospectiveHash =
-    workItem.stage === "AWAITING_SIGNOFF" && prospectivePackageQuery.isSuccess
-      ? prospectivePackageQuery.data.packageHash
-      : null;
-  // The closure keys follow the polled package hash / Approval id. Keep the
-  // last successful exact closure mounted for presentation while the next one
-  // resolves; no action is authorized from this retained membership.
-  const prospectiveClosureQuery = useQuery({
-    queryKey: workbenchQueryKeys.signoffPackageArtifacts(workItem.id, prospectiveHash),
-    queryFn: () => {
-      if (prospectiveHash === null) throw new TypeError("prospective package hash required");
-      return api.listSignoffPackageArtifacts(workItem.id, prospectiveHash);
-    },
-    enabled: readinessArtifact !== null && prospectiveHash !== null,
-    retry: false,
-    placeholderData: keepPreviousData,
-  });
   const approvalHistoryQuery = useQuery({
     queryKey: workbenchQueryKeys.approvals(workItem.id),
     queryFn: () => api.listApprovals(workItem.id),
@@ -393,8 +373,8 @@ export const ReadinessWorkspace = ({
     : readinessArtifact === null
       ? null
       : currentProspectiveReview
-        ? prospectiveHash !== null && prospectiveClosureQuery.isSuccess
-          ? exactReadinessPackageDocuments(readinessArtifact, prospectiveClosureQuery.data)
+        ? prospectiveArtifacts !== undefined
+          ? exactReadinessPackageDocuments(readinessArtifact, prospectiveArtifacts)
           : null
         : matchingApproval !== null && signedClosureQuery.isSuccess
           ? exactReadinessPackageDocuments(readinessArtifact, signedClosureQuery.data)
@@ -406,8 +386,7 @@ export const ReadinessWorkspace = ({
     readinessArtifact !== null &&
     ((approvalHistoryQuery.data === undefined && approvalHistoryQuery.isPending) ||
       (currentProspectiveReview
-        ? (prospectivePackageQuery.data === undefined && prospectivePackageQuery.isPending) ||
-          (prospectiveHash !== null && prospectiveClosureQuery.data === undefined && prospectiveClosureQuery.isPending)
+        ? prospectivePending
         : matchingApproval !== null && signedClosureQuery.data === undefined && signedClosureQuery.isPending));
 
   const selectedSupportingArtifact =

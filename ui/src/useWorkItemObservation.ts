@@ -6,9 +6,17 @@ import * as api from "./http.ts";
 import { workbenchQueryKeys } from "./query-keys.ts";
 import { resolveAcceptanceSelection, runIsActive, type WorkflowMaterial } from "./workbench-presentation.ts";
 
-// The first contiguous observation block. The exact query call order, keys,
-// enabled predicates and refetch intervals are preserved: flattening the hook
-// at the original call position yields the identical React hook sequence.
+// The workspace drives polling. The context panel only subscribes to the
+// same observation, including when the panel is opened during a retry.
+export const useSignoffPackageObservation = (workItemId: WorkItem["id"], enabled: boolean) =>
+  useQuery({
+    queryKey: workbenchQueryKeys.signoffPackage(workItemId),
+    queryFn: () => api.getSignoffPackage(workItemId),
+    enabled,
+    retry: false,
+    refetchInterval: enabled ? 2000 : false,
+  });
+
 export const useWorkItemCoreObservation = (workItem: WorkItem, selectedStep: WorkItem["stage"]) => {
   const runsQuery = useQuery({
     queryKey: workbenchQueryKeys.runs(workItem.id),
@@ -90,23 +98,10 @@ export const useWorkItemCoreObservation = (workItem: WorkItem, selectedStep: Wor
     queryKey: workbenchQueryKeys.workItemSourceDiagnostics,
     queryFn: api.listWorkItemSourceDiagnostics,
   });
-  const signoffPackageQuery = useQuery({
-    queryKey: workbenchQueryKeys.signoffPackage(workItem.id),
-    queryFn: () => api.getSignoffPackage(workItem.id),
-    enabled: workItem.stage === "AWAITING_SIGNOFF",
-    // The sign-off observation must actually refetch at the affected stage so
-    // three completed same-key failures can increment failureCount while the
-    // last coherent package remains inspectable.
-    refetchInterval: workItem.stage === "AWAITING_SIGNOFF" ? 2000 : false,
-  });
-  // A cached package is inspection evidence, not a fresh current-package observation.
-  // Wait for the current identity before binding an unselected package or requesting its closure.
-  // The last successful package remains the displayed inspection identity
-  // during a same-key refresh. Fetching alone is not a package change.
-  const packageHash =
-    workItem.stage === "AWAITING_SIGNOFF" && signoffPackageQuery.isSuccess
-      ? signoffPackageQuery.data.packageHash
-      : null;
+  const signoffPackageQuery = useSignoffPackageObservation(workItem.id, workItem.stage === "AWAITING_SIGNOFF");
+  // Keep the inspection identity across failed polls. Authorization separately
+  // requires a successful package observation and its exact closure.
+  const packageHash = workItem.stage === "AWAITING_SIGNOFF" ? (signoffPackageQuery.data?.packageHash ?? null) : null;
   return {
     runsQuery,
     artifactsQuery,

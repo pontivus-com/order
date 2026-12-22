@@ -189,8 +189,7 @@ const taskDetailSections = (
 export const SignoffReview = ({
   workItem,
   packageValue,
-  packageFetching,
-  packageError,
+  packageConfirmed,
   packageStale = false,
   packageSuperseded = false,
   selectedApproval,
@@ -217,8 +216,7 @@ export const SignoffReview = ({
 }: Readonly<{
   workItem: WorkItem;
   packageValue: SignoffPackage | null;
-  packageFetching: boolean;
-  packageError: unknown;
+  packageConfirmed: boolean;
   packageStale?: boolean;
   packageSuperseded?: boolean;
   selectedApproval: Approval | null;
@@ -292,21 +290,19 @@ export const SignoffReview = ({
 
   // One stable decision slot: retained review/input stay mounted, and only the
   // affected sign-off action is disabled when its required proof is missing.
-  const signoffProofMissing = packageSuperseded
-    ? "The inspected package was superseded."
-    : packageStale
-      ? "The approved authority is stale."
-      : packageValue === null
-        ? "No exact package observation is available."
-        : !signoffPackageIsAdmitted(workItem, selection.packageHash, packageValue.packageHash)
-          ? "The selected package identity changed."
-          : packageError !== null
-            ? "Current package observation failed."
-            : artifactsError !== null
-              ? "Package artifact proof failed."
-              : artifactsPending || artifacts.length === 0
-                ? "The exact package closure is unavailable."
-                : null;
+  const signoffProofMissing = packageStale
+    ? "The displayed package is available for inspection only."
+    : packageValue === null
+      ? "No exact package observation is available."
+      : !signoffPackageIsAdmitted(workItem, selection.packageHash, packageValue.packageHash)
+        ? "The selected package identity changed."
+        : !packageConfirmed
+          ? "The current package and its documents could not be confirmed."
+          : artifactsError !== null
+            ? "Package artifact proof failed."
+            : artifactsPending || artifacts.length === 0
+              ? "The exact package closure is unavailable."
+              : null;
   const signoff = useMutation({
     mutationFn: () => {
       if (
@@ -344,33 +340,32 @@ export const SignoffReview = ({
     );
   }
 
-  const retainedReview = packageValue !== null || artifacts.length > 0 || tasks.length > 0;
-  // Cold absence is the only loading state. An ordinary same-key fetch or a
-  // failed background retrieval with retained data keeps the exact package,
-  // artifact selection, review and operator input mounted.
-  if (!retainedReview && (artifactsPending || (currentApproval ? packageFetching : tasksPending))) {
+  // A stale response can arrive before any package exists. The workspace
+  // owns the notice across retries. History queries cannot replace it.
+  if ((currentApproval || packageStale) && packageValue === null && selection.approvalId === undefined) {
     return (
       <div data-testid="review-workspace">
-        <WorkbenchState
-          kind="loading"
-          title={currentApproval ? "Resolving approval package…" : "Loading approval history…"}
-          action={returnAction}
-        />
+        {reviewNotice}
+        {reviewAction}
+        {returnAction}
       </div>
     );
   }
 
-  // A genuine identity change is explicit; a failed refresh with retained data
-  // stays inspectable and gates only the affected sign-off action.
-  if (
-    !retainedReview &&
-    (artifactsError !== null || (currentApproval ? packageError !== null && !packageStale : tasksError !== null))
-  ) {
-    const error = artifactsError ?? (currentApproval ? packageError : tasksError);
+  const missingHistory = packageValue === null && artifacts.length === 0 && tasks.length === 0;
+  if (missingHistory && (artifactsPending || tasksPending)) {
+    return (
+      <div data-testid="review-workspace">
+        <WorkbenchState kind="loading" title="Loading approval history…" action={returnAction} />
+      </div>
+    );
+  }
+  if (missingHistory && (artifactsError !== null || tasksError !== null)) {
+    const error = artifactsError ?? tasksError;
     return (
       <div data-testid="review-workspace">
         <WorkbenchErrorState
-          title={currentApproval ? "Approval package unavailable" : "Approval history unavailable"}
+          title="Approval history unavailable"
           description={error instanceof Error ? error.message : String(error)}
         />
         {returnAction}
@@ -475,40 +470,33 @@ export const SignoffReview = ({
         tone: "warning" as const,
         currentness: "Historical package",
       }
-    : packageStale
-      ? {
-          label: "Package stale",
-          description: "Sign-off is unavailable while ownership returns upstream.",
-          tone: "warning" as const,
-          currentness: "Historical package",
-        }
-      : currentApproval
-        ? signoffProofMissing === null
-          ? {
-              label: "Ready for sign-off",
-              description: "The current readiness result admits this exact package for authorization.",
-              tone: "success" as const,
-              currentness: "Current package",
-            }
-          : {
-              label: "Sign-off unavailable",
-              description: signoffProofMissing,
-              tone: "warning" as const,
-              currentness: "Unconfirmed package",
-            }
-        : approvalCompleted
-          ? {
-              label: "Approved",
-              description: "This package has already been authorized.",
-              tone: "success" as const,
-              currentness: "Approval history",
-            }
-          : {
-              label: "Returned before sign-off",
-              description: "Approval was reached without creating sign-off authority.",
-              tone: "neutral" as const,
-              currentness: "Approval history",
-            };
+    : currentApproval || packageStale
+      ? signoffProofMissing === null
+        ? {
+            label: "Ready for sign-off",
+            description: "The current readiness result admits this exact package for authorization.",
+            tone: "success" as const,
+            currentness: "Current package",
+          }
+        : {
+            label: "Sign-off unavailable",
+            description: signoffProofMissing,
+            tone: "warning" as const,
+            currentness: "Unconfirmed package",
+          }
+      : approvalCompleted
+        ? {
+            label: "Approved",
+            description: "This package has already been authorized.",
+            tone: "success" as const,
+            currentness: "Approval history",
+          }
+        : {
+            label: "Returned before sign-off",
+            description: "Approval was reached without creating sign-off authority.",
+            tone: "neutral" as const,
+            currentness: "Approval history",
+          };
 
   const approvalDecision = currentApproval ? (
     <div className="order-approval-decision">
@@ -520,13 +508,6 @@ export const SignoffReview = ({
         isDisabled={mutationsDisabled || signoff.isPending}
         width="100%"
       />
-      {signoffProofMissing === null ? null : (
-        <WorkbenchNotice
-          tone="warning"
-          title="Sign off is unavailable"
-          description={`${signoffProofMissing} The reviewed package and your input remain available.`}
-        />
-      )}
       <WorkbenchAction
         label="Sign off exact package"
         tone="primary"
