@@ -215,11 +215,9 @@ export const WorkItemQueue = ({
     if (tasksObservation?.isError || approvalObservation?.isError) {
       return { testId, label: "Task activity unavailable", tone: "danger" };
     }
-    if (
-      tasksObservation?.isSuccess === true &&
-      approvalObservation?.isSuccess === true &&
-      !approvalObservation.isFetching
-    ) {
+    // A background refetch keeps the last successful counts mounted; it does
+    // not replace them with an empty or unavailable state on every poll.
+    if (tasksObservation?.isSuccess === true && approvalObservation?.isSuccess === true) {
       // Only the task response belonging to the observed Approval is used.
       return taskCounts(testId, tasksObservation.data, approvalObservation.data);
     }

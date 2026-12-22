@@ -335,8 +335,10 @@ export const ReadinessWorkspace = ({
     queryFn: () => api.getSignoffPackage(workItem.id),
     enabled: readinessArtifact !== null && workItem.stage === "AWAITING_SIGNOFF",
   });
+  // A background refetch must not blank already-observed content: isFetching
+  // only drives explicit loading indicators, never whether data is displayed.
   const prospectiveHash =
-    workItem.stage === "AWAITING_SIGNOFF" && prospectivePackageQuery.isSuccess && !prospectivePackageQuery.isFetching
+    workItem.stage === "AWAITING_SIGNOFF" && prospectivePackageQuery.isSuccess
       ? prospectivePackageQuery.data.packageHash
       : null;
   const prospectiveClosureQuery = useQuery({
@@ -385,10 +387,10 @@ export const ReadinessWorkspace = ({
     : readinessArtifact === null
       ? null
       : currentProspectiveReview
-        ? prospectiveHash !== null && prospectiveClosureQuery.isSuccess && !prospectiveClosureQuery.isFetching
+        ? prospectiveHash !== null && prospectiveClosureQuery.isSuccess
           ? exactReadinessPackageDocuments(readinessArtifact, prospectiveClosureQuery.data)
           : null
-        : matchingApproval !== null && signedClosureQuery.isSuccess && !signedClosureQuery.isFetching
+        : matchingApproval !== null && signedClosureQuery.isSuccess
           ? exactReadinessPackageDocuments(readinessArtifact, signedClosureQuery.data)
           : null;
   const packagePending =

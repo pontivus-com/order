@@ -516,16 +516,17 @@ export const ExecutionWorkspace = ({
       ...[...runningActionObservations.values()],
     ),
   );
-  const admitted =
-    observationReady && !mutationsDisabled && currentEligibility.isSuccess && !currentEligibility.isFetching;
+  // isFetching only drives loading indicators. Successful observations stay
+  // mounted across background refetch so controls and their labels do not
+  // appear and disappear on the polling interval.
+  const admitted = observationReady && !mutationsDisabled && currentEligibility.isSuccess;
   const canResume = admitted && actionKind === "RESUME";
   const canCancel =
     observationReady &&
     !mutationsDisabled &&
     attentionTask !== null &&
     executionTaskActionIsAdmitted(workItem, attentionTask, "CANCEL", latestAttentionRun, activeAttentionRun !== null) &&
-    runningEligibility?.isSuccess === true &&
-    !runningEligibility.isFetching;
+    runningEligibility?.isSuccess === true;
   const canReturnExhausted =
     observationReady &&
     !mutationsDisabled &&
@@ -537,8 +538,7 @@ export const ExecutionWorkspace = ({
       latestAttentionRun,
       activeAttentionRun !== null,
     ) &&
-    exhaustedEligibility.isSuccess &&
-    !exhaustedEligibility.isFetching;
+    exhaustedEligibility.isSuccess;
   const eligibilityError =
     (observationReady && attentionState?.tag === "RUNNING_WITH_ACTIVE_RUN") ||
     (observationReady && attentionState?.tag === "RUNNING_BETWEEN_ROLES")

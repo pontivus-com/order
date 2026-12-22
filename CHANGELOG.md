@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Stop Workbench content from appearing and disappearing on background refetch intervals: loaded package documents, task counts and execution controls now stay mounted across polling, with `isFetching` used only for explicit loading indicators. Release impact: patch; target: `release/v0.6.0`.
+
 - Complete R3 readiness from the recorded human ACCEPT decision when no provider conformance completion exists, without fabricating RunEvents; surface repository documentation Git status and actions in the Workbench. Release impact: minor; target: `release/v0.6.0`.
 
 - Add signed operations and executable criterion proof so approved work runs unattended: role-limited command requests, disposable-copy and process custody, automatic recovery after repeated interruptions, exact reviewer evidence and read-only Workbench attribution. Extend strict schemas, provider admission, daemon recovery and QA settlement without new state tables, permissions or routes. Release impact: minor; target: `release/v0.6.0`.
