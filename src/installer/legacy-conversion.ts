@@ -338,24 +338,63 @@ const readSavedAgentInstructionsBytes = (stateRoot: string): Uint8Array | null =
 
 import { parseAgentInstructionsConfig } from "./legacy-codecs.ts";
 
+// Exact v3 definitions from a76a900e, 165e6510 and 4b8107d0. Hash the whole
+// definition including id, name and origin so a local edit never matches by id.
+const previousShippedSkills = new Set<string>([
+  "sha256:4d02626fd5ca3ac4e5625617499c5926e8acecc1fdaafee08577d5abfbc5a915", // planning
+  "sha256:07ed8011af117fb138f0286213e2790fe90e37c4ca09a7dffa096697fb825228", // engineering
+  "sha256:15ff2c5b96144724a873808266bad97fe897f71060e8120e99d96ff89c8bd3d5", // ui-engineering
+  "sha256:ec5991f2a33c8f25e0d7fa90b18f5340be5e1c840283d6453d62e1447bf7cc74", // qa
+  "sha256:700c193d56b54a238b12a98ca51b435b9c8c8cc57fd073801e3de0171db9c0c7", // qc
+  "sha256:62fe25a7102e1650c24359345d841b188ee26a4a7404a84c24f2ba3e7feca04f", // moka/adversarial-tester
+  "sha256:476281377074864ab89fbfd0b1dcc03a03ce4ff61f77680c9122dbea7f1f426d", // moka/agent-safety-audit
+  "sha256:33a716fc7aa85aae9eb823db62178a1afe2a98b2f3c1dd3f3592eeb7863bdb99", // moka/bug-triage
+  "sha256:9b1f387924e93438c28ba4072f5cc09841b791f690165a0e84004414c6bbfe49", // moka/grill-me
+  "sha256:298ced817434d10b9ea811fb05262a69b680fb907c7ecf361ff83787cc511903", // moka/legacy-testing
+  "sha256:f180adac4cd6ecd58f3e2e4c2bf72d33ea567c4f8879d8356bcc6051367c5fe3", // moka/model-check-design
+  "sha256:e1c0fb473f36f918944d1411cb826d77ef472c92ec447d64655273e93e39c6c6", // moka/mutation-testing
+  "sha256:38ca30a0cbea333ae072374279722bd586ae88f54510415110b7c9ef3d39867a", // moka/pr-tour
+  "sha256:083513f18666ed3e0b626cf96533bfa895033f33e18a4f885cbddbe68e6f89a7", // moka/property-testing
+  "sha256:dbbaedd67992b506e64233d52e023c40a007f9060e2dbc81cb3a77861eeb8ec4", // moka/write-great-skill
+  "sha256:abee16bf28f029c06c34613d0ab36ef3b836c70ebc942156aedbf507be88d002", // planning
+  "sha256:9b84f95e39943defeeae728de836827435cb8458a6af0ebac472ef81d1a7e1e8", // engineering
+  "sha256:e69c623b1850c694ca10c2b4e68f64e91a634d0d352edcbf2fd9464004c0c621", // qa
+  "sha256:ee6dbfe01c8d52e774f29caf3a4fc81ce7b6d8689720d2352995cbcf29ad6376", // qc
+  "sha256:bb90d10cb930419855eeb90acb47b5e7cd3922b1c37571cec3df88b1e3345f9d", // moka/adversarial-tester
+  "sha256:29a9712c4fbaeae7f1708e95aabea647c4f17c4679eecfd815351535707e4a7f", // moka/bug-triage
+  "sha256:249595bc673561d7bbe07b042e101ab347aabe0f98c491bc15d2f5bb8736e4ca", // moka/legacy-testing
+  "sha256:53be668445a8e1ff666c6ef21bbb88205c91eb83287c30b77ec4e2275919fd68", // moka/model-check-design
+  "sha256:4da89f6acd13e4734327863ab0a6e2c766dd76b58643d32e5ba1892e3cdfa185", // moka/mutation-testing
+  "sha256:340b9f7994fe9a6251dd37b43b3e084f3e93e989158d56cb424104cffa1cb844", // moka/property-testing
+  "sha256:8b5563664127ab6edba8a512830f6862f315d180181e29cbb902ff2ccf1c0913", // planning
+  "sha256:ffad0d8125276dffcf5f4825ca297307e92d353b3f076e085fc49f977f493f84", // engineering
+  "sha256:034546be98d8f9bee26a78a14a457e1ae6c1fbbdbd52e09835ca4a11670a4a11", // qa
+  "sha256:a37fffd9a24b39373f5133c4bb3f83235c50bd041dad3b27f0bd9d0df042e9e6", // qc
+  "sha256:5c9eb2fdfafd2bb692e8619c84bb0ce15d889471db8d12ff8cf4bead01a6aa73", // moka/adversarial-tester
+  "sha256:c8e6c139d9c10004653a02c65ab33e4b5ef53bc079e7dd481abc19b89044229d", // moka/bug-triage
+  "sha256:61faf8e74a7f691b29ef1f5000ff86b68b18b3026d5e492cfebabae82c2efb74", // moka/legacy-testing
+  "sha256:707ffadeb38c20bf2330f9decc242e9886c7263e53d221c30ebe219a368f1005", // moka/model-check-design
+  "sha256:06326a021dc7a1b34545779864308390796294c61b6ebde484533b7017e037cf", // moka/mutation-testing
+  "sha256:f8138e673d27939efbfeb49a8d04188d2806100bc8ccfd0d08921dd028a48a55", // moka/property-testing
+]);
+
 export type SavedAgentInstructionsPreimage = Readonly<{
   bytes: Uint8Array;
   sha256: Sha256;
-  configuration: AgentInstructionsConfig;
+  configuration: AgentInstructionsConfig | AgentInstructionsConfigV3;
 }>;
 
 export const readSavedAgentInstructionsForUpgrade = (stateRoot: string): SavedAgentInstructionsPreimage | null => {
   const bytes = readSavedAgentInstructionsBytes(stateRoot);
   if (bytes === null) return null;
   const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-  if (typeof value === "object" && value !== null && "version" in value && value.version === 3) {
-    AgentInstructionsConfigV3Schema.parse(value);
-    return null;
-  }
   return {
     bytes,
     sha256: Sha256Schema.parse(sha256(bytes)),
-    configuration: parseAgentInstructionsConfig(bytes),
+    configuration:
+      typeof value === "object" && value !== null && "version" in value && value.version === 3
+        ? AgentInstructionsConfigV3Schema.parse(value)
+        : parseAgentInstructionsConfig(bytes),
   };
 };
 
@@ -368,7 +407,14 @@ export const convertAgentInstructionsForAdoption = (
   source: AgentInstructionsConfig | AgentInstructionsConfigV3,
 ): AgentInstructionsAdoption => {
   if (source.version === 3) {
-    return { config: AgentInstructionsConfigV3Schema.parse(source), legacyModelSelection: undefined };
+    const shipped = shippedV3Configuration();
+    const skills = source.skills.map((skill) => {
+      if (!previousShippedSkills.has(sha256Text(canonicalJson(skill)))) return skill;
+      const replacement = shipped.skills.find((item) => item.id === skill.id);
+      if (!replacement) throw new TypeError(`missing replacement for shipped skill ${skill.id}`);
+      return replacement;
+    });
+    return { config: AgentInstructionsConfigV3Schema.parse({ ...source, skills }), legacyModelSelection: undefined };
   }
   // Global edits have no proved Project owner. Keep their protected original
   // and expose only the shipped v3 baseline until an explicit Project Save.
@@ -645,24 +691,23 @@ export const convertLegacyStateForInstall = async (input: LegacyConversionInput)
     legacyReferenceRoots = adoption.legacyReferenceRoots;
   }
 
-  // Read the instruction bytes independently of the config version. A v3
-  // document returns null (already current); v1/v2 converts; an unprovable or
+  // Read instructions independently of the config version. A current v3
+  // document without predecessor skills needs no write. An unprovable or
   // unsupported document throws here, refusing conversion while the original
   // bytes, SHA and rollback custody remain intact. No historical global model,
   // workflow, prompt, skill or reference grant is adopted into a Project here.
   const preimage = readSavedAgentInstructionsForUpgrade(input.stateRoot);
-  const instructions =
-    preimage === null
-      ? null
-      : {
-          configuration: convertAgentInstructionsForAdoption(preimage.configuration).config,
-          expectedSha256: preimage.sha256,
-        };
+  let instructions: LegacyConversionResult["instructions"] = null;
+  if (preimage !== null) {
+    const configuration = convertAgentInstructionsForAdoption(preimage.configuration).config;
+    if (canonicalJson(configuration) !== canonicalJson(preimage.configuration))
+      instructions = { configuration, expectedSha256: preimage.sha256 };
+  }
 
   const converted = configConverted || instructions !== null;
   input.writeStdout(`Order configuration: ${configConverted ? "CONVERT_PROVED" : "RETAIN_CURRENT"}\n`);
   input.writeStdout(`Agent instructions: ${instructions === null ? "RETAIN_CURRENT" : "CONVERT_PROVED"}\n`);
-  if (converted)
+  if (configConverted || (preimage !== null && preimage.configuration.version !== 3))
     input.writeStdout(
       "OPERATOR_ADOPTION_REQUIRED: confirm each Project’s model, workflow and reference grants in Project configuration.\n",
     );

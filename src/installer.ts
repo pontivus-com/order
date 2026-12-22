@@ -484,32 +484,22 @@ const configureOrder = async (
     join(locations.installRoot, "app", "src", "installer", "legacy-conversion.ts"),
   ).href;
   const converter = async () => (await import(converterUrl)) as typeof import("./installer/legacy-conversion.ts");
-  // Already-upgraded installations use only current readers. Missing files
-  // belong to guided setup. A database upgrade is independently versioned.
+  // A current schema can still contain earlier shipped skill definitions.
+  // Validate retained files with the productive readers before setup.
   const configure = async (): Promise<import("./installer/legacy-conversion.ts").LegacyConversionResult> => {
-    try {
-      if (publication.snapshot.original !== null) setupModule.readInstalledOrderConfigForInstall(locations.stateRoot);
-      if (publication.instructions?.snapshot.original != null)
-        setupModule.readInstalledInstructionsForInstall(locations.stateRoot);
-      return {
-        converted: false,
-        configConverted: false,
-        legacyV2Config: null,
-        roots: [],
-        legacyModel: null,
-        legacyReferenceRoots: [],
-        instructions: null,
-      };
-    } catch {
-      return (await converter()).convertLegacyStateForInstall({
-        stateRoot: locations.stateRoot,
-        publication,
-        projectManifestCreated,
-        manifestEffects,
-        writeStdout: (value) => process.stdout.write(value),
-        onIncompleteDatabaseInspection,
-      });
-    }
+    const result = await (await converter()).convertLegacyStateForInstall({
+      stateRoot: locations.stateRoot,
+      publication,
+      projectManifestCreated,
+      manifestEffects,
+      writeStdout: (value) => process.stdout.write(value),
+      onIncompleteDatabaseInspection,
+    });
+    if (!result.configConverted && publication.snapshot.original !== null)
+      setupModule.readInstalledOrderConfigForInstall(locations.stateRoot);
+    if (result.instructions === null && publication.instructions?.snapshot.original != null)
+      setupModule.readInstalledInstructionsForInstall(locations.stateRoot);
+    return result;
   };
   const conversion = await configure().catch((error: unknown) => {
     throw new TypeError("BLOCK_UNPROVABLE: preserve original configuration and instructions. " + String(error), {
