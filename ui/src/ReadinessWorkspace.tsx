@@ -38,6 +38,7 @@ import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { workbenchQueryKeys } from "./query-keys.ts";
 import { type ActivityTimelineViewState, eventEvidence } from "./run-event-presentation.ts";
 import { installedProjects } from "./settings-queries.ts";
+import type { SubmittedSaveIdentity } from "./useWorkItemCommands.ts";
 import {
   type ActivityDraft,
   type ActivityDraftUpdate,
@@ -188,7 +189,7 @@ export const ReadinessWorkspace = ({
   onReturnFromTransient: () => void;
   onContextDocumentChange: (path: string | null, sha256: Sha256 | null) => void;
   onMutationRefresh: (acceptedEvent?: RunEvent) => Promise<void>;
-  onMutationError?: (error: unknown) => void;
+  onMutationError?: (error: unknown, settled?: boolean, submission?: SubmittedSaveIdentity) => void;
 }>) => {
   const stageRuns = [...runs]
     .filter((run) => run.role === "STAGE" && run.stage === "R3")
@@ -690,7 +691,9 @@ export const ReadinessWorkspace = ({
       await api.submitReadinessRepair(workItem.id, { ...command, consentEventId: consent.id });
       await onMutationRefresh();
     } catch (error) {
-      onMutationError?.(error);
+      // No canonical re-read belongs to this failure path; report it explicitly
+      // unsettled rather than relying on the reporter's false default.
+      onMutationError?.(error, false);
     }
   };
 
@@ -715,7 +718,9 @@ export const ReadinessWorkspace = ({
       );
       await onMutationRefresh();
     } catch (error) {
-      onMutationError?.(error);
+      // No canonical re-read belongs to this failure path; report it explicitly
+      // unsettled rather than relying on the reporter's false default.
+      onMutationError?.(error, false);
     }
   };
 
@@ -809,7 +814,9 @@ export const ReadinessWorkspace = ({
                     onSubmitted={async () => {
                       await onMutationRefresh();
                     }}
-                    onError={onMutationError}
+                    onError={(error) => {
+                      onMutationError?.(error, false);
+                    }}
                   />
                 ) : null}
               </>

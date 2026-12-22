@@ -1,14 +1,19 @@
 import type { QueryClient } from "@tanstack/react-query";
 
 import type {
+  ArtifactRef,
+  ProjectId,
   ReconcileWorkItemAuthority,
   ReconcileWorkItemSourcesCommand,
   ResumeWorkItem,
   RunEvent,
+  Sha256,
   StartWorkItemRun,
   WorkItem,
+  WorkItemId,
   WorkItemSourceDiagnostic,
 } from "../../src/core/contracts.ts";
+import type { SettledStageWriteFence } from "../../src/core/stage-admission";
 import {
   InstallationReadinessBlockerSchema,
   ProjectProductiveReadinessBlockerSchema,
@@ -72,6 +77,31 @@ export const createWorkItemRefreshCommand = ({
   return { refreshWorkbenchMutation, invalidate };
 };
 
+/**
+ * Internal (non-wire) identity of one exact document-save submission, captured
+ * by the submitting caller at submit time and retained through the readback.
+ * It is never sent to or returned by the daemon; no request contract changes.
+ *
+ * The captured project/workItem, exact target material/role/path, base digest,
+ * write fence and attempt id let the reporter fence a classified failure
+ * against the request that actually produced it instead of against whatever
+ * `workItem` happens to be current when the error is reported (the prior
+ * tautological fence bound both sides from the same current workItem).
+ */
+export type SubmittedSaveIdentity = Readonly<{
+  projectId: ProjectId;
+  workItemId: WorkItemId;
+  repositoryRoot: WorkItem["repositoryRoot"];
+  target: Readonly<{
+    role: "SOURCE" | ArtifactRef["role"];
+    path: string;
+    artifactId: ArtifactRef["id"] | null;
+  }>;
+  baseSha256: Sha256;
+  writeFence: SettledStageWriteFence | null;
+  attemptId: number;
+}>;
+
 export const createWorkItemMutationReporter =
   ({
     workItem,
@@ -81,7 +111,6 @@ export const createWorkItemMutationReporter =
     mutationConflictWorkItemUpdatedAt,
     setSourceSettlement,
     setMutationConflict,
-    submittedRequestIdentity,
   }: Readonly<{
     workItem: WorkItem;
     selectedWorkItemUpdatedAt: number;
@@ -90,38 +119,36 @@ export const createWorkItemMutationReporter =
     mutationConflictWorkItemUpdatedAt: { current: number | null };
     setSourceSettlement: (diagnostic: WorkItemSourceDiagnostic | null) => void;
     setMutationConflict: (conflict: boolean) => void;
-    /**
-     * Exact identity of the submitted request, supplied by the observation
-     * owner. When present it prevents a response from being interpreted
-     * against a different request/work item than the one actually submitted.
-     */
-    submittedRequestIdentity?: {
-      projectId: WorkItem["projectId"];
-      workItemId: WorkItem["id"];
-      sourcePath: WorkItem["sourcePath"];
-    };
   }>) =>
   /**
-   * `settled` is true only once the exact submitted request's re-read has
-   * settled. An unsettled classified failure (including a §34.5
+   * `settled` may be true only when a caller has proved the exact submitted
+   * request's canonical readback — never from invalidation completion. It
+   * defaults to false, so an unproved/unreported settlement (including a §34.5
    * SOURCE_SETTLEMENT_REQUIRED, which is PENDING custody) is never interpreted
    * into workflow-authority state by P3.
+   *
+   * `submission` is the caller-captured submit-time identity. When supplied it
+   * fences the interpretation against the exact request; when absent (the
+   * non-document mutation configs) the diagnostic is matched against the
+   * current WorkItem as before. The reporter never decides settlement itself.
    */
-  (error: unknown, settled = true): void => {
+  (error: unknown, settled = false, submission?: SubmittedSaveIdentity): void => {
     if (!settled) return;
     if (
-      submittedRequestIdentity !== undefined &&
-      (submittedRequestIdentity.projectId !== workItem.projectId ||
-        submittedRequestIdentity.workItemId !== workItem.id ||
-        submittedRequestIdentity.sourcePath !== workItem.sourcePath)
+      submission !== undefined &&
+      (submission.projectId !== workItem.projectId || submission.workItemId !== workItem.id)
     )
       return;
     const diagnostic = api.sourceSettlementDiagnostic(error);
     if (
       diagnostic !== null &&
-      diagnostic.projectId === workItem.projectId &&
-      diagnostic.workItemId === workItem.id &&
-      diagnostic.path === workItem.sourcePath
+      (submission === undefined
+        ? diagnostic.projectId === workItem.projectId &&
+          diagnostic.workItemId === workItem.id &&
+          diagnostic.path === workItem.sourcePath
+        : diagnostic.projectId === submission.projectId &&
+          diagnostic.workItemId === submission.workItemId &&
+          diagnostic.path === submission.target.path)
     ) {
       setSourceSettlement(diagnostic);
     }

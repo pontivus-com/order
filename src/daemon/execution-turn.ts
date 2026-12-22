@@ -19,6 +19,7 @@ import type {
   RepositoryPath,
   Run,
   RunEvent,
+  RunEventId,
   RunEventPayload,
   RunRole,
   ValidationStage,
@@ -27,6 +28,8 @@ import type {
 import {
   admittedOperationRequestForTurn,
   builderCheckpointRequestForTurn,
+  type CriterionProofEligibility,
+  criterionProofEligibility,
   nextSignedRunSettlement,
   nextSignedTaskState,
   reviewerProviderTurnIsAdmitted,
@@ -35,6 +38,7 @@ import {
 import { routeApprovalStale, routeValidationFailure } from "../core/lifecycle.ts";
 import { providerEventIsAdmitted } from "../core/provider-contract.ts";
 import { workItemKindForSchema } from "../core/work-item-source.ts";
+import { noOpObserverProofIsAdmitted } from "../core/workflow-observation.ts";
 import {
   type CandidateCapture,
   captureCandidate,
@@ -61,7 +65,7 @@ import {
   runOpenCodeTurn,
 } from "../shell/opencode-turn.ts";
 import { createFreshCheckout } from "../shell/repository.ts";
-import { nowIsoDateTime } from "../shell/runtime.ts";
+import { newRunEventId, nowIsoDateTime } from "../shell/runtime.ts";
 import { withTransaction } from "../shell/sqlite.ts";
 import {
   approvalChangedOwners,
@@ -111,10 +115,10 @@ import {
   offeredProviderEvidence,
   persistProviderEvents,
   recordProviderDiagnostics,
+  validatePayloadEvidence,
   writeRunEvidence,
 } from "./run-evidence";
 import {
-  readEvidenceRef,
   readRequiredTextEvidence,
   renderArtifacts,
   renderRequiredEventEvidence,
@@ -126,6 +130,7 @@ import {
   type CoordinatorRuntime,
   latchRuntimeInfrastructureFault,
   operationCustodyOwner,
+  rethrowUnprovedInfrastructureFailure,
   withOperationCustody,
 } from "./runtime.ts";
 import {
@@ -619,120 +624,69 @@ const executeAdmittedOperation = async (
   return commitOperationResult(runtime, run, requestEvent, outcome);
 };
 
-// §40.3/§40.4: before each REVIEWER turn, render the exact admitted proof-event
-// identities available on the authorized current member lineage and offer only
-// those ids for criterionProofCitations.
-const reviewerProofEvents = (
+// §40.4: RunEventIds whose evidence was read back and hash-verified by this
+// caller. The core proof decisions consume this set as their immutable-evidence
+// precondition; an event whose evidence cannot be verified is never offered,
+// never silently credited. Infrastructure faults keep their own classification.
+const verifiedEvidenceEventIds = (
+  runtime: CoordinatorRuntime,
+  events: readonly RunEvent[],
+): ReadonlySet<RunEventId> => {
+  const verified = new Set<RunEventId>();
+  for (const event of events) {
+    if (!("evidence" in event.event) || event.event.evidence.length === 0) continue;
+    try {
+      validatePayloadEvidence(runtime, event.runId, event.event);
+      verified.add(event.id);
+    } catch (error) {
+      rethrowUnprovedInfrastructureFailure(runtime, error);
+      if (productiveInvocationFailureClassification(error) === null) throw error;
+    }
+  }
+  return verified;
+};
+
+// §40.3/§40.4: before each REVIEWER turn, consume the single pure
+// criterionProofEligibility decision for the exact current member lineage. Its
+// offered event ids are the only ids projected for citation; an extended task
+// additionally requires citations through the provider projection options. No
+// lineage, ordering or immutable-evidence rule is reimplemented here.
+const reviewerCriterionProof = (
   runtime: CoordinatorRuntime,
   run: Run,
   task: ExecutionTask,
-  candidate: RunEvent | null,
-  beforeSequence: number,
-): readonly RunEvent[] => {
-  if (task.criterionProofs === undefined || task.criterionProofs.length === 0) return [];
-  const bindings = task.criterionProofs;
-  const gateTargets = new Set(
-    bindings.flatMap((binding) =>
-      binding.targets.filter((target) => target.kind === "GATE").map((target) => target.id),
-    ),
-  );
-  const operationTargets = new Set(
-    bindings.flatMap((binding) =>
-      binding.targets.filter((target) => target.kind === "OPERATION").map((target) => target.id),
-    ),
-  );
-  const lineage = new Set<string>([run.id]);
-  if (candidate !== null) {
-    lineage.add(candidate.runId);
-    // QA-linked review inherits the exact reviewing Run(s) bound to the same
-    // candidate; a sibling on another candidate never enters this lineage.
-    for (const member of listRuns(runtime, run.workItemId)) {
-      if (
-        member.executionTaskId !== task.id ||
-        member.role !== "REVIEWER" ||
-        member.attempt >= run.attempt ||
-        member.triggerEventId === null
-      )
-        continue;
-      const trigger = getRunEvent(runtime, member.triggerEventId);
-      const sameCandidate =
-        (trigger.event.tag === "CANDIDATE_STATE_RECORDED" && trigger.id === candidate.id) ||
-        (trigger.event.tag === "CANDIDATE_RECORDED" && trigger.event.candidateStateEventId === candidate.id);
-      if (sameCandidate) lineage.add(member.id);
-    }
-  }
-  const members = listRuns(runtime, run.workItemId).filter(
-    (member) => member.executionTaskId === task.id && lineage.has(member.id),
-  );
-  const events = members.flatMap((member) => listRunEvents(runtime, member.id));
-  // §40.4: only immutable, read-back/hash-verified evidence may be offered.
-  const hasVerifiedEvidence = (event: RunEvent): boolean => {
-    if (!("evidence" in event.event) || !Array.isArray(event.event.evidence)) return false;
-    const refs = event.event.evidence as readonly EvidenceRef[];
-    if (refs.length === 0) return false;
-    return refs.every((ref) => {
-      try {
-        readEvidenceRef(runtime, event.runId, ref);
-        return true;
-      } catch {
-        return false;
-      }
-    });
-  };
-  const offered: RunEvent[] = [];
-  for (const event of events) {
-    if (
-      event.event.tag === "GATE_PASSED" &&
-      gateTargets.has(event.event.gateId) &&
-      // The gate pass must be the exact V3 pass on this authorized reviewing
-      // Run before the review, never a builder checkpoint or another Run's
-      // independently sequenced event.
-      event.runId === run.id &&
-      event.sequence <= beforeSequence &&
-      hasVerifiedEvidence(event)
-    )
-      offered.push(event);
-  }
-  for (const operationId of operationTargets) {
-    const attempts = events.filter(
-      (event) =>
-        (event.event.tag === "OPERATION_REQUESTED" || event.event.tag === "OPERATION_RESULT") &&
-        event.event.operationId === operationId,
-    );
-    const settled = new Set(
-      attempts.flatMap((event) => (event.event.tag === "OPERATION_RESULT" ? [event.event.requestEventId] : [])),
-    );
-    const after = (event: RunEvent, than: RunEvent): boolean =>
-      event.occurredAt > than.occurredAt || (event.occurredAt === than.occurredAt && event.sequence > than.sequence);
-    const executed = attempts
-      .filter(
-        (event) =>
-          event.event.tag === "OPERATION_RESULT" &&
-          event.event.result === "EXECUTED" &&
-          event.event.evidence.length > 0 &&
-          hasVerifiedEvidence(event),
-      )
-      .sort((left, right) =>
-        left.occurredAt < right.occurredAt
-          ? -1
-          : left.occurredAt > right.occurredAt
-            ? 1
-            : left.sequence - right.sequence,
-      )
-      .at(-1);
-    if (executed === undefined) continue;
-    // The latest EXECUTED result is usable only when no later unresolved,
-    // refused or interrupted attempt targets the same operation.
-    const superseded = attempts.some((event) => {
-      if (event.id === executed.id || !after(event, executed)) return false;
-      return (
-        (event.event.tag === "OPERATION_REQUESTED" && !settled.has(event.id)) ||
-        (event.event.tag === "OPERATION_RESULT" && event.event.result !== "EXECUTED")
-      );
-    });
-    if (!superseded) offered.push(executed);
-  }
-  return offered;
+  approval: Approval,
+  candidateEvent: RunEvent,
+  operations: OperationAdmission,
+): Readonly<{ eligibility: CriterionProofEligibility; offeredEvents: readonly RunEvent[] }> => {
+  const runs = listRuns(runtime, run.workItemId);
+  const events = runs.flatMap((member) => listRunEvents(runtime, member.id));
+  const byId = new Map(events.map((event) => [event.id, event] as const));
+  const memberRun = getRun(runtime, candidateEvent.runId);
+  const candidateState =
+    candidateEvent.event.tag === "CANDIDATE_RECORDED"
+      ? (byId.get(candidateEvent.event.candidateStateEventId) ?? null)
+      : null;
+  const eligibility = criterionProofEligibility({
+    task,
+    approval,
+    member: { event: candidateEvent, run: memberRun },
+    reviewerRun: run,
+    review: null,
+    candidateState,
+    runs,
+    events,
+    verifiedEvidenceEventIds: verifiedEvidenceEventIds(runtime, events),
+    operationClassById: operations.signedClassById,
+  });
+  const offeredEvents =
+    eligibility.tag === "ELIGIBLE"
+      ? [...eligibility.offeredProofEventIds].flatMap((id) => {
+          const event = byId.get(id);
+          return event === undefined ? [] : [event];
+        })
+      : [];
+  return { eligibility, offeredEvents };
 };
 
 const reviewerProofInputs = (runtime: CoordinatorRuntime, events: readonly RunEvent[]): string => {
@@ -855,6 +809,7 @@ const admitReviewerControl = (
   context: ProviderOutputProjection["context"],
   operations: OperationAdmission,
   repairAttempted: boolean,
+  criterionEligibility: CriterionProofEligibility,
 ): ReviewerControlOutcome => {
   for (const payload of payloads) {
     if (!providerEventIsAdmitted("REVIEWER", payload, context)) {
@@ -892,7 +847,14 @@ const admitReviewerControl = (
     return { tag: "REFUSE", detail: "REVIEWER batch is not an admitted verdict set" };
   }
   const verdict = payloads.find((payload) => payload.tag === "REVIEW_PASSED" || payload.tag === "REVIEW_FAILED");
-  return verdict?.tag === "REVIEW_FAILED" ? { tag: "FAIL" } : { tag: "PASS" };
+  if (verdict?.tag === "REVIEW_FAILED") return { tag: "FAIL" };
+  // §40.4: a productive REVIEW_PASSED is admitted only when the single core
+  // proof-eligibility decision admits the extended task. Historical and
+  // evidence-only no-op members are unaffected; an ineligible binding is a
+  // whole-batch refusal before any verdict effect.
+  if (verdict?.tag === "REVIEW_PASSED" && criterionEligibility.tag === "INELIGIBLE")
+    return { tag: "REFUSE", detail: `REVIEW_PASSED refused: ${criterionEligibility.detail}` };
+  return { tag: "PASS" };
 };
 const persistExecutionProviderEvents = (
   runtime: CoordinatorRuntime,
@@ -1311,6 +1273,48 @@ export const executeMutatingRun = async (
       if (!(await executionAuthorityIsFreshForSuccess(runtime, run, approval, task))) {
         return;
       }
+      // §40.4: an evidence-only no-op is not self-justifying. Require the single
+      // pure no-op observer-proof decision before finalizing TASK_ALREADY_SATISFIED
+      // for every authorized shared mutation. The no-op payload is not persisted
+      // until the settlement below, so project it with a sequence after every
+      // existing event solely for this decision; no state is written here.
+      const noOpPayload = terminalBatch.find((payload) => payload.tag === "TASK_ALREADY_SATISFIED");
+      const persistedEvents = listRunEvents(runtime, run.id);
+      const noOpOperations = await signedOperationAdmission(runtime, approval, task, closure);
+      const noOpEvents =
+        noOpPayload === undefined
+          ? persistedEvents
+          : [
+              ...persistedEvents,
+              {
+                id: newRunEventId(),
+                runId: run.id,
+                sequence: persistedEvents.reduce((max, event) => Math.max(max, event.sequence), 0) + 1,
+                occurredAt: nowIsoDateTime(),
+                event: noOpPayload,
+              } satisfies RunEvent,
+            ];
+      if (
+        noOpPayload === undefined ||
+        !noOpObserverProofIsAdmitted({
+          task,
+          operations: noOpOperations.operationById,
+          builderRun: run,
+          events: noOpEvents,
+          verifiedEvidenceEventIds: verifiedEvidenceEventIds(runtime, noOpEvents),
+        })
+      ) {
+        await settleExecutionRunFailure(
+          runtime,
+          run,
+          approval,
+          task,
+          null,
+          new TypeError("TASK_ALREADY_SATISFIED lacks admitted no-op observer proof"),
+          diagnosticEvidence,
+        );
+        return;
+      }
       const plan = await signedPlanBytes(runtime, approval);
       const finalized = withTransaction(runtime.database, () => {
         if (!runAcceptsFinalization(runtime, run.id, approval.id)) return false;
@@ -1553,7 +1557,7 @@ export const executeReviewerRun = async (
     // replacing the reviewer inputs or the offered-evidence set.
     let operationResultText = "";
     const offeredEvents: RunEvent[] = [...preflight, v2, v3];
-    const renderReviewPrompt = (): Promise<string> =>
+    const renderReviewPrompt = (offeredProofEvents: readonly RunEvent[]): Promise<string> =>
       executionPrompt(
         workItem,
         "REVIEWER",
@@ -1562,7 +1566,7 @@ export const executeReviewerRun = async (
         undefined,
         [
           reviewerInputs(runtime, candidateEvent, capture, [...preflight, v2, v3]),
-          reviewerProofInputs(runtime, reviewerProofEvents(runtime, run, task, candidateEvent, v3.sequence)),
+          reviewerProofInputs(runtime, offeredProofEvents),
           renderRequiredQaEvidence(runtime, context.qa?.events ?? []),
           operationResultText,
         ]
@@ -1589,13 +1593,26 @@ export const executeReviewerRun = async (
     while (true) {
       if (!runAcceptsFinalization(runtime, run.id, approval.id) || runtime.schedulerStopped) return;
       const triggerId = triggeringEvent.id;
-      const turnPrompt = await renderReviewPrompt();
+      // §40.3/§40.4: the single core proof-eligibility decision is recomputed
+      // every turn so a freshly obtained read-only result can be offered and
+      // cited; its offered ids drive both the prompt and the projection, and
+      // extended tasks additionally require citations at admission.
+      const criterion = reviewerCriterionProof(runtime, run, task, approval, candidateEvent, operations);
+      const turnPrompt = await renderReviewPrompt(criterion.offeredEvents);
       // QA-linked REVIEWER binds the exact submitted finding IDs in the one
       // projection used for both transport schema and same-turn confirmation.
       // §40.3 narrows OPERATION_REQUESTED to signed READ_ONLY ids for REVIEWER.
+      // §40.4 sets the proof-citation options only for an eligible extended
+      // task; historical and evidence-only no-op tasks leave them unset.
       const projection: ProviderOutputProjection = providerOutputProjectionForRole("REVIEWER", {
         ...(submitted === null ? {} : { qaFindingIds: submitted }),
         ...operationProjectionContext(operations),
+        ...(criterion.eligibility.tag === "ELIGIBLE"
+          ? {
+              requireCriterionProofCitations: true,
+              admittedCriterionProofEventIds: [...criterion.eligibility.offeredProofEventIds],
+            }
+          : {}),
         admittedEvidenceRefs: offeredProviderEvidence(runtime, run, offeredEvents),
       });
       confirmReviewTurn = () =>
@@ -1639,7 +1656,14 @@ export const executeReviewerRun = async (
       assertExecutionTransportOwner(runtime, run, approval.id, active);
       const repairAttempted = providerTurnUsedFormatRepair(runtime, run, triggerId);
       // Admit the whole batch before any operation, validation/event effect.
-      const outcome = admitReviewerControl(payloads, submitted, projection.context, operations, repairAttempted);
+      const outcome = admitReviewerControl(
+        payloads,
+        submitted,
+        projection.context,
+        operations,
+        repairAttempted,
+        criterion.eligibility,
+      );
       if (outcome.tag === "REFUSE") {
         await stopActiveProvider(runtime, run.id);
         await settleExecutionRunFailure(

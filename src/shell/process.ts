@@ -152,6 +152,13 @@ export const startManagedProcess = (
 
   const processGroupId = child.pid;
   if (!Number.isInteger(processGroupId) || processGroupId <= 0) {
+    // The child was already launched before its group id failed validation. With
+    // no valid id the group drain cannot signal it, so settle the launched child
+    // directly and reap its exit promise. Every caller then surfaces the same
+    // unproved-settlement failure as any other post-spawn drain, with no child
+    // left uncontrolled outside a drain-covered try.
+    child.kill("SIGKILL");
+    void child.exited.catch(() => undefined);
     throw unprovedSettlement(new TypeError("spawned process did not expose a valid process-group id"));
   }
 

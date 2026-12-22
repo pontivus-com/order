@@ -460,23 +460,26 @@ const retainedOperationCustodyOwner: OperationCustodyOwner = Object.freeze({
   requestEventId: "event_operation_custody_retained" as RunEventId,
 });
 
-/** §40.2 cross-restart custody: drain every process group left by a prior
- * daemon, clear only proved-drained receipts, and keep an in-process exclusion
- * for every key whose group could not be proved drained. A drained group is
- * never resumed. Returns the keys still excluded this pass. */
+/** §40.2 cross-restart custody: drain only process groups left by a prior
+ * daemon that have NO live owner, clear only proved-drained receipts, and keep
+ * an in-process exclusion for every key whose group could not be proved
+ * drained. A real admitted owner (held by an in-process drive through
+ * withOperationCustody) owns its receipt for the whole invocation, so its group
+ * is never drained here; only the retained cross-restart sentinel is drainable.
+ * A drained group is never resumed. Returns the keys still excluded this pass. */
 export const settleOperationCustodyReceipts = async (runtime: CoordinatorRuntime): Promise<readonly EffectKey[]> => {
   const retained: EffectKey[] = [];
   for (const receipt of readOperationCustodyReceipts(runtime.stateRoot)) {
+    const held = runtime.operationCustody.get(receipt.effectKey);
+    if (held !== undefined && held.requestEventId !== retainedOperationCustodyOwner.requestEventId) continue;
     if (await drainOperationProcessGroup(receipt.processGroupId)) {
       clearOperationCustodyReceipt(runtime.stateRoot, receipt.effectKey);
-      const held = runtime.operationCustody.get(receipt.effectKey);
       if (held?.requestEventId === retainedOperationCustodyOwner.requestEventId)
         runtime.operationCustody.delete(receipt.effectKey);
       continue;
     }
     retained.push(receipt.effectKey);
-    if (!runtime.operationCustody.has(receipt.effectKey))
-      runtime.operationCustody.set(receipt.effectKey, retainedOperationCustodyOwner);
+    if (held === undefined) runtime.operationCustody.set(receipt.effectKey, retainedOperationCustodyOwner);
   }
   return retained;
 };

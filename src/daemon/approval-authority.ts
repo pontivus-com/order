@@ -6,6 +6,7 @@ import {
   selectSignedExecutionPromptMaterial,
   signedAuthorityMember,
   signedContextUsesV4,
+  signedOperationMaterialMembers,
 } from "../core/authority-selection.ts";
 import {
   candidateFindingDispositions,
@@ -909,6 +910,31 @@ const currentApprovalMaterialSet = async (
     ) {
       current.push(
         await inspectCurrentFileArtifact(workItem, artifact.repositoryPath, artifact.role, artifact.authorityLayer),
+      );
+    }
+  }
+
+  // §40.3/§40.4: an operation-only materialRef drift must make Approval
+  // authority stale. Resolve the signed operation material through the single
+  // pure decision also used by the prompt projection, then inspect the current
+  // working-tree bytes of each member so its present identity enters the
+  // freshness comparison. Historical approvals have no operations and resolve
+  // to an empty set; no new marker field or second decision owner is introduced.
+  const { manifest } = await signedManifestForClosure(runtime, approval, closure);
+  const baselineTree = signedContextUsesV4(signed)
+    ? await enumerateCommittedTree(workItem.repositoryRoot, approval.baselineCommit)
+    : [];
+  const tasks = await canonicalTasksForApproval(runtime, approval);
+  for (const task of tasks) {
+    for (const member of signedOperationMaterialMembers(
+      manifest,
+      task,
+      signed,
+      repositoryPatternMatches,
+      baselineTree,
+    )) {
+      current.push(
+        await inspectCurrentFileArtifact(workItem, member.repositoryPath, member.role, member.authorityLayer),
       );
     }
   }

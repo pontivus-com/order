@@ -28,6 +28,7 @@ import { WorkbenchReview, type WorkbenchReviewProps } from "./primitives/Workben
 import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
 import { eventEvidence } from "./run-event-presentation.ts";
+import type { SubmittedSaveIdentity } from "./useWorkItemCommands.ts";
 import {
   acceptanceRoundEntries,
   connectivityNoticeRequired,
@@ -89,7 +90,7 @@ export const AcceptanceWorkspace = ({
   onOpenEvidence: (selection: EvidenceSelection, focusId?: string) => void;
   onOpenDocument: (artifactId: ArtifactRef["id"], focusId?: string) => void;
   onOpenAttempt: (taskId: string, runId: string, focusId?: string) => void;
-  onMutationError: (error: unknown) => void;
+  onMutationError: (error: unknown, settled?: boolean, submission?: SubmittedSaveIdentity) => void;
 }>) => {
   const queryClient = useQueryClient();
   const { approval, history, round, latest, visibleHistory } = resolveAcceptanceSelection(
@@ -338,7 +339,9 @@ export const AcceptanceWorkspace = ({
       });
       setCopyResult({ memberId: member.id, sequence: reviewSequence, path });
     } catch (error) {
-      onMutationError(error);
+      // No canonical re-read belongs to this read-only copy preparation, so no
+      // settlement is asserted; the error is reported explicitly unsettled.
+      onMutationError(error, false);
       setFeedback("Isolated inspection could not be prepared against the current proof.");
     } finally {
       setCopyPending(null);
@@ -388,9 +391,9 @@ export const AcceptanceWorkspace = ({
       );
       await invalidate();
     } catch (error) {
-      onMutationError(error);
       setFeedback("The hold could not be resumed against the current authority. Reinspect the exact prerequisite.");
       await invalidate();
+      onMutationError(error, true);
     } finally {
       setPending(false);
     }
@@ -415,9 +418,9 @@ export const AcceptanceWorkspace = ({
       setConfirmRecovery(false);
       await invalidate();
     } catch (error) {
-      onMutationError(error);
       setFeedback("Authority reconciliation was rejected. Reinspect current authority.");
       await invalidate();
+      onMutationError(error, true);
     } finally {
       setPending(false);
     }
@@ -455,9 +458,9 @@ export const AcceptanceWorkspace = ({
       setReanalysisReason("");
       await invalidate();
     } catch (error) {
-      onMutationError(error);
       setFeedback("The return for reanalysis was refused. Reinspect current proof.");
       await invalidate();
+      onMutationError(error, true);
     } finally {
       setPending(false);
     }

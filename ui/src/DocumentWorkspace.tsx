@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type ArtifactRef,
@@ -6,6 +6,8 @@ import {
   type Sha256,
   type WorkItem,
   type WorkItemSchemaCatalogEntry,
+  type WorkItemSourceDiagnostic,
+  type WorkItemSourceSnapshot,
 } from "../../src/core/contracts.ts";
 import { admitSignedTaskBlockForSchema, parseSignedTaskBlockFromPlan } from "../../src/core/execution.ts";
 import { artifactDirectEditIsAllowed, artifactReturnOwner } from "../../src/core/lifecycle.ts";
@@ -22,6 +24,7 @@ import {
 } from "./documentation-git.tsx";
 import type { useWorkItemCoreObservation } from "./useWorkItemObservation.ts";
 import * as api from "./http.ts";
+import type { SubmittedSaveIdentity } from "./useWorkItemCommands.ts";
 import { MarkdownEditor } from "./MarkdownEditor.tsx";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchDocument } from "./primitives/WorkbenchDocument.tsx";
@@ -79,6 +82,52 @@ const decodeCanonicalMarkdown = (bytes: Uint8Array): string | null => {
   }
 };
 
+/**
+ * Prove the exact submitted document write against a canonical readback, not
+ * against the completion of `invalidateWorkbenchMutation`. Called after that
+ * invalidation has refetched the active observations, so the cached values are
+ * the fresh canonical identity for the exact submitted target.
+ *
+ * - A §34.5 custody classification is settled only when the fresh diagnostics
+ *   register still holds the exact project/WorkItem/target diagnostic; an
+ *   obsolete warning is never re-asserted after reconciliation.
+ * - A conflict / generic failure is settled only when the fresh canonical
+ *   identity moved past the submitted base digest, proving this request was
+ *   evaluated rather than merely that a refetch resolved.
+ */
+const exactSaveReadbackSettled = (
+  queryClient: QueryClient,
+  submitted: SubmittedSaveIdentity,
+  error: unknown,
+): boolean => {
+  const workItem = queryClient.getQueryData<WorkItem>(workbenchQueryKeys.workItem(submitted.workItemId));
+  if (workItem === undefined || workItem.projectId !== submitted.projectId) return false;
+  if (api.sourceSettlementDiagnostic(error) !== null) {
+    const diagnostics = queryClient.getQueryData<readonly WorkItemSourceDiagnostic[]>(
+      workbenchQueryKeys.workItemSourceDiagnostics,
+    );
+    return (
+      diagnostics?.some(
+        (item) =>
+          item.projectId === submitted.projectId &&
+          item.workItemId === submitted.workItemId &&
+          item.path === submitted.target.path,
+      ) ?? false
+    );
+  }
+  if (submitted.target.artifactId === null) {
+    const source = queryClient.getQueryData<WorkItemSourceSnapshot>(
+      workbenchQueryKeys.workItemSource(submitted.workItemId),
+    );
+    return source !== undefined && source.sha256 !== submitted.baseSha256;
+  }
+  const artifacts = queryClient.getQueryData<readonly ArtifactRef[]>(
+    workbenchQueryKeys.artifacts(submitted.workItemId),
+  );
+  const artifact = artifacts?.find((item) => item.id === submitted.target.artifactId);
+  return artifact !== undefined && artifact.sha256 !== submitted.baseSha256;
+};
+
 const humanKindLabel = (kind: WorkItemSchemaCatalogEntry["kind"]): string =>
   kind.charAt(0) + kind.slice(1).toLowerCase();
 
@@ -105,7 +154,7 @@ export const SourceDocumentMaterial = ({
   authoringBlockedReason?: string;
   onDirtyChange: (dirty: boolean) => void;
   onContextDocumentChange: (path: string | null, sha256: Sha256 | null, artifactId?: ArtifactRef["id"] | null) => void;
-  onMutationError?: (error: unknown, settled?: boolean) => void;
+  onMutationError?: (error: unknown, settled?: boolean, submission?: SubmittedSaveIdentity) => void;
   /** Observation owner supplies custody/refresh state so a failed read is not shown as terminal mid-write. */
   pendingSave?: boolean;
   mutationRefreshPending?: boolean;
@@ -114,6 +163,7 @@ export const SourceDocumentMaterial = ({
   const [dirty, setDirty] = useState(false);
   const [acceptedSave, setAcceptedSave] = useState(false);
   const acceptedSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const submitAttempt = useRef(0);
 
   const clearAcceptedSaveToast = useCallback((): void => {
     if (acceptedSaveTimer.current !== null) {
@@ -289,6 +339,18 @@ export const SourceDocumentMaterial = ({
                 // A new save supersedes any prior success feedback immediately;
                 // stale/conflict/blocker/error material stays in its own owner.
                 clearAcceptedSaveToast();
+                // Freeze the exact submitted request before any await: a
+                // classified failure must be fenced against this request, not
+                // against the workItem current when the error is reported.
+                const submitted: SubmittedSaveIdentity = {
+                  projectId: workItem.projectId,
+                  workItemId: workItem.id,
+                  repositoryRoot: workItem.repositoryRoot,
+                  target: { role: "SOURCE", path: workItem.sourcePath, artifactId: null },
+                  baseSha256: expectedSha256,
+                  writeFence: settledWriteFence,
+                  attemptId: ++submitAttempt.current,
+                };
                 let failed = false;
                 let failure: unknown;
                 try {
@@ -309,11 +371,14 @@ export const SourceDocumentMaterial = ({
                   failed = true;
                   failure = error;
                 } finally {
-                  // Interpret a classified failure only after the canonical
-                  // re-read settles; a SOURCE_SETTLEMENT_REQUIRED is still
-                  // PENDING custody, not a final workflow outcome (§10/§34.5).
+                  // Invalidation only refreshes; it is never a settlement
+                  // oracle. Prove the exact submitted write against the fresh
+                  // canonical readback before a classified failure is
+                  // interpreted into workflow-authority state (§10/§34.5).
                   await invalidateWorkbenchMutation(queryClient, workItem.id);
-                  if (failed) onMutationError?.(failure, true);
+                  if (failed) {
+                    onMutationError?.(failure, exactSaveReadbackSettled(queryClient, submitted, failure), submitted);
+                  }
                 }
                 throw failure;
               }}
@@ -367,13 +432,14 @@ export const LifecycleDocumentMaterial = ({
   onDirtyChange: (dirty: boolean) => void;
   onOpenArtifactEvidence: (artifactId: ArtifactRef["id"]) => void;
   onContextDocumentChange: (path: string | null, sha256: Sha256 | null, artifactId?: ArtifactRef["id"] | null) => void;
-  onMutationError?: (error: unknown, settled?: boolean) => void;
+  onMutationError?: (error: unknown, settled?: boolean, submission?: SubmittedSaveIdentity) => void;
   /** Observation owner supplies custody/refresh state so a failed read is not shown as terminal mid-write. */
   pendingSave?: boolean;
   mutationRefreshPending?: boolean;
 }>) => {
   const queryClient = useQueryClient();
   const [dirty, setDirty] = useState(false);
+  const submitAttempt = useRef(0);
 
   const contentQuery = useQuery({
     queryKey: workbenchQueryKeys.artifactContent(artifact.id),
@@ -523,6 +589,22 @@ export const LifecycleDocumentMaterial = ({
             onDirtyChange(value);
           }}
           onSave={async (expectedSha256, value) => {
+            // Freeze the exact target material before any await: the failure
+            // fence must use the submitted artifact identity, never a later
+            // selection or the current workItem (§10/§34.5).
+            const submitted: SubmittedSaveIdentity = {
+              projectId: workItem.projectId,
+              workItemId: workItem.id,
+              repositoryRoot: workItem.repositoryRoot,
+              target: {
+                role: selectedArtifact.role,
+                path: selectedArtifact.repositoryPath,
+                artifactId: selectedArtifact.id,
+              },
+              baseSha256: expectedSha256,
+              writeFence: settledWriteFence,
+              attemptId: ++submitAttempt.current,
+            };
             let failed = false;
             let failure: unknown;
             try {
@@ -535,10 +617,13 @@ export const LifecycleDocumentMaterial = ({
               failed = true;
               failure = error;
             } finally {
-              // Dispatch only after the canonical re-read settles so custody
-              // diagnostic/workflow conflict state is set against observed facts.
+              // Invalidation only refreshes; prove the exact submitted write
+              // against the fresh canonical readback before dispatching a
+              // classified failure into workflow-authority state.
               await invalidateWorkbenchMutation(queryClient, workItem.id);
-              if (failed) onMutationError?.(failure, true);
+              if (failed) {
+                onMutationError?.(failure, exactSaveReadbackSettled(queryClient, submitted, failure), submitted);
+              }
             }
             throw failure;
           }}

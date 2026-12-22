@@ -1898,6 +1898,10 @@ export const humanAcceptedStageCompletion = (
   )
     return null;
   const accepted = decision.event.decision;
+  // Reuse the same currentness owner as provider conformance and proposal
+  // publication: a later draft, question or competing decision invalidates
+  // earlier human consent. No second decision owner or marker field is added.
+  if (!stageAcceptanceIsCurrent(events, accepted.completion)) return null;
   const target = accepted.target;
   let artifactRefId: ArtifactRefId | null = target.tag === "ARTIFACT" ? target.artifactRefId : null;
   if (target.tag === "PROPOSAL") {

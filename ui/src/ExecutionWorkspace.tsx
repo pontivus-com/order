@@ -41,6 +41,7 @@ import { WorkbenchTable } from "./primitives/WorkbenchTable.tsx";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
 import { RunEventTimeline } from "./RunEventTimeline.tsx";
 import { type ActivityTimelineViewState, runEventDisposition, runEventPresentation } from "./run-event-presentation.ts";
+import type { SubmittedSaveIdentity } from "./useWorkItemCommands.ts";
 import {
   connectivityNoticeRequired,
   type EvidenceSelection,
@@ -303,7 +304,7 @@ export const ExecutionWorkspace = ({
   onReturnToAcceptance?: () => void;
   reviewEvents?: readonly CandidateReviewEvent[];
   onOpenFinding?: (entry: CandidateReviewEvent) => void;
-  onMutationError?: (error: unknown) => void;
+  onMutationError?: (error: unknown, settled?: boolean, submission?: SubmittedSaveIdentity) => void;
 }>) => {
   const queryClient = useQueryClient();
 
@@ -384,9 +385,11 @@ export const ExecutionWorkspace = ({
   const operationFacts = selectedRun === null ? [] : attemptOperationFacts(selectedRun, events);
 
   const invalidate = (): Promise<void> => invalidateWorkbenchMutation(queryClient, workItem.id);
+  // Interpret a classified failure only after this operation's canonical
+  // re-read has settled; a premature error is never authority evidence.
   const reportError = async (error: unknown): Promise<void> => {
-    onMutationError?.(error);
     await invalidate();
+    onMutationError?.(error, true);
   };
 
   const cancel = useMutation({
@@ -524,14 +527,19 @@ export const ExecutionWorkspace = ({
   // isFetching only drives loading indicators. Successful observations stay
   // mounted across background refetch so controls and their labels do not
   // appear and disappear on the polling interval.
-  const admitted = observationReady && !mutationsDisabled && currentEligibility.isSuccess;
+  // Only a fresh observation of the exact current sequence authorizes a
+  // command. Retained (placeholder) eligibility stays inspectable but can
+  // never authorize Cancel, Resume or the exhausted return.
+  const admitted =
+    observationReady && !mutationsDisabled && currentEligibility.isSuccess && !currentEligibility.isPlaceholderData;
   const canResume = admitted && actionKind === "RESUME";
   const canCancel =
     observationReady &&
     !mutationsDisabled &&
     attentionTask !== null &&
     executionTaskActionIsAdmitted(workItem, attentionTask, "CANCEL", latestAttentionRun, activeAttentionRun !== null) &&
-    runningEligibility?.isSuccess === true;
+    runningEligibility?.isSuccess === true &&
+    !runningEligibility?.isPlaceholderData;
   const canReturnExhausted =
     observationReady &&
     !mutationsDisabled &&
@@ -543,7 +551,8 @@ export const ExecutionWorkspace = ({
       latestAttentionRun,
       activeAttentionRun !== null,
     ) &&
-    exhaustedEligibility.isSuccess;
+    exhaustedEligibility.isSuccess &&
+    !exhaustedEligibility.isPlaceholderData;
   const eligibilityError =
     (observationReady && attentionState?.tag === "RUNNING_WITH_ACTIVE_RUN") ||
     (observationReady && attentionState?.tag === "RUNNING_BETWEEN_ROLES")

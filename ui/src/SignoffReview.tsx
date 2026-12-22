@@ -6,6 +6,7 @@ import type {
   Approval,
   ArtifactRef,
   ExecutionTask,
+  Run,
   RunEvent,
   Sha256,
   SignedTaskDefinition,
@@ -24,6 +25,7 @@ import { WorkbenchResourceList } from "./primitives/WorkbenchResourceList.tsx";
 import { WorkbenchReview } from "./primitives/WorkbenchReview.tsx";
 import { WorkbenchErrorState, WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { invalidateWorkbenchMutation } from "./query-keys.ts";
+import type { SubmittedSaveIdentity } from "./useWorkItemCommands.ts";
 import {
   connectivityNoticeRequired,
   lifecycleArtifactLabel,
@@ -61,13 +63,31 @@ const criterionProofFacts = (task: SignedTaskDefinition | ExecutionTask): readon
 const criterionCitationFacts = (
   task: SignedTaskDefinition | ExecutionTask,
   events: readonly RunEvent[],
+  runs: readonly Run[],
+  workItemId: WorkItem["id"],
+  approval: Approval | null,
 ): readonly WorkbenchFact[] => {
-  const verdict = events
-    .filter((event) => event.event.tag === "REVIEW_PASSED" && (event.event.criterionProofCitations?.length ?? 0) > 0)
-    .reduce<RunEvent | null>(
-      (latest, event) => (latest === null || event.sequence > latest.sequence ? event : latest),
-      null,
-    );
+  // Bind the verdict to this exact task's reviewer member under the displayed
+  // Approval. Ranking every REVIEW_PASSED by a cross-Run sequence can attribute
+  // another task's cited proof events here; the reviewer Run identity is the
+  // Approval/task/member boundary. The literal RunEventIds below still come
+  // only from that one verdict.
+  const reviewPasses = events.filter(
+    (event) => event.event.tag === "REVIEW_PASSED" && (event.event.criterionProofCitations?.length ?? 0) > 0,
+  );
+  const reviewers = runs
+    .filter(
+      (run) =>
+        run.role === "REVIEWER" &&
+        run.workItemId === workItemId &&
+        run.executionTaskId === task.id &&
+        (approval === null || run.baselineCommit === approval.baselineCommit),
+    )
+    .sort((left, right) => right.attempt - left.attempt);
+  const verdict =
+    reviewers
+      .map((run) => reviewPasses.find((event) => event.runId === run.id))
+      .find((event): event is RunEvent => event !== undefined) ?? null;
   if (verdict === null || verdict.event.tag !== "REVIEW_PASSED") return [];
   const byId = new Map(events.map((event) => [event.id, event] as const));
   const citations = verdict.event.criterionProofCitations ?? [];
@@ -112,9 +132,15 @@ const taskStateLabel = (task: SignedTaskDefinition | ExecutionTask): string | nu
   }
 };
 
-const taskDetailSections = (task: SignedTaskDefinition | ExecutionTask, events: readonly RunEvent[]) => {
+const taskDetailSections = (
+  task: SignedTaskDefinition | ExecutionTask,
+  events: readonly RunEvent[],
+  runs: readonly Run[],
+  workItemId: WorkItem["id"],
+  approval: Approval | null,
+) => {
   const proofFacts = criterionProofFacts(task);
-  const citationFacts = criterionCitationFacts(task, events);
+  const citationFacts = criterionCitationFacts(task, events, runs, workItemId, approval);
   return [
     {
       id: "boundaries",
@@ -189,6 +215,7 @@ export const SignoffReview = ({
   tasksPending,
   tasksError,
   events,
+  runs,
   refreshFailures = 0,
   mutationsDisabled = false,
   reviewNotice,
@@ -216,6 +243,7 @@ export const SignoffReview = ({
   tasksPending: boolean;
   tasksError: unknown;
   events: readonly RunEvent[];
+  runs: readonly Run[];
   refreshFailures?: number;
   mutationsDisabled?: boolean;
   reviewNotice?: ReactNode;
@@ -223,7 +251,7 @@ export const SignoffReview = ({
   returnAction?: ReactNode;
   onOpenArtifactEvidence: (artifactId: ArtifactRef["id"]) => void;
   onContextDocumentChange: (path: string | null, sha256: Sha256 | null) => void;
-  onMutationError?: (error: unknown) => void;
+  onMutationError?: (error: unknown, settled?: boolean, submission?: SubmittedSaveIdentity) => void;
 }>) => {
   const queryClient = useQueryClient();
   const selectDetail = (detail: { artifactId?: ArtifactRef["id"]; taskId?: string } = {}): void =>
@@ -235,26 +263,8 @@ export const SignoffReview = ({
     });
   const [approvedBy, setApprovedBy] = useState("");
 
-  // The daemon is the sole owner of authority currentness; WorkItemWorkspace
-  // supplies that determination as `packageStale`. A failed same-key package
-  // poll can clear the live error observation without the authority becoming
-  // current, so retain a stale result for the exact package under inspection.
-  // This is presentational stability only: the daemon rechecks at sign-off, and
-  // a new package identity or a historical Approval resets the latch.
-  const staleAuthorityKey =
-    selectedApproval !== null
-      ? `approval:${selectedApproval.id}`
-      : `package:${selection.packageHash ?? packageValue?.packageHash ?? "current"}`;
-  const [staleAuthorityLatch, setStaleAuthorityLatch] = useState({
-    key: staleAuthorityKey,
-    stale: packageStale,
-  });
-  if (staleAuthorityLatch.key !== staleAuthorityKey) {
-    setStaleAuthorityLatch({ key: staleAuthorityKey, stale: packageStale });
-  } else if (packageStale && !staleAuthorityLatch.stale) {
-    setStaleAuthorityLatch({ key: staleAuthorityKey, stale: true });
-  }
-  const authorityStale = staleAuthorityLatch.key === staleAuthorityKey ? staleAuthorityLatch.stale : packageStale;
+  // WorkItemWorkspace is the single presentational stale owner; it supplies the
+  // latched determination as `packageStale`. This view only consumes it.
 
   const prospectiveSelection = selectedApproval === null && selection.approvalId === undefined && packageValue !== null;
   const currentApproval =
@@ -294,7 +304,7 @@ export const SignoffReview = ({
   // affected sign-off action is disabled when its required proof is missing.
   const signoffProofMissing = packageSuperseded
     ? "The inspected package was superseded."
-    : authorityStale
+    : packageStale
       ? "The approved authority is stale."
       : packageValue === null
         ? "No exact package observation is available."
@@ -325,8 +335,9 @@ export const SignoffReview = ({
       await invalidate();
     },
     onError: async (error) => {
-      onMutationError?.(error);
-      if (currentApproval) await invalidate();
+      const settled = currentApproval;
+      if (settled) await invalidate();
+      onMutationError?.(error, settled);
     },
   });
 
@@ -363,7 +374,7 @@ export const SignoffReview = ({
   // stays inspectable and gates only the affected sign-off action.
   if (
     !retainedReview &&
-    (artifactsError !== null || (currentApproval ? packageError !== null && !authorityStale : tasksError !== null))
+    (artifactsError !== null || (currentApproval ? packageError !== null && !packageStale : tasksError !== null))
   ) {
     const error = artifactsError ?? (currentApproval ? packageError : tasksError);
     return (
@@ -403,7 +414,7 @@ export const SignoffReview = ({
             workItem={workItem}
             artifact={selectedArtifact}
             materialState={materialStateForArtifact(selectedArtifact)}
-            embeddedReadOnly={authorityStale || packageSuperseded}
+            embeddedReadOnly={packageStale || packageSuperseded}
             onOpenArtifactEvidence={onOpenArtifactEvidence}
             onContextDocumentChange={onContextDocumentChange}
           />
@@ -474,7 +485,7 @@ export const SignoffReview = ({
         tone: "warning" as const,
         currentness: "Historical package",
       }
-    : authorityStale
+    : packageStale
       ? {
           label: "Package stale",
           description: "Sign-off is unavailable while ownership returns upstream.",
@@ -575,7 +586,7 @@ export const SignoffReview = ({
             ),
           },
         ]
-      : [...taskDetailSections(selectedTask, events)];
+      : [...taskDetailSections(selectedTask, events, runs, workItem.id, selectedApproval)];
   const reviewSections = [
     ...(selectedTask === null &&
     (approvals.some((approval) => approval.id !== selectedApproval?.id) ||

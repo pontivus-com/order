@@ -43,6 +43,7 @@ import { WorkbenchStatus } from "./primitives/WorkbenchStatus.tsx";
 import { workbenchQueryKeys } from "./query-keys.ts";
 import { RunEventTimeline } from "./RunEventTimeline.tsx";
 import { type ActivityTimelineViewState, conversationRunEvents } from "./run-event-presentation.ts";
+import type { SubmittedSaveIdentity } from "./useWorkItemCommands.ts";
 import {
   type ActivityDraft,
   type ActivityDraftUpdate,
@@ -142,7 +143,7 @@ export const StageDecisionRegion = ({
   currentAttention: CurrentAttentionTag;
   mutationsDisabled?: boolean;
   onMutationRefresh: () => Promise<void>;
-  onMutationError?: (error: unknown) => void;
+  onMutationError?: (error: unknown, settled?: boolean, submission?: SubmittedSaveIdentity) => void;
   onRevise?: () => void;
   /** Already-owned compact sibling controls (Cancel/local state action) shown in the same action row. */
   footerActions?: ReactNode;
@@ -334,7 +335,6 @@ export const StageDecisionRegion = ({
       await onMutationRefresh();
     },
     onError: async (error, decision) => {
-      onMutationError?.(error);
       setFailedDecision(
         expectedStage === null
           ? null
@@ -351,6 +351,7 @@ export const StageDecisionRegion = ({
       setRegionError(error instanceof Error ? error.message : String(error));
       await queryClient.invalidateQueries({ queryKey: workbenchQueryKeys.workItemDecisions(workItem.id) });
       await onMutationRefresh();
+      onMutationError?.(error, true);
     },
   });
 
@@ -532,7 +533,7 @@ export const StageRunMaterial = ({
   timelineView: ActivityTimelineViewState | null;
   onTimelineViewChange: (next: ActivityTimelineViewState) => void;
   onMutationRefresh: (acceptedEvent?: RunEvent) => Promise<void>;
-  onMutationError?: (error: unknown) => void;
+  onMutationError?: (error: unknown, settled?: boolean, submission?: SubmittedSaveIdentity) => void;
 }>) => {
   const [inputError, setInputError] = useState<unknown>(null);
   const [composerFocusToken, setComposerFocusToken] = useState(0);
@@ -553,8 +554,8 @@ export const StageRunMaterial = ({
       await onMutationRefresh();
     },
     onError: async (error) => {
-      onMutationError?.(error);
       await onMutationRefresh();
+      onMutationError?.(error, true);
     },
   });
 
@@ -840,8 +841,8 @@ export const StageRunMaterial = ({
                 }}
                 onError={async (error) => {
                   setInputError(error);
-                  onMutationError?.(error);
                   await onMutationRefresh();
+                  onMutationError?.(error, true);
                 }}
               />
             ) : undefined

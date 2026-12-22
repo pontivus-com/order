@@ -473,6 +473,18 @@ const recoverExactRunningTask = async (
   return running;
 };
 
+// §40.2: draining cross-restart custody receipts is a one-time startup/cold
+// recovery action, not a scheduler-tick action. A runtime settles at most once
+// before it admits competing effects; every later pass only retires open
+// requests from admitted lineage. A live operation's receipt is never drained
+// by a tick (settleOperationCustodyReceipts also refuses to drain a live owner).
+const coldOperationCustodySettled = new WeakSet<CoordinatorRuntime>();
+const settleColdOperationCustody = async (runtime: CoordinatorRuntime): Promise<void> => {
+  if (coldOperationCustodySettled.has(runtime)) return;
+  await settleOperationCustodyReceipts(runtime);
+  coldOperationCustodySettled.add(runtime);
+};
+
 // §40.2/§21: before any competing effect is admitted (including on cold
 // startup), derive outstanding operation custody from admitted RunEvent lineage
 // and retire every open request on an unowned Run as INTERRUPTED. A live drive
@@ -482,11 +494,9 @@ const settleOutstandingOperationCustody = async (
   runtime: CoordinatorRuntime,
   roots: readonly string[],
 ): Promise<void> => {
-  // Cross-restart custody: drain any operation process group left by the prior
-  // daemon before admitting a competing effect. Receipts that cannot be proved
-  // drained stay on disk and keep their in-process exclusion; a drained group
-  // is never resumed.
-  await settleOperationCustodyReceipts(runtime);
+  // Cross-restart custody receipt draining belongs to startup/cold recovery
+  // only; on every tick retain only the durable open-request retirement below.
+  await settleColdOperationCustody(runtime);
   for (const workItem of loadWorkItems(runtime.database)) {
     if (!roots.includes(workItem.repositoryRoot)) continue;
     for (const run of listRuns(runtime, workItem.id)) {
@@ -705,6 +715,10 @@ export const recoverInterruptedRuns = async (
     // Settle lost sessions only on reconciled roots. New admissions remain
     // exclusively owned by the readiness-gated coordinator tick.
     requireRuntimeInfrastructureSound(runtime);
+    // §40.2/§21: this is the cold-recovery entry point. Drain any orphaned
+    // custody receipt from a prior daemon before recovering drives that may
+    // reacquire the same signed effect key. Idempotent across activation paths.
+    await settleColdOperationCustody(runtime);
     for (const run of loadRunningRuns(runtime.database)) {
       if (run.role !== "STAGE") continue;
       const owner = getWorkItem(runtime, run.workItemId);

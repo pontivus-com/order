@@ -482,6 +482,11 @@ export const WorkItemWorkspace = ({
   let resumeCommand: ReturnType<typeof selectAdmittedResumeCommand> = null;
   try {
     semanticCoherence = deriveObservationCoherence(workItem, runs, allRunEvents, coherenceTasks);
+    // An unresolved submitted Save is derived from retained exact Run history
+    // and stays a blocker across a failed same-key poll. Computing it outside
+    // the all-success guard keeps the retained request mounted when a polled
+    // history briefly fails; no poll failure can release it.
+    pendingSave = unresolvedStageSaveRequest(allRunEvents);
     if (runEventQueries.every((query) => query.isSuccess)) {
       // A broken accepted lineage is an explicit observation blocker, not a
       // generic CANCELLED attempt eligible for ungoverned recovery.
@@ -504,7 +509,6 @@ export const WorkItemWorkspace = ({
           currentStageEvents = allRunEvents.filter((event) => event.runId === custody[1].id);
         }
       }
-      pendingSave = unresolvedStageSaveRequest(allRunEvents);
       continuationHold = currentStageContinuationHold(workItem, runs, allRunEvents);
       resumedContinuation = currentStageContinuationHold(workItem, runs, allRunEvents, true);
       if (semanticCoherence === "COHERENT")
@@ -668,21 +672,61 @@ export const WorkItemWorkspace = ({
   // are disjoint: authority currentness is not required at AWAITING_SIGNOFF,
   // where the exact package GET is the only STALE_AUTHORITY producer.
   const authorityStaleOwner = workItem.stage === "AWAITING_SIGNOFF" ? packageStaleOwner : observedStaleOwner;
+  // Extend that single owner with one presentational latch. A fresh failed
+  // same-key poll can clear the live error before the authority is current;
+  // retaining the exact observed owner prevents a transient "Ready" verdict.
+  // The daemon remains the sole authority owner: this latch never authorizes a
+  // command, and it resets only on authoritative recovery or a genuine
+  // package/authority identity replacement.
+  const staleAuthorityIdentity =
+    workItem.stage === "AWAITING_SIGNOFF"
+      ? selectedApproval !== null
+        ? `approval:${selectedApproval.id}`
+        : `package:${packageHash ?? "current"}`
+      : `authority:${workItem.id}:${authorityIdentity ?? "none"}`;
+  const [latchedStaleAuthority, setLatchedStaleAuthority] = useState<{
+    identity: string;
+    owner: NonNullable<typeof authorityStaleOwner>;
+  } | null>(null);
+  const authoritativeRecovery =
+    workItem.stage === "AWAITING_SIGNOFF"
+      ? signoffPackageQuery.isSuccess && observedPackageError === null
+      : authorityCurrentnessQuery.isSuccess;
+  const latchedStaleOwner =
+    latchedStaleAuthority !== null && latchedStaleAuthority.identity === staleAuthorityIdentity
+      ? latchedStaleAuthority.owner
+      : null;
+  const effectiveStaleOwner = authorityStaleOwner ?? latchedStaleOwner;
+  useEffect(() => {
+    const identity = staleAuthorityIdentity;
+    if (authorityStaleOwner !== null) {
+      setLatchedStaleAuthority((previous) =>
+        previous?.identity === identity && previous.owner === authorityStaleOwner
+          ? previous
+          : { identity, owner: authorityStaleOwner },
+      );
+    } else if (
+      latchedStaleAuthority !== null &&
+      (latchedStaleAuthority.identity !== identity || authoritativeRecovery)
+    ) {
+      setLatchedStaleAuthority(null);
+    }
+  }, [authoritativeRecovery, authorityStaleOwner, latchedStaleAuthority, staleAuthorityIdentity]);
   // A linked session replacement is normal productive handoff, not a current
   // failure. The daemon admits the successor internally; observations only
   // continue to report processing while that converges.
   const authorityReady = !authorityRequired || authorityCurrentnessQuery.isSuccess || stageContinuationRequired;
-  const authorityRecoveryReady = authorityReady || authorityStaleOwner !== null;
+  const authorityRecoveryReady = authorityReady || effectiveStaleOwner !== null;
   const authorityObservationFailed =
     authorityRequired &&
     authorityCurrentnessQuery.isError &&
     !stageContinuationRequired &&
-    authorityStaleOwner === null;
+    effectiveStaleOwner === null;
   const changedAuthorityOwners = sourceAuthorityRequiresReconciliation
     ? (["R1"] as const)
-    : authorityStaleOwner === null
+    : effectiveStaleOwner === null
       ? []
-      : [authorityStaleOwner];
+      : [effectiveStaleOwner];
   const currentness = normalizeMaterialCurrentness(changedAuthorityOwners.length === 0, changedAuthorityOwners);
   const executionOwner = deriveExecutionOwner(currentExecutionTasks, runs);
   const currentExecutionObservationRequired = workItem.stage === "EXECUTION";
@@ -1224,13 +1268,6 @@ export const WorkItemWorkspace = ({
     mutationConflictWorkItemUpdatedAt,
     setSourceSettlement,
     setMutationConflict,
-    // Identity fence: a classified failure from a different submitted request
-    // cannot be interpreted as this work item's authority/source settlement.
-    submittedRequestIdentity: {
-      projectId: workItem.projectId,
-      workItemId: workItem.id,
-      sourcePath: workItem.sourcePath,
-    },
   });
   const titleMutation = useMutation(
     createTitleMutationConfig({
@@ -2422,7 +2459,8 @@ export const WorkItemWorkspace = ({
                 selectedApproval === null && signoffPackageQuery.data === undefined && signoffPackageQuery.isPending
               }
               packageError={selectedApproval === null ? signoffPackageQuery.error : null}
-              packageStale={selectedApproval === null && packageStaleOwner !== null}
+              runs={runs}
+              packageStale={selectedApproval === null && effectiveStaleOwner !== null}
               selectedApproval={selectedApproval}
               approvals={approvalsQuery.data ?? []}
               selection={material.kind === "APPROVAL_PACKAGE" ? material : { kind: "APPROVAL_PACKAGE" }}
@@ -2457,7 +2495,7 @@ export const WorkItemWorkspace = ({
                   ? new TypeError("Selected Approval is unavailable")
                   : selectedApproval !== null
                     ? selectedApprovalArtifactsQuery.error
-                    : packageStaleOwner !== null
+                    : effectiveStaleOwner !== null
                       ? null
                       : prospectiveArtifactsQuery.error)
               }

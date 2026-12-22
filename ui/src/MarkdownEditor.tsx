@@ -147,10 +147,14 @@ export const MarkdownEditor = ({
 
   // Terminal feedback is admissible only after the exact submitted write and
   // its custody/refresh observation have settled. `saving`/`inFlight` gate
-  // DISPLAY here; the mutation guard above owns admission independently.
+  // DISPLAY here; the mutation guard above owns admission independently. A
+  // failed canonical poll leaves the readback unavailable, so it cannot be
+  // mistaken for a settled (final) save outcome; the submitted buffer stays
+  // retained until the readback is observed again.
   const writeInFlight = saving || inFlight.current;
   const mutationSettled =
     !writeInFlight &&
+    !currentReadbackUnavailable &&
     !pendingSave &&
     !mutationRefreshPending &&
     (submittedMutation === null ||

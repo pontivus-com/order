@@ -48,6 +48,13 @@ export type RunEventPayloadJsonSchemaOptions = Readonly<{
   admittedOperationClassById?: Readonly<Partial<Record<OperationId, OperationClassification>>>;
   /** Exact verified same-Run references offered in this productive turn. */
   admittedEvidenceRefs?: readonly EvidenceRef[];
+  /** §40.4: an extended task's REVIEW_PASSED must carry criterion proof
+   * citations. Historical tasks leave this unset and keep §38 semantics. */
+  requireCriterionProofCitations?: boolean;
+  /** Exact eligible proof-event RunEventIds offered to this reviewer turn from
+   * the single core proof-eligibility decision. Citations outside this set are
+   * unoffered/future/foreign and are refused before persistence. */
+  admittedCriterionProofEventIds?: readonly RunEventId[];
 }>;
 
 const roleProviderTags: Readonly<Record<RunRole, readonly RunEventPayloadTag[]>> = {
@@ -130,6 +137,8 @@ const providerEventSchemaOptionsForRole = (
           admittedOperationIds: context.admittedOperationIds,
           admittedOperationClassById: context.admittedOperationClassById,
           admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
+          requireCriterionProofCitations: context.requireCriterionProofCitations,
+          admittedCriterionProofEventIds: context.admittedCriterionProofEventIds,
         }
       : {
           stageBlockedOwningStage: "EXECUTION",
@@ -476,6 +485,24 @@ const projectRunEventPayloadJsonSchema = (
       required.add("qaAssessments");
     }
 
+    // §40.4: an extended task's REVIEW_PASSED must cite the exact eligible
+    // proof events. The canonical payload keeps the carrier optional so
+    // historical events stay valid; the productive reviewer projection makes
+    // it required and enumerates only ids from the single core decision.
+    if (tag === "REVIEW_PASSED" && options.requireCriterionProofCitations === true) {
+      required.add("criterionProofCitations");
+      const citations = properties.criterionProofCitations;
+      if (isJsonSchemaObject(citations) && options.admittedCriterionProofEventIds !== undefined) {
+        projectedProperties.criterionProofCitations = {
+          ...narrowJsonProperties(citations),
+          type: "array",
+          minItems: 1,
+          uniqueItems: true,
+          items: { type: "string", enum: [...options.admittedCriterionProofEventIds] },
+        };
+      }
+    }
+
     // Representable per-verdict field conditions; the full class/verdict/
     // assessment consistency is enforced by qaAssessmentsAreAdmitted below.
     const branchExtras: z.core.JSONSchema.JSONSchema =
@@ -585,6 +612,23 @@ export const runEventPayloadSchemaForTags = (
       value.minimumChange === undefined
     ) {
       ctx.addIssue({ code: "custom", message: "REVIEW_PASSED requires current minimum-change fields" });
+    }
+    if (options.requireCriterionProofCitations === true && value.tag === "REVIEW_PASSED") {
+      if (value.criterionProofCitations === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          message: "REVIEW_PASSED requires criterion proof citations for an extended task",
+        });
+      } else if (options.admittedCriterionProofEventIds !== undefined) {
+        const rejected = value.criterionProofCitations.find(
+          (id) => !options.admittedCriterionProofEventIds?.includes(id),
+        );
+        if (rejected !== undefined)
+          ctx.addIssue({
+            code: "custom",
+            message: `criterion proof citation ${rejected} was not offered for this review`,
+          });
+      }
     }
     if (
       value.tag === "ARTIFACT_PROPOSAL_CREATED" &&

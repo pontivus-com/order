@@ -12,8 +12,11 @@ import type {
   CandidateReviewEvent,
   ExecutionTask,
   ExecutionTaskId,
+  Operation,
+  OperationId,
   Run,
   RunEvent,
+  RunEventId,
   RunEventPayload,
   RunId,
   Sha256,
@@ -720,3 +723,104 @@ export const deriveWorkflowRail = (
       marker: reach === "CURRENT" ? railMarkerForCurrent(workItem, attention, recovery) : null,
     };
   });
+
+/**
+ * §40.4: pure evidence-only no-op observer proof. A V1 `TASK_ALREADY_SATISFIED`
+ * is not self-justifying: for every authorized shared mutation the signed
+ * READ_ONLY observer must have a current EXECUTED result on this BUILDER Run
+ * that proves the desired persistent state (exit 0), carries hash-verified
+ * immutable evidence, follows the last mutation attempt, precedes the no-op,
+ * and has no later unresolved/refused/interrupted attempt. Mutation and
+ * observer identity/class/request binding are checked here; review/rejection
+ * semantics stay with the existing core owners and are not re-specified.
+ */
+export type NoOpObserverProofInput = Readonly<{
+  task: Pick<ExecutionTask, "id" | "operationIds">;
+  operations: ReadonlyMap<OperationId, Operation>;
+  /** The BUILDER Run that emitted TASK_ALREADY_SATISFIED. */
+  builderRun: Pick<Run, "id" | "workItemId" | "executionTaskId" | "role">;
+  /** Events on this BUILDER Run in canonical order. */
+  events: readonly RunEvent[];
+  /** RunEventIds whose evidence was read back and hash verified by the caller. */
+  verifiedEvidenceEventIds: ReadonlySet<RunEventId>;
+}>;
+
+export const noOpObserverProofIsAdmitted = (input: NoOpObserverProofInput): boolean => {
+  const { task, operations, builderRun, events, verifiedEvidenceEventIds } = input;
+  if (builderRun.role !== "BUILDER" || builderRun.executionTaskId !== task.id) return false;
+  const noOp = events.find((event) => event.event.tag === "TASK_ALREADY_SATISFIED");
+  if (noOp === undefined || noOp.runId !== builderRun.id) return false;
+
+  const attemptsFor = (operationId: OperationId): readonly RunEvent[] =>
+    events.filter(
+      (event) =>
+        event.runId === builderRun.id &&
+        (event.event.tag === "OPERATION_REQUESTED" || event.event.tag === "OPERATION_RESULT") &&
+        event.event.operationId === operationId,
+    );
+
+  const signedOperationIds = new Set(task.operationIds ?? []);
+  for (const operationId of signedOperationIds) {
+    const declaration = operations.get(operationId);
+    if (declaration === undefined) return false;
+    // Only an authorized shared mutation (effectKey + observer pair) owes a
+    // desired-state observer proof to an evidence-only no-op.
+    if (declaration.effectKey === undefined || declaration.observeOperationId === undefined) continue;
+    const observerId = declaration.observeOperationId;
+    const observer = operations.get(observerId);
+    if (
+      observer === undefined ||
+      observerId === operationId ||
+      observer.classification !== "READ_ONLY" ||
+      !signedOperationIds.has(observerId)
+    )
+      return false;
+
+    const mutations = attemptsFor(operationId);
+    const lastMutation = mutations.reduce<RunEvent | null>(
+      (latest, event) => (latest === null || event.sequence > latest.sequence ? event : latest),
+      null,
+    );
+    const attempts = attemptsFor(observerId);
+    const executed = attempts.reduce<RunEvent | null>(
+      (latest, event) =>
+        event.event.tag === "OPERATION_RESULT" &&
+        event.event.result === "EXECUTED" &&
+        event.event.exitCode === 0 &&
+        event.event.evidence.length > 0 &&
+        verifiedEvidenceEventIds.has(event.id) &&
+        (latest === null || event.sequence > latest.sequence)
+          ? event
+          : latest,
+      null,
+    );
+    if (executed === null || executed.event.tag !== "OPERATION_RESULT") return false;
+    const result = executed.event;
+    const request = events.find((event) => event.id === result.requestEventId);
+    if (
+      request === undefined ||
+      request.runId !== builderRun.id ||
+      request.sequence >= executed.sequence ||
+      request.event.tag !== "OPERATION_REQUESTED" ||
+      request.event.operationId !== observerId ||
+      request.event.operationClass !== "READ_ONLY"
+    )
+      return false;
+    if (executed.sequence >= noOp.sequence) return false;
+    if (lastMutation !== null && executed.sequence <= lastMutation.sequence) return false;
+    const settled = new Set(
+      attempts.flatMap((event) => (event.event.tag === "OPERATION_RESULT" ? [event.event.requestEventId] : [])),
+    );
+    if (
+      attempts.some(
+        (event) =>
+          event.id !== executed.id &&
+          event.sequence > executed.sequence &&
+          ((event.event.tag === "OPERATION_REQUESTED" && !settled.has(event.id)) ||
+            (event.event.tag === "OPERATION_RESULT" && event.event.result !== "EXECUTED")),
+      )
+    )
+      return false;
+  }
+  return true;
+};

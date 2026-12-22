@@ -17,6 +17,7 @@ import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
 import { WorkbenchReview } from "./primitives/WorkbenchReview.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
+import type { SubmittedSaveIdentity } from "./useWorkItemCommands.ts";
 import {
   connectivityNoticeRequired,
   lifecycleArtifactLabel,
@@ -101,7 +102,7 @@ export const ProposalReview = ({
   mutationsDisabled?: boolean;
   onBack: () => void;
   onDecisionSettled: () => void;
-  onMutationError?: (error: unknown) => void;
+  onMutationError?: (error: unknown, settled?: boolean, submission?: SubmittedSaveIdentity) => void;
 }>) => {
   const queryClient = useQueryClient();
   const eventsQuery = useQuery({
@@ -206,8 +207,8 @@ export const ProposalReview = ({
       onDecisionSettled();
     },
     onError: async (error) => {
-      onMutationError?.(error);
       await Promise.all([invalidate(), targetQuery.refetch()]);
+      onMutationError?.(error, true);
     },
   });
 

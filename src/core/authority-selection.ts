@@ -503,6 +503,63 @@ export const comparePromptArtifacts = (left: ArtifactRef, right: ArtifactRef): n
   return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
 };
 
+// The single immutable-baseline pattern closure shared by concern authority,
+// gate materialRefs and §40 operation materialRefs. It never expands the
+// working tree or the current catalog; a missing or ambiguous signed member
+// fails closed exactly as it does for signed gate material.
+const signedPatternMembers = (
+  manifest: ProjectManifest,
+  ordered: readonly ArtifactRef[],
+  baselineTree: readonly CommittedTreeEntry[],
+  matcher: (pattern: RepositoryPattern, path: RepositoryPath) => boolean,
+  pattern: RepositoryPattern,
+  concern: boolean,
+): readonly ArtifactRef[] => {
+  const entries = baselineTree.filter((entry) => matcher(pattern, entry.repositoryPath));
+  if (entries.length === 0) throw new TypeError(`signed pattern has no baseline members: ${pattern}`);
+  return entries.map((entry) => {
+    if (entry.type !== "blob" || (entry.mode !== "100644" && entry.mode !== "100755"))
+      throw new TypeError(`signed pattern contains nonregular baseline member: ${entry.repositoryPath}`);
+    const layers = projectAuthorityLayers
+      .filter((layer) => manifest.authority[layer].some((value) => matcher(value, entry.repositoryPath)))
+      .map(authorityLayerForManifestLayer);
+    const members = ordered.filter(
+      (value) =>
+        value.orderSource === undefined &&
+        value.repositoryPath === entry.repositoryPath &&
+        (concern
+          ? value.role === "GOVERNANCE" &&
+            (value.authorityLayer === null ? layers.length === 0 : layers.includes(value.authorityLayer))
+          : value.role === "VERIFICATION_MATERIAL" && value.authorityLayer === null),
+    );
+    if (members.length !== 1) throw new TypeError(`signed pattern member absent or ambiguous: ${entry.repositoryPath}`);
+    return members[0]!;
+  });
+};
+
+/** §40.3/§40.4: the single pure resolution of signed operation materialRefs for
+ * a task's operationIds through the same immutable baseline pattern closure as
+ * gate material. The returned signed VERIFICATION_MATERIAL members are consumed
+ * both by the prompt projection and by the daemon freshness owner so an
+ * operation-only dependency drift makes Approval authority stale. */
+export const signedOperationMaterialMembers = (
+  manifest: ProjectManifest,
+  task: Pick<ExecutionTask, "operationIds">,
+  signed: readonly ArtifactRef[],
+  matcher: (pattern: RepositoryPattern, path: RepositoryPath) => boolean,
+  baselineTree: readonly CommittedTreeEntry[],
+): readonly ArtifactRef[] => {
+  const ordered = [...signed].sort(comparePromptArtifacts);
+  const members: ArtifactRef[] = [];
+  for (const operationId of task.operationIds ?? []) {
+    const operation = manifest.operations[operationId];
+    if (operation === undefined) throw new TypeError(`unresolved signed operation: ${operationId}`);
+    for (const pattern of operation.materialRefs)
+      members.push(...signedPatternMembers(manifest, ordered, baselineTree, matcher, pattern, false));
+  }
+  return deduplicateArtifactsPreservingOrder(members);
+};
+
 // Pure prompt-payload selector. It consumes only the already-verified signed
 // closure and immutable manifest/task facts; it never expands the working tree
 // or the current Order catalog, and it never rewrites stored identity. The
@@ -544,29 +601,8 @@ export const selectSignedExecutionPromptMaterial = (input: SignedPromptSelection
     const common = ordered.filter(
       (value) => value.id !== closure.r3.id && (value.role !== "GOVERNANCE" || value.authorityLayer === "P1"),
     );
-    const patternMembers = (pattern: string, concern: boolean): readonly ArtifactRef[] => {
-      const entries = baselineTree.filter((entry) => matcher(pattern, entry.repositoryPath));
-      if (entries.length === 0) throw new TypeError(`signed pattern has no baseline members: ${pattern}`);
-      return entries.map((entry) => {
-        if (entry.type !== "blob" || (entry.mode !== "100644" && entry.mode !== "100755"))
-          throw new TypeError(`signed pattern contains nonregular baseline member: ${entry.repositoryPath}`);
-        const layers = projectAuthorityLayers
-          .filter((layer) => manifest.authority[layer].some((value) => matcher(value, entry.repositoryPath)))
-          .map(authorityLayerForManifestLayer);
-        const members = ordered.filter(
-          (value) =>
-            value.orderSource === undefined &&
-            value.repositoryPath === entry.repositoryPath &&
-            (concern
-              ? value.role === "GOVERNANCE" &&
-                (value.authorityLayer === null ? layers.length === 0 : layers.includes(value.authorityLayer))
-              : value.role === "VERIFICATION_MATERIAL" && value.authorityLayer === null),
-        );
-        if (members.length !== 1)
-          throw new TypeError(`signed pattern member absent or ambiguous: ${entry.repositoryPath}`);
-        return members[0]!;
-      });
-    };
+    const patternMembers = (pattern: RepositoryPattern, concern: boolean): readonly ArtifactRef[] =>
+      signedPatternMembers(manifest, ordered, baselineTree, matcher, pattern, concern);
     const selectTask = (candidate: ExecutionTask): ReadonlySet<ArtifactRefId> => {
       const members = [...common];
       const refs = resolveSourceAwareAuthorityRefs(
@@ -593,6 +629,10 @@ export const selectSignedExecutionPromptMaterial = (input: SignedPromptSelection
         if (gate === undefined) throw new TypeError(`unresolved signed gate: ${id}`);
         for (const pattern of gate.materialRefs) members.push(...patternMembers(pattern, false));
       }
+      // §40.3: operation materialRefs are freshness/evidence-only dependencies
+      // of the exact signed task. Resolve them through the same immutable
+      // baseline closure as gate material so operation-only drift is selected.
+      members.push(...signedOperationMaterialMembers(manifest, candidate, signed, matcher, baselineTree));
       return new Set(members.map((value) => value.id));
     };
     const own = selectTask(task);

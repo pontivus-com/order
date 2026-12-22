@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Close the verified signed-operation remediation findings: admission distinguishes absent from explicitly empty carriers and includes operation material in freshness; live effects are never drained by a scheduler tick and orphan receipts are settled only at cold recovery; one pure proof and no-op decision governs citations and observer evidence; Markdown save errors require exact canonical readback; the Workbench uses one approval stale owner and fresh non-placeholder data for commands. Release impact: patch; target: `release/v0.6.0`.
+
 - Root out remaining Workbench flicker and premature save errors: polling-churned queries retain last successful data for presentation while actions still recheck exact sequence and daemon authority; one canonical stale owner drives the approval blockage; Markdown save errors are dispatched only after custody settles. Release impact: patch; target: `release/v0.6.0`.
 
 - Stop Workbench content from appearing and disappearing on background refetch intervals: loaded package documents, task counts and execution controls now stay mounted across polling, with `isFetching` used only for explicit loading indicators. Release impact: patch; target: `release/v0.6.0`.

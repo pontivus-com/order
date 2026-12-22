@@ -1,4 +1,5 @@
 import {
+  type Approval,
   type ApprovalId,
   type ArtifactRef,
   type AuthorityRef,
@@ -687,9 +688,13 @@ export const signedOperationCarrierIsAdmitted = (
 ): void => {
   const operationIds = task.operationIds ?? [];
   const proofs = task.criterionProofs ?? [];
-  // Grandfathering: a historically signed task with both carriers absent keeps
-  // its original §38 meaning and gains no operation capability.
-  if (operationIds.length === 0 && proofs.length === 0) return;
+  // Grandfathering keys on ABSENCE of the additive fields, not emptiness. Only
+  // a historically signed task with both carriers absent keeps its §38 meaning.
+  // Any present carrier, including an explicitly empty one, runs the full §40
+  // grammar so a newly signed task cannot skip binding completeness by signing
+  // `operationIds: []`/`criterionProofs: []`. An absent field supplies an empty
+  // set here, so an incomplete mixed carrier still fails closed below.
+  if (task.operationIds === undefined && task.criterionProofs === undefined) return;
   if (new Set(operationIds).size !== operationIds.length) {
     throw deterministicTaskBlockFailure("signed task operation ids must be unique");
   }
@@ -957,4 +962,203 @@ export const criterionProofIsAdmitted = (
   if (reviewer.executionTaskId !== input.task.id || reviewer.runId !== input.candidate.runId) return false;
   if (reviewer.evidence.length === 0) return false;
   return true;
+};
+
+/**
+ * §40.3/§40.4: the single pure proof-eligibility decision for an extended task.
+ * It resolves the exact signed task/Approval, the current candidate member and
+ * its cited candidate state, the producer/reviewer/QA-linked reviewer lineage,
+ * signed operation class, exact admitted request/outcome, latest-attempt
+ * ordering and hash-verified immutable evidence into one offered event-id set
+ * and one cumulative bound-target set. The reviewer alone judges semantics;
+ * every identity/evidence/ordering check here is mechanical. Callers must pass
+ * only RunEventIds whose evidence was read back and hash verified, and must not
+ * re-derive this lineage or offer ids outside the returned set. Historical
+ * carriers keep §38 semantics; evidence-only no-op members carry no obligation.
+ */
+export type CriterionProofEligibility =
+  | Readonly<{ tag: "HISTORICAL" | "NO_OP" }>
+  | Readonly<{ tag: "INELIGIBLE"; detail: string }>
+  | Readonly<{
+      tag: "ELIGIBLE";
+      /** Exact RunEventIds the reviewer may cite for a bound criterion target. */
+      offeredProofEventIds: ReadonlySet<RunEventId>;
+      /** Cumulative `${kind}:${id}` target keys that citations must cover. */
+      boundTargets: ReadonlySet<string>;
+    }>;
+
+export type CriterionProofEligibilityInput = Readonly<{
+  task: Pick<ExecutionTask, "id" | "approvalId" | "acceptanceRefs" | "gateIds" | "operationIds" | "criterionProofs">;
+  approval: Pick<Approval, "id" | "workItemId">;
+  /** Current member commit RunEvent and its owning post-signoff Run. */
+  member: Readonly<{ event: RunEvent; run: Run }>;
+  /** The current REVIEWER Run producing/continuing the verdict. */
+  reviewerRun: Run;
+  /** REVIEW_PASSED verdict when admitting; absent while rendering reviewer input. */
+  review: RunEvent | null;
+  /** The candidate state the member commits, when it is a candidate member. */
+  candidateState: RunEvent | null;
+  runs: readonly Run[];
+  events: readonly RunEvent[];
+  /** RunEventIds whose evidence was read back and hash verified by the caller. */
+  verifiedEvidenceEventIds: ReadonlySet<RunEventId>;
+  /** Signed class for every admitted operation id in the manifest operations record. */
+  operationClassById: ReadonlyMap<OperationId, OperationClassification>;
+}>;
+
+export const criterionProofEligibility = (input: CriterionProofEligibilityInput): CriterionProofEligibility => {
+  const refuse = (detail: string): CriterionProofEligibility => ({ tag: "INELIGIBLE", detail });
+  const { task, approval, member, reviewerRun, review, candidateState, runs, events } = input;
+  const bindings = task.criterionProofs;
+  // Absent carrier: historical §38 task, no citation obligation. A present
+  // empty carrier is rejected at sign-off by signedOperationCarrierIsAdmitted.
+  if (bindings === undefined) return { tag: "HISTORICAL" };
+  // §40.4 V1 no-op stays evidence-only even when it carries acceptanceRefs.
+  if (member.event.event.tag === "TASK_ALREADY_SATISFIED") return { tag: "NO_OP" };
+
+  if (task.approvalId !== approval.id) return refuse("task is not under the exact Approval");
+  if (member.run.workItemId !== approval.workItemId || member.run.executionTaskId !== task.id)
+    return refuse("member Run is outside the exact signed task/Approval");
+  if (member.event.runId !== member.run.id) return refuse("member commit event is outside its Run");
+  if (member.event.event.tag !== "CANDIDATE_RECORDED") return refuse("member commit is not a candidate record");
+  if (
+    reviewerRun.workItemId !== approval.workItemId ||
+    reviewerRun.executionTaskId !== task.id ||
+    reviewerRun.role !== "REVIEWER"
+  )
+    return refuse("reviewer Run is not the exact task reviewer");
+  if (review !== null && (review.runId !== reviewerRun.id || review.event.tag !== "REVIEW_PASSED"))
+    return refuse("verdict is not REVIEW_PASSED on the reviewer Run");
+  if (candidateState === null || candidateState.event.tag !== "CANDIDATE_STATE_RECORDED")
+    return refuse("member lacks its exact candidate state");
+  if (candidateState.id !== member.event.event.candidateStateEventId)
+    return refuse("member cites a foreign candidate state");
+
+  const bound = new Set<string>();
+  const gateTargets = new Set<string>();
+  const operationTargets = new Set<string>();
+  const signedOperationIds = new Set(task.operationIds ?? []);
+  const signedGateIds = new Set(task.gateIds);
+  for (const binding of bindings) {
+    if (bound.has(binding.acceptanceRef) || !task.acceptanceRefs.includes(binding.acceptanceRef))
+      return refuse("criterion binding is duplicate or binds an unsigned acceptanceRef");
+    bound.add(binding.acceptanceRef);
+    const keys = binding.targets.map((target) => `${target.kind}:${target.id}`);
+    if (keys.length === 0 || new Set(keys).size !== keys.length)
+      return refuse("criterion binding targets are empty or duplicate");
+    for (const target of binding.targets) {
+      if (target.kind === "GATE") {
+        if (!signedGateIds.has(target.id) || signedOperationIds.has(target.id))
+          return refuse("gate target is not an unambiguous signed gate");
+        gateTargets.add(target.id);
+      } else if (target.kind === "OPERATION") {
+        if (!signedOperationIds.has(target.id) || signedGateIds.has(target.id))
+          return refuse("operation target is not an unambiguous signed operation");
+        if (!input.operationClassById.has(target.id)) return refuse("operation target lacks a signed classification");
+        operationTargets.add(target.id);
+      } else {
+        return refuse("criterion target kind is not admitted");
+      }
+    }
+  }
+  const boundTargets = new Set<string>([
+    ...[...gateTargets].map((id) => `GATE:${id}`),
+    ...[...operationTargets].map((id) => `OPERATION:${id}`),
+  ]);
+
+  // Current reviewer Run, the exact producer of the cited candidate state, and
+  // earlier QA-linked reviewer Runs replaying that state. A no-op builder or a
+  // sibling Run never enters this lineage.
+  const lineage = new Set<string>([reviewerRun.id, candidateState.runId]);
+  for (const run of runs) {
+    if (
+      run.executionTaskId !== task.id ||
+      run.role !== "REVIEWER" ||
+      run.attempt >= reviewerRun.attempt ||
+      run.triggerEventId === null
+    )
+      continue;
+    const trigger = events.find((event) => event.id === run.triggerEventId);
+    if (trigger === undefined) continue;
+    if (
+      (trigger.event.tag === "CANDIDATE_STATE_RECORDED" && trigger.id === candidateState.id) ||
+      (trigger.event.tag === "CANDIDATE_RECORDED" && trigger.event.candidateStateEventId === candidateState.id)
+    )
+      lineage.add(run.id);
+  }
+
+  const beforeReview = (event: RunEvent): boolean => review === null || event.sequence < review.sequence;
+  const isImmutable = (event: RunEvent): boolean =>
+    "evidence" in event.event && event.event.evidence.length > 0 && input.verifiedEvidenceEventIds.has(event.id);
+  const offered = new Set<RunEventId>();
+  for (const event of events) {
+    if (
+      lineage.has(event.runId) &&
+      beforeReview(event) &&
+      isImmutable(event) &&
+      event.event.tag === "GATE_PASSED" &&
+      gateTargets.has(event.event.gateId) &&
+      event.runId === reviewerRun.id
+    )
+      offered.add(event.id);
+  }
+  for (const operationId of operationTargets) {
+    const attempts = events.filter(
+      (event) =>
+        lineage.has(event.runId) &&
+        beforeReview(event) &&
+        (event.event.tag === "OPERATION_REQUESTED" || event.event.tag === "OPERATION_RESULT") &&
+        event.event.operationId === operationId,
+    );
+    const settled = new Set(
+      attempts.flatMap((event) => (event.event.tag === "OPERATION_RESULT" ? [event.event.requestEventId] : [])),
+    );
+    const executed = attempts
+      .filter(
+        (event) => event.event.tag === "OPERATION_RESULT" && event.event.result === "EXECUTED" && isImmutable(event),
+      )
+      .sort((left, right) =>
+        left.occurredAt < right.occurredAt
+          ? -1
+          : left.occurredAt > right.occurredAt
+            ? 1
+            : left.sequence - right.sequence,
+      )
+      .at(-1);
+    if (executed === undefined || executed.event.tag !== "OPERATION_RESULT") continue;
+    const result = executed.event;
+    const request = events.find((event) => event.id === result.requestEventId);
+    if (
+      request === undefined ||
+      request.event.tag !== "OPERATION_REQUESTED" ||
+      request.runId !== executed.runId ||
+      request.sequence >= executed.sequence ||
+      request.event.operationId !== operationId ||
+      request.event.operationClass !== input.operationClassById.get(operationId)
+    )
+      continue;
+    const resultRun = runs.find((run) => run.id === executed.runId);
+    if (resultRun === undefined) continue;
+    if (resultRun.role === "REVIEWER") {
+      if (request.event.operationClass !== "READ_ONLY") continue;
+      if (executed.runId !== reviewerRun.id && resultRun.attempt >= reviewerRun.attempt) continue;
+    } else if (resultRun.role === "BUILDER" || resultRun.role === "REMEDIATOR") {
+      if (executed.runId !== candidateState.runId || executed.sequence >= candidateState.sequence) continue;
+    } else {
+      continue;
+    }
+    const after = (event: RunEvent): boolean =>
+      event.occurredAt > executed.occurredAt ||
+      (event.occurredAt === executed.occurredAt && event.sequence > executed.sequence);
+    const superseded = attempts.some(
+      (event) =>
+        event.id !== executed.id &&
+        after(event) &&
+        ((event.event.tag === "OPERATION_REQUESTED" && !settled.has(event.id)) ||
+          (event.event.tag === "OPERATION_RESULT" && event.event.result !== "EXECUTED")),
+    );
+    if (superseded) continue;
+    offered.add(executed.id);
+  }
+  return { tag: "ELIGIBLE", offeredProofEventIds: offered, boundTargets };
 };

@@ -389,7 +389,14 @@ export const CriterionProofBindingSchema = z.strictObject({
   acceptanceRef: AuthorityRefSchema,
   targets: z.array(CriterionProofTargetSchema).readonly(),
 });
-export const CriterionProofCitationsSchema = z.array(RunEventIdSchema).readonly();
+// §40.4: a REVIEW_PASSED citation list, when present, is a nonempty set of
+// exact proof-event ids. Absence stays valid for historical events; extended
+// tasks are required to supply it by the provider-turn projection.
+export const CriterionProofCitationsSchema = z
+  .array(RunEventIdSchema)
+  .min(1, "criterion proof citations must be nonempty")
+  .refine(unique, "duplicate criterion proof citation")
+  .readonly();
 
 export type ProjectId = z.infer<typeof ProjectIdSchema>;
 export type ConcernId = z.infer<typeof ConcernIdSchema>;
