@@ -31,10 +31,13 @@ jobs:
           cp "${RUNNER_TEMP}/bun-unpack/bun-linux-x64/bun" "${RUNNER_TEMP}/bun-bin/bun"
           chmod +x "${RUNNER_TEMP}/bun-bin/bun"
           echo "${RUNNER_TEMP}/bun-bin" >> "${GITHUB_PATH}"
-      - name: Targeted existing regression checks
+      - name: Minimal mechanical and existing regression checks
         shell: bash
         run: |
           set -euo pipefail
           test "$(bun --version)" = "1.4.4"
           bun ci
-          bun test tests/stage-provider-controls.test.ts tests/stage-provider-cancel.test.ts tests/lifecycle-transition.test.ts
+          bun run format:check
+          bun run lint
+          bun run tsc --noEmit
+          bun test tests/lifecycle-transition.test.ts tests/stage-provider-results.test.ts
