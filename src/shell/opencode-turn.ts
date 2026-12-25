@@ -197,7 +197,11 @@ const providerTurnFailure = (
 };
 
 const turnDeadlineFailure = (): ProviderTurnFailure =>
-  providerTurnFailure("TIMEOUT", "COMPLETION", new TypeError("OpenCode productive turn exceeded its wall-clock deadline"));
+  providerTurnFailure(
+    "TIMEOUT",
+    "COMPLETION",
+    new TypeError("OpenCode productive turn exceeded its wall-clock deadline"),
+  );
 
 // Bound every provider HTTP await, including admission, reconciliation and context
 // readback. The race also settles if a transport ignores its AbortSignal;
@@ -207,8 +211,7 @@ const withTurnDeadline = async <T>(
   cancellationSignal: AbortSignal | undefined,
   request: (signal: AbortSignal) => Promise<T>,
 ): Promise<T> => {
-  if (cancellationSignal?.aborted)
-    throw providerTurnFailure("INTERRUPTED", "ADMISSION", cancellationSignal.reason);
+  if (cancellationSignal?.aborted) throw providerTurnFailure("INTERRUPTED", "ADMISSION", cancellationSignal.reason);
   const remaining = deadline - Date.now();
   if (remaining <= 0) throw turnDeadlineFailure();
   const timeout = AbortSignal.timeout(remaining);
@@ -342,7 +345,10 @@ const promptWithReconciliation = async (
       client.session.prompt({ sessionID, id: promptId, text }, { signal }),
     );
   } catch (error) {
-    if (isProviderTurnFailure(error) && (error.providerOutcome === "TIMEOUT" || error.providerOutcome === "INTERRUPTED")) {
+    if (
+      isProviderTurnFailure(error) &&
+      (error.providerOutcome === "TIMEOUT" || error.providerOutcome === "INTERRUPTED")
+    ) {
       if (onCapture !== undefined)
         await onCapture({
           phase: "UNCONFIRMED",
