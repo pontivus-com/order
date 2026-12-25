@@ -1019,7 +1019,11 @@ export const admitProductiveOpenCode = async (
       trustedAccountId: integration.trustedAccountId,
     };
   } catch (error) {
-    await stopOpenCodeServer(server).catch(() => undefined);
+    try {
+      await stopOpenCodeServer(server);
+    } catch (settlement) {
+      throw new AggregateError([error, settlement], "OpenCode admission failed and process settlement is unproved");
+    }
     throw error;
   }
 };

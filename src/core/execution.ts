@@ -256,6 +256,8 @@ export const builderCheckpointRequestForTurn = (
   if (noOps.length > 1) throw new TypeError("turn may emit at most one TASK_ALREADY_SATISFIED");
   if (requests.length > 1) throw new TypeError("turn may emit at most one execution checkpoint");
   if (operations.length > 1) throw new TypeError("turn may emit at most one OPERATION_REQUESTED");
+  if (operations.length === 1 && payloads.at(-1)?.tag !== "OPERATION_REQUESTED")
+    throw new TypeError("OPERATION_REQUESTED must be the terminal turn action");
   if (
     Number(blocks.length > 0) + Number(noOps.length > 0) + Number(requests.length > 0) + Number(operations.length > 0) >
     1

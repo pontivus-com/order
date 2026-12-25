@@ -196,6 +196,42 @@ const providerTurnFailure = (
   });
 };
 
+const turnDeadlineFailure = (): ProviderTurnFailure =>
+  providerTurnFailure("TIMEOUT", "COMPLETION", new TypeError("OpenCode productive turn exceeded its wall-clock deadline"));
+
+// Bound every provider HTTP await, including admission, reconciliation and context
+// readback. The race also settles if a transport ignores its AbortSignal;
+// the daemon then owns physical provider drain before any successor.
+const withTurnDeadline = async <T>(
+  deadline: number,
+  cancellationSignal: AbortSignal | undefined,
+  request: (signal: AbortSignal) => Promise<T>,
+): Promise<T> => {
+  if (cancellationSignal?.aborted)
+    throw providerTurnFailure("INTERRUPTED", "ADMISSION", cancellationSignal.reason);
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw turnDeadlineFailure();
+  const timeout = AbortSignal.timeout(remaining);
+  const signal = cancellationSignal === undefined ? timeout : AbortSignal.any([timeout, cancellationSignal]);
+  let removeAbort = () => undefined;
+  const interrupted = new Promise<never>((_, reject) => {
+    const onAbort = () =>
+      reject(
+        cancellationSignal?.aborted
+          ? providerTurnFailure("INTERRUPTED", "ADMISSION", cancellationSignal.reason)
+          : turnDeadlineFailure(),
+      );
+    signal.addEventListener("abort", onAbort, { once: true });
+    removeAbort = () => signal.removeEventListener("abort", onAbort);
+    if (signal.aborted) onAbort();
+  });
+  try {
+    return await Promise.race([request(signal), interrupted]);
+  } finally {
+    removeAbort();
+  }
+};
+
 export const isProviderTurnFailure = (error: unknown): error is ProviderTurnFailure =>
   error instanceof TypeError &&
   "providerOutcome" in error &&
@@ -220,9 +256,11 @@ const pollForTerminal = async (
     }
     let session: SessionInfo;
     try {
-      session = await client.session.get({ sessionID }, { signal: cancellationSignal });
+      session = await withTurnDeadline(deadline, cancellationSignal, (signal) =>
+        client.session.get({ sessionID }, { signal }),
+      );
     } catch (error) {
-      if (cancellationSignal?.aborted) throw providerTurnFailure("INTERRUPTED", "ADMISSION", cancellationSignal.reason);
+      if (isProviderTurnFailure(error)) throw error;
       throw providerTurnFailure("TRANSPORT_ERROR", "TRANSPORT", error);
     }
     if (idleAdvanced(session.time.idle, priorIdle) && session.outcome !== undefined) {
@@ -271,6 +309,7 @@ const promptWithReconciliation = async (
   text: string,
   kind: "PRODUCTIVE" | "FORMAT_REPAIR",
   admittedModel: OpenCodeModelRef,
+  deadline: number,
   onCapture?: ProviderInvocationCapture,
   selectedModel?: SelectedInstructionModel,
   beforeSubmission?: () => void,
@@ -281,6 +320,7 @@ const promptWithReconciliation = async (
     if (cancellationSignal?.aborted) {
       throw providerTurnFailure("INTERRUPTED", "ADMISSION", cancellationSignal.reason);
     }
+    if (Date.now() >= deadline) throw turnDeadlineFailure();
   };
   // Check before evidence capture and again synchronously before transport.
   assertSubmission();
@@ -298,13 +338,27 @@ const promptWithReconciliation = async (
   }
   assertSubmission();
   try {
-    await client.session.prompt({ sessionID, id: promptId, text }, { signal: cancellationSignal });
+    await withTurnDeadline(deadline, cancellationSignal, (signal) =>
+      client.session.prompt({ sessionID, id: promptId, text }, { signal }),
+    );
   } catch (error) {
+    if (isProviderTurnFailure(error) && (error.providerOutcome === "TIMEOUT" || error.providerOutcome === "INTERRUPTED")) {
+      if (onCapture !== undefined)
+        await onCapture({
+          phase: "UNCONFIRMED",
+          promptId,
+          model: selectedModel?.model,
+          modelOrigin: selectedModel?.modelOrigin,
+        });
+      throw error;
+    }
     if (providerErrorHasStructuredMetadata(error))
       return failStructuredProviderPrompt(error, assertSubmission, onCapture, promptId, selectedModel);
     try {
       assertSubmission();
-      await client.session.prompt({ sessionID, id: promptId, text }, { signal: cancellationSignal });
+      await withTurnDeadline(deadline, cancellationSignal, (signal) =>
+        client.session.prompt({ sessionID, id: promptId, text }, { signal }),
+      );
     } catch (error) {
       // The first attempt was sent but its outcome is unproved. Retain that
       // evidence even if retirement now forbids the deterministic resend.
@@ -382,13 +436,16 @@ const failFromTerminalProviderContext = async (
   promptId: string,
   outcome: "failed" | "interrupted",
   expectedModel: OpenCodeModelRef,
+  deadline: number,
   cancellationSignal?: AbortSignal,
 ): Promise<never> => {
   let context: readonly SessionMessageInfo[] | null = null;
   try {
-    context = await client.session.context({ sessionID }, { signal: cancellationSignal });
-  } catch {
-    if (cancellationSignal?.aborted) throw providerTurnFailure("INTERRUPTED", "ADMISSION", cancellationSignal.reason);
+    context = await withTurnDeadline(deadline, cancellationSignal, (signal) =>
+      client.session.context({ sessionID }, { signal }),
+    );
+  } catch (error) {
+    if (isProviderTurnFailure(error)) throw error;
   }
   const providerError = context === null ? null : failedProviderContextError(context, promptId, outcome, expectedModel);
   throw providerTurnFailure(
@@ -711,11 +768,14 @@ const runPromptToText = async (
   beforeSubmission?: () => void,
   cancellationSignal?: AbortSignal,
 ): Promise<string> => {
+  const deadline = Date.now() + timeoutMillis;
   let before: SessionInfo;
   try {
-    before = await client.session.get({ sessionID }, { signal: cancellationSignal });
+    before = await withTurnDeadline(deadline, cancellationSignal, (signal) =>
+      client.session.get({ sessionID }, { signal }),
+    );
   } catch (error) {
-    if (cancellationSignal?.aborted) throw providerTurnFailure("INTERRUPTED", "ADMISSION", cancellationSignal.reason);
+    if (isProviderTurnFailure(error)) throw error;
     throw providerTurnFailure("TRANSPORT_ERROR", "TRANSPORT", error);
   }
 
@@ -727,34 +787,35 @@ const runPromptToText = async (
     throw providerTurnFailure("FAILED", "ADMISSION", error);
   }
 
-  const deadline = Date.now() + timeoutMillis;
   const activityController = onActivity === undefined ? null : new AbortController();
   if (activityController !== null && onActivity !== undefined) {
     void consumeLiveActivity(client, sessionID, activityController.signal, onActivity).catch(() => undefined);
   }
   try {
-    await promptWithReconciliation(
-      client,
-      sessionID,
-      promptId,
-      prompt,
-      kind,
-      observedModel,
-      onCapture,
-      selectedModel,
-      beforeSubmission,
-      cancellationSignal,
-    );
-
     let terminal: SessionInfo;
     try {
+      await promptWithReconciliation(
+        client,
+        sessionID,
+        promptId,
+        prompt,
+        kind,
+        observedModel,
+        deadline,
+        onCapture,
+        selectedModel,
+        beforeSubmission,
+        cancellationSignal,
+      );
       terminal = await pollForTerminal(client, sessionID, before.time.idle, deadline, cancellationSignal);
     } catch (error) {
       if (!isProviderTurnFailure(error) || error.providerOutcome !== "TIMEOUT") {
         throw error;
       }
       try {
-        await client.session.interrupt({ sessionID, resume: false }, { signal: cancellationSignal });
+        await withTurnDeadline(Date.now() + postInterruptPollMillis, cancellationSignal, (signal) =>
+          client.session.interrupt({ sessionID, resume: false }, { signal }),
+        );
       } catch {
         // The timeout remains the governing failure if interruption cannot be confirmed.
       }
@@ -792,13 +853,17 @@ const runPromptToText = async (
         promptId,
         terminalOutcome,
         expectedModel,
+        deadline,
         cancellationSignal,
       );
 
     let context: readonly SessionMessageInfo[];
     try {
-      context = await client.session.context({ sessionID }, { signal: cancellationSignal });
+      context = await withTurnDeadline(deadline, cancellationSignal, (signal) =>
+        client.session.context({ sessionID }, { signal }),
+      );
     } catch (error) {
+      if (isProviderTurnFailure(error)) throw error;
       throw providerTurnFailure("TRANSPORT_ERROR", "TRANSPORT", error);
     }
     try {
