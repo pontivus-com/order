@@ -216,7 +216,7 @@ const withTurnDeadline = async <T>(
   if (remaining <= 0) throw turnDeadlineFailure();
   const timeout = AbortSignal.timeout(remaining);
   const signal = cancellationSignal === undefined ? timeout : AbortSignal.any([timeout, cancellationSignal]);
-  let removeAbort = () => undefined;
+  let removeAbort: () => void = () => undefined;
   const interrupted = new Promise<never>((_, reject) => {
     const onAbort = () =>
       reject(
