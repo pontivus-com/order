@@ -18,7 +18,7 @@ import {
   terminalExecutionMembers,
   verifyCandidateRoundHashes,
 } from "../core/candidate-verification";
-import { canonicalApprovalPackageJson, canonicalJson, signedArtifactIdentity } from "../core/canonical.ts";
+import { artifactSemanticIdentityKey, canonicalApprovalPackageJson, canonicalJson, signedArtifactIdentity } from "../core/canonical.ts";
 import {
   type Approval,
   ApprovalSchema,
@@ -1312,16 +1312,23 @@ const persistCommittedApprovalClosure = (
     plan: ArtifactRef;
     r3: ArtifactRef;
     material: readonly ArtifactRef[];
+    conformedClosure: readonly ArtifactRef[];
     rematerializedFrom: ReadonlyMap<ArtifactRefId, ArtifactRefId>;
   }>,
 ): void => {
   const priorIds = [priorR3.id, ...dependencyClosure(runtime, priorR3.id)];
-  const priorArtifacts = priorIds.map((id) => getArtifact(runtime, id));
+  const priorArtifacts = new Map(priorIds.map((id) => [id, getArtifact(runtime, id)] as const));
   const committedArtifacts = [committed.plan, committed.r3, ...committed.material];
   const committedById = new Map(committedArtifacts.map((artifact) => [artifact.id, artifact] as const));
+  const selected = new Map(
+    committed.conformedClosure.map((artifact) => [artifactSemanticIdentityKey(artifact), artifact] as const),
+  );
+  if (selected.size !== committed.conformedClosure.length)
+    throw new TypeError("conformed sign-off closure has duplicate semantic material");
 
-  // Use the actual conformed -> committed identity proved by rematerialization,
-  // never a path/hash re-derivation of the correspondence.
+  // Only selected conformed members have a proved committed counterpart.
+  // An obsolete dependency alias may be redirected to that selected member
+  // by its canonical semantic identity, never by a path/hash guess.
   const committedForPrior = (prior: ArtifactRef): ArtifactRef => {
     const committedId = committed.rematerializedFrom.get(prior.id);
     const match = committedId === undefined ? undefined : committedById.get(committedId);
@@ -1345,13 +1352,30 @@ const persistCommittedApprovalClosure = (
   }
 
   for (const [ownerId, dependencyId] of loadArtifactDependencyEdgesForOwners(runtime.database, priorIds)) {
-    const priorOwner = priorArtifacts.find((artifact) => artifact.id === ownerId);
-    const priorDependency = priorArtifacts.find((artifact) => artifact.id === dependencyId);
-    if (priorOwner === undefined || priorDependency === undefined) {
+    const owner = priorArtifacts.get(ownerId);
+    const dependency = priorArtifacts.get(dependencyId);
+    if (owner === undefined || dependency === undefined)
       throw new TypeError("conformed dependency edge references missing material");
-    }
-    storeArtifactDependency(runtime.database, committedForPrior(priorOwner).id, committedForPrior(priorDependency).id);
+    // Retired historical owners do not contribute edges to the selected graph.
+    if (!committed.rematerializedFrom.has(ownerId)) continue;
+    const selectedDependency = selected.get(artifactSemanticIdentityKey(dependency));
+    if (selectedDependency === undefined)
+      throw new TypeError("conformed dependency edge has no selected material");
+    const ownerIdCommitted = committedForPrior(owner).id;
+    const dependencyIdCommitted = committedForPrior(selectedDependency).id;
+    if (ownerIdCommitted === dependencyIdCommitted)
+      throw new TypeError("conformed sign-off closure contains a self-dependency");
+    storeArtifactDependency(runtime.database, ownerIdCommitted, dependencyIdCommitted);
   }
+  // The committed database edges, not the selected array alone, must reproduce
+  // precisely the signed material closure. The caller's transaction rolls back
+  // every write if stale history cannot be projected lawfully.
+  const persisted = [
+    committed.r3,
+    ...dependencyClosure(runtime, committed.r3.id).map((id) => getArtifact(runtime, id)),
+  ];
+  if (changedApprovalMaterial(persisted, committedArtifacts).length !== 0)
+    throw new TypeError("committed sign-off graph differs from its conformed material");
 };
 export const observeSignoffPackageArtifacts = async (
   runtime: CoordinatorRuntime,
