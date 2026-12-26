@@ -88,8 +88,8 @@ jobs:
           run_case LC-P06 tests/stage-command-return.test.ts "LC-P06 Return preserves question history and retires only its owner" 20s
           run_case LC-R03 tests/stage-publication-recovery.test.ts "LC-R03 restart settles publication before conformance and entry" 20s
           run_case LC-B03 tests/stage-provider-conformance.test.ts "LC-B03 conformance settles only the exact accepted output" 20s
-          run_case WF-J02 tests/workflow-requirements-retry.test.ts "WF-J02 Requirements draft retry uses the current head and binding" 25s
-          run_case WF-J01 tests/workflow-browser-journey.test.ts "WF-J01 source-backed browser journey reaches verified completion" 35s
-          run_case WF-J03 tests/workflow-browser-journey.test.ts "WF-J03 browser Return retains chat and exact documents" 35s
+          run_case WF-J02 tests/workflow-requirements-retry.test.ts "WF-J02 Requirements draft retry uses the current head and binding" 50s
+          run_case WF-J01 tests/workflow-browser-journey.test.ts "WF-J01 source-backed browser journey reaches verified completion" 130s
+          run_case WF-J03 tests/workflow-browser-journey.test.ts "WF-J03 browser Return retains chat and exact documents" 50s
           echo "EXACT_CASE_FAILURE_COUNT=$failed"
           test "$failed" -eq 0

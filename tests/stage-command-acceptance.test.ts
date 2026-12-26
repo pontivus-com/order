@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RunEventSchema, RunSchema, StageDecisionCommandSchema } from "../src/core/contracts.ts";
+import { RunEventSchema, RunSchema, StageDecisionCommandSchema, WorkItemDecisionSchema, type WorkItem } from "../src/core/contracts.ts";
 import { ordinaryStageStartIsAdmitted } from "../src/core/stage-admission.ts";
 import { stageTemplateForSchema } from "../src/core/work-item-source.ts";
 import { currentFileArtifact } from "../src/daemon/authority.ts";
@@ -12,7 +12,7 @@ import { stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
 import { createCoordinatorRuntime, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
 import { submitStageDecision } from "../src/daemon/stage.ts";
 import { createWorkItemFromSource } from "../src/daemon/work-item-source.ts";
-import { initializeSchema, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItemDecisions, storeRun, storeRunEvent, updateWorkItemLifecycle } from "../src/shell/sqlite.ts";
+import { initializeSchema, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItemDecisions, storeRun, storeRunEvent, storeWorkItemDecision, updateWorkItemLifecycle } from "../src/shell/sqlite.ts";
 
 const fixtures: { root: string; runtime: CoordinatorRuntime }[] = [];
 afterEach(async () => { for (const { root, runtime } of fixtures.splice(0)) { try { await stopCoordinatorScheduler(runtime); } finally { runtime.database.close(); rmSync(root, { recursive: true, force: true }); } } });
@@ -21,17 +21,30 @@ const cases = [
   ["DESIGN", "ACCEPTED", "solution-design.md", "PLAN"], ["PLAN", "ACCEPTED", "implementation-plan.md", "R3"],
   ["R3", "READY_FOR_SIGNOFF", "readiness-review.md", "AWAITING_SIGNOFF"],
 ] as const;
+const seedAcceptedR3Upstream = async (runtime: CoordinatorRuntime, item: WorkItem) => {
+  const stages = [["R1", "research.md", "CONFIRMED"], ["R2", "requirements.md", "ACCEPTED"], ["DESIGN", "solution-design.md", "ACCEPTED"], ["PLAN", "implementation-plan.md", "ACCEPTED"]] as const;
+  for (const [stage, name, outcome] of stages) {
+    const path = `docs/order/work-items/${item.id}/${name}`, template = stageTemplateForSchema("change-v2", stage)!;
+    const content = stage === "R2" ? template.replace("|  |  |  |", "| Reviewed requirement | REFERENCE | FR-01 |") : stage === "PLAN" ? template + "\n```order-tasks\n{\"version\":1,\"tasks\":[]}\n```\n" : template;
+    writeFileSync(join(item.repositoryRoot, path), content);
+    const artifact = await currentFileArtifact(runtime, item, path, stage, null);
+    storeWorkItemDecision(runtime.database, WorkItemDecisionSchema.parse({ id: `event_${randomUUID()}`, workItemId: item.id, sequence: loadWorkItemDecisions(runtime.database, item.id).length + 1, occurredAt: item.createdAt, sourceSha256: item.sourceSha256,
+      event: { tag: "STAGE_DECISION_RECORDED", owningStage: stage, stageRunEntry: true, decision: { tag: "ACCEPT", completion: { stage, outcome }, target: { tag: "ARTIFACT", artifactRefId: artifact.id } } } }));
+  }
+};
+
 const fixture = async (stage: (typeof cases)[number][0], name: string) => {
   const root = mkdtempSync(join(tmpdir(), "order-human-approval-")), project = join(root, "project"), state = join(root, "state"); mkdirSync(state);
   if (Bun.spawnSync(["git", "init", "-q", project]).exitCode !== 0) throw new Error("fixture Git initialization failed");
-  if (stage === "R2") { mkdirSync(join(project, "docs"), { recursive: true }); writeFileSync(join(project, "docs/functional.md"), "# FR-01\nReviewed R2 functional requirement.\n"); }
-  writeFileSync(join(project, "pontivus-order.toml"), `version = 1\nprojectId = "fixture"\n[authority]\np1 = []\np2 = []\np3 = ${stage === "R2" ? '["docs/functional.md"]' : "[]"}\np4 = []\np5 = []\np6 = []\n[refs]\n${stage === "R2" ? 'FR-01 = "docs/functional.md"\n' : ""}`);
+  if (stage === "R2" || stage === "R3") { mkdirSync(join(project, "docs"), { recursive: true }); writeFileSync(join(project, "docs/functional.md"), "# FR-01\nReviewed R2 functional requirement.\n"); }
+  writeFileSync(join(project, "pontivus-order.toml"), `version = 1\nprojectId = "fixture"\n[authority]\np1 = []\np2 = []\np3 = ${stage === "R2" || stage === "R3" ? '["docs/functional.md"]' : "[]"}\np4 = []\np5 = []\np6 = []\n[refs]\n${stage === "R2" || stage === "R3" ? 'FR-01 = "docs/functional.md"\n' : ""}`);
   if (Bun.spawnSync(["git", "-C", project, "add", "."]).exitCode !== 0) throw new Error("fixture staging failed");
   if (Bun.spawnSync(["git", "-C", project, "-c", "core.hooksPath=/dev/null", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture"]).exitCode !== 0) throw new Error("fixture baseline failed");
   const database = new Database(":memory:"); initializeSchema(database);
   const runtime = createCoordinatorRuntime(database, state, { PATH: process.env.PATH }, { version: 5, repositoryRoots: [project], projectReferences: [] }); fixtures.push({ root, runtime });
   const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v2", title: "Human-authored package", concernIds: [] });
   updateWorkItemLifecycle(database, item.id, { stage, status: "ACTIVE", outcome: null });
+  if (stage === "R3") await seedAcceptedR3Upstream(runtime, item);
   const targetPath = `docs/order/work-items/${item.id}/${name}`;
   const template = stageTemplateForSchema("change-v2", stage)!;
   writeFileSync(join(project, targetPath), stage === "R2" ? template.replace("|  |  |  |", "| Reviewed requirement | REFERENCE | FR-01 |") : template);
@@ -47,21 +60,21 @@ const fixture = async (stage: (typeof cases)[number][0], name: string) => {
 
 test("LC-P05 Accept binds exact outcome target and receipt", async () => {
   for (const [stage, outcome, name, next] of cases) {
-    const f = await fixture(stage, name);
+    const f = await fixture(stage, name), previous = loadWorkItemDecisions(f.database, f.item.id);
     expect(loadRunsForWorkItem(f.database, f.item.id)).toEqual([f.run]);
-    const command = StageDecisionCommandSchema.parse({ expectedStage: stage, expectedApprovalId: null, expectedDecisionSequence: 0,
+    const command = StageDecisionCommandSchema.parse({ expectedStage: stage, expectedApprovalId: null, expectedDecisionSequence: previous.length,
       expectedSourceSha256: f.item.sourceSha256, expectedRunId: f.run.id, expectedRunEventSequence: 1,
       decision: { tag: "ACCEPT", completion: { stage, outcome }, target: { tag: "ARTIFACT", artifactRefId: f.artifact.id } } });
-    await expect(submitStageDecision(f.runtime, f.item.id, { ...command, expectedDecisionSequence: 1 })).rejects.toThrow();
-    expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual([]);
+    await expect(submitStageDecision(f.runtime, f.item.id, { ...command, expectedDecisionSequence: previous.length + 1 })).rejects.toThrow();
+    expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual(previous);
     const receipt = await submitStageDecision(f.runtime, f.item.id, command);
     expect(receipt.event).toMatchObject({ tag: "STAGE_DECISION_RECORDED", owningStage: stage });
     expect(loadWorkItem(f.database, f.item.id)).toMatchObject({ stage: next, status: "ACTIVE" });
     expect(loadRunsForWorkItem(f.database, f.item.id)).toContainEqual(expect.objectContaining({ id: f.run.id, status: "COMPLETED" }));
-    expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual([receipt]);
+    expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual([...previous, receipt]);
     expect(receipt.event.tag === "STAGE_DECISION_RECORDED" && receipt.event.stageRunEntry === true).toBe(stage !== "R3");
-    expect(ordinaryStageStartIsAdmitted(loadWorkItem(f.database, f.item.id)!, loadRunsForWorkItem(f.database, f.item.id), loadRunEvents(f.database, f.run.id), [receipt])).toBe(stage !== "R3");
+    expect(ordinaryStageStartIsAdmitted(loadWorkItem(f.database, f.item.id)!, loadRunsForWorkItem(f.database, f.item.id), loadRunEvents(f.database, f.run.id), [...previous, receipt])).toBe(stage !== "R3");
     await expect(submitStageDecision(f.runtime, f.item.id, command)).rejects.toThrow();
-    expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual([receipt]);
+    expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual([...previous, receipt]);
   }
 });
