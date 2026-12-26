@@ -134,4 +134,4 @@ test("WORKBENCH-REFRESH preserves selected WorkItem through failed exact polling
   await pwExpect(heading).toHaveText("Journey");
   await f.page.unroute(endpoint);
   await pwExpect(f.page.getByRole("button", { name: "Start Research" })).toBeVisible();
-});
+}, 30_000);

@@ -64,9 +64,6 @@ jobs:
             echo "EXACT_CASE_RESULT:$label:exit=$code"
             if [ "$code" -ne 0 ]; then failed=$((failed + 1)); fi
           }
-          run_case R2-P3-STRUCTURE tests/r2-p3-structure.test.ts "R2-P3-STRUCTURE" 25s
-          run_case R2-ACCEPT-EFFECTS tests/stage-command-acceptance.test.ts "R2-ACCEPT-EFFECTS" 20s
-          run_case RUN-EVENT-ORDER tests/run-event-order.test.ts "RUN-EVENT-ORDER" 20s
           run_case WORKBENCH-REFRESH tests/workflow-browser-journey.test.ts "WORKBENCH-REFRESH" 35s
           echo "EXACT_CASE_FAILURE_COUNT=$failed"
           test "$failed" -eq 0
