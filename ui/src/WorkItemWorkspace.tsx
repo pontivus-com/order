@@ -392,6 +392,28 @@ export const WorkItemWorkspace = ({
     (preSignoff.has(workItem.stage) || workItem.stage === "AWAITING_SIGNOFF") &&
     decisionsReady &&
     unsettledHumanStagePublications(decisions, observedRunEvents).length > 0;
+  // The human receipt is returned before deferred proposal publication. Once
+  // its exact adoption is observed, re-read the lifecycle material that an
+  // earlier post-mutation fetch may have captured before the adopted bytes.
+  const lastHumanReceipt = decisions.at(-1);
+  const settledR3PublicationId =
+    workItem.stage === "AWAITING_SIGNOFF" &&
+    decisionsReady &&
+    !pendingHumanPublication &&
+    lastHumanReceipt?.event.tag === "STAGE_DECISION_RECORDED" &&
+    lastHumanReceipt.event.owningStage === "R3" &&
+    lastHumanReceipt.event.decision.tag === "ACCEPT" &&
+    lastHumanReceipt.event.decision.target.tag === "PROPOSAL"
+      ? lastHumanReceipt.id
+      : null;
+  useEffect(() => {
+    if (settledR3PublicationId === null) return;
+    void queryClient.refetchQueries({
+      queryKey: workbenchQueryKeys.lifecycleArtifacts(workItem.id),
+      exact: true,
+      type: "active",
+    });
+  }, [queryClient, settledR3PublicationId, workItem.id]);
   const runEventQueries = useQueries({
     queries: runs.map((run) => ({
       queryKey: workbenchQueryKeys.runEvents(run.id),
