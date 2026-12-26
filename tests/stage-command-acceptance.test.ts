@@ -4,10 +4,11 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RunEventSchema, RunSchema, StageDecisionCommandSchema, WorkItemDecisionSchema, type WorkItem } from "../src/core/contracts.ts";
+import { RunEventSchema, RunSchema, StageDecisionCommandSchema, WorkItemDecisionSchema, type WorkItem, type WorkItemDecision } from "../src/core/contracts.ts";
 import { ordinaryStageStartIsAdmitted } from "../src/core/stage-admission.ts";
 import { stageTemplateForSchema } from "../src/core/work-item-source.ts";
 import { currentFileArtifact } from "../src/daemon/authority.ts";
+import { createHumanStageDocument } from "../src/daemon/artifact-commands.ts";
 import { stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
 import { createCoordinatorRuntime, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
 import { submitStageDecision } from "../src/daemon/stage.ts";
@@ -118,4 +119,29 @@ test("R2-ACCEPT-EFFECTS invalid reviewed artifact refuses before human receipt",
   expect(loadWorkItem(f.database, f.item.id)).toEqual(before);
   expect(loadRunEvents(f.database, f.run.id)).toEqual(history);
   expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual([]);
+});
+
+
+test("R2-ACCEPT-EFFECTS preserves committed receipt and explicit draft recovery after postcommit failure", async () => {
+  const f = await fixture("R2", "requirements.md");
+  const destination = join(f.item.repositoryRoot, "docs/order/work-items", f.item.id, "solution-design.md");
+  mkdirSync(destination);
+  const command = StageDecisionCommandSchema.parse({
+    expectedStage: "R2", expectedApprovalId: null, expectedDecisionSequence: 0,
+    expectedSourceSha256: f.item.sourceSha256, expectedRunId: f.run.id, expectedRunEventSequence: 1,
+    decision: { tag: "ACCEPT", completion: { stage: "R2", outcome: "ACCEPTED" },
+      target: { tag: "ARTIFACT", artifactRefId: f.artifact.id } },
+  });
+  let committed: WorkItemDecision | null = null;
+  await expect(submitStageDecision(f.runtime, f.item.id, command, receipt => { committed = receipt; })).rejects.toThrow();
+  expect(committed).not.toBeNull();
+  expect(loadWorkItem(f.database, f.item.id)).toMatchObject({ stage: "DESIGN", status: "ACTIVE" });
+  expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual([committed]);
+  expect(loadRunsForWorkItem(f.database, f.item.id).filter(run => run.stage === "DESIGN")).toEqual([]);
+  rmSync(destination, { recursive: true, force: true });
+  const restored = await createHumanStageDocument(f.runtime, f.item.id, {
+    expectedStage: "DESIGN", expectedSourceSha256: f.item.sourceSha256, expectedDecisionSequence: 1,
+  });
+  expect(restored).toMatchObject({ workItemId: f.item.id, role: "DESIGN" });
+  expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual([committed]);
 });
