@@ -41,7 +41,7 @@ test("WF-J02 Requirements draft retry uses the current head and binding", async 
   fixtures.at(-1)!.restore = mockExternalOpenCodeApi(f.sdkTmp, () => model, turn => {
     const stage = loadWorkItem(runtime.database, item.id)!.stage as "R1" | "R2", path = `docs/order/work-items/${item.id}/${stage === "R1" ? "research" : "requirements"}.md`;
     const template = stageTemplateForSchema("change-v2", stage)!, lines = template.trimEnd().split("\n");
-    const draft: RunEventPayload = { tag: "ARTIFACT_PROPOSAL_CREATED", role: stage, authorityLayer: null, targetPath: path, baseSha256: sha256Text(template), unifiedDiff: `--- a/${path}\n+++ b/${path}\n@@ -${lines.length} +${lines.length},2 @@\n ${lines.at(-1)}\n+Reviewed\n`, rationale: "Review document", supersedesProposalEventId: stage === "R1" || turn === 1 && model === "old-model" ? null : model === "new-model" ? second : first };
+    const draft: RunEventPayload = { tag: "ARTIFACT_PROPOSAL_CREATED", role: stage, authorityLayer: null, targetPath: path, baseSha256: sha256Text(template), content: [...lines, "Reviewed"].join("\n") + "\n", rationale: "Review document", supersedesProposalEventId: stage === "R1" || turn === 1 && model === "old-model" ? null : model === "new-model" ? second : first };
     return stage === "R1" ? [draft, { tag: "AGENT_MESSAGE_FINAL", text: "Research ready", evidence: [] }] : [draft, { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Refine requirements?" }];
   });
   await submitStageDecision(runtime, item.id, { expectedStage: "IDEA", expectedApprovalId: null, expectedDecisionSequence: 0, expectedSourceSha256: item.sourceSha256, expectedRunId: null, expectedRunEventSequence: 0, decision: { tag: "START_RESEARCH" } });

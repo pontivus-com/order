@@ -16,7 +16,7 @@ import { readAgentInstructionsState, writeAgentInstructionsExpected } from "../s
 import { writeOrderConfig } from "../src/shell/config.ts";
 import { initializeSchema, loadRun, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItemDecisions, storeRun, updateWorkItemLifecycle } from "../src/shell/sqlite.ts";
 
-type Variant = "outcome" | "block" | "old-consent";
+type Variant = "outcome" | "question" | "old-consent";
 const fixtures: { root: string; runtime: CoordinatorRuntime; restore: () => void }[] = [];
 afterEach(async () => { for (const { root, runtime, restore } of fixtures.splice(0).reverse()) { try { await stopCoordinatorScheduler(runtime); } finally { restore(); runtime.database.close(); rmSync(root, { recursive: true, force: true }); } } });
 const fixture = async (variant: Variant) => {
@@ -53,10 +53,10 @@ const fixture = async (variant: Variant) => {
       if (method === "POST" && suffix === "/prompt") { const body = await request.json(); session.promptId = body.id; session.text = body.text; session.idle++; return Response.json({ data: { id: body.id } }); }
       if (method === "GET" && suffix === "/context") {
         const payloads = !session.text.includes("Order lifecycle stage: R1") ? [{ tag: "AGENT_MESSAGE_FINAL", text: "Await human direction", evidence: [] }] : [
-          variant === "block" ? { tag: "STAGE_BLOCKED", owningStage: "R1", reason: "The model considers the request insufficient" }
+          variant === "question" ? { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "Additional Research evidence required" }
             : variant === "outcome" ? { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R1", outcome: "CONFIRMED" } }
             : { tag: "STAGE_COMPLETED", completion: { stage: "R1", outcome: "CONFIRMED" }, artifactRefIds: [artifactId] },
-          ...(variant === "block" ? [] : [{ tag: "AGENT_MESSAGE_FINAL", text: "AI assessment is not human phase direction", evidence: [] }]),
+          ...(variant === "question" ? [] : [{ tag: "AGENT_MESSAGE_FINAL", text: "AI assessment is not human phase direction", evidence: [] }]),
         ];
         return Response.json({ data: [{ type: "user", id: session.promptId }, { type: "assistant", id: `reply-${session.idle}`, model: { providerID: "fixture", id: "fixture" }, content: [{ type: "text", text: JSON.stringify(payloads) }] }] });
       }
@@ -91,14 +91,14 @@ const fixture = async (variant: Variant) => {
 
 test("LC-B03 conformance settles only the exact accepted output", async () => {
   const observed = [];
-  for (const variant of ["outcome", "block", "old-consent"] as const) {
+  for (const variant of ["outcome", "question", "old-consent"] as const) {
     const { runtime, item, run, beforeAssistance } = await fixture(variant); await stopCoordinatorScheduler(runtime);
     const owner = loadWorkItem(runtime.database, item.id), events = run ? loadRunEvents(runtime.database, run.id) : [];
-    observed.push({ variant, stage: owner.stage, status: owner.status, interaction: run ? stageRunInteraction(loadRun(runtime.database, run.id), events).tag : "NONE", assessment: events.filter(({ event }) => ["STAGE_COMPLETED", "STAGE_OUTCOME_PROPOSED", "STAGE_BLOCKED"].includes(event.tag)).map(({ event }) => event.tag), humanDecisions: events.filter(({ event }) => event.tag === "STAGE_DECISION_RECORDED").length, receipts: loadWorkItemDecisions(runtime.database, item.id).length, beforeAssistance, entries: events.filter(({ event }) => event.tag === "STAGE_ENTRY_RECORDED").length });
+    observed.push({ variant, stage: owner.stage, status: owner.status, interaction: run ? stageRunInteraction(loadRun(runtime.database, run.id), events).tag : "NONE", assessment: events.filter(({ event }) => ["STAGE_COMPLETED", "STAGE_OUTCOME_PROPOSED", "HUMAN_INPUT_REQUESTED"].includes(event.tag)).map(({ event }) => event.tag), humanDecisions: events.filter(({ event }) => event.tag === "STAGE_DECISION_RECORDED").length, receipts: loadWorkItemDecisions(runtime.database, item.id).length, beforeAssistance, entries: events.filter(({ event }) => event.tag === "STAGE_ENTRY_RECORDED").length });
   }
   expect(observed).toEqual([
     { variant: "outcome", stage: "R1", status: "ACTIVE", interaction: "OPEN", assessment: ["STAGE_OUTCOME_PROPOSED"], humanDecisions: 0, receipts: 1, beforeAssistance: 0, entries: 0 },
-    { variant: "block", stage: "R1", status: "ACTIVE", interaction: "CLOSED", assessment: ["STAGE_BLOCKED"], humanDecisions: 0, receipts: 1, beforeAssistance: 0, entries: 0 },
+    { variant: "question", stage: "R1", status: "ACTIVE", interaction: "REQUIRED_INPUT", assessment: ["HUMAN_INPUT_REQUESTED"], humanDecisions: 0, receipts: 1, beforeAssistance: 0, entries: 0 },
     { variant: "old-consent", stage: "R1", status: "ACTIVE", interaction: "CLOSED", assessment: ["STAGE_COMPLETED"], humanDecisions: 0, receipts: 1, beforeAssistance: 2, entries: 0 },
   ]);
 }, 30_000);

@@ -34,7 +34,7 @@ const fixture = async (stage: (typeof cases)[number][0], name: string) => {
   updateWorkItemLifecycle(database, item.id, { stage, status: "ACTIVE", outcome: null });
   const targetPath = `docs/order/work-items/${item.id}/${name}`;
   const template = stageTemplateForSchema("change-v2", stage)!;
-  writeFileSync(join(project, targetPath), stage === "R2" ? template.replace("|  |  |", "| Reviewed requirement | REFERENCE | FR-01 |") : template);
+  writeFileSync(join(project, targetPath), stage === "R2" ? template.replace("|  |  |  |", "| Reviewed requirement | REFERENCE | FR-01 |") : template);
   const artifact = await currentFileArtifact(runtime, item, targetPath, stage, null);
   const baselineCommit = Bun.spawnSync(["git", "-C", project, "rev-parse", "HEAD"]).stdout.toString().trim();
   const run = RunSchema.parse({ id: `run_${randomUUID()}`, workItemId: item.id, executionTaskId: null, stage, mode: "INTERACTIVE", role: "STAGE", triggerEventId: null,

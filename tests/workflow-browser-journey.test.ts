@@ -62,10 +62,8 @@ export const journeyReply = (runtime: CoordinatorRuntime, item: WorkItem, turn: 
   const stage = loadWorkItem(runtime.database, item.id)!.stage as "R1" | "R2" | "DESIGN" | "PLAN" | "R3", name = { R1: "research", R2: "requirements", DESIGN: "solution-design", PLAN: "implementation-plan", R3: "readiness-review" }[stage];
   const path = `docs/order/work-items/${item.id}/${name}.md`, template = stageTemplateForSchema("change-v2", stage)!, lines = template.trimEnd().split("\n");
   const added = stage === "PLAN" ? ["```order-tasks", JSON.stringify({ version: 1, tasks: tasks ?? [{ id: "uat-task", objective: "Create uat-output.txt containing ready", dependsOn: [], scope: ["uat-output.txt"], exclusions: [], acceptanceRefs: ["uat-criterion"], changeSurface: ["uat-output.txt"], gateIds: ["uat-gate"], authorityRefs: ["uat-criterion"], concernIds: ["uat-concern"] }] }), "```"] : ["Reviewed"];
-  const r2Row = lines.indexOf("|  |  |");
-  if (stage === "R2" && r2Row < 0) throw new Error("R2 fixture is missing its authoritative ledger row");
-  const ledgerPatch = stage === "R2" ? `@@ -${r2Row + 1} +${r2Row + 1} @@\n-|  |  |\n+| Verified output requirement | REFERENCE | FR-01 |\n` : "";
-  return [{ tag: "ARTIFACT_PROPOSAL_CREATED", role: stage, authorityLayer: null, targetPath: path, baseSha256: sha256Text(template), unifiedDiff: `--- a/${path}\n+++ b/${path}\n${ledgerPatch}@@ -${lines.length} +${lines.length},${1 + added.length} @@\n ${lines.at(-1)}\n${added.map(line => `+${line}`).join("\n")}\n`, rationale: "Review document", supersedesProposalEventId: null }, { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage, outcome: stage === "R1" ? "CONFIRMED" : stage === "R3" ? "READY_FOR_SIGNOFF" : "ACCEPTED" } }, { tag: "AGENT_MESSAGE_FINAL", text: `${stage} ready`, evidence: [] }];
+  const currentLines = stage === "R2" ? lines.map(line => line === "|  |  |  |" ? "| Verified output requirement | REFERENCE | FR-01 |" : line) : lines;
+  return [{ tag: "ARTIFACT_PROPOSAL_CREATED", role: stage, authorityLayer: null, targetPath: path, baseSha256: sha256Text(template), content: [...currentLines, ...added].join("\n") + "\n", rationale: "Review document", supersedesProposalEventId: null }, { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage, outcome: stage === "R1" ? "CONFIRMED" : stage === "R3" ? "READY_FOR_SIGNOFF" : "ACCEPTED" } }, { tag: "AGENT_MESSAGE_FINAL", text: `${stage} ready`, evidence: [] }];
 };
 
 test("WF-J01 source-backed browser journey reaches verified completion", async () => {
@@ -99,7 +97,7 @@ test("WF-J03 browser Return retains chat and exact documents", async () => {
   f.installReply(() => {
     const stage = loadWorkItem(runtime.database, item.id)!.stage as "R1" | "R2", name = stage === "R1" ? "research" : "requirements";
     const path = `docs/order/work-items/${item.id}/${name}.md`, template = stageTemplateForSchema("change-v2", stage)!, lines = template.trimEnd().split("\n");
-    const draft = { tag: "ARTIFACT_PROPOSAL_CREATED", role: stage, authorityLayer: null, targetPath: path, baseSha256: sha256Text(template), unifiedDiff: `--- a/${path}\n+++ b/${path}\n@@ -${lines.length} +${lines.length},2 @@\n ${lines.at(-1)}\n+Reviewed\n`, rationale: "Review document", supersedesProposalEventId: null };
+    const draft = { tag: "ARTIFACT_PROPOSAL_CREATED", role: stage, authorityLayer: null, targetPath: path, baseSha256: sha256Text(template), content: [...lines.map(line => stage === "R2" && line === "|  |  |  |" ? "| Verified output requirement | REFERENCE | FR-01 |" : line), "Reviewed"].join("\n") + "\n", rationale: "Review document", supersedesProposalEventId: null };
     return stage === "R1" ? [draft, { tag: "STAGE_OUTCOME_PROPOSED", completion: { stage, outcome: "CONFIRMED" } }, { tag: "AGENT_MESSAGE_FINAL", text: "Research ready", evidence: [] }] : [draft, { tag: "HUMAN_INPUT_REQUESTED", category: "INFORMATION", question: "R2 question" }];
   });
   await page.getByRole("button", { name: "Start Research" }).click();
