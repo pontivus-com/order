@@ -120,3 +120,18 @@ test("WF-J03 browser Return retains chat and exact documents", async () => {
   expect(historical.ok()).toBe(true); expect(current.ok()).toBe(true); expect((await (await page.request.get(`${origin}/api/runs/${r2.id}/events`)).json()).length).toBeGreaterThan(1);
   await pwExpect(page.getByRole("button", { name: "Inspect Requirements" })).toBeVisible();
 }, 45_000);
+
+test("WORKBENCH-REFRESH preserves selected WorkItem through failed exact polling", async () => {
+  const f = await fixture(), heading = f.page.getByTestId("work-item-heading");
+  await pwExpect(heading).toHaveText("Journey");
+  const endpoint = `**/api/work-items/${f.item.id}`;
+  let failures = 0;
+  await f.page.route(endpoint, async (route) => {
+    if (route.request().method() === "GET") { failures += 1; await route.abort("failed"); }
+    else await route.continue();
+  });
+  await pwExpect.poll(() => failures, { timeout: 7_000 }).toBeGreaterThan(0);
+  await pwExpect(heading).toHaveText("Journey");
+  await f.page.unroute(endpoint);
+  await pwExpect(f.page.getByRole("button", { name: "Start Research" })).toBeVisible();
+});

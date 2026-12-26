@@ -33,7 +33,7 @@ const seedAcceptedR3Upstream = async (runtime: CoordinatorRuntime, item: WorkIte
   }
 };
 
-const fixture = async (stage: (typeof cases)[number][0], name: string) => {
+const fixture = async (stage: (typeof cases)[number][0], name: string, r2Row = "| Reviewed requirement | REFERENCE | FR-01 |") => {
   const root = mkdtempSync(join(tmpdir(), "order-human-approval-")), project = join(root, "project"), state = join(root, "state"); mkdirSync(state);
   if (Bun.spawnSync(["git", "init", "-q", project]).exitCode !== 0) throw new Error("fixture Git initialization failed");
   if (stage === "R2" || stage === "R3") { mkdirSync(join(project, "docs"), { recursive: true }); writeFileSync(join(project, "docs/functional.md"), "# FR-01\nReviewed R2 functional requirement.\n"); }
@@ -47,7 +47,7 @@ const fixture = async (stage: (typeof cases)[number][0], name: string) => {
   if (stage === "R3") await seedAcceptedR3Upstream(runtime, item);
   const targetPath = `docs/order/work-items/${item.id}/${name}`;
   const template = stageTemplateForSchema("change-v2", stage)!;
-  writeFileSync(join(project, targetPath), stage === "R2" ? template.replace("|  |  |  |", "| Reviewed requirement | REFERENCE | FR-01 |") : template);
+  writeFileSync(join(project, targetPath), stage === "R2" ? template.replace("|  |  |  |", r2Row) : template);
   const artifact = await currentFileArtifact(runtime, item, targetPath, stage, null);
   const baselineCommit = Bun.spawnSync(["git", "-C", project, "rev-parse", "HEAD"]).stdout.toString().trim();
   const run = RunSchema.parse({ id: `run_${randomUUID()}`, workItemId: item.id, executionTaskId: null, stage, mode: "INTERACTIVE", role: "STAGE", triggerEventId: null,
@@ -78,4 +78,21 @@ test("LC-P05 Accept binds exact outcome target and receipt", async () => {
     await expect(submitStageDecision(f.runtime, f.item.id, command)).rejects.toThrow();
     expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual([...previous, receipt]);
   }
+});
+
+test("R2-ACCEPT-EFFECTS invalid reviewed artifact refuses before human receipt", async () => {
+  const f = await fixture("R2", "requirements.md", "| Reviewed requirement | REFERENCE | NOT-P3 |");
+  const before = loadWorkItem(f.database, f.item.id), history = loadRunEvents(f.database, f.run.id);
+  const command = StageDecisionCommandSchema.parse({
+    expectedStage: "R2", expectedApprovalId: null, expectedDecisionSequence: 0,
+    expectedSourceSha256: f.item.sourceSha256, expectedRunId: f.run.id, expectedRunEventSequence: 1,
+    decision: { tag: "ACCEPT", completion: { stage: "R2", outcome: "ACCEPTED" },
+      target: { tag: "ARTIFACT", artifactRefId: f.artifact.id } },
+  });
+  await expect(submitStageDecision(f.runtime, f.item.id, command)).rejects.toMatchObject({
+    orderCode: "STAGE_AUTHORITY_PRECONDITION",
+  });
+  expect(loadWorkItem(f.database, f.item.id)).toEqual(before);
+  expect(loadRunEvents(f.database, f.run.id)).toEqual(history);
+  expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual([]);
 });
