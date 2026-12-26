@@ -18,7 +18,12 @@ import {
   terminalExecutionMembers,
   verifyCandidateRoundHashes,
 } from "../core/candidate-verification";
-import { artifactSemanticIdentityKey, canonicalApprovalPackageJson, canonicalJson, signedArtifactIdentity } from "../core/canonical.ts";
+import {
+  artifactSemanticIdentityKey,
+  canonicalApprovalPackageJson,
+  canonicalJson,
+  signedArtifactIdentity,
+} from "../core/canonical.ts";
 import {
   type Approval,
   ApprovalSchema,
@@ -1359,8 +1364,7 @@ const persistCommittedApprovalClosure = (
     // Retired historical owners do not contribute edges to the selected graph.
     if (!committed.rematerializedFrom.has(ownerId)) continue;
     const selectedDependency = selected.get(artifactSemanticIdentityKey(dependency));
-    if (selectedDependency === undefined)
-      throw new TypeError("conformed dependency edge has no selected material");
+    if (selectedDependency === undefined) throw new TypeError("conformed dependency edge has no selected material");
     const ownerIdCommitted = committedForPrior(owner).id;
     const dependencyIdCommitted = committedForPrior(selectedDependency).id;
     if (ownerIdCommitted === dependencyIdCommitted)
