@@ -1386,9 +1386,9 @@ export const observeSignoffPackageArtifacts = async (
   if (prepared.packageHash !== expectedPackageHash) {
     throw new TypeError("sign-off package identity changed");
   }
-  const persisted = [...new Set([prepared.conformedR3.id, ...dependencyClosure(runtime, prepared.conformedR3.id)])]
-    .sort()
-    .map((id) => getArtifact(runtime, id));
+  // Expose exactly the selected conformed membership, not retired raw R3
+  // dependency aliases that were excluded by currentness qualification.
+  const persisted = prepared.conformedClosure;
   const committed = [prepared.plan, prepared.r3, ...prepared.material];
   if (
     persisted.some((artifact) => artifact.workItemId !== workItemId) ||
