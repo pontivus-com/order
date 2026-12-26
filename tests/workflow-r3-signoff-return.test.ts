@@ -91,6 +91,7 @@ test("WORKBENCH-REFRESH retains Readiness findings through same-artifact refresh
   });
   await advance(f, [["R1", "R2"], ["R2", "DESIGN"], ["DESIGN", "PLAN"], ["PLAN", "R3"], ["R3", "AWAITING_SIGNOFF"]]);
   await f.page.getByRole("button", { name: "Inspect Readiness review" }).click();
+  await f.page.getByRole("button", { name: "View Readiness attempt 1" }).click();
   const finding = f.page.getByText("Retained readiness finding.");
   await pwExpect(finding).toBeVisible({ timeout: 15_000 });
   const artifacts = await get<ArtifactRef[]>(f, `/api/work-items/${f.item.id}/lifecycle-artifacts`);
