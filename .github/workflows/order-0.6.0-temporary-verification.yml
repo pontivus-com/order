@@ -76,5 +76,6 @@ jobs:
             if [ "$code" -ne 0 ]; then failed=$((failed + 1)); fi
           }
           run_case WORKBENCH-READINESS tests/workflow-r3-signoff-return.test.ts "WORKBENCH-READINESS retains accepted findings across a same-artifact failed refresh" 130s
+          run_case R2-PROPOSAL tests/stage-command-acceptance.test.ts "R2-ACCEPT-EFFECTS refuses invalid PROPOSAL postimage despite valid ARTIFACT base" 20s
           echo "EXACT_CASE_FAILURE_COUNT=$failed"
           test "$failed" -eq 0

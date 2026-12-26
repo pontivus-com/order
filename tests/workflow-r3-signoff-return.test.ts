@@ -94,7 +94,8 @@ test("WORKBENCH-READINESS retains accepted findings across a same-artifact faile
   expect(await content.text()).toContain("Retained readiness finding.");
   await f.page.getByRole("button", { name: "Inspect Readiness review" }).click();
   const finding = f.page.getByText("Retained readiness finding.");
-  await pwExpect(finding).toBeVisible({ timeout: 12_000 }).catch(async () => { throw new Error("R3 finding not shown: " + JSON.stringify({ view: await f.page.getByTestId("review-workspace").count() ? (await f.page.getByTestId("review-workspace").innerText()).slice(0, 2500) : (await f.page.locator("body").innerText()).slice(0, 2500), stage: (await get<WorkItem>(f, `/api/work-items/${f.item.id}`)).stage, receipt: (await get<WorkItemDecision[]>(f, `/api/work-items/${f.item.id}/decisions`)).at(-1)?.event })); });
+  await pwExpect(finding).toBeVisible({ timeout: 12_000 }).catch(async () => {
+    const [item, decisions, runs] = await Promise.all([get<WorkItem>(f, "/api/work-items/" + f.item.id), get<WorkItemDecision[]>(f, "/api/work-items/" + f.item.id + "/decisions"), get<Run[]>(f, "/api/work-items/" + f.item.id + "/runs")]), active = runs.findLast(run => run.stage === "R3"), events = active ? await get<RunEvent[]>(f, "/api/runs/" + active.id + "/events") : []; throw new Error("R3 finding not shown: " + JSON.stringify({ view: await f.page.getByTestId("review-workspace").innerText(), itemSha: item.sourceSha256, receipt: decisions.at(-1), r3: r3.id, events: events.map(x => ({ id: x.id, seq: x.sequence, event: x.event })) })); });
   let failures = 0;
   const endpoint = `**/api/artifacts/${r3.id}/content`;
   await f.page.route(endpoint, async route => { failures++; await route.abort("failed"); });

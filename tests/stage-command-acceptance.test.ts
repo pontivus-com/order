@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RunEventSchema, RunSchema, StageDecisionCommandSchema, WorkItemDecisionSchema, type WorkItem } from "../src/core/contracts.ts";
@@ -78,6 +78,29 @@ test("LC-P05 Accept binds exact outcome target and receipt", async () => {
     await expect(submitStageDecision(f.runtime, f.item.id, command)).rejects.toThrow();
     expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual([...previous, receipt]);
   }
+});
+
+
+test("R2-ACCEPT-EFFECTS refuses invalid PROPOSAL postimage despite valid ARTIFACT base", async () => {
+  const f = await fixture("R2", "requirements.md");
+  const targetPath = f.artifact.repositoryPath;
+  const original = readFileSync(join(f.item.repositoryRoot, targetPath), "utf8");
+  const rejected = original.replace("| Reviewed requirement | REFERENCE | FR-01 |", "| Reviewed requirement | REFERENCE | UNDECLARED |");
+  const proposal = RunEventSchema.parse({ id: "event_" + randomUUID(), runId: f.run.id, sequence: 2, occurredAt: f.item.createdAt,
+    event: { tag: "ARTIFACT_PROPOSAL_CREATED", role: "R2", authorityLayer: null,
+      targetPath, baseSha256: f.artifact.sha256, content: rejected, rationale: "Review updated requirements", supersedesProposalEventId: null } });
+  storeRunEvent(f.database, proposal);
+  const command = StageDecisionCommandSchema.parse({
+    expectedStage: "R2", expectedApprovalId: null, expectedDecisionSequence: 0,
+    expectedSourceSha256: f.item.sourceSha256, expectedRunId: f.run.id, expectedRunEventSequence: 2,
+    decision: { tag: "ACCEPT", completion: { stage: "R2", outcome: "ACCEPTED" },
+      target: { tag: "PROPOSAL", proposalEventId: proposal.id } },
+  });
+  await expect(submitStageDecision(f.runtime, f.item.id, command)).rejects.toMatchObject({ orderCode: "STAGE_AUTHORITY_PRECONDITION" });
+  expect(loadWorkItem(f.database, f.item.id)).toMatchObject({ stage: "R2", status: "ACTIVE" });
+  expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual([]);
+  expect(readFileSync(join(f.item.repositoryRoot, targetPath), "utf8")).toBe(original);
+  expect(loadRunEvents(f.database, f.run.id).map(x => x.event.tag)).toEqual(["STAGE_STARTED", "ARTIFACT_PROPOSAL_CREATED"]);
 });
 
 test("R2-ACCEPT-EFFECTS invalid reviewed artifact refuses before human receipt", async () => {
