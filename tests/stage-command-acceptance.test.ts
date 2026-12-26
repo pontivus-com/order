@@ -24,14 +24,17 @@ const cases = [
 const fixture = async (stage: (typeof cases)[number][0], name: string) => {
   const root = mkdtempSync(join(tmpdir(), "order-human-approval-")), project = join(root, "project"), state = join(root, "state"); mkdirSync(state);
   if (Bun.spawnSync(["git", "init", "-q", project]).exitCode !== 0) throw new Error("fixture Git initialization failed");
-  writeFileSync(join(project, "pontivus-order.toml"), 'version = 1\nprojectId = "fixture"\n[authority]\np1 = []\np2 = []\np3 = []\np4 = []\np5 = []\np6 = []\n');
+  if (stage === "R2") { mkdirSync(join(project, "docs"), { recursive: true }); writeFileSync(join(project, "docs/functional.md"), "# FR-01\nReviewed R2 functional requirement.\n"); }
+  writeFileSync(join(project, "pontivus-order.toml"), `version = 1\nprojectId = "fixture"\n[authority]\np1 = []\np2 = []\np3 = ${stage === "R2" ? '["docs/functional.md"]' : "[]"}\np4 = []\np5 = []\np6 = []\n[refs]\n${stage === "R2" ? 'FR-01 = "docs/functional.md"\n' : ""}`);
   if (Bun.spawnSync(["git", "-C", project, "add", "."]).exitCode !== 0) throw new Error("fixture staging failed");
   if (Bun.spawnSync(["git", "-C", project, "-c", "core.hooksPath=/dev/null", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture"]).exitCode !== 0) throw new Error("fixture baseline failed");
   const database = new Database(":memory:"); initializeSchema(database);
   const runtime = createCoordinatorRuntime(database, state, { PATH: process.env.PATH }, { version: 5, repositoryRoots: [project], projectReferences: [] }); fixtures.push({ root, runtime });
   const item = await createWorkItemFromSource(runtime, { projectId: "fixture", schemaId: "change-v2", title: "Human-authored package", concernIds: [] });
   updateWorkItemLifecycle(database, item.id, { stage, status: "ACTIVE", outcome: null });
-  const targetPath = `docs/order/work-items/${item.id}/${name}`; writeFileSync(join(project, targetPath), stageTemplateForSchema("change-v2", stage)!);
+  const targetPath = `docs/order/work-items/${item.id}/${name}`;
+  const template = stageTemplateForSchema("change-v2", stage)!;
+  writeFileSync(join(project, targetPath), stage === "R2" ? template.replace("|  |  |", "| Reviewed requirement | REFERENCE | FR-01 |") : template);
   const artifact = await currentFileArtifact(runtime, item, targetPath, stage, null);
   const baselineCommit = Bun.spawnSync(["git", "-C", project, "rev-parse", "HEAD"]).stdout.toString().trim();
   const run = RunSchema.parse({ id: `run_${randomUUID()}`, workItemId: item.id, executionTaskId: null, stage, mode: "INTERACTIVE", role: "STAGE", triggerEventId: null,
