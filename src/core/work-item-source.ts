@@ -736,23 +736,21 @@ type AuthorityDispositionRow = readonly [
   canonicalOwner: string,
 ];
 
-const authorityDispositionRows = (markdown: string, requireRows = true): readonly AuthorityDispositionRow[] => {
+const authorityDispositionSection = (markdown: string): readonly string[] => {
   const lines = markdown.split("\n");
   const headingIndex = lines.indexOf("## Functional authority disposition ledger");
-  if (headingIndex < 0) {
-    throw new TypeError("stage document is missing functional authority disposition ledger");
-  }
+  if (headingIndex < 0) throw new TypeError("stage document is missing functional authority disposition ledger");
   const sectionEnd = lines.findIndex((line, index) => index > headingIndex && line.startsWith("## "));
-  const section = lines.slice(headingIndex + 1, sectionEnd < 0 ? lines.length : sectionEnd);
-  const rows = section
+  return lines.slice(headingIndex + 1, sectionEnd < 0 ? lines.length : sectionEnd);
+};
+
+const authorityDispositionCells = (line: string): readonly string[] =>
+  line.trim().slice(1, -1).split("|").map((cell) => cell.trim());
+
+const authorityDispositionRows = (markdown: string, requireRows = true): readonly AuthorityDispositionRow[] => {
+  const rows = authorityDispositionSection(markdown)
     .filter((line) => line.trim().startsWith("|"))
-    .map((line) =>
-      line
-        .trim()
-        .slice(1, -1)
-        .split("|")
-        .map((cell) => cell.trim()),
-    )
+    .map(authorityDispositionCells)
     .filter(
       (cells) =>
         cells.length >= 3 &&
@@ -782,6 +780,50 @@ const validateAuthorityDispositionLedger = (markdown: string): void => {
   authorityDispositionRows(markdown);
 };
 
+// The published v2 structural reader above retains its original meaning.
+// The live R2 material decision consumes the same ledger tokenization, without
+// asking that historical GW-prefixed reader to authorize project-owned P3 refs.
+const currentAuthorityDispositionRows = (markdown: string): readonly AuthorityDispositionRow[] => {
+  const section = authorityDispositionSection(markdown);
+  const start = section.findIndex((line) => line.trim().length > 0);
+  if (start < 0) throw new TypeError("current R2 authority ledger is empty");
+  const cells = (line: string | undefined): readonly string[] => {
+    if (line === undefined || !line.trim().startsWith("|") || !line.trim().endsWith("|"))
+      throw new TypeError("current R2 authority ledger requires exact table delimiters");
+    const parts = authorityDispositionCells(line);
+    if (parts.length !== 3) throw new TypeError("current R2 authority ledger requires three columns");
+    return parts;
+  };
+  const header = cells(section[start]);
+  if (header[0] !== "Requirement" || header[1] !== "Disposition" || header[2] !== "Canonical owner")
+    throw new TypeError("current R2 authority ledger header is malformed");
+  if (!cells(section[start + 1]).every((cell) => /^:?-{3,}:?$/.test(cell)))
+    throw new TypeError("current R2 authority ledger separator is malformed");
+  const rows: AuthorityDispositionRow[] = [];
+  let ended = false;
+  for (const line of section.slice(start + 2)) {
+    const trimmed = line.trim();
+    if (trimmed.length === 0) {
+      ended = true;
+      continue;
+    }
+    if (!trimmed.startsWith("|") && !trimmed.includes("|")) {
+      if (rows.length === 0) throw new TypeError("current R2 authority ledger has no requirement rows");
+      ended = true;
+      continue;
+    }
+    if (ended) throw new TypeError("current R2 authority ledger rows must be contiguous");
+    const [requirement = "", disposition = "", owner = ""] = cells(line);
+    if (!requirement || !["REFERENCE", "DELTA", "LOCAL"].includes(disposition))
+      throw new TypeError("current R2 authority ledger contains an invalid requirement or disposition");
+    if (owner.startsWith("WF-FR-") || ((disposition === "REFERENCE" || disposition === "DELTA") && !owner))
+      throw new TypeError("current R2 authority ledger contains an invalid canonical P3 owner");
+    rows.push([requirement, disposition as AuthorityDisposition, owner]);
+  }
+  if (rows.length === 0) throw new TypeError("current R2 authority ledger requires a material row");
+  return rows;
+};
+
 export const authorityDispositionOwnerRefs = (
   schemaId: WorkItemSchemaId,
   stage: Extract<WorkStage, "R1" | "R2" | "DESIGN" | "PLAN" | "R3">,
@@ -790,9 +832,37 @@ export const authorityDispositionOwnerRefs = (
   if (stage !== "R2" || (schemaId !== "change-v2" && schemaId !== "defect-v2")) {
     return [];
   }
-  return authorityDispositionRows(markdown, false)
+  return currentAuthorityDispositionRows(markdown)
     .filter(([, disposition]) => disposition === "REFERENCE" || disposition === "DELTA")
     .map(([, , owner]) => owner);
+};
+
+const requireStageSectionStructure = (
+  schemaId: WorkItemSchemaId,
+  stage: Extract<WorkStage, "R1" | "R2" | "DESIGN" | "PLAN" | "R3">,
+  markdown: string,
+): void => {
+  stageDocumentAuthorityRefs(schemaId, stage, markdown);
+  const template = stageTemplateForSchema(schemaId, stage);
+  if (template === null) throw new TypeError(`schema ${schemaId} does not authorize stage ${stage}`);
+  const lines = markdown.split("\n");
+  let prior = -1;
+  for (const section of requiredTemplateSections(template)) {
+    const marker = `## ${section}`;
+    const indices = lines.flatMap((line, index) => (line === marker ? [index] : []));
+    if (indices.length === 0 || indices[0] <= prior)
+      throw new TypeError(`stage document is missing ordered section: ${section}`);
+    if (indices.length !== 1)
+      throw new TypeError(`stage document contains duplicate section: ${section}`);
+    prior = indices[0];
+  }
+};
+
+export const validateCurrentR2MaterialStructure = (schemaId: WorkItemSchemaId, markdown: string): void => {
+  if (schemaId !== "change-v2" && schemaId !== "defect-v2") return;
+  const canonicalMarkdown = MarkdownTextSchema.parse(markdown);
+  requireStageSectionStructure(schemaId, "R2", canonicalMarkdown);
+  currentAuthorityDispositionRows(canonicalMarkdown);
 };
 
 export const validateStageDocumentStructure = (
@@ -802,29 +872,13 @@ export const validateStageDocumentStructure = (
 ): void => {
   const canonicalSchema = WorkItemSchemaIdSchema.parse(schemaId);
   if (!canonicalSchema.endsWith("-v2")) return;
-  stageDocumentAuthorityRefs(canonicalSchema, stage, markdown);
-  if (canonicalSchema !== "change-v2" && canonicalSchema !== "defect-v2") return;
-  const template = stageTemplateForSchema(canonicalSchema, stage);
-  if (template === null) {
-    throw new TypeError(`schema ${canonicalSchema} does not authorize stage ${stage}`);
+  if (canonicalSchema !== "change-v2" && canonicalSchema !== "defect-v2") {
+    stageDocumentAuthorityRefs(canonicalSchema, stage, markdown);
+    return;
   }
   const canonicalMarkdown = MarkdownTextSchema.parse(markdown);
-  const lines = canonicalMarkdown.split("\n");
-  let prior = -1;
-  for (const section of requiredTemplateSections(template)) {
-    const marker = `## ${section}`;
-    const indices = lines.flatMap((line, index) => (line === marker ? [index] : []));
-    if (indices.length === 0 || indices[0] <= prior) {
-      throw new TypeError(`stage document is missing ordered section: ${section}`);
-    }
-    if (indices.length !== 1) {
-      throw new TypeError(`stage document contains duplicate section: ${section}`);
-    }
-    prior = indices[0];
-  }
-  if (stage === "R2") {
-    validateAuthorityDispositionLedger(canonicalMarkdown);
-  }
+  requireStageSectionStructure(canonicalSchema, stage, canonicalMarkdown);
+  if (stage === "R2") validateAuthorityDispositionLedger(canonicalMarkdown);
 };
 
 export type WorkItemDocumentRole = "SOURCE" | "R1" | "R2" | "DESIGN" | "PLAN" | "R3";

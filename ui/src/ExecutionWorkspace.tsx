@@ -341,8 +341,6 @@ export const ExecutionWorkspace = ({
   const latestAttentionRun = attentionRuns.at(-1) ?? null;
   const activeAttentionRun = attentionRuns.find((run) => runIsActive(run)) ?? null;
 
-  const selectedRunIdRef = useRef<RunId | null>(selectedRun?.id ?? null);
-  selectedRunIdRef.current = selectedRun?.id ?? null;
 
   useEffect(() => {
     if (
@@ -372,16 +370,7 @@ export const ExecutionWorkspace = ({
   const eventKey = workbenchQueryKeys.runEvents(selectedRun?.id ?? null);
   const eventsQuery = useQuery({
     queryKey: eventKey,
-    queryFn: async () => {
-      if (selectedRun === null) return [];
-      const requestedRunId = selectedRun.id;
-      const current = queryClient.getQueryData<readonly RunEvent[]>(eventKey) ?? [];
-      const after = current.at(-1)?.sequence ?? 0;
-      const next = await api.listRunEvents(requestedRunId, after);
-      // Ignore an in-flight poll for a Run that is no longer selected.
-      if (selectedRunIdRef.current !== requestedRunId) return current;
-      return after === 0 ? next : [...current, ...next];
-    },
+    queryFn: () => (selectedRun === null ? Promise.resolve([]) : api.listRunEvents(selectedRun.id, 0)),
     enabled: selectedRun !== null,
     refetchInterval: selectedRun !== null && runIsActive(selectedRun) ? 1000 : false,
   });

@@ -42,6 +42,7 @@ import {
   projectAuthorityForSources,
   type ResolvedProjectAuthority,
   resolveProjectAuthority,
+  requireProjectP3AuthorityRefs,
   resolveSourceAwareAuthorityRefs,
   sortedMaterialProjection,
 } from "../core/governance.ts";
@@ -60,6 +61,7 @@ import {
   authorityDispositionOwnerRefs,
   stageDocumentAuthorityRefs,
   stageTemplateForSchema,
+  validateCurrentR2MaterialStructure,
   workItemDocumentPath,
 } from "../core/work-item-source.ts";
 import { retainOrderAuthority, verifyOrderAuthorityBytes } from "../shell/authority-bytes.ts";
@@ -271,6 +273,28 @@ const stageTemplateAuthorityRefs = (workItem: WorkItem, stage: PreSignoffStage):
   return template === null ? [] : stageDocumentAuthorityRefs(workItem.schemaId, stage, template);
 };
 
+// One typed daemon integration of the existing pure R2 grammar and selected
+// P3 authority. Never use the published v2 GW-prefix validator as a live veto.
+export const requireCurrentR2Material = (
+  schemaId: WorkItem["schemaId"],
+  material: string | Uint8Array,
+  authority: ResolvedProjectAuthority,
+): readonly AuthorityRef[] => {
+  if (schemaId !== "change-v2" && schemaId !== "defect-v2") return [];
+  try {
+    const markdown = typeof material === "string"
+      ? material
+      : new TextDecoder("utf-8", { fatal: true }).decode(material);
+    validateCurrentR2MaterialStructure(schemaId, markdown);
+    const refs = authorityDispositionOwnerRefs(schemaId, "R2", markdown);
+    requireProjectP3AuthorityRefs(authority, refs);
+    return refs;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "current R2 material is invalid";
+    throw Object.assign(new TypeError(detail), { orderCode: "STAGE_AUTHORITY_PRECONDITION" as const });
+  }
+};
+
 export const stageArtifactAuthorityRefs = (
   workItem: WorkItem,
   manifest: ProjectManifest,
@@ -278,6 +302,7 @@ export const stageArtifactAuthorityRefs = (
   artifact: ArtifactRef,
   bytes: Uint8Array,
   includeAllPlanTasks = true,
+  qualifyR2 = true,
 ): StageAuthorityDeclarations => {
   const role = artifact.role;
   if (role !== "R1" && role !== "R2" && role !== "DESIGN" && role !== "PLAN" && role !== "R3")
@@ -290,6 +315,8 @@ export const stageArtifactAuthorityRefs = (
   )
     throw new TypeError("authority declarations require the exact canonical WorkItem output");
   if (sha256(bytes) !== artifact.sha256) throw new TypeError("authority declaration output bytes are stale");
+  const projectOnly =
+    role === "R2" && qualifyR2 ? requireCurrentR2Material(workItem.schemaId, bytes, authority) : [];
   const markdown = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   const mandatory = stageTemplateAuthorityRefs(workItem, role);
   // V4 execution resolves signed task references per task. The legacy prose
@@ -311,7 +338,7 @@ export const stageArtifactAuthorityRefs = (
       manifest,
       tasks.flatMap((task) => task.operationIds ?? []),
     ),
-    projectOnly: authorityDispositionOwnerRefs(workItem.schemaId, role, markdown),
+    projectOnly,
   };
 };
 
@@ -323,6 +350,7 @@ const applicableAuthorityPaths = async (
   catalog: OrderAuthorityCatalog,
   upstreamArtifacts: readonly ArtifactRef[],
   producingOutput: ArtifactRef | null,
+  qualifyProducingR2: boolean,
 ): Promise<
   Readonly<{
     resolved: readonly Readonly<{
@@ -345,16 +373,21 @@ const applicableAuthorityPaths = async (
   ) {
     throw new TypeError("producing output does not have the exact current-stage identity");
   }
-  const declarations = [...upstreamArtifacts, ...(currentV2 && producingOutput !== null ? [producingOutput] : [])].map(
-    (artifact) =>
+  const declarations = [
+    ...upstreamArtifacts.map((artifact) =>
       stageArtifactAuthorityRefs(
-        workItem,
-        manifest,
-        authority,
-        artifact,
+        workItem, manifest, authority, artifact,
         readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath),
       ),
-  );
+    ),
+    ...(currentV2 && producingOutput !== null
+      ? [stageArtifactAuthorityRefs(
+          workItem, manifest, authority, producingOutput,
+          readWorkingTreeFile(workItem.repositoryRoot, producingOutput.repositoryPath),
+          true, qualifyProducingR2,
+        )]
+      : []),
+  ];
   const mandatory = [
     ...mandatoryOrderRuntimeRefs(stage),
     ...authority.inheritedDefaultRuleIds,
@@ -869,6 +902,7 @@ const resolveStageContextStateWithMemo = async (
         ? await currentProducingStageArtifact(runtime, workItem, manifest, stage)
         : producingOutput
       : null,
+    producingOutput !== undefined && producingOutput !== null,
   );
   const materialAuthority = projectAuthorityForSources(
     authority,

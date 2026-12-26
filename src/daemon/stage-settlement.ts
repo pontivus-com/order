@@ -10,6 +10,7 @@ import {
   type RunEventId,
   type RunEventPayload,
   type ReadinessRepairCommand,
+  type Sha256,
   ReadinessRepairCommandSchema,
   type RunMode,
   type StageDecisionCommand,
@@ -37,13 +38,12 @@ import {
 import { deriveReachedStages } from "../core/workflow-observation.ts";
 import {
   allowedR1CompletionsForSchema,
-  authorityDispositionOwnerRefs,
   prospectiveR1CompletionsForSchema,
   validateStageDocumentStructure,
   workItemDocumentPath,
 } from "../core/work-item-source.ts";
 import { productiveInvocationFailure } from "../shell/opencode.ts";
-import { loadValidatedProjectManifest, repositoryPatternMatches } from "../shell/project.ts";
+import { loadValidatedProjectManifest, readProjectManifestSnapshot } from "../shell/project.ts";
 import { readWorkingTreeFile, readWorkingTreeFileIfPresent } from "../shell/repository.ts";
 import { newRunEventId, nowIsoDateTime, sha256 } from "../shell/runtime.ts";
 import {
@@ -63,6 +63,7 @@ import {
   getArtifact,
   getWorkItem,
   listArtifacts,
+  requireCurrentR2Material,
   resolveCurrentStageAuthority,
   resolveStageContextState,
 } from "./authority.ts";
@@ -140,18 +141,14 @@ export const persistStageCompletionBatch = async (
       outputConformanceFailure = "stage completion references stale output bytes";
     } else {
       try {
-        const markdown = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-        validateStageDocumentStructure(workItem.schemaId, run.stage, markdown);
-        for (const authorityRef of authorityDispositionOwnerRefs(workItem.schemaId, run.stage, markdown)) {
-          const ownerPath = manifest.refs[authorityRef];
-          if (ownerPath === undefined) {
-            throw new TypeError(`functional authority disposition references unresolved owner: ${authorityRef}`);
-          }
-          if (!manifest.authority.p3.some((pattern) => repositoryPatternMatches(pattern, ownerPath))) {
-            throw new TypeError(
-              `functional authority disposition owner is not canonical P3 authority: ${authorityRef}`,
-            );
-          }
+        if (run.stage === "R2" && (workItem.schemaId === "change-v2" || workItem.schemaId === "defect-v2")) {
+          const [resolvedManifest, authority] = await resolveCurrentStageAuthority(workItem, run.stage);
+          if (canonicalJson(resolvedManifest) !== canonicalJson(manifest))
+            throw new TypeError("R2 project authority changed during conformance");
+          requireCurrentR2Material(workItem.schemaId, bytes, authority);
+        } else {
+          const markdown = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+          validateStageDocumentStructure(workItem.schemaId, run.stage, markdown);
         }
         producingOutput = outputEvaluation.output;
       } catch (error) {
@@ -705,6 +702,8 @@ export const submitStageDecisionUnlocked = async (
   const currentArtifactRefId: ArtifactRefId | null =
     currentLifecycleOutput(workItemId, stage, currentArtifacts)?.id ?? null;
   let reviewedProposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }> | null = null;
+  let reviewedPostimage: Uint8Array | null = null;
+  let acceptedR2ProjectSha: Sha256 | null = null;
   let acceptedR3ArtifactMaterial: Awaited<ReturnType<typeof resolveStageContextState>> | null = null;
   if (accepted !== null) {
     const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
@@ -739,8 +738,22 @@ export const submitStageDecisionUnlocked = async (
         [],
         run === null ? undefined : { run, events },
       );
-      await verifyStageProposalApplicability(workItem, stage, authority, manifest, proposal.event, tuples);
+      reviewedPostimage = (await verifyStageProposalApplicability(
+        workItem, stage, authority, manifest, proposal.event, tuples,
+      )).postimage;
     }
+  }
+  if (accepted !== null && stage === "R2" && (workItem.schemaId === "change-v2" || workItem.schemaId === "defect-v2")) {
+    const [currentManifest, authority] = await resolveCurrentStageAuthority(workItem, stage);
+    const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
+    if (canonicalJson(currentManifest) !== canonicalJson(manifest))
+      throw new TypeError("R2 ProjectManifest changed during human review");
+    const bytes = accepted.target.tag === "ARTIFACT"
+      ? readWorkingTreeFile(workItem.repositoryRoot, getArtifact(runtime, accepted.target.artifactRefId).repositoryPath)
+      : reviewedPostimage;
+    if (bytes === null) throw new TypeError("reviewed R2 postimage is missing");
+    requireCurrentR2Material(workItem.schemaId, bytes, authority);
+    acceptedR2ProjectSha = readProjectManifestSnapshot(workItem.repositoryRoot).sha256;
   }
   const input = stageDecisionInputForCurrent(
     workItem,
@@ -778,6 +791,9 @@ export const submitStageDecisionUnlocked = async (
     )
       throw new TypeError("human decision facts or physical drainage changed before commit");
     if (approval !== null) assertIdleApprovalEffects(runtime, approval);
+    if (acceptedR2ProjectSha !== null &&
+        readProjectManifestSnapshot(workItem.repositoryRoot).sha256 !== acceptedR2ProjectSha)
+      throw new TypeError("reviewed R2 project authority changed before human decision commit");
     if (
       command.decision.tag !== "RETURN" &&
       sha256(readWorkingTreeFile(workItem.repositoryRoot, workItem.sourcePath)) !== command.expectedSourceSha256

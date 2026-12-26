@@ -12,6 +12,7 @@ import type {
   StageCompletion,
   StageDecisionCommand,
   WorkItem,
+  WorkItemDecision,
   WorkStage,
 } from "../../src/core/contracts.ts";
 import { isPreSignoffStage } from "../../src/core/governance.ts";
@@ -77,6 +78,8 @@ const actionFailureTitle = (error: unknown): string => {
         : "Work request source conflicts with the current state";
     case "STALE_AUTHORITY":
       return "Workflow authority is stale";
+    case "STAGE_AUTHORITY_PRECONDITION":
+      return "Requirements authority prerequisite unresolved";
     case "CURRENT_STATE_CONFLICT":
       return "Workflow state changed during the action";
     default:
@@ -115,6 +118,8 @@ export const StageDecisionRegion = ({
   runs,
   events,
   allEvents,
+  decisions,
+  decisionsReady,
   artifacts,
   currentArtifactRefId = null,
   approvalId = null,
@@ -135,6 +140,8 @@ export const StageDecisionRegion = ({
   runs: readonly Run[];
   events: readonly RunEvent[];
   allEvents: readonly RunEvent[];
+  decisions: readonly WorkItemDecision[];
+  decisionsReady: boolean;
   artifacts: readonly ArtifactRef[];
   currentArtifactRefId?: ArtifactRef["id"] | null;
   approvalId?: ApprovalId | null;
@@ -163,13 +170,8 @@ export const StageDecisionRegion = ({
   const effectiveReason = reason === "" ? (defaultReason ?? "") : reason;
   const [regionError, setRegionError] = useState<string | null>(null);
   const [failedDecision, setFailedDecision] = useState<StageDecisionCommand | null>(null);
-  const decisionsQuery = useQuery({
-    queryKey: workbenchQueryKeys.workItemDecisions(workItem.id),
-    queryFn: () => api.listWorkItemDecisions(workItem.id),
-    retry: false,
-    refetchInterval: 1000,
-  });
-  const decisions = decisionsQuery.data ?? [];
+  // The selected WorkItem owns decisions observation for every composition
+  // of this region; dispatch still independently rechecks the daemon fence.
   const decisionSequence = decisions.at(-1)?.sequence ?? 0;
 
   const expectedStage = DECISION_STAGES.find((candidate) => candidate === workItem.stage) ?? null;
@@ -211,7 +213,7 @@ export const StageDecisionRegion = ({
 
   // The same pure decision input governs current attention and this
   // consent/Return surface; only the command owner performs effects.
-  const isCurrent = (run?.id ?? null) === currentRunId && expectedStage !== null && decisionsQuery.isSuccess;
+  const isCurrent = (run?.id ?? null) === currentRunId && expectedStage !== null && decisionsReady;
   const canDecide =
     !returnOnly &&
     isCurrent &&
@@ -503,6 +505,8 @@ export const StageDecisionRegion = ({
 export const StageRunMaterial = ({
   workItem,
   reachedStages,
+  decisions,
+  decisionsReady,
   stage,
   runs,
   runEvents,
@@ -532,6 +536,8 @@ export const StageRunMaterial = ({
 }: Readonly<{
   workItem?: WorkItem;
   reachedStages?: ReadonlySet<WorkStage>;
+  decisions: readonly WorkItemDecision[];
+  decisionsReady: boolean;
   stage: PreSignoffStage;
   runs: readonly Run[];
   runEvents: readonly RunEvent[];
@@ -800,6 +806,8 @@ export const StageRunMaterial = ({
         artifacts={artifacts ?? []}
         currentArtifactRefId={currentArtifactRefId ?? null}
         reachedStages={reachedStages ?? new Set<WorkStage>()}
+        decisions={decisions}
+        decisionsReady={decisionsReady}
         currentRunId={currentRunId}
         currentAttention={currentAttention}
         mutationsDisabled={mutationsDisabled}

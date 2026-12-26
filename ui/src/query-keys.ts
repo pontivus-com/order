@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
+import { canonicalJson } from "../../src/core/canonical.ts";
 import type {
   AbsoluteDirectoryPath,
   Approval,
@@ -13,12 +14,58 @@ import type {
   ExecutionTaskId,
   OpenCodeAccountLoginAttemptId,
   ProjectId,
+  RunEvent,
   RunEventId,
   RunId,
   Sha256,
   WorkItem,
   WorkItemId,
 } from "../../src/core/contracts.ts";
+
+// One Run-local cache meaning for every full read, accepted event and terminal
+// catch-up. Conflicting immutable events are not resolved by last-write-wins.
+export const mergeRunEvents = (
+  current: readonly RunEvent[] | undefined,
+  incoming: readonly RunEvent[],
+): readonly RunEvent[] => {
+  const byId = new Map<RunEvent["id"], RunEvent>();
+  const bySequence = new Map<number, RunEvent>();
+  const owner = current?.[0]?.runId ?? incoming[0]?.runId ?? null;
+  for (const event of [...(current ?? []), ...incoming]) {
+    if (event.runId !== owner || !Number.isSafeInteger(event.sequence) || event.sequence < 1)
+      throw new TypeError("RunEvent cache contains an invalid Run identity or sequence");
+    const byIdentity = byId.get(event.id);
+    const byPosition = bySequence.get(event.sequence);
+    if (
+      (byIdentity !== undefined && canonicalJson(byIdentity) !== canonicalJson(event)) ||
+      (byPosition !== undefined && canonicalJson(byPosition) !== canonicalJson(event))
+    )
+      throw new TypeError("RunEvent cache has conflicting immutable event identity or payload");
+    byId.set(event.id, event);
+    bySequence.set(event.sequence, event);
+  }
+  return [...byId.values()].sort((left, right) => left.sequence - right.sequence);
+};
+
+export const shareRunEventQueryData = (previous: unknown, next: unknown): unknown =>
+  Array.isArray(next)
+    ? mergeRunEvents(
+        Array.isArray(previous) ? (previous as readonly RunEvent[]) : undefined,
+        next as readonly RunEvent[],
+      )
+    : next;
+
+// A manually accepted event can make a sparse query successful; only the
+// exact per-Run contiguous prefix is usable as current workflow proof.
+export const runEventHistoryIsContiguous = (events: readonly RunEvent[] | undefined, runId: RunId): boolean => {
+  if (events === undefined) return false;
+  const ids = new Set<RunEvent["id"]>();
+  return [...events].sort((a, b) => a.sequence - b.sequence).every((event, index) => {
+    if (event.runId !== runId || event.sequence !== index + 1 || ids.has(event.id)) return false;
+    ids.add(event.id);
+    return true;
+  });
+};
 
 export const workbenchQueryKeys = {
   workItems: ["workItems"] as const,

@@ -361,6 +361,22 @@ export const resolvedAuthoritySourcePaths = (
   layer: ManifestAuthorityLayer,
 ): readonly RepositoryPath[] => authority.layers.find((entry) => entry.layer === layer)?.sources ?? [];
 
+// R2 references identify the exact selected project P3 authority, not any
+// reachable P1-P6 source. Other consumers keep the general resolver.
+export const requireProjectP3AuthorityRefs = (
+  authority: ResolvedProjectAuthority,
+  refs: readonly AuthorityRef[],
+): void => {
+  const selectedP3 = new Set(resolvedAuthoritySourcePaths(authority, "p3"));
+  for (const ref of refs) {
+    if (!ref.trim() || ref.startsWith("WF-FR-"))
+      throw new TypeError(`R2 canonical P3 owner is invalid: ${ref}`);
+    const declarations = authority.authorityRefs.filter(([id]) => id === ref);
+    if (declarations.length !== 1 || !selectedP3.has(declarations[0]![1]))
+      throw new TypeError(`R2 canonical P3 owner is not selected or uniquely resolved: ${ref}`);
+  }
+};
+
 const manifestLayerForAuthorityLayer = (
   authorityLayer: ArtifactRef["authorityLayer"],
 ): ManifestAuthorityLayer | null => {

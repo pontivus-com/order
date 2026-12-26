@@ -1,5 +1,13 @@
 import type { ReactNode } from "react";
-import type { ArtifactRef, Run, RunEvent, Sha256, WorkItem, WorkStage } from "../../src/core/contracts.ts";
+import type {
+  ArtifactRef,
+  Run,
+  RunEvent,
+  Sha256,
+  WorkItem,
+  WorkItemDecision,
+  WorkStage,
+} from "../../src/core/contracts.ts";
 import { priorStagesForStage } from "../../src/core/governance.ts";
 import type { StageRunInteraction } from "../../src/core/stage-admission";
 import { currentLifecycleOutput } from "../../src/core/stage-admission.ts";
@@ -54,6 +62,8 @@ export const PreSignoffStageWorkspace = ({
   workItem,
   sourceQuery,
   reachedStages,
+  decisions,
+  decisionsReady,
   stage,
   runs,
   runEvents,
@@ -97,6 +107,8 @@ export const PreSignoffStageWorkspace = ({
   workItem: WorkItem;
   sourceQuery: ReturnType<typeof useWorkItemCoreObservation>["sourceQuery"];
   reachedStages: ReadonlySet<WorkStage>;
+  decisions: readonly WorkItemDecision[];
+  decisionsReady: boolean;
   stage: SharedPreSignoffStage;
   runs: readonly Run[];
   runEvents: readonly RunEvent[];
@@ -253,6 +265,8 @@ export const PreSignoffStageWorkspace = ({
           <StageRunMaterial
             workItem={workItem}
             reachedStages={reachedStages}
+            decisions={decisions}
+            decisionsReady={decisionsReady}
             stage={stage}
             runs={runs}
             runEvents={runEvents}

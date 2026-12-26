@@ -19,7 +19,7 @@ import {
   ProjectProductiveReadinessBlockerSchema,
 } from "../../src/core/contracts.ts";
 import * as api from "./http.ts";
-import { invalidateWorkbenchMutation, workbenchQueryKeys } from "./query-keys.ts";
+import { invalidateWorkbenchMutation, mergeRunEvents, workbenchQueryKeys } from "./query-keys.ts";
 import {
   installationReadinessBlockerText,
   readinessRecoveryDestination,
@@ -58,12 +58,7 @@ export const createWorkItemRefreshCommand = ({
     setMutationRefreshPending(true);
     if (acceptedEvent !== undefined) {
       const eventKey = workbenchQueryKeys.runEvents(acceptedEvent.runId);
-      queryClient.setQueryData<readonly RunEvent[]>(eventKey, (current = []) => {
-        const byId = new Map([...current, acceptedEvent].map((event) => [event.id, event] as const));
-        return [...byId.values()].sort(
-          (left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id),
-        );
-      });
+      queryClient.setQueryData<readonly RunEvent[]>(eventKey, (current) => mergeRunEvents(current, [acceptedEvent]));
     }
     try {
       await invalidateWorkbenchMutation(queryClient, workItemId);

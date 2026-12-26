@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./app.tsx";
+import { shareRunEventQueryData, workbenchQueryKeys } from "./query-keys.ts";
 // Vite owns CSS side-effect module loading; TypeScript has no runtime value to type here.
 // @ts-expect-error CSS is resolved by the canonical Vite build.
 import "./styles.css";
@@ -19,6 +20,10 @@ export const queryClient = new QueryClient({
       retry: false,
     },
   },
+});
+
+queryClient.setQueryDefaults(workbenchQueryKeys.runEventsRoot, {
+  structuralSharing: shareRunEventQueryData,
 });
 
 const root = document.getElementById("root");

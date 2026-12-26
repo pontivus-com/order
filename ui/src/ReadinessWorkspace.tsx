@@ -408,9 +408,9 @@ export const ReadinessWorkspace = ({
             : "The governed review findings will appear here when available."
         }
       />
-    ) : readinessContentQuery.isPending ? (
+    ) : readinessContentQuery.data === undefined && readinessContentQuery.isPending ? (
       <WorkbenchState kind="loading" title="Loading readiness findings…" />
-    ) : readinessContentQuery.isError ? (
+    ) : readinessContentQuery.data === undefined && readinessContentQuery.isError ? (
       <WorkbenchState
         kind="error"
         title="Readiness findings unavailable"

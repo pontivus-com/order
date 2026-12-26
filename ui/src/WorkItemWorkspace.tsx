@@ -68,7 +68,7 @@ import { WorkbenchEmptyState, WorkbenchState } from "./primitives/WorkbenchState
 import { WorkbenchSurface } from "./primitives/WorkbenchSurface.tsx";
 import { WORK_ITEM_TOOLBAR_SLOT_ID } from "./primitives/WorkbenchToolbar.tsx";
 import { WorkbenchWorkItemShell } from "./primitives/WorkbenchWorkItemShell.tsx";
-import { workbenchQueryKeys } from "./query-keys.ts";
+import { mergeRunEvents, runEventHistoryIsContiguous, workbenchQueryKeys } from "./query-keys.ts";
 import { type ActivityTimelineViewState, runEventPresentation } from "./run-event-presentation.ts";
 import {
   createArchiveMutationConfig,
@@ -249,6 +249,7 @@ export const WorkItemWorkspace = ({
     refetchInterval: 1000,
   });
   const decisions = decisionsQuery.data ?? [];
+  const decisionsReady = decisionsQuery.data !== undefined && decisionsQuery.isFetchedAfterMount;
   useEffect(() => {
     if (!signoffPackageQuery.isSuccess || signoffPackageQuery.data === undefined) return;
     const observed = signoffPackageQuery.data;
@@ -287,6 +288,7 @@ export const WorkItemWorkspace = ({
     const interval = window.setInterval(() => {
       void queryClient.refetchQueries({
         queryKey: workbenchQueryKeys.workItem(workItem.id),
+        exact: true,
         type: "active",
       });
     }, 1000);
@@ -304,15 +306,10 @@ export const WorkItemWorkspace = ({
       for (const runId of terminalized) {
         const key = workbenchQueryKeys.runEvents(runId);
         const cached = queryClient.getQueryData<readonly RunEvent[]>(key) ?? [];
-        const afterSequence = cached.at(-1)?.sequence ?? 0;
+        const afterSequence = runEventHistoryIsContiguous(cached, runId) ? (cached.at(-1)?.sequence ?? 0) : 0;
         const finalEvents = await api.listRunEvents(runId, afterSequence);
-        if (finalEvents.length > 0) {
-          const byId = new Map([...cached, ...finalEvents].map((event) => [event.id, event] as const));
-          queryClient.setQueryData(
-            key,
-            [...byId.values()].sort((left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id)),
-          );
-        }
+        if (finalEvents.length > 0)
+          queryClient.setQueryData<readonly RunEvent[]>(key, (current) => mergeRunEvents(current, finalEvents));
       }
       await Promise.all([
         queryClient.refetchQueries({
@@ -393,7 +390,7 @@ export const WorkItemWorkspace = ({
   // otherwise withholds the current signoff Return as an unsettled publication.
   const pendingHumanPublication =
     (preSignoff.has(workItem.stage) || workItem.stage === "AWAITING_SIGNOFF") &&
-    decisionsQuery.isSuccess &&
+    decisionsReady &&
     unsettledHumanStagePublications(decisions, observedRunEvents).length > 0;
   const runEventQueries = useQueries({
     queries: runs.map((run) => ({
@@ -401,6 +398,11 @@ export const WorkItemWorkspace = ({
       queryFn: () => api.listRunEvents(run.id, 0),
       refetchInterval: runIsActive(run) || (run.role === "STAGE" && pendingHumanPublication) ? 1000 : false,
     })),
+  });
+  const runEventProofReady = runs.every((run, index) => {
+    const query = runEventQueries[index];
+    return query !== undefined && query.isFetchedAfterMount &&
+      runEventHistoryIsContiguous(query.data, run.id);
   });
   const allRunEvents = runEventQueries.flatMap((query) => query.data ?? []);
   const currentRunningTasks = currentExecutionTasks.filter((task) => task.state === "RUNNING");
@@ -448,7 +450,7 @@ export const WorkItemWorkspace = ({
     selectedStep === "R1" || selectedStep === "R2" || selectedStep === "DESIGN" || selectedStep === "PLAN"
       ? selectedStep
       : null;
-  let currentStageRun = decisionsQuery.isSuccess
+  let currentStageRun = decisionsReady
     ? currentHumanStageRun(workItem, runs, allRunEvents, decisions)
     : latestCurrentStageRun(workItem, runs);
   let currentStageEvents =
@@ -458,7 +460,7 @@ export const WorkItemWorkspace = ({
     runs.some((run, index) => run.id === currentStageRun?.id && runEventQueries[index]?.data === undefined);
   // A current linked Run cannot be assessed against an incomplete predecessor
   // event history: accepted custody may belong to that earlier Run.
-  const currentStageHistoryPending = currentStageRun !== null && runEventQueries.some((query) => !query.isSuccess);
+  const currentStageHistoryPending = currentStageRun !== null && !runEventProofReady;
   const executionEventsPending =
     workItem.stage === "EXECUTION" &&
     runs.some(
@@ -483,7 +485,7 @@ export const WorkItemWorkspace = ({
     // the all-success guard keeps the retained request mounted when a polled
     // history briefly fails; no poll failure can release it.
     pendingSave = unresolvedStageSaveRequest(allRunEvents);
-    if (runEventQueries.every((query) => query.isSuccess)) {
+    if (runEventProofReady) {
       // A broken accepted lineage is an explicit observation blocker, not a
       // generic CANCELLED attempt eligible for ungoverned recovery.
       if (
@@ -577,8 +579,9 @@ export const WorkItemWorkspace = ({
     signedEntryCauses.filter((cause) => cause.candidateReviewEventId !== null).map((cause) => cause.approvalId),
   );
   const reachedHistoryReady =
-    runsQuery.isSuccess &&
-    runEventQueries.every((query) => query.isSuccess) &&
+    runsQuery.data !== undefined &&
+    runsQuery.isFetchedAfterMount &&
+    runEventProofReady &&
     (signedEntryCauses.length === 0 || approvalsQuery.isSuccess) &&
     qaApprovals.every(
       (approval, index) => !reviewedApprovalIds.has(approval.id) || qaHistories[index]?.isSuccess === true,
@@ -610,7 +613,7 @@ export const WorkItemWorkspace = ({
   const currentStageArtifactRefId =
     currentLifecycleOutput(workItem.id, currentStageMaterialRole, artifacts)?.id ?? null;
   const currentStageDecisionInput =
-    !reachedHistoryReady || !decisionsQuery.isSuccess
+    !reachedHistoryReady || !decisionsReady
       ? null
       : stageDecisionInputForCurrent(
           workItem,
@@ -658,6 +661,8 @@ export const WorkItemWorkspace = ({
     : authorityCurrentnessQuery.error;
   const authorityError = api.isOrderHttpRequestFailure(observationError) ? observationError.orderError : null;
   const stageContinuationRequired = stageAuthorityRequired && authorityError?.code === "STAGE_CONTINUATION_REQUIRED";
+  const r2PrerequisiteFailure =
+    stageAuthorityRequired && authorityError?.code === "STAGE_AUTHORITY_PRECONDITION" ? authorityError : null;
   const staleFailure = authorityError?.code === "STALE_AUTHORITY" ? authorityError : null;
   // Extend that single owner with one presentational latch. A fresh failed
   // same-key poll can clear the live error before the authority is current;
@@ -715,7 +720,9 @@ export const WorkItemWorkspace = ({
   const authorityRecoveryReady = authorityReady || effectiveStaleOwner !== null;
   const authorityObservationFailed =
     authorityRequired &&
+    authorityCurrentnessQuery.data === undefined &&
     authorityCurrentnessQuery.isError &&
+    r2PrerequisiteFailure === null &&
     !stageContinuationRequired &&
     effectiveStaleOwner === null;
   const changedAuthorityOwners = sourceAuthorityRequiresReconciliation
@@ -905,7 +912,7 @@ export const WorkItemWorkspace = ({
   let acceptedConformanceUnsettled = false;
   try {
     acceptedConformanceUnsettled =
-      !runEventQueries.every((query) => query.isSuccess) ||
+      !runEventProofReady ||
       (decisions.length > 0
         ? unsettledHumanStagePublications(decisions, allRunEvents).length !== 0
         : unfinishedAcceptedDecisionForWorkItem(workItem, runs, allRunEvents) !== null);
@@ -949,9 +956,13 @@ export const WorkItemWorkspace = ({
   const workflowMutationsDisabled = workflowMutationBlocked || (currentness.tag === "STALE" && !activeRunOwnsAuthoring);
   // Return is a human stage decision with its own admission. A stale package
   // blocks sign-off, but cannot prevent returning to a reached authoring step.
-  const returnDisabled = observingPackage
-    ? workflowMutationBlocked || sourceAuthorityRequiresReconciliation || dirty
-    : workflowMutationsDisabled;
+  const returnDisabled =
+    interactionMutationsDisabled ||
+    sourceSettlement !== null ||
+    pendingSave !== null ||
+    continuationHold !== null ||
+    resumedContinuation !== null ||
+    (observingPackage && (sourceAuthorityRequiresReconciliation || dirty));
 
   const dirtyArtifact =
     dirty && explicitMaterial?.kind === "STAGE_DOCUMENT"
@@ -1715,7 +1726,13 @@ export const WorkItemWorkspace = ({
                       title: "Workflow observation unavailable",
                       description: stageObservationError.message,
                     }
-                  : authorityObservationFailed
+                  : r2PrerequisiteFailure !== null
+                    ? {
+                        status: "error" as const,
+                        title: "Requirements authority prerequisite unresolved",
+                        description: r2PrerequisiteFailure.message,
+                      }
+                    : authorityObservationFailed
                     ? {
                         status: "error" as const,
                         title: "Workflow authority observation unavailable",
@@ -1864,8 +1881,8 @@ export const WorkItemWorkspace = ({
       workItem.stage === "EXECUTION" ||
       workItem.stage === "AWAITING_ACCEPTANCE") &&
     (workItem.status === "ACTIVE" || workItem.status === "BLOCKED") &&
-    decisionsQuery.isSuccess &&
-    runEventQueries.every((query) => query.isSuccess) ? (
+    decisionsReady &&
+    reachedHistoryReady ? (
       <Suspense fallback={null}>
         <StageDecisionRegion
           returnOnly={
@@ -1887,6 +1904,8 @@ export const WorkItemWorkspace = ({
               : null
           }
           reachedStages={reachedStages}
+          decisions={decisions}
+          decisionsReady={decisionsReady && reachedHistoryReady}
           currentRunId={currentR3ReviewRun?.id ?? null}
           currentAttention={currentAttention}
           mutationsDisabled={returnDisabled}
@@ -2363,6 +2382,8 @@ export const WorkItemWorkspace = ({
               workItem={workItem}
               sourceQuery={sourceQuery}
               reachedStages={reachedStages}
+              decisions={decisions}
+              decisionsReady={decisionsReady && reachedHistoryReady}
               stage={sharedPreSignoffStage}
               runs={runs}
               runEvents={allRunEvents}
