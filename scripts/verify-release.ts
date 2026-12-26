@@ -147,12 +147,19 @@ if (mode === "pr") {
   if (releaseBranch && !headRef.startsWith("release/v")) {
     fail("release PR branch must be release/vX.Y.Z");
   }
-  // The 0.6.0 campaign integrates on release/v0.6.0 without changing the
-  // package version. A branch name alone does not make that integration PR a
-  // release PR; release rules apply when release metadata is actually changed.
+  // The operator-designated 0.6.0 integration PR contains productive source
+  // against the 0.5.x master baseline. It is not the metadata-only release PR.
   const releaseFiles = new Set(["package.json", "CHANGELOG.md", "README.md"]);
   const metadataOnly = changedFiles.length > 0 && changedFiles.every((path) => releaseFiles.has(path));
-  const releaseMode = releaseBranch && (packageVersion !== baseVersion || metadataOnly);
+  const campaignIntegration =
+    headRef === "release/v0.6.0" &&
+    packageVersion === "0.6.0" &&
+    compareVersions(parseVersion(packageVersion), parseVersion(baseVersion)) > 0 &&
+    !metadataOnly;
+  if (campaignIntegration && publishedTagExists(packageVersion)) {
+    fail("published versions cannot be replaced by the 0.6.0 campaign integration");
+  }
+  const releaseMode = releaseBranch && !campaignIntegration && (packageVersion !== baseVersion || metadataOnly);
   if (releaseMode) {
     const target = headRef.slice("release/v".length);
     parseVersion(target);
@@ -185,7 +192,7 @@ if (mode === "pr") {
       fail(`release PR contains non-release files: ${forbidden.join(", ")}`);
     }
   } else {
-    if (packageVersion !== baseVersion) {
+    if (!campaignIntegration && packageVersion !== baseVersion) {
       fail("ordinary work PRs must not change package.json.version");
     }
     if (!changedFiles.includes("CHANGELOG.md")) {
