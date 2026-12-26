@@ -745,7 +745,11 @@ const authorityDispositionSection = (markdown: string): readonly string[] => {
 };
 
 const authorityDispositionCells = (line: string): readonly string[] =>
-  line.trim().slice(1, -1).split("|").map((cell) => cell.trim());
+  line
+    .trim()
+    .slice(1, -1)
+    .split("|")
+    .map((cell) => cell.trim());
 
 const authorityDispositionRows = (markdown: string, requireRows = true): readonly AuthorityDispositionRow[] => {
   const rows = authorityDispositionSection(markdown)
@@ -852,8 +856,7 @@ const requireStageSectionStructure = (
     const indices = lines.flatMap((line, index) => (line === marker ? [index] : []));
     if (indices.length === 0 || indices[0] <= prior)
       throw new TypeError(`stage document is missing ordered section: ${section}`);
-    if (indices.length !== 1)
-      throw new TypeError(`stage document contains duplicate section: ${section}`);
+    if (indices.length !== 1) throw new TypeError(`stage document contains duplicate section: ${section}`);
     prior = indices[0];
   }
 };

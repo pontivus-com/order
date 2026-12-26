@@ -282,9 +282,8 @@ export const requireCurrentR2Material = (
 ): readonly AuthorityRef[] => {
   if (schemaId !== "change-v2" && schemaId !== "defect-v2") return [];
   try {
-    const markdown = typeof material === "string"
-      ? material
-      : new TextDecoder("utf-8", { fatal: true }).decode(material);
+    const markdown =
+      typeof material === "string" ? material : new TextDecoder("utf-8", { fatal: true }).decode(material);
     validateCurrentR2MaterialStructure(schemaId, markdown);
     const refs = authorityDispositionOwnerRefs(schemaId, "R2", markdown);
     requireProjectP3AuthorityRefs(authority, refs);
@@ -315,8 +314,7 @@ export const stageArtifactAuthorityRefs = (
   )
     throw new TypeError("authority declarations require the exact canonical WorkItem output");
   if (sha256(bytes) !== artifact.sha256) throw new TypeError("authority declaration output bytes are stale");
-  const projectOnly =
-    role === "R2" && qualifyR2 ? requireCurrentR2Material(workItem.schemaId, bytes, authority) : [];
+  const projectOnly = role === "R2" && qualifyR2 ? requireCurrentR2Material(workItem.schemaId, bytes, authority) : [];
   const markdown = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   const mandatory = stageTemplateAuthorityRefs(workItem, role);
   // V4 execution resolves signed task references per task. The legacy prose
@@ -376,16 +374,25 @@ const applicableAuthorityPaths = async (
   const declarations = [
     ...upstreamArtifacts.map((artifact) =>
       stageArtifactAuthorityRefs(
-        workItem, manifest, authority, artifact,
+        workItem,
+        manifest,
+        authority,
+        artifact,
         readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath),
       ),
     ),
     ...(currentV2 && producingOutput !== null
-      ? [stageArtifactAuthorityRefs(
-          workItem, manifest, authority, producingOutput,
-          readWorkingTreeFile(workItem.repositoryRoot, producingOutput.repositoryPath),
-          true, qualifyProducingR2,
-        )]
+      ? [
+          stageArtifactAuthorityRefs(
+            workItem,
+            manifest,
+            authority,
+            producingOutput,
+            readWorkingTreeFile(workItem.repositoryRoot, producingOutput.repositoryPath),
+            true,
+            qualifyProducingR2,
+          ),
+        ]
       : []),
   ];
   const mandatory = [

@@ -341,7 +341,6 @@ export const ExecutionWorkspace = ({
   const latestAttentionRun = attentionRuns.at(-1) ?? null;
   const activeAttentionRun = attentionRuns.find((run) => runIsActive(run)) ?? null;
 
-
   useEffect(() => {
     if (
       statePending ||

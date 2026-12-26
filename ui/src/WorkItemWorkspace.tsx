@@ -401,8 +401,7 @@ export const WorkItemWorkspace = ({
   });
   const runEventProofReady = runs.every((run, index) => {
     const query = runEventQueries[index];
-    return query !== undefined && query.isFetchedAfterMount &&
-      runEventHistoryIsContiguous(query.data, run.id);
+    return query !== undefined && query.isSuccess && query.isFetchedAfterMount && runEventHistoryIsContiguous(query.data, run.id);
   });
   const allRunEvents = runEventQueries.flatMap((query) => query.data ?? []);
   const currentRunningTasks = currentExecutionTasks.filter((task) => task.state === "RUNNING");
@@ -1726,20 +1725,16 @@ export const WorkItemWorkspace = ({
                       title: "Workflow observation unavailable",
                       description: stageObservationError.message,
                     }
-                  : r2PrerequisiteFailure !== null
+                  : r2PrerequisiteFailure !== null || authorityObservationFailed
                     ? {
                         status: "error" as const,
-                        title: "Requirements authority prerequisite unresolved",
-                        description: r2PrerequisiteFailure.message,
-                      }
-                    : authorityObservationFailed
-                    ? {
-                        status: "error" as const,
-                        title: "Workflow authority observation unavailable",
-                        description:
-                          authorityCurrentnessQuery.error instanceof Error
+                        title: r2PrerequisiteFailure !== null
+                          ? "Requirements authority prerequisite unresolved"
+                          : "Workflow authority observation unavailable",
+                        description: r2PrerequisiteFailure?.message ??
+                          (authorityCurrentnessQuery.error instanceof Error
                             ? authorityCurrentnessQuery.error.message
-                            : String(authorityCurrentnessQuery.error),
+                            : String(authorityCurrentnessQuery.error)),
                       }
                     : mutationCommandsSettled && currentAttention === "MUTATION_CONFLICT"
                       ? {

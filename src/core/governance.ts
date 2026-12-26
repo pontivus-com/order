@@ -369,8 +369,7 @@ export const requireProjectP3AuthorityRefs = (
 ): void => {
   const selectedP3 = new Set(resolvedAuthoritySourcePaths(authority, "p3"));
   for (const ref of refs) {
-    if (!ref.trim() || ref.startsWith("WF-FR-"))
-      throw new TypeError(`R2 canonical P3 owner is invalid: ${ref}`);
+    if (!ref.trim() || ref.startsWith("WF-FR-")) throw new TypeError(`R2 canonical P3 owner is invalid: ${ref}`);
     const declarations = authority.authorityRefs.filter(([id]) => id === ref);
     if (declarations.length !== 1 || !selectedP3.has(declarations[0]![1]))
       throw new TypeError(`R2 canonical P3 owner is not selected or uniquely resolved: ${ref}`);

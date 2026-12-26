@@ -60,11 +60,13 @@ export const shareRunEventQueryData = (previous: unknown, next: unknown): unknow
 export const runEventHistoryIsContiguous = (events: readonly RunEvent[] | undefined, runId: RunId): boolean => {
   if (events === undefined) return false;
   const ids = new Set<RunEvent["id"]>();
-  return [...events].sort((a, b) => a.sequence - b.sequence).every((event, index) => {
-    if (event.runId !== runId || event.sequence !== index + 1 || ids.has(event.id)) return false;
-    ids.add(event.id);
-    return true;
-  });
+  return [...events]
+    .sort((a, b) => a.sequence - b.sequence)
+    .every((event, index) => {
+      if (event.runId !== runId || event.sequence !== index + 1 || ids.has(event.id)) return false;
+      ids.add(event.id);
+      return true;
+    });
 };
 
 export const workbenchQueryKeys = {

@@ -738,9 +738,9 @@ export const submitStageDecisionUnlocked = async (
         [],
         run === null ? undefined : { run, events },
       );
-      reviewedPostimage = (await verifyStageProposalApplicability(
-        workItem, stage, authority, manifest, proposal.event, tuples,
-      )).postimage;
+      reviewedPostimage = (
+        await verifyStageProposalApplicability(workItem, stage, authority, manifest, proposal.event, tuples)
+      ).postimage;
     }
   }
   if (accepted !== null && stage === "R2" && (workItem.schemaId === "change-v2" || workItem.schemaId === "defect-v2")) {
@@ -748,9 +748,13 @@ export const submitStageDecisionUnlocked = async (
     const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
     if (canonicalJson(currentManifest) !== canonicalJson(manifest))
       throw new TypeError("R2 ProjectManifest changed during human review");
-    const bytes = accepted.target.tag === "ARTIFACT"
-      ? readWorkingTreeFile(workItem.repositoryRoot, getArtifact(runtime, accepted.target.artifactRefId).repositoryPath)
-      : reviewedPostimage;
+    const bytes =
+      accepted.target.tag === "ARTIFACT"
+        ? readWorkingTreeFile(
+            workItem.repositoryRoot,
+            getArtifact(runtime, accepted.target.artifactRefId).repositoryPath,
+          )
+        : reviewedPostimage;
     if (bytes === null) throw new TypeError("reviewed R2 postimage is missing");
     requireCurrentR2Material(workItem.schemaId, bytes, authority);
     acceptedR2ProjectSha = readProjectManifestSnapshot(workItem.repositoryRoot).sha256;
@@ -791,8 +795,10 @@ export const submitStageDecisionUnlocked = async (
     )
       throw new TypeError("human decision facts or physical drainage changed before commit");
     if (approval !== null) assertIdleApprovalEffects(runtime, approval);
-    if (acceptedR2ProjectSha !== null &&
-        readProjectManifestSnapshot(workItem.repositoryRoot).sha256 !== acceptedR2ProjectSha)
+    if (
+      acceptedR2ProjectSha !== null &&
+      readProjectManifestSnapshot(workItem.repositoryRoot).sha256 !== acceptedR2ProjectSha
+    )
       throw new TypeError("reviewed R2 project authority changed before human decision commit");
     if (
       command.decision.tag !== "RETURN" &&
