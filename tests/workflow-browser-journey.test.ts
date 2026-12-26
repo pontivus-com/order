@@ -57,7 +57,10 @@ export const journeyReply = (runtime: CoordinatorRuntime, item: WorkItem, turn: 
     const schema = JSON.parse(context.prompt.split("Canonical role-specific RunEventPayload JSON Schema: ")[1]!.split("\n")[0]!) as { anyOf: { properties: { tag: { const: string }; evidence?: { items?: { anyOf?: { properties: Record<string, { const: string }> }[] } } } }[] };
     const fields = schema.anyOf.find(entry => entry.properties.tag.const === "REVIEW_PASSED")?.properties.evidence?.items?.anyOf?.[0]?.properties;
     if (!fields) throw new Error("external reviewer evidence was not offered");
-    return [{ tag: "REVIEW_PASSED", minimumChange: "MINIMUM_SUFFICIENT", minimumChangeSummary: null, evidence: [{ relativePath: fields.relativePath!.const, sha256: fields.sha256!.const, mediaType: fields.mediaType!.const }] }];
+    const offered = context.prompt.split("\n").filter(line => line.includes('"runEventId"') && line.includes('"GATE_PASSED"')).map(line => JSON.parse(line) as { runEventId: string; tag: string });
+    const gateProof = offered.find(entry => entry.tag === "GATE_PASSED");
+    if (!gateProof) throw new Error("external reviewer was not offered the signed gate proof event");
+    return [{ tag: "REVIEW_PASSED", minimumChange: "MINIMUM_SUFFICIENT", minimumChangeSummary: null, criterionProofCitations: [gateProof.runEventId], evidence: [{ relativePath: fields.relativePath!.const, sha256: fields.sha256!.const, mediaType: fields.mediaType!.const }] }];
   }
   const stage = loadWorkItem(runtime.database, item.id)!.stage as "R1" | "R2" | "DESIGN" | "PLAN" | "R3", name = { R1: "research", R2: "requirements", DESIGN: "solution-design", PLAN: "implementation-plan", R3: "readiness-review" }[stage];
   const path = `docs/order/work-items/${item.id}/${name}.md`, template = stageTemplateForSchema("change-v2", stage)!, lines = template.trimEnd().split("\n");
