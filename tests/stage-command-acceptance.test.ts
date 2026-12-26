@@ -136,12 +136,12 @@ test("R2-ACCEPT-EFFECTS preserves committed receipt and explicit draft recovery 
   await expect(submitStageDecision(f.runtime, f.item.id, command, receipt => { committed = receipt; })).rejects.toThrow();
   expect(committed).not.toBeNull();
   expect(loadWorkItem(f.database, f.item.id)).toMatchObject({ stage: "DESIGN", status: "ACTIVE" });
-  expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual([committed]);
+  expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual([committed!]);
   expect(loadRunsForWorkItem(f.database, f.item.id).filter(run => run.stage === "DESIGN")).toEqual([]);
   rmSync(destination, { recursive: true, force: true });
   const restored = await createHumanStageDocument(f.runtime, f.item.id, {
     expectedStage: "DESIGN", expectedSourceSha256: f.item.sourceSha256, expectedDecisionSequence: 1,
   });
   expect(restored).toMatchObject({ workItemId: f.item.id, role: "DESIGN" });
-  expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual([committed]);
+  expect(loadWorkItemDecisions(f.database, f.item.id)).toEqual([committed!]);
 });
