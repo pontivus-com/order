@@ -79,3 +79,28 @@ test("WF-J07 R3 and signoff Return controls use the current owner", async () => 
   await pwExpect.poll(async () => { const current = (await get<ArtifactRef[]>(f, `/api/work-items/${f.item.id}/lifecycle-artifacts`)).find((ref) => ref.role === "R3" && ref.authorityLayer === null); return current !== undefined && (await f.page.request.get(`${f.origin}/api/artifacts/${current.id}/content`)).ok(); }, { timeout: 15_000 }).toBe(true);
   expect((await get<RunEvent[]>(f, `/api/runs/${terminalR3.id}/events`)).some(({ event }) => event.tag === "AGENT_MESSAGE_FINAL")).toBe(true);
 }, 120_000);
+
+
+test("WORKBENCH-READINESS retains accepted findings across a same-artifact failed refresh", async () => {
+  const f = await fixture();
+  f.installReply((turn, context) => (journeyReply(f.runtime, f.item, turn, context) as { tag: string; content?: string }[]).map(event =>
+    event.tag === "ARTIFACT_PROPOSAL_CREATED" && context.prompt.includes("Order lifecycle stage: R3") && event.content?.includes("## Adversarial findings\n")
+      ? { ...event, content: event.content.replace("## Adversarial findings\n", "## Adversarial findings\n\n- Retained readiness finding.\n") }
+      : event));
+  await advance(f, [["R1", "R2"], ["R2", "DESIGN"], ["DESIGN", "PLAN"], ["PLAN", "R3"], ["R3", "AWAITING_SIGNOFF"]]);
+  const artifacts = await get<ArtifactRef[]>(f, `/api/work-items/${f.item.id}/lifecycle-artifacts`);
+  const r3 = artifacts.findLast(artifact => artifact.role === "R3" && artifact.authorityLayer === null)!;
+  const content = await f.page.request.get(`${f.origin}/api/artifacts/${r3.id}/content`);
+  expect(await content.text()).toContain("Retained readiness finding.");
+  await f.page.getByRole("button", { name: "Inspect Readiness review" }).click();
+  const finding = f.page.getByText("Retained readiness finding.");
+  await pwExpect(finding).toBeVisible({ timeout: 15_000 });
+  let failures = 0;
+  const endpoint = `**/api/artifacts/${r3.id}/content`;
+  await f.page.route(endpoint, async route => { failures++; await route.abort("failed"); });
+  await f.page.getByRole("button", { name: "Inspect Research" }).click();
+  await f.page.getByRole("button", { name: "Inspect Readiness review" }).click();
+  await pwExpect.poll(() => failures, { timeout: 8_000 }).toBeGreaterThan(0);
+  await pwExpect(finding).toBeVisible();
+  await f.page.unroute(endpoint);
+}, 120_000);
