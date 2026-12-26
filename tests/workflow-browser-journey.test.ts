@@ -123,6 +123,12 @@ test("WF-J03 browser Return retains chat and exact documents", async () => {
 
 test("WORKBENCH-REFRESH preserves selected WorkItem through failed exact polling", async () => {
   const f = await fixture(), heading = f.page.getByTestId("work-item-heading");
+  f.installReply(() => [{ tag: "AGENT_MESSAGE_FINAL", text: "Research remains open", evidence: [] }]);
+  await f.page.getByRole("button", { name: "Start Research" }).click();
+  await pwExpect.poll(async () => {
+    const runs = await (await f.page.request.get(`${f.origin}/api/work-items/${f.item.id}/runs`)).json() as Run[];
+    return runs.some(run => run.stage === "R1" && run.status === "RUNNING");
+  }, { timeout: 15_000 }).toBe(true);
   await pwExpect(heading).toHaveText("Journey");
   const endpoint = `**/api/work-items/${f.item.id}`;
   let failures = 0;
@@ -133,5 +139,6 @@ test("WORKBENCH-REFRESH preserves selected WorkItem through failed exact polling
   await pwExpect.poll(() => failures, { timeout: 7_000 }).toBeGreaterThan(0);
   await pwExpect(heading).toHaveText("Journey");
   await f.page.unroute(endpoint);
-  await pwExpect(f.page.getByRole("button", { name: "Start Research" })).toBeVisible();
+  await f.page.reload();
+  await pwExpect(f.page.getByTestId("work-item-heading")).toHaveText("Journey");
 }, 30_000);
