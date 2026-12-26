@@ -422,7 +422,11 @@ export const WorkItemWorkspace = ({
           if (run === null) throw new TypeError("current task has no controlling Run");
           return api.observeExecutionTaskActionEligibility(workItem.id, task, action, run.id, sequence);
         },
-        enabled: run !== null && history?.isSuccess === true && tasksQuery.isSuccess,
+        enabled:
+          run !== null &&
+          history?.isSuccess === true &&
+          runEventHistoryIsContiguous(history.data, run.id) &&
+          tasksQuery.isSuccess,
         retry: false,
         // The run-event sequence polled at 1s changes this key. Retain the last
         // successful observation for presentation while the exact sequence is

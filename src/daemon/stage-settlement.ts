@@ -704,6 +704,22 @@ export const submitStageDecisionUnlocked = async (
   let reviewedProposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }> | null = null;
   let reviewedPostimage: Uint8Array | null = null;
   let acceptedR2ProjectSha: Sha256 | null = null;
+  let acceptedR2AuthorityProof: string | null = null;
+  const resolveR2AuthorityProof = async () => {
+    const [manifest, authority] = await resolveCurrentStageAuthority(workItem, "R2");
+    const snapshot = readProjectManifestSnapshot(workItem.repositoryRoot);
+    if (canonicalJson(manifest) !== canonicalJson(snapshot.manifest))
+      throw new TypeError("R2 ProjectManifest changed during authority observation");
+    const selectedP3 = authority.layers.find((entry) => entry.layer === "p3")?.sources ?? [];
+    const paths = new Set(selectedP3);
+    const proof = canonicalJson([
+      snapshot.sha256,
+      selectedP3,
+      authority.authorityRefs.filter(([, path]) => paths.has(path)),
+      selectedP3.map((path) => sha256(readWorkingTreeFile(workItem.repositoryRoot, path))),
+    ]);
+    return [authority, snapshot.sha256, proof] as const;
+  };
   let acceptedR3ArtifactMaterial: Awaited<ReturnType<typeof resolveStageContextState>> | null = null;
   if (accepted !== null) {
     const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
@@ -744,10 +760,7 @@ export const submitStageDecisionUnlocked = async (
     }
   }
   if (accepted !== null && stage === "R2" && (workItem.schemaId === "change-v2" || workItem.schemaId === "defect-v2")) {
-    const [currentManifest, authority] = await resolveCurrentStageAuthority(workItem, stage);
-    const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
-    if (canonicalJson(currentManifest) !== canonicalJson(manifest))
-      throw new TypeError("R2 ProjectManifest changed during human review");
+    const [authority, manifestSha256, proof] = await resolveR2AuthorityProof();
     const bytes =
       accepted.target.tag === "ARTIFACT"
         ? readWorkingTreeFile(
@@ -757,7 +770,8 @@ export const submitStageDecisionUnlocked = async (
         : reviewedPostimage;
     if (bytes === null) throw new TypeError("reviewed R2 postimage is missing");
     requireCurrentR2Material(workItem.schemaId, bytes, authority);
-    acceptedR2ProjectSha = readProjectManifestSnapshot(workItem.repositoryRoot).sha256;
+    acceptedR2ProjectSha = manifestSha256;
+    acceptedR2AuthorityProof = proof;
   }
   const input = stageDecisionInputForCurrent(
     workItem,
@@ -774,6 +788,11 @@ export const submitStageDecisionUnlocked = async (
   if (run !== null) await stopActiveProvider(runtime, run.id);
   if (!stageReturnEffectsDrained(runtime, runs, events, run?.id ?? ""))
     throw new TypeError("human decision requires drained effects and settled Save");
+  if (acceptedR2AuthorityProof !== null) {
+    const [, , currentProof] = await resolveR2AuthorityProof();
+    if (currentProof !== acceptedR2AuthorityProof)
+      throw new TypeError("reviewed R2 selected P3 authority changed before human decision commit");
+  }
   const frozen = canonicalJson({ workItem, runs, events, decisions, approval });
   const receipt = withTransaction(runtime.database, () => {
     const currentOwner = getWorkItem(runtime, workItemId);
