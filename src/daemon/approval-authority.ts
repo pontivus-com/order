@@ -983,8 +983,7 @@ export const rematerializeCommittedApprovalClosure = async (
   workItem: WorkItem,
   baselineCommit: GitCommit,
   priorR3: ArtifactRef,
-  currentProjectManifestSha256?: Sha256,
-  preferredArtifactIds?: ReadonlySet<ArtifactRefId>,
+  conformedClosure: readonly ArtifactRef[],
 ): Promise<
   Readonly<{
     plan: ArtifactRef;
@@ -996,8 +995,10 @@ export const rematerializeCommittedApprovalClosure = async (
     rematerializedFrom: ReadonlyMap<ArtifactRefId, ArtifactRefId>;
   }>
 > => {
-  const priorIds = [priorR3.id, ...dependencyClosure(runtime, priorR3.id)];
-  const priorArtifacts = priorIds.map((id) => getArtifact(runtime, id));
+  const priorArtifacts = conformedClosure;
+  const priorIds = priorArtifacts.map((artifact) => artifact.id);
+  if (priorArtifacts.filter((artifact) => artifact.id === priorR3.id).length !== 1)
+    throw new TypeError("R3 root must belong exactly once to the conformed closure");
   const priorPlans = priorArtifacts.filter((artifact) => artifact.role === "PLAN");
   if (priorPlans.length !== 1) {
     throw new TypeError("R3 closure must contain exactly one PLAN root");
@@ -1008,15 +1009,6 @@ export const rematerializeCommittedApprovalClosure = async (
   const rematerializedFrom = new Map<ArtifactRefId, ArtifactRefId>();
 
   for (const prior of priorArtifacts) {
-    if (
-      currentProjectManifestSha256 !== undefined &&
-      prior.role === "PROJECT_MANIFEST" &&
-      prior.repositoryPath === "pontivus-order.toml" &&
-      prior.sha256 !== currentProjectManifestSha256
-    )
-      continue;
-    if (preferredArtifactIds !== undefined && prior.orderSource === undefined && !preferredArtifactIds.has(prior.id))
-      continue;
     if (prior.orderSource !== undefined) {
       if (prior.workItemId !== workItem.id) throw new TypeError("foreign WorkItem authority in closure");
       readRetainedOrderAuthority(runtime.stateRoot, prior);
@@ -1241,8 +1233,7 @@ export const computeSignoffPackage = async (
     workItem,
     baselineCommit,
     r3Root,
-    currentProjectManifestSha256,
-    preferredArtifactIds,
+    conformedClosure,
   );
   const { plan, r3, material, rematerializedFrom } = committedClosure;
   const conformedPlans = conformedClosure.filter((artifact) => artifact.role === "PLAN");
