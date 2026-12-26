@@ -54,7 +54,8 @@ const fixture = async (stage: (typeof cases)[number][0], name: string) => {
     status: "RUNNING", attempt: 1, baselineCommit, contextHash: item.sourceSha256, providerSessionId: null, terminalClassification: null, startedAt: item.createdAt, endedAt: null });
   storeRun(database, run);
   storeRunEvent(database, RunEventSchema.parse({ id: `event_${randomUUID()}`, runId: run.id, sequence: 1, occurredAt: item.createdAt,
-    event: { tag: "STAGE_STARTED", stage, mode: "INTERACTIVE", contextHash: run.contextHash } }));
+    event: { tag: "STAGE_STARTED", stage, mode: "INTERACTIVE", contextHash: run.contextHash,
+      ...(stage === "R3" ? { humanDecisionId: loadWorkItemDecisions(database, item.id).at(-1)!.id } : {}) } }));
   return { runtime, database, item, artifact, run };
 };
 
