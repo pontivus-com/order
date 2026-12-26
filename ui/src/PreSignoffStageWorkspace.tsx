@@ -85,6 +85,7 @@ export const PreSignoffStageWorkspace = ({
   activityDraft,
   onActivityDraftChange,
   mutationsDisabled = false,
+  returnMutationsDisabled = mutationsDisabled,
   authoringMutationsDisabled = false,
   settledWriteFence = null,
   authoringBlockedReason,
@@ -130,6 +131,7 @@ export const PreSignoffStageWorkspace = ({
   activityDraft: ActivityDraft | null;
   onActivityDraftChange: ActivityDraftUpdate;
   mutationsDisabled?: boolean;
+  returnMutationsDisabled?: boolean;
   authoringMutationsDisabled?: boolean;
   settledWriteFence?: import("../../src/core/stage-admission.ts").SettledStageWriteFence | null;
   authoringBlockedReason?: string;
@@ -284,6 +286,7 @@ export const PreSignoffStageWorkspace = ({
             stateNotice={stateNotice}
             stateAction={stateAction}
             mutationsDisabled={mutationsDisabled}
+            returnMutationsDisabled={returnMutationsDisabled}
             onRequiredInputFocused={onRequiredInputFocused}
             onSelectedRunChange={(runId) => onSelectMaterial({ kind: "STAGE_RUN", runId })}
             onOpenEvidence={onOpenEvidence}

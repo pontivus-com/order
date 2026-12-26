@@ -129,6 +129,7 @@ export const ReadinessWorkspace = ({
   runs,
   runEvents,
   decisions,
+  decisionsReady,
   artifacts,
   currentLifecycleArtifacts,
   currentArtifactRefId,
@@ -145,6 +146,7 @@ export const ReadinessWorkspace = ({
   activityDraft,
   onActivityDraftChange,
   mutationsDisabled = false,
+  returnMutationsDisabled = mutationsDisabled,
   onRequiredInputFocused,
   onSelectMaterial,
   onOpenArtifactEvidence,
@@ -165,6 +167,7 @@ export const ReadinessWorkspace = ({
   runs: readonly Run[];
   runEvents: readonly RunEvent[];
   decisions: readonly WorkItemDecision[];
+  decisionsReady: boolean;
   artifacts: readonly ArtifactRef[];
   currentLifecycleArtifacts: readonly ArtifactRef[];
   currentArtifactRefId: ArtifactRef["id"] | null;
@@ -182,6 +185,7 @@ export const ReadinessWorkspace = ({
   activityDraft: ActivityDraft | null;
   onActivityDraftChange: ActivityDraftUpdate;
   mutationsDisabled?: boolean;
+  returnMutationsDisabled?: boolean;
   onRequiredInputFocused: (eventId: RunEvent["id"]) => void;
   onSelectMaterial: (material: WorkflowMaterial) => void;
   onOpenArtifactEvidence: (artifactId: ArtifactRef["id"]) => void;
@@ -468,6 +472,8 @@ export const ReadinessWorkspace = ({
           <StageRunMaterial
             workItem={workItem}
             reachedStages={reachedStages}
+            decisions={decisions}
+            decisionsReady={decisionsReady}
             stage="R3"
             runs={runs}
             runEvents={runEvents}
@@ -505,6 +511,7 @@ export const ReadinessWorkspace = ({
             activityDraft={activityDraft}
             onActivityDraftChange={onActivityDraftChange}
             mutationsDisabled={mutationsDisabled}
+            returnMutationsDisabled={returnMutationsDisabled}
             onRequiredInputFocused={onRequiredInputFocused}
             onSelectedRunChange={(runId) => onSelectMaterial({ kind: "STAGE_RUN", runId })}
             onOpenEvidence={onOpenEvidence}

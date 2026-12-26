@@ -464,7 +464,19 @@ export const WorkItemWorkspace = ({
     runs.some((run, index) => run.id === currentStageRun?.id && runEventQueries[index]?.data === undefined);
   // A current linked Run cannot be assessed against an incomplete predecessor
   // event history: accepted custody may belong to that earlier Run.
-  const currentStageHistoryPending = currentStageRun !== null && !runEventProofReady;
+  // A failed unrelated history refresh does not revoke previously read,
+  // contiguous evidence. The current Run still requires a successful read.
+  const returnHistoryReady = runs.every((candidate, index) => {
+    const query = runEventQueries[index];
+    return (
+      query !== undefined &&
+      query.data !== undefined &&
+      query.isFetchedAfterMount &&
+      runEventHistoryIsContiguous(query.data, candidate.id) &&
+      (query.isSuccess || (query.isError && candidate.id !== currentStageRun?.id))
+    );
+  });
+  const currentStageHistoryPending = currentStageRun !== null && !returnHistoryReady;
   const executionEventsPending =
     workItem.stage === "EXECUTION" &&
     runs.some(
@@ -489,7 +501,7 @@ export const WorkItemWorkspace = ({
     // the all-success guard keeps the retained request mounted when a polled
     // history briefly fails; no poll failure can release it.
     pendingSave = unresolvedStageSaveRequest(allRunEvents);
-    if (runEventProofReady) {
+    if (returnHistoryReady) {
       // A broken accepted lineage is an explicit observation blocker, not a
       // generic CANCELLED attempt eligible for ungoverned recovery.
       if (
@@ -585,7 +597,7 @@ export const WorkItemWorkspace = ({
   const reachedHistoryReady =
     runsQuery.data !== undefined &&
     runsQuery.isFetchedAfterMount &&
-    runEventProofReady &&
+    returnHistoryReady &&
     (signedEntryCauses.length === 0 || approvalsQuery.isSuccess) &&
     qaApprovals.every(
       (approval, index) => !reviewedApprovalIds.has(approval.id) || qaHistories[index]?.isSuccess === true,
@@ -2416,6 +2428,7 @@ export const WorkItemWorkspace = ({
               activityDraft={activityDraft}
               onActivityDraftChange={setActivityDraft}
               mutationsDisabled={workflowMutationsDisabled}
+              returnMutationsDisabled={returnDisabled}
               onRequiredInputFocused={setFocusedRequiredInputEventId}
               authoringMutationsDisabled={settledAuthoringDisabled}
               settledWriteFence={settledWriteFence}
@@ -2453,6 +2466,7 @@ export const WorkItemWorkspace = ({
               runs={runs}
               runEvents={allRunEvents}
               decisions={decisions}
+              decisionsReady={decisionsReady && reachedHistoryReady}
               artifacts={inspectionArtifacts}
               currentLifecycleArtifacts={artifacts}
               currentArtifactRefId={workItem.stage === "R3" ? currentStageArtifactRefId : null}
@@ -2470,6 +2484,7 @@ export const WorkItemWorkspace = ({
               activityDraft={activityDraft}
               onActivityDraftChange={setActivityDraft}
               mutationsDisabled={workflowMutationsDisabled}
+              returnMutationsDisabled={returnDisabled}
               onRequiredInputFocused={setFocusedRequiredInputEventId}
               onSelectMaterial={(nextMaterial) =>
                 requestSelection({

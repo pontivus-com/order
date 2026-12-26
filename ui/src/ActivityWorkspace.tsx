@@ -127,6 +127,7 @@ export const StageDecisionRegion = ({
   currentRunId,
   currentAttention,
   mutationsDisabled = false,
+  returnMutationsDisabled = mutationsDisabled,
   onMutationRefresh,
   onMutationError,
   onRevise,
@@ -149,6 +150,7 @@ export const StageDecisionRegion = ({
   currentRunId: Run["id"] | null;
   currentAttention: CurrentAttentionTag;
   mutationsDisabled?: boolean;
+  returnMutationsDisabled?: boolean;
   onMutationRefresh: () => Promise<void>;
   onMutationError?: (error: unknown, settled?: boolean, submission?: SubmittedSaveIdentity) => void;
   onRevise?: () => void;
@@ -255,7 +257,7 @@ export const StageDecisionRegion = ({
   });
   const canReturn =
     isCurrent &&
-    !mutationsDisabled &&
+    !returnMutationsDisabled &&
     currentAttention !== "CONVERGING" &&
     currentAttention !== "MUTATION_CONFLICT" &&
     returnOptions.length > 0;
@@ -524,6 +526,7 @@ export const StageRunMaterial = ({
   activityDraft,
   onActivityDraftChange,
   mutationsDisabled = false,
+  returnMutationsDisabled = mutationsDisabled,
   onRequiredInputFocused,
   onSelectedRunChange,
   onOpenEvidence,
@@ -553,6 +556,7 @@ export const StageRunMaterial = ({
   stateNotice?: ReactNode;
   stateAction?: ReactNode;
   mutationsDisabled?: boolean;
+  returnMutationsDisabled?: boolean;
   activityDraft: ActivityDraft | null;
   onActivityDraftChange: ActivityDraftUpdate;
   onRequiredInputFocused: (eventId: RunEvent["id"]) => void;
@@ -811,6 +815,7 @@ export const StageRunMaterial = ({
         currentRunId={currentRunId}
         currentAttention={currentAttention}
         mutationsDisabled={mutationsDisabled}
+        returnMutationsDisabled={returnMutationsDisabled}
         onMutationRefresh={onMutationRefresh}
         onMutationError={onMutationError}
         onRevise={() => setComposerFocusToken((token) => token + 1)}
