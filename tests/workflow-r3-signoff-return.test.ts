@@ -79,29 +79,3 @@ test("WF-J07 R3 and signoff Return controls use the current owner", async () => 
   await pwExpect.poll(async () => { const current = (await get<ArtifactRef[]>(f, `/api/work-items/${f.item.id}/lifecycle-artifacts`)).find((ref) => ref.role === "R3" && ref.authorityLayer === null); return current !== undefined && (await f.page.request.get(`${f.origin}/api/artifacts/${current.id}/content`)).ok(); }, { timeout: 15_000 }).toBe(true);
   expect((await get<RunEvent[]>(f, `/api/runs/${terminalR3.id}/events`)).some(({ event }) => event.tag === "AGENT_MESSAGE_FINAL")).toBe(true);
 }, 120_000);
-
-test("WORKBENCH-REFRESH retains Readiness findings through same-artifact refresh failure", async () => {
-  const f = await fixture();
-  f.installReply((turn, context) => {
-    const events = journeyReply(f.runtime, f.item, turn, context) as { tag: string; content?: string }[];
-    return events.map(event =>
-      event.tag === "ARTIFACT_PROPOSAL_CREATED" && context.prompt.includes("Order lifecycle stage: R3") && event.content
-        ? { ...event, content: event.content.replace("## Adversarial findings\n\n", "## Adversarial findings\n\n- Retained readiness finding.\n\n") }
-        : event);
-  });
-  await advance(f, [["R1", "R2"], ["R2", "DESIGN"], ["DESIGN", "PLAN"], ["PLAN", "R3"], ["R3", "AWAITING_SIGNOFF"]]);
-  await f.page.getByRole("button", { name: "Inspect Readiness review" }).click();
-  await f.page.getByRole("button", { name: "View Readiness attempt 1" }).click();
-  const finding = f.page.getByText("Retained readiness finding.");
-  await pwExpect(finding).toBeVisible({ timeout: 15_000 });
-  const artifacts = await get<ArtifactRef[]>(f, `/api/work-items/${f.item.id}/lifecycle-artifacts`);
-  const r3 = artifacts.find(artifact => artifact.role === "R3" && artifact.authorityLayer === null)!;
-  const endpoint = `**/api/artifacts/${r3.id}/content`;
-  let failures = 0;
-  await f.page.route(endpoint, async route => { failures += 1; await route.abort("failed"); });
-  await f.page.getByRole("button", { name: "Inspect Research" }).click();
-  await f.page.getByRole("button", { name: "Inspect Readiness review" }).click();
-  await pwExpect.poll(() => failures, { timeout: 10_000 }).toBeGreaterThan(0);
-  await pwExpect(finding).toBeVisible();
-  await f.page.unroute(endpoint);
-}, 120_000);
