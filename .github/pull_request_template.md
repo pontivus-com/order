@@ -14,7 +14,7 @@
 
 ## Verification
 
-<!-- Exact gates/checks run and results. -->
+<!-- Report verification under GW-DOC-AGENT-OPERATING-RULES and GW-DOC-VALIDATION-STANDARD. -->
 
 ## Scope confirmation
 

@@ -1,11 +1,8 @@
-import { resolve, sep } from "node:path";
+import { lstatSync, readdirSync, readFileSync, realpathSync, statfsSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 
-import {
-  GateIdSchema,
-  type GateId,
-  type ProjectManifest,
-} from "../core/contracts.ts";
-import { resolveVerificationGate } from "./project.ts";
+import { type GateId, GateIdSchema, type ProjectManifest } from "../core/contracts.ts";
+import { resolveVerificationGate } from "../core/governance.ts";
 
 export const processOutputLimitBytes = 64 * 1024 * 1024;
 const terminationGraceMillis = 5_000;
@@ -35,6 +32,55 @@ export type ManagedProcess = Readonly<{
 const sleep = (milliseconds: number): Promise<void> =>
   new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds));
 
+export const processSettlementUnproved = (error: unknown): boolean => {
+  const visited = new Set<object>();
+  const inspect = (value: unknown): boolean => {
+    if (typeof value !== "object" || value === null || visited.has(value)) return false;
+    visited.add(value);
+    if ("code" in value && value.code === "PROCESS_SETTLEMENT_UNPROVED") return true;
+    if (value instanceof AggregateError && value.errors.some(inspect)) return true;
+    return "cause" in value && inspect(value.cause);
+  };
+  return inspect(error);
+};
+
+const unprovedSettlement = (cause: unknown): Error =>
+  Object.assign(new Error("process group settlement could not be proved", { cause }), {
+    code: "PROCESS_SETTLEMENT_UNPROVED" as const,
+  });
+
+// Negative group signalling requires a group above 1. A target of -1 would
+// broadcast to unrelated processes.
+export const validProcessGroupId = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 1 && value <= 0x7fffffff;
+
+// The child is already launched when its group id fails validation. Settle that
+// child directly: signal it, observe its exit promise under a bounded wait, and
+// retain every failure in the unproved-settlement cause. The settlement always
+// rejects, because a valid group identity never existed for a drain to prove.
+const containInvalidProcessGroup = async (child: Bun.Subprocess): Promise<never> => {
+  const failures: unknown[] = [];
+  try {
+    child.kill("SIGKILL");
+  } catch (error) {
+    failures.push(error);
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      child.exited,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("child termination was not observed")), terminationGraceMillis);
+      }),
+    ]);
+  } catch (error) {
+    failures.push(error);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+  throw unprovedSettlement(new AggregateError(failures, "spawned process did not expose a valid process-group id"));
+};
+
 const asErrorCode = (error: unknown): string | null =>
   typeof error === "object" &&
   error !== null &&
@@ -53,10 +99,7 @@ const processGroupExists = (processGroupId: number): boolean => {
   }
 };
 
-const signalProcessGroup = (
-  processGroupId: number,
-  signal: "SIGTERM" | "SIGKILL",
-): void => {
+const signalProcessGroup = (processGroupId: number, signal: "SIGTERM" | "SIGKILL"): void => {
   try {
     process.kill(-processGroupId, signal);
   } catch (error) {
@@ -65,10 +108,7 @@ const signalProcessGroup = (
   }
 };
 
-const awaitGroupExit = async (
-  processGroupId: number,
-  deadlineMillis: number,
-): Promise<boolean> => {
+const awaitGroupExit = async (processGroupId: number, deadlineMillis: number): Promise<boolean> => {
   while (Date.now() < deadlineMillis) {
     if (!processGroupExists(processGroupId)) return true;
     await sleep(groupPollMillis);
@@ -76,10 +116,7 @@ const awaitGroupExit = async (
   return !processGroupExists(processGroupId);
 };
 
-const terminateProcessGroup = async (
-  processGroupId: number,
-  childExit: Promise<number>,
-): Promise<number> => {
+const terminateProcessGroup = async (processGroupId: number, childExit: Promise<number>): Promise<number> => {
   signalProcessGroup(processGroupId, "SIGTERM");
   const termDeadline = Date.now() + terminationGraceMillis;
   if (!(await awaitGroupExit(processGroupId, termDeadline))) {
@@ -113,45 +150,267 @@ const validateProcessRequest = (
   }
 };
 
-export const startManagedProcess = (
+export const startManagedProcess = async (
   argv: readonly string[],
   cwd: string,
   environment: Readonly<Record<string, string>>,
   options: Readonly<{
     terminal?: boolean;
     stdin?: Uint8Array;
+    fileDescriptor3?: number;
+    onSpawn?: (processGroupId: number) => void;
+    onDrainProved?: () => void;
   }> = {},
-): ManagedProcess => {
+): Promise<ManagedProcess> => {
   validateProcessRequest(argv, cwd, environment);
   if (options.terminal && options.stdin !== undefined) {
     throw new TypeError("terminal process cannot also receive buffered stdin");
   }
 
+  const stdio: ["ignore", "ignore", "ignore", number] | undefined =
+    options.fileDescriptor3 === undefined ? undefined : ["ignore", "ignore", "ignore", options.fileDescriptor3];
   const child = Bun.spawn([...argv], {
     cwd,
     env: { ...environment },
     detached: true,
-    stdin: options.terminal ? "inherit" : (options.stdin ?? "ignore"),
-    stdout: options.terminal ? "inherit" : "pipe",
-    stderr: options.terminal ? "inherit" : "pipe",
+    ...(stdio === undefined
+      ? {
+          stdin: options.terminal ? "inherit" : (options.stdin ?? "ignore"),
+          stdout: options.terminal ? "inherit" : "pipe",
+          stderr: options.terminal ? "inherit" : "pipe",
+        }
+      : { stdio }),
   });
 
   const processGroupId = child.pid;
-  if (!Number.isInteger(processGroupId) || processGroupId <= 0) {
-    throw new TypeError("spawned process did not expose a valid process-group id");
-  }
+  if (!validProcessGroupId(processGroupId)) return containInvalidProcessGroup(child);
 
   const exited = child.exited;
-  return {
+  const managed: ManagedProcess = {
     processGroupId,
     stdout: child.stdout,
     stderr: child.stderr,
     exited,
-    terminate: async () =>
-      processGroupExists(processGroupId)
-        ? terminateProcessGroup(processGroupId, exited)
-        : exited,
+    terminate: async () => {
+      try {
+        return await (processGroupExists(processGroupId) ? terminateProcessGroup(processGroupId, exited) : exited);
+      } catch (error) {
+        throw unprovedSettlement(error);
+      }
+    },
   };
+  // Publish custody synchronously before yielding the spawned process.
+  try {
+    options.onSpawn?.(processGroupId);
+  } catch (error) {
+    try {
+      await managed.terminate();
+    } catch (settlement) {
+      throw unprovedSettlement(new AggregateError([error, settlement], "receipt failure and failed drain"));
+    }
+    options.onDrainProved?.();
+    throw error;
+  }
+  return managed;
+};
+
+// Acquire a Linux open-file-description lock through the bounded helper and
+// retain the caller-owned descriptor after the helper exits.
+export const acquireDescriptorLock = (descriptor: number): void => {
+  if (!Number.isInteger(descriptor) || descriptor < 3) throw new TypeError("invalid lock descriptor");
+  const result = Bun.spawnSync(["flock", "-x", "-n", "-E", "75", "3"], {
+    stdio: ["ignore", "ignore", "ignore", descriptor],
+    env: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
+  });
+  if (result.exitCode === 75) throw new TypeError("descriptor lock is already owned");
+  if (result.exitCode !== 0) {
+    throw new TypeError(`descriptor lock acquisition failed: exit ${result.exitCode}`);
+  }
+};
+
+type OrderServiceUnit = "pontivus-order.service" | "gateweft.service";
+
+export type InstalledServiceContainment = Readonly<{
+  unit: OrderServiceUnit;
+  group: string;
+  invocationId: string;
+  mainPid: number;
+  activity: "active" | "activating" | "inactive";
+}>;
+
+export type ServiceContainmentEffects = Readonly<{
+  property: (unit: string, property: string, cwd: string, environment: NodeJS.ProcessEnv) => string;
+  processGroup: (pid: number) => string;
+  groupMembers: (group: string) => readonly number[];
+}>;
+
+const canonicalControlGroup = (group: string): string => {
+  if (
+    !group.startsWith("/") ||
+    group === "/" ||
+    resolve(group) !== group ||
+    group.includes("\\") ||
+    /[\x00-\x1f\x7f]/.test(group)
+  ) {
+    throw new TypeError("unsupported systemd control-group identity");
+  }
+  return group;
+};
+
+const processControlGroup = (pid: number): string => {
+  if (!Number.isSafeInteger(pid) || pid < 1) throw new TypeError("invalid main process identity");
+  const unified = readFileSync(`/proc/${pid}/cgroup`, "utf8")
+    .split("\n")
+    .filter((line) => line.startsWith("0::"));
+  if (unified.length !== 1) throw new TypeError("unified process control-group membership is unavailable");
+  const group = unified[0]?.slice(3);
+  return group === "/" ? group : canonicalControlGroup(group);
+};
+
+const controlGroupMembers = (group: string): readonly number[] => {
+  const mount = "/sys/fs/cgroup";
+  if (realpathSync(mount) !== mount || statfsSync(mount).type !== 0x63677270) {
+    throw new TypeError("unified Linux cgroup filesystem is unavailable");
+  }
+  const path = join(mount, canonicalControlGroup(group).slice(1));
+  const members = new Set<number>();
+  const visit = (directory: string): void => {
+    const stat = lstatSync(directory, { throwIfNoEntry: false });
+    if (stat === undefined) return;
+    if (!stat.isDirectory() || realpathSync(directory) !== directory || statfsSync(directory).type !== 0x63677270)
+      throw new TypeError("control-group directory identity changed");
+    for (const line of readFileSync(join(directory, "cgroup.procs"), "utf8").trim().split(/\s+/).filter(Boolean)) {
+      const pid = Number(line);
+      if (!/^[1-9][0-9]*$/.test(line) || !Number.isSafeInteger(pid))
+        throw new TypeError("invalid control-group member");
+      members.add(pid);
+    }
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) throw new TypeError("unexpected control-group alias");
+      if (entry.isDirectory()) visit(join(directory, entry.name));
+    }
+  };
+  visit(path);
+  return [...members];
+};
+
+const serviceContainmentEffects: ServiceContainmentEffects = {
+  property: (unit, property, cwd, environment) => {
+    const result = Bun.spawnSync(["systemctl", "--user", "show", `--property=${property}`, "--value", "--", unit], {
+      cwd,
+      env: { ...environment },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    if (result.exitCode !== 0) throw new TypeError(`cannot observe systemd ${unit} ${property}`);
+    return new TextDecoder("utf-8", { fatal: true }).decode(result.stdout).trim();
+  },
+  processGroup: processControlGroup,
+  groupMembers: controlGroupMembers,
+};
+
+// A stopped unit can have no ControlGroup property. Resolve its exact path
+// from the user manager root slice and the unit's effective slice hierarchy.
+const inactiveUnitGroup = (unit: OrderServiceUnit, slice: string, root: string): string => {
+  canonicalControlGroup(root);
+  if (slice === "-.slice") return canonicalControlGroup(`${root}/${unit}`);
+  if (!/^[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*\.slice$/.test(slice)) {
+    throw new TypeError(`unsupported effective systemd slice: ${slice}`);
+  }
+  const parts = slice.slice(0, -6).split("-");
+  return canonicalControlGroup(
+    `${root}/${parts.map((_, i) => `${parts.slice(0, i + 1).join("-")}.slice`).join("/")}/${unit}`,
+  );
+};
+
+export const observeInstalledServiceContainment = (
+  unit: OrderServiceUnit,
+  fragment: string,
+  launcher: string | null,
+  cwd: string,
+  environment: NodeJS.ProcessEnv,
+  effects: ServiceContainmentEffects = serviceContainmentEffects,
+): InstalledServiceContainment => {
+  const property = (name: string) => effects.property(unit, name, cwd, environment);
+  if (property("Id") !== unit || property("FragmentPath") !== fragment) {
+    throw new TypeError(`installed service identity does not match the selected unit: ${unit}`);
+  }
+  const execStart = property("ExecStart");
+  const effectiveLauncher = /^\{ path=(.*?) ; argv\[\]=(.*?) ;/.exec(execStart);
+  if (
+    effectiveLauncher === null ||
+    !effectiveLauncher[1]?.startsWith("/") ||
+    (launcher !== null && effectiveLauncher[1] !== launcher) ||
+    effectiveLauncher[2] !== `${effectiveLauncher[1]} daemon` ||
+    execStart.split("{ path=").length !== 2
+  )
+    throw new TypeError(`installed service launcher identity mismatch: ${unit}`);
+  const finalSignal = property("FinalKillSignal");
+  if (
+    property("KillMode") !== "control-group" ||
+    property("SendSIGKILL") !== "yes" ||
+    !["", "9", "SIGKILL", "KILL"].includes(finalSignal)
+  ) {
+    throw new TypeError(`installed service does not prove effective control-group containment: ${unit}`);
+  }
+  const activity = property("ActiveState");
+  if (activity !== "active" && activity !== "activating" && activity !== "inactive") {
+    throw new TypeError(`unsupported service activity: ${unit}: ${activity}`);
+  }
+  const mainPidText = property("MainPID");
+  const mainPid = Number(mainPidText);
+  if (!/^(0|[1-9][0-9]*)$/.test(mainPidText) || !Number.isSafeInteger(mainPid))
+    throw new TypeError("invalid service MainPID");
+  const invocationId = property("InvocationID");
+  const actualGroup = property("ControlGroup");
+  const root = effects.property("-.slice", "ControlGroup", cwd, environment);
+  const expectedGroup = inactiveUnitGroup(unit, property("Slice"), root);
+  const group = actualGroup === "" ? expectedGroup : canonicalControlGroup(actualGroup);
+  if (group !== expectedGroup) throw new TypeError("service control group does not match its effective slice");
+  if (activity === "inactive") {
+    if (mainPid !== 0 || (invocationId !== "" && !/^[0-9a-f]{32}$/.test(invocationId))) {
+      throw new TypeError("inactive service retains unexpected main-process identity");
+    }
+  } else if (
+    actualGroup === "" ||
+    mainPid < 1 ||
+    !/^[0-9a-f]{32}$/.test(invocationId) ||
+    /^0+$/.test(invocationId) ||
+    effects.processGroup(mainPid) !== group
+  ) {
+    throw new TypeError("active installed service main-process containment cannot be proved");
+  }
+  return { unit, group, invocationId, mainPid, activity };
+};
+
+export const requireEmptyServiceControlGroup = (
+  service: InstalledServiceContainment,
+  exceptPid = 0,
+  effects: ServiceContainmentEffects = serviceContainmentEffects,
+): void => {
+  const members = effects.groupMembers(service.group);
+  if (members.some((pid) => pid !== exceptPid) || (exceptPid !== 0 && !members.includes(exceptPid))) {
+    throw new TypeError(`installed service control group retains unproved processes: ${service.group}`);
+  }
+};
+
+export const observeCurrentInstalledService = (environment: NodeJS.ProcessEnv): InstalledServiceContainment | null => {
+  const group = processControlGroup(process.pid);
+  if (!group.endsWith("/pontivus-order.service")) return null;
+  const home = environment.HOME;
+  if (home === undefined || !home.startsWith("/")) throw new TypeError("installed daemon HOME is unavailable");
+  const fragment = join(environment.XDG_CONFIG_HOME ?? join(home, ".config"), "systemd/user/pontivus-order.service");
+  const service = observeInstalledServiceContainment("pontivus-order.service", fragment, null, home, environment);
+  if (
+    service.group !== group ||
+    service.mainPid !== process.pid ||
+    service.activity === "inactive" ||
+    environment.INVOCATION_ID !== service.invocationId
+  ) {
+    throw new TypeError("current daemon is not the verified installed service invocation");
+  }
+  return service;
 };
 
 const readBounded = async (
@@ -196,12 +455,17 @@ export const runProcess = async (
   timeoutSeconds: number,
   cancellationSignal?: AbortSignal,
   stdin?: Uint8Array,
+  onSpawn?: (processGroupId: number) => void,
+  onDrainProved?: () => void,
 ): Promise<ProcessResult> => {
   if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 86400) {
     throw new TypeError("process timeoutSeconds must be an integer from 1 through 86400");
   }
 
-  const child = startManagedProcess(argv, cwd, environment, { stdin });
+  if (cancellationSignal?.aborted) {
+    return { exitCode: 1, stdout: new Uint8Array(), stderr: new Uint8Array(), timedOut: false, cancelled: true };
+  }
+  const child = await startManagedProcess(argv, cwd, environment, { stdin, onSpawn, onDrainProved });
 
   let stopReason: "TIMEOUT" | "CANCELLED" | "OUTPUT_LIMIT" | null = null;
   let resolveStop!: (reason: "TIMEOUT" | "CANCELLED" | "OUTPUT_LIMIT") => void;
@@ -221,17 +485,22 @@ export const runProcess = async (
   if (cancellationSignal?.aborted) requestStop("CANCELLED");
   cancellationSignal?.addEventListener("abort", abortListener, { once: true });
 
-  let exitCode: number;
+  let drained = false;
   try {
     const outcome = await Promise.race([
       child.exited.then((code) => ({ kind: "EXIT" as const, code })),
       stopPromise.then((reason) => ({ kind: "STOP" as const, reason })),
     ]);
-    exitCode =
-      outcome.kind === "EXIT"
-        ? outcome.code
-        : await child.terminate();
+    const exitCode = outcome.kind === "EXIT" ? outcome.code : await child.terminate();
+    // A detached leader may exit while descendants still own the group. The
+    // process-group proof is the settlement boundary on every exit path.
+    if (processGroupExists(child.processGroupId)) {
+      await child.terminate();
+    } else {
+      await child.exited;
+    }
 
+    drained = true;
     const [stdout, stderr] = await Promise.all([stdoutPromise, stderrPromise]);
     return {
       exitCode,
@@ -241,16 +510,18 @@ export const runProcess = async (
       cancelled: stopReason === "CANCELLED",
     };
   } catch (error) {
-    if (processGroupExists(child.processGroupId)) {
-      await child.terminate();
-    } else {
-      await child.exited;
+    try {
+      if (!drained) await child.terminate();
+      drained = true;
+      await Promise.allSettled([stdoutPromise, stderrPromise]);
+    } catch (settlement) {
+      throw unprovedSettlement(new AggregateError([error, settlement], "process failure and failed drain"));
     }
-    await Promise.allSettled([stdoutPromise, stderrPromise]);
     throw error;
   } finally {
     clearTimeout(timeout);
     cancellationSignal?.removeEventListener("abort", abortListener);
+    if (drained) onDrainProved?.();
   }
 };
 
@@ -260,7 +531,8 @@ export const runTerminalProcess = async (
   environment: Readonly<Record<string, string>>,
   cancellationSignal?: AbortSignal,
 ): Promise<TerminalProcessResult> => {
-  const child = startManagedProcess(argv, cwd, environment, { terminal: true });
+  if (cancellationSignal?.aborted) return { exitCode: 130, cancelled: true };
+  const child = await startManagedProcess(argv, cwd, environment, { terminal: true });
   let cancelled = false;
   let resolveStop!: () => void;
   const stopPromise = new Promise<void>((resolvePromise) => {
@@ -285,11 +557,20 @@ export const runTerminalProcess = async (
       child.exited.then((exitCode) => ({ kind: "EXIT" as const, exitCode })),
       stopPromise.then(() => ({ kind: "STOP" as const })),
     ]);
-    const exitCode =
-      outcome.kind === "EXIT"
-        ? outcome.exitCode
-        : await child.terminate();
+    const exitCode = outcome.kind === "EXIT" ? outcome.exitCode : await child.terminate();
+    if (processGroupExists(child.processGroupId)) {
+      await child.terminate();
+    } else {
+      await child.exited;
+    }
     return { exitCode, cancelled };
+  } catch (error) {
+    try {
+      await child.terminate();
+    } catch (settlement) {
+      throw unprovedSettlement(new AggregateError([error, settlement], "terminal process failure and failed drain"));
+    }
+    throw error;
   } finally {
     process.off("SIGINT", interrupt);
     process.off("SIGTERM", terminate);
@@ -297,10 +578,7 @@ export const runTerminalProcess = async (
   }
 };
 
-const inheritedEnvironment = (
-  names: readonly string[],
-  source: NodeJS.ProcessEnv,
-): Record<string, string> => {
+const inheritedEnvironment = (names: readonly string[], source: NodeJS.ProcessEnv): Record<string, string> => {
   const result: Record<string, string> = {};
   for (const name of names) {
     const value = source[name];
@@ -309,13 +587,132 @@ const inheritedEnvironment = (
   return result;
 };
 
+// §40.1/§14 signed operation execution. Array-form argv only: this request
+// has no shell, command, script or interpolation field and the executor never
+// constructs one. inheritEnv names are resolved from the daemon runtime; their
+// values stay inside this module, are never returned, serialized or persisted,
+// and are only ever compared against captured bytes in memory.
+export type OperationExecutionRequest = Readonly<{
+  argv: readonly string[];
+  cwd: string;
+  timeoutSeconds: number;
+  inheritEnv: readonly string[];
+  stdin?: Uint8Array;
+}>;
+
+export type OperationDisclosureGuard = Readonly<{
+  assertUndisclosed: (stdout: Uint8Array, stderr: Uint8Array, evidence: readonly Uint8Array[]) => void;
+  assertBytesUndisclosed: (bytes: Uint8Array) => void;
+}>;
+
+const utf8Encoder = new TextEncoder();
+
+const byteSequenceOccurs = (haystack: Uint8Array, needle: Uint8Array): boolean => {
+  if (needle.length === 0 || needle.length > haystack.length) return false;
+  for (let start = 0; start <= haystack.length - needle.length; start += 1) {
+    let matched = true;
+    for (let offset = 0; offset < needle.length; offset += 1) {
+      if (haystack[start + offset] !== needle[offset]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+  }
+  return false;
+};
+
+const resolveInheritedEnvironmentStrict = (
+  names: readonly string[],
+  source: NodeJS.ProcessEnv,
+): Record<string, string> => {
+  const result: Record<string, string> = {};
+  for (const name of names) {
+    if (name.length === 0 || name.includes("=") || name.includes("\0")) {
+      throw new TypeError("operation inheritEnv contains an invalid environment name");
+    }
+    const value = source[name];
+    if (value === undefined) {
+      throw new TypeError(`operation inheritEnv name is absent at runtime: ${name}`);
+    }
+    result[name] = value;
+  }
+  return result;
+};
+
+export const inheritedEnvironmentDisclosureGuard = (
+  names: readonly string[],
+  source: NodeJS.ProcessEnv,
+): OperationDisclosureGuard => {
+  const forbidden: Uint8Array[] = [];
+  for (const value of Object.values(resolveInheritedEnvironmentStrict(names, source))) {
+    if (value.length > 0) forbidden.push(utf8Encoder.encode(value));
+  }
+  const assertBytesUndisclosed = (bytes: Uint8Array): void => {
+    if (forbidden.some((value) => byteSequenceOccurs(bytes, value))) {
+      // The disclosed value is never named here and never persisted anywhere.
+      throw new TypeError("inherited environment value was disclosed in operation output or evidence");
+    }
+  };
+  return {
+    assertBytesUndisclosed,
+    assertUndisclosed: (stdout, stderr, evidence) => {
+      assertBytesUndisclosed(stdout);
+      assertBytesUndisclosed(stderr);
+      for (const bytes of evidence) assertBytesUndisclosed(bytes);
+    },
+  };
+};
+
+export const runOperation = async (
+  request: OperationExecutionRequest,
+  environment: NodeJS.ProcessEnv = process.env,
+  cancellationSignal?: AbortSignal,
+  onSpawn?: (processGroupId: number) => void,
+  onDrainProved?: () => void,
+): Promise<Readonly<{ result: ProcessResult; disclosureGuard: OperationDisclosureGuard; processGroupId: number }>> => {
+  if (!Array.isArray(request.argv) || request.argv.length === 0) {
+    throw new TypeError("operation argv must be a non-empty array-form list");
+  }
+  const disclosureGuard = inheritedEnvironmentDisclosureGuard(request.inheritEnv, environment);
+  const inherited = resolveInheritedEnvironmentStrict(request.inheritEnv, environment);
+  // runProcess owns array validation, process-group custody, bounded timeout
+  // and output capture, and drains the group on success, refusal and
+  // interruption. No disposable copy is reclaimed until this settles.
+  let processGroupId: number | null = null;
+  const result = await runProcess(
+    request.argv,
+    request.cwd,
+    inherited,
+    request.timeoutSeconds,
+    cancellationSignal,
+    request.stdin,
+    (launched) => {
+      processGroupId = launched;
+      // Notify at spawn time so custody can be persisted before the process
+      // is awaited; a crash during invocation is then still recoverable.
+      onSpawn?.(launched);
+    },
+    onDrainProved,
+  );
+  if (processGroupId === null) {
+    throw new TypeError("operation did not expose a valid launched process-group id");
+  }
+  // Fail closed before returning any captured bytes that disclose a value.
+  disclosureGuard.assertUndisclosed(result.stdout, result.stderr, []);
+  return { result, disclosureGuard, processGroupId };
+};
+
 const resolveGateCwd = (repositoryRoot: string, cwd: string): string => {
-  const root = resolve(repositoryRoot);
+  const lexicalRoot = resolve(repositoryRoot);
+  const root = realpathSync(lexicalRoot);
+  if (root !== lexicalRoot) throw new TypeError("verification repository root must be canonical");
   const target = cwd === "." ? root : resolve(root, cwd);
-  if (target !== root && !target.startsWith(`${root}${sep}`)) {
+  const physicalTarget = realpathSync(target);
+  if (physicalTarget !== root && !physicalTarget.startsWith(`${root}${sep}`)) {
     throw new TypeError("verification cwd escapes repository root");
   }
-  return target;
+  return physicalTarget;
 };
 
 export const runVerificationGate = async (

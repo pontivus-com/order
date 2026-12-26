@@ -53,7 +53,7 @@ V7 FINAL REQUIRED GATES
 CANDIDATE_DONE
 ```
 
-A validation branch is a real control-plane transition, not prose in the agent prompt. The same principle applies before sign-off: requirements, design, and plan promotion require explicit conformance transitions rather than agent self-attestation.
+A validation branch is a real signed-execution control-plane transition, not prose in the agent prompt. Pre-signoff phase decisions are owned by `GW-DOC-WORK-LIFECYCLE`; this standard adds no conformance gate to them.
 
 ## 3. V0 — Package and approval validation
 
@@ -99,7 +99,7 @@ A materially expanded surface is a scope breach until the package is re-reviewed
 
 ## 6. V3 — Mechanical behavior validation
 
-Run the project-authoritative commands/gates prescribed by the task.
+Run the project-authoritative commands/gates prescribed by the task within its current execution permissions. Order repository agent permission and execution are owned by `GW-DOC-AGENT-OPERATING-RULES`; this standard owns test design and the meaning of validation evidence.
 
 Mechanical validation may include:
 
@@ -115,6 +115,34 @@ Mechanical validation may include:
 Order records exact command identity, environment, exit status, and bounded relevant output.
 
 The implementation agent cannot replace a prescribed gate with another gate it finds easier to pass.
+
+### 6.1 Test design and verification anti-patterns
+
+Verification establishes whether implementation satisfies current functional-pyramid authority. Tests do not prescribe product behavior, implementation topology, internal module boundaries or historical architectural decisions. Verification code follows the same engineering principles as production under `GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1` and `GW-DOC-MINIMUM-CHANGE`.
+
+For Order repository tests authorized under `GW-DOC-AGENT-OPERATING-RULES`:
+
+- Test only public entry points, API/CLI/domain boundaries and hard business invariants; never private/internal helpers, internal call counts or implementation structure.
+- Use real code paths and minimal fixtures. Mock only true external boundaries such as network, third-party APIs or clock; never internal modules/services.
+- Limit each test function to 25 lines and each test file to 150 lines. Reuse 1–2 tiny helpers where needed. Do not relocate test bodies into scenario modules, fixture frameworks, subprocess protocols or generated code to evade these limits.
+- Do not generate boilerplate suites, mock trees or speculative edge-case tests.
+
+The following are prohibited. Where an anti-pattern is a case of `Implementation Topology as Architectural Authority`, `GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1` §18 is the owning provision and applies here without restatement.
+
+| Anti-pattern | Prohibited condition |
+|---|---|
+| Implementation-coupled verification | Incidental implementation arrangements are treated as verification obligations. |
+| Test-driven authority inversion | A historical test overrides current canonical authority. |
+| Regression fossilization | Deliberately superseded behavior remains mandatory through a historical test. |
+| Test-only production architecture | A production abstraction or compatibility path exists solely to accommodate tests. |
+| Duplicated semantic verification | Multiple tests establish equivalent propositions without materially distinct verification value. |
+| Shadow domain models | Test infrastructure duplicates canonical schemas, state models or business rules. |
+| Test oracle contamination | Expected outcomes are derived from the same decision logic being verified. |
+| Excessive internal mocking | Tests primarily validate their own assumptions about private production collaboration. |
+| Verification inflation | Test, assertion or coverage counts become independent quality targets. |
+| Permanent test quarantine | Invalid or obsolete tests remain disabled indefinitely instead of receiving a disposition. |
+
+These are review principles; no automated source restriction enforces them. They do not remove legitimate verification of current canonical contracts, functional behavior, security and integrity, isolation and permission boundaries, persistence and transaction requirements, external dependency compatibility, supported data migration, required installation and publication artifacts, evidence completeness and authenticity, or user-visible design and interaction requirements. A prescribed structure may be verified only where that structure is itself an explicit current external contract or integrity requirement; a historical internal source arrangement is not such a requirement.
 
 ## 7. V4 — Independent semantic review
 
@@ -211,9 +239,16 @@ Order classifies failures before deciding what may happen next.
 | `CHANGE_BLOAT` | Candidate contains unnecessary structure/change | One targeted reduction may be allowed if no design decision is required |
 | `ENVIRONMENT_BLOCKED` | Required execution environment is unavailable/broken | No semantic retry charge |
 | `PROVIDER_FAILURE` | OpenCode/provider session failed operationally | One automatic replacement at most for the exact operational action key; then block, per [GW-DOC-CANONICAL-CONTRACTS §21](../contracts/canonical-contracts.md) |
+| `COORDINATOR_INTERRUPTED` | Involuntary loss of the executing drive | Continue under GW-DOC-CANONICAL-CONTRACTS §21 without spending provider or semantic attempts. Defer transient prerequisite checks before classifying a blocker. |
 | `ALREADY_SATISFIED` | Required outcome already exists | No implementation needed |
 
 The model does not choose the failure class where deterministic evidence can decide it.
+
+### 11.1 Autonomous QA settlement and correction
+
+Retain the existing independent V0–V7 sequence. Before R3 readiness and exact sign-off, independently establish sufficient proof for each signed criterion from the task’s gates, independent review and actual baseline/candidate; integrated behavior requiring combined changes belongs to one cumulative task. Resolve human-only criteria as exact pre-signoff authority/evidence. An unverifiable package is not ready. At QA settlement reuse exact current V0–V7 and signed criterion evidence, not a redundant review. An unresolved retained signed finding with exact applicable evidence admits targeted read-only reviewer replay under P6 §38. Only that independent reviewer’s actual classified V4 failure authorizes bounded REMEDIATOR and fresh V0–V7; ordinary review failures are resolved before candidate success. No new defect-discovery phase follows successful independent verification. Existing repair and operational budgets remain cumulative. Missing/corrupt proof is a genuine hold, not an invented V4 failure; material defects beyond signed authority return upstream. P6 §38 owns exact membership, hold/Resume and VERIFIED; independently resolve retained legacy findings or carry them into reanalysis. No routine human acceptance or delivery.
+
+For extended tasks apply [GW-DOC-CANONICAL-CONTRACTS §§38 and 40](../contracts/canonical-contracts.md#40-signed-operations-and-executable-criterion-proof) at V1, V4 and settlement. Require independent semantic judgment of all cumulative targets for candidate members, including current state after a recovered shared effect. Reject mere gate membership, refusal records and unverified observations as proof. Retain evidence-only no-op members without a human reanalysis gate. Historical approvals retain their original proof obligations.
 
 ## 12. Evidence law
 

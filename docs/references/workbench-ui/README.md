@@ -1,201 +1,59 @@
-# Order Workbench 0.5.0 visual reference pack
+# Order 0.6.0 Workbench comparison corpus
 
-**Status:** Reviewed derived visual reference set — application-wide Phase 2A UX/UI baseline  
-**Scope:** every application/workflow/material/confirmation surface identified by the completed Phase 1 `SURF-*` registry, plus materially distinct interaction/state grammars  
-**Authority:** derived visual reference only; semantic authority remains with the canonical owners below
+**Status:** historical derived comparison evidence
+**Semantic authority:** none  
+**Surface owner:** current 0.6.0 DESIGN declares the 38 governed `SURF-*` contracts.
 
-These SVGs are reproducible design references for the 0.5.0 application. They are not runtime screenshots and they are not a second product specification.
+This directory retains a visual projection of the authority revisions identified below. Its evidence use consumes `GW-DOC-VALIDATION-STANDARD`; Workbench meaning remains owned by `GW-DOC-WORKBENCH-UX`, `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE` and `GW-DOC-WORKBENCH-THEME-V1`.
 
-If a visual conflicts with canonical authority, the authority wins and the SVG must be corrected.
+## Exact authority binding
 
-## Evidence rule — no fabricated product state
+The following bindings identify the retained corpus revisions:
 
-Permanent references follow this rule:
+- `GW-DOC-WORKBENCH-UX-V2` — blob `8c6627042f9286fedf8fd0539bc8d0b279a71d7b`;
+- `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2` — blob `e1fe0d5b3d73e155b7930ce49d6b77827f842b30`;
+- `GW-DOC-WORKBENCH-THEME-V1` — blob `03dfc6be3600a1128b5639d011f4c0159d3497dd`;
+- current 0.6.0 DESIGN — blob `6f1af203da101ae8fd89f666f63cd86c13b3bd84`.
 
-1. **Repository-backed value where one exists.**  
-   Example: the Queue reference uses the actual repository WorkItems/titles/kinds; Work request/Research/Requirements references use the actual linked Change material.
-2. **Canonical typed/template field name where no runtime value exists.**  
-   Example: Proposal review shows `ARTIFACT_PROPOSAL_CREATED.targetPath/rationale/unifiedDiff`; Approval task detail shows `SignedTaskDefinition` fields.
-3. **Canonical state pattern where the reference demonstrates a condition.**  
-   Example: PROCESSING / open-for-continuation / required-input dialogue states come directly from the closed interaction algebra.
-4. **Never invent lifecycle history or business evidence.**  
-   The pack does not invent Runs, agent conclusions, proposals, findings, signed tasks, evidence resources, approvals, deployment claims, validation results or terminal outcomes.
+These historical SHAs do not identify current authority versions. Any comparison must retain that attribution and resolve a discrepancy against the canonical owner.
 
-Each schematic SVG is visibly marked as a **Reference composition** or **Reference state sheet** and must not be interpreted as persisted runtime evidence.
+## Files
 
-## Governing source basis
+- `reference-manifest.json` is the machine-readable 38-SURF mapping, state/view/theme coverage and exact authority binding.
+- `reference-atlas.html` is the deterministic render source. Open one surface with `?surf=SURF-...&state=...&theme=light|dark|system`.
+- Git history is the only retained provenance for the superseded 0.5.0 SVG pack. Those SVGs are not live comparison material.
 
-The reference pack is derived from and checked against:
+## Evidence integrity
 
-- `GW-DOC-WORKBENCH-UX-V2`;
-- `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM-V1`;
-- `GW-DOC-MARKDOWN-WORKBENCH-V1`;
-- `GW-DOC-WORK-LIFECYCLE-V1`;
-- `GW-DOC-LIFECYCLE-CONTEXT-V1`;
-- `GW-DOC-INSTALLATION-READINESS-V1`;
-- `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE-V2`;
-- `GW-DOC-WORKBENCH-THEME-V1`;
-- parent Audit `work_9d07ce7e-83e4-4f8c-bc77-1c31c20198d2`, especially `application-interaction-map.md`, `workflow-state-audit.md`, `opencode-interaction-audit.md`, `document-material-maturity-audit.md`, `certification-evidence-map.md`, and `research.md`;
-- linked Change `work_2778105b-d919-4fcd-91e7-dd9b23812aac/requirements.md`.
+G-F41/G-F42 rebind DESIGN for the existing exact criterion action and responsive Settings content-continuity proof. The 38-SURF fixture inventory and semantic visual placement are unchanged; reference metadata is not runtime/interaction acceptance. IA38/IA39 and IA34 must prove actual exact signed-document navigation and cross-breakpoint state continuity independently.
 
-## Canonical visual invariants
+The 2026-11-27 REV-F11 installer forecast correction rebinds the DESIGN authority identity without changing settled SURF contracts or visual reference layout. The Workbench integration correction binds exact selection and prospective package inspection; replacement Dialogue is the existing P4 target. These metadata bindings are not visual acceptance or new rendered proof; IA26 must revalidate actual state/scope/selection equivalence.
 
-Workbench workflow surfaces use:
+Reference fixtures are semantic placeholders. They demonstrate information hierarchy, component anatomy, geometry and responsive recomposition without claiming a runtime event occurred.
 
-```text
-application toolbar
-work-item identity row
-workflow rail
-current-attention / current-task region
-primary interaction surface
-[explicit Context only when opened]
-```
+The corpus contains no evidence that its illustrated Runs, proposals, findings, approvals, validation results or terminal outcomes actually occurred.
 
-The references preserve:
+## Acceptance use
 
-- completed lifecycle step = success/green plus non-color completion mark;
-- current lifecycle step = Order blue plus semantic current indication;
-- unreached lifecycle step = neutral;
-- one compact stable WorkItem identity row;
-- one current-attention owner;
-- flat, neutral-first, low-chrome presentation;
-- deep navy / Order-blue identity;
-- border/spacing hierarchy rather than decorative card-dashboard styling;
-- technical identity on demand;
-- one primary command per current task;
-- no persistent second pre-signoff navigation rail;
-- supporting material subordinate to current work;
-- Evidence exact-byte/code material uses the pinned Astryx `CodeBlock` standalone card presentation and the root theme's muted surface/text roles; it does not introduce a dedicated dark palette or theme island in Light mode;
-- human/agent dialogue distinct from workflow events and operational activity;
-- Implementation as the only persistent workflow master/detail geometry.
-- Approval uses the closed `WorkbenchReview` hierarchy and decision region; it does not introduce an Approval-only authorization side pane.
-- Implementation uses the canonical fixed `--order-master-width` / `WorkbenchMasterDetail` geometry, and its current Start/Retry/Resume action remains owned by `WorkbenchAttention` rather than task-detail chrome.
-- Complete uses the flat sequential Terminal-result grammar (`WorkbenchSurface + WorkbenchStatus + result content/resources`); it does not introduce a terminal card-dashboard grid.
+The runtime capture and reference must identify the same SURF, state, governed scope, viewport class and effective theme. For lifecycle inspection fixtures, the independently declared `current` and `reached` parameters describe persisted fixture history, separately from the selected `step`; `marker` specifies the current cell's disposition independently of inspected material; `attempt` identifies the selected builder or reviewer attempt when the comparison depends on it. For the validation-recorded comparison, the builder is task-global Attempt 1 (`attempt=builder-1`) and its subsequent reviewer is Attempt 2 (`attempt=reviewer-2`), with separate selected-attempt results. Historical green checkmarks indicate reached history only, never validation success. Unmatched states or selections are not equivalent. A component reference cannot be compared as if it were a full-workbench reference.
 
-## Complete audited surface coverage
+A reference mismatch never authorizes implementation to change product behavior. The reviewer resolves the discrepancy against the exact bound authority first.
 
-Every Phase 1 surface from `application-interaction-map.md §8` maps to a repository reference.
+The 38-SURF universe is derived from current DESIGN, never from this directory.
 
-| SURF id | Reference |
-|---|---|
-| `SURF-APP-001` | [Queue/application shell](queue.svg), [application notices/states](application-notices-states.svg), [installation readiness](installation-readiness.svg), [theme parity](theme-parity.svg) |
-| `SURF-QUEUE-001` | [Queue](queue.svg), [queue states](queue-states.svg) |
-| `SURF-CREATE-001` | [Create WorkItem](create-work-item.svg), [linked remediation variant](create-linked-remediation.svg) |
-| `SURF-SET-001` | [Repositories settings](settings-repositories.svg), [OpenCode settings](settings-opencode.svg), [Model/runtime settings](settings-model.svg) |
-| `SURF-SET-REPO-001` | [Repositories settings](settings-repositories.svg) |
-| `SURF-SET-REPO-ADD-001` | [Add repository](settings-repository-add.svg) |
-| `SURF-SET-REPO-MOVE-001` | [Move WorkItem documents](settings-repository-move.svg) |
-| `SURF-SET-OC-001` | [OpenCode accounts](settings-opencode.svg) |
-| `SURF-SET-OC-RENAME-001` | [Rename OpenCode account](settings-opencode-rename.svg) |
-| `SURF-SET-OC-ADD-001` | [Add OpenCode account](settings-opencode-add.svg) |
-| `SURF-SET-OC-LOGIN-001` | [OpenCode sign-in](settings-opencode-login.svg), [login terminal states](settings-opencode-login-states.svg) |
-| `SURF-SET-MODEL-001` | [Model & runtime](settings-model.svg) |
-| `SURF-WI-001` | [WorkItem shell controls](workitem-shell-controls.svg), all workflow-step references, [current-attention states](current-attention-states.svg) |
-| `SURF-WI-CONTEXT-001` | [Technical Context](workitem-context.svg) |
-| `SURF-STEP-WR-001` | [Work request](work-request.svg) |
-| `SURF-STEP-R1-001` | [Research](research.svg), [dialogue states](dialogue-states.svg) |
-| `SURF-STEP-R2-001` | [Requirements](requirements.svg), [dialogue states](dialogue-states.svg) |
-| `SURF-STEP-DESIGN-001` | [Solution design](solution-design.svg), [dialogue states](dialogue-states.svg) |
-| `SURF-STEP-PLAN-001` | [Implementation plan](implementation-plan.svg), [dialogue states](dialogue-states.svg) |
-| `SURF-STEP-R3-001` | [Readiness review](readiness-review.svg), [dialogue states](dialogue-states.svg) for legitimate input interaction |
-| `SURF-STEP-APPROVAL-001` | [Approval](approval.svg) |
-| `SURF-STEP-EXEC-001` | [Implementation](implementation.svg), [Implementation states](implementation-states.svg) |
-| `SURF-STEP-COMPLETE-001` | [Complete](complete.svg), [Audit/Investigation linked-remediation branch](complete-linked-remediation.svg) |
-| `SURF-MAT-SOURCE-001` | [Document authoring](document-authoring.svg), [document states](document-states.svg) |
-| `SURF-MAT-DOC-001` | [Document authoring](document-authoring.svg), [document states](document-states.svg) |
-| `SURF-MAT-DOC-RO-001` | [Read-only document](document-readonly.svg), [document states](document-states.svg) |
-| `SURF-MAT-ACTIVITY-001` | [Research dialogue/activity](research.svg), [dialogue states](dialogue-states.svg) |
-| `SURF-MAT-PROPOSAL-001` | [Proposal review](proposal-review.svg), [proposal states](proposal-states.svg) |
-| `SURF-MAT-EVIDENCE-001` | [Evidence viewer](evidence-viewer.svg) |
-| `SURF-MAT-APPROVAL-TASK-001` | [Approval task detail](approval-task-detail.svg) |
-| `SURF-MAT-EXEC-TASK-001` | [Implementation](implementation.svg), [Implementation states](implementation-states.svg) |
-| `SURF-CONF-DIRTY-DEST-001` | [Safety confirmations](safety-confirmations.svg) |
-| `SURF-CONF-DIRTY-MATERIAL-001` | [Safety confirmations](safety-confirmations.svg) |
-| `SURF-CONF-ARCHIVE-001` | [Safety confirmations](safety-confirmations.svg) |
-| `SURF-CONF-DOC-GIT-001` | [Safety confirmations](safety-confirmations.svg) |
-| `SURF-CONF-REPO-DISCONNECT-001` | [Safety confirmations](safety-confirmations.svg) |
-| `SURF-CONF-OC-REMOVE-001` | [Safety confirmations](safety-confirmations.svg) |
+The historical manifest declares representative widths wide=1440, medium=1000 and narrow=760. Actual responsive classes come from `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE` §8.12. A comparison identifies equivalent dimensions, state/selection, scope and effective theme.
 
-## Workflow-step reference set
 
-| Step | Reference | Information source used |
-|---|---|---|
-| Work request | [work-request.svg](work-request.svg) | actual `work_2778105b.../work-request.md` |
-| Research | [research.svg](research.svg) | actual Research artifact plus canonical RunEvent/dialogue fields; no invented transcript |
-| Requirements | [requirements.svg](requirements.svg) | actual reviewed `requirements.md` |
-| Solution design | [solution-design.svg](solution-design.svg) | canonical `delivery-design-v1` template; no Solution-design artifact is claimed to exist yet |
-| Implementation plan | [implementation-plan.svg](implementation-plan.svg) | canonical `delivery-plan-v1` template; no Plan artifact is claimed for this WorkItem |
-| Readiness review | [readiness-review.svg](readiness-review.svg) | canonical `delivery-r3-v1` template and Review hierarchy; no verdict/finding is fabricated |
-| Approval | [approval.svg](approval.svg) | canonical `SignoffPackage` / signed-task behavior; no package is fabricated |
-| Implementation | [implementation.svg](implementation.svg) | canonical `ExecutionTask[]`, Run and validation projection fields; no task list is fabricated |
-| Complete | [complete.svg](complete.svg) | canonical terminal-result branches; no outcome/deployment is fabricated |
+## Automatic QA / Verification reference reconciliation — pending independent review
 
-## Work-type progression
+The static reference now projects the current P3/P4 two-region Workbench structure: one merged application/selected-WorkItem toolbar (no additional identity band) and one ten-cell inspect-only workflow rail, with independent current/reached/selected semantics. Queue and Settings have no WorkItem rail. The R3 `required-input` variant changes the rendered interaction to a replacement Dialogue; its ready result exposes governed Readiness material and an observational return to the current step. Complete uses outcome-specific result/evidence labels instead of a generic material heading; Investigation and Audit result states require the explicit WorkItem kind. Its QA Review follows P3 §14.8A, P4 §4.8, P6 §38 and the corrected signed DESIGN. All 38 SURF identities and original scope/view/theme metadata remain; SURF-STEP-ACCEPTANCE-001 declares **18 automatic-QA and historical-inspection variants**, not the superseded human Report/Submit/Retest/Accept form states. Current states distinguish coordinator PROCESSING/QUEUED/HELD, source versus material drift, explicit no-op or irrecoverable-proof reanalysis, isolated test-copy outcome, conflicts and historical human findings/rounds. The Review has one current settlement plus criteria, member evidence, retained findings and history; there is no ordinary human QA decision. Current VERIFIED belongs to coordinator settlement; accepted-candidate is an attributed historical event only.
 
-[work-type-variants.svg](work-type-variants.svg) records the canonical information differences across:
+The atlas hashes remain historical provenance and the manifest status is `stale-derived-comparison-evidence`. A hash-only rebind would misattribute the retained comparison; prior versions remain recoverable from Git history.
 
-- Change;
-- Defect;
-- Investigation;
-- Audit.
+For a genuine comparison, prove the same SURF, declared state, WorkItem current/reached/selected identities, exact member/round, effective theme, actual viewport dimensions and full-workbench/primary/component scope. P4 wide >=1280, medium 800–1279, narrow <800 applies, with representative width 1440/1000/760. R3 ready and Implementation validation-recorded references keep the selected historical stage distinct from the current Approval/Acceptance stage. Validation-recorded references require an exact task-global attempt query (builder Attempt 1 or reviewer Attempt 2), not per-role numbering. A historical finding or old ACCEPT can only be presented with original attribution and may not supply current QA actions.
 
-The visual system is shared. The work-type-specific input/Research semantics and downstream obligations are not flattened.
+The previous 34-state/800-combination Chromium checks and form assertions apply to their original atlas and candidate only. Current task disposition is owned by the closure plan §10.2; this corpus owns no implementation backlog.
 
-## State and interaction reference sheets
+### Phase-local responsive and toolbar comparison
 
-- [Current-attention precedence](current-attention-states.svg)
-- [Dialogue interaction states](dialogue-states.svg)
-- [Proposal states](proposal-states.svg)
-- [Document mutation states](document-states.svg)
-- [Implementation task states](implementation-states.svg)
-- [Queue states](queue-states.svg)
-- [Application notices/shared states](application-notices-states.svg)
-- [Installation readiness](installation-readiness.svg)
-- [Create linked remediation](create-linked-remediation.svg)
-- [Audit/Investigation linked-remediation terminal branch](complete-linked-remediation.svg)
-- [OpenCode login-attempt terminal states](settings-opencode-login-states.svg)
-- [Safety/confirmation surfaces](safety-confirmations.svg)
-- [Responsive composition](responsive-composition.svg)
-- [Theme parity](theme-parity.svg)
-
-## Rejected exploratory-image elements
-
-The earlier image-generation concepts were useful only to establish direction. They are not the repository reference standard.
-
-The reviewed SVG pack rejects:
-
-- a generated persistent application/sidebar axis inside the Workbench;
-- a Readiness sign-off action;
-- invented downstream Work request authority;
-- invented agent dialogue;
-- invented proposal/evidence/findings/tasks/validation;
-- invented deployment/production results;
-- generated owner/estimate fields not required by accepted behavior;
-- primary raw ids/paths/hashes;
-- an event feed as a substitute for human/agent dialogue;
-- content-count-driven pre-signoff sidebars;
-- any UI element whose field/action cannot be traced to a canonical contract, template, current renderer, or accepted Phase 2A requirement.
-
-## Completion criteria
-
-The application-wide reference baseline is complete only while all of the following remain true:
-
-| Check | Result |
-|---|---|
-| every Phase 1 `SURF-*` id maps to a reference | PASS |
-| every user-facing workflow step maps to a reference | PASS |
-| supporting Queue/Create/Settings/Context/Evidence services map to references | PASS |
-| proposal/document/dialogue/execution materially distinct state grammars are represented | PASS |
-| all confirmation/dirty/destructive overlays are represented | PASS |
-| responsive recomposition is represented | PASS |
-| light/dark semantic parity is represented | PASS |
-| references use repository-backed values or canonical field/template/state labels only | PASS |
-| no reference claims unobserved lifecycle/runtime facts | PASS |
-
-## Technical realization
-
-Phase 2B is closed in `work_2778105b-d919-4fcd-91e7-dd9b23812aac/solution-design.md` and the amended canonical P4/P6 owners.
-
-The technical design binds these references to the existing Workbench primitives, pinned Astryx Chat leaves, canonical Run/RunEvent/material projections and exact command boundaries without introducing a second state model, DTO/view-model family, browser workflow store, event bus, parallel document owner or feature-local theme.
-
-The SVGs continue to constrain **presentation, hierarchy and interaction composition**; canonical P3/P4/P6 owners remain semantic and technical authority.
+The retained application comparison has toolbar crops for Queue, Work item and Settings. A crop excludes the remaining content. Responsive classes are owned by `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE` §8.12.

@@ -127,7 +127,7 @@ The design must not delegate a material architecture decision to the implementat
 
 ### S8 — Implementation plan
 
-The plan contains explicit task units in dependency order. When one signed task contains ordered internal implementation steps, the plan also identifies the architecture-feedback checkpoints required before moving from one architecture-affecting step to the next. These checkpoints reuse the authoritative project fitness gates; they are implementation feedback, not new lifecycle stages and not substitutes for final V3/V5/V7 evidence.
+The plan contains explicit task units with ordering-only dependencies; independently executable units may be authorized for bounded concurrent execution. When one signed task contains ordered internal implementation steps, the plan also identifies the architecture-feedback checkpoints required before moving from one architecture-affecting step to the next. These checkpoints reuse the authoritative project fitness gates; they are implementation feedback, not new lifecycle stages and not substitutes for final V3/V5/V7 evidence.
 
 Every task must identify:
 
@@ -148,7 +148,7 @@ The plan must contain no task whose purpose cannot be traced to an approved requ
 Before sign-off, the package records the expected semantic change surface:
 
 - production files/modules/symbols expected to change, including any required split/merge of current modules;
-- tests/gates expected to change or be added;
+- verification changes, with separately authorized exact tests if applicable;
 - documentation/contracts expected to change;
 - whether new state, schema, dependency, configuration, migration, abstraction, or public API is expected.
 
@@ -166,7 +166,7 @@ The package identifies the exact logical verification gates required to prove:
 4. the diff contains no unauthorized change;
 5. the implementation is minimum-sufficient rather than bloated.
 
-The target project remains authoritative for how those logical gates execute.
+The target project remains authoritative for how those logical gates execute. Order repository plans reference `GW-DOC-VALIDATION-STANDARD` for test design and `GW-DOC-AGENT-OPERATING-RULES` for agent permission and execution.
 
 ### S11 — Open-question ledger
 
@@ -177,23 +177,19 @@ At readiness review:
 - unresolved authority conflicts = zero.
 
 A non-blocking observation may remain recorded, but it cannot be silently delegated to the implementation worker.
+These package-quality criteria inform human review; they do not authorize a machine to choose an authoring phase under `GW-DOC-WORK-LIFECYCLE`.
 
 ### S12 — Readiness verdict
 
-R3 records:
-
-- `READY_FOR_SIGNOFF`; or
-- the exact stage to which the package must return.
-
-The readiness record must identify the evidence used to reach the verdict.
+The readiness record identifies the reviewed package, findings and supporting evidence. Stage assessment follows `GW-DOC-LIFECYCLE-CONTEXT`; human readiness and Return actions follow `GW-DOC-WORK-LIFECYCLE`.
 
 ### GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW
 
-**Required behavior:** R3 independently reviews the complete P1-P7 authority topology, including canonical-owner uniqueness, WorkItem requirement dispositions, lifecycle-document completeness/currentness and bidirectional traceability, before returning `READY_FOR_SIGNOFF`.
+**Required behavior:** readiness review covers the complete P1-P7 authority topology, including canonical-owner uniqueness, WorkItem requirement dispositions, lifecycle-document completeness/currentness and bidirectional traceability. The stage assessment supports the human's decision under `GW-DOC-WORK-LIFECYCLE`.
 
-**Acceptance criterion:** READY_FOR_SIGNOFF requires zero unresolved material authority conflicts, zero unsupported shadow specifications, exactly one current lifecycle artifact for every applicable completed stage, complete upward/downward traceability and evidence supporting the readiness verdict.
+**Acceptance criterion:** the review identifies material authority conflicts, unsupported shadow specifications, missing or multiple current lifecycle artifacts, and traceability gaps with their evidence and owner. The human judges readiness; exact final sign-off admission remains governed by `GW-DOC-CANONICAL-CONTRACTS`.
 
-**Failure/negative behavior:** R3 must not accept earlier stage completion claims, document volume, green implementation tests or a self-declared package-complete statement as substitutes for current authority-topology proof; on failure it returns the package to the exact defective owning stage without repairing that layer itself.
+**Failure/negative behavior:** earlier completion claims, document volume or green implementation tests do not substitute for authority-topology evidence. Findings identify their owning layer for the human; assessment neither repairs that layer nor commands Return.
 
 ## 3. Traceability law
 

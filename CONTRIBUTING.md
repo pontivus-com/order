@@ -4,8 +4,8 @@ Order is a public repository. All changes are delivered through pull requests to
 
 The canonical contribution, versioning, changelog, tagging and release rules are defined by:
 
-- [Public repository delivery and release standard](docs/governance/repository-delivery.md)
-- [Repository operating rules](AGENTS.md)
+- [GW-DOC-PUBLIC-REPOSITORY-DELIVERY](docs/governance/repository-delivery.md)
+- [GW-DOC-AGENT-OPERATING-RULES](AGENTS.md)
 
 Before opening a PR:
 
@@ -13,6 +13,6 @@ Before opening a PR:
 2. keep the change cohesive;
 3. update `CHANGELOG.md` under `[Unreleased]`;
 4. declare the SemVer release impact and intended release train in the PR;
-5. run the repository verification gates applicable to the change.
+5. apply `GW-DOC-MINIMUM-CHANGE`, `GW-DOC-VALIDATION-STANDARD` and `GW-DOC-AGENT-OPERATING-RULES` to the contribution.
 
-The repository's canonical build/test commands are defined in `pontivus-order.toml`.
+`pontivus-order.toml` supplies the delivery-gate commands.

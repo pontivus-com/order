@@ -19,7 +19,7 @@ This document owns the functional behavior for:
 - repository-local source and lifecycle-document discovery/reconciliation on a new installation;
 - source-change freshness behavior.
 
-It does not own the existing lifecycle stage semantics, stage decision boundaries, specification quality rules, post-sign-off execution policy, validation branches, persistence schema, HTTP contracts or exact filesystem/configuration grammar. Those remain owned by `GW-DOC-WORK-LIFECYCLE-V1`, `GW-DOC-LIFECYCLE-CONTEXT`, `GW-DOC-SPECIFICATION-STANDARD`, `GW-DOC-EXECUTION-CONTROL-PLANE-V1`, `GW-DOC-VALIDATION-STANDARD-V1`, `GW-DOC-TECHNICAL-ARCHITECTURE` and `GW-DOC-CANONICAL-CONTRACTS`.
+It does not own the existing lifecycle stage semantics, stage decision boundaries, specification quality rules, post-sign-off execution policy, validation branches, persistence schema, HTTP contracts or exact filesystem/configuration grammar. Those remain owned by `GW-DOC-WORK-LIFECYCLE`, `GW-DOC-LIFECYCLE-CONTEXT`, `GW-DOC-SPECIFICATION-STANDARD`, `GW-DOC-EXECUTION-CONTROL-PLANE-V1`, `GW-DOC-VALIDATION-STANDARD-V1`, `GW-DOC-TECHNICAL-ARCHITECTURE` and `GW-DOC-CANONICAL-CONTRACTS`.
 
 ## 2. Reference basis
 
@@ -111,11 +111,11 @@ The schema determines:
 - required source-document sections;
 - the canonical Order authority each generated stage artifact must satisfy.
 
-Lifecycle prerequisite ordering and stage ownership remain governed solely by `GW-DOC-WORK-LIFECYCLE-V1` and `GW-DOC-LIFECYCLE-CONTEXT`; the schema catalog does not create a second artifact/stage DAG.
+Lifecycle prerequisite ordering and stage ownership remain governed solely by `GW-DOC-WORK-LIFECYCLE` and `GW-DOC-LIFECYCLE-CONTEXT`; the schema catalog does not create a second artifact/stage DAG.
 
 Templates guide content; they do not create a second definition of R1/R2/DESIGN/PLAN/R3 semantics. Stage templates must cite and conform to the canonical stage owner rather than restating those rules as an independent specification.
 
-Published schema identifiers are immutable semantic pins. A material change to a schema's template or structural validation semantics requires a new schema identifier; an existing published identifier must remain resolvable with its original meaning for previously authored WorkItems.
+Published schema identifiers are immutable semantic pins. A material change to a schema's template or structural validation semantics requires a new schema identifier; an existing published identifier must remain resolvable with its original meaning for previously authored WorkItems. Retained `change-v1`/`defect-v1`/`change-v2`/`defect-v2` completion and source records, including historical negative R1 outcomes, therefore remain parseable and retain their recorded meaning. That historical preservation never licenses a **new** Change/Defect negative terminal admission: the P3 human-led lifecycle owner rejects those prospective workflow actions without altering the published templates or past human consent.
 
 ### 6.1 Delivery schema v2 authority-hygiene correction
 
@@ -240,7 +240,7 @@ For every supported Markdown source:
 
 A fresh installation with no prior Order state registers valid discovered repository-local source WorkItems as source-backed IDEA/intake records. After a valid `work-request.md` is established, Order also inspects only that WorkItem's deterministic lifecycle-document paths from §9.
 
-A present deterministic lifecycle file is rediscovered as a **repository draft for its canonical role**. Rediscovery makes the Markdown visible/editable under the normal stage rules, but does not fabricate a Run, `STAGE_COMPLETED`, conformance result, lifecycle promotion, readiness verdict, Approval or execution history. The WorkItem therefore still enters at IDEA on a fresh runtime projection and must traverse/revalidate the governed lifecycle before any rediscovered draft can become current authority.
+A present deterministic lifecycle file is rediscovered as a **repository draft for its canonical role**. Rediscovery makes it visible under `GW-DOC-MARKDOWN-WORKBENCH` without fabricating lifecycle or Run history. The WorkItem still enters at IDEA on a fresh runtime projection and follows `GW-DOC-WORK-LIFECYCLE` before a rediscovered draft can become current authority.
 
 This is the portability boundary: cloning/configuring the project repository is sufficient to recover the durable Work request and deterministic lifecycle Markdown, while Order runtime state remains the sole owner of historical workflow/execution facts.
 
@@ -263,7 +263,7 @@ This bounded migration preserves history without retaining model-chosen/legacy p
 
 The WorkItem source participates in lifecycle freshness.
 
-A changed validated source snapshot after downstream artifacts or decisions exist must make affected downstream context stale and return through the existing lifecycle re-resolution mechanism instead of letting implementation continue under old intent.
+A changed validated source snapshot makes dependent material and any signed package stale. Phase consequences are owned by `GW-DOC-WORK-LIFECYCLE`: source reconciliation preserves the human-selected authoring phase; affected signed delivery pauses until the human directs correction and grants fresh approval.
 
 V1 does not ask deterministic code or an agent to decide that changed source bytes are "probably immaterial" to approved intent. Once the canonical P6 snapshot identity changes, source-backed conformance is stale.
 
@@ -296,8 +296,8 @@ The exact validated WorkItem source snapshot is a material root input to pre-sig
 
 If that source snapshot changes:
 
-- an active stage turn must not promote under the previous context identity;
-- previously passed affected stage conformance must become stale through the existing upstream-return mechanism;
+- an active assistance turn must not use the previous context identity productively;
+- affected prior conformance becomes stale while the human-selected phase is preserved under `GW-DOC-WORK-LIFECYCLE`;
 - a resumed provider session must re-resolve the current source/context before productive continuation;
 - downstream stages must not treat unchanged database projection fields as proof that the originating intent is unchanged.
 
@@ -309,7 +309,7 @@ An approval for a source-backed WorkItem must be bound to the exact source snaps
 
 After sign-off, the raw source body need not be injected into every builder/reviewer prompt when the signed requirements/design/plan provide sufficient execution context. However, execution validation must still prove that the approval remains bound to the current originating source before productive mutation or review proceeds.
 
-A material WorkItem source change after sign-off therefore makes the approval stale and routes the WorkItem back through the existing owning-stage freshness mechanism before another productive execution Run.
+A material WorkItem source change after sign-off therefore makes the approval stale. The signed owner pauses; a human Return under `GW-DOC-WORK-LIFECYCLE` selects any earlier authoring phase before another productive execution Run.
 
 The exact approval-material representation is P6-owned; this functional requirement does not require the source file to masquerade as a repository `ArtifactRef`.
 
@@ -317,7 +317,7 @@ The exact approval-material representation is P6-owned; this functional requirem
 
 Interactive human input remains non-canonical conversation unless it is adopted into a canonical source.
 
-For a source-backed WorkItem, when a human answer materially changes or clarifies the originating request/P2 intent that later stages would rely on, Order must not promote the work solely from the transient Run input. Before that clarification can become durable work intent, it must be represented in the WorkItem source or an appropriate project-owned authority source and pass normal reconciliation/freshness resolution.
+For a source-backed WorkItem, material intent becomes durable through explicit source Save or appropriate authority consent. `GW-DOC-MARKDOWN-WORKBENCH` owns its confirmation and `GW-DOC-CANONICAL-CONTRACTS` its write/custody guards. Material freshness is independent of human phase selection under `GW-DOC-WORK-LIFECYCLE`; neither transient chat nor source adoption chooses the next phase or starts AI assistance.
 
 Human input that supplies ephemeral evidence, answers an operational question, or selects among choices already authorized by current intent need not rewrite the WorkItem source merely because it occurred during an interactive Run.
 
@@ -385,7 +385,7 @@ This preserves restartability: after provider/session loss, Order must be able t
 
 **Required behavior:** the exact current WorkItem source snapshot participates in pre-signoff context/conformance identity independently of whether its full body is rendered into a particular later-stage prompt.
 
-**Acceptance criterion:** changing the source invalidates every affected prior conformance result and prevents an active/resumed stage Run from promoting under the old source identity.
+**Acceptance criterion:** changing the source invalidates affected prior conformance and prevents productive assistance under the old source identity; it does not select a phase.
 
 **Failure/negative behavior:** unchanged title/project/concern projection fields must not allow downstream stages to remain valid after the source narrative materially changes.
 
@@ -417,7 +417,7 @@ This preserves restartability: after provider/session loss, Order must be able t
 
 **Required behavior:** delivery-schema R2 artifacts must classify every material functional requirement against the existing canonical P3 authority set before downstream design may consume it. The admissible dispositions are `REFERENCE` when an existing canonical requirement applies unchanged, `DELTA` when the WorkItem changes an existing canonical concern, and `LOCAL` when the WorkItem legitimately owns a package-local functional requirement for which no canonical owner already exists.
 
-**Acceptance criterion:** every delivery-schema v2 R2 artifact contains a non-empty functional-authority disposition ledger with at least one material requirement row; every row uses exactly `REFERENCE`, `DELTA` or `LOCAL`; `REFERENCE` and `DELTA` name a canonical `GW-*` owner that resolves through the current project authority map; `REFERENCE` does not restate the referenced concern as a second normative copy, `DELTA` identifies the existing owner being changed, and `LOCAL` is independently reviewable as non-overlapping with existing canonical P3 authority. The pinned v2 structural validator and permanent WorkItem-hygiene sensor reject missing/empty/malformed ledgers and shadow `WF-FR-*` namespaces without reinterpreting historical v1 WorkItems.
+**Acceptance criterion:** every delivery-schema v2 R2 artifact contains a non-empty functional-authority disposition ledger with at least one material requirement row; every row uses exactly `REFERENCE`, `DELTA` or `LOCAL`; `REFERENCE` and `DELTA` name an exact project-declared canonical P3 AuthorityRef resolved through the current validated Project `[refs]` and selected P3 sources before new R2 ACCEPT or productive DESIGN context; `REFERENCE` does not restate the referenced concern as a second normative copy, `DELTA` identifies the existing owner being changed, and `LOCAL` is independently reviewable as non-overlapping with existing canonical P3 authority. The published v2 schema/template structural interpretation remains pinned; current R2 command/context admission enforces the complete nonempty ledger and resolved project-P3 ownership under `GW-DOC-CANONICAL-CONTRACTS` §11.1, including refusal of malformed material and shadow `WF-FR-*` references. Previously recorded v1/v2 artifacts and human decisions retain their original identities and historical interpretation.
 
 **Failure/negative behavior:** a WorkItem must not silently create a parallel permanent requirement namespace for behavior already owned by canonical P3, weaken a referenced higher obligation through a local restatement, or proceed to DESIGN with unresolved product/authority ownership.
 
@@ -493,7 +493,7 @@ The WorkItem header may offer **Edit title** without forcing the operator to loc
 - every other source byte remains unchanged;
 - the resulting source is parsed/read-back/hash-verified through the normal source-write boundary;
 - title change follows the existing source-change lifecycle reaction; it does not create a second title field/owner;
-- it is unavailable in `EXECUTION` and `COMPLETE`, matching direct source editing.
+- it is unavailable in `EXECUTION`, `AWAITING_ACCEPTANCE` and `COMPLETE`, matching direct source editing.
 
 ### 14.2 Remove from active work / restore
 
@@ -517,8 +517,7 @@ The marker owns only active-queue membership. It contains no title, lifecycle st
 
 Archive/restore:
 
-- is permitted only when no Run for the WorkItem is active;
-- is prohibited during `EXECUTION`;
+- follows the exact command-admission and settlement contract in `GW-DOC-CANONICAL-CONTRACTS` §34.3;
 - does not delete source/lifecycle Markdown, Runs, evidence, approvals or history;
 - does not change lifecycle stage/status/outcome;
 - does not change source/lifecycle artifact hashes;

@@ -144,7 +144,7 @@ order status
 order open
 ```
 
-`order open` prints a one-time local connect URL for the browser workbench.
+`order open` runs on the VM and, by default, starts a temporary HTTPS UAT gateway on its private IPv4 interfaces (using the existing daemon port, normally 7347), then prints the remote browser URL and certificate SHA-256 fingerprint. Keep that terminal open while using the UI; press Ctrl+C to close remote access. The gateway requires OpenSSL for a short-lived self-signed certificate. Verify its printed fingerprint before accepting the browser trust warning. The VM IP and port must be reachable from your browser machine; firewall, hypervisor NAT and cloud port-forwarding rules remain host responsibilities. Order does not expose the daemon itself or require a CLI on the browser computer. Use `order open --no-tunnel` to turn off the temporary gateway and print only the original localhost URL.
 
 To deliberately change the selected model or filesystem roots later:
 
@@ -217,18 +217,9 @@ The canonical design set begins at [docs/README.md](docs/README.md).
 
 ## Repository development
 
-The root project manifest owns the canonical verification gates:
+Repository work follows `GW-DOC-AGENT-OPERATING-RULES` ([agent instructions](AGENTS.md)), `GW-DOC-VALIDATION-STANDARD` and `GW-DOC-MINIMUM-CHANGE`.
 
-- `dependency-lock`
-- `typecheck`
-- `architecture`
-- `test`
-- `build`
-- `browser`
-
-The exact commands are defined in `pontivus-order.toml`.
-
-Browser/e2e certification requires the Playwright-owned Chromium build and a dedicated absolute `PONTIVUS_ORDER_TEST_STATE_ROOT`; development verification must never point browser tests at the operator daemon state root.
+`pontivus-order.toml` supplies the commands for delivery gates owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVERY`. `bun run check` runs formatting and lint checks.
 
 ## Contributing
 
