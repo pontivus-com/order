@@ -401,7 +401,12 @@ export const WorkItemWorkspace = ({
   });
   const runEventProofReady = runs.every((run, index) => {
     const query = runEventQueries[index];
-    return query !== undefined && query.isSuccess && query.isFetchedAfterMount && runEventHistoryIsContiguous(query.data, run.id);
+    return (
+      query !== undefined &&
+      query.isSuccess &&
+      query.isFetchedAfterMount &&
+      runEventHistoryIsContiguous(query.data, run.id)
+    );
   });
   const allRunEvents = runEventQueries.flatMap((query) => query.data ?? []);
   const currentRunningTasks = currentExecutionTasks.filter((task) => task.state === "RUNNING");
@@ -1728,10 +1733,12 @@ export const WorkItemWorkspace = ({
                   : r2PrerequisiteFailure !== null || authorityObservationFailed
                     ? {
                         status: "error" as const,
-                        title: r2PrerequisiteFailure !== null
-                          ? "Requirements authority prerequisite unresolved"
-                          : "Workflow authority observation unavailable",
-                        description: r2PrerequisiteFailure?.message ??
+                        title:
+                          r2PrerequisiteFailure !== null
+                            ? "Requirements authority prerequisite unresolved"
+                            : "Workflow authority observation unavailable",
+                        description:
+                          r2PrerequisiteFailure?.message ??
                           (authorityCurrentnessQuery.error instanceof Error
                             ? authorityCurrentnessQuery.error.message
                             : String(authorityCurrentnessQuery.error)),
