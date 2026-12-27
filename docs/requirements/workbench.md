@@ -388,7 +388,7 @@ Operational activity supplements this transcript; it does not replace it. Raw pr
 
 A proposal is owned by the Run that created it.
 
-A lifecycle-document proposal ordinarily targets only the lifecycle role owned by its Run's stage. The sole cross-stage exception is the finding-qualified R3 correction under `GW-DOC-WORK-LIFECYCLE` and `GW-DOC-CANONICAL-CONTRACTS` §11.2: one exact named upstream artifact, reviewed and explicitly consented to by the human, with no phase selection or new upstream decision.
+A lifecycle-document proposal ordinarily targets only the lifecycle role owned by its Run's stage. The sole cross-stage exception is the finding-qualified R3 correction under `GW-DOC-WORK-LIFECYCLE` and `GW-DOC-CANONICAL-CONTRACTS` §11.2: the operator explicitly selects **Request correction proposal** beside the exact typed R3 finding, rather than ordinary chat; the existing input carrier binds that request to the finding event without interpreting message wording. Only the named upstream artifact may then be proposed, reviewed and separately consented to by the human, with no phase selection or new upstream decision.
 
 Other cross-stage lifecycle proposals and adoption that skips a human lifecycle decision remain prohibited.
 
@@ -1420,7 +1420,7 @@ The detailed current-attention/recovery value remains owned by the primary mater
 
 ### GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY
 
-**Required behavior:** ordinary lifecycle proposals match the owning Run stage; the sole qualified R3 exception targets the exact upstream artifact named by a current typed finding, requires separate human consent and preserves R3 phase ownership. No proposal publication selects a human phase.
+**Required behavior:** ordinary lifecycle proposals match the owning Run stage; the sole R3 exception requires an explicit finding-bound proposal request distinct from ordinary discussion, targets its exact upstream artifact, requires separate human publication consent and preserves R3 phase ownership. No proposal publication selects a human phase.
 
 ### GW-FR-208-ACTIVE-RUN-AUTHORITY-EXCLUSION
 

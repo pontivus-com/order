@@ -20,7 +20,7 @@ Only GW-FR-207 requires a qualified P3 DELTA for the already-authorized R3 excep
 
 ## Expected corrected behavior
 
-An exact current R3 finding and later explicit human request admit a first precise upstream proposal, never a general cross-stage edit. Human Accept co-commits nonproductive consent and one recoverable adoption intent; the existing writer publishes the exact bytes and writes verified immutable producing-Run evidence. One transaction binds ADOPTED, ArtifactRef, receipt, conformance, dependency closure and R3 retirement. Repaired authority is receipt-specific; fresh R3 retains the original human phase epoch and cannot inherit old R3 PASS. Pending accepted R3 publication preserves AWAITING_SIGNOFF while real material drift refuses sign-off. AI never selects or vetoes a human phase.
+An exact current R3 finding and later explicit **Request correction proposal** action, bound to that finding's existing RunEvent id, admit the first upstream proposal; ordinary OPEN discussion never grants the exception. Human Accept co-commits nonproductive consent with its exact unnormalized justification text and one recoverable adoption intent; the existing writer publishes the exact bytes and writes verified immutable producing-Run evidence. One transaction persists missing exact material ArtifactRefs and their dependency edges with ADOPTED, the repaired output, receipt, conformance and R3 retirement, after read-only context preparation and immutable Order-source custody. Repaired authority is receipt-specific; fresh R3 retains the original human phase epoch and cannot inherit old R3 PASS. Pending accepted R3 publication preserves AWAITING_SIGNOFF while real material drift refuses sign-off. AI never selects or vetoes a human phase.
 
 ## Behavior that must remain unchanged
 
@@ -28,11 +28,11 @@ No R3-authored new requirement/design decisions, general upstream editing, autom
 
 ## Acceptance proving the original defect
 
-B01 first finding-qualified proposal from an explicit request; B02 exact nonproductive consent+intent with no provider turn; B03 one original postimage, physically verified same-Run evidence, ADOPTED/ArtifactRef/receipt/conformance/dependency settlement; B04 interruption/duplicate/lost-response settlement or proved conflict; B05 sequential/multi-owner repair and intervening Return select only current receipt/conformance; B06 fresh R3 retains original phase epoch, no upstream Run/inherited PASS; B07 pending accepted R3 publication preserves phase/recovery and changed authority refuses; B08 current committed PLAN/R3/source/material signs while stale/uncommitted refuses; B09 failed/blocked R3 exposes actual owner/diagnostic/action. Each requires independent behavioral proof, not a typecheck/build proxy.
+B01 exact finding-referenced request grants first tuple while ordinary discussion cannot; B02 nonproductive consent+intent preserves original exact justification without provider turn; B03 original postimage, physical same-Run evidence, persisted material refs/Order-source custody and atomic ADOPTED/ArtifactRef/receipt/conformance/dependency settlement; B04 restart/duplicate/lost-response reconstructs original justification and closes custody once; B05 sequential/multi-owner repair, rejected/revised historical proposals and intervening Return select only lawful current authority; B06 fresh R3 retains original phase epoch, no upstream Run/inherited PASS; B07 pending accepted R3 publication preserves phase/recovery and changed authority refuses; B08 current committed PLAN/R3/source/material signs while stale/uncommitted refuses; B09 failed/blocked R3 exposes actual owner/diagnostic/action. Each requires independent behavioral proof, not a typecheck/build proxy.
 
 ## Regression/preservation acceptance
 
-Ordinary R1/R2/DESIGN/PLAN authoring, same-stage proposal admission, GOVERNANCE adoption, Stage Save/historical recovery, signed execution, historical decisions, source identity and Workbench primitives remain unchanged. The sole DESIGN/PLAN traces B01–B09 to public behavior and valid verification.
+Ordinary R1/R2/DESIGN/PLAN authoring, same-stage proposal admission, GOVERNANCE adoption, Stage Save/historical recovery, signed execution, historical decisions, source identity and Workbench primitives remain unchanged. The sole DESIGN/PLAN traces B01–B09 to public behavior and independently valid, agent-permitted verification; historical provider evidence remains inspectable after rejection without restoring publication permission.
 
 ## Scope/exclusions
 
@@ -40,4 +40,4 @@ Change existing P3 proposal exception, P4 interaction consequences, P6 contracts
 
 ## Open product/authority questions
 
-**No new product/authority question.** The sole P3 DELTA is GW-FR-207. P6/P7 design decisions must be proved rather than inferred, and the lack of a manifest-declared executable behavioral verification gate is a sign-off blocker until governed resolution. The unavailable installation trace is incident evidence, not a design substitute.
+**No new product/authority question.** The sole P3 DELTA is GW-FR-207. P6/P7 design decisions must be proved rather than inferred. The previously declared joined behavioral gate conflicts with agent execution rules; a lawful criterion-specific verification allocation and actual test permission remain sign-off blockers, not implementation-agent choices. The unavailable installation trace is incident evidence, not a design substitute.

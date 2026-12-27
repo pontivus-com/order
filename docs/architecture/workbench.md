@@ -129,7 +129,11 @@ PROCESSING
 
 OPEN
   + requestEventId == null
-  -> accept one free-form continuation
+  -> accept ordinary free-form continuation
+
+OPEN / current R3 finding F
+  + explicit Request correction proposal, requestEventId == F.eventId
+  -> accept productive finding-bound input; admit only F's upstream proposal tuple
 
 REQUIRED_INPUT(Q)
   + requestEventId == Q
@@ -143,7 +147,7 @@ CLOSED
   -> reject
 ```
 
-Ordinary accepted `HUMAN_INPUT_RECEIVED` resolves the exact required request, or records OPEN continuation, before the next provider turn is scheduled. The coordinator-owned §11.2 repair-consent event instead names the exact proposal and is co-committed with its adoption intent; it answers no question and schedules no provider turn. All consumers use the P6 §10 classification.
+Ordinary accepted input resolves one exact required question or continues OPEN discussion. The existing Readiness finding presents **Request correction proposal**, submitting productive input referencing that current R3 `STAGE_OUTCOME_PROPOSED` event id; ordinary chat uses null and cannot admit upstream proposal output. Separate coordinator-owned §11.2 consent names the proposal and is co-committed with its adoption intent, answering no question and scheduling no provider turn. All consumers use the one P6 §10 event-kind/causal classification; feedback verifies lawful historical proposals without treating them as actionable heads.
 
 ### 4.5 Monotonic reached history
 
@@ -480,7 +484,7 @@ If cancellation wins the finalization race, the provider result cannot later pro
 
 ### 5.4 Human input
 
-`submitRunInput` handles ordinary productive STAGE input only; §11.2 repair Accept uses the existing guarded repair command and proposal-publication owner, never this input command.
+`submitRunInput` handles productive STAGE input, including the exact current R3 finding-referenced Request correction proposal; §11.2 repair Accept uses the separate guarded `submitReadinessRepair` command and proposal-publication owner, never this input command.
 
 Inside one transaction it:
 
