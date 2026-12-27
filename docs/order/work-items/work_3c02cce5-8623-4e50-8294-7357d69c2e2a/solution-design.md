@@ -1,12 +1,7 @@
 <!-- Order template: defect-design-v2; authority: GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-TECHNICAL-ARCHITECTURE-V2 -->
 # Solution design — readiness findings chat and complete closure
 
-Status: **design re-audited and completed against the working tree at
-`96b4e37a`.** This document is the solution design for the WorkItem
-`work_3c02cce5-8623-4e50-8294-7357d69c2e2a`. Section 3 is the authoritative
-blocker-closure contract: for every prior blocker it states what to deal with,
-how to deal with it, and the proof that closes it. It governs implementation; it
-does not by itself claim that any code, test or deployment blocker is closed.
+Status: **historical initial §11.2 solution at 96b4e37a**. This document records the original readiness-repair design and its initial blocker evidence. The demonstrated first-proposal, consent, Save, re-review and Approval handoff defects have a bounded corrective solution and implementation sequence in [readiness-approval-closure-solution-implementation.md](readiness-approval-closure-solution-implementation.md). The canonical P3/P6 owners remain normative; this historical design is not a competing current repair path.
 
 Authority: `GW-DOC-CANONICAL-CONTRACTS` §11.2 is the single owner. This design
 introduces no new `GW-*` identifier, no shadow specification, no parallel

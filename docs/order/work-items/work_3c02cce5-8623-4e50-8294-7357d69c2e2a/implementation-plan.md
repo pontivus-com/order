@@ -1,13 +1,7 @@
 <!-- Order template: defect-plan-v2; authority: GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-CANONICAL-CONTRACTS-V2, GW-DOC-SPECIFICATION-STANDARD-V2 -->
 # Implementation plan — Readiness findings chat and complete closure
 
-Status: **actionable task record**. No file is committed unless explicitly authorized.
-
-Authority: `solution-design.md` §3 is the single blocker-closure contract. For
-every task below it states what to deal with, how to deal with it, and the
-acceptance proof that closes it. These tasks are the executable allocation of
-those rows; do not broaden scope, create a second specification or claim a
-waived review PASS.
+Status: **historical initial §11.2 task allocation**. The original implementation evidence and blocker tasks remain recorded here. The current R3 repair/Approval closure defects and exact corrective allocation are specified in [readiness-approval-closure-solution-implementation.md](readiness-approval-closure-solution-implementation.md). This file does not authorize renewed execution or create a second current PLAN; implementation remains governed by canonical P3/P6 and the current WorkItem P7 authority.
 
 ## Decision record (resolves the chat ↔ exact-bytes gap)
 
