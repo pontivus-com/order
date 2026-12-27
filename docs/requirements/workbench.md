@@ -388,9 +388,9 @@ Operational activity supplements this transcript; it does not replace it. Raw pr
 
 A proposal is owned by the Run that created it.
 
-A lifecycle-document proposal may target only the lifecycle role owned by that Run's stage.
+A lifecycle-document proposal ordinarily targets only the lifecycle role owned by its Run's stage. The sole cross-stage exception is the finding-qualified R3 correction under `GW-DOC-WORK-LIFECYCLE` and `GW-DOC-CANONICAL-CONTRACTS` §11.2: one exact named upstream artifact, reviewed and explicitly consented to by the human, with no phase selection or new upstream decision.
 
-A Run must not use proposal adoption to skip lifecycle stages or rewrite an unrelated lifecycle stage.
+Other cross-stage lifecycle proposals and adoption that skips a human lifecycle decision remain prohibited.
 
 Non-lifecycle/project-authority proposal capability, where permitted by other canonical concerns, remains governed by that authority and must not be represented as a lifecycle-role shortcut.
 
@@ -412,7 +412,7 @@ A canonical Save is a workflow mutation.
 
 ### 7.2 Active-Run exclusion
 
-Order must not save source/lifecycle authority while a productive turn, unresolved question or durable effect owns mutation. At an admitted settled authoring turn, the operator may explicitly confirm exact source or editable-artifact Save under P6 §18, including the exact unaccepted draft discard if necessary. Show the source wording, hash-conflict and invalidation consequences in the existing editor/dialogue; refuse when identity is unproved. No other active-Run edit exception.
+Order must not use ordinary source/lifecycle Save while a productive turn, unresolved question or durable effect owns mutation. At an admitted settled authoring turn, explicit source or editable-artifact Save follows P6 §18, including exact unaccepted draft discard, hash-conflict and invalidation warnings. No other active-Run **Save** exception exists. The distinct §11.2 finding-qualified R3 proposal adoption is not editor Save: it uses explicit human consent, a single durable publication intent and exclusive effect custody, then retires the superseded R3 Run.
 
 This prevents a later-stage Run from remaining active against authority that has just been moved upstream.
 
@@ -1153,9 +1153,9 @@ The following are non-compliant:
 5. accepting an unbound free-form answer while one exact required input owns the Run;
 6. mutating workflow state during GET/read operations;
 7. returning an operation error while leaving an unreported lifecycle mutation behind;
-8. allowing a lifecycle proposal to target a different lifecycle stage than its owning Run;
+8. allowing a cross-stage lifecycle proposal except the exact human-consented R3 finding repair governed by `GW-DOC-CANONICAL-CONTRACTS` §11.2;
 9. treating proposal adoption as stage completion;
-10. saving authority while a WorkItem Run is active;
+10. saving authority through ordinary editor Save while a WorkItem Run has productive/undrained custody, or using the exact §11.2 R3 consent exception as a general editor Save permission;
 11. hiding current blockers because historical material is selected;
 12. offering Start while a canonical source blocker makes Start invalid;
 13. losing final persisted RunEvents because polling stopped at terminalization;
@@ -1420,7 +1420,7 @@ The detailed current-attention/recovery value remains owned by the primary mater
 
 ### GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY
 
-**Required behavior:** lifecycle proposal role matches the owning stage and adoption cannot skip lifecycle progression.
+**Required behavior:** ordinary lifecycle proposals match the owning Run stage; the sole qualified R3 exception targets the exact upstream artifact named by a current typed finding, requires separate human consent and preserves R3 phase ownership. No proposal publication selects a human phase.
 
 ### GW-FR-208-ACTIVE-RUN-AUTHORITY-EXCLUSION
 
@@ -1611,7 +1611,7 @@ The following scenarios define functional obligations. Verification is owned by 
 7. Stale Approval package inspection performs no hidden transition.
 8. Source diagnostic blocks Start before the operator invokes it.
 9. Editing upstream authority during an in-flight turn or unresolved effect cannot be saved; a settled exact authoring Save invalidates affected authority and follows its owner.
-10. A lifecycle proposal from R1 cannot target PLAN/R3; proposal adoption or conformance alone cannot skip the human phase decision.
+10. A lifecycle proposal from R1 cannot target PLAN/R3. R3 may propose only the exact §11.2 finding-qualified upstream correction; neither its adoption nor any other proposal/conformance selects a human phase.
 11. A blocked execution task is visible even when an older completed task was previously selected.
 12. Final Run completion/failure/conformance events remain visible after terminalization.
 13. The second pre-signoff attempt does not change the primary canvas width.

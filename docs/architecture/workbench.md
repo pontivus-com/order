@@ -85,7 +85,7 @@ GW-DOC-WORK-LIFECYCLE owns phase selection and edit/invalidation consequences; G
 
 ### 4.2 Derived STAGE Run interaction
 
-`src/core/lifecycle.ts` owns one browser-safe pure derivation from a canonical `Run` plus its ordered `RunEvent[]`.
+`src/core/stage-admission.ts` owns the browser-safe pure interaction derivation from one canonical `Run` and its ordered `RunEvent[]`. One acyclic pure classifier in `src/core/canonical.ts` identifies §11.2's exact paired consent from the ordered same-Run history; stage admission and provider-trigger readers consume it. A single-event tag-only trigger check cannot distinguish repair consent.
 
 Conceptually:
 
@@ -103,7 +103,7 @@ Derivation rules:
 
 - terminal Run status -> CLOSED;
 - `WAITING_FOR_INPUT` requires exactly one unresolved `HUMAN_INPUT_REQUESTED` and derives REQUIRED_INPUT with that exact event id;
-- an active STAGE Run whose latest accepted turn trigger (`STAGE_STARTED` or `HUMAN_INPUT_RECEIVED`) has no later complete provider-result batch derives PROCESSING;
+- an active STAGE Run whose latest **productive** turn trigger (`STAGE_STARTED` or ordinary `HUMAN_INPUT_RECEIVED`) has no later complete provider-result batch derives PROCESSING; the adjacent §11.2 repair-consent/adoption-intent pair is nonproductive and never creates a turn trigger;
 - an active STAGE Run whose latest turn has settled without required input/block/completion derives OPEN only with the substantive final-message evidence required by P6 §10, including a typed proposed outcome; control, diagnostic and partial events alone do not settle OPEN;
 - contradictory/malformed event history is invalid canonical state and fails closed rather than being prioritized heuristically.
 
@@ -143,7 +143,7 @@ CLOSED
   -> reject
 ```
 
-The accepted `HUMAN_INPUT_RECEIVED` event resolves the required request before the next provider turn is scheduled.
+Ordinary accepted `HUMAN_INPUT_RECEIVED` resolves the exact required request, or records OPEN continuation, before the next provider turn is scheduled. The coordinator-owned §11.2 repair-consent event instead names the exact proposal and is co-committed with its adoption intent; it answers no question and schedules no provider turn. All consumers use the P6 §10 classification.
 
 ### 4.5 Monotonic reached history
 
@@ -480,7 +480,7 @@ If cancellation wins the finalization race, the provider result cannot later pro
 
 ### 5.4 Human input
 
-`submitRunInput` no longer waits synchronously for the next OpenCode turn.
+`submitRunInput` handles ordinary productive STAGE input only; §11.2 repair Accept uses the existing guarded repair command and proposal-publication owner, never this input command.
 
 Inside one transaction it:
 
@@ -493,7 +493,7 @@ Inside one transaction it:
 
 It then schedules the provider turn asynchronously and immediately returns the accepted canonical `HUMAN_INPUT_RECEIVED` event.
 
-This makes PROCESSING an observable state rather than a long-pending HTTP mutation.
+This makes PROCESSING an observable state of an actual provider turn, not a long-pending HTTP mutation or an inferred consequence of repair consent.
 
 ### 5.5 Cancel
 
@@ -1892,7 +1892,7 @@ Unlisted transitions remain rejected.
 
 ### 14.2 Turn grammar
 
-The existing admission owner handles contradictory controlling events, duplicate input requests, empty provider batches, proposal/control coexistence, proposal role mismatch, unresolved-proposal duplication and exact required-input idempotence. A correction targets the actual affected admission behavior.
+The existing pure admission owner handles contradictory controlling events, duplicate input requests, empty batches, proposal/control coexistence, qualified §11.2 proposal-role applicability, supersession, and required-input idempotence. Repair consent is nonproductive across interaction, feedback, trigger and recovery consumers. A correction targets the actual affected admission behavior.
 
 ### 14.3 Concurrency
 

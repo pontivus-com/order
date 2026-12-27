@@ -6,21 +6,27 @@ The exact Approval error is emitted from src/daemon/approval-authority.ts:1168-1
 
 ## Proven root cause
 
-- F1: src/daemon/proposal-publication.ts admittedProposalTuples derives an upstream R3 tuple from admittedReadinessRepairProposal, which already requires an existing matching ARTIFACT_PROPOSAL_CREATED. First proposal cannot be offered.
-- F2: ReadinessWorkspace.tsx captures the RunEvent sequence before submitRunInput, then submits the old sequence to submitReadinessRepairUnlocked; submitRunInput also schedules an unwanted provider turn.
-- F3: readinessRepairIsAdmitted and repairReadinessArtifact require no active Run; ordinary stage-save.ts rejects active Runs and unresolved proposals. The current UI offers Accept only on active R3 Runs.
-- F4: stage-settlement.ts at AWAITING_SIGNOFF requires an existing Approval and a computable SignoffPackage, even though the pre-sign-off stage has neither when the package is stale.
-- F5: repair settlement does not write the corresponding ADOPTED proposal disposition. currentUnacceptedDraftHead requires a prior ARTIFACT_PROPOSAL_ADOPTION_REQUESTED for every ADOPTED disposition. The initial corrective design did not settle one lawful intent.
-- F6: coordinator.ts routes unresolved Stage Saves to ordinary recoverArtifactSaveUnlocked, which does not admit an R3 upstream document edit. proposal-publication.ts already owns one guarded, restartable proposal-adoption intent/writer. Reusing both for the same correction would be duplicate custody.
-- F7: the repaired upstream conformance must bind its own repair receipt/context; a first-matching unrelated repair event, old R3 result or unresolved accepted publication must not be mistaken for current package authority.
+Source-level findings at verified commit `57a627ddfd4ec021b2d958aacc492074d398b642` (not an installation-specific diagnosis):
+
+- **R01 — Circular first proposal:** `src/core/stage-admission.ts:admittedReadinessRepairProposal` requires an existing proposal, but `src/daemon/proposal-publication.ts:admittedProposalTuples` and `src/daemon/stage.ts` use it to authorize the first provider proposal.
+- **R02 — Wrong consent/input meaning:** `ui/src/ReadinessWorkspace.tsx:acceptRepair` submits `submitRunInput`, schedules an unwanted provider turn, then sends a stale sequence. `src/core/stage-admission.ts:unresolvedInputRequests`, `src/core/canonical.ts:isProviderTurnTrigger`, `src/daemon/run-history.ts:admittedProviderTurnTrigger`, `src/daemon/stage-feedback.ts:stageDecisionEvidence` and `src/core/workflow-observation.ts:deriveObservationCoherence` consume non-null input ids as productive questions/turns.
+- **R03 — Competing publication:** `src/daemon/stage-settlement.ts:submitReadinessRepairUnlocked` calls `src/daemon/artifact-commands.ts:repairReadinessArtifact` (active-Run exclusion and Stage Save). `src/daemon/proposal-publication.ts:adoptArtifactProposalUnlocked` owns the existing adoption writer but rejects R3 upstream roles.
+- **R04 — Incomplete intent/settlement:** current repair settlement lacks the original proposal ADOPTED disposition and its matching §11 durable intent, so it cannot recover as one legal publication.
+- **R05 — Evidence not physically held:** `src/core/stage-admission.ts:repairEvidenceForReceipt` constructs a nonempty EvidenceRef without a file; `src/daemon/stage-feedback.ts` compares metadata only. Existing `src/daemon/run-evidence.ts:writeRunEvidence/readEvidenceRef` and `src/shell/runtime.ts:writeRunEvidenceBytes` supply the correct physical custody.
+- **R06 — Incorrect repair authority precedence:** `repairedStageContextHash` selects a first repair hash, `src/daemon/authority.ts:repairCompletionForOwner` scans R3 Runs separately, and `humanAcceptedStageArtifact` accepts repaired bytes without matching physical conformance proof.
+- **R07 — Repair receipt displaces human R3 epoch:** `src/core/stage-admission.ts:stageRunBelongsToHumanDecision` and `src/daemon/stage.ts:stageStartEntry` use the latest WorkItemDecision even when it is a non-phase repair receipt. Fresh R3 can be refused.
+- **R08 — Repair observation mismatch:** `src/core/workflow-observation.ts:artifactHasCurrentStageConformance` expects the upstream owner's Run, but repair conformance lives on the R3 Run. `src/daemon/coordinator.ts` redundantly inspects repair receipt settlement.
+- **R09 — Approval classification:** `src/daemon/approval-authority.ts:computeSignoffPackage` reports missing/stale R3 before distinguishing unfinished accepted R3 publication; Readiness UI uses generic failed-review text.
+- **R10 — Inadequate criterion proof:** the signed task binds functional requirements only to `typecheck`/`build`; `pontivus-order.toml` has no behavioral gate, and existing tests do not cover the integrated R3 repair.
+- **R11 — P3 ownership contradiction:** Workbench §6.1/§20/`GW-FR-207` prohibit all cross-stage proposals while the lifecycle and P6 §11.2 authorize one qualified R3 correction.
 
 ## Producer→carrier→consumer path
 
-Typed R3 STAGE_OUTCOME_PROPOSED.returnTarget → explicit human proposal request → first matching upstream ARTIFACT_PROPOSAL_CREATED → exact human Accept recorded as HUMAN_INPUT_RECEIVED + co-committed ARTIFACT_PROPOSAL_ADOPTION_REQUESTED → existing proposal-content writer → ADOPTED disposition, new owning-stage ArtifactRef, READINESS_REPAIR_RECORDED, repair-bound owning-stage CONFORMANCE_PASSED/dependency edges → new reviewed R3 artifact → human Advance → verified current SignoffPackage → human sign-off.
+The affected existing chain is: exact R3 typed finding → explicit human proposal request → first eligible tuple → provider CREATED → exact draft-head review → nonproductive consent + one adoption intent → existing postimage writer → physical Run evidence → ADOPTED/ArtifactRef/repair receipt/conformance/dependencies/Run settlement → repaired-owner currentness → fresh R3 → independent human Advance → accepted R3 publication recovery → exact committed sign-off. `src/core/provider-contract.ts`, `src/daemon/stage-prompt.ts`, `src/daemon/run-history.ts`, `src/daemon/stage-feedback.ts`, `src/core/workflow-observation.ts` and `ui/src/WorkItemWorkspace.tsx` are material consumers, not replacement owners.
 
 ## Downstream effects/invariants
 
-One durable proposal intent and one writer; no Stage Save for new repairs, no fabricated human phase decision or model PASS. Changed upstream material invalidates the old R3 package; an explicit same-phase new R3 attempt is admitted without owning-stage provider rerun. Pending accepted R3 document publication in Approval is a recoverable effect, not necessarily genuine stale authority.
+One human phase owner, one adoption intent and physical writer, real original-R3-Run evidence, latest applicable owning-stage receipt with matching conformance/context/dependencies, and no resurrected old R3. Preserve ordinary authoring, Stage Save and historical encodings. No new repair state, second evidence model, nested mutation guard, upstream provider Run or synthesized phase/PASS.
 
 ## Governing authority
 
@@ -28,8 +34,9 @@ GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID; GW-DOC-WORK-LIFECYCLE; GW-DOC-LIFECYCLE-CONTE
 
 ## Unresolved facts
 
-The particular user's live RunEvent/persisted decision/file-hash trace is not available through this repository connection. It is incident-correlation evidence to inspect during verification, not an unmade design decision. The bounded source-level corrective behavior is fully specified downstream.
+The installation-specific SQLite/RunEvent/file-hash trace is unavailable, so these verified source defects are not proof of that installation's particular causal incident. Actual integration, evidence persistence, recovery and test results remain P8 proof, never inferred from this investigation.
 
 ## Verdict
 
-Demonstrated cross-owner implementation defects require one cohesive correction. No new P0–P5 architectural concern or alternate publication engine is justified.
+R01–R11 require coordinated corrections at existing P3/P4/P6 owners and a complete P7 forecast. No new P0/P1 rule, P2 product decision, lifecycle stage, ADR, publication engine or persisted evidence model is warranted; the current DESIGN/PLAN is not yet implementation-ready.
+

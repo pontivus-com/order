@@ -336,6 +336,13 @@ timeoutSeconds = 600
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = []
 
+[verification.r3-repair-behavior]
+argv = ["bun", "test", "tests/stage-readiness-repair.test.ts", "tests/stage-publication-recovery.test.ts", "tests/workflow-r3-signoff-return.test.ts", "tests/workflow-browser-journey.test.ts"]
+cwd = "."
+timeoutSeconds = 300
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
 [verification.typecheck]
 argv = ["bun", "run", "tsc", "--noEmit"]
 cwd = "."

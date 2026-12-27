@@ -3,57 +3,22 @@
 Copy this prompt into a fresh-context reviewer session. It is read-only and must not change files, commit, or run whole suites.
 
 ```text
-You are auditing an Order 0.6.0 feature for completeness and correctness. Work read-only in /home/vagrant/order on branch release/v0.6.0. Do not edit files, do not commit, do not push, and do not run whole test suites. Keep verification bounded.
+Independent read-only audit — Order 0.6.0 R3 repair / Approval closure
 
-Read these first:
-- AGENTS.md (authority resolution, documentation discipline, test/verification limits, single checkout)
-- pontivus-order.toml [refs]
-- docs/order/work-items/work_3c02cce5-8623-4e50-8294-7357d69c2e2a/implementation-plan.md
-- docs/order/work-items/work_3c02cce5-8623-4e50-8294-7357d69c2e2a/solution-design.md (§3 is the authoritative blocker-closure contract: what to deal with, how to deal with it, acceptance proof)
-- docs/order/work-items/work_3c02cce5-8623-4e50-8294-7357d69c2e2a/audit-prompt.md
-- docs/contracts/canonical-contracts.md §11.2, §12, §6, §21, §38
-- docs/requirements/work-lifecycle.md, lifecycle-context.md, markdown-workbench.md, workbench.md
-- docs/architecture/technical-architecture.md and workbench-theme.md
+Repository: pontivus-com/order, branch release/v0.6.0. Pin the ACTUAL branch HEAD; do not assume the prior 57a627dd baseline remains current. Audit only the published candidate tree/diff after the coordinated documentation commit. Do not edit, commit, push, modify tests, create a checkout, or invent PASS. Avoid whole suites.
 
-Audit the actual working-tree diff (git status, git diff) against the committed baseline 96b4e37a. Answer these questions with exact file:line evidence:
+Resolve AGENTS.md and pontivus-order.toml [refs]. Read all five WorkItem documents at docs/order/work-items/work_3c02cce5-8623-4e50-8294-7357d69c2e2a/, including the current research/requirements/design/plan; read P0–P8 Functional Pyramid, lifecycle/context, P3 Workbench, P4 workbench/technical architecture, P6 §§6,9–12,17–18,21,25,31,37–40, validation, specification and minimum change. Read the actual source producers and *all* material consumers, not only the listed forecast. Current WorkItem readiness-review.md is an uncompleted review template, not evidence of PASS.
 
-1. Canonical authority:
-   - Is GW-DOC-CANONICAL-CONTRACTS §11.2 the single owner of readiness repair, with only local consequences in other documents citing it?
-   - Is there any shadow specification, new canonical identifier, waived review PASS, or silent allowance of provider-only consent?
-   - Are the receipt fields (proposalEventId, consentEventId), chat-consent semantics, and "no owning-stage rerun" rule consistent across all docs and code?
+Verify independently, with exact path:line evidence:
+1. P3/P4/P6 ownership: only GW-FR-207 qualified DELTA, same-stage normal proposals unchanged; R3 finding-qualified exception does not grant new upstream decisions, phase selection or direct editing.
+2. First proposal: typed RETURN_TO_* finding and later explicit human request give the first upstream tuple without circular CREATED dependency. Prompt, schema, parser, admission and applicability are one exact tuple/head.
+3. Event grammar: one nonproductive repair HUMAN_INPUT_RECEIVED paired with the same-Run intent; inspect every required-input, interaction, provider-turn, historical feedback and recovery consumer. No provider turn, automatic phase or replayable productive input. Retained historical data unchanged.
+4. Publication: one existing WorkItem/path guard, one adoption intent and original postimage writer, no nested locks, redundant Stage Save or second recovery model. Audit C0–C8 including physical writes, lost HTTP response, conflict and old history.
+5. Evidence custody: physical original UTF-8 postimage in producing R3 Run evidence directory under deterministic proposal/consent locator, exact SHA/mediaType, immutable write/readback, restart and missing/corrupt refusal. Metadata-only reference is insufficient.
+6. Authority: latest applicable owning-stage human receipt, matching repair CONFORMANCE_PASSED by receipt, owner, Run, artifact, postimage/context, physical evidence and material dependency closure; sequential repairs, multiple owners, intervening Return, historical provider events and drift cannot substitute.
+7. R3/Approval: repair receipt does not displace human R3 phase-selection epoch; fresh explicit R3 from terminal predecessor. Human Advance without model PASS; accepted R3 document publication in AWAITING_SIGNOFF pending rather than automatically stale; GET nonmutating; exact committed package only signs.
+8. P7/P8: one valid order-tasks block, correct complete scope/changeSurface/concernIds, no obsolete path. The project-declared r3-repair-behavior gate is real and narrowly targets the four named public tests. Independently inspect actual V01–V12 literal-oracle coverage and user test-edit permission, not just mechanical gate membership or green typecheck/build. Check verification command bounds without assuming tests ran.
+9. Semantic DRY and minimum change: no duplicate rule, store, DTO, framework, shadow spec, alternative writer, UI admission or unrelated change. Inspect actual changed canonical documents and pontivus-order.toml together; old contradictory text must be gone.
 
-2. Code correctness and integration:
-   - Does src/core/contracts.ts define ReadinessRepairCommand and READINESS_REPAIR_RECORDED consistently with §11.2?
-   - Does readinessRepairIsAdmitted bind exact advisory target, proposal tuple, following HUMAN_INPUT_RECEIVED consent, no active Run/Save/publication, upstream owner, pre-signoff stage, and package hash at signoff?
-   - Does POST /api/work-items/:id/readiness-repair exist in src/daemon/server.ts with guarded receipt custody?
-   - Does submitReadinessRepairUnlocked verify guard fields and package hash, call repairReadinessArtifact, append the receipt, emit repair-bound CONFORMANCE_PASSED, store dependency edges, and avoid editing any Approval or historical ArtifactRef?
-   - Is humanAcceptedStageArtifact wired to readinessRepairReceiptArtifact with last-receipt-wins and current-byte proof?
-   - Does stage-feedback / provider admission admit exactly one repair proposal for the finding-named artifact and no general upstream proposal path?
-
-3. UI and theming compliance:
-   - Is the Readiness findings surface read-only, with the existing ActivityComposer used for chat and the exact proposal presented for review before consent?
-   - Are there no raw textarea/repair form/panel, no new primitive, no local CSS/color, and no second theme state?
-   - Are labels, name, aria-live status, focus-visible, hover, keyboard submit, reduced-motion, and dialog focus handled by approved primitives?
-
-4. Separation of concerns / DRY:
-   - Name every pure decision owner, daemon orchestration owner, shell effect owner, and UI presentation owner.
-   - Identify duplicated predicates, duplicated extraction, or business logic in the browser.
-   - Identify any new module/service/DTO/parallel representation that violates minimum change.
-
-5. Verification evidence:
-   - Run only: bun run format:check; bun run lint; bunx tsc --noEmit; bun test tests/stage-readiness-repair.test.ts.
-   - Report exact results. Do not run whole suites or create tests.
-   - Check that the test is bounded (<=150 lines, <=25 lines/function, <=2 helpers, literal oracle) and covers proposal+consent admission and refusals.
-
-6. End-to-end closure:
-   - Trace one flow from R3 typed finding -> chat reply -> exact proposal presented -> human consent -> repair command -> new ArtifactRef -> receipt -> repair conformance -> dependency rebind -> signoff-package HTTP 200.
-   - State explicitly which steps are proven by code, which by test, and which are unverified.
-   - Evaluate every B-row in solution-design.md §3 against its stated Acceptance proof; a row without that proof is not closed.
-   - Check whether the daemon is deployed with these changes (installed app sources, UI rebuild, health) and whether the target WorkItem signoff-package still returns 200.
-
-Output:
-- A table of PASS / FAIL / UNVERIFIED findings with file:line evidence.
-- A list of blockers that prevent calling the feature complete.
-- A short verdict: complete and correct / complete but unverified / incomplete.
-Do not propose edits; this is an audit only.
+Report PASS/FAIL/UNVERIFIED for each with path:line evidence, complete cross-owner omission/duplication findings, actual executed gate evidence (or NOT RUN), manifest/test permission and remaining blockers. Challenge the DESIGN and PLAN against all P0–P8 layers. Do not claim independent approval without an actual independent reviewer or R3 human decision. If any material uncertainty remains: NOT IMPLEMENTATION DESIGN READY with exact defective owner.
 ```

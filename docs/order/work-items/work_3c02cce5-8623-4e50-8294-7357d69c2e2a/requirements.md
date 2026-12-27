@@ -2,7 +2,7 @@
 
 ## Proven defect/root cause
 
-The seven source-level findings in research.md establish incompatible first-proposal, consent, publication, recovery, R3 re-entry and Approval currentness behavior. An installation-specific RunEvent root cause has not been asserted without its records.
+Research R01–R11 demonstrates source-level defects in first-proposal admission, input/consent, publication/evidence, repair authority, R3 epoch, observation, Approval and acceptance proof. The installation-specific error cause is not proven without live RunEvents/filesystem evidence.
 
 ## Functional authority disposition ledger
 
@@ -10,17 +10,17 @@ The seven source-level findings in research.md establish incompatible first-prop
 |---|---|---|
 | Human phase selection and independent final sign-off | REFERENCE | GW-DOC-WORK-LIFECYCLE |
 | Exact human input and consent ownership | REFERENCE | GW-FR-204-EXACT-HUMAN-INPUT-OWNERSHIP |
-| One current governed proposal and publication owner | REFERENCE | GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY |
+| Exact R3 cross-stage proposal exception; ordinary ownership unchanged | DELTA | GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY |
 | R3 findings and human-owned upstream correction/Return | REFERENCE | GW-FR-211-READINESS-RETURN-CONTINUITY |
 | Approval currentness and observational purity | REFERENCE | GW-FR-212-APPROVAL-PURITY-AND-CURRENTNESS |
 | Readiness Review findings/diagnostics hierarchy | REFERENCE | GW-FR-221-READINESS-REVIEW-HIERARCHY |
 | Approval Review meaning and exact sign-off | REFERENCE | GW-FR-222-APPROVAL-REVIEW-HIERARCHY |
 
-P3 is unchanged; the one exact repair protocol belongs to GW-DOC-CANONICAL-CONTRACTS §11.2 at P6.
+Only GW-FR-207 requires a qualified P3 DELTA for the already-authorized R3 exception; other referenced P3 requirements remain unchanged. P6 §11.2 alone owns consent, evidence, publication and recovery mechanics.
 
 ## Expected corrected behavior
 
-A current typed R3 finding identifies its exact upstream owner, artifact and bytes. A later human request can receive a first precise proposal; no proposal already needs to exist. Human Accept confirms that exact postimage and submits one recoverable publication without another provider turn; Reject/chat writes nothing. The corrected owning-stage artifact is current without its own provider rerun, and affected old R3 evidence becomes stale. A fresh same-phase review is available, but AI PASS is not mandatory for human Advance. Approval preserves the selected phase during unfinished accepted R3 document publication, exposes exact recovery, and signs only a verified committed current package.
+An exact current R3 finding and later explicit human request admit a first precise upstream proposal, never a general cross-stage edit. Human Accept co-commits nonproductive consent and one recoverable adoption intent; the existing writer publishes the exact bytes and writes verified immutable producing-Run evidence. One transaction binds ADOPTED, ArtifactRef, receipt, conformance, dependency closure and R3 retirement. Repaired authority is receipt-specific; fresh R3 retains the original human phase epoch and cannot inherit old R3 PASS. Pending accepted R3 publication preserves AWAITING_SIGNOFF while real material drift refuses sign-off. AI never selects or vetoes a human phase.
 
 ## Behavior that must remain unchanged
 
@@ -28,16 +28,16 @@ No R3-authored new requirement/design decisions, general upstream editing, autom
 
 ## Acceptance proving the original defect
 
-B01 first exact upstream proposal from a typed finding; B02 valid consent with one intent and no provider turn; B03 one ADOPTED disposition/new ArtifactRef/repair receipt and repaired-owner conformance; B04 every interruption recovers or exposes proved conflict; B05 fresh R3 correctly consumes repaired context without inherited PASS; B06 pending accepted R3 publication preserved in Approval; B07 exact signed package succeeds while genuine drift refuses; B08 actual failure/owner/action visible in Readiness UI.
+B01 first finding-qualified proposal from an explicit request; B02 exact nonproductive consent+intent with no provider turn; B03 one original postimage, physically verified same-Run evidence, ADOPTED/ArtifactRef/receipt/conformance/dependency settlement; B04 interruption/duplicate/lost-response settlement or proved conflict; B05 sequential/multi-owner repair and intervening Return select only current receipt/conformance; B06 fresh R3 retains original phase epoch, no upstream Run/inherited PASS; B07 pending accepted R3 publication preserves phase/recovery and changed authority refuses; B08 current committed PLAN/R3/source/material signs while stale/uncommitted refuses; B09 failed/blocked R3 exposes actual owner/diagnostic/action. Each requires independent behavioral proof, not a typecheck/build proxy.
 
 ## Regression/preservation acceptance
 
-Ordinary R1/R2/DESIGN/PLAN authoring, same-stage proposals, GOVERNANCE adoption, stage Save, signed execution, historical decision interpretation, exact user source identity and current UI primitives remain unchanged. Verification maps B01–B08 to existing named test/public boundaries in solution-design.md.
+Ordinary R1/R2/DESIGN/PLAN authoring, same-stage proposal admission, GOVERNANCE adoption, Stage Save/historical recovery, signed execution, historical decisions, source identity and Workbench primitives remain unchanged. The sole DESIGN/PLAN traces B01–B09 to public behavior and valid verification.
 
 ## Scope/exclusions
 
-Change existing core admission/contract, daemon proposal writer and settlement, R3 Run/authority, Approval currentness and Readiness/Approval UI. No new stage, generic repair agent, alternate state/writer, unrelated authoring feature or structural test framework.
+Change existing P3 proposal exception, P4 interaction consequences, P6 contracts, pure core admission/Run epoch/currentness, daemon publication/evidence/receipt recovery, Approval and Workbench presentation. No stage, generic repair agent, alternate state/writer, migration, unrelated authoring feature or new test framework.
 
 ## Open product/authority questions
 
-**None.** P3 behaviors are references to existing canonical owners; the precise P6 consent/publication semantics are decided in the owning canonical contract. The inaccessible installation RunEvent trace is evidence, not an implementation-team choice.
+**No new product/authority question.** The sole P3 DELTA is GW-FR-207. P6/P7 design decisions must be proved rather than inferred, and the lack of a manifest-declared executable behavioral verification gate is a sign-off blocker until governed resolution. The unavailable installation trace is incident evidence, not a design substitute.
