@@ -37,7 +37,7 @@ The P7 signed proof mechanism is the existing `pontivus-order.toml [verification
 | `r3-rp-recovery` — `R3-RP-RECOVERY` | `tests/stage-publication-recovery.test.ts` — proposed, not present | C0–C4 interruption, already-written postimage/evidence, lost response and duplicate return preserve original intent/text/receipt once; changed source/mode/identity refuses, and ordinary same-stage/GOVERNANCE publication plus historical Stage Save remain lawful (V05/V06/V12). |
 | `r3-rp-review` — `R3-RP-REVIEW` | `tests/workflow-r3-signoff-return.test.ts` — proposed, not present | Readiness reached history and exact typed upstream owner/reason survive lawful Return and repeated repair; only the latest applicable owner/conformance/evidence wins. Original R3 human epoch admits fresh independent review and Advance without inherited model PASS (V07/V08). |
 | `r3-rp-approval` — `R3-RP-APPROVAL` | `tests/workflow-r3-signoff-return.test.ts` — proposed, not present | Pending accepted R3 publication retains phase and blocks sign-off; only the exact recovered, current committed package signs, while material drift/uncommitted PLAN/R3/source refuses without GET mutation. Successful sign-off preserves the original signed task identities and lawful EXECUTION admission, without fabricating task progress or altering existing execution authority (V09/V10/V12). |
-| `r3-rp-readiness-ui` — `R3-RP-READINESS-UI` | `tests/workflow-r3-repair-review.test.ts` — **proposed new public UI boundary**, not present | Readiness shows current verdict/finding/package over ordinary Run history, but actual required input takes attention precedence; exposes the exact finding-specific Request correction proposal without ordinary-discussion mutation and shows classified blocked/failed diagnostic with admissible action (V01/V11). |
+| `r3-rp-readiness-ui` — `R3-RP-READINESS-UI` | `tests/workflow-r3-repair-review.test.ts` — **proposed new public UI boundary**, not present | Readiness prioritizes required input, then the current verdict, finding and package over Run history. Ordinary discussion cannot grant the finding-specific **Request correction proposal** action’s authority. Once the proposal is visible, click **Accept** once. Observe exactly one `POST /api/work-items/:id/readiness-repair` for that proposal and zero `POST /api/runs/:runId/input` requests through settlement. Verify one matching consent/intent pair and receipt with the exact rationale, no additional provider turn and no Stage Save. Failed or blocked review shows the classified diagnostic and admissible action (V01/V03/V11). |
 | `r3-rp-approval-ui` — `R3-RP-APPROVAL-UI` | Same proposed new UI file, not present | Approval shows exact package meaning/scope and adjacent sign-off, never treats pending/changed material as current or authorizes an unreviewed package (V09/V10). |
 
 These are **nine distinct invocations**, not nine implementation tasks; they bind the six existing P3 acceptanceRefs as the sole `criterionProofs` in §5. Each gate must produce a genuine `GATE_PASSED` on the current reviewer Run at V3 and be independently judged sufficient at V4; no `typecheck`/`build` event replaces a behavioral oracle. One existing `LC-P04` test is a regression proof, not a claim about new repair behavior. The current `tests/stage-readiness-repair.test.ts` (145 physical lines), publication recovery (103) and R3 sign-off Return (107) must satisfy `GW-DOC-VALIDATION-STANDARD` §6.1 **by replacing obsolete content or adding only distinct permitted cases**, never append past 150 lines or move bodies into a harness to evade that limit. The new UI file must stay within 150 lines and reuse existing true external-boundary fixture facilities without duplicating business logic. The existing browser-journey regressions remain unchanged; their source may be imported for fixture reuse but a name-filtered gate may not execute those unrelated test identities.
@@ -139,7 +139,8 @@ This remains the one cumulative task. Its nine distinct, exact-name gate identit
           "acceptanceRef": "GW-FR-204-EXACT-HUMAN-INPUT-OWNERSHIP",
           "targets": [
             { "kind": "GATE", "id": "r3-rp-input" },
-            { "kind": "GATE", "id": "r3-rp-consent" }
+            { "kind": "GATE", "id": "r3-rp-consent" },
+            { "kind": "GATE", "id": "r3-rp-readiness-ui" }
           ]
         },
         {
@@ -147,6 +148,7 @@ This remains the one cumulative task. Its nine distinct, exact-name gate identit
           "targets": [
             { "kind": "GATE", "id": "r3-rp-proposal" },
             { "kind": "GATE", "id": "r3-rp-consent" },
+            { "kind": "GATE", "id": "r3-rp-readiness-ui" },
             { "kind": "GATE", "id": "r3-rp-settlement" }
           ]
         },
