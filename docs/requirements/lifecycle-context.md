@@ -362,7 +362,7 @@ Depending on the work, Design may create or amend applicable P4, P5, and P6 auth
 
 **Must not decide:**
 
-- replacement requirements/design/plan on behalf of the owning stage. R3 may emit one exact UTF-8 repair proposal for the artifact named by its typed finding; only the human chat reply confirming that exact proposal authorizes the immutable receipt and new-ArtifactRef owner in `GW-DOC-CANONICAL-CONTRACTS` §11.2. A provider assertion alone is never consent and no owning-stage Run rerun is implied.
+- replacement requirements/design/plan on behalf of the owning stage. R3 may emit one exact UTF-8 repair proposal for the artifact named by its typed finding; only the human's explicit acceptance of the exact reviewed proposal under `GW-DOC-CANONICAL-CONTRACTS` §11.2 authorizes its publication and repair receipt. Ordinary chat replies and provider assertions are not publication consent; no owning-stage Run rerun is implied.
 
 **Produces:** an advisory assessment with evidence and, under §11.2, the human repair receipt bound to the repaired owning-stage ArtifactRef and postimage hash. Historical typed verdicts remain assessment data; `GW-DOC-WORK-LIFECYCLE` owns the human readiness decision.
 
