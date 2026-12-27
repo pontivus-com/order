@@ -177,7 +177,7 @@ Human readiness actions:
 - `READY_FOR_SIGNOFF`;
 - explicit Return to an earlier reached authoring phase;
 - request revision of the readiness document through the established stage dialogue;
-- an explicit human readiness-repair decision supplying one exact UTF-8 postimage for the exact upstream artifact named by a typed R3 finding, under `GW-DOC-CANONICAL-CONTRACTS` §11.2. It registers a new owning-stage ArtifactRef and recomputes the sign-off package hash without an owning-stage provider rerun; it is not authority to author replacement requirements, design or plan, and a provider assertion is never consent.
+- an explicit human readiness-repair decision supplying one exact UTF-8 postimage for the exact upstream artifact named by a typed R3 finding under `GW-DOC-CANONICAL-CONTRACTS` §11.2. It creates a new owning-stage ArtifactRef without an owning-stage provider rerun; changed material invalidates the former R3 review, and a new sign-off package exists only from subsequently accepted current reviewed R3 material. R3 does not author replacement requirements, design or plan, and provider assertion alone is never human consent.
 
 Historical readiness verdicts remain evidence. The human's selected action owns progression. R3 does not author replacement requirement/design/plan; the §11.2 repair applies only the exact human-confirmed repair proposal for the named artifact, and no review PASS, independent validation or final sign-off is waived.
 
@@ -255,7 +255,7 @@ The following table is exhaustive for phase changes. Preapproval human commands 
 | DESIGN | human accepts reviewed material and `ACCEPTED` | PLAN / ACTIVE |
 | PLAN | human accepts reviewed material and `ACCEPTED` | R3 / ACTIVE |
 | R3 | human selects `READY_FOR_SIGNOFF` for reviewed readiness | AWAITING_SIGNOFF / ACTIVE |
-| R3 | explicit human readiness-repair decision for the exact artifact named by a typed R3 finding (`GW-DOC-CANONICAL-CONTRACTS` §11.2) | remain R3 / ACTIVE; new owning-stage ArtifactRef, appended repair receipt and recomputed package hash; no owning-stage Run |
+| R3 | explicit human readiness-repair decision for the exact artifact named by a typed R3 finding (`GW-DOC-CANONICAL-CONTRACTS` §11.2) | remain R3 / ACTIVE; new owning-stage ArtifactRef and repair receipt, prior R3 material invalidated; no owning-stage Run or phase selection |
 | R1/R2/DESIGN/PLAN/R3 or AWAITING_SIGNOFF | explicit human Return to an earlier reached owner | selected owner / ACTIVE; affected proof invalidated |
 | any pre-signoff stage or AWAITING_SIGNOFF | source/artifact Save, reconciliation, publication or authority drift | preserve selected phase; update bytes/identity and invalidate affected proof |
 | AWAITING_SIGNOFF | inspect/read current or stale package | no transition |
