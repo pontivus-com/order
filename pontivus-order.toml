@@ -336,6 +336,69 @@ timeoutSeconds = 600
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = []
 
+[verification.r3-rp-input]
+argv = ["bun", "test", "./tests/stage-command-input.test.ts", "--test-name-pattern", "^LC-P04 input binds OPEN or the exact required question$"]
+cwd = "."
+timeoutSeconds = 30
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r3-rp-proposal]
+argv = ["bun", "test", "./tests/stage-readiness-repair.test.ts", "--test-name-pattern", "^R3-RP-PROPOSAL$"]
+cwd = "."
+timeoutSeconds = 20
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r3-rp-consent]
+argv = ["bun", "test", "./tests/stage-readiness-repair.test.ts", "--test-name-pattern", "^R3-RP-CONSENT$"]
+cwd = "."
+timeoutSeconds = 20
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r3-rp-settlement]
+argv = ["bun", "test", "./tests/stage-publication-recovery.test.ts", "--test-name-pattern", "^R3-RP-SETTLEMENT$"]
+cwd = "."
+timeoutSeconds = 30
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r3-rp-recovery]
+argv = ["bun", "test", "./tests/stage-publication-recovery.test.ts", "--test-name-pattern", "^R3-RP-RECOVERY$"]
+cwd = "."
+timeoutSeconds = 30
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r3-rp-review]
+argv = ["bun", "test", "./tests/workflow-r3-signoff-return.test.ts", "--test-name-pattern", "^R3-RP-REVIEW$"]
+cwd = "."
+timeoutSeconds = 35
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r3-rp-approval]
+argv = ["bun", "test", "./tests/workflow-r3-signoff-return.test.ts", "--test-name-pattern", "^R3-RP-APPROVAL$"]
+cwd = "."
+timeoutSeconds = 35
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r3-rp-readiness-ui]
+argv = ["bun", "test", "./tests/workflow-r3-repair-review.test.ts", "--test-name-pattern", "^R3-RP-READINESS-UI$"]
+cwd = "."
+timeoutSeconds = 30
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r3-rp-approval-ui]
+argv = ["bun", "test", "./tests/workflow-r3-repair-review.test.ts", "--test-name-pattern", "^R3-RP-APPROVAL-UI$"]
+cwd = "."
+timeoutSeconds = 30
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
 [verification.typecheck]
 argv = ["bun", "run", "tsc", "--noEmit"]
 cwd = "."

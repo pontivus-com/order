@@ -38,5 +38,5 @@ The installation-specific SQLite/RunEvent/file-hash trace is unavailable, so the
 
 ## Verdict
 
-R01–R11 require coordinated corrections at the existing P3/P4/P6 owners and P7 forecast. The joined behavioral gate must not be treated as an authorized signed proof; absent lawful, independently adequate criterion targets, readiness remains blocked. No new P0/P1 rule, P2 product decision, lifecycle stage, ADR, publication engine or persisted evidence model is warranted; the current DESIGN/PLAN is not yet implementation-ready.
+R01–R11 require coordinated corrections at the existing P3/P4/P6 owners and P7 forecast. The joined behavioral gate remains retired; the subsequent exact-identity P7 gate declarations and criterion bindings are proposed proof contracts, not executed tests. Eight named repair tests, user test-edit permission and independent oracle/resource qualification are absent, so readiness remains unestablished. No new P0/P1 rule, P2 product decision, lifecycle stage, ADR, publication engine or persisted evidence model is warranted.
 

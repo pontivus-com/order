@@ -40,4 +40,4 @@ Change existing P3 proposal exception, P4 interaction consequences, P6 contracts
 
 ## Open product/authority questions
 
-**No new product/authority question.** The sole P3 DELTA is GW-FR-207. P6/P7 design decisions must be proved rather than inferred. The previously declared joined behavioral gate conflicts with agent execution rules; a lawful criterion-specific verification allocation and actual test permission remain sign-off blockers, not implementation-agent choices. The unavailable installation trace is incident evidence, not a design substitute.
+**No new product/authority question.** The sole P3 DELTA is GW-FR-207. P6/P7 execution proof remains a distinct obligation: the retired joined gate has been replaced by nine declared, individually named criterion-specific gates, but eight prospective test identities are not yet authored or authorized. Their independent literal oracles, runtime bounds and reviewer sufficiency must be established before native sign-off; declaration alone is not proof. The unavailable installation trace is incident evidence, not a design substitute.
