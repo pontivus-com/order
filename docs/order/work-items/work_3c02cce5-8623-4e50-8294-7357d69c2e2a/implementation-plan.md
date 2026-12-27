@@ -10,6 +10,19 @@ The R3 proposal, human consent, physical writer/evidence, single transaction, re
 
 **Source forecast:** 19 existing production files in the proposed task scope, including `src/daemon/server.ts`, `src/installer/legacy-conversion.ts` and `ui/src/WorkItemContext.tsx`. The necessary **editable test forecast** is the three existing repair/recovery/sign-off test files and one new, single-purpose Readiness/Approval UI test file `tests/workflow-r3-repair-review.test.ts`; the previously listed `tests/workflow-browser-journey.test.ts` remains unchanged baseline regression evidence, and `tests/stage-command-input.test.ts` already contains the exact `LC-P04` input oracle and is likewise unchanged. None may be edited without a current user prompt naming the exact file and behavior. Reuse existing `src/daemon/run-evidence.ts`, `src/shell/runtime.ts` and `src/core/provider-contract.ts` without speculative edits. Current P3/P4/P6/WorkItem and project verification manifest amendments are **pre-signoff authority changes**, not an implementation worker's mutable signed scope. Any newly demonstrated semantic owner, public contract or additional source requiring authority change returns to DESIGN/PLAN before continuation; only the canonically permitted same-layer minimum physical decomposition variance remains available.
 
+### Delegation within R3-REPAIR-CLOSURE
+
+Under `GW-DOC-AGENT-OPERATING-RULES` and `GW-DOC-PUBLIC-REPOSITORY-DELIVERY` §2, the parent pins the authorized `release/v0.6.0` HEAD and grants two persistent specialists exclusive paths in the existing checkout. Both edit in place. Use only the paths listed in §5, subject to §3 test authorization.
+
+| Specialist | Production paths within §5 | Test files within §5 |
+|---|---|---|
+| A — admission, history and Workbench | All scoped core, installer and UI files plus daemon `stage.ts`, `stage-prompt.ts`, `run-history.ts` and `stage-feedback.ts` | `stage-readiness-repair.test.ts`, `workflow-r3-repair-review.test.ts` |
+| B — publication, recovery and authority | All remaining scoped daemon files, including `coordinator.ts` | `stage-publication-recovery.test.ts`, `workflow-r3-signoff-return.test.ts` |
+
+The read-only scheduling sub-agent tracks §2 dependencies, checkpoints and the shared §3 verification budget. It dispatches work by step, path grant and relevant authority references. Specialists resolve their required authorities and proceed autonomously on disjoint work within each step. A supplies B with the admission and consent signatures in I1–I2. B supplies A with the settlement evidence and Approval outcomes needed in I4–I5. Share changed symbols and blockers as soon as they affect the other specialist. At checkpoints report only changed paths, evidence references and unresolved issues.
+
+The scheduler routes corrections to the owning specialist and performs no edits or Git integration. Once writers stop, the parent acts as integration coordinator for the combined diff audit, staging, commit and milestone publication. Independent review remains separate under I7.
+
 ## 2. Ordered implementation steps and independent exit proofs
 
 | Step | Existing sources and exact change | Exit proof |
