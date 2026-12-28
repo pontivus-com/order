@@ -418,11 +418,18 @@ export const WorkItemWorkspace = ({
       : null;
   useEffect(() => {
     if (settledR3PublicationId === null) return;
-    void queryClient.refetchQueries({
-      queryKey: workbenchQueryKeys.lifecycleArtifacts(workItem.id),
-      exact: true,
-      type: "active",
-    });
+    void Promise.all([
+      queryClient.refetchQueries({
+        queryKey: workbenchQueryKeys.lifecycleArtifacts(workItem.id),
+        exact: true,
+        type: "active",
+      }),
+      queryClient.refetchQueries({
+        queryKey: workbenchQueryKeys.workItemDocumentationGitStatus(workItem.id),
+        exact: true,
+        type: "active",
+      }),
+    ]);
   }, [queryClient, settledR3PublicationId, workItem.id]);
   const runEventQueries = useQueries({
     queries: runs.map((run) => ({
@@ -730,9 +737,7 @@ export const WorkItemWorkspace = ({
   } | null>(null);
   const authorityConfirmed = authorityCurrentnessQuery.isSuccess && !authorityCurrentnessQuery.isPlaceholderData;
   const packageConfirmed =
-    !pendingR3Publication &&
     decisionsReady &&
-    runEventProofReady &&
     packageHash !== null &&
     signoffPackageQuery.isSuccess &&
     prospectiveArtifactsQuery.isSuccess &&
@@ -1753,15 +1758,16 @@ export const WorkItemWorkspace = ({
   const settledResumeError = mutationCommandsSettled ? resumeCurrent.error : null;
   const settledReconcileError = mutationCommandsSettled ? reconcileAuthority.error : null;
   const prerequisite = workItemReadinessRecovery(workItem, settledStartError ?? settledResumeError);
-  const summaryBlocker = pendingR3Publication
-    ? {
+  const summaryBlocker =
+    pendingR3Publication && (authorityError === null || authorityError.code === "READINESS_PUBLICATION_PENDING")
+      ? {
         status: "info" as const,
         title: "Accepted Readiness publication is pending",
         description:
           "Approval stays open while Order publishes the reviewed document. Sign-off requires the settled, committed package.",
       }
-    : pendingSave !== null
-      ? {
+      : pendingSave !== null
+        ? {
           status: "error" as const,
           title: "Save settlement requires reconciliation",
           description: "Resolve the exact retained Save request before continuing.",
@@ -1907,7 +1913,10 @@ export const WorkItemWorkspace = ({
                                           status: "error" as const,
                                           title: "Approval package unavailable",
                                           description:
-                                            "The current package could not be confirmed. Order will retry automatically.",
+                                            authorityError?.message ??
+                                            (signoffPackageQuery.error instanceof Error
+                                              ? signoffPackageQuery.error.message
+                                              : "The current package could not be confirmed. Retry inspection."),
                                         }
                                       : null;
 
@@ -2584,9 +2593,7 @@ export const WorkItemWorkspace = ({
                 supersededProspective
                   ? supersededPackage
                   : selectedApproval === null && workItem.stage === "AWAITING_SIGNOFF"
-                    ? pendingR3Publication
-                      ? null
-                      : (signoffPackageQuery.data ?? null)
+                    ? (signoffPackageQuery.data ?? null)
                     : null
               }
               packageConfirmed={packageConfirmed}
@@ -2633,7 +2640,15 @@ export const WorkItemWorkspace = ({
               tasksError={selectedApproval === null ? null : inspectionTasksObservation.error}
               events={allRunEvents}
               refreshFailures={signoffRefreshFailures}
-              mutationsDisabled={workflowMutationsDisabled || pendingR3Publication}
+              mutationsDisabled={
+                currentAttention === "MUTATION_CONFLICT" ||
+                dirty ||
+                sourceSettlement !== null ||
+                pendingSave !== null ||
+                continuationHold !== null ||
+                resumedContinuation !== null ||
+                mutationRefreshPending
+              }
               onOpenArtifactEvidence={openArtifactEvidence}
               onContextDocumentChange={onContextDocumentChange}
               onMutationError={reportMutationError}

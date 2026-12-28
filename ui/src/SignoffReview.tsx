@@ -352,11 +352,13 @@ export const SignoffReview = ({
     onError: async (error) => {
       const submission = submittedSignoff.current;
       let proven = false;
-      let observed = false;
+      let refused = false;
       if (submission !== null) {
         try {
-          const history = await api.listApprovals(workItem.id);
-          observed = true;
+          const [history, owner] = await Promise.all([
+            api.listApprovals(workItem.id),
+            api.getWorkItem(workItem.id),
+          ]);
           const matches = history.filter(
             (approval) =>
               approval.packageHash === submission.packageHash &&
@@ -367,15 +369,18 @@ export const SignoffReview = ({
             const tasks = await api.listExecutionTasks(workItem.id, matches[0]!.id);
             const ids = new Set(submission.taskIds);
             proven =
+              ["EXECUTION", "AWAITING_ACCEPTANCE", "COMPLETE"].includes(owner.stage) &&
               tasks.length > 0 &&
               tasks.length === ids.size &&
               tasks.every((task) => task.approvalId === matches[0]!.id && ids.has(task.id));
+          } else if (matches.length === 0) {
+            refused = owner.stage === "AWAITING_SIGNOFF" && api.isCurrentStateConflict(error);
           }
         } catch {
-          // Unavailable readback cannot authorize settlement or blind replay.
+          // Unavailable or ambiguous readback cannot establish settlement.
         }
       }
-      if (proven || (observed && api.isCurrentStateConflict(error))) {
+      if (proven || refused) {
         submittedSignoff.current = null;
         if (proven) setApprovedBy("");
         onUnsettledSignoffSubmissionChange?.(false);
