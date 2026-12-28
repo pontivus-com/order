@@ -20,7 +20,7 @@ const railGeometry = (rail: Locator) => rail.evaluate(nav => {
     return y;
   });
   return { height: nav.getBoundingClientRect().height, spread: Math.max(...centres) - Math.min(...centres),
-    widths: cells.map(cell => cell.getBoundingClientRect().width), width: nav.querySelector("ol")!.getBoundingClientRect().width };
+    widths: cells.map(cell => cell.getBoundingClientRect().width), width: nav.scrollWidth };
 });
 
 test("Rail keeps Start separate from inspection and historical reach neutral", async () => {
@@ -32,8 +32,8 @@ test("Rail keeps Start separate from inspection and historical reach neutral", a
   for (const width of [1280, 1440, 1024]) {
     await page.setViewportSize({ width, height: 768 });
     const geometry = await railGeometry(rail);
-    expect(geometry.widths).toEqual(Array(10).fill(288));
-    expect(geometry.width).toBe(2880);
+    expect(geometry.widths).toEqual(Array(10).fill(width >= 1280 ? width / 10 : 160));
+    expect(geometry.width).toBe(width >= 1280 ? width : 1600);
     expect(geometry.height >= 44 && geometry.height <= 56 && geometry.spread <= 1).toBe(true);
     expect(await start.evaluate(n => n.scrollWidth <= n.clientWidth && getComputedStyle(n).borderTopWidth === "1px")).toBe(true);
   }
@@ -48,3 +48,18 @@ test("Rail keeps Start separate from inspection and historical reach neutral", a
   expect(await request.innerText()).not.toContain("✓");
   expect(await rail.getByRole("button", { name: "Inspect Research" }).getAttribute("aria-current")).toBe("step");
 }, 30000);
+
+test("Rail contains recovery controls without desktop horizontal overflow", async () => {
+  const { page, installReply } = await fixture();
+  installReply(() => []);
+  await page.setViewportSize({ width: 1280, height: 768 });
+  const rail = page.getByRole("navigation", { name: "Workflow" });
+  await rail.getByRole("button", { name: "Start Research" }).click();
+  const recovery = rail.getByRole("button", { name: /^(Retry|Start new) Research$/ });
+  await recovery.waitFor({ timeout: 12000 });
+  const geometry = await railGeometry(rail);
+  expect(geometry.width).toBe(1280);
+  expect(geometry.widths).toEqual(Array(10).fill(128));
+  expect(geometry.spread).toBeLessThanOrEqual(1);
+  expect(await recovery.evaluate(n => n.scrollWidth <= n.clientWidth)).toBe(true);
+}, 20000);

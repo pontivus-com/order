@@ -6,22 +6,22 @@ import { workflowPresentation } from "./workbench-presentation.ts";
 // Translate the canonical marker without deriving workflow or command policy.
 const markerPresentation = (
   marker: WorkflowRailItem["marker"],
-): Pick<RailPresentationItem, "statusLabel" | "statusTone"> => {
+): Pick<RailPresentationItem, "statusLabel" | "statusTone" | "markerSymbol"> => {
   switch (marker) {
     case null:
       return {};
     case "READY":
       return { statusLabel: "Ready", statusTone: "success" };
     case "PROCESSING":
-      return { statusLabel: "Processing", statusTone: "info" };
+      return { statusLabel: "Processing", statusTone: "info", markerSymbol: "…" };
     case "ACTION_REQUIRED":
-      return { statusLabel: "Action required", statusTone: "warning" };
+      return { statusLabel: "Action required", statusTone: "warning", markerSymbol: "!" };
     case "BLOCKED":
-      return { statusLabel: "Blocked", statusTone: "danger" };
+      return { statusLabel: "Blocked", statusTone: "danger", markerSymbol: "!" };
     case "STALE":
-      return { statusLabel: "Stale", statusTone: "warning" };
+      return { statusLabel: "Stale", statusTone: "warning", markerSymbol: "!" };
     case "COMPLETE":
-      return { statusLabel: "Complete", statusTone: "success" };
+      return { statusLabel: "Complete", statusTone: "success", markerSymbol: "✓" };
   }
 };
 

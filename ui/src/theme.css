@@ -378,7 +378,6 @@
 .order-workbench-rail {
   overflow-x: auto;
   overscroll-behavior-inline: contain;
-  scroll-padding-inline: var(--spacing-4);
   border-bottom: 1px solid var(--color-border-emphasized);
   background: var(--color-background-surface);
 }
@@ -387,14 +386,12 @@
   padding: var(--spacing-0-5) 0 0;
   display: grid;
   grid-template-columns: repeat(10, minmax(0, 1fr));
-  /* Reserve the full stage + current status or the longest planning command,
-     whichever is wider. The current command never sizes the grid. */
-  min-inline-size: calc(10 * 18rem);
+  min-height: 3.375rem;
   list-style: none;
 }
 .order-workbench-rail li {
   display: grid;
-  grid-template-rows: auto minmax(var(--spacing-6), auto);
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   align-content: start;
 }
@@ -411,6 +408,7 @@
 .order-workbench-rail-inspect {
   width: 100%;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   padding: 0;
   border: 0;
   color: var(--color-text-secondary);
@@ -447,17 +445,19 @@
   background: currentColor;
 }
 .order-workbench-rail-caption {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: var(--spacing-2);
+  padding-inline: var(--spacing-0-5);
+  text-align: center;
+}
+.order-workbench-rail-caption [aria-hidden="true"] {
+  margin-inline-end: var(--spacing-0-5);
+  font-weight: 600;
 }
 .order-workbench-rail [data-state="current"] .order-workbench-rail-label {
   color: var(--color-text-accent);
 }
 .order-workbench-rail-command {
   min-height: var(--spacing-6);
-  padding: 0 var(--spacing-2);
+  padding: 0 var(--spacing-1);
   border: 1px solid var(--color-border-emphasized);
   border-radius: var(--radius-element);
   color: var(--color-text-accent);
@@ -2261,6 +2261,12 @@
 }
 /* 5. Canonical Workbench breakpoint overrides only. */
 @media (max-width: 1279px) {
+  .order-workbench-rail ol {
+    grid-template-columns: repeat(10, minmax(10rem, 1fr));
+  }
+  .order-workbench-rail:focus-within {
+    scroll-padding-inline: 40%;
+  }
   .order-workbench-dialogue-has-activity {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) minmax(0, 30%);
