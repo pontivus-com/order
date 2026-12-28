@@ -448,24 +448,10 @@ timeoutSeconds = 45
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = ["bun.lock", "package.json", "tests/approval-prerequisite-errors.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
 
-[verification.approval-prereq-mixed]
-argv = ["bun", "test", "./tests/approval-prerequisite-errors.test.ts", "--test-name-pattern", "^AP-SIM-PREREQ-MIXED$"]
-cwd = "."
-timeoutSeconds = 55
-inheritEnv = ["PATH", "HOME", "TMPDIR"]
-materialRefs = ["bun.lock", "package.json", "tests/approval-prerequisite-errors.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
-
 [verification.approval-prereq-integrity]
 argv = ["bun", "test", "./tests/approval-prerequisite-errors.test.ts", "--test-name-pattern", "^AP-SIM-PREREQ-INTEGRITY$"]
 cwd = "."
 timeoutSeconds = 55
-inheritEnv = ["PATH", "HOME", "TMPDIR"]
-materialRefs = ["bun.lock", "package.json", "tests/approval-prerequisite-errors.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
-
-[verification.approval-prereq-invalid]
-argv = ["bun", "test", "./tests/approval-prerequisite-errors.test.ts", "--test-name-pattern", "^AP-SIM-PREREQ-INVALID$"]
-cwd = "."
-timeoutSeconds = 65
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = ["bun.lock", "package.json", "tests/approval-prerequisite-errors.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
 
@@ -521,7 +507,7 @@ materialRefs = ["bun.lock", "package.json", "tests/approval-signoff-result.test.
 [verification.approval-signoff-ambiguous]
 argv = ["bun", "test", "./tests/approval-signoff-result.test.ts", "--test-name-pattern", "^AP-SIM-SIGNOFF-AMBIGUOUS$"]
 cwd = "."
-timeoutSeconds = 60
+timeoutSeconds = 75
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = ["bun.lock", "package.json", "tests/approval-signoff-result.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
 

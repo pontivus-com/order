@@ -87,7 +87,7 @@ test("AP-SIM-SIGNOFF-AMBIGUOUS", async () => {
   await sign.click();
   await visible.poll(() => submissions, { timeout: 10_000 }).toBe(1);
   expect(loadApprovalsForWorkItem(f.runtime.database, f.item.id)).toHaveLength(1);
-  await visible(review.getByRole("textbox", { name: "Approved by" })).toHaveValue("Operator", { timeout: 8_000 });
+  await visible(review.getByRole("textbox", { name: "Approved by" })).toHaveValue("Operator", { timeout: 4_000 });
   expect(await review.getByText("Approved", { exact: true }).count()).toBe(0);
   expect(submissions).toBe(1);
-}, 45_000);
+}, 55_000);

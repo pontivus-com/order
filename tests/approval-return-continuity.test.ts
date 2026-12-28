@@ -21,9 +21,9 @@ test("AP-SIM-RETURN", async () => {
   await f.page.reload({ waitUntil: "domcontentloaded" });
   await visible(action).toBeVisible({ timeout: 10_000 });
   await action.click();
-  const target = f.page.getByRole("combobox", { name: "Return to" }); await target.press("End"); await target.press("Enter");
+  const target = f.page.getByRole("combobox", { name: "Return to" }); await target.click(); await target.press("End"); await target.press("Enter");
   await f.page.getByRole("textbox", { name: "Reason for return" }).fill("Revisit current readiness authority");
-  await f.page.getByTestId("stage-decision-return-confirm").click();
+  const confirm = f.page.getByTestId("stage-decision-return-confirm"); await visible(confirm).toBeEnabled({ timeout: 8_000 }); await confirm.click();
   await visible.poll(() => loadWorkItem(f.runtime.database, f.item.id).stage, { timeout: 10_000 }).toBe("R3");
   const decisions = loadWorkItemDecisions(f.runtime.database, f.item.id);
   expect(decisions.at(-1)?.event).toMatchObject({ owningStage: "AWAITING_SIGNOFF",

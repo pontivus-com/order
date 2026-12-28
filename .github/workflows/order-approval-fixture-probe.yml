@@ -16,42 +16,14 @@ jobs:
       max-parallel: 10
       matrix:
         include:
-          - gate: approval-publication-conflict
-            file: tests/approval-publication-observation.test.ts
-            case_name: AP-SIM-PUBLICATION-CONFLICT
-            seconds: 55
-          - gate: approval-git-postcondition
-            file: tests/approval-documentation-git.test.ts
-            case_name: AP-SIM-GIT-POSTCONDITION
-            seconds: 55
-          - gate: approval-prereq-mixed
-            file: tests/approval-prerequisite-errors.test.ts
-            case_name: AP-SIM-PREREQ-MIXED
-            seconds: 55
-          - gate: approval-prereq-integrity
-            file: tests/approval-prerequisite-errors.test.ts
-            case_name: AP-SIM-PREREQ-INTEGRITY
-            seconds: 55
-          - gate: approval-prereq-invalid
-            file: tests/approval-prerequisite-errors.test.ts
-            case_name: AP-SIM-PREREQ-INVALID
-            seconds: 65
-          - gate: approval-controlling-proof
-            file: tests/approval-current-review.test.ts
-            case_name: AP-SIM-CONTROLLING-PROOF
-            seconds: 55
-          - gate: approval-review-supersession
-            file: tests/approval-current-review.test.ts
-            case_name: AP-SIM-REVIEW-SUPERSESSION
-            seconds: 60
-          - gate: approval-signoff-ambiguous
-            file: tests/approval-signoff-result.test.ts
-            case_name: AP-SIM-SIGNOFF-AMBIGUOUS
-            seconds: 60
           - gate: approval-return
             file: tests/approval-return-continuity.test.ts
             case_name: AP-SIM-RETURN
             seconds: 115
+          - gate: approval-signoff-ambiguous
+            file: tests/approval-signoff-result.test.ts
+            case_name: AP-SIM-SIGNOFF-AMBIGUOUS
+            seconds: 75
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:

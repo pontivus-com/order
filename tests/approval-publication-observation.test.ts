@@ -49,11 +49,11 @@ test("AP-SIM-PUBLICATION-CONFLICT", async () => {
   const target = join(f.item.repositoryRoot, "docs/order/work-items", f.item.id, "readiness-review.md");
   writeFileSync(target, "Foreign, incompatible publication custody.\n");
   const result = await f.page.request.get(base + "/signoff-package", { timeout: 8_000 });
+  expect(loadRunEvents(db, run.id)).toEqual(history);
+  expect(loadWorkItemDecisions(db, f.item.id)).toEqual(decisions);
+  expect(readFileSync(target, "utf8")).toBe("Foreign, incompatible publication custody.\n");
   expect(result.status()).toBe(409);
   expect(await result.json()).toMatchObject({
     code: "READINESS_PUBLICATION_CONFLICT", sourceDiagnostic: null, staleAuthorityOwner: null,
   });
-  expect(loadRunEvents(db, run.id)).toEqual(history);
-  expect(loadWorkItemDecisions(db, f.item.id)).toEqual(decisions);
-  expect(readFileSync(target, "utf8")).toBe("Foreign, incompatible publication custody.\n");
 }, 45_000);
