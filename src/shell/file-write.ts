@@ -230,6 +230,27 @@ export const requireProposalTemporaryAbsent = (target: string, intentId: RunEven
 
 const gitMode = (mode: number): "100644" | "100755" => ((mode & 0o111) === 0 ? "100644" : "100755");
 
+// The same physical target proof is used by the guarded writer and by
+// read-only pending-publication inspection. Unknown I/O failures propagate.
+export const observeProposalTargetPublication = (
+  target: string,
+  baseSha256: Sha256 | null,
+  baseGitMode: "100644" | "100755" | null,
+  postimageSha256: Sha256,
+  postimage: Uint8Array,
+): Readonly<{ tag: "BASE" | "POSTIMAGE" | "CONFLICT"; mode: number }> => {
+  verifyParentDirectory(target);
+  const stat = lstatSync(target, { throwIfNoEntry: false });
+  if (stat === undefined) return { tag: baseSha256 === null ? "BASE" : "CONFLICT", mode: 0o644 };
+  if (stat.isSymbolicLink() || !stat.isFile()) return { tag: "CONFLICT", mode: stat.mode & 0o777 };
+  const observed = new Uint8Array(readFileSync(target));
+  const mode = stat.mode & 0o777;
+  if (baseGitMode !== null && gitMode(mode) !== baseGitMode) return { tag: "CONFLICT", mode };
+  const digest = sha256(observed);
+  if (digest === postimageSha256 && byteEqual(observed, postimage)) return { tag: "POSTIMAGE", mode };
+  return { tag: baseSha256 !== null && digest === baseSha256 ? "BASE" : "CONFLICT", mode };
+};
+
 const inspectProposalTemporary = (
   target: string,
   temporary: string,
@@ -380,23 +401,9 @@ export const settleProposalFilePublication = (
   const expectedMode = baseGitMode ?? "100644";
   const temporary = proposalTemporary(target, intentId);
   const observe = () => {
-    const stat = lstatSync(target, { throwIfNoEntry: false });
-    if (stat === undefined) {
-      if (baseSha256 !== null) throw new TypeError("proposal intent base is absent");
-      return { published: false, mode: 0o644 };
-    }
-    const current = verifyRegularTarget(target);
-    const hash = sha256(current.bytes);
-    if (gitMode(current.mode) !== expectedMode) {
-      throw new TypeError("proposal target mode differs from durable intent");
-    }
-    if (hash === postimageSha256 && byteEqual(current.bytes, bytes)) {
-      return { published: true, mode: current.mode };
-    }
-    if (baseSha256 === null || hash !== baseSha256) {
-      throw new TypeError("proposal target differs from durable intent base and postimage");
-    }
-    return { published: false, mode: current.mode };
+    const state = observeProposalTargetPublication(target, baseSha256, expectedMode, postimageSha256, bytes);
+    if (state.tag === "CONFLICT") throw new TypeError("proposal target differs from durable intent base, postimage or mode");
+    return { published: state.tag === "POSTIMAGE", mode: state.mode };
   };
   const current = observe();
   if (current.published !== dispositionOnly) {

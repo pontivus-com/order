@@ -56,6 +56,7 @@ import {
   deterministicTaskBlockFailure,
   materializeExecutionTasks,
   parseSignedTaskBlockFromPlan,
+  isDeterministicTaskBlockFailure,
   signedOperationCarrierIsAdmitted,
 } from "../core/execution.ts";
 import {
@@ -88,11 +89,14 @@ import {
   validateProjectManifestResolution,
 } from "../shell/project.ts";
 import {
+  ensureInsideRoot,
   enumerateCommittedTree,
   readCommittedFile,
+  readCommittedFileIfPresent,
   readWorkingTreeFile,
   resolveHeadCommit,
 } from "../shell/repository.ts";
+import { observeProposalTargetPublication } from "../shell/file-write.ts";
 import {
   newApprovalId,
   newArtifactRefId,
@@ -452,14 +456,19 @@ export const dependencyClosure = (runtime: CoordinatorRuntime, rootId: ArtifactR
   }
 
   const result = new Set<ArtifactRefId>();
+  const visiting = new Set<ArtifactRefId>();
   const visit = (id: ArtifactRefId): void => {
-    for (const dependency of dependencies.get(id) ?? []) {
-      if (result.has(dependency)) continue;
-      result.add(dependency);
-      visit(dependency);
+    if (visiting.has(id)) {
+      throw Object.assign(new TypeError("persisted ArtifactRef dependency graph contains a cycle"), { defect: true });
     }
+    if (result.has(id)) return;
+    visiting.add(id);
+    for (const dependency of dependencies.get(id) ?? []) visit(dependency);
+    visiting.delete(id);
+    result.add(id);
   };
   visit(rootId);
+  result.delete(rootId);
   return [...result].sort();
 };
 const expandLifecycleMaterialDependencies = (
@@ -1198,8 +1207,28 @@ export const computeSignoffPackage = async (
     accepted.event.decision.target.tag === "PROPOSAL"
   ) {
     const proposal = getRunEvent(runtime, accepted.event.decision.target.proposalEventId);
-    if (unsettledHumanStagePublications([accepted], listRunEvents(runtime, proposal.runId)).length !== 0)
-      throw new TypeError("Accepted Readiness publication is pending");
+    if (unsettledHumanStagePublications([accepted], listRunEvents(runtime, proposal.runId)).length !== 0) {
+      if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" || !("content" in proposal.event) || typeof proposal.event.content !== "string")
+        throw new TypeError("Accepted Readiness publication lacks a verifiable current postimage");
+      const bytes = new TextEncoder().encode(proposal.event.content);
+      if (new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) !== proposal.event.content)
+        throw new TypeError("Accepted Readiness publication postimage is not exact UTF-8");
+      const target = ensureInsideRoot(workItem.repositoryRoot, proposal.event.targetPath, true);
+      const intent = listRunEvents(runtime, proposal.runId).find(
+        ({ event }) =>
+          event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
+          event.proposalEventId === proposal.id,
+      );
+      const intentEvent = intent?.event;
+      const provedIntent = intentEvent?.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" && "postimageSha256" in intentEvent;
+      const mode = provedIntent ? intentEvent.baseGitMode : null;
+      const postimage = provedIntent ? intentEvent.postimageSha256 : sha256(bytes);
+      const state = observeProposalTargetPublication(
+        target, proposal.event.baseSha256, mode, postimage, bytes,
+      );
+      const code = state.tag === "CONFLICT" ? "READINESS_PUBLICATION_CONFLICT" : "READINESS_PUBLICATION_PENDING";
+      throw Object.assign(new TypeError("Accepted Readiness publication is not settled"), { orderCode: code });
+    }
   }
   const currentR3 = await resolveStageConformanceState(runtime, workItem, "R3", false);
   if (currentR3.staleStage !== null || currentR3.outputs.length !== 1) {
@@ -1213,24 +1242,36 @@ export const computeSignoffPackage = async (
     throw new TypeError("current R3 sign-off root identity is inconsistent");
   }
   const baselineCommit = await resolveHeadCommit(workItem.repositoryRoot);
+  const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
   const currentProjectManifestSha256 = sha256(
     await readCommittedFile(workItem.repositoryRoot, baselineCommit, "pontivus-order.toml"),
   );
   const committedArtifactIds = new Set<ArtifactRefId>();
+  let workItemDocumentationUncommitted = false;
+  let otherRequiredMaterialUncommitted = false;
+  const workItemPrefix = `${manifest.workItems.root}/${workItem.id}/`;
   for (const artifact of [...currentR3.context.artifacts, r3Root]) {
     if (artifact.orderSource !== undefined) {
       committedArtifactIds.add(artifact.id);
       continue;
     }
-    try {
-      if (
-        sha256(await readCommittedFile(workItem.repositoryRoot, baselineCommit, artifact.repositoryPath)) ===
-        artifact.sha256
-      )
-        committedArtifactIds.add(artifact.id);
-    } catch {
-      // Not committed at the selected baseline; it cannot be sign-off material.
+    const bytes = await readCommittedFileIfPresent(workItem.repositoryRoot, baselineCommit, artifact.repositoryPath);
+    if (bytes !== null && sha256(bytes) === artifact.sha256) {
+      committedArtifactIds.add(artifact.id);
+      continue;
     }
+    if (artifact.repositoryPath.startsWith(workItemPrefix)) workItemDocumentationUncommitted = true;
+    else otherRequiredMaterialUncommitted = true;
+  }
+  if (otherRequiredMaterialUncommitted) {
+    throw Object.assign(new TypeError("required non-WorkItem material differs from the Git sign-off baseline"), {
+      orderCode: "SIGNOFF_BASELINE_CONFLICT" as const,
+    });
+  }
+  if (workItemDocumentationUncommitted) {
+    throw Object.assign(new TypeError("reviewed WorkItem documentation requires an explicit Git commit"), {
+      orderCode: "DOCUMENTATION_COMMIT_REQUIRED" as const,
+    });
   }
   const reviewedId = reviewedR3MaterialRoot(runtime, r3Root);
   const currentMaterial = [
@@ -1323,8 +1364,15 @@ export const computeSignoffPackage = async (
   }
 
   const planBytes = await readCommittedFile(workItem.repositoryRoot, baselineCommit, plan.repositoryPath);
-  const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
-  const taskBlock = await validateTaskDefinitions(workItem, manifest, [plan, r3, ...material], planBytes);
+  let taskBlock: ReturnType<typeof parseSignedTaskBlockFromPlan>;
+  try {
+    taskBlock = await validateTaskDefinitions(workItem, manifest, [plan, r3, ...material], planBytes);
+  } catch (error) {
+    if (!isDeterministicTaskBlockFailure(error)) throw error;
+    throw Object.assign(new TypeError("reviewed PLAN contains invalid signed task material", { cause: error }), {
+      orderCode: "SIGNOFF_PACKAGE_INVALID" as const,
+    });
+  }
   // A missing or partially resolved pattern must fail before Approval, even
   // if its missing files are invisible to the working-tree glob scan.
   if (taskBlock.tasks.some((task) => task.operationIds?.length)) {
@@ -1332,17 +1380,24 @@ export const computeSignoffPackage = async (
     for (const task of taskBlock.tasks)
       signedOperationMaterialMembers(manifest, task, material, repositoryPatternMatches, baselineTree);
   }
-  await verifySignoffCriterionAdequacy(
-    runtime,
-    workItem,
-    { plan, r3, material },
-    manifest,
-    taskBlock,
-    { r3: r3Root, plan: conformedPlan, closure: conformedClosure },
-    { r3, plan, material, rematerializedFrom },
-    sha256(committedSource) === workItem.sourceSha256,
-    baselineCommit,
-  );
+  try {
+    await verifySignoffCriterionAdequacy(
+      runtime,
+      workItem,
+      { plan, r3, material },
+      manifest,
+      taskBlock,
+      { r3: r3Root, plan: conformedPlan, closure: conformedClosure },
+      { r3, plan, material, rematerializedFrom },
+      sha256(committedSource) === workItem.sourceSha256,
+      baselineCommit,
+    );
+  } catch (error) {
+    if (!isDeterministicTaskBlockFailure(error)) throw error;
+    throw Object.assign(new TypeError("reviewed PLAN verification binding is invalid", { cause: error }), {
+      orderCode: "SIGNOFF_PACKAGE_INVALID" as const,
+    });
+  }
   const packageHash = sha256Text(
     canonicalApprovalPackageJson({
       workItemId: workItem.id,
@@ -1458,7 +1513,7 @@ export const observeSignoffPackageArtifacts = async (
   ) {
     throw new TypeError("prospective sign-off closure identity is inconsistent");
   }
-  return persisted;
+  return [...persisted].sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
 };
 export const signoffPackageForWorkItem = async (
   runtime: CoordinatorRuntime,
