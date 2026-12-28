@@ -1,4 +1,4 @@
-name: TEMP Order B3 human Return and sign-off behavior
+name: TEMP Order B3 current Run epoch and uncertain sign-off recheck
 on:
   push:
     branches: [release/v0.6.0]
@@ -16,26 +16,14 @@ jobs:
       max-parallel: 10
       matrix:
         include:
-          - gate: approval-return
-            file: tests/approval-return-continuity.test.ts
-            case_name: AP-SIM-RETURN
-            seconds: 127
-          - gate: approval-signoff-result
-            file: tests/approval-signoff-result.test.ts
-            case_name: AP-SIM-SIGNOFF-RESULT
-            seconds: 62
-          - gate: approval-signoff-ambiguous
-            file: tests/approval-signoff-result.test.ts
-            case_name: AP-SIM-SIGNOFF-AMBIGUOUS
-            seconds: 87
           - gate: approval-unsigned-history
             file: tests/approval-signoff-result.test.ts
             case_name: AP-SIM-UNSIGNED-HISTORY
             seconds: 142
-          - gate: approval-signed-history
+          - gate: approval-signoff-ambiguous
             file: tests/approval-signoff-result.test.ts
-            case_name: AP-SIM-SIGNED-HISTORY
-            seconds: 62
+            case_name: AP-SIM-SIGNOFF-AMBIGUOUS
+            seconds: 87
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:

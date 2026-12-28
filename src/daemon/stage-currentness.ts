@@ -1,4 +1,4 @@
-import { latestCurrentStageRun } from "../core/canonical";
+import { currentHumanStageRun } from "../core/stage-admission";
 import { canonicalJson } from "../core/canonical.ts";
 import type { ReconcileWorkItemAuthority, Run, RunId, Sha256, WorkItem, WorkItemId } from "../core/contracts.ts";
 import type { PreSignoffStage } from "../core/governance.ts";
@@ -16,7 +16,7 @@ import {
 import { captureCandidate } from "../shell/candidate-workspace.ts";
 import { resolveHeadCommit } from "../shell/repository.ts";
 import { nowIsoDateTime, sha256Text } from "../shell/runtime.ts";
-import { updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
+import { loadWorkItemDecisions, updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
 import { getWorkItem, type ResolvedContext, resolveStageContextState, staleAuthorityFailure } from "./authority.ts";
 import { activeRunStatuses, appendRunEvent, listRunEvents, listRuns, stopActiveProvider, updateRun } from "./run.ts";
 import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
@@ -81,7 +81,9 @@ const stageAuthorityIdentity = (
   const workItem = getWorkItem(runtime, workItemId);
   if (workItem.stage !== stage || (workItem.status !== "ACTIVE" && workItem.status !== "BLOCKED"))
     throw new TypeError("stage authority owner changed");
-  const run = latestCurrentStageRun(workItem, listRuns(runtime, workItemId));
+  const runs = listRuns(runtime, workItemId);
+  const events = runs.flatMap((run) => listRunEvents(runtime, run.id));
+  const run = currentHumanStageRun(workItem, runs, events, loadWorkItemDecisions(runtime.database, workItemId));
   if ((run?.id ?? null) !== expectedRunId) throw new TypeError("stage authority Run predecessor changed");
   return { workItem, run, events: run === null ? [] : listRunEvents(runtime, run.id) };
 };
