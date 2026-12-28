@@ -93,6 +93,9 @@ jobs:
       - name: Install locked dependencies
         run: bun ci
 
+      - name: Build existing required browser distribution
+        run: node node_modules/vite/bin/vite.js build
+
       - name: Install project-pinned Playwright Chromium
         run: node node_modules/playwright/cli.js install chromium
 
