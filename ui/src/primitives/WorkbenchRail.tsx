@@ -1,5 +1,10 @@
 import type { WorkbenchStatusTone } from "./WorkbenchStatus.tsx";
 
+// Reveal a newly current stage without moving focus or resetting manual scrolling on polling.
+const revealCurrentStage = (cell: HTMLLIElement | null) => {
+  cell?.scrollIntoView({ block: "nearest", inline: "center" });
+};
+
 export type WorkbenchRailCommand = Readonly<{
   label: string;
   onInvoke: () => void;
@@ -14,7 +19,6 @@ export type WorkbenchRailItem = Readonly<{
   selected: boolean;
   statusLabel?: string;
   statusTone?: WorkbenchStatusTone;
-  markerSymbol?: string;
   onInspect: () => void;
   command?: WorkbenchRailCommand;
 }>;
@@ -22,7 +26,7 @@ export type WorkbenchRailItem = Readonly<{
 export const WorkbenchRail = ({ items }: Readonly<{ items: readonly WorkbenchRailItem[] }>) => (
   <nav className="order-workbench-rail" aria-label="Workflow" data-testid="workflow-rail">
     <ol>
-      {items.map((item, index) => {
+      {items.map((item) => {
         const descriptionId = `workflow-rail-status-${item.id}`;
         const reached = item.state === "reached";
         const description =
@@ -30,6 +34,7 @@ export const WorkbenchRail = ({ items }: Readonly<{ items: readonly WorkbenchRai
         return (
           <li
             key={item.id}
+            ref={item.state === "current" ? revealCurrentStage : undefined}
             data-state={item.state}
             data-tone={item.statusTone ?? "neutral"}
             data-selected={item.selected ? "true" : "false"}
@@ -43,12 +48,14 @@ export const WorkbenchRail = ({ items }: Readonly<{ items: readonly WorkbenchRai
               aria-pressed={item.selected}
               onClick={item.onInspect}
             >
-              <span className="order-workbench-process-marker" aria-hidden="true" title={description}>
-                {item.markerSymbol ?? index + 1}
+              <span className="order-workbench-rail-axis" aria-hidden="true">
+                <span className="order-workbench-process-marker" title={description} />
               </span>
-              <span className="order-workbench-rail-label">{item.label}</span>
-              <span id={descriptionId} className="order-workbench-rail-status" hidden={item.state !== "current"}>
-                {description}
+              <span className="order-workbench-rail-caption">
+                <span className="order-workbench-rail-label">{item.label}</span>
+                <span id={descriptionId} className="order-workbench-rail-status" hidden={item.state !== "current"}>
+                  {description}
+                </span>
               </span>
             </button>
             {item.command === undefined ? null : (
