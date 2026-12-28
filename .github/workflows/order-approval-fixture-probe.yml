@@ -1,4 +1,4 @@
-name: TEMP Order B1 exact Approval verification
+name: TEMP Order B1 remaining original-custody and integrity cases
 on:
   push:
     branches: [release/v0.6.0]
@@ -16,50 +16,14 @@ jobs:
       max-parallel: 10
       matrix:
         include:
-          - gate: approval-publication-read
-            file: tests/approval-publication-observation.test.ts
-            case_name: AP-SIM-PUBLICATION-READ
-            seconds: 55
-          - gate: approval-publication-conflict
-            file: tests/approval-publication-observation.test.ts
-            case_name: AP-SIM-PUBLICATION-CONFLICT
-            seconds: 65
-          - gate: approval-publication-unknown
-            file: tests/approval-publication-observation.test.ts
-            case_name: AP-SIM-PUBLICATION-UNKNOWN
-            seconds: 75
           - gate: approval-publication-staging
             file: tests/approval-publication-observation.test.ts
             case_name: AP-SIM-PUBLICATION-STAGING
             seconds: 65
-          - gate: approval-publication-recovery
-            file: tests/approval-publication-observation.test.ts
-            case_name: AP-SIM-PUBLICATION-RECOVERY
-            seconds: 55
-          - gate: approval-prerequisites
-            file: tests/approval-prerequisite-errors.test.ts
-            case_name: AP-SIM-PREREQUISITES
-            seconds: 55
-          - gate: approval-prereq-invalid
-            file: tests/approval-prerequisite-errors.test.ts
-            case_name: AP-SIM-PREREQ-INVALID
-            seconds: 80
-          - gate: approval-prereq-baseline
-            file: tests/approval-prerequisite-errors.test.ts
-            case_name: AP-SIM-PREREQ-BASELINE
-            seconds: 75
           - gate: approval-prereq-integrity
             file: tests/approval-prerequisite-errors.test.ts
             case_name: AP-SIM-PREREQ-INTEGRITY
             seconds: 65
-          - gate: approval-prereq-documentation
-            file: tests/approval-prerequisite-errors.test.ts
-            case_name: AP-SIM-PREREQ-DOCUMENTATION
-            seconds: 55
-          - gate: approval-package-membership
-            file: tests/approval-current-review.test.ts
-            case_name: AP-SIM-PACKAGE-MEMBERSHIP
-            seconds: 55
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:

@@ -1231,6 +1231,12 @@ export const computeSignoffPackage = async (
       throw Object.assign(new TypeError("Accepted Readiness publication is not settled"), { orderCode: code });
     }
   }
+  // A persisted PLAN/R3 graph defect is not a task-local readiness refusal.
+  // Check even older committed roots: the selected conformed root may exclude
+  // their corrupt edges, but they remain same-WorkItem persisted relationships.
+  for (const artifact of loadArtifactsForWorkItem(runtime.database, workItemId)) {
+    if (artifact.role === "PLAN" || artifact.role === "R3") dependencyClosure(runtime, artifact.id);
+  }
   const currentR3 = await resolveStageConformanceState(runtime, workItem, "R3", false);
   if (currentR3.staleStage !== null || currentR3.outputs.length !== 1) {
     const returnTo = UpstreamReturnStageSchema.parse(currentR3.staleStage ?? "R3");

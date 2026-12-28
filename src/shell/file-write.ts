@@ -238,10 +238,10 @@ export const observeProposalTargetPublication = (
   baseGitMode: "100644" | "100755" | null,
   postimageSha256: Sha256,
   postimage: Uint8Array,
-): Readonly<{ tag: "BASE" | "POSTIMAGE" | "CONFLICT"; mode: number }> => {
+): Readonly<{ tag: "ABSENT" | "BASE" | "POSTIMAGE" | "CONFLICT"; mode: number }> => {
   verifyParentDirectory(target);
   const stat = lstatSync(target, { throwIfNoEntry: false });
-  if (stat === undefined) return { tag: baseSha256 === null ? "BASE" : "CONFLICT", mode: 0o644 };
+  if (stat === undefined) return { tag: "ABSENT", mode: 0o644 };
   if (stat.isSymbolicLink() || !stat.isFile()) return { tag: "CONFLICT", mode: stat.mode & 0o777 };
   const observed = new Uint8Array(readFileSync(target));
   const mode = stat.mode & 0o777;
@@ -402,7 +402,7 @@ export const settleProposalFilePublication = (
   const temporary = proposalTemporary(target, intentId);
   const observe = () => {
     const state = observeProposalTargetPublication(target, baseSha256, expectedMode, postimageSha256, bytes);
-    if (state.tag === "CONFLICT")
+    if (state.tag === "CONFLICT" || (state.tag === "ABSENT" && baseSha256 !== null))
       throw new TypeError("proposal target differs from durable intent base, postimage or mode");
     return { published: state.tag === "POSTIMAGE", mode: state.mode };
   };
