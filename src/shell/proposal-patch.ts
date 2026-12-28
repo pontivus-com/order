@@ -24,11 +24,12 @@ export const readProposalBase = (
   const target = ensureInsideRoot(repositoryRoot, path, baseSha256 === null);
   if (baseSha256 === null) {
     if (lstatSync(target, { throwIfNoEntry: false }) !== undefined)
-      throw new TypeError("new proposal target already exists");
+      throw Object.assign(new TypeError("new proposal target already exists"), { proposalCurrentDrift: true as const });
     return null;
   }
   const bytes = new Uint8Array(readFileSync(target));
-  if (sha256(bytes) !== Sha256Schema.parse(baseSha256)) throw new TypeError("artifact proposal baseSha256 is stale");
+  if (sha256(bytes) !== Sha256Schema.parse(baseSha256))
+    throw Object.assign(new TypeError("artifact proposal baseSha256 is stale"), { proposalCurrentDrift: true as const });
   return bytes;
 };
 export const patchPaths = async (repositoryRoot: string, patch: Uint8Array): Promise<readonly RepositoryPath[]> => {

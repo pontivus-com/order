@@ -215,13 +215,9 @@ export const proposalTupleIsAdmitted = (
   proposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>,
 ): boolean => artifactProposalMatchesAdmittedTuple(proposal, tuples);
 const proposalCurrentDrift = (error: unknown): boolean =>
-  error instanceof Error &&
-  (error.message === "artifact proposal baseSha256 is stale" ||
-    error.message === "new proposal target already exists" ||
-    error.message.startsWith("repository path component does not exist:") ||
-    error.message === "repository target may not traverse a symlink" ||
-    error.message === "repository target must be a regular file" ||
-    error.message === "repository target parent must be a directory");
+  error instanceof TypeError &&
+  "proposalCurrentDrift" in error &&
+  error.proposalCurrentDrift === true;
 export const verifyStageProposalApplicability = async (
   workItem: WorkItem,
   stage: PreSignoffStage,

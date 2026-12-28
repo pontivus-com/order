@@ -272,14 +272,22 @@ export const ensureInsideRoot = (repositoryRoot: string, path: RepositoryPath, a
       if (isLeaf && allowMissingLeaf) break;
       throw Object.assign(new TypeError(`repository path component does not exist: ${segments[index]}`), {
         code: "ENOENT" as const,
+        proposalCurrentDrift: true as const,
       });
     }
-    if (stat.isSymbolicLink()) throw new TypeError("repository target may not traverse a symlink");
+    if (stat.isSymbolicLink())
+      throw Object.assign(new TypeError("repository target may not traverse a symlink"), {
+        proposalCurrentDrift: true as const,
+      });
     if (!isLeaf && !stat.isDirectory()) {
-      throw new TypeError("repository target parent must be a directory");
+      throw Object.assign(new TypeError("repository target parent must be a directory"), {
+        proposalCurrentDrift: true as const,
+      });
     }
     if (isLeaf && !stat.isFile()) {
-      throw new TypeError("repository target must be a regular file");
+      throw Object.assign(new TypeError("repository target must be a regular file"), {
+        proposalCurrentDrift: true as const,
+      });
     }
   }
 

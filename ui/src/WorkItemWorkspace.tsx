@@ -986,14 +986,14 @@ export const WorkItemWorkspace = ({
     sourceSettlement !== null ||
     pendingSave !== null ||
     continuationHold !== null;
-  const documentMutationsDisabled =
+  const documentationGitMutationsDisabled =
     interactionMutationsDisabled ||
     acceptedConformanceUnsettled ||
-    activeRunOwnsAuthoring ||
     approvalMembershipUnresolved ||
     sourceSettlement !== null ||
     pendingSave !== null ||
     continuationHold !== null;
+  const documentMutationsDisabled = documentationGitMutationsDisabled || activeRunOwnsAuthoring;
   const authoringBlockedReason = settledAuthoringDisabled
     ? "Document authoring is unavailable until the current workflow state is reconciled."
     : undefined;
@@ -2149,7 +2149,7 @@ export const WorkItemWorkspace = ({
             <DocumentationGitAction
               dirty={dirty}
               projection={documentationGit}
-              mutationsDisabled={documentMutationsDisabled}
+              mutationsDisabled={documentationGitMutationsDisabled}
             />
           )}
           {!titleEditing &&
@@ -2613,7 +2613,7 @@ export const WorkItemWorkspace = ({
                     : (prospectiveArtifactsQuery.data ?? [])
               }
               artifactsPending={
-                (approvalsQuery.data === undefined && approvalsQuery.isPending) ||
+                (selectedApproval !== null && approvalsQuery.data === undefined && approvalsQuery.isPending) ||
                 (currentApprovalRequired &&
                   currentApprovalQuery.data === undefined &&
                   currentApprovalQuery.isPending) ||
@@ -2622,7 +2622,7 @@ export const WorkItemWorkspace = ({
                   : initialClosureLoad)
               }
               artifactsError={
-                approvalsQuery.error ??
+                (selectedApproval !== null ? approvalsQuery.error : null) ??
                 (currentApprovalRequired ? currentApprovalQuery.error : null) ??
                 (selectedApprovalUnresolved
                   ? new TypeError("Selected Approval is unavailable")

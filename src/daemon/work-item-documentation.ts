@@ -11,7 +11,7 @@ import {
   type WorkItemId,
 } from "../core/contracts.ts";
 import { workItemArchiveMarkerPath } from "../core/work-item-source.ts";
-import { commitDocumentationPaths, inspectDocumentationGit } from "../shell/documentation-git";
+import { commitDocumentationPaths, inspectDocumentationGit, isCommittedDocumentationFailure } from "../shell/documentation-git";
 import { resolveConfiguredProject } from "../shell/project.ts";
 import { loadRunsForWorkItem } from "../shell/sqlite.ts";
 import { currentLifecycleArtifacts, getWorkItem, requireSelectedRepositorySourcePaths } from "./authority.ts";
@@ -212,9 +212,7 @@ const commitAndSettleDocumentation = async (
       `docs(order): save ${admitted.workItem.id} documentation`,
     );
   } catch (error) {
-    if (!(error instanceof Error) || !error.message.startsWith("COMMIT_VERIFICATION_FAILED:")) {
-      throw error;
-    }
+    if (!isCommittedDocumentationFailure(error)) throw error;
     return settlePublishedDocumentation(
       runtime,
       workItemId,
@@ -222,7 +220,7 @@ const commitAndSettleDocumentation = async (
       expected,
       admitted,
       status,
-      null,
+      error.publishedCommit,
       error,
     );
   }

@@ -1,4 +1,4 @@
-name: TEMP Order B1 exact persisted-integrity proof
+name: TEMP Order B2 Git and current Approval Review
 on:
   push:
     branches: [release/v0.6.0]
@@ -16,10 +16,42 @@ jobs:
       max-parallel: 10
       matrix:
         include:
-          - gate: approval-prereq-integrity
-            file: tests/approval-prerequisite-errors.test.ts
-            case_name: AP-SIM-PREREQ-INTEGRITY
+          - gate: approval-git-toolbar
+            file: tests/approval-documentation-git.test.ts
+            case_name: AP-SIM-GIT-TOOLBAR
+            seconds: 55
+          - gate: approval-git-postcondition
+            file: tests/approval-documentation-git.test.ts
+            case_name: AP-SIM-GIT-POSTCONDITION
             seconds: 65
+          - gate: approval-git-deletion
+            file: tests/approval-documentation-git.test.ts
+            case_name: AP-SIM-GIT-DELETION
+            seconds: 80
+          - gate: approval-git-readback
+            file: tests/approval-documentation-git.test.ts
+            case_name: AP-SIM-GIT-READBACK
+            seconds: 80
+          - gate: approval-git-identity
+            file: tests/approval-documentation-git.test.ts
+            case_name: AP-SIM-GIT-IDENTITY
+            seconds: 65
+          - gate: approval-git-settlement
+            file: tests/approval-documentation-git.test.ts
+            case_name: AP-SIM-GIT-SETTLEMENT
+            seconds: 55
+          - gate: approval-controlling-proof
+            file: tests/approval-current-review.test.ts
+            case_name: AP-SIM-CONTROLLING-PROOF
+            seconds: 65
+          - gate: approval-review-supersession
+            file: tests/approval-current-review.test.ts
+            case_name: AP-SIM-REVIEW-SUPERSESSION
+            seconds: 70
+          - gate: approval-current-review
+            file: tests/approval-current-review.test.ts
+            case_name: AP-SIM-CURRENT-REVIEW
+            seconds: 60
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
