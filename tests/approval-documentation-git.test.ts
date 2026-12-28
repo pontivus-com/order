@@ -98,3 +98,18 @@ test("AP-SIM-GIT-READBACK", async () => {
   expect(head).not.toBe(before);
   expect(() => execFileSync("git", ["-C", f.item.repositoryRoot, "cat-file", "-e", "HEAD:" + path], { stdio: "pipe" })).toThrow();
 }, 55_000);
+
+test("AP-SIM-GIT-IDENTITY", async () => {
+  const f = await pendingApproval(); await recoverInterruptedRuns(f.runtime);
+  const initial = await getDocumentationGitStatus(f.runtime, f.item.id);
+  expect(initial.blockers).toEqual([]);
+  execFileSync("git", ["-C", f.item.repositoryRoot, "config", "--local", "--unset", "user.name"]);
+  const observed = await getDocumentationGitStatus(f.runtime, f.item.id);
+  expect(observed.blockers).toContain("MISSING_GIT_IDENTITY");
+  expect(observed.headCommit).toBe(initial.headCommit);
+  const before = execFileSync("git", ["-C", f.item.repositoryRoot, "rev-parse", "HEAD"]).toString().trim();
+  await expect(commitDocumentation(f.runtime, f.item.id, { expectedHeadCommit: observed.headCommit,
+    expectedPaths: observed.paths.map(p => ({ repositoryPath: p.repositoryPath, sha256: p.workingTreeSha256 })) }))
+    .rejects.toThrow(/MISSING_GIT_IDENTITY/);
+  expect(execFileSync("git", ["-C", f.item.repositoryRoot, "rev-parse", "HEAD"]).toString().trim()).toBe(before);
+}, 45_000);

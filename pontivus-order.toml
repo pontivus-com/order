@@ -462,6 +462,13 @@ timeoutSeconds = 70
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = ["bun.lock", "package.json", "tests/approval-documentation-git.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
 
+[verification.approval-git-identity]
+argv = ["bun", "test", "./tests/approval-documentation-git.test.ts", "--test-name-pattern", "^AP-SIM-GIT-IDENTITY$"]
+cwd = "."
+timeoutSeconds = 55
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-documentation-git.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
 [verification.approval-git-settlement]
 argv = ["bun", "test", "./tests/approval-documentation-git.test.ts", "--test-name-pattern", "^AP-SIM-GIT-SETTLEMENT$"]
 cwd = "."

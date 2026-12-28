@@ -1,4 +1,4 @@
-name: TEMP Order persisted integrity proof
+name: TEMP Order Git identity admission proof
 on:
   push:
     branches: [release/v0.6.0]
@@ -16,10 +16,10 @@ jobs:
       max-parallel: 10
       matrix:
         include:
-          - gate: approval-prereq-integrity
-            file: tests/approval-prerequisite-errors.test.ts
-            case_name: AP-SIM-PREREQ-INTEGRITY
-            seconds: 60
+          - gate: approval-git-identity
+            file: tests/approval-documentation-git.test.ts
+            case_name: AP-SIM-GIT-IDENTITY
+            seconds: 55
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
