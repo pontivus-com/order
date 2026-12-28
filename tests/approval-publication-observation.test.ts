@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { recoverInterruptedRuns, getDocumentationGitStatus, commitDocumentation } from "../src/daemon/coordinator.ts";
 import { loadRunEvents, loadRunsForWorkItem, loadWorkItemDecisions } from "../src/shell/sqlite.ts";
@@ -56,4 +56,19 @@ test("AP-SIM-PUBLICATION-CONFLICT", async () => {
   expect(await result.json()).toMatchObject({
     code: "READINESS_PUBLICATION_CONFLICT", sourceDiagnostic: null, staleAuthorityOwner: null,
   });
+}, 45_000);
+
+test("AP-SIM-PUBLICATION-STAGING", async () => {
+  const f = await pendingApproval(), db = f.runtime.database, base = f.origin + "/api/work-items/" + f.item.id;
+  const run = loadRunsForWorkItem(db, f.item.id).findLast(v => v.stage === "R3")!;
+  const before = loadRunEvents(db, run.id), decisions = loadWorkItemDecisions(db, f.item.id);
+  const target = join(f.item.repositoryRoot, "docs/order/work-items", f.item.id, "readiness-review.md");
+  unlinkSync(target);
+  expect(existsSync(target)).toBe(false);
+  const result = await f.page.request.get(base + "/signoff-package", { timeout: 8_000 });
+  expect(loadRunEvents(db, run.id)).toEqual(before);
+  expect(loadWorkItemDecisions(db, f.item.id)).toEqual(decisions);
+  expect(existsSync(target)).toBe(false);
+  expect(result.status()).toBe(409);
+  expect(await result.json()).toMatchObject({ code: "READINESS_PUBLICATION_PENDING", sourceDiagnostic: null, staleAuthorityOwner: null });
 }, 45_000);

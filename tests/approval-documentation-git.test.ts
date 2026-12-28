@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { expect as visible } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { recoverInterruptedRuns, getDocumentationGitStatus, commitDocumentation } from "../src/daemon/coordinator.ts";
 import { pendingApproval } from "./workflow-r3-repair-review.test.ts";
@@ -64,3 +64,34 @@ test("AP-SIM-GIT-POSTCONDITION", async () => {
   expect(committed).not.toBe(head);
   expect(execFileSync("git", ["-C", f.item.repositoryRoot, "show", "HEAD:" + path]).toString()).toContain("Hook-altered governed bytes.");
 }, 45_000);
+
+test("AP-SIM-GIT-DELETION", async () => {
+  const f = await pendingApproval(); await recoverInterruptedRuns(f.runtime);
+  const initial = await getDocumentationGitStatus(f.runtime, f.item.id);
+  await commitDocumentation(f.runtime, f.item.id, { expectedHeadCommit: initial.headCommit,
+    expectedPaths: initial.paths.map(p => ({ repositoryPath: p.repositoryPath, sha256: p.workingTreeSha256 })) });
+  const path = "docs/order/work-items/" + f.item.id + "/readiness-review.md";
+  unlinkSync(join(f.item.repositoryRoot, path));
+  const status = await getDocumentationGitStatus(f.runtime, f.item.id);
+  expect(status.blockers).toEqual([]);
+  expect(status.paths.find(p => p.repositoryPath === path)?.state).toBe("DELETED");
+  const commit = await commitDocumentation(f.runtime, f.item.id, { expectedHeadCommit: status.headCommit,
+    expectedPaths: status.paths.filter(p => p.state === "DELETED").map(p => ({ repositoryPath: p.repositoryPath, sha256: null })) });
+  expect(commit).not.toBe(status.headCommit);
+  expect(execFileSync("git", ["-C", f.item.repositoryRoot, "ls-tree", "-r", "--name-only", "HEAD", "--", path]).toString()).toBe("");
+}, 55_000);
+
+test("AP-SIM-GIT-READBACK", async () => {
+  const f = await pendingApproval(); await recoverInterruptedRuns(f.runtime);
+  const status = await getDocumentationGitStatus(f.runtime, f.item.id);
+  expect(status.blockers).toEqual([]);
+  const path = "docs/order/work-items/" + f.item.id + "/readiness-review.md";
+  const hook = join(f.item.repositoryRoot, ".git/hooks/post-commit");
+  writeFileSync(hook, "#!/bin/sh\nblob=$(git rev-parse HEAD:" + path + ")\nfirst=$(printf '%s' \"$blob\" | cut -c1-2)\nrest=$(printf '%s' \"$blob\" | cut -c3-)\nrm -f .git/objects/\"$first\"/\"$rest\"\n");
+  chmodSync(hook, 0o755);
+  const before = status.headCommit, expected = status.paths.map(p => ({ repositoryPath: p.repositoryPath, sha256: p.workingTreeSha256 }));
+  await expect(commitDocumentation(f.runtime, f.item.id, { expectedHeadCommit: before, expectedPaths: expected })).rejects.toThrow();
+  const head = execFileSync("git", ["-C", f.item.repositoryRoot, "rev-parse", "HEAD"]).toString().trim();
+  expect(head).not.toBe(before);
+  expect(() => execFileSync("git", ["-C", f.item.repositoryRoot, "cat-file", "-e", "HEAD:" + path], { stdio: "pipe" })).toThrow();
+}, 55_000);

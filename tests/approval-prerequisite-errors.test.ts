@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { recoverInterruptedRuns, getDocumentationGitStatus, commitDocumentation, computeSignoffPackage } from "../src/daemon/coordinator.ts";
 import { loadApprovalsForWorkItem, loadWorkItem, storeArtifactDependency, loadArtifactDependencyEdgesForOwners } from "../src/shell/sqlite.ts";
 import { pendingApproval } from "./workflow-r3-repair-review.test.ts";
+import { fixture, journeyReply } from "./workflow-browser-journey.test.ts";
+import { reachReadiness } from "./stage-readiness-repair.test.ts";
 
 test("AP-SIM-PREREQUISITES", async () => {
   const f = await pendingApproval(), base = f.origin + "/api/work-items/" + f.item.id;
@@ -62,3 +64,23 @@ test("AP-SIM-PREREQ-INTEGRITY", async () => {
   expect(await result.json()).toMatchObject({ code: "INTERNAL_ERROR", sourceDiagnostic: null, staleAuthorityOwner: null });
 }, 45_000);
 
+
+test("AP-SIM-PREREQ-INVALID", async () => {
+  const f = await fixture(), db = f.runtime.database, base = f.origin + "/api/work-items/" + f.item.id;
+  const task = { id: "uat-task", objective: "Create uat-output.txt containing ready", dependsOn: [],
+    scope: ["uat-output.txt"], exclusions: [], acceptanceRefs: ["uat-criterion"], changeSurface: ["uat-output.txt"],
+    gateIds: ["uat-gate"], authorityRefs: ["uat-criterion"], concernIds: ["uat-concern"] };
+  f.installReply((turn, context) => journeyReply(f.runtime, f.item, turn, context, [task]));
+  const run = await reachReadiness(f, true);
+  await pendingApproval({ f, run }); await recoverInterruptedRuns(f.runtime);
+  const status = await getDocumentationGitStatus(f.runtime, f.item.id);
+  await commitDocumentation(f.runtime, f.item.id, {
+    expectedHeadCommit: status.headCommit,
+    expectedPaths: status.paths.map(p => ({ repositoryPath: p.repositoryPath, sha256: p.workingTreeSha256 })) });
+  expect(loadWorkItem(db, f.item.id).stage).toBe("AWAITING_SIGNOFF");
+  const approvals = loadApprovalsForWorkItem(db, f.item.id);
+  const response = await f.page.request.get(base + "/signoff-package", { timeout: 10_000 });
+  expect(loadApprovalsForWorkItem(db, f.item.id)).toEqual(approvals);
+  expect(response.status()).toBe(409);
+  expect(await response.json()).toMatchObject({ code: "SIGNOFF_PACKAGE_INVALID", sourceDiagnostic: null, staleAuthorityOwner: null });
+}, 55_000);
