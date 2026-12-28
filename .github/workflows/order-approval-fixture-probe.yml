@@ -1,4 +1,4 @@
-name: TEMP Order signed Return current Start proof
+name: TEMP Order persisted integrity proof
 on:
   push:
     branches: [release/v0.6.0]
@@ -16,10 +16,10 @@ jobs:
       max-parallel: 10
       matrix:
         include:
-          - gate: approval-unsigned-history
-            file: tests/approval-signoff-result.test.ts
-            case_name: AP-SIM-UNSIGNED-HISTORY
-            seconds: 130
+          - gate: approval-prereq-integrity
+            file: tests/approval-prerequisite-errors.test.ts
+            case_name: AP-SIM-PREREQ-INTEGRITY
+            seconds: 60
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:

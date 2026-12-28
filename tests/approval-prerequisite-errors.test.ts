@@ -56,8 +56,11 @@ test("AP-SIM-PREREQ-INTEGRITY", async () => {
     expectedPaths: status.paths.map(v => ({ repositoryPath: v.repositoryPath, sha256: v.workingTreeSha256 })),
   });
   const pkg = await computeSignoffPackage(f.runtime, f.item.id);
+  storeArtifactDependency(f.runtime.database, pkg.r3.id, pkg.plan.id);
   storeArtifactDependency(f.runtime.database, pkg.plan.id, pkg.r3.id);
-  expect(loadArtifactDependencyEdgesForOwners(f.runtime.database, [pkg.plan.id])).toContainEqual([pkg.plan.id, pkg.r3.id]);
+  const edges = loadArtifactDependencyEdgesForOwners(f.runtime.database, [pkg.r3.id, pkg.plan.id]);
+  expect(edges).toContainEqual([pkg.r3.id, pkg.plan.id]);
+  expect(edges).toContainEqual([pkg.plan.id, pkg.r3.id]);
   const original = loadApprovalsForWorkItem(f.runtime.database, f.item.id);
   const result = await f.page.request.get(base + "/signoff-package", { timeout: 8_000 });
   expect(loadApprovalsForWorkItem(f.runtime.database, f.item.id)).toEqual(original);
