@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { expect as visible } from "@playwright/test";
 import type { ArtifactRef } from "../src/core/contracts.ts";
+import { writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
 import { recoverInterruptedRuns, getDocumentationGitStatus, commitDocumentation } from "../src/daemon/coordinator.ts";
 import { pendingApproval } from "./workflow-r3-repair-review.test.ts";
 
@@ -45,3 +48,31 @@ test("AP-SIM-CURRENT-REVIEW", async () => {
   await visible(review.getByTestId("review-verdict")).not.toContainText("Ready for sign-off", { timeout: 10000 });
   if (await sign.count()) await visible(sign).toBeDisabled();
 }, 40_000);
+
+test("AP-SIM-CONTROLLING-PROOF", async () => {
+  const f = await ready(), base = "/api/work-items/" + f.item.id;
+  await f.page.reload();
+  const review = f.page.getByTestId("review-workspace");
+  await visible(review.getByTestId("review-verdict")).toContainText("Ready for sign-off", { timeout: 10000 });
+  await f.page.route("**" + base + "/signoff-package/artifacts?*", route => route.abort("failed"));
+  await f.page.reload();
+  await visible(review.getByTestId("review-verdict")).not.toContainText("Ready for sign-off", { timeout: 10000 });
+  const sign = review.getByRole("button", { name: "Sign off exact package" });
+  if (await sign.count()) await visible(sign).toBeDisabled();
+}, 40_000);
+
+test("AP-SIM-REVIEW-SUPERSESSION", async () => {
+  const f = await ready(), base = f.origin + "/api/work-items/" + f.item.id;
+  await f.page.reload();
+  const review = f.page.getByTestId("review-workspace");
+  await visible(review.getByTestId("review-verdict")).toContainText("Ready for sign-off", { timeout: 10000 });
+  const before = await (await f.page.request.get(base + "/signoff-package")).json() as { packageHash: string };
+  writeFileSync(join(f.item.repositoryRoot, "unrelated.txt"), "Unrelated reviewed-head advance.\n");
+  execFileSync("git", ["-C", f.item.repositoryRoot, "add", "--", "unrelated.txt"]);
+  execFileSync("git", ["-C", f.item.repositoryRoot, "commit", "-qm", "Unrelated commit"]);
+  const next = await f.page.request.get(base + "/signoff-package", { timeout: 10_000 });
+  expect(next.ok()).toBe(true);
+  expect((await next.json()).packageHash).not.toBe(before.packageHash);
+  await visible(review).toContainText("Inspected package is no longer current", { timeout: 10000 });
+  expect(await review.getByRole("button", { name: "Sign off exact package" }).count()).toBe(0);
+}, 45_000);

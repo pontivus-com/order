@@ -68,3 +68,26 @@ test("AP-SIM-SIGNED-HISTORY", async () => {
   expect((await (await f.page.request.get(base + "/approvals")).json()).map((v: { id: string }) => v.id)).toContain(signed.id);
   expect(await (await f.page.request.get(base + "/current-approval")).json()).toBeNull();
 }, 45_000);
+
+test("AP-SIM-SIGNOFF-AMBIGUOUS", async () => {
+  const f = await ready(), base = "/api/work-items/" + f.item.id;
+  await f.page.reload();
+  const review = f.page.getByTestId("review-workspace");
+  await review.getByRole("textbox", { name: "Approved by" }).fill("Operator");
+  const sign = review.getByRole("button", { name: "Sign off exact package" });
+  await visible(sign).toBeEnabled({ timeout: 10_000 });
+  let submissions = 0;
+  await f.page.route("**" + base + "/approvals*", route => route.abort("failed"));
+  await f.page.route("**" + base + "/current-approval*", route => route.abort("failed"));
+  await f.page.route("**" + base + "/tasks*", route => route.abort("failed"));
+  await f.page.route("**" + base + "/signoff", async route => {
+    const response = await route.fetch(); expect(response.ok()).toBe(true);
+    submissions++; await route.abort("failed");
+  });
+  await sign.click();
+  await visible.poll(() => submissions, { timeout: 10_000 }).toBe(1);
+  expect(loadApprovalsForWorkItem(f.runtime.database, f.item.id)).toHaveLength(1);
+  await visible(review.getByRole("textbox", { name: "Approved by" })).toHaveValue("Operator", { timeout: 8_000 });
+  expect(await review.getByText("Approved", { exact: true }).count()).toBe(0);
+  expect(submissions).toBe(1);
+}, 45_000);

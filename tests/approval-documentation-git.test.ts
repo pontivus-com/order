@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { expect as visible } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { recoverInterruptedRuns, getDocumentationGitStatus, commitDocumentation } from "../src/daemon/coordinator.ts";
 import { pendingApproval } from "./workflow-r3-repair-review.test.ts";
@@ -46,3 +46,21 @@ test("AP-SIM-GIT-SETTLEMENT", async () => {
   });
   expect((await getDocumentationGitStatus(f.runtime, f.item.id)).headCommit).not.toBe(current.headCommit);
 }, 35_000);
+
+test("AP-SIM-GIT-POSTCONDITION", async () => {
+  const f = await pendingApproval(); await recoverInterruptedRuns(f.runtime);
+  const status = await getDocumentationGitStatus(f.runtime, f.item.id);
+  expect(status.blockers).toEqual([]);
+  const path = "docs/order/work-items/" + f.item.id + "/readiness-review.md";
+  const hook = join(f.item.repositoryRoot, ".git/hooks/pre-commit");
+  writeFileSync(hook, "#!/bin/sh\nprintf '\\nHook-altered governed bytes.\\n' >> '" + path + "'\ngit add -- '" + path + "'\n");
+  chmodSync(hook, 0o755);
+  const head = status.headCommit;
+  const expectedPaths = status.paths.map(v => ({ repositoryPath: v.repositoryPath, sha256: v.workingTreeSha256 }));
+  await expect(commitDocumentation(f.runtime, f.item.id, {
+    expectedHeadCommit: head, expectedPaths,
+  })).rejects.toThrow(/COMMIT_VERIFICATION_FAILED|committed documentation bytes|documentation postimage/);
+  const committed = execFileSync("git", ["-C", f.item.repositoryRoot, "rev-parse", "HEAD"]).toString().trim();
+  expect(committed).not.toBe(head);
+  expect(execFileSync("git", ["-C", f.item.repositoryRoot, "show", "HEAD:" + path]).toString()).toContain("Hook-altered governed bytes.");
+}, 45_000);

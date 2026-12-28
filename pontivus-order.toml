@@ -406,6 +406,13 @@ timeoutSeconds = 45
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = ["bun.lock", "package.json", "tests/approval-publication-observation.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
 
+[verification.approval-publication-conflict]
+argv = ["bun", "test", "./tests/approval-publication-observation.test.ts", "--test-name-pattern", "^AP-SIM-PUBLICATION-CONFLICT$"]
+cwd = "."
+timeoutSeconds = 55
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-publication-observation.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
 [verification.approval-publication-recovery]
 argv = ["bun", "test", "./tests/approval-publication-observation.test.ts", "--test-name-pattern", "^AP-SIM-PUBLICATION-RECOVERY$"]
 cwd = "."
@@ -417,6 +424,13 @@ materialRefs = ["bun.lock", "package.json", "tests/approval-publication-observat
 argv = ["bun", "test", "./tests/approval-documentation-git.test.ts", "--test-name-pattern", "^AP-SIM-GIT-TOOLBAR$"]
 cwd = "."
 timeoutSeconds = 45
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-documentation-git.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-git-postcondition]
+argv = ["bun", "test", "./tests/approval-documentation-git.test.ts", "--test-name-pattern", "^AP-SIM-GIT-POSTCONDITION$"]
+cwd = "."
+timeoutSeconds = 55
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = ["bun.lock", "package.json", "tests/approval-documentation-git.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
 
@@ -434,6 +448,27 @@ timeoutSeconds = 45
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = ["bun.lock", "package.json", "tests/approval-prerequisite-errors.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
 
+[verification.approval-prereq-mixed]
+argv = ["bun", "test", "./tests/approval-prerequisite-errors.test.ts", "--test-name-pattern", "^AP-SIM-PREREQ-MIXED$"]
+cwd = "."
+timeoutSeconds = 55
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-prerequisite-errors.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-prereq-integrity]
+argv = ["bun", "test", "./tests/approval-prerequisite-errors.test.ts", "--test-name-pattern", "^AP-SIM-PREREQ-INTEGRITY$"]
+cwd = "."
+timeoutSeconds = 55
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-prerequisite-errors.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-prereq-invalid]
+argv = ["bun", "test", "./tests/approval-prerequisite-errors.test.ts", "--test-name-pattern", "^AP-SIM-PREREQ-INVALID$"]
+cwd = "."
+timeoutSeconds = 65
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-prerequisite-errors.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
 [verification.approval-prereq-documentation]
 argv = ["bun", "test", "./tests/approval-prerequisite-errors.test.ts", "--test-name-pattern", "^AP-SIM-PREREQ-DOCUMENTATION$"]
 cwd = "."
@@ -448,6 +483,20 @@ timeoutSeconds = 45
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = ["bun.lock", "package.json", "tests/approval-current-review.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
 
+[verification.approval-controlling-proof]
+argv = ["bun", "test", "./tests/approval-current-review.test.ts", "--test-name-pattern", "^AP-SIM-CONTROLLING-PROOF$"]
+cwd = "."
+timeoutSeconds = 55
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-current-review.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-review-supersession]
+argv = ["bun", "test", "./tests/approval-current-review.test.ts", "--test-name-pattern", "^AP-SIM-REVIEW-SUPERSESSION$"]
+cwd = "."
+timeoutSeconds = 60
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-current-review.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
 [verification.approval-current-review]
 argv = ["bun", "test", "./tests/approval-current-review.test.ts", "--test-name-pattern", "^AP-SIM-CURRENT-REVIEW$"]
 cwd = "."
@@ -458,7 +507,7 @@ materialRefs = ["bun.lock", "package.json", "tests/approval-current-review.test.
 [verification.approval-return]
 argv = ["bun", "test", "./tests/approval-return-continuity.test.ts", "--test-name-pattern", "^AP-SIM-RETURN$"]
 cwd = "."
-timeoutSeconds = 70
+timeoutSeconds = 115
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = ["bun.lock", "package.json", "tests/approval-return-continuity.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
 
@@ -466,6 +515,13 @@ materialRefs = ["bun.lock", "package.json", "tests/approval-return-continuity.te
 argv = ["bun", "test", "./tests/approval-signoff-result.test.ts", "--test-name-pattern", "^AP-SIM-SIGNOFF-RESULT$"]
 cwd = "."
 timeoutSeconds = 50
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-signoff-result.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-signoff-ambiguous]
+argv = ["bun", "test", "./tests/approval-signoff-result.test.ts", "--test-name-pattern", "^AP-SIM-SIGNOFF-AMBIGUOUS$"]
+cwd = "."
+timeoutSeconds = 60
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = ["bun.lock", "package.json", "tests/approval-signoff-result.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
 

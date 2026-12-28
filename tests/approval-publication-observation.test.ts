@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { recoverInterruptedRuns, getDocumentationGitStatus, commitDocumentation } from "../src/daemon/coordinator.ts";
 import { loadRunEvents, loadRunsForWorkItem, loadWorkItemDecisions } from "../src/shell/sqlite.ts";
@@ -41,3 +41,19 @@ test("AP-SIM-PUBLICATION-RECOVERY", async () => {
   });
   expect((await f.page.request.get(f.origin + "/api/work-items/" + f.item.id + "/signoff-package")).ok()).toBe(true);
 }, 35_000);
+
+test("AP-SIM-PUBLICATION-CONFLICT", async () => {
+  const f = await pendingApproval(), db = f.runtime.database, base = f.origin + "/api/work-items/" + f.item.id;
+  const run = loadRunsForWorkItem(db, f.item.id).findLast(v => v.stage === "R3")!;
+  const history = loadRunEvents(db, run.id), decisions = loadWorkItemDecisions(db, f.item.id);
+  const target = join(f.item.repositoryRoot, "docs/order/work-items", f.item.id, "readiness-review.md");
+  writeFileSync(target, "Foreign, incompatible publication custody.\n");
+  const result = await f.page.request.get(base + "/signoff-package", { timeout: 8_000 });
+  expect(result.status()).toBe(409);
+  expect(await result.json()).toMatchObject({
+    code: "READINESS_PUBLICATION_CONFLICT", sourceDiagnostic: null, staleAuthorityOwner: null,
+  });
+  expect(loadRunEvents(db, run.id)).toEqual(history);
+  expect(loadWorkItemDecisions(db, f.item.id)).toEqual(decisions);
+  expect(readFileSync(target, "utf8")).toBe("Foreign, incompatible publication custody.\n");
+}, 45_000);
