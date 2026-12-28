@@ -2,17 +2,17 @@
 
 ## Readiness verdict
 
-**Advisory recommendation — proceed to human review.** Local verification found no remaining known implementation blocker in the reviewed scope. Native qualification remains pending.
+**Historical advisory only — end-to-end Approval closure NOT READY for implementation sign-off.** The earlier nine repair gates establish their originally reviewed obligations, not the newly identified inability to classify and recover Approval prerequisites. The WorkItem DESIGN §7, canonical GW-FR-212/P6 §34.5 and prospective P7 §6 extend the assessment surface; they require independent review and fresh proof before human sign-off. No new native approval has been recorded.
 
 This repository draft covers Order defect `work_3c02cce5-8623-4e50-8294-7357d69c2e2a` on `release/v0.6.0`, implementation baseline `89ef1ceab6ab246714aeb768c9a6b06d9fc52ec7` and the follow-up changes identified below. The operator authorized implementation outside native sign-off. No deployment or Pontivus AWB UAT was performed. Native R3 and Approval decisions remain unverified.
 
 ## Authority topology review
 
-The [work request](work-request.md) supplies the P2 outcome. The [R2 ledger](requirements.md) maps the sole DELTA to GW-FR-207 in GW-DOC-WORKBENCH-UX. The other five Workbench criteria and GW-DOC-WORK-LIFECYCLE are references. No local requirement competes with those owners. The [design](solution-design.md) applies GW-DOC-TECHNICAL-ARCHITECTURE and GW-DOC-CANONICAL-CONTRACTS §11.2 without a new P5 decision. Its S0–S8 sequence assigns admission to core, publication and settlement to the existing guarded daemon path, physical evidence to the shell and presentation to the browser. These boundaries support GW-P1-FCIS and GW-P1-CANONICAL-OWNERSHIP.
+The [work request](work-request.md) supplies the P2 outcome. The [R2 ledger](requirements.md) records the original GW-FR-207 R3-repair DELTA and the later GW-FR-212 Approval-interaction DELTA at their canonical P3 owner. The other referenced Workbench criteria and GW-DOC-WORK-LIFECYCLE retain their existing ownership. No local requirement competes with those owners. The [design](solution-design.md) applies GW-DOC-TECHNICAL-ARCHITECTURE and GW-DOC-CANONICAL-CONTRACTS §11.2 without a new P5 decision. Its S0–S8 sequence assigns admission to core, publication and settlement to the existing guarded daemon path, physical evidence to the shell and presentation to the browser. These boundaries support GW-P1-FCIS and GW-P1-CANONICAL-OWNERSHIP.
 
 ## P1-P7 traceability review
 
-The [plan](implementation-plan.md) assigns every outcome to `R3-REPAIR-CLOSURE`. Its six criterion bindings resolve to nine individual selectors in `pontivus-order.toml`. The following crosswalk connects the assertions to the plan steps.
+The historical [plan](implementation-plan.md) assigned the original repair outcomes to `R3-REPAIR-CLOSURE`; its six criterion bindings resolved to nine individual selectors in `pontivus-order.toml`. That proof is **not** the new §6 Approval task. The following crosswalk is retained as the original repair's evidence only; GW-FR-212 B10–B12, DESIGN §7 A01–A14 and PLAN §6 require their own independent readiness review.
 
 | R2 acceptance | Design and PLAN | Evidence to inspect in PLAN §3 |
 |---|---|---|
@@ -28,7 +28,7 @@ The six `defect-v2` files occupy the expected paths under GW-DOC-WORK-ITEM-DOCUM
 
 ## Open decision/conflict ledger
 
-No new P2–P6 decision emerged from the repair. The [research](research.md) identifies the Pontivus AWB incident separately. Its historical provider failure and Approval message remain unattributed to a specific source defect.
+The original R3 repair introduced no new P2–P6 authority decision beyond the recorded proposal boundary. The later Approval failure required the bounded canonical GW-FR-212 presentation DELTA and typed P6 §34.5 prerequisite refusals, now specified by DESIGN §7; they are **not** covered by this historical readiness recommendation or its tests. The [research](research.md) identifies the Pontivus AWB incident separately. Its historical provider failure and Approval message remain unattributed until the exact installation API/decision/material evidence is collected. Independent review must reassess the new acceptance and P7 execution package.
 
 ## Evidence
 
