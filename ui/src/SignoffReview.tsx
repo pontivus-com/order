@@ -342,7 +342,7 @@ export const SignoffReview = ({
 
   // A stale response can arrive before any package exists. The workspace
   // owns the notice across retries. History queries cannot replace it.
-  if ((currentApproval || packageStale) && packageValue === null && selection.approvalId === undefined) {
+  if (!currentApproval && packageStale && packageValue === null && selection.approvalId === undefined) {
     return (
       <div data-testid="review-workspace">
         {reviewNotice}
@@ -353,14 +353,14 @@ export const SignoffReview = ({
   }
 
   const missingHistory = packageValue === null && artifacts.length === 0 && tasks.length === 0;
-  if (missingHistory && (artifactsPending || tasksPending)) {
+  if (!currentApproval && missingHistory && (artifactsPending || tasksPending)) {
     return (
       <div data-testid="review-workspace">
         <WorkbenchState kind="loading" title="Loading approval history…" action={returnAction} />
       </div>
     );
   }
-  if (missingHistory && (artifactsError !== null || tasksError !== null)) {
+  if (!currentApproval && missingHistory && (artifactsError !== null || tasksError !== null)) {
     const error = artifactsError ?? tasksError;
     return (
       <div data-testid="review-workspace">
