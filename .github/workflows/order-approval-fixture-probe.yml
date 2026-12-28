@@ -1,4 +1,4 @@
-name: TEMP Approval additional test-first proof
+name: TEMP Approval unsigned-history re-entry qualification
 on:
   push:
     branches: [release/v0.6.0]

@@ -5,11 +5,11 @@ import { join } from "node:path";
 import { recoverInterruptedRuns, getDocumentationGitStatus, commitDocumentation, listExecutionTasks } from "../src/daemon/coordinator.ts";
 import { signOffWorkItem } from "../src/daemon/approval-authority.ts";
 import { reconcileExecutionAuthority } from "../src/daemon/execution-actions.ts";
-import { loadApprovalsForWorkItem, loadWorkItem, loadWorkItemDecisions, loadRunEvents } from "../src/shell/sqlite.ts";
+import { loadApprovalsForWorkItem, loadWorkItem, loadWorkItemDecisions, loadRunEvents, loadRunsForWorkItem } from "../src/shell/sqlite.ts";
 import { pendingApproval } from "./workflow-r3-repair-review.test.ts";
 import { fixture, journeyReply } from "./workflow-browser-journey.test.ts";
 import { reachReadiness } from "./stage-readiness-repair.test.ts";
-import { startStageRun, submitStageDecision } from "../src/daemon/stage.ts";
+import { submitStageDecision } from "../src/daemon/stage.ts";
 import { sha256Text } from "../src/shell/runtime.ts";
 
 const ready = async () => {
@@ -113,15 +113,15 @@ test("AP-SIM-UNSIGNED-HISTORY", async () => {
     expectedHeadCommit: status.headCommit,
     expectedPaths: status.paths.map(v => ({ repositoryPath: v.repositoryPath, sha256: v.workingTreeSha256 })) });
   const first = await (await f.page.request.get(base + "/signoff-package")).json() as { packageHash: string }; const signed = await signOffWorkItem(f.runtime, f.item.id, first.packageHash, "Operator");
-  const path = join(f.item.repositoryRoot, "docs/order/work-items", f.item.id, "readiness-review.md"), prior = readFileSync(path);
-  writeFileSync(path, Buffer.concat([prior, Buffer.from("\nChanged readiness.\n")]));
+  const path = join(f.item.repositoryRoot, "docs/order/work-items", f.item.id, "readiness-review.md"), prior = readFileSync(path); writeFileSync(path, Buffer.concat([prior, Buffer.from("\nChanged readiness.\n")]));
   await reconcileExecutionAuthority(f.runtime, f.item.id, { expectedOwner: "R3", expectedApprovalId: signed.id });
+  writeFileSync(path, prior); renew.active = true;
   const returned = await f.page.request.post(base + "/stage-decision", { headers: { Origin: f.origin }, data: {
     expectedStage: "EXECUTION", expectedApprovalId: signed.id, expectedSourceSha256: f.item.sourceSha256,
     expectedDecisionSequence: loadWorkItemDecisions(db, f.item.id).length, expectedRunId: null, expectedRunEventSequence: 0,
     decision: { tag: "RETURN", returnTo: "R3", reason: "Renew readiness" } } }); expect(returned.ok()).toBe(true);
-  writeFileSync(path, prior); renew.active = true;
-  const run = await startStageRun(f.runtime, f.item.id, { mode: "INTERACTIVE" }); await f.runtime.stageTurnTasks.get(run.id);
+  await visible.poll(() => loadRunsForWorkItem(db, f.item.id).filter(r => r.stage === "R3").length, { timeout: 15_000 }).toBe(2);
+  const run = loadRunsForWorkItem(db, f.item.id).filter(r => r.stage === "R3").at(-1)!; await visible.poll(() => loadRunEvents(db, run.id).some(e => e.event.tag === "AGENT_MESSAGE_FINAL"), { timeout: 15_000 }).toBe(true);
   const events = loadRunEvents(db, run.id), proposal = events.find(e => e.event.tag === "ARTIFACT_PROPOSAL_CREATED")!;
   await submitStageDecision(f.runtime, f.item.id, { expectedStage: "R3", expectedApprovalId: null,
     expectedSourceSha256: f.item.sourceSha256, expectedDecisionSequence: loadWorkItemDecisions(db, f.item.id).length,
