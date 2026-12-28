@@ -38,8 +38,8 @@ test("AP-SIM-PREREQ-DOCUMENTATION", async () => {
   const before = loadApprovalsForWorkItem(f.runtime.database, f.item.id);
   const refused = await f.page.request.get(base + "/signoff-package");
   expect(refused.status()).toBe(409);
+  expect(loadApprovalsForWorkItem(f.runtime.database, f.item.id)).toEqual(before);
   expect(await refused.json()).toMatchObject({
     code: "DOCUMENTATION_COMMIT_REQUIRED", sourceDiagnostic: null, staleAuthorityOwner: null,
   });
-  expect(loadApprovalsForWorkItem(f.runtime.database, f.item.id)).toEqual(before);
 }, 35_000);

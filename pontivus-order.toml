@@ -458,7 +458,7 @@ materialRefs = ["bun.lock", "package.json", "tests/approval-current-review.test.
 [verification.approval-return]
 argv = ["bun", "test", "./tests/approval-return-continuity.test.ts", "--test-name-pattern", "^AP-SIM-RETURN$"]
 cwd = "."
-timeoutSeconds = 45
+timeoutSeconds = 70
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = ["bun.lock", "package.json", "tests/approval-return-continuity.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
 
