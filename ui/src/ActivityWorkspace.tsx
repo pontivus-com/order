@@ -262,10 +262,7 @@ export const StageDecisionRegion = ({
     }
   });
   const canReturn =
-    isCurrent &&
-    !returnMutationsDisabled &&
-    currentAttention !== "MUTATION_CONFLICT" &&
-    returnOptions.length > 0;
+    isCurrent && !returnMutationsDisabled && currentAttention !== "MUTATION_CONFLICT" && returnOptions.length > 0;
 
   const currentReceipt =
     recordedDecision?.event.tag === "STAGE_DECISION_RECORDED" && recordedDecision.event.owningStage === workItem.stage

@@ -503,8 +503,7 @@ export const currentArtifactBytesMatch = (workItem: WorkItem, artifact: Artifact
   try {
     return sha256(readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath)) === artifact.sha256;
   } catch (error) {
-    if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "ENOENT")
-      throw error;
+    if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "ENOENT") throw error;
     return false;
   }
 };
@@ -529,8 +528,7 @@ const persistedCurrentArtifactSnapshot = (
       gitCommit: null,
     });
   } catch (error) {
-    if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "ENOENT")
-      throw error;
+    if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "ENOENT") throw error;
     return null;
   }
 };
