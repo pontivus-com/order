@@ -31,7 +31,7 @@ export const WorkbenchRail = ({ items }: Readonly<{ items: readonly WorkbenchRai
           <li
             key={item.id}
             data-state={item.state}
-            data-tone={reached ? "success" : (item.statusTone ?? "neutral")}
+            data-tone={item.statusTone ?? "neutral"}
             data-selected={item.selected ? "true" : "false"}
           >
             <button
@@ -44,7 +44,7 @@ export const WorkbenchRail = ({ items }: Readonly<{ items: readonly WorkbenchRai
               onClick={item.onInspect}
             >
               <span className="order-workbench-process-marker" aria-hidden="true" title={description}>
-                {reached ? "✓" : (item.markerSymbol ?? index + 1)}
+                {item.markerSymbol ?? index + 1}
               </span>
               <span className="order-workbench-rail-label">{item.label}</span>
               <span id={descriptionId} className="order-workbench-rail-status" hidden={item.state !== "current"}>

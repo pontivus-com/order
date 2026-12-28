@@ -11,7 +11,7 @@ const markerPresentation = (
     case null:
       return {};
     case "READY":
-      return { statusLabel: "Ready", statusTone: "neutral" };
+      return { statusLabel: "Ready", statusTone: "success" };
     case "PROCESSING":
       return { statusLabel: "Processing", statusTone: "info", markerSymbol: "…" };
     case "ACTION_REQUIRED":

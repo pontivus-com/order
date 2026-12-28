@@ -18,12 +18,15 @@ export const WorkbenchDialogueMessage = ({
   timestamp: string;
   name?: string;
 }>) => (
-  <div className="order-workbench-dialogue-message" data-sender={sender}>
-    <ChatMessage sender={sender} name={name}>
-      <ChatMessageBubble>{children}</ChatMessageBubble>
-      <ChatMessageMetadata timestamp={timestamp} />
-    </ChatMessage>
-  </div>
+  <ChatMessage sender={sender}>
+    <ChatMessageBubble
+      name={name}
+      metadata={<ChatMessageMetadata timestamp={timestamp} />}
+      className={sender === "user" ? "order-workbench-dialogue-reply" : undefined}
+    >
+      {children}
+    </ChatMessageBubble>
+  </ChatMessage>
 );
 
 export const WorkbenchDialogueMessages = ({ children }: Readonly<{ children: ReactNode }>) => (

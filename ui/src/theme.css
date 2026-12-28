@@ -431,16 +431,16 @@
   align-items: center;
   justify-content: center;
   gap: var(--spacing-1);
-  padding: var(--spacing-0-5) var(--spacing-1);
-  border: 0;
   background: transparent;
-  color: var(--color-text-secondary);
   cursor: pointer;
   font: inherit;
   font-size: var(--font-size-sm);
   white-space: nowrap;
 }
 .order-workbench-rail .order-workbench-rail-inspect {
+  padding: var(--spacing-0-5) var(--spacing-1);
+  border: 0;
+  color: var(--color-text-secondary);
   min-height: var(--spacing-5);
   width: 100%;
   display: grid;
@@ -472,15 +472,19 @@
 }
 /* Inspect and the direct command are siblings with independent accessible
    names, hit areas and focus order. The command keeps a readable verb. */
-.order-workbench-rail-command {
+.order-workbench-rail .order-workbench-rail-command {
   min-height: var(--spacing-6);
-  padding-inline: var(--spacing-2);
+  padding: 0 var(--spacing-1);
   border: 1px solid var(--color-border-emphasized);
   border-radius: var(--radius-element);
   color: var(--color-text-accent);
-  font-weight: 600;
+  font-weight: 400;
 }
-.order-workbench-rail-command:disabled {
+.order-workbench-rail-command:enabled:hover {
+  background: var(--color-accent-muted);
+  border-color: var(--color-text-accent);
+}
+.order-workbench-rail .order-workbench-rail-command:disabled {
   color: var(--color-text-secondary);
   cursor: default;
 }
@@ -502,16 +506,16 @@
   background: var(--color-background-surface);
   font-weight: 600;
 }
-.order-workbench-rail [data-state="current"] button {
+.order-workbench-rail [data-state="current"] .order-workbench-rail-inspect {
   font-weight: 600;
 }
-.order-workbench-rail [data-state="current"][data-tone="neutral"] .order-workbench-process-marker {
-  border-color: var(--color-accent);
-  background: var(--color-accent);
-  color: var(--color-on-accent);
-}
-.order-workbench-rail [data-state="current"][data-tone="neutral"] button {
+.order-workbench-rail [data-state="current"] .order-workbench-rail-label {
   color: var(--color-text-accent);
+}
+.order-workbench-rail [data-state="reached"] .order-workbench-process-marker {
+  background: var(--color-text-secondary);
+  border-color: var(--color-text-secondary);
+  color: var(--color-background-surface);
 }
 .order-workbench-rail [data-tone="success"] {
   color: var(--color-text-success);
@@ -532,7 +536,7 @@
   color: inherit;
   border-color: currentColor;
 }
-.order-workbench-rail [data-tone]:not([data-tone="neutral"]) button {
+.order-workbench-rail [data-tone]:not([data-tone="neutral"]) .order-workbench-rail-inspect {
   color: inherit;
 }
 .order-workbench-rail [data-state="reached"] .order-workbench-rail-label {
@@ -640,21 +644,8 @@
   min-height: 0;
   min-width: 0;
 }
-.order-workbench-dialogue-message {
-  width: min(100%, var(--order-prose-max-width));
-  min-width: 0;
-  border: 1px solid var(--color-border-emphasized);
-  border-radius: var(--radius-container);
-  padding: var(--spacing-2) var(--spacing-3);
-  background: var(--color-background-muted);
-  overflow-wrap: anywhere;
-}
-.order-workbench-dialogue-message[data-sender="assistant"] {
-  align-self: flex-start;
-}
-.order-workbench-dialogue-message[data-sender="user"] {
-  align-self: flex-end;
-  background: var(--color-accent-muted);
+.order-workbench-dialogue-reply {
+  background-color: var(--color-accent-muted);
 }
 /* Real in-flow row below the transcript scrollport: a state/decision row and
    the composer row at most. Reduce padding/gaps, never the decision text. */
@@ -2380,8 +2371,8 @@
   .order-workbench-rail ol {
     grid-template-columns: none;
     grid-auto-flow: column;
-    grid-auto-columns: minmax(max-content, 1fr);
-    min-width: max-content;
+    /* Reserve the longest full planning command plus control and cell insets. */
+    grid-auto-columns: 18rem;
   }
   .order-workbench-toolbar-main {
     gap: var(--spacing-2);
