@@ -1,4 +1,4 @@
-name: TEMP Order B3 exact Start admission re-verification
+name: TEMP Order B4 exact integrated behavioral acceptance
 on:
   push:
     branches: [release/v0.6.0]
@@ -10,22 +10,56 @@ permissions:
 
 jobs:
   probe:
-    name: ${{ matrix.gate }}
+    name: ${{ matrix.batch }}
     strategy:
       fail-fast: false
-      max-parallel: 10
+      max-parallel: 4
       matrix:
         include:
-          - gate: approval-unsigned-history
-            file: tests/approval-signoff-result.test.ts
-            case_name: AP-SIM-UNSIGNED-HISTORY
-            seconds: 142
-          - gate: approval-signoff-ambiguous
-            file: tests/approval-signoff-result.test.ts
-            case_name: AP-SIM-SIGNOFF-AMBIGUOUS
-            seconds: 87
+          - batch: b1-publication-package
+            cases: |
+              approval-publication-read|tests/approval-publication-observation.test.ts|^AP-SIM-PUBLICATION-READ$|57
+              approval-publication-conflict|tests/approval-publication-observation.test.ts|^AP-SIM-PUBLICATION-CONFLICT$|67
+              approval-publication-unknown|tests/approval-publication-observation.test.ts|^AP-SIM-PUBLICATION-UNKNOWN$|77
+              approval-publication-staging|tests/approval-publication-observation.test.ts|^AP-SIM-PUBLICATION-STAGING$|67
+              approval-publication-recovery|tests/approval-publication-observation.test.ts|^AP-SIM-PUBLICATION-RECOVERY$|57
+              approval-prerequisites|tests/approval-prerequisite-errors.test.ts|^AP-SIM-PREREQUISITES$|57
+              approval-prereq-invalid|tests/approval-prerequisite-errors.test.ts|^AP-SIM-PREREQ-INVALID$|82
+              approval-prereq-baseline|tests/approval-prerequisite-errors.test.ts|^AP-SIM-PREREQ-BASELINE$|77
+              approval-prereq-integrity|tests/approval-prerequisite-errors.test.ts|^AP-SIM-PREREQ-INTEGRITY$|67
+              approval-prereq-documentation|tests/approval-prerequisite-errors.test.ts|^AP-SIM-PREREQ-DOCUMENTATION$|57
+              approval-package-membership|tests/approval-current-review.test.ts|^AP-SIM-PACKAGE-MEMBERSHIP$|57
+          - batch: b2-git-current-review
+            cases: |
+              approval-git-toolbar|tests/approval-documentation-git.test.ts|^AP-SIM-GIT-TOOLBAR$|57
+              approval-git-postcondition|tests/approval-documentation-git.test.ts|^AP-SIM-GIT-POSTCONDITION$|67
+              approval-git-deletion|tests/approval-documentation-git.test.ts|^AP-SIM-GIT-DELETION$|82
+              approval-git-readback|tests/approval-documentation-git.test.ts|^AP-SIM-GIT-READBACK$|82
+              approval-git-identity|tests/approval-documentation-git.test.ts|^AP-SIM-GIT-IDENTITY$|67
+              approval-git-settlement|tests/approval-documentation-git.test.ts|^AP-SIM-GIT-SETTLEMENT$|57
+              approval-controlling-proof|tests/approval-current-review.test.ts|^AP-SIM-CONTROLLING-PROOF$|67
+              approval-review-supersession|tests/approval-current-review.test.ts|^AP-SIM-REVIEW-SUPERSESSION$|72
+              approval-current-review|tests/approval-current-review.test.ts|^AP-SIM-CURRENT-REVIEW$|62
+          - batch: b3-return-signoff
+            cases: |
+              approval-return|tests/approval-return-continuity.test.ts|^AP-SIM-RETURN$|127
+              approval-signoff-result|tests/approval-signoff-result.test.ts|^AP-SIM-SIGNOFF-RESULT$|62
+              approval-signoff-ambiguous|tests/approval-signoff-result.test.ts|^AP-SIM-SIGNOFF-AMBIGUOUS$|87
+              approval-unsigned-history|tests/approval-signoff-result.test.ts|^AP-SIM-UNSIGNED-HISTORY$|142
+              approval-signed-history|tests/approval-signoff-result.test.ts|^AP-SIM-SIGNED-HISTORY$|62
+          - batch: historical-r3-preservation
+            cases: |
+              r3-rp-input|tests/stage-command-input.test.ts|^LC-P04 input binds OPEN or the exact required question$|42
+              r3-rp-proposal|tests/stage-readiness-repair.test.ts|^R3-RP-PROPOSAL$|32
+              r3-rp-consent|tests/stage-readiness-repair.test.ts|^R3-RP-CONSENT$|32
+              r3-rp-settlement|tests/stage-publication-recovery.test.ts|^R3-RP-SETTLEMENT$|42
+              r3-rp-recovery|tests/stage-publication-recovery.test.ts|^R3-RP-RECOVERY$|42
+              r3-rp-review|tests/workflow-r3-signoff-return.test.ts|^R3-RP-REVIEW$|47
+              r3-rp-approval|tests/workflow-r3-signoff-return.test.ts|^R3-RP-APPROVAL$|47
+              r3-rp-readiness-ui|tests/workflow-r3-repair-review.test.ts|^R3-RP-READINESS-UI$|42
+              r3-rp-approval-ui|tests/workflow-r3-repair-review.test.ts|^R3-RP-APPROVAL-UI$|42
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 20
     env:
       CI: "1"
     steps:
@@ -76,28 +110,36 @@ jobs:
           /home/vagrant/.opencode/bin/opencode --version
           test -x /home/vagrant/.opencode/bin/opencode
 
-      - name: Run exact manifest-selected Approval case
-        id: case
+      - name: Execute exact registered selectors individually
+        id: cases
         shell: bash
+        env:
+          EXACT_CASES: ${{ matrix.cases }}
         run: |
-          set +e
-          timeout ${{ matrix.seconds }}s bun test "./${{ matrix.file }}" --test-name-pattern "^${{ matrix.case_name }}$" > "${RUNNER_TEMP}/case.log" 2>&1
-          rc=$?
-          cat "${RUNNER_TEMP}/case.log"
-          echo "exit_code=${rc}" >> "${GITHUB_OUTPUT}"
-          echo "APPROVAL_EXACT_CASE gate=${{ matrix.gate }} result=${rc} baseline=${GITHUB_SHA}"
-          exit 0
+          set -euo pipefail
+          total=0
+          failures=0
+          while IFS='|' read -r gate file pattern seconds; do
+            if [ -z "${gate}" ]; then continue; fi
+            total=$((total + 1))
+            echo "::group::EXACT_CASE ${gate}"
+            set +e
+            timeout "${seconds}s" bun test "./${file}" --test-name-pattern "${pattern}" > "${RUNNER_TEMP}/exact-${total}.log" 2>&1
+            rc=$?
+            set -e
+            cat "${RUNNER_TEMP}/exact-${total}.log"
+            echo "EXACT_GATE_RESULT gate=${gate} exit=${rc} source=${GITHUB_SHA}"
+            echo "::endgroup::"
+            if [ "${rc}" != "0" ]; then failures=$((failures + 1)); fi
+          done <<< "${EXACT_CASES}"
+          echo "count=${total}" >> "${GITHUB_OUTPUT}"
+          echo "failures=${failures}" >> "${GITHUB_OUTPUT}"
+          test "${total}" -gt 0
 
-      - name: Classify exact probe outcome
+      - name: Classify integrated exact-case batch
         if: always()
         shell: bash
         run: |
-          if [ -z "${{ steps.case.outputs.exit_code }}" ]; then
-            echo "SETUP_BLOCKED: exact case not executed"
-            exit 1
-          fi
-          if [ "${{ steps.case.outputs.exit_code }}" != "0" ]; then
-            echo "EXACT_CASE_RED_OR_ERROR: see original preceding test log"
-            exit 1
-          fi
-          echo "EXACT_CASE_GREEN: case completed successfully"
+          test "${{ steps.cases.outputs.count }}" -gt 0
+          test "${{ steps.cases.outputs.failures }}" = 0
+          echo "INTEGRATED_EXACT_BATCH_PASSED ${{ matrix.batch }}"
