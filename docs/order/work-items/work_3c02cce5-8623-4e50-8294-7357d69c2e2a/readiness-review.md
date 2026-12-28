@@ -2,7 +2,7 @@
 
 ## Readiness verdict
 
-**NOT READY for native implementation sign-off.** The source assessment concerns `95a5f3eb6a6c0483863f6465447b914730eb4127`. The revised documents are prospective. They require independent review against their own exact revision. The historical repair authorization and results below apply only to that repair.
+**NOT READY for native implementation sign-off.** The prospective `APPROVAL-SIMPLIFICATION` P7 verification was completed as a **source-and-registration audit** against `release/v0.6.0` commit `3bfa78c96eabbfd69552eac52cd3cf9a9b87b192` on 2026-12-28. Its source investigation at `95a5f3eb6a6c0483863f6465447b914730eb4127` remains pinned historical evidence. The current DESIGN/PLAN capture the proposed correction, but the executable task, adequate new behavioral gates and exact criterion-proof bindings are absent; no native human review, P8 implementation or AWB UAT is inferred. The historical repair's authorization and results below apply to that repair only.
 
 This repository draft covers Order defect `work_3c02cce5-8623-4e50-8294-7357d69c2e2a` on `release/v0.6.0`, implementation baseline `89ef1ceab6ab246714aeb768c9a6b06d9fc52ec7` and the follow-up changes identified below. The operator authorized implementation outside native sign-off. No deployment or Pontivus AWB UAT was performed. Native R3 and Approval decisions remain unverified.
 
@@ -26,18 +26,32 @@ The historical [plan](implementation-plan.md) assigned the original repair outco
 
 The six `defect-v2` files occupy the expected paths under GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM §9. The audit prompt has no lifecycle role. Repository presence establishes neither current ArtifactRefs nor a signed package. The edited drafts require fresh comparison with the exact material reviewed by the human.
 
-## Open decision/conflict ledger
+## P7 verification — Approval simplification
 
-| [Research](research.md) evidence at the audited revision | Prospective disposition to review | Required evidence |
+**Audit result: static authority/registration traceability PASS; executable verification and native signing FAIL (not yet satisfied).** This is one bounded prospective task, not an instruction to rerun the historical `R3-REPAIR-CLOSURE` task. The exact source baseline and AP1–AP8 ownership are DESIGN §7 / PLAN §6. Registered test names establish *available historical selectors*, not coverage of unimplemented Approval corrections or passing P8 evidence.
+
+| Acceptance / owner | Current registered or existing evidence | Unverified exact behavior required before criterion-proof sufficiency |
 |---|---|---|
-| R12 · publication proof and recovery | DESIGN §7.3, PLAN AP1/AP3 | B10–B11, A01–A03 |
-| R13–R15 · currentness, failure information and closure identity | DESIGN §7.4, AP2/AP3 | B10–B11, A04–A10 |
-| R16 · Git refresh, consent and readback | DESIGN §7.5, AP4 | B10–B11, A04–A06 |
-| R17–R18 · independent commands and retained causes | DESIGN §7.6, AP5/AP6 | B10–B11, A09–A11 |
-| R19 · uncertain outcome and episode selection | DESIGN §§7.6–7.7, AP7 | B11, A12–A13 |
-| Unattributed installation report | DESIGN §7.9, PLAN §6.4 | B12, A14 separately open |
+| B10–B11 / A01–A03; R12, AP1/AP3 | `r3-rp-settlement`, `r3-rp-recovery` prove original upstream repair/crash custody only. | Both package GETs across first intent, original base/new-target, absent/prefix/complete/published staging and refused incompatible/unknown custody; **no GET effects** and exactly one guarded restart settlement. |
+| B10–B11 / A04–A06; R15–R16, AP3/AP4 | `r3-rp-approval` and `r3-rp-approval-ui` exercise direct daemon or HTTP documentation commit, not the reviewed browser toolbar. | Exact human Git consent, early observation/adoption invalidation, path-only commit, mixed baseline, deletion and hook alteration, postcondition versus unavailable readback, unrelated historical query outage. |
+| B10 / A07–A08; R13–R15, AP2/AP3 | `r3-rp-approval` proves selected pending/drift/refusal/signed continuity; does not assert the new five-code boundary or internal 500. | Valid `UPDATED` source 409 versus actual source/Save diagnostic, earliest repaired stale owner, typed invalid PLAN/R3, known missing Git entry versus infrastructure loss, impossible persisted relation 500, identity conflict 409, no false writes. |
+| B10–B11 / A09–A10; R17, AP5 | `r3-rp-approval-ui` exercises an Approval UI journey; `WORKBENCH-REFRESH` is an existing but not individually registered preservation case. | ID-ordered current closure, unchanged semantic hash, current non-placeholder key, unrelated Run/QA/Approval-history outage does not veto current sign-off, controlling proof outage still vetoes, stale selection cannot authorize. |
+| B11 / A11; R18, AP6 | Existing `WF-J07`, `R3-RP-REVIEW`, `WF-J03` show ordinary Return, but only `r3-rp-review` is a current registered R3 selector among those cases. | Both parent and `StageDecisionRegion.canReturn` during unrelated convergence, exact source/decision/Run/linked predecessor/reached target, proved null Run, signed handback with cited QA history, real Save/adoption/mutation fence. |
+| B11 / A12–A13; R19, AP7 | `r3-rp-approval`, `r3-rp-approval-ui` and existing `WF-J01` prove portions of ordinary sign-off and Execution/Complete. | Exactly submitted package/approver with late drift and unique immutable Approval/task readback after lost response; ambiguous outcome remains unproved; earlier signed then later unsigned history stays selectable without current authority. |
+| B12 / A14; separate installation UAT | Historical AWB decision/Run sequence exists, but no attributed Approval error/material custody snapshot. | Actual AWB HTTP/Run/source/HEAD/Git failure and observed correction; not a pre-signing synthetic gate or historical fixture substitute. |
 
-The proposed removals in DESIGN §7.8 need an independent check for both redundant ownership and lost safeguards. PLAN §6.5 still lacks authorized missing proof targets, fully bound criteria and a current executable task. AP8 requires the actual integrated diff. None of those checks is established by the original evidence below.
+**Verified P7 structure.** The current source WorkItem is `defect-v2` with declared concerns `core`, `daemon`, `ui`, `verification`. The existing manifest also registers `shell`; the proposed task's physical shell corrections require explicit signed concern/scope qualification against the actual reviewed closure without rewriting the source. PLAN §6 contains one forecast `APPROVAL-SIMPLIFICATION`, AP1–AP8 ordered internal steps, `dependsOn=[]`, the relevant P3/P4/P6 references and required-deletion/preservation inventory. The full `GW-FR-211-READINESS-RETURN-CONTINUITY`, `GW-FR-212-APPROVAL-PURITY-AND-CURRENTNESS`, `GW-FR-222-APPROVAL-REVIEW-HIERARCHY`, and referenced source, Git and history authority IDs resolve in root `pontivus-order.toml [refs]`. Existing `dependency-lock`, `typecheck`, `build` and nine `r3-rp-*` verification entries are registered; **no new Approval-specific behavioral selector or executable `order-tasks` block is present**. The task's `scope`, `changeSurface`, complete concern/gate selection and exactly one nonempty `criterionProofs` binding per `acceptanceRef` are therefore **not yet provably admissible** at native P6 §§13–14/40.3. Actual source/authority membership requires the current signed R3 closure, not a document-only inference.
+
+**External mechanical evidence boundary.** GitHub's `PR Verification` workflow associated with the reviewed HEAD reported success (run `52230623766`): dependency installation, format, lint, typecheck, build and packaging completed. Its listed job steps contained **no** new Approval-specific individual behavioral gate. This is CI evidence for the checked merge candidate, not a native P7 task verdict, signed criterion proof or B10–B12 behavioral PASS.
+
+**Exact outstanding admission sequence.**
+
+1. The current user request does **not** name an exact test file and target behavior; AGENTS.md §Engineering and targeted testing therefore prohibits modifying/creating tests. Independently choose the minimum source-grounded public-boundary oracles above, then obtain the prompt-level exact-file/behavior authorization. Do not force one test per table row, create a suite or inflate verification.
+2. Only after permitted test authoring, register each necessary individually executable test selector in the existing manifest and review literal assertions for independence and sufficient negative/recovery evidence. Existing selector IDs must remain unchanged. No new behavioral gate may be represented as passed or registered until that work exists.
+3. Recheck signed `scope`/`changeSurface`, task concern IDs (including the `shell` applicability), authority closure, all required concern and preservation gates, and exact P6 §40 `criterionProofs` binding to *registered* current gate targets. A new PLAN does not need its production fix to pass before sign-off; actual run success belongs to P8.
+4. Only after those facts exist, prepare exactly one `order-tasks` task, obtain independent native R3 and human sign-off, then implement AP1–AP8 and validate the integrated candidate. Historical run results and this static review cannot sign it. Preserve B12/A14 as separately unclosed installation UAT.
+
+**Disposition:** P7 verification work performed here resolves the **static traceability and blocker identification**, not the missing test-authoring permission, gate registration, executable task or human authority. **Implementation authorization remains NOT READY.**
 
 ## Evidence
 
