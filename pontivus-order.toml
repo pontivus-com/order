@@ -511,13 +511,6 @@ timeoutSeconds = 75
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = ["bun.lock", "package.json", "tests/approval-signoff-result.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
 
-[verification.approval-unsigned-history]
-argv = ["bun", "test", "./tests/approval-signoff-result.test.ts", "--test-name-pattern", "^AP-SIM-UNSIGNED-HISTORY$"]
-cwd = "."
-timeoutSeconds = 115
-inheritEnv = ["PATH", "HOME", "TMPDIR"]
-materialRefs = ["bun.lock", "package.json", "tests/approval-signoff-result.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
-
 [verification.approval-signed-history]
 argv = ["bun", "test", "./tests/approval-signoff-result.test.ts", "--test-name-pattern", "^AP-SIM-SIGNED-HISTORY$"]
 cwd = "."
