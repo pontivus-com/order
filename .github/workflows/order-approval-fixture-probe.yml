@@ -1,4 +1,4 @@
-name: TEMP Order B2 current Review and Git identity recheck
+name: TEMP Order B3 human Return and sign-off behavior
 on:
   push:
     branches: [release/v0.6.0]
@@ -16,14 +16,26 @@ jobs:
       max-parallel: 10
       matrix:
         include:
-          - gate: approval-current-review
-            file: tests/approval-current-review.test.ts
-            case_name: AP-SIM-CURRENT-REVIEW
-            seconds: 65
-          - gate: approval-git-identity
-            file: tests/approval-documentation-git.test.ts
-            case_name: AP-SIM-GIT-IDENTITY
-            seconds: 70
+          - gate: approval-return
+            file: tests/approval-return-continuity.test.ts
+            case_name: AP-SIM-RETURN
+            seconds: 127
+          - gate: approval-signoff-result
+            file: tests/approval-signoff-result.test.ts
+            case_name: AP-SIM-SIGNOFF-RESULT
+            seconds: 62
+          - gate: approval-signoff-ambiguous
+            file: tests/approval-signoff-result.test.ts
+            case_name: AP-SIM-SIGNOFF-AMBIGUOUS
+            seconds: 87
+          - gate: approval-unsigned-history
+            file: tests/approval-signoff-result.test.ts
+            case_name: AP-SIM-UNSIGNED-HISTORY
+            seconds: 142
+          - gate: approval-signed-history
+            file: tests/approval-signoff-result.test.ts
+            case_name: AP-SIM-SIGNED-HISTORY
+            seconds: 62
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:

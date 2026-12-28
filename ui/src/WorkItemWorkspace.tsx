@@ -206,6 +206,7 @@ export const WorkItemWorkspace = ({
   const [confirmArchive, setConfirmArchive] = useState<SetWorkItemArchived | null>(null);
   const [independentPredecessor, setIndependentPredecessor] = useState<Run["id"] | null>(null);
   const [mutationConflict, setMutationConflict] = useState(false);
+  const [unsettledSignoffSubmission, setUnsettledSignoffSubmission] = useState(false);
   const [sourceSettlement, setSourceSettlement] = useState<WorkItemSourceDiagnostic | null>(null);
   const [mutationRefreshPending, setMutationRefreshPending] = useState(false);
   const [terminalDrainPending, setTerminalDrainPending] = useState(false);
@@ -1311,7 +1312,7 @@ export const WorkItemWorkspace = ({
   }, [materialIdentity, onContextDocumentChange, selectedStep]);
 
   useEffect(() => {
-    if (dirty) return;
+    if (dirty || unsettledSignoffSubmission) return;
     const priorStage = priorWorkItemStage.current;
     if (priorStage === workItem.stage) return;
 
@@ -1322,7 +1323,7 @@ export const WorkItemWorkspace = ({
     setSelectedStep(workItem.stage);
     setExplicitMaterial(null);
     setReturnSelection(null);
-  }, [dirty, selectedStep, workItem.stage]);
+  }, [dirty, unsettledSignoffSubmission, selectedStep, workItem.stage]);
 
   const { refreshWorkbenchMutation, invalidate } = createWorkItemRefreshCommand({
     queryClient,
@@ -2253,7 +2254,6 @@ export const WorkItemWorkspace = ({
         pending: startResearch.isPending,
       };
     }
-    if (currentStageRun === null && decisions.length > 0 && preSignoff.has(workItem.stage)) return null;
     if (canResume) {
       return {
         stage: workItem.stage,
@@ -2641,6 +2641,8 @@ export const WorkItemWorkspace = ({
               onOpenArtifactEvidence={openArtifactEvidence}
               onContextDocumentChange={onContextDocumentChange}
               onMutationError={reportMutationError}
+              unsettledSignoffSubmission={unsettledSignoffSubmission}
+              onUnsettledSignoffSubmissionChange={setUnsettledSignoffSubmission}
             />
           </Suspense>
         ) : selectedStep === "EXECUTION" ? (

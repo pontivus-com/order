@@ -1,6 +1,6 @@
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import type {
   Approval,
@@ -207,6 +207,8 @@ export const SignoffReview = ({
   members,
   refreshFailures = 0,
   mutationsDisabled = false,
+  unsettledSignoffSubmission = false,
+  onUnsettledSignoffSubmissionChange,
   reviewNotice,
   reviewAction,
   returnAction,
@@ -234,6 +236,8 @@ export const SignoffReview = ({
   members: CandidateMembers;
   refreshFailures?: number;
   mutationsDisabled?: boolean;
+  unsettledSignoffSubmission?: boolean;
+  onUnsettledSignoffSubmissionChange?: (unsettled: boolean) => void;
   reviewNotice?: ReactNode;
   reviewAction?: ReactNode;
   returnAction?: ReactNode;
@@ -250,6 +254,12 @@ export const SignoffReview = ({
       ...detail,
     });
   const [approvedBy, setApprovedBy] = useState("");
+  const submittedSignoff = useRef<Readonly<{
+    packageHash: Sha256;
+    approvedBy: string;
+    knownApprovalIds: ReadonlySet<Approval["id"]>;
+    taskIds: readonly string[];
+  }> | null>(null);
 
   // WorkItemWorkspace is the single presentational stale owner; it supplies the
   // latched determination as `packageStale`. This view only consumes it.
@@ -290,7 +300,9 @@ export const SignoffReview = ({
 
   // One stable decision slot: retained review/input stay mounted, and only the
   // affected sign-off action is disabled when its required proof is missing.
-  const signoffProofMissing = packageStale
+  const signoffProofMissing = unsettledSignoffSubmission
+    ? "The submitted Approval cannot be confirmed until exact readback is available."
+    : packageStale
     ? "The displayed package is available for inspection only."
     : packageValue === null
       ? "No exact package observation is available."
@@ -314,16 +326,53 @@ export const SignoffReview = ({
       ) {
         throw new TypeError("current sign-off package is unavailable");
       }
+      submittedSignoff.current = {
+        packageHash: packageValue.packageHash,
+        approvedBy: approvedBy.trim(),
+        knownApprovalIds: new Set(approvals.map((approval) => approval.id)),
+        taskIds: packageValue.taskBlock.tasks.map((task) => task.id),
+      };
+      onUnsettledSignoffSubmissionChange?.(true);
       return api.signOffWorkItem(workItem.id, packageValue.packageHash, approvedBy.trim());
     },
-    onSuccess: async () => {
-      setApprovedBy("");
+    onSuccess: async (approval) => {
+      const submission = submittedSignoff.current;
+      if (submission !== null && approval.packageHash === submission.packageHash &&
+          approval.approvedBy === submission.approvedBy && !submission.knownApprovalIds.has(approval.id)) {
+        submittedSignoff.current = null;
+        setApprovedBy("");
+        onUnsettledSignoffSubmissionChange?.(false);
+      }
       await invalidate();
     },
     onError: async (error) => {
-      const settled = currentApproval;
-      if (settled) await invalidate();
-      onMutationError?.(error, settled);
+      const submission = submittedSignoff.current;
+      let proven = false;
+      let observed = false;
+      if (submission !== null) {
+        try {
+          const history = await api.listApprovals(workItem.id);
+          observed = true;
+          const matches = history.filter((approval) =>
+            approval.packageHash === submission.packageHash && approval.approvedBy === submission.approvedBy &&
+            !submission.knownApprovalIds.has(approval.id));
+          if (matches.length === 1) {
+            const tasks = await api.listExecutionTasks(workItem.id, matches[0]!.id);
+            const ids = new Set(submission.taskIds);
+            proven = tasks.length > 0 && tasks.length === ids.size &&
+              tasks.every((task) => task.approvalId === matches[0]!.id && ids.has(task.id));
+          }
+        } catch {
+          // Unavailable readback cannot authorize settlement or blind replay.
+        }
+      }
+      if (proven || (observed && api.isCurrentStateConflict(error))) {
+        submittedSignoff.current = null;
+        if (proven) setApprovedBy("");
+        onUnsettledSignoffSubmissionChange?.(false);
+        await invalidate();
+      }
+      onMutationError?.(error, proven);
     },
   });
 
@@ -342,7 +391,7 @@ export const SignoffReview = ({
 
   // A stale response can arrive before any package exists. The workspace
   // owns the notice across retries. History queries cannot replace it.
-  if (!currentApproval && packageStale && packageValue === null && selection.approvalId === undefined) {
+  if (!currentApproval && !unsettledSignoffSubmission && packageStale && packageValue === null && selection.approvalId === undefined) {
     return (
       <div data-testid="review-workspace">
         {reviewNotice}
@@ -353,14 +402,14 @@ export const SignoffReview = ({
   }
 
   const missingHistory = packageValue === null && artifacts.length === 0 && tasks.length === 0;
-  if (!currentApproval && missingHistory && (artifactsPending || tasksPending)) {
+  if (!currentApproval && !unsettledSignoffSubmission && missingHistory && (artifactsPending || tasksPending)) {
     return (
       <div data-testid="review-workspace">
         <WorkbenchState kind="loading" title="Loading approval history…" action={returnAction} />
       </div>
     );
   }
-  if (!currentApproval && missingHistory && (artifactsError !== null || tasksError !== null)) {
+  if (!currentApproval && !unsettledSignoffSubmission && missingHistory && (artifactsError !== null || tasksError !== null)) {
     const error = artifactsError ?? tasksError;
     return (
       <div data-testid="review-workspace">
@@ -463,7 +512,14 @@ export const SignoffReview = ({
     ),
   }));
 
-  const verdict = packageSuperseded
+  const verdict = unsettledSignoffSubmission
+    ? {
+        label: "Sign-off result unconfirmed",
+        description: "The submitted Approval and exact task settlement have not been proved.",
+        tone: "warning" as const,
+        currentness: "Unconfirmed submission",
+      }
+    : packageSuperseded
     ? {
         label: "Inspected package is no longer current",
         description: "This historical package is read-only. Return to the current work to review a replacement.",
@@ -498,14 +554,14 @@ export const SignoffReview = ({
             currentness: "Approval history",
           };
 
-  const approvalDecision = currentApproval ? (
+  const approvalDecision = currentApproval || unsettledSignoffSubmission ? (
     <div className="order-approval-decision">
       <TextInput
         label="Approved by"
         value={approvedBy}
         onChange={setApprovedBy}
         placeholder="Operator identity"
-        isDisabled={mutationsDisabled || signoff.isPending}
+        isDisabled={mutationsDisabled || signoff.isPending || unsettledSignoffSubmission || !currentApproval}
         width="100%"
       />
       <WorkbenchAction
@@ -513,7 +569,7 @@ export const SignoffReview = ({
         tone="primary"
         loading={signoff.isPending}
         disabled={
-          mutationsDisabled || signoffProofMissing !== null || approvedBy.trim().length === 0 || signoff.isPending
+          mutationsDisabled || !currentApproval || signoffProofMissing !== null || approvedBy.trim().length === 0 || signoff.isPending
         }
         onClick={() => signoff.mutate()}
       />
