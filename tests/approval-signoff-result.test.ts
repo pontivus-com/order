@@ -9,7 +9,7 @@ import { loadApprovalsForWorkItem, loadWorkItem, loadWorkItemDecisions, loadRunE
 import { pendingApproval } from "./workflow-r3-repair-review.test.ts";
 import { fixture, journeyReply } from "./workflow-browser-journey.test.ts";
 import { reachReadiness } from "./stage-readiness-repair.test.ts";
-import { submitStageDecision } from "../src/daemon/stage.ts";
+import { startStageRun, submitStageDecision } from "../src/daemon/stage.ts";
 import { sha256Text } from "../src/shell/runtime.ts";
 
 const ready = async () => {
@@ -120,8 +120,8 @@ test("AP-SIM-UNSIGNED-HISTORY", async () => {
     expectedStage: "EXECUTION", expectedApprovalId: signed.id, expectedSourceSha256: f.item.sourceSha256,
     expectedDecisionSequence: loadWorkItemDecisions(db, f.item.id).length, expectedRunId: null, expectedRunEventSequence: 0,
     decision: { tag: "RETURN", returnTo: "R3", reason: "Renew readiness" } } }); expect(returned.ok()).toBe(true);
-  await visible.poll(() => loadRunsForWorkItem(db, f.item.id).filter(r => r.stage === "R3").length, { timeout: 15_000 }).toBe(2);
-  const run = loadRunsForWorkItem(db, f.item.id).filter(r => r.stage === "R3").at(-1)!; await visible.poll(() => loadRunEvents(db, run.id).some(e => e.event.tag === "AGENT_MESSAGE_FINAL"), { timeout: 15_000 }).toBe(true);
+  await visible.poll(() => f.runtime.operatorMutations.has(f.item.id), { timeout: 10_000 }).toBe(false);
+  const run = await startStageRun(f.runtime, f.item.id, { mode: "INTERACTIVE" }); await f.runtime.stageTurnTasks.get(run.id);
   const events = loadRunEvents(db, run.id), proposal = events.find(e => e.event.tag === "ARTIFACT_PROPOSAL_CREATED")!;
   await submitStageDecision(f.runtime, f.item.id, { expectedStage: "R3", expectedApprovalId: null,
     expectedSourceSha256: f.item.sourceSha256, expectedDecisionSequence: loadWorkItemDecisions(db, f.item.id).length,

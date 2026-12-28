@@ -1,4 +1,4 @@
-name: TEMP Approval unsigned-history re-entry qualification
+name: TEMP Approval explicit R3 Start re-entry proof
 on:
   push:
     branches: [release/v0.6.0]
