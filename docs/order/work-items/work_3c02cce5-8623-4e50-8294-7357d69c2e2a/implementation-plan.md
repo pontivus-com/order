@@ -258,34 +258,126 @@ Use the registered `core`, `shell`, `daemon`, `ui` and `verification` concerns f
 
 **Exact GitHub Actions evidence:** [original baseline](https://github.com/pontivus-com/order/actions/runs/52248583090), [publication conflict, hook and Review](https://github.com/pontivus-com/order/actions/runs/52255964496), [Return correction](https://github.com/pontivus-com/order/actions/runs/52256614297), [staging and invalid PLAN](https://github.com/pontivus-com/order/actions/runs/52261383518), [tracked deletion](https://github.com/pontivus-com/order/actions/runs/52261951245), [unreadable target and missing baseline](https://github.com/pontivus-com/order/actions/runs/52262505003), [later unsigned browser Start](https://github.com/pontivus-com/order/actions/runs/52263102565), [persisted cyclic integrity](https://github.com/pontivus-com/order/actions/runs/52263353528), [Git identity](https://github.com/pontivus-com/order/actions/runs/52263992324). Incorrect earlier test fixtures for manifest stale, pre-R3 invalid PLAN and unsigned Run-start custody were corrected/replaced; their results do not count as product RED.
 
-**Gate qualification.** All 25 literal selectors have exact test files and required four imported fixture sources, plus `package.json` and `bun.lock` in `materialRefs`; original `r3-rp-*` and mechanical gates are preserved. Signed V3 executes gates serially, with `dependency-lock` and `build` before browser prerequisites and each gate's bounded timeout. The GitHub runner had the existing Vite `dist/`, Chromium and SHA-256-proved OpenCode v2.4.4. **Native V3 has not been established:** the connected Vagrant checkout was stale and its connector cannot fast-forward/run commands; GitHub CI is not native signed-candidate evidence. Requalify the committed PLAN/R3 closure after these exact gate material changes. B12/A14 remains real-installation UAT.
+**Gate qualification.** All 25 literal selectors have exact test files and required four imported fixture sources, plus `package.json` and `bun.lock` in `materialRefs`; original `r3-rp-*` and mechanical gates are preserved. Signed V3 executes gates serially, with `dependency-lock` and `build` before browser prerequisites and each gate's bounded timeout. The GitHub runner had the existing Vite `dist/`, Chromium and SHA-256-proved OpenCode v2.4.4. **GitHub-only boundary:** the recorded Actions runs establish pinned source/toolchain and exact-case evidence, not runtime-issued V3 `GATE_PASSED` events or native human sign-off. Requalify the committed PLAN/R3 closure after these exact gate material changes. B12/A14 remains real-installation UAT.
 
-### 6.5 Final P7 task contract, criterion bindings and admission
+### 6.5 GitHub-only P7 readiness closure and one task candidate
 
-**One task:** `APPROVAL-SIMPLIFICATION`, `dependsOn=[]`, `exclusions=[]`, with the single bounded AP1–AP8 correction and no new runtime operation (`operationIds=[]` when the §40 carrier is instantiated). The **15 already-existing production paths** in AP1–AP7 are the current forecast for both signed `scope` and `changeSurface` (exact literal paths, not broad globs): `src/shell/proposal-patch.ts`, `src/shell/file-write.ts`, `src/daemon/proposal-publication.ts`, `src/daemon/authority.ts`, `src/core/execution.ts`, `src/shell/repository.ts`, `src/daemon/approval-authority.ts`, `src/shell/documentation-git.ts`, `src/daemon/work-item-documentation.ts`, `ui/src/WorkItemWorkspace.tsx`, `ui/src/SignoffReview.tsx`, `src/core/stage-admission.ts`, `src/daemon/stage-settlement.ts`, `ui/src/ActivityWorkspace.tsx` and `ui/src/useWorkItemObservation.ts`. Verify the exact necessity of each at native signing; `ui/src/ReadinessWorkspace.tsx` and `ui/src/PreSignoffStageWorkspace.tsx` remain conditional consumers and are **not** included without proved change. An architecture-preserving same-layer split follows P6 §13 and GW-DOC-MINIMUM-CHANGE, never general scope expansion. New tests/manifest registrations are **separate pre-signing preparation** and are not automatically task changeSurface; include a test path only if authorized post-sign-off editing is actually forecast.
+**P7-01 — Source identity: VERIFIED for GitHub.** The authorized integration branch is `release/v0.6.0`, with source and verification-material audit baseline `0fa2e95df670284f57870452baab4c07b3d49429`. The existing PR Verification workflow checks out the exact PR merge candidate and asserts its source-parent identity; there is **no local checkout synchronization step** in this GitHub-only process. Recheck the branch HEAD after any further GitHub commit before human review.
 
-The task's required `concernIds` are the existing `core`, `shell`, `daemon`, `ui` and `verification`, subject to the exact native authority closure. The WorkItem intake's `core`/`daemon`/`ui`/`verification` concerns do not veto `shell`: `resolveEffectiveConcernIds` derives it from required `src/shell/**` paths, and the signed task independently declares it. No source rewrite or new concern is needed. Required mechanical gates are `dependency-lock`, `typecheck` and `build`; include only genuinely relevant historical `r3-rp-*` preservation cases and current individual Approval selectors. **Current verified baseline: 14 PASS, 11 product RED; native V3 and exact signed sufficiency unproved.**
+**P7-02 — GitHub checks: VERIFIED for their actual scope.** [PR Verification run 52264685651](https://github.com/pontivus-com/order/actions/runs/52264685651) passed pinned Node/Bun, dependency-lock, format, lint, typecheck, build and package integrity against the named branch. PLAN §6.4's 25 exact behavioral cases have separate pinned GitHub Actions evidence: 14 GREEN and 11 expected pre-refactor RED. Those RED cases are **acceptance oracles**, not a reason to change test expectations before AP1–AP7. GitHub build/Actions checks do not assert that an Order runtime has executed its signed V3 gates or that human sign-off occurred.
 
-**Acceptance/authority references:** use the full existing manifest IDs. `acceptanceRefs` are `GW-FR-211-READINESS-RETURN-CONTINUITY`, `GW-FR-212-APPROVAL-PURITY-AND-CURRENTNESS`, `GW-FR-222-APPROVAL-REVIEW-HIERARCHY`, `GW-FR-062-EXPLICIT-DOCUMENTATION-GIT-SAVE`, `GW-FR-063-DOCUMENTATION-GIT-STATUS`, `GW-FR-071-DOCUMENTATION-GIT-ELIGIBILITY`, `GW-FR-205-MONOTONIC-REACH-HISTORY` and `GW-FR-210-ASYNC-WORKFLOW-CONVERGENCE`. Supporting `authorityRefs` include `GW-FR-014-SOURCE-FRESHNESS`, `GW-FR-017-SOURCE-SIGNOFF-BINDING`, `GW-FR-018-SOURCE-CONSUMER-CLOSURE`, `GW-FR-072-REPOSITORY-LOCAL-GIT-IDENTITY`, `GW-FR-206-CURRENT-ATTENTION-PRECEDENCE` and the existing `GW-DOC-WORK-LIFECYCLE`, `GW-DOC-WORKBENCH-UX`, `GW-DOC-MARKDOWN-WORKBENCH`, `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`, `GW-DOC-LIFECYCLE-CONTEXT`, `GW-DOC-TECHNICAL-ARCHITECTURE`, `GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE`, `GW-DOC-CANONICAL-CONTRACTS`, `GW-DOC-SPECIFICATION-STANDARD`, `GW-DOC-MINIMUM-CHANGE` and `GW-DOC-VALIDATION-STANDARD`. Their manifest `[refs]` resolution and all 15 source-path existences were confirmed at the audited baseline; their **actual selected committed R3 closure membership** still needs native proof.
+**P7-03 — GitHub committed authority/material snapshot: STATICALLY VERIFIED.** At the cited source baseline, all 15 forecast production paths exist. The eight exact acceptance refs and 16 supporting authority refs resolve in the current `pontivus-order.toml` and their sources are committed under the applicable P1–P6 selections. The five declared concerns are `core`, `shell`, `daemon`, `ui`, `verification`; all three concern-required mechanical gates resolve. All 25 new exact selectors and nine existing `r3-rp-*` preservation gates resolve, including test/helper/lock `materialRefs`. Git commit/blob identity pins these **repository bytes**; it does **not** create or verify Order's runtime ArtifactRef IDs, conformance receipts, signed R3 package or a human decision. This separate approval authority cannot be inferred from GitHub history.
 
-| One proposed §40 `criterionProofs` binding per signed acceptanceRef | Registered test-first GATE target identities (§6.4); sufficiency and V3 results not yet established |
-|---|---|
-| `GW-FR-211-READINESS-RETURN-CONTINUITY` | `approval-return`, `approval-unsigned-history`; `r3-rp-review` for distinct R3 preservation if needed. |
-| `GW-FR-212-APPROVAL-PURITY-AND-CURRENTNESS` | All 25 `approval-*` case gates from §6.4, plus distinct `r3-rp-approval` preservation evidence as needed; each gate contributes only its actual asserted proposition. |
-| `GW-FR-222-APPROVAL-REVIEW-HIERARCHY` | `approval-current-review`, `approval-controlling-proof`, `approval-review-supersession`, `approval-signoff-result`, `approval-signoff-ambiguous`, `approval-signed-history`, `approval-unsigned-history`; Git corrective action in `approval-git-toolbar`. |
-| `GW-FR-062-EXPLICIT-DOCUMENTATION-GIT-SAVE` | `approval-prereq-documentation`, `approval-git-toolbar`, `approval-git-settlement`, `approval-git-postcondition`, `approval-git-deletion`, `approval-git-readback`. |
-| `GW-FR-063-DOCUMENTATION-GIT-STATUS` | `approval-prereq-documentation`, `approval-git-toolbar`, `approval-git-settlement`, `approval-git-postcondition`, `approval-git-deletion`, `approval-git-readback`, `approval-git-identity`. |
-| `GW-FR-071-DOCUMENTATION-GIT-ELIGIBILITY` | `approval-git-toolbar`, `approval-git-settlement`, `approval-git-identity`, `approval-git-postcondition`; preserve current active-Run/operation blockers. |
-| `GW-FR-205-MONOTONIC-REACH-HISTORY` | `approval-return`, `approval-signed-history`, `approval-unsigned-history`; existing `LC-S02`, `LC-P06`, `LC-P07` prevent duplicate generic Return checks. |
-| `GW-FR-210-ASYNC-WORKFLOW-CONVERGENCE` | `approval-publication-read`, `approval-publication-recovery`, `approval-publication-conflict`, `approval-publication-staging`, `approval-publication-unknown`, `approval-current-review`, `approval-controlling-proof`, `approval-return`, `approval-unsigned-history`. |
+**P7-04 — Single complete task definition: PREPARED, UNSIGNED.** The following literal §13/§40 candidate has **one** task, the 15 scoped production paths, complete signed-gate forecast (3 mechanical + 9 historical preservation + 25 Approval), eight nonempty unique criterion bindings, 16 authority refs, five concerns and no additional operations. It is intentionally fenced as JSON, **not `order-tasks`**, because GitHub source review does not constitute a native P7 sign-off. Upon actual independent R3/human approval, the reviewer must transfer this verified payload into exactly one admitted `order-tasks` carrier against the selected current material—never treat its presence here as authorization.
 
-For each acceptanceRef, **exactly one binding** containing the sufficient distinct `{kind:"GATE",id}` targets is required. A gate registration or successful mechanical build is **not** a behavioral proof; the initial literal oracles leave the named §6.4 variants unverified, so these bindings remain a forecast rather than signed `criterionProofs`. Shared targets may serve multiple criteria only where their actual independent assertions establish each proposition. All targets must be signed `gateIds`, registered and available at V3. Do not invent an operation to satisfy the §40 carrier.
+```json
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "APPROVAL-SIMPLIFICATION",
+      "objective": "Implement the existing AP1–AP8 Approval simplification at canonical owners, eliminate duplicate gating and error classification while retaining source, Git, Run, Return, signed-history and recovery safeguards; pass exact new and historical regression gates and independently audit the integrated change. AWB installation UAT remains separate.",
+      "dependsOn": [],
+      "scope": [
+        "src/core/execution.ts", "src/core/stage-admission.ts", "src/daemon/approval-authority.ts",
+        "src/daemon/authority.ts", "src/daemon/proposal-publication.ts", "src/daemon/stage-settlement.ts",
+        "src/daemon/work-item-documentation.ts", "src/shell/documentation-git.ts", "src/shell/file-write.ts",
+        "src/shell/proposal-patch.ts", "src/shell/repository.ts", "ui/src/ActivityWorkspace.tsx",
+        "ui/src/SignoffReview.tsx", "ui/src/WorkItemWorkspace.tsx", "ui/src/useWorkItemObservation.ts"
+      ],
+      "exclusions": [],
+      "acceptanceRefs": [
+        "GW-FR-211-READINESS-RETURN-CONTINUITY", "GW-FR-212-APPROVAL-PURITY-AND-CURRENTNESS",
+        "GW-FR-222-APPROVAL-REVIEW-HIERARCHY", "GW-FR-062-EXPLICIT-DOCUMENTATION-GIT-SAVE",
+        "GW-FR-063-DOCUMENTATION-GIT-STATUS", "GW-FR-071-DOCUMENTATION-GIT-ELIGIBILITY",
+        "GW-FR-205-MONOTONIC-REACH-HISTORY", "GW-FR-210-ASYNC-WORKFLOW-CONVERGENCE"
+      ],
+      "changeSurface": [
+        "src/core/execution.ts", "src/core/stage-admission.ts", "src/daemon/approval-authority.ts",
+        "src/daemon/authority.ts", "src/daemon/proposal-publication.ts", "src/daemon/stage-settlement.ts",
+        "src/daemon/work-item-documentation.ts", "src/shell/documentation-git.ts", "src/shell/file-write.ts",
+        "src/shell/proposal-patch.ts", "src/shell/repository.ts", "ui/src/ActivityWorkspace.tsx",
+        "ui/src/SignoffReview.tsx", "ui/src/WorkItemWorkspace.tsx", "ui/src/useWorkItemObservation.ts"
+      ],
+      "gateIds": [
+        "dependency-lock", "typecheck", "build", "r3-rp-input", "r3-rp-proposal", "r3-rp-consent", "r3-rp-settlement",
+        "r3-rp-recovery", "r3-rp-review", "r3-rp-approval", "r3-rp-readiness-ui", "r3-rp-approval-ui",
+        "approval-publication-read", "approval-publication-conflict", "approval-publication-unknown",
+        "approval-publication-staging", "approval-publication-recovery", "approval-git-toolbar",
+        "approval-git-postcondition", "approval-git-deletion", "approval-git-readback", "approval-git-identity",
+        "approval-git-settlement", "approval-prerequisites", "approval-prereq-invalid", "approval-prereq-baseline",
+        "approval-prereq-integrity", "approval-prereq-documentation", "approval-package-membership",
+        "approval-controlling-proof", "approval-review-supersession", "approval-current-review", "approval-return",
+        "approval-signoff-result", "approval-signoff-ambiguous", "approval-unsigned-history", "approval-signed-history"
+      ],
+      "operationIds": [],
+      "criterionProofs": [
+        { "acceptanceRef": "GW-FR-211-READINESS-RETURN-CONTINUITY", "targets": [
+          {"kind":"GATE","id":"approval-return"}, {"kind":"GATE","id":"approval-unsigned-history"},
+          {"kind":"GATE","id":"r3-rp-review"}
+        ] },
+        { "acceptanceRef": "GW-FR-212-APPROVAL-PURITY-AND-CURRENTNESS", "targets": [
+          {"kind":"GATE","id":"approval-publication-read"}, {"kind":"GATE","id":"approval-publication-conflict"},
+          {"kind":"GATE","id":"approval-publication-unknown"}, {"kind":"GATE","id":"approval-publication-staging"},
+          {"kind":"GATE","id":"approval-publication-recovery"}, {"kind":"GATE","id":"approval-git-toolbar"},
+          {"kind":"GATE","id":"approval-git-postcondition"}, {"kind":"GATE","id":"approval-git-deletion"},
+          {"kind":"GATE","id":"approval-git-readback"}, {"kind":"GATE","id":"approval-git-identity"},
+          {"kind":"GATE","id":"approval-git-settlement"}, {"kind":"GATE","id":"approval-prerequisites"},
+          {"kind":"GATE","id":"approval-prereq-invalid"}, {"kind":"GATE","id":"approval-prereq-baseline"},
+          {"kind":"GATE","id":"approval-prereq-integrity"}, {"kind":"GATE","id":"approval-prereq-documentation"},
+          {"kind":"GATE","id":"approval-package-membership"}, {"kind":"GATE","id":"approval-controlling-proof"},
+          {"kind":"GATE","id":"approval-review-supersession"}, {"kind":"GATE","id":"approval-current-review"},
+          {"kind":"GATE","id":"approval-return"}, {"kind":"GATE","id":"approval-signoff-result"},
+          {"kind":"GATE","id":"approval-signoff-ambiguous"}, {"kind":"GATE","id":"approval-unsigned-history"},
+          {"kind":"GATE","id":"approval-signed-history"}, {"kind":"GATE","id":"r3-rp-approval"}
+        ] },
+        { "acceptanceRef": "GW-FR-222-APPROVAL-REVIEW-HIERARCHY", "targets": [
+          {"kind":"GATE","id":"approval-current-review"}, {"kind":"GATE","id":"approval-controlling-proof"},
+          {"kind":"GATE","id":"approval-review-supersession"}, {"kind":"GATE","id":"approval-signoff-result"},
+          {"kind":"GATE","id":"approval-signoff-ambiguous"}, {"kind":"GATE","id":"approval-signed-history"},
+          {"kind":"GATE","id":"approval-unsigned-history"}, {"kind":"GATE","id":"approval-git-toolbar"}
+        ] },
+        { "acceptanceRef": "GW-FR-062-EXPLICIT-DOCUMENTATION-GIT-SAVE", "targets": [
+          {"kind":"GATE","id":"approval-prereq-documentation"}, {"kind":"GATE","id":"approval-git-toolbar"},
+          {"kind":"GATE","id":"approval-git-settlement"}, {"kind":"GATE","id":"approval-git-postcondition"},
+          {"kind":"GATE","id":"approval-git-deletion"}, {"kind":"GATE","id":"approval-git-readback"}
+        ] },
+        { "acceptanceRef": "GW-FR-063-DOCUMENTATION-GIT-STATUS", "targets": [
+          {"kind":"GATE","id":"approval-prereq-documentation"}, {"kind":"GATE","id":"approval-git-toolbar"},
+          {"kind":"GATE","id":"approval-git-settlement"}, {"kind":"GATE","id":"approval-git-postcondition"},
+          {"kind":"GATE","id":"approval-git-deletion"}, {"kind":"GATE","id":"approval-git-readback"},
+          {"kind":"GATE","id":"approval-git-identity"}
+        ] },
+        { "acceptanceRef": "GW-FR-071-DOCUMENTATION-GIT-ELIGIBILITY", "targets": [
+          {"kind":"GATE","id":"approval-git-toolbar"}, {"kind":"GATE","id":"approval-git-settlement"},
+          {"kind":"GATE","id":"approval-git-identity"}, {"kind":"GATE","id":"approval-git-postcondition"}
+        ] },
+        { "acceptanceRef": "GW-FR-205-MONOTONIC-REACH-HISTORY", "targets": [
+          {"kind":"GATE","id":"approval-return"}, {"kind":"GATE","id":"approval-signed-history"},
+          {"kind":"GATE","id":"approval-unsigned-history"}, {"kind":"GATE","id":"r3-rp-review"}
+        ] },
+        { "acceptanceRef": "GW-FR-210-ASYNC-WORKFLOW-CONVERGENCE", "targets": [
+          {"kind":"GATE","id":"approval-publication-read"}, {"kind":"GATE","id":"approval-publication-recovery"},
+          {"kind":"GATE","id":"approval-publication-conflict"}, {"kind":"GATE","id":"approval-publication-staging"},
+          {"kind":"GATE","id":"approval-publication-unknown"}, {"kind":"GATE","id":"approval-current-review"},
+          {"kind":"GATE","id":"approval-controlling-proof"}, {"kind":"GATE","id":"approval-return"},
+          {"kind":"GATE","id":"approval-unsigned-history"}
+        ] }
+      ],
+      "authorityRefs": [
+        "GW-FR-014-SOURCE-FRESHNESS", "GW-FR-017-SOURCE-SIGNOFF-BINDING", "GW-FR-018-SOURCE-CONSUMER-CLOSURE",
+        "GW-FR-072-REPOSITORY-LOCAL-GIT-IDENTITY", "GW-FR-206-CURRENT-ATTENTION-PRECEDENCE", "GW-DOC-WORK-LIFECYCLE",
+        "GW-DOC-WORKBENCH-UX", "GW-DOC-MARKDOWN-WORKBENCH", "GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM",
+        "GW-DOC-LIFECYCLE-CONTEXT", "GW-DOC-TECHNICAL-ARCHITECTURE", "GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE",
+        "GW-DOC-CANONICAL-CONTRACTS", "GW-DOC-SPECIFICATION-STANDARD", "GW-DOC-MINIMUM-CHANGE",
+        "GW-DOC-VALIDATION-STANDARD"
+      ],
+      "concernIds": [
+        "core", "shell", "daemon", "ui", "verification"
+      ]
+    }
+  ]
+}
+```
 
-**Remaining P7 admission sequence (no circular gate):**
-
-1. **Test-first preparation complete:** six authorized files, 25 exact individual gates, 14 external PASS/11 canonical RED, no duplicate generic Return or internal mock. All five §34.5 codes and the internal 500 boundary have independent literal predicates. Preserve each RED until its AP owner is corrected; later unsigned new-Run admission is the first failing current UI boundary, with subsequent historical assertions retained.
-2. **Native verification still open, not a reason for another test suite.** Reuse `LC-R03`, `LC-W04/W05/W06`, `LC-P06/P07`, `LC-S02` and signed historical cases for the distinct prior effects/guard predicates. For anything not established after AP1–AP7, create a further case only on proof of a new distinct public invariant. Synchronize the existing native Order checkout without clone/worktree; verify locked dependencies, browser/Chromium, `dist/`, OpenCode, exact signed gate material and serial execution. External GitHub Actions is not native V3.
-3. Against the current committed R3 material, verify one `APPROVAL-SIMPLIFICATION` task's exact production scope, five effective concern IDs, full manifest authorities/gates and **one sufficient binding per acceptanceRef** under P6 §§13–14/18/40. Only then emit one `order-tasks` block for independent native R3 review and human Approval. **No executable block or signed authorization exists now.** Do not reactivate `R3-REPAIR-CLOSURE`.
-4. After native sign-off, implement AP1–AP8 without broadening semantic ownership; run only admitted exact V3 and mechanical checks, independently audit deletions and safeguards, and keep actual AWB B12/A14 UAT separate.
-
-**Disposition:** Test-first definitions, bounded test rules, unique selectors/materialRefs and per-case external RED/GREEN evidence are **COMPLETE** (25 cases; 14 PASS/11 expected pre-refactor RED). P7 signing remains **NOT READY** until native V3 environment, current immutable R3/PLAN/source/manifest closure, adequate §40 bindings for all eight acceptance refs and explicit human review are proved. No AP1–AP8 production refactoring or unrelated scope expansion has occurred.
+**Readiness disposition:** P7-01 and P7-02 are complete for GitHub source and CI evidence; P7-03 is complete for committed repository-reference and path membership, **not** for runtime R3/PLAN ArtifactRef closure; P7-04 supplies the concrete unsigned single-task payload and static bindings. The only remaining authorization boundary is independent selection of current R3/PLAN/source/manifest evidence, adjudication of these eight criterion bindings, and actual human sign-off. No local machine, alternative verification runner, new product feature, second task, or AP1–AP8 production change is required to prepare this GitHub package. Installation UAT (B12/A14) remains separate.
