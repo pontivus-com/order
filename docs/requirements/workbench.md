@@ -459,9 +459,9 @@ Returning to an upstream stage does not erase Readiness history.
 
 ### 9.2 Approval
 
-Approval always judges one exact current package.
+Approval always judges one exact current package. Entry into `AWAITING_SIGNOFF` records the human's phase choice; it does **not** establish that an accepted document has finished publishing, that required documentation is committed, or that the complete package satisfies sign-off proof. Loading or inspecting an approval package is non-mutating.
 
-Loading or inspecting an approval package is non-mutating.
+While exact accepted publication, repository documentation settlement, current authority, task/criterion proof or package observation is unresolved, Approval retains its selected phase, displays the actual failed prerequisite and its lawful owner, and disables sign-off. A pending physical intent is not stale merely because it is unpublished; a permanently held intent must show the actual custody failure rather than promise automatic repair. Changed/uncommitted governed WorkItem documentation requires the existing explicit reviewed Git commit when eligible, with Git blockers shown when not; a path outside that command's scope is not represented as committable through it. Invalid PLAN, task, authority or criterion proof names the defective material and requires the admitted owning authoring action. Transient read failure retains only an exact same-identity historical/inspection view and retries the read without claiming to repair source, Git or publication.
 
 If the package is stale:
 
@@ -1440,7 +1440,7 @@ The detailed current-attention/recovery value remains owned by the primary mater
 
 ### GW-FR-212-APPROVAL-PURITY-AND-CURRENTNESS
 
-**Required behavior:** package inspection is non-mutating; stale package state is explicit and old approval material remains historical.
+**Required behavior:** package inspection is non-mutating; pending publication, missing Git commitment, invalid task/criterion authority, genuine staleness and observation failure remain distinguishable with the actual lawful prerequisite/action. Sign-off requires one current proved committed package; old approval material remains historical and is never used as present authorization.
 
 ### GW-FR-213-EXECUTION-BLOCKER-PRECEDENCE
 
