@@ -1,145 +1,120 @@
 import { expect, test } from "bun:test";
-import {
-  ArtifactRefSchema,
-  type ReadinessReturnTarget,
-  ReadinessReturnTargetSchema,
-  RunEventSchema,
-  RunSchema,
-  type Sha256,
-  type WorkItem,
-  WorkItemDecisionSchema,
-} from "../src/core/contracts.ts";
-import {
-  admittedReadinessRepairProposal,
-  admittedRepairCompletion,
-  readinessRepairIsAdmitted,
-  repairEvidenceForReceipt,
-} from "../src/core/stage-admission.ts";
-import { conformanceEventMatchesRepair } from "../src/core/governance.ts";
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { isProviderTurnTrigger } from "../src/core/canonical.ts";
+import type { ReadinessRepairCommand, ReadinessReturnTarget } from "../src/core/contracts.ts";
+import { admittedReadinessRepairProposal } from "../src/core/stage-admission.ts";
+import { currentLifecycleArtifacts } from "../src/daemon/authority.ts";
+import { rejectArtifactProposal } from "../src/daemon/proposal-publication.ts";
+import { withRepositoryMutation } from "../src/daemon/runtime.ts";
+import { submitRunInput, submitStageDecision } from "../src/daemon/stage.ts";
+import { submitReadinessRepair } from "../src/daemon/stage-settlement.ts";
+import { loadRunEvents, loadRunsForWorkItem, loadWorkItemDecisions } from "../src/shell/sqlite.ts";
+import { fixture, journeyReply } from "./workflow-browser-journey.test.ts";
 
-const WI = "work_11111111-1111-4111-8111-111111111111";
-const RUN = "run_22222222-2222-4222-8222-222222222222";
-const RUN2 = "run_55555555-5555-4555-8555-555555555555";
-const ART = "artifact_33333333-3333-4333-8333-333333333333";
-const EVENT = "event_44444444-4444-4444-8444-444444444444";
-const PROPOSAL = "event_66666666-6666-4666-8666-666666666666";
-const CONSENT = "event_77777777-7777-4777-8777-777777777777";
-const PATH = "docs/order/work-items/plan.md";
-const TIME = "2026-12-21T00:00:00.000Z";
-const COMMIT = "a".repeat(40);
-const TARGET_HASH: Sha256 = `sha256:${"a".repeat(64)}`;
-const OTHER_HASH: Sha256 = `sha256:${"b".repeat(64)}`;
-const CONTENT = "# corrected\n";
-
-type Overrides = Partial<{
-  stage: WorkItem["stage"];
-  owner: ReadinessReturnTarget["owner"];
-  sha256: Sha256;
-  advisory: boolean;
-  activeRun: boolean;
-  packageHash: Sha256 | null;
-  consentEventId: string | null;
-  postimage: string;
-}>;
-
-const makeInput = (o: Overrides = {}) => {
-  const target = ReadinessReturnTargetSchema.parse({
-    artifactRefId: ART, repositoryPath: PATH, role: "PLAN", sha256: TARGET_HASH,
-    owner: o.owner ?? "PLAN", findingId: "F-1",
-  });
-  const run = RunSchema.parse({
-    id: RUN, workItemId: WI, executionTaskId: null, stage: "R3", mode: "INTERACTIVE", role: "STAGE",
-    triggerEventId: null, status: "COMPLETED", attempt: 1, baselineCommit: COMMIT, contextHash: TARGET_HASH,
-    providerSessionId: null, terminalClassification: null, startedAt: TIME, endedAt: TIME,
-  });
-  const events = [
-    RunEventSchema.parse({
-      id: EVENT, runId: RUN, sequence: 1, occurredAt: TIME,
-      event: { tag: "STAGE_OUTCOME_PROPOSED", completion: {
-        stage: "R3", outcome: "RETURN_TO_PLAN", ...(o.advisory === false ? {} : { returnTarget: target }),
-      } },
-    }),
-    RunEventSchema.parse({
-      id: PROPOSAL, runId: RUN, sequence: 2, occurredAt: TIME,
-      event: { tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: PATH, baseSha256: TARGET_HASH, role: "PLAN",
-        authorityLayer: null, content: CONTENT, rationale: "Closure finding", supersedesProposalEventId: null },
-    }),
-    RunEventSchema.parse({
-      id: CONSENT, runId: RUN, sequence: 3, occurredAt: TIME,
-      event: { tag: "HUMAN_INPUT_RECEIVED", requestEventId: o.consentEventId === undefined ? PROPOSAL : o.consentEventId,
-        text: "Apply the exact proposal" },
-    }),
-  ];
-  const artifacts = [ArtifactRefSchema.parse({
-    id: ART, workItemId: WI, repositoryPath: PATH, role: "PLAN", authorityLayer: null,
-    sha256: o.sha256 ?? TARGET_HASH, gitCommit: null,
-  })];
-  const runs = o.activeRun ? [run, RunSchema.parse({ ...run, id: RUN2, status: "RUNNING", endedAt: null })] : [run];
-  const workItem: Pick<WorkItem, "id" | "schemaId" | "stage" | "status"> = {
-    id: WI, schemaId: "change-v2", stage: o.stage ?? "R3", status: "ACTIVE",
-  };
-  return [workItem, target, runs, events, [], artifacts, o.packageHash ?? null,
-    PROPOSAL, CONSENT, o.postimage === undefined ? CONTENT : o.postimage] as const;
+const rationale = "  Preserve café\n  and its spacing.  \n";
+const final = { tag: "AGENT_MESSAGE_FINAL", text: "Review the wording.", evidence: [] };
+export const reachReadiness = async (f: Awaited<ReturnType<typeof fixture>>, browser = false, verificationGlob = false) => {
+  const {runtime, item, page} = f, db = runtime.database;
+  await page.goto("about:blank");
+  if (verificationGlob) {
+    const path = join(item.repositoryRoot,"pontivus-order.toml");
+    writeFileSync(path,readFileSync(path,"utf8").replace('materialRefs = ["scripts/check-output.sh"]','materialRefs = ["scripts/*.sh"]'));
+    execFileSync("git",["-C",item.repositoryRoot,"-c","core.hooksPath=/dev/null","commit","-qm","Glob verification materials","--","pontivus-order.toml"]);
+  }
+  const base = {expectedSourceSha256:item.sourceSha256,expectedApprovalId:null};
+  await submitStageDecision(runtime,item.id,{...base,expectedStage:"IDEA",expectedDecisionSequence:0,
+    expectedRunId:null,expectedRunEventSequence:0,decision:{tag:"START_RESEARCH"}});
+  for (const stage of ["R1","R2","DESIGN","PLAN"] as const) {
+    const run = loadRunsForWorkItem(db,item.id).findLast(r=>r.stage===stage)!;
+    await runtime.stageTurnTasks.get(run.id); while (runtime.operatorMutations.has(item.id)) await Bun.sleep(1);
+    const events = loadRunEvents(db,run.id), proposal = events.find(e=>e.event.tag==="ARTIFACT_PROPOSAL_CREATED")!;
+    await submitStageDecision(runtime,item.id,{...base,expectedStage:stage,expectedRunId:run.id,
+      expectedRunEventSequence:events.at(-1)!.sequence,expectedDecisionSequence:loadWorkItemDecisions(db,item.id).length,
+      decision:{tag:"ACCEPT",target:{tag:"PROPOSAL",proposalEventId:proposal.id},
+        completion:stage==="R1"?{stage,outcome:"CONFIRMED"}:{stage,outcome:"ACCEPTED"}}});
+  }
+  const run = loadRunsForWorkItem(db,item.id).findLast(member => member.stage === "R3")!;
+  await runtime.stageTurnTasks.get(run.id); while (runtime.operatorMutations.has(item.id)) await Bun.sleep(1);
+  if (browser) await page.goto(f.origin+"/?workItem="+item.id);
+  return run;
 };
 
-const admitted = (o: Overrides = {}): boolean => readinessRepairIsAdmitted(...makeInput(o));
-
-test("admission binds the exact proposal, consent and postimage", () => {
-  expect(admitted()).toBe(true);
-  expect(admitted({ stage: "AWAITING_SIGNOFF", packageHash: TARGET_HASH })).toBe(true);
-  expect(admitted({ postimage: "# different\n" })).toBe(false);
-  expect(admitted({ consentEventId: null })).toBe(false);
-  expect(admitted({ consentEventId: EVENT })).toBe(false);
-});
-
-test("admission refuses stale, non-upstream, contested and post-signoff cases", () => {
-  expect(admitted({ sha256: OTHER_HASH })).toBe(false);
-  expect(admitted({ owner: "R3" })).toBe(false);
-  expect(admitted({ activeRun: true })).toBe(false);
-  expect(admitted({ advisory: false })).toBe(false);
-  expect(admitted({ stage: "EXECUTION" })).toBe(false);
-  expect(admitted({ stage: "AWAITING_SIGNOFF" })).toBe(false);
-});
-
-test("pure selector returns the finding-named proposal only", () => {
-  const [wi, , runs, events] = makeInput();
-  const selected = admittedReadinessRepairProposal(wi.id, runs[0]!, events);
-  expect(selected?.proposal.tag).toBe("ARTIFACT_PROPOSAL_CREATED");
-  expect(selected?.target.findingId).toBe("F-1");
-  expect(selected?.proposal.role).toBe("PLAN");
-  expect(admittedReadinessRepairProposal(wi.id, runs[0]!, makeInput({ advisory: false })[3])).toBe(null);
-});
-
-const receipt = WorkItemDecisionSchema.parse({
-  id: EVENT, workItemId: WI, sequence: 1, occurredAt: TIME, sourceSha256: TARGET_HASH,
-  event: { tag: "READINESS_REPAIR_RECORDED", findingId: "F-1", artifactRefId: ART,
-    postimageSha256: TARGET_HASH, proposalEventId: PROPOSAL, consentEventId: CONSENT,
-    owner: "PLAN", justification: "Apply exact proposal" },
-});
-const artifact = ArtifactRefSchema.parse({
-  id: ART, workItemId: WI, repositoryPath: PATH, role: "PLAN", authorityLayer: null,
-  sha256: TARGET_HASH, gitCommit: null,
-});
-const evidence = repairEvidenceForReceipt(receipt, artifact);
-const conformance = {
-  tag: "CONFORMANCE_PASSED" as const, stage: "PLAN" as const, outputArtifactRefIds: [ART],
-  contextHash: TARGET_HASH, evidence, repairReceiptEventId: receipt.id,
+type Owner = ReadinessReturnTarget["role"];
+const outcomes = { R1: "RETURN_TO_RESEARCH", R2: "RETURN_TO_REQUIREMENTS", DESIGN: "RETURN_TO_DESIGN", PLAN: "RETURN_TO_PLAN" };
+export const repairFixture = async (browser = false, owner: Owner = "PLAN", verificationGlob = false) => {
+  const f = await fixture(), { runtime, item } = f, prompts: string[] = [];
+  const replies: { override?: Parameters<typeof f.installReply>[0]; role: Owner; markdown?: string } = {role:owner};
+  let target!: ReadinessReturnTarget, original = "", markdown = "";
+  f.installReply(async (turn, context) => {
+    if (replies.override) return replies.override(turn, context);
+    if (!context.prompt.includes("Order lifecycle stage: R3")) return journeyReply(runtime, item, turn, context);
+    prompts.push(context.prompt);
+    const role = replies.role, artifact = turn===1 ? (await currentLifecycleArtifacts(runtime, item.id)).find(ref => ref.role === role)! : {...target,id:target.artifactRefId};
+    original = readFileSync(join(item.repositoryRoot, artifact.repositoryPath), "utf8");
+    markdown = replies.markdown ?? original + "\nCorrected wording.\n";
+    target = { role, owner:role, findingId: "F-1", artifactRefId: artifact.id, repositoryPath: artifact.repositoryPath, sha256: artifact.sha256 };
+    if (turn === 1) return [{ tag: "STAGE_OUTCOME_PROPOSED", completion: { stage: "R3", outcome: outcomes[role], returnTarget: target } }, final];
+    if (!context.prompt.includes(`- {"authorityLayer":null,"baseSha256":"${artifact.sha256}","role":"${role}","targetPath":"${artifact.repositoryPath}"}`)) return [final];
+    const head = context.prompt.match(/Current linked draft head event id: (null|"event_[^"]+")/)![1]!;
+    return [{ tag: "ARTIFACT_PROPOSAL_CREATED", role, authorityLayer: null, baseSha256: artifact.sha256,
+      targetPath: artifact.repositoryPath, content: markdown, rationale: "Typo", supersedesProposalEventId: JSON.parse(head) }, final];
+  });
+  const run = await reachReadiness(f,browser,verificationGlob), events = () => loadRunEvents(runtime.database, run.id);
+  const commandFor = (input = {run,events,target,markdown}):ReadinessRepairCommand => ({
+    expectedStage:"R3",expectedRunId:input.run.id,expectedRunEventSequence:input.events().at(-1)!.sequence,
+    expectedDecisionSequence:loadWorkItemDecisions(runtime.database,item.id).length,expectedSourceSha256:item.sourceSha256,
+    target:input.target,justification:rationale,markdown:input.markdown,proposalEventId:input.events().findLast(e=>e.event.tag==="ARTIFACT_PROPOSAL_CREATED")!.id });
+  return { ...f, commandFor, run, target, original, markdown, events, prompts, replies, finding: events().find(e => e.event.tag === "STAGE_OUTCOME_PROPOSED")! };
 };
 
-test("repair evidence is non-empty and conformance matches the receipt without a provider run", () => {
-  expect(evidence.length).toBe(1);
-  expect(evidence[0]?.sha256).toBe(TARGET_HASH);
-  expect(conformanceEventMatchesRepair(conformance, receipt, artifact, TARGET_HASH)).toBe(true);
-  expect(conformanceEventMatchesRepair({ ...conformance, evidence: [] }, receipt, artifact, TARGET_HASH)).toBe(false);
-  expect(conformanceEventMatchesRepair({ ...conformance, stage: "R3" }, receipt, artifact, TARGET_HASH)).toBe(false);
-});
+test("R3-RP-PROPOSAL", async () => {
+  const f = await repairFixture(false,"R2"), { runtime, run, events, finding, item } = f, text = "Please correct the requirements.";
+  await expect(submitRunInput(runtime, run.id, text, "event_00000000-0000-4000-8000-000000000099")).rejects.toThrow();
+  await submitRunInput(runtime, run.id, text, null); await runtime.stageTurnTasks.get(run.id); while (runtime.operatorMutations.has(item.id)) await Bun.sleep(1);
+  expect(events().some(e => e.event.tag === "ARTIFACT_PROPOSAL_CREATED")).toBe(false);
+  expect(readFileSync(join(item.repositoryRoot, f.target.repositoryPath), "utf8")).toBe(f.original);
+  await submitRunInput(runtime, run.id, text, finding.id); await runtime.stageTurnTasks.get(run.id); while (runtime.operatorMutations.has(item.id)) await Bun.sleep(1);
+  const first = events().find(e => e.event.tag === "ARTIFACT_PROPOSAL_CREATED")!;
+  expect(first.event).toMatchObject({ role: "R2", authorityLayer: null, targetPath: f.target.repositoryPath,
+    baseSha256: f.target.sha256, content: f.original + "\nCorrected wording.\n", supersedesProposalEventId: null });
+  f.replies.markdown = f.original.replace("| REFERENCE | FR-01 |","| INVALID | FR-01 |");
+  await submitRunInput(runtime, run.id, "Revise again", finding.id); await runtime.stageTurnTasks.get(run.id); while (runtime.operatorMutations.has(item.id)) await Bun.sleep(1);
+  const revised = events().findLast(e => e.event.tag === "ARTIFACT_PROPOSAL_CREATED")!;
+  expect(revised.event).toMatchObject({ supersedesProposalEventId: first.id, content:f.replies.markdown });
+  expect(() => rejectArtifactProposal(runtime, first.id)).toThrow();
+  expect(admittedReadinessRepairProposal(item.id, run, events())?.proposalEventId).toBe(revised.id);
+  const before = events(); await expect(submitReadinessRepair(runtime,item.id,f.commandFor())).rejects.toThrow(/disposition/);
+  expect(events()).toEqual(before); expect(readFileSync(join(item.repositoryRoot,f.target.repositoryPath),"utf8")).toBe(f.original);
+  expect(rejectArtifactProposal(runtime, revised.id).event).toMatchObject({ disposition: "REJECTED", proposalEventId: revised.id });
+  expect(admittedReadinessRepairProposal(item.id, run, events())).toBeNull();
+  await submitRunInput(runtime, run.id, "Explain", null); await runtime.stageTurnTasks.get(run.id); while (runtime.operatorMutations.has(item.id)) await Bun.sleep(1);
+  for (const fact of [first.id,revised.id,"REJECTED"]) expect(f.prompts.at(-1)).toContain(fact);
+}, 20_000);
 
-test("admittedRepairCompletion derives completion with no STAGE_COMPLETED", () => {
-  const [, , runs] = makeInput();
-  const events = [RunEventSchema.parse({ id: CONSENT, runId: RUN, sequence: 4, occurredAt: TIME, event: conformance })];
-  const completion = admittedRepairCompletion(WI, runs[0]!, events, [receipt], [artifact], TARGET_HASH);
-  expect(completion?.tag).toBe("STAGE_COMPLETED");
-  expect(completion?.artifactRefIds[0]).toBe(ART);
-  expect(admittedRepairCompletion(WI, runs[0]!, events, [], [artifact], TARGET_HASH)).toBe(null);
-  expect(admittedRepairCompletion(WI, runs[0]!, events, [receipt], [artifact], OTHER_HASH)).toBe(null);
-});
+test("R3-RP-CONSENT", async () => {
+  const f = await repairFixture(), { runtime, item, run, events, finding, target } = f; f.replies.markdown = f.original.split("```order-tasks")[0]!;
+  await submitRunInput(runtime, run.id, "Correct", finding.id); await runtime.stageTurnTasks.get(run.id); while (runtime.operatorMutations.has(item.id)) await Bun.sleep(1);
+  const first = f.commandFor(), previous = events(); expect(first.markdown).toBe(f.replies.markdown);
+  await expect(submitReadinessRepair(runtime,item.id,first)).rejects.toThrow(/order-tasks/);
+  expect(events()).toEqual(previous); delete f.replies.markdown; rejectArtifactProposal(runtime, first.proposalEventId);
+  await submitRunInput(runtime, run.id, "Please revise", finding.id); await runtime.stageTurnTasks.get(run.id); while (runtime.operatorMutations.has(item.id)) await Bun.sleep(1);
+  const command = f.commandFor(), before = events(), turns = f.prompts.length;
+  expect(command.proposalEventId).not.toBe(first.proposalEventId);
+  await expect(submitRunInput(runtime, run.id, rationale, command.proposalEventId)).rejects.toThrow();
+  for (const invalid of [{ expectedRunEventSequence: first.expectedRunEventSequence }, { proposalEventId: finding.id }, { markdown: "other" }, { target: { ...target, owner: "R3" as const } }])
+    await expect(submitReadinessRepair(runtime, item.id, { ...command, ...invalid })).rejects.toThrow();
+  await withRepositoryMutation(runtime, item.repositoryRoot, [target.repositoryPath], async () =>
+    expect(submitReadinessRepair(runtime, item.id, command)).rejects.toThrow());
+  expect(events()).toEqual(before);
+  expect(before.filter(e => ["ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", "STAGE_SAVE_REQUESTED"].includes(e.event.tag))).toEqual([]);
+  expect(loadWorkItemDecisions(runtime.database, item.id).some(d => d.event.tag === "READINESS_REPAIR_RECORDED")).toBe(false);
+  expect(readFileSync(join(item.repositoryRoot, target.repositoryPath), "utf8")).toBe(f.original);
+  const receipt = await submitReadinessRepair(runtime, item.id, command), after = events(), consent = after[before.length]!;
+  expect(consent.event).toEqual({ tag: "HUMAN_INPUT_RECEIVED", requestEventId: command.proposalEventId, text: rationale });
+  expect(after[before.length + 1]?.event).toMatchObject({ tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: command.proposalEventId, stageDecisionEventId: null });
+  expect(receipt.event).toMatchObject({ tag: "READINESS_REPAIR_RECORDED", consentEventId: consent.id, justification: rationale });
+  expect(after.slice(before.length).filter(e => isProviderTurnTrigger(run, e, after) || e.event.tag === "STAGE_SAVE_REQUESTED")).toEqual([]);
+  expect(f.prompts).toHaveLength(turns);
+}, 20_000);

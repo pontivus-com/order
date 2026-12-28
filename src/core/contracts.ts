@@ -1652,29 +1652,17 @@ export type StageDecisionCommand = Readonly<z.infer<typeof StageDecisionCommandB
 // named by the admitted R3 advisory return target without rerunning a provider
 // or promoting the WorkItem. Every field binds one current fact; no approval or
 // provider assertion is a repair consent.
-export const ReadinessRepairCommandSchema = z
-  .strictObject({
-    expectedStage: z.enum(["R3", "AWAITING_SIGNOFF"]),
-    expectedApprovalId: ApprovalIdSchema.nullable().default(null),
-    expectedDecisionSequence: z.number().int().nonnegative(),
-    expectedSourceSha256: Sha256Schema,
-    expectedRunId: RunIdSchema.nullable(),
-    expectedRunEventSequence: z.number().int().nonnegative(),
-    expectedPackageHash: Sha256Schema.nullable().default(null),
-    target: ReadinessReturnTargetSchema,
-    proposalEventId: RunEventIdSchema,
-    consentEventId: RunEventIdSchema,
-    markdown: ProposalContentSchema,
-    justification: qaText,
-  })
-  .refine(
-    (command) => command.expectedRunId !== null || command.expectedRunEventSequence === 0,
-    "a repair without a Run requires sequence zero",
-  )
-  .refine(
-    (command) => command.expectedStage !== "AWAITING_SIGNOFF" || command.expectedPackageHash !== null,
-    "AWAITING_SIGNOFF repair requires its exact signed package hash",
-  );
+export const ReadinessRepairCommandSchema = z.strictObject({
+  expectedStage: z.literal("R3"),
+  expectedDecisionSequence: z.number().int().nonnegative(),
+  expectedSourceSha256: Sha256Schema,
+  expectedRunId: RunIdSchema,
+  expectedRunEventSequence: z.number().int().positive(),
+  target: ReadinessReturnTargetSchema,
+  proposalEventId: RunEventIdSchema,
+  markdown: ProposalContentSchema,
+  justification: qaText,
+});
 export type ReadinessRepairCommand = Readonly<z.infer<typeof ReadinessRepairCommandSchema>>;
 
 export const WorkItemDecisionSchema = z.strictObject({

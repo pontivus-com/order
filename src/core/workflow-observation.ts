@@ -37,7 +37,8 @@ import {
 import {
   admittedStageCompletion,
   humanAcceptedStageCompletion,
-  repairedStageContextHash,
+  latestStageAuthorityDecision,
+  admittedRepairCompletion,
   currentProposedStageDecision,
   humanStageCompletionOptions,
   currentUnacceptedDraftHead,
@@ -173,9 +174,8 @@ export const deriveReachedStages = (
       reached.add("EXECUTION");
     }
   }
-  const repairContextHash = repairedStageContextHash(events);
   for (const run of runs) {
-    const completion = admittedStageCompletion(workItem.id, run, events, decisions, artifacts, repairContextHash);
+    const completion = admittedStageCompletion(workItem.id, run, events);
     if (completion !== null) reached.add(stageCompletionDestination(completion.completion));
   }
   const admittedApprovals = approvals.filter((approval) => approval.workItemId === workItem.id);
@@ -259,21 +259,29 @@ export const artifactHasCurrentStageConformance = (
   if (owner !== "R1" && owner !== "R2" && owner !== "DESIGN" && owner !== "PLAN" && owner !== "R3") {
     return false;
   }
-  const repairContextHash = repairedStageContextHash(events);
-  const conformed = runs.some((run) => {
-    if (run.workItemId !== artifact.workItemId || run.stage !== owner) return false;
-    const completion = admittedStageCompletion(
-      artifact.workItemId,
-      run,
-      events,
-      decisions,
-      artifacts,
-      repairContextHash,
+  const selected = latestStageAuthorityDecision(artifact.workItemId, owner, decisions);
+  if (selected === undefined)
+    return runs.some(
+      (run) =>
+        run.stage === owner &&
+        admittedStageCompletion(artifact.workItemId, run, events)?.artifactRefIds[0] === artifact.id,
     );
-    return completion !== null && completion.artifactRefIds[0] === artifact.id;
-  });
-  if (conformed) return true;
-  if (workItemSourceSha256 === undefined) return false;
+  if (selected.sourceSha256 !== workItemSourceSha256) return false;
+  if (selected.event.tag === "READINESS_REPAIR_RECORDED") {
+    if (selected.event.artifactRefId !== artifact.id || selected.event.postimageSha256 !== artifact.sha256)
+      return false;
+    const matching = events.filter(
+      (member) => member.event.tag === "CONFORMANCE_PASSED" && member.event.repairReceiptEventId === selected.id,
+    );
+    const proof = matching[0];
+    if (matching.length !== 1 || proof?.event.tag !== "CONFORMANCE_PASSED") return false;
+    const producer = runs.find((run) => run.id === proof.runId);
+    return (
+      producer !== undefined &&
+      admittedRepairCompletion(artifact.workItemId, producer, events, decisions, artifacts, proof.event.contextHash)
+        ?.artifactRefIds[0] === artifact.id
+    );
+  }
   const human = humanAcceptedStageCompletion(
     { id: artifact.workItemId, sourceSha256: workItemSourceSha256 },
     owner,
@@ -575,7 +583,7 @@ export const deriveObservationCoherence = (
     if (block?.event.tag === "STAGE_BLOCKED") {
       return "CONVERGING";
     }
-    const unresolved = unresolvedInputRequests(orderedEvents(currentStageRun, runEvents));
+    const unresolved = unresolvedInputRequests(currentStageRun, orderedEvents(currentStageRun, runEvents));
     if ((currentStageRun.status === "WAITING_FOR_INPUT") !== (unresolved.length === 1)) {
       return "CONVERGING";
     }

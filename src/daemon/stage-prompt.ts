@@ -61,6 +61,11 @@ export const stagePrompt = async (
       : [
           "Admitted artifact proposal tuples (exact role, layer, target and current base hash or absence; a null layer is distinct from an empty-file hash):",
           ...admittedProposals.map((tuple) => `- ${canonicalJson(tuple)}`),
+          ...(stage === "R3" && admittedProposals.some((tuple) => tuple.role !== "R3" && tuple.authorityLayer === null)
+            ? [
+                "The operator requested a correction for the referenced finding. Propose the complete corrected Markdown content for the listed upstream tuple. Do not propose another outcome in this turn. Leave publication to the operator.",
+              ]
+            : []),
           "An ARTIFACT_PROPOSAL_CREATED must match one tuple exactly in every field. A valid-shaped but different role, layer, target or base is inadmissible and is not a format-repair opportunity. Every tuple is re-resolved immediately before adoption; late drift refuses.",
         ].join("\n"),
     `Current linked draft head event id: ${canonicalJson(draftHeadEventId)}. Any new ARTIFACT_PROPOSAL_CREATED must set supersedesProposalEventId to this exact value; null means a first draft.`,
@@ -121,7 +126,7 @@ export const stagePrompt = async (
       ? [
           "Compact admitted upstream conformance/input projection (review evidence, not new authority):",
           canonicalJson(context.upstreamConformance),
-          "Review/adopt only the current R3 output. A material upstream deficiency returns to its owning stage; do not rewrite upstream output here.",
+          "The operator decides publication. Return material upstream decisions to their owning stage. Only propose corrected upstream wording for an explicitly requested, admitted tuple.",
         ].join("\n")
       : "",
     referenceRoots.length === 0
@@ -155,7 +160,7 @@ export const stageDecisionText: Record<PreSignoffStage, string> = {
   DESIGN:
     "Resolve technical architecture/decisions/contracts within higher authority. Prove every design decision traces to accepted functional authority; do not change product intent.",
   PLAN: "Define the exact minimum repository transition. Prove every task traces to resolved requirement/design authority; do not invent requirements or architecture.",
-  R3: "Independently evaluate readiness, including canonical authority ownership, shadow-specification risk and complete P1-P7 traceability. Do not rewrite requirements, design, or plan.",
+  R3: "Independently evaluate readiness, including canonical authority ownership, shadow-specification risk and complete P1-P7 traceability. Propose an upstream correction only for an explicitly requested, admitted upstream tuple.",
 };
 // §40: additive signed operation carriers. Historical task blocks that omit
 // both fields remain valid and gain no operation capability; this only guides
@@ -302,7 +307,7 @@ const stageConformanceQuestions: Record<PreSignoffStage, readonly string[]> = {
     ),
     generatedConformanceQuestion(
       r3ConcurrencyQuestionKeys.returnNotRepair,
-      "On any concurrency defect, return to PLAN for decomposition/reasoning defects or DESIGN for unresolved semantic ownership/effect-boundary defects, with the exact defective layer. On a typed finding R3 may emit exactly one ARTIFACT_PROPOSAL_CREATED for the finding-named upstream artifact ONLY when the human chat reply in that Run confirms that exact correction; otherwise R3 only revises the readiness assessment. R3 never edits signed bytes in place, never emits a repair receipt, consent or conformance event, and never reruns the owning stage.",
+      "On any concurrency defect, return to PLAN for decomposition/reasoning defects or DESIGN for unresolved semantic ownership/effect-boundary defects, with the exact defective layer. On a typed finding R3 may emit exactly one ARTIFACT_PROPOSAL_CREATED for the finding-named upstream artifact only on the turn explicitly requesting correction of that finding, with an admitted upstream tuple; otherwise R3 only revises the readiness assessment. R3 never edits signed bytes in place, never emits a repair receipt, consent or conformance event, and never reruns the owning stage.",
     ),
     "For every RETURN_TO_* outcome, include a machine-readable returnTarget in the completion payload: the exact defective upstream ArtifactRef id, repositoryPath, role, sha256, its owning stage, and a nonblank findingId. It identifies the exact upstream artifact a confirmed repair proposal may name; a repair is only the one human-confirmed proposal applied under the exact hash guard, never an in-place signed-byte edit, a provider-only consent, a new receipt/consent/conformance event from R3, or an owning-stage rerun.",
   ],

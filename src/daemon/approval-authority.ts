@@ -73,7 +73,11 @@ import {
 } from "../core/governance.ts";
 import { signoffOwnerIsAdmitted, signoffPackageIsAdmitted } from "../core/lifecycle";
 import { artifactReturnOwner, routeApprovalStale, transitionWorkItem } from "../core/lifecycle.ts";
-import { admittedTerminalR1Artifact } from "../core/stage-admission";
+import {
+  admittedTerminalR1Artifact,
+  latestStageAuthorityDecision,
+  unsettledHumanStagePublications,
+} from "../core/stage-admission";
 import { allowedR1CompletionsForSchema } from "../core/work-item-source.ts";
 import { readArtifactBytes, readRetainedOrderAuthority } from "../shell/authority-bytes.ts";
 import {
@@ -102,6 +106,7 @@ import {
   loadApprovalsForWorkItem,
   loadArtifactDependencyEdges,
   loadArtifactDependencyEdgesForOwners,
+  loadArtifactsForWorkItem,
   loadCandidateReviewEvents,
   loadTaskStatesForApproval,
   loadWorkItems,
@@ -126,6 +131,7 @@ import {
   type ResolvedContext,
   resolveStageConformanceState,
   humanAcceptedStageArtifact,
+  reviewedR3ArtifactId,
   resolveStageContextState,
   stageArtifactAuthorityRefs,
   staleAuthorityFailure,
@@ -983,6 +989,19 @@ export const latestR3Root = (runtime: CoordinatorRuntime, workItemId: WorkItemId
   if (root === null) throw new TypeError("no current human-approved R3 root exists for sign-off");
   return root;
 };
+// Keep the published R3 as the conformed root, but select edges from
+// this exact Advance. Earlier accepted artifacts carry their own edges.
+const reviewedR3MaterialRoot = (runtime: CoordinatorRuntime, output: ArtifactRef): ArtifactRefId => {
+  const decisions = loadWorkItemDecisions(runtime.database, output.workItemId);
+  const receipt = latestStageAuthorityDecision(output.workItemId, "R3", decisions);
+  if (!receipt) throw new TypeError("missing Readiness decision");
+  const id = reviewedR3ArtifactId(receipt.id);
+  const review = loadArtifactsForWorkItem(runtime.database, output.workItemId).find((ref) => ref.id === id);
+  if (!review) return output.id;
+  if (canonicalJson(review) !== canonicalJson({ ...output, id, gitCommit: null }))
+    throw new TypeError("Readiness differs from the exact reviewed output");
+  return id;
+};
 export const rematerializeCommittedApprovalClosure = async (
   runtime: CoordinatorRuntime,
   workItem: WorkItem,
@@ -1165,6 +1184,17 @@ export const computeSignoffPackage = async (
   if (!signoffOwnerIsAdmitted(workItem)) {
     throw new TypeError("WorkItem is not awaiting sign-off");
   }
+  const decisions = loadWorkItemDecisions(runtime.database, workItemId);
+  const accepted = latestStageAuthorityDecision(workItemId, "R3", decisions);
+  if (
+    accepted?.event.tag === "STAGE_DECISION_RECORDED" &&
+    accepted.event.decision.tag === "ACCEPT" &&
+    accepted.event.decision.target.tag === "PROPOSAL"
+  ) {
+    const proposal = getRunEvent(runtime, accepted.event.decision.target.proposalEventId);
+    if (unsettledHumanStagePublications([accepted], listRunEvents(runtime, proposal.runId)).length !== 0)
+      throw new TypeError("Accepted Readiness publication is pending");
+  }
   const currentR3 = await resolveStageConformanceState(runtime, workItem, "R3", false);
   if (currentR3.staleStage !== null || currentR3.outputs.length !== 1) {
     const returnTo = UpstreamReturnStageSchema.parse(currentR3.staleStage ?? "R3");
@@ -1196,19 +1226,40 @@ export const computeSignoffPackage = async (
       // Not committed at the selected baseline; it cannot be sign-off material.
     }
   }
-  const currentMaterial = expandLifecycleMaterialDependencies(
-    runtime,
-    deduplicateArtifacts([...currentR3.context.artifacts, r3Root], currentProjectManifestSha256, committedArtifactIds),
-    currentProjectManifestSha256,
-    committedArtifactIds,
-  );
+  const reviewedId = reviewedR3MaterialRoot(runtime, r3Root);
+  const currentMaterial = [
+    r3Root,
+    ...expandLifecycleMaterialDependencies(
+      runtime,
+      deduplicateArtifacts(currentR3.context.artifacts, currentProjectManifestSha256, committedArtifactIds),
+      currentProjectManifestSha256,
+      committedArtifactIds,
+    ),
+  ];
   const preferredArtifactIds = new Set([...currentMaterial.map((artifact) => artifact.id), ...committedArtifactIds]);
   const conformedClosure = deduplicateArtifacts(
-    [r3Root, ...dependencyClosure(runtime, r3Root.id).map((id) => getArtifact(runtime, id))],
+    [r3Root, ...dependencyClosure(runtime, reviewedId).map((id) => getArtifact(runtime, id))],
     currentProjectManifestSha256,
     preferredArtifactIds,
   );
-  const changes = changedApprovalMaterial(conformedClosure, currentMaterial);
+  // Expansion through an ordinary upstream owner can add dependencies
+  // after Advance. Compare the direct review separately from its closure.
+  const reviewed = loadArtifactDependencyEdgesForOwners(runtime.database, [reviewedId]).map(([, id]) =>
+    getArtifact(runtime, id),
+  );
+  const changes = [
+    ...changedApprovalMaterial(reviewed, currentR3.context.artifacts),
+    ...changedApprovalMaterial(conformedClosure, currentMaterial),
+  ];
+  for (const ref of currentR3.context.artifacts) {
+    if (ref.role !== "PLAN" && ref.role !== "DESIGN" && ref.role !== "R2" && ref.role !== "R1") continue;
+    const receipt = latestStageAuthorityDecision(workItemId, ref.role, decisions);
+    if (
+      receipt?.event.tag === "READINESS_REPAIR_RECORDED" &&
+      (receipt.event.artifactRefId !== ref.id || !conformedClosure.some((member) => member.id === ref.id))
+    )
+      throw staleAuthorityFailure(ref.role, "Readiness does not include the current repaired output");
+  }
   if (changes.length > 0) {
     const owner = routeApprovalStale(changes.map(artifactReturnOwner));
     const paths = [
@@ -1321,7 +1372,8 @@ const persistCommittedApprovalClosure = (
     rematerializedFrom: ReadonlyMap<ArtifactRefId, ArtifactRefId>;
   }>,
 ): void => {
-  const priorIds = [priorR3.id, ...dependencyClosure(runtime, priorR3.id)];
+  const reviewedId = reviewedR3MaterialRoot(runtime, priorR3);
+  const priorIds = [reviewedId, ...dependencyClosure(runtime, reviewedId)];
   const priorArtifacts = new Map(priorIds.map((id) => [id, getArtifact(runtime, id)] as const));
   const committedArtifacts = [committed.plan, committed.r3, ...committed.material];
   const committedById = new Map(committedArtifacts.map((artifact) => [artifact.id, artifact] as const));
@@ -1357,12 +1409,12 @@ const persistCommittedApprovalClosure = (
   }
 
   for (const [ownerId, dependencyId] of loadArtifactDependencyEdgesForOwners(runtime.database, priorIds)) {
-    const owner = priorArtifacts.get(ownerId);
+    const owner = ownerId === reviewedId ? priorR3 : priorArtifacts.get(ownerId);
     const dependency = priorArtifacts.get(dependencyId);
     if (owner === undefined || dependency === undefined)
       throw new TypeError("conformed dependency edge references missing material");
     // Retired historical owners do not contribute edges to the selected graph.
-    if (!committed.rematerializedFrom.has(ownerId)) continue;
+    if (!committed.rematerializedFrom.has(owner.id)) continue;
     const selectedDependency = selected.get(artifactSemanticIdentityKey(dependency));
     if (selectedDependency === undefined) throw new TypeError("conformed dependency edge has no selected material");
     const ownerIdCommitted = committedForPrior(owner).id;
@@ -1466,6 +1518,16 @@ const signOffWorkItemUnlocked = async (
     if (sha256(readWorkingTreeFile(current.repositoryRoot, current.sourcePath)) !== prepared.sourceSha256) {
       throw new TypeError("WorkItem source bytes changed before sign-off commit");
     }
+    if (latestR3Root(runtime, workItemId).id !== prepared.conformedR3.id)
+      throw new TypeError("Readiness authority changed before sign-off commit");
+    const decisions = loadWorkItemDecisions(runtime.database, workItemId);
+    for (const owner of ["R1", "R2", "DESIGN", "PLAN"] as const) {
+      const receipt = latestStageAuthorityDecision(workItemId, owner, decisions);
+      if (receipt?.event.tag !== "READINESS_REPAIR_RECORDED") continue;
+      const repaired = humanAcceptedStageArtifact(runtime, current, owner);
+      if (!repaired || !prepared.conformedClosure.some((ref) => ref.id === repaired.id))
+        throw staleAuthorityFailure(owner, "Repaired output changed before sign-off commit");
+    }
     for (const artifact of [prepared.plan, prepared.r3, ...prepared.material]) {
       if (artifact.orderSource !== undefined) {
         readRetainedOrderAuthority(runtime.stateRoot, artifact);
@@ -1500,7 +1562,8 @@ export const requireDurableCoordinatorOwnership = (runtime: CoordinatorRuntime):
   const workItems = loadWorkItems(database);
   const artifactOwners = new Map<ArtifactRefId, WorkItemId>();
   for (const workItem of workItems) {
-    for (const artifact of listArtifacts(runtime, workItem.id)) {
+    // Custody covers every edge owner, including review-only snapshots.
+    for (const artifact of loadArtifactsForWorkItem(database, workItem.id)) {
       artifactOwners.set(artifact.id, workItem.id);
     }
     const approvals = loadApprovalsForWorkItem(database, workItem.id);

@@ -18,6 +18,7 @@ import {
   type WorkItem,
   type WorkItemId,
 } from "./contracts.ts";
+import { stageCompletionDestination } from "./lifecycle.ts";
 
 export type CanonicalJsonValue =
   | null
@@ -200,12 +201,141 @@ export const buildApprovalPackageProjection = (
 export const canonicalApprovalPackageJson = (input: Parameters<typeof buildApprovalPackageProjection>[0]): string =>
   canonicalJson(buildApprovalPackageProjection(input));
 
-// Shared exact RunEvent ordering used by STAGE admission and candidate verification.
+export const currentReadinessFinding = (run: Run, history: readonly RunEvent[]) => {
+  if (run.role !== "STAGE" || run.stage !== "R3") return null;
+  const finding = history.findLast((event) => event.runId === run.id && event.event.tag === "STAGE_OUTCOME_PROPOSED");
+  if (finding?.event.tag !== "STAGE_OUTCOME_PROPOSED") return null;
+  const completion = finding.event.completion;
+  if (completion.stage !== "R3") return null;
+  const target = completion.returnTarget;
+  return target !== undefined &&
+    target.findingId.trim() !== "" &&
+    target.role === target.owner &&
+    stageCompletionDestination(completion) === target.owner
+    ? { id: finding.id, target }
+    : null;
+};
+
+// Classify a committed input at its original turn, even after a later revision.
+export const classifyStageInput = (
+  run: Run,
+  event: RunEvent,
+  history: readonly RunEvent[],
+): "ANSWER" | "LINKED_ANSWER" | "DISCUSSION" | "REPAIR_REQUEST" | "REPAIR_CONSENT" | null => {
+  if (event.runId !== run.id || run.role !== "STAGE" || event.event.tag !== "HUMAN_INPUT_RECEIVED") return null;
+  const { requestEventId, text } = event.event;
+  if (requestEventId === null) return "DISCUSSION";
+  const own = history.filter((member) => member.runId === run.id);
+  const index = own.findIndex((member) => member.id === event.id);
+  if (index < 0) return null;
+  const prior = own.slice(0, index);
+  const referenced = prior.find((member) => member.id === requestEventId && member.runId === run.id);
+  if (referenced?.event.tag === "HUMAN_INPUT_REQUESTED") return "ANSWER";
+  // Retained linked answers require their exact predecessor question.
+  if (!referenced) {
+    const seen = new Set([run.id]);
+    let lineage = prior;
+    for (;;) {
+      const starts = lineage.filter((member) => member.event.tag === "STAGE_STARTED");
+      const start = starts[0]?.event;
+      if (
+        starts.length !== 1 ||
+        start?.tag !== "STAGE_STARTED" ||
+        start.stage !== run.stage ||
+        !start.continuedFromRunId ||
+        seen.has(start.continuedFromRunId)
+      )
+        return null;
+      seen.add(start.continuedFromRunId);
+      lineage = history.filter((member) => member.runId === start.continuedFromRunId);
+      const request = lineage.find((member) => member.id === requestEventId);
+      if (
+        request?.event.tag === "HUMAN_INPUT_REQUESTED" &&
+        !history.some(
+          (member) =>
+            member.id !== event.id &&
+            member.event.tag === "HUMAN_INPUT_RECEIVED" &&
+            member.event.requestEventId === requestEventId,
+        )
+      )
+        return "LINKED_ANSWER";
+    }
+  }
+  if (run.stage !== "R3" || !text.trim() || text.includes("\0")) return null;
+  if (currentReadinessFinding(run, prior)?.id === requestEventId) {
+    const lastInput = prior.findLastIndex((member) => member.event.tag === "HUMAN_INPUT_RECEIVED");
+    const turn = prior.slice(lastInput + 1);
+    return turn.some((member) => member.event.tag === "AGENT_MESSAGE_FINAL" && member.event.text.trim()) &&
+      !turn.some((member) => member.event.tag === "HUMAN_INPUT_REQUESTED")
+      ? "REPAIR_REQUEST"
+      : null;
+  }
+  const intent = own[index + 1];
+  const finding = currentReadinessFinding(run, prior);
+  if (
+    !finding ||
+    !referenced ||
+    originalRepairFinding(run, prior, referenced)?.id !== finding.id ||
+    prior.findLast((member) => member.event.tag === "ARTIFACT_PROPOSAL_CREATED")?.id !== referenced.id ||
+    prior.some(
+      (member) =>
+        member.event.tag === "ARTIFACT_PROPOSAL_DISPOSITIONED" && member.event.proposalEventId === requestEventId,
+    ) ||
+    history.some(
+      (member) =>
+        member.id !== event.id &&
+        member.event.tag === "HUMAN_INPUT_RECEIVED" &&
+        member.event.requestEventId === requestEventId,
+    ) ||
+    intent?.runId !== run.id ||
+    intent.sequence !== event.sequence + 1 ||
+    intent.event.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" ||
+    !("stageDecisionEventId" in intent.event) ||
+    intent.event.stageDecisionEventId !== null ||
+    intent.event.proposalEventId !== requestEventId ||
+    history.some(
+      (member) =>
+        member.id !== intent.id &&
+        member.event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
+        member.event.proposalEventId === requestEventId,
+    )
+  )
+    return null;
+  return "REPAIR_CONSENT";
+};
+
+// Prove the original productive request before applying any current-head restrictions.
+export const originalRepairFinding = (run: Run, history: readonly RunEvent[], proposal: RunEvent) => {
+  if (proposal.runId !== run.id || proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" || !("content" in proposal.event))
+    return null;
+  const prior = history.filter((member) => member.runId === run.id && member.sequence < proposal.sequence);
+  const trigger = prior.findLast((member) => member.event.tag === "HUMAN_INPUT_RECEIVED");
+  const finding = currentReadinessFinding(run, prior);
+  if (
+    !finding ||
+    trigger?.event.tag !== "HUMAN_INPUT_RECEIVED" ||
+    trigger.event.requestEventId !== finding.id ||
+    classifyStageInput(run, trigger, prior) !== "REPAIR_REQUEST" ||
+    prior.some((member) => member.sequence > trigger.sequence && member.event.tag === "ARTIFACT_PROPOSAL_CREATED")
+  )
+    return null;
+  const { target } = finding;
+  return proposal.event.role === target.role &&
+    proposal.event.authorityLayer === null &&
+    proposal.event.targetPath === target.repositoryPath &&
+    proposal.event.baseSha256 === target.sha256
+    ? { ...finding, trigger }
+    : null;
+};
 /** Only canonical productive-turn triggers can identify provider evidence. */
-export const isProviderTurnTrigger = (run: Run, event: RunEvent): boolean =>
+export const isProviderTurnTrigger = (run: Run, event: RunEvent, history: readonly RunEvent[]): boolean =>
   event.runId === run.id &&
   (run.role === "STAGE"
-    ? event.event.tag === "STAGE_STARTED" || event.event.tag === "HUMAN_INPUT_RECEIVED"
+    ? event.event.tag === "STAGE_STARTED" ||
+      (event.event.tag === "HUMAN_INPUT_RECEIVED" &&
+        ["ANSWER", "LINKED_ANSWER", "DISCUSSION", "REPAIR_REQUEST"].includes(
+          classifyStageInput(run, event, history) ?? "",
+        ))
     : run.role === "REVIEWER"
       ? event.event.tag === "VALIDATION_PASSED" && event.event.stage === "V3"
       : (event.event.tag === "OBSERVATION_RECORDED" && event.event.title === "EXECUTION_CONTEXT_READY") ||

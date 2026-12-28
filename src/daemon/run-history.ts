@@ -1,4 +1,10 @@
-import { canonicalJson, isProviderTurnTrigger, latestCurrentStageRun, orderedEvents } from "../core/canonical.ts";
+import {
+  canonicalJson,
+  classifyStageInput,
+  isProviderTurnTrigger,
+  latestCurrentStageRun,
+  orderedEvents,
+} from "../core/canonical.ts";
 import type {
   ArtifactRefId,
   Run,
@@ -12,7 +18,6 @@ import type {
 } from "../core/contracts.ts";
 import {
   admittedStageCompletion,
-  repairedStageContextHash,
   currentStageContinuationHold,
   stageEntryHead,
   stageEntryIsConsumed,
@@ -26,7 +31,6 @@ import {
   loadArtifactsForWorkItem,
   loadCandidateReviewEvents,
   loadWorkItem,
-  loadWorkItemDecisions,
 } from "../shell/sqlite.ts";
 import { newRunEventId } from "../shell/runtime.ts";
 import { writeRunEvidence } from "./run-evidence.ts";
@@ -104,7 +108,7 @@ export { isProviderTurnTrigger } from "../core/canonical.ts";
 
 /**
  * Pre-dispatch admission of the exact provider-turn trigger. `isProviderTurnTrigger`
- * classifies historical triggers by tag; this proves that a trigger is the exact,
+ * classifies historical triggers by chronology; this proves that a trigger is the exact,
  * current, accepted admission of this Run before any transport or controlling
  * effect. A stale trigger (superseded by a later turn), a foreign trigger, or a
  * fabricated trigger with no admitted invocation is rejected here.
@@ -113,17 +117,22 @@ export { isProviderTurnTrigger } from "../core/canonical.ts";
  * admission; no parallel trigger or input-admission model is introduced.
  */
 export const admittedProviderTurnTrigger = (runtime: CoordinatorRuntime, run: Run, trigger: RunEvent): void => {
-  if (!isProviderTurnTrigger(run, trigger)) {
+  const history = orderedEvents(run, listRunEvents(runtime, run.id));
+  const lineage =
+    run.role === "STAGE" &&
+    history.some((member) => member.event.tag === "STAGE_STARTED" && member.event.continuedFromRunId !== undefined)
+      ? stageChainEventHistory(runtime, run)
+      : history;
+  if (!isProviderTurnTrigger(run, trigger, lineage)) {
     throw new TypeError("provider turn trigger is not canonical for its Run");
   }
-  const history = orderedEvents(run, listRunEvents(runtime, run.id));
   const admitted = history.find((event) => event.id === trigger.id);
-  if (admitted === undefined) {
+  if (admitted === undefined || canonicalJson(admitted) !== canonicalJson(trigger)) {
     throw new TypeError("provider turn trigger is not a persisted Run event");
   }
   // A later admitted trigger supersedes this one; provider evidence from an
   // older turn cannot be replayed as the current invocation.
-  if (history.some((event) => event.sequence > trigger.sequence && isProviderTurnTrigger(run, event))) {
+  if (history.some((event) => event.sequence > trigger.sequence && isProviderTurnTrigger(run, event, lineage))) {
     throw new TypeError("provider turn trigger was superseded by a later turn");
   }
   const prior = history.filter((event) => event.sequence < trigger.sequence);
@@ -141,9 +150,8 @@ export const admittedProviderTurnTrigger = (runtime: CoordinatorRuntime, run: Ru
       return;
     }
     if (trigger.event.tag === "HUMAN_INPUT_RECEIVED") {
-      const pending = unresolvedInputRequests(prior);
-      const requestEventId = trigger.event.requestEventId;
-      if (requestEventId === null ? pending.length !== 0 : pending.length !== 1 || pending[0]?.id !== requestEventId) {
+      const linkedAnswer = classifyStageInput(run, trigger, lineage) === "LINKED_ANSWER";
+      if (unresolvedInputRequests(run, linkedAnswer ? prior : [...prior, trigger]).length !== 0) {
         throw new TypeError("provider turn input does not answer the exact current request");
       }
       return;
@@ -325,17 +333,7 @@ export const acceptedStageConformanceDecision = (
   if (run.status === "COMPLETED") {
     // Historical R3 input reads the original completed conformance, not the
     // current WorkItem's unfinished decision. Keep the exact Run/event proof.
-    // Thread the canonical decision/artifact closure already owned by this
-    // module so an admitted repair completion can be reached without new state.
-    const events = listRunEvents(runtime, run.id);
-    const completion = admittedStageCompletion(
-      run.workItemId,
-      run,
-      events,
-      loadWorkItemDecisions(runtime.database, run.workItemId),
-      loadArtifactsForWorkItem(runtime.database, run.workItemId),
-      repairedStageContextHash(events),
-    );
+    const completion = admittedStageCompletion(run.workItemId, run, listRunEvents(runtime, run.id));
     if (completion === null || canonicalJson(completion.completion) !== canonicalJson(outcome.event.completion))
       throw new TypeError("settled accepted conformance lacks its exact completed outcome");
   } else {

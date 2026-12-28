@@ -759,6 +759,7 @@ export const convertLegacyStateForInstall = async (input: LegacyConversionInput)
 const historicalProviderProof = (
   run: Run,
   events: readonly RunEvent[],
+  chainEvents: readonly RunEvent[],
   root: HistoricalRunProvenanceV1["originalRoot"],
   expected: OpenCodeModelRef | undefined,
   read: (ref: EvidenceRef) => Uint8Array,
@@ -789,7 +790,7 @@ const historicalProviderProof = (
     if (witness) witnesses.push(original);
   };
   const decode = (ref: EvidenceRef): unknown => JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(read(ref)));
-  const triggers = events.filter((event) => isProviderTurnTrigger(run, event));
+  const triggers = events.filter((event) => isProviderTurnTrigger(run, event, chainEvents));
   for (const trigger of triggers) {
     const prompt = openCodePromptId(run, trigger.id);
     const diagnostic = captures.get(`provider/${prompt}/diagnostic.json`);
@@ -1120,7 +1121,7 @@ const historicalCarriers = (
           rootRunId: root.id,
           originalRoot,
           originalReference: link ? { runId: run.id, kind: "REFERENCE", ref: link } : null,
-          ...historicalProviderProof(run, events, originalRoot, selected, (ref) => read(run.id, ref)),
+          ...historicalProviderProof(run, events, chainEvents, originalRoot, selected, (ref) => read(run.id, ref)),
         }),
       );
     }

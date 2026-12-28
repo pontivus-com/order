@@ -1,6 +1,8 @@
 import { Markdown } from "@astryxdesign/core/Markdown";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
+import { TextArea } from "@astryxdesign/core/TextArea";
+import { currentReadinessFinding } from "../../src/core/canonical.ts";
 
 import {
   type ArtifactRef,
@@ -16,7 +18,8 @@ import {
 } from "../../src/core/contracts.ts";
 import {
   admittedReadinessRepairProposal,
-  admittedReadinessReturnTarget,
+  readinessTargetMaterialIsCurrent,
+  stageRunInputIsAdmitted,
   admittedStageCompletion,
   humanAcceptedStageCompletion,
   type StageRunInteraction,
@@ -36,7 +39,7 @@ import { WorkbenchReview } from "./primitives/WorkbenchReview.tsx";
 import { WorkbenchSectionHeader } from "./primitives/WorkbenchSectionHeader.tsx";
 import { WorkbenchState } from "./primitives/WorkbenchState.tsx";
 import { workbenchQueryKeys } from "./query-keys.ts";
-import { type ActivityTimelineViewState, eventEvidence } from "./run-event-presentation.ts";
+import { type ActivityTimelineViewState, eventEvidence, runEventPresentation } from "./run-event-presentation.ts";
 import { installedProjects } from "./settings-queries.ts";
 import type { SubmittedSaveIdentity } from "./useWorkItemCommands.ts";
 import {
@@ -136,6 +139,7 @@ export const ReadinessWorkspace = ({
   material,
   materialStateForArtifact,
   reviewNotice,
+  failureEvent,
   reviewAction,
   returnAction,
   currentRunId,
@@ -175,6 +179,7 @@ export const ReadinessWorkspace = ({
   materialState: MaterialPresentationState | null;
   materialStateForArtifact: (artifact: ArtifactRef) => MaterialPresentationState | null;
   reviewNotice?: ReactNode;
+  failureEvent: RunEvent | undefined;
   reviewAction?: ReactNode;
   returnAction?: ReactNode;
   currentRunId: Run["id"] | null;
@@ -228,23 +233,41 @@ export const ReadinessWorkspace = ({
             artifact.role === "R3",
         );
   const readinessArtifact = matchingArtifacts.length === 1 ? matchingArtifacts[0]! : null;
-  const readinessReturnTarget =
-    selectedRun === null ? null : admittedReadinessReturnTarget(workItem.id, selectedRun, runEvents);
-  // One pure core selector owns the correlated target/payload match (B9). The
-  // browser only locates the RunEvent wrapper carrying that exact payload to
-  // obtain its id, then narrows to the current content encoding for the exact
-  // postimage bytes; no admission logic is repeated here.
+  const finding =
+    selectedRun && selectedRun.workItemId === workItem.id ? currentReadinessFinding(selectedRun, runEvents) : null;
+  const readinessReturnTarget = finding?.target ?? null;
+  const reviewOpen =
+    workItem.stage === "R3" &&
+    workItem.status === "ACTIVE" &&
+    selectedRun?.id === currentRunId &&
+    currentInteraction?.tag === "OPEN" &&
+    decisionsReady &&
+    finding !== null;
   const admittedRepair =
-    selectedRun === null ? null : admittedReadinessRepairProposal(workItem.id, selectedRun, runEvents);
-  const repairProposalEvent =
-    admittedRepair?.proposal.tag === "ARTIFACT_PROPOSAL_CREATED" && "content" in admittedRepair.proposal
-      ? admittedRepair.proposal
-      : null;
-  const repairProposal =
-    repairProposalEvent === null ? null : (runEvents.find((event) => event.event === repairProposalEvent) ?? null);
+    reviewOpen && selectedRun ? admittedReadinessRepairProposal(workItem.id, selectedRun, runEvents, runs) : null;
+  const canRequest =
+    reviewOpen &&
+    selectedRun &&
+    stageRunInputIsAdmitted(selectedRun, runEvents, finding.id, {
+      workItemId: workItem.id,
+      stage: "R3",
+      runs,
+      events: runEvents,
+    });
+  const [rationale, setRationale] = useState<{ proposalId: RunEvent["id"]; text: string } | null>(null);
+  const [repairPending, setRepairPending] = useState(false);
+  const justification = rationale && rationale.proposalId === admittedRepair?.proposalEventId ? rationale.text : "";
+  const repairDisabled = mutationsDisabled || repairPending;
+  const currentTargetActionDisabled =
+    repairDisabled ||
+    !readinessReturnTarget ||
+    !readinessTargetMaterialIsCurrent(readinessReturnTarget, workItem.id, currentLifecycleArtifacts);
   const readinessRequiredRequestEventId =
     currentInteraction?.tag === "REQUIRED_INPUT" ? currentInteraction.requestEventId : null;
-  const readinessCanReply = selectedRun !== null && currentInteraction !== null && currentInteraction.tag !== "CLOSED";
+  const readinessCanReply =
+    selectedRun !== null &&
+    selectedRun.id === currentRunId &&
+    (currentInteraction?.tag === "OPEN" || currentInteraction?.tag === "REQUIRED_INPUT");
   const readinessContentQuery = useQuery({
     queryKey: workbenchQueryKeys.artifactContent(readinessArtifact?.id ?? null),
     queryFn: () => {
@@ -302,20 +325,33 @@ export const ReadinessWorkspace = ({
       ? completion.completion.outcome
       : null;
 
-  const verdict =
-    outcome !== null
-      ? readinessOutcomeLabel(outcome)
-      : latestRun === null
-        ? "Not started"
-        : latestRun.status === "BLOCKED"
-          ? "Blocked"
-          : latestRun.status === "FAILED"
-            ? "Review failed"
-            : latestRun.status === "CANCELLED"
-              ? "Review cancelled"
-              : latestRun.status === "COMPLETED"
-                ? "No recorded verdict"
-                : "Review in progress";
+  const reviewFailed = latestRun?.status === "FAILED" || latestRun?.status === "BLOCKED";
+  const correctionRecorded =
+    latestRun?.status === "CANCELLED" &&
+    decisions.some((receipt) => {
+      const event = receipt.event;
+      return (
+        event.tag === "READINESS_REPAIR_RECORDED" &&
+        runEvents.some((member) => member.runId === latestRun.id && member.id === event.consentEventId)
+      );
+    });
+  const verdict = correctionRecorded
+    ? "Correction applied"
+    : reviewOpen
+      ? "Finding requires review"
+      : outcome !== null
+        ? readinessOutcomeLabel(outcome)
+        : latestRun === null
+          ? "Not started"
+          : latestRun.status === "BLOCKED"
+            ? "Blocked"
+            : latestRun.status === "FAILED"
+              ? "Review failed"
+              : latestRun.status === "CANCELLED"
+                ? "Review cancelled"
+                : latestRun.status === "COMPLETED"
+                  ? "No recorded verdict"
+                  : "Review in progress";
   const readyForSignoff = outcome !== null && verdict === "Ready for sign-off";
   const verdictTone = readyForSignoff
     ? "success"
@@ -328,17 +364,23 @@ export const ReadinessWorkspace = ({
           : latestRun.status === "COMPLETED"
             ? "warning"
             : "info";
-  const verdictDescription = readyForSignoff
-    ? "The package passed readiness review. Human authorization takes place in Approval."
-    : outcome === null
-      ? latestRun === null
-        ? "Start the independent review of the exact package."
-        : latestRun.status === "FAILED" || latestRun.status === "BLOCKED"
-          ? "The review has not established readiness. Resolve the current review condition."
-          : "The independent review has not yet recorded a verdict."
-      : outcome.startsWith("RETURN_TO_")
-        ? "Readiness returned ownership to the upstream stage named in the findings."
-        : "The review did not establish readiness for sign-off.";
+  const verdictDescription = correctionRecorded
+    ? "The upstream document changed. A fresh independent review can now assess the corrected package."
+    : reviewOpen
+      ? "Review the finding and decide whether to request a correction or return the work to its owner."
+      : readyForSignoff
+        ? "The package passed readiness review. Human authorization takes place in Approval."
+        : outcome === null
+          ? latestRun === null
+            ? "Start the independent review of the exact package."
+            : latestRun.status === "FAILED" || latestRun.status === "BLOCKED"
+              ? failureEvent?.runId === latestRun.id
+                ? runEventPresentation(failureEvent).detail
+                : latestRun.terminalClassification?.replaceAll("_", " ").toLowerCase()
+              : "The independent review has not yet recorded a verdict."
+          : outcome.startsWith("RETURN_TO_")
+            ? "Readiness returned ownership to the upstream stage named in the findings."
+            : "The review did not establish readiness for sign-off.";
 
   const approvalHistoryQuery = useQuery({
     queryKey: workbenchQueryKeys.approvals(workItem.id),
@@ -368,7 +410,8 @@ export const ReadinessWorkspace = ({
   // Before any review has established a verdict, current upstream documents
   // are inspection inputs, not a claim about a reviewed dependency closure.
   const beforeReview = workItem.stage === "R3" && latestRun === null;
-  const packageArtifacts = beforeReview
+  const currentInputs = workItem.stage === "R3" && readinessArtifact === null;
+  const packageArtifacts = currentInputs
     ? currentLifecycleArtifacts.filter(
         (artifact) =>
           artifact.workItemId === workItem.id &&
@@ -402,7 +445,8 @@ export const ReadinessWorkspace = ({
     selectedSupportingArtifact === null ? null : materialStateForArtifact(selectedSupportingArtifact);
 
   const reviewMaterial =
-    readinessArtifact === null ? (
+    readinessArtifact === null && (reviewFailed || finding || correctionRecorded) ? null : readinessArtifact ===
+      null ? (
       <WorkbenchState
         kind="empty"
         title={latestRun === null ? "No review findings yet" : "No recorded review findings"}
@@ -640,71 +684,44 @@ export const ReadinessWorkspace = ({
     ),
   }));
 
-  // The single consent path (design §2.2): build the guard-bound command from
-  // the §2.4 source table, record the consent with requestEventId = proposal id,
-  // then submit the repair carrying that consent event id. No second chat flow.
-  const acceptRepair = async (): Promise<void> => {
-    if (
-      repairProposal === null ||
-      repairProposal === undefined ||
-      repairProposalEvent === null ||
-      readinessReturnTarget === null ||
-      selectedRun === null ||
-      (workItem.stage !== "R3" && workItem.stage !== "AWAITING_SIGNOFF")
-    ) {
-      return;
-    }
+  const submitCorrection = async (action: "request" | "accept" | "reject"): Promise<void> => {
+    if (!reviewOpen || !selectedRun || !finding) return;
+    if (action === "reject" ? repairDisabled : currentTargetActionDisabled) return;
+    setRepairPending(true);
     try {
-      const consentText = `Accept the exact repair proposal ${repairProposal.id}`;
-      const approvals = await api.listApprovals(workItem.id);
-      const decisions = await api.listWorkItemDecisions(workItem.id);
-      const runEventHistory = await api.listRunEvents(selectedRun.id, 0);
-      const command: Omit<ReadinessRepairCommand, "consentEventId"> = {
-        expectedStage: workItem.stage,
-        expectedApprovalId: approvals.at(-1)?.id ?? null,
-        expectedDecisionSequence: decisions.at(-1)?.sequence ?? 0,
-        expectedSourceSha256: workItem.sourceSha256,
-        expectedRunId: selectedRun.id,
-        expectedRunEventSequence: runEventHistory.at(-1)?.sequence ?? 0,
-        expectedPackageHash:
-          workItem.stage === "AWAITING_SIGNOFF" ? (await api.getSignoffPackage(workItem.id)).packageHash : null,
-        target: readinessReturnTarget,
-        proposalEventId: repairProposal.id,
-        markdown: repairProposalEvent.content,
-        justification: consentText,
-      };
-      const consent = await api.submitRunInput(selectedRun.id, consentText, repairProposal.id);
-      await api.submitReadinessRepair(workItem.id, { ...command, consentEventId: consent.id });
+      if (action === "request") {
+        const received = await api.submitRunInput(
+          selectedRun.id,
+          `Propose an exact correction for finding ${finding.target.findingId}`,
+          finding.id,
+        );
+        await onMutationRefresh(received);
+        return;
+      }
+      if (!admittedRepair) return;
+      if (action === "reject") {
+        await api.rejectProposal(admittedRepair.proposalEventId);
+      } else {
+        const command: ReadinessRepairCommand = {
+          expectedStage: "R3",
+          expectedDecisionSequence: decisions.at(-1)?.sequence ?? 0,
+          expectedSourceSha256: workItem.sourceSha256,
+          expectedRunId: selectedRun.id,
+          expectedRunEventSequence: runEvents.findLast((event) => event.runId === selectedRun.id)?.sequence ?? 0,
+          target: admittedRepair.target,
+          proposalEventId: admittedRepair.proposalEventId,
+          markdown: admittedRepair.proposal.content,
+          justification,
+        };
+        await api.submitReadinessRepair(workItem.id, command);
+      }
+      setRationale(null);
       await onMutationRefresh();
     } catch (error) {
       await onMutationRefresh();
       onMutationError?.(error, true);
-    }
-  };
-
-  // Redo after Reject (design §2.3): dispose the proposal, then ask for a
-  // different exact correction on the SAME still-active R3 Run. No new Run and
-  // no repair submission.
-  const rejectRepair = async (): Promise<void> => {
-    if (
-      repairProposal === null ||
-      repairProposal === undefined ||
-      readinessReturnTarget === null ||
-      selectedRun === null
-    ) {
-      return;
-    }
-    try {
-      await api.rejectProposal(repairProposal.id);
-      await api.submitRunInput(
-        selectedRun.id,
-        `Propose a different exact correction for finding ${readinessReturnTarget.findingId}`,
-        null,
-      );
-      await onMutationRefresh();
-    } catch (error) {
-      await onMutationRefresh();
-      onMutationError?.(error, true);
+    } finally {
+      setRepairPending(false);
     }
   };
 
@@ -748,38 +765,48 @@ export const ReadinessWorkspace = ({
                 ) : null}
                 {outcome?.startsWith("RETURN_TO_") ? <strong>{readinessOutcomeLabel(outcome)}</strong> : null}
                 {readinessReturnTarget !== null ? <ReadinessReturnTargetNotice target={readinessReturnTarget} /> : null}
-                {repairProposal?.event.tag === "ARTIFACT_PROPOSAL_CREATED" && "content" in repairProposal.event ? (
-                  <WorkbenchNotice
-                    tone="info"
-                    title="Exact repair proposal"
-                    description={
-                      <>
-                        <code>{repairProposal.event.targetPath}</code> · proposal {repairProposal.id}. Confirm it in the
-                        reply below to authorize the repair; no other bytes are admitted.
-                        <Markdown>{repairProposal.event.content}</Markdown>
-                      </>
-                    }
+                {canRequest && !admittedRepair ? (
+                  <WorkbenchAction
+                    label="Request correction proposal"
+                    tone="secondary"
+                    disabled={currentTargetActionDisabled}
+                    onClick={() => void submitCorrection("request")}
                   />
                 ) : null}
-                {repairProposalEvent !== null && selectedRun !== null && runIsActive(selectedRun) ? (
-                  <div className="order-inline-actions">
-                    <WorkbenchAction
-                      label="Accept"
-                      tone="primary"
-                      disabled={mutationsDisabled}
-                      onClick={() => {
-                        void acceptRepair();
-                      }}
+                {admittedRepair ? (
+                  <>
+                    <WorkbenchNotice
+                      tone="info"
+                      title="Exact repair proposal"
+                      description={
+                        <>
+                          <code>{admittedRepair.proposal.targetPath}</code> · proposal {admittedRepair.proposalEventId}
+                          <pre>{admittedRepair.proposal.content}</pre>
+                        </>
+                      }
                     />
-                    <WorkbenchAction
-                      label="Reject"
-                      tone="secondary"
-                      disabled={mutationsDisabled}
-                      onClick={() => {
-                        void rejectRepair();
-                      }}
+                    <TextArea
+                      label="Justification"
+                      rows={3}
+                      width="100%"
+                      value={justification}
+                      onChange={(text) => setRationale({ proposalId: admittedRepair.proposalEventId, text })}
                     />
-                  </div>
+                    <div className="order-inline-actions">
+                      <WorkbenchAction
+                        label="Accept"
+                        tone="primary"
+                        disabled={currentTargetActionDisabled || !justification.trim() || justification.includes("\0")}
+                        onClick={() => void submitCorrection("accept")}
+                      />
+                      <WorkbenchAction
+                        label="Reject"
+                        tone="secondary"
+                        disabled={repairDisabled}
+                        onClick={() => void submitCorrection("reject")}
+                      />
+                    </div>
+                  </>
                 ) : null}
                 {reviewMaterial}
                 {readinessCanReply && selectedRun !== null ? (
@@ -849,7 +876,11 @@ export const ReadinessWorkspace = ({
           },
           {
             id: "package",
-            title: beforeReview ? "Package documents before review" : "Package documents",
+            title: beforeReview
+              ? "Package documents before review"
+              : currentInputs
+                ? "Current package documents"
+                : "Package documents",
             content:
               packageArtifacts === null ? (
                 packagePending ? (

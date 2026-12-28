@@ -1,18 +1,16 @@
-import { canonicalJson } from "../core/canonical.ts";
+import { canonicalJson, classifyStageInput, originalRepairFinding } from "../core/canonical.ts";
 import {
   ProviderPreparedRequestSchema,
+  type ReadinessReturnTarget,
   type Run,
   type RunEvent,
   type RunEventId,
   RunEventSchema,
   type RunId,
 } from "../core/contracts.ts";
-import {
-  admittedReadinessRepairProposal,
-  isDurableDecisionRequest,
-  repairEvidenceForReceipt,
-} from "../core/stage-admission";
+import { isDurableDecisionRequest, latestStageAuthorityDecision, repairReceiptHistory } from "../core/stage-admission";
 import { openCodePromptId } from "../shell/opencode-turn.ts";
+import { sha256 } from "../shell/runtime.ts";
 import {
   instructionBindingEvidenceForRun,
   readInstructionBindingRoot,
@@ -34,6 +32,7 @@ import {
   admittedProviderTurnTrigger,
   isProviderTurnTrigger,
   stageContinuationChain,
+  stageChainEventHistory,
 } from "./run-history.ts";
 import type { CoordinatorRuntime } from "./runtime.ts";
 
@@ -54,9 +53,6 @@ export const stageDecisionEvidence = (
   }
   const byId = new Map(attempts.map((run) => [run.id, run] as const));
   const trigger = getRunEvent(runtime, triggeringEventId);
-  if (!isProviderTurnTrigger(current, trigger)) {
-    throw new TypeError("stage feedback trigger does not identify its exact productive turn");
-  }
   const histories = new Map(
     attempts.map((run) => {
       if (run.id !== current.id && (run.endedAt === null || run.endedAt > current.startedAt)) {
@@ -77,8 +73,9 @@ export const stageDecisionEvidence = (
   const chain = new Set(chainFor(current));
   const all = attempts.flatMap((run) => histories.get(run.id)!);
   const causalHistory = all.filter((event) => chain.has(event.runId));
-  const repairProposal =
-    current.stage === "R3" ? admittedReadinessRepairProposal(current.workItemId, current, all) : null;
+  if (!isProviderTurnTrigger(current, trigger, causalHistory)) {
+    throw new TypeError("stage feedback trigger does not identify its exact productive turn");
+  }
   const index = new Map(all.map((event, position) => [event.id, position] as const));
   if (index.size !== all.length) throw new TypeError("duplicate stage feedback event identity");
   const causalIds = new Set<RunEventId>();
@@ -88,6 +85,12 @@ export const stageDecisionEvidence = (
     const input = event.event;
     if (input.tag !== "HUMAN_INPUT_RECEIVED") continue;
     const inChain = chain.has(event.runId);
+    const kind = classifyStageInput(byId.get(event.runId)!, event, histories.get(event.runId)!);
+    if (kind === "REPAIR_CONSENT") continue;
+    if (kind === "REPAIR_REQUEST") {
+      if (inChain) causalIds.add(event.id);
+      continue;
+    }
     const position = index.get(event.id)!;
     if (input.requestEventId === null) {
       if (!inChain) continue;
@@ -126,8 +129,11 @@ export const stageDecisionEvidence = (
     if (payload.tag === "HUMAN_INPUT_REQUESTED" && event.runId !== current.id && !answered.has(event.id)) {
       causalIds.add(event.id);
     } else if (payload.tag === "ARTIFACT_PROPOSAL_CREATED") {
-      const isRepairProposal = repairProposal !== null && payload === repairProposal.proposal;
-      if (payload.role !== current.stage && payload.role !== "GOVERNANCE" && !isRepairProposal) {
+      if (
+        payload.role !== current.stage &&
+        payload.role !== "GOVERNANCE" &&
+        !originalRepairFinding(byId.get(event.runId)!, histories.get(event.runId)!, event)
+      ) {
         throw new TypeError("stage feedback proposal belongs to another owner");
       }
       proposals.set(event.id, event);
@@ -229,6 +235,38 @@ const readCapturedStageFeedback = (
   return [causal, durable];
 };
 
+export const readOriginalRepairBase = (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  proposal: RunEvent,
+  target: ReadinessReturnTarget,
+): Uint8Array => {
+  const history = listRunEvents(runtime, run.id);
+  const finding = originalRepairFinding(run, history, proposal);
+  if (!finding || canonicalJson(finding.target) !== canonicalJson(target))
+    throw new TypeError("repair base requires the exact original finding");
+  // Discussion can follow a proposal. Locate its own retained input without
+  // treating that historical trigger as a new current invocation.
+  const path = `provider/${openCodePromptId(run, finding.trigger.id)}/request.txt`;
+  const capture = providerCaptureAtPath(runtime, run, history, path);
+  if (capture.event.sequence <= finding.trigger.sequence || capture.event.sequence >= proposal.sequence)
+    throw new TypeError("repair proposal lacks its captured productive request");
+  // Rendered separators locate candidates only. A Markdown section can contain
+  // separators itself, so retain all line endings and prove the original bytes.
+  const request = readRequiredTextEvidence(runtime, run.id, capture.ref);
+  const header = `\n\n--- ${target.repositoryPath} [${target.role}/none] ---\n`;
+  const boundaries = /\n\n(?=--- [^\n]+ ---\n|## Selected workflow method )/g;
+  for (let pos = request.indexOf(header); pos >= 0; pos = request.indexOf(header, pos + header.length)) {
+    const start = pos + header.length;
+    boundaries.lastIndex = start;
+    for (let end = boundaries.exec(request); end; end = boundaries.exec(request)) {
+      const bytes = new TextEncoder().encode(request.slice(start, end.index));
+      if (sha256(bytes) === target.sha256) return bytes;
+    }
+  }
+  throw new TypeError("captured repair base does not match the finding hash");
+};
+
 /** Verify compact same-turn proof of an admitted upstream completion without
  * reconstructing its historical authority prompt or inventing legacy proof. */
 export const readStageConformanceFeedback = (
@@ -244,15 +282,21 @@ export const readStageConformanceFeedback = (
     // §11.2/§12 v2 substitution: the repair receipt evidence on this event
     // replaces captured provider feedback. No STAGE_COMPLETED, no provider
     // turn and no fabricated human decision is required.
-    const receipt = loadWorkItemDecisions(runtime.database, run.workItemId).find(
-      (entry) => entry.id === admitted.repairReceiptEventId && entry.event.tag === "READINESS_REPAIR_RECORDED",
+    const owner = admitted.stage;
+    if (owner !== "R1" && owner !== "R2" && owner !== "DESIGN" && owner !== "PLAN")
+      throw new TypeError("repair conformance requires an upstream stage");
+    const receipt = latestStageAuthorityDecision(
+      run.workItemId,
+      owner,
+      loadWorkItemDecisions(runtime.database, run.workItemId),
     );
-    if (receipt === undefined || receipt.event.tag !== "READINESS_REPAIR_RECORDED")
+    if (receipt?.event.tag !== "READINESS_REPAIR_RECORDED" || receipt.id !== admitted.repairReceiptEventId)
       throw new TypeError("repair conformance lacks its exact human receipt");
     const artifact = loadArtifact(runtime.database, receipt.event.artifactRefId);
-    const evidence = repairEvidenceForReceipt(receipt, artifact);
-    if (evidence.length === 0 || canonicalJson(evidence) !== canonicalJson(admitted.evidence))
+    const proof = repairReceiptHistory(receipt, artifact, run, listRunEvents(runtime, run.id));
+    if (!proof || canonicalJson(proof.conformance) !== canonicalJson(admitted) || !admitted.evidence[0])
       throw new TypeError("repair conformance lacks its exact repair evidence");
+    readEvidenceRef(runtime, run.id, admitted.evidence[0]);
     return [conformance];
   }
   const history = listRunEvents(runtime, run.id);
@@ -260,8 +304,13 @@ export const readStageConformanceFeedback = (
   if (completion === undefined || completion.sequence >= conformance.sequence) {
     throw new TypeError("upstream conformance lacks its exact completion");
   }
+  const lineage = history.some(
+    (member) => member.event.tag === "STAGE_STARTED" && member.event.continuedFromRunId !== undefined,
+  )
+    ? stageChainEventHistory(runtime, run)
+    : history;
   const trigger = history.findLast(
-    (event) => event.sequence < completion.sequence && isProviderTurnTrigger(run, event),
+    (event) => event.sequence < completion.sequence && isProviderTurnTrigger(run, event, lineage),
   );
   // Historical conformance can predate capture or even the retained start event.
   if (trigger === undefined) return null;

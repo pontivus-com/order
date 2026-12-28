@@ -1,6 +1,6 @@
 import { selectProjectEffectiveMethod } from "../core/agent-instructions.ts";
 import { latestCurrentStageRun } from "../core/canonical";
-import { canonicalJson } from "../core/canonical.ts";
+import { canonicalJson, currentReadinessFinding } from "../core/canonical.ts";
 import {
   type ArtifactRef,
   type ArtifactRefId,
@@ -22,10 +22,14 @@ import {
   type WorkItemId,
 } from "../core/contracts.ts";
 import { isPreSignoffStage, type PreSignoffStage, permanentAuthorityProposalIsAdmitted } from "../core/governance.ts";
-import { stageCompletionDestination, transitionWorkItem } from "../core/lifecycle.ts";
+import { transitionWorkItem } from "../core/lifecycle.ts";
 import type { RunEventPayloadJsonSchemaOptions } from "../core/provider-contract";
 import {
-  admittedReadinessRepairProposal,
+  admittedReadinessRepairRequestTarget,
+  latestHumanStageDecision,
+  humanStageDestination,
+  stageRunBelongsToHumanDecision,
+  readinessTargetMaterialIsCurrent,
   deriveProposalDecision,
   currentUnacceptedDraftHead,
   nextStageRunStatus,
@@ -35,6 +39,7 @@ import {
   stageEntryIsConsumed,
   stagePredecessorInteractionIsAdmitted,
   stageProviderBatchRejectionCode,
+  stageProviderBatchRejectionMessage,
   stageRunInputRefusal,
   unsettledHumanStagePublications,
   stageRunInteraction,
@@ -168,9 +173,24 @@ const cancelledStageRun = (runtime: CoordinatorRuntime, runId: RunId): Run | nul
   return null;
 };
 
+const currentRepairArtifacts = async (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  history: readonly RunEvent[],
+  triggeringEventId: RunEventId,
+) => {
+  if (run.stage !== "R3" || !admittedReadinessRepairRequestTarget(run.workItemId, run, history, triggeringEventId))
+    return [];
+  const state = await resolveStageContextState(runtime, getWorkItem(runtime, run.workItemId), "R3", false);
+  if (state.staleStage !== null || state.context.contextHash !== run.contextHash)
+    throw new TypeError("R3 correction target changed during the provider turn");
+  return state.context.artifacts;
+};
+
 const persistAndReactStageBatch = async (
   runtime: CoordinatorRuntime,
   run: Run,
+  triggeringEventId: RunEventId,
   payloads: readonly RunEventPayload[],
   offeredArtifacts: readonly ArtifactRef[],
   assertOwner: () => void,
@@ -192,11 +212,9 @@ const persistAndReactStageBatch = async (
   const tuples = await admittedProposalTuples(currentWorkItem, currentStage, currentAuthority, project, [], {
     run: currentRun,
     events: currentHistory,
+    triggeringEventId,
+    artifacts: await currentRepairArtifacts(runtime, currentRun, currentHistory, triggeringEventId),
   });
-  const repairProposal =
-    currentStage === "R3" ? admittedReadinessRepairProposal(currentWorkItem.id, currentRun, currentHistory) : null;
-  const repairProposalIsAdmitted = (proposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>) =>
-    repairProposal !== null && proposal === repairProposal.proposal;
   validateStageProviderTurn(
     currentRun,
     currentHistory,
@@ -205,7 +223,6 @@ const persistAndReactStageBatch = async (
     historicalDecisionEvidence,
     tuples,
     draftInputForStageRun(runtime, currentRun),
-    repairProposalIsAdmitted,
   );
   const proposals = payloads.filter(
     (payload): payload is Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }> =>
@@ -439,7 +456,7 @@ export const runStageTurn = async (
       context.authority,
       promptProject,
       [...drafts, ...offeredArtifacts, ...context.artifacts],
-      { run, events: listRunEvents(runtime, run.id) },
+      { run, events: listRunEvents(runtime, run.id), triggeringEventId, artifacts: latestContext.context.artifacts },
     );
     const capturedDraftHeadEventId =
       currentUnacceptedDraftHead(draftInputForStageRun(runtime, run))?.proposal.id ?? null;
@@ -547,13 +564,11 @@ export const runStageTurn = async (
     const admittedTuples = await admittedProposalTuples(workItem, runStage, currentAuthority, admittedProject, [], {
       run: currentRun,
       events: currentHistory,
+      triggeringEventId,
+      artifacts: await currentRepairArtifacts(runtime, currentRun, currentHistory, triggeringEventId),
     });
     const currentDraftInput = draftInputForStageRun(runtime, currentRun);
     const currentDraftHeadEventId = currentUnacceptedDraftHead(currentDraftInput)?.proposal.id ?? null;
-    const repairProposal =
-      runStage === "R3" ? admittedReadinessRepairProposal(workItem.id, currentRun, currentHistory) : null;
-    const repairProposalIsAdmitted = (proposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>) =>
-      repairProposal !== null && proposal === repairProposal.proposal;
     const rejection =
       currentDraftHeadEventId !== capturedDraftHeadEventId
         ? "STALE_DRAFT_SUPERSESSION"
@@ -564,7 +579,6 @@ export const runStageTurn = async (
             (proposal) => permanentAuthorityProposalIsAdmitted(runStage, proposal, currentAuthority),
             admittedTuples,
             currentDraftInput,
-            repairProposalIsAdmitted,
           );
     if (rejection !== null) {
       const admissionEvidence = recordStageProviderBatchAdmissionDiagnostic(
@@ -575,15 +589,17 @@ export const runStageTurn = async (
         events,
       );
       await stopActiveProvider(runtime, run.id);
-      return failRunForProvider(runtime, run.id, new TypeError("Agent result could not be accepted"), [
-        ...diagnosticEvidence,
-        ...admissionEvidence,
-      ]);
+      const message =
+        runStage === "R3"
+          ? `${stageProviderBatchRejectionMessage(rejection)} (${rejection})`
+          : "Agent result could not be accepted";
+      return failRunForProvider(runtime, run.id, new TypeError(message), [...diagnosticEvidence, ...admissionEvidence]);
     }
     confirmTurn();
     const reaction = await persistAndReactStageBatch(
       runtime,
       run,
+      triggeringEventId,
       events,
       offeredArtifacts,
       assertOwner,
@@ -867,15 +883,9 @@ const stageStartEntry = (
   predecessor: Run | null,
   requestedEntryEventId: RunEventId | null,
 ): Readonly<{ entryEventId: RunEventId | null; initialEntry: boolean; humanDecisionId: RunEventId | null }> => {
-  const decision = loadWorkItemDecisions(runtime.database, workItem.id).at(-1);
-  if (decision?.event.tag === "STAGE_DECISION_RECORDED") {
-    const selected = decision.event.decision;
-    const destination =
-      selected.tag === "START_RESEARCH"
-        ? "R1"
-        : selected.tag === "RETURN"
-          ? selected.returnTo
-          : stageCompletionDestination(selected.completion);
+  const decision = latestHumanStageDecision(workItem.id, loadWorkItemDecisions(runtime.database, workItem.id));
+  if (decision !== undefined) {
+    const destination = humanStageDestination(decision);
     if (destination !== workItem.stage || !isPreSignoffStage(destination))
       throw new TypeError("current human decision does not select this stage Run");
     if (requestedEntryEventId !== null) throw new TypeError("current decision has no historical StageEntry");
@@ -1360,7 +1370,7 @@ const wakePendingStageEntryUnlocked = async (
   )
     return null;
   const decisions = loadWorkItemDecisions(runtime.database, workItemId);
-  const currentDecision = decisions.at(-1);
+  const currentDecision = latestHumanStageDecision(workItemId, decisions);
   if (currentDecision === undefined) return null;
   if (
     currentDecision?.event.tag !== "STAGE_DECISION_RECORDED" ||
@@ -1551,7 +1561,7 @@ export const resumeStageContinuation = (
       } else {
         const decisionId = operation.tag === "ACCEPT" ? operation.decisionEventId : acceptedIdForRun(runtime, run);
         const events = listRunEvents(runtime, run.id);
-        const trigger = events.findLast((event) => isProviderTurnTrigger(run, event));
+        const trigger = events.findLast((event) => isProviderTurnTrigger(run, event, events));
         const uninvoked =
           stageRunInteraction(run, events).tag === "PROCESSING" &&
           trigger &&
@@ -1627,7 +1637,7 @@ export const settleAbandonedStageSession = (runtime: CoordinatorRuntime, run: Ru
     // does not yet permit a successor. Keep accepted lineage; only a captured
     // productive turn can be marked interrupted, never replayed as uninvoked.
     if (pendingStageEntry(runtime, owner) !== null || stageRunInteraction(run, events).tag !== "PROCESSING") return;
-    const trigger = events.findLast((event) => isProviderTurnTrigger(run, event));
+    const trigger = events.findLast((event) => isProviderTurnTrigger(run, event, events));
     if (trigger !== undefined && !stageTurnWasUninvoked(runtime, run, trigger)) markInterruptedStage(runtime, run);
     return;
   }
@@ -1662,7 +1672,7 @@ export const recoverStageContinuation = (runtime: CoordinatorRuntime, workItemId
     if (decisions.length > 0) {
       const entries = listRuns(runtime, workItemId);
       const history = entries.flatMap((run) => listRunEvents(runtime, run.id));
-      const lastDecision = decisions.at(-1);
+      const lastDecision = latestHumanStageDecision(workItemId, decisions);
       if (
         lastDecision?.event.tag === "STAGE_DECISION_RECORDED" &&
         lastDecision.event.stageRunEntry === true &&
@@ -1733,7 +1743,7 @@ export const recoverStageContinuation = (runtime: CoordinatorRuntime, workItemId
     if (!activeRunStatuses.has(run.status) && resumed?.event.operation.tag !== "LINKED") return null;
     if (resumed !== null && resumed.runId !== run.id) throw new TypeError("resumed continuation predecessor changed");
     const interaction = stageRunInteraction(run, events);
-    const trigger = events.findLast((event) => isProviderTurnTrigger(run, event));
+    const trigger = events.findLast((event) => isProviderTurnTrigger(run, event, events));
     if (!trigger) throw new TypeError("interrupted stage lacks exact productive trigger");
     const uninvoked = interaction.tag === "PROCESSING" && stageTurnWasUninvoked(runtime, run, trigger);
     if (interaction.tag === "PROCESSING" && !uninvoked) {
@@ -1872,6 +1882,19 @@ const submitRunInputUnlocked = async (
       currentWorkItem.status !== "ACTIVE"
     ) {
       throw new TypeError("WorkItem lifecycle changed before human input commit");
+    }
+    if (currentRun.status === "RUNNING" && requestEventId !== null) {
+      const finding = currentReadinessFinding(currentRun, currentEvents);
+      const decisions = loadWorkItemDecisions(runtime.database, workItem.id);
+      if (
+        !latestHumanStageDecision(workItem.id, decisions) ||
+        !stageRunBelongsToHumanDecision(currentRun, currentEvents, decisions) ||
+        !finding ||
+        !text.trim() ||
+        text.includes("\0") ||
+        !readinessTargetMaterialIsCurrent(finding.target, workItem.id, context.artifacts)
+      )
+        throw new TypeError("correction request requires current R3 finding material");
     }
     if (currentRun.status === "WAITING_FOR_INPUT") {
       updateRun(runtime, currentRun.id, { status: nextStageRunStatus(currentRun, { tag: "INPUT_RECEIVED" }) });

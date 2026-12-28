@@ -1,20 +1,24 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { selectProjectEffectiveMethod } from "../src/core/agent-instructions.ts";
+import { beginStageSave } from "../src/daemon/stage-save.ts";
+import { adoptArtifactProposal } from "../src/daemon/proposal-publication.ts";
 import { ArtifactRefSchema, RunEventSchema, RunSchema, WorkItemSchema, type RunEventPayload } from "../src/core/contracts.ts";
 import { renderWorkItemSourceMarkdown, stageTemplateForSchema } from "../src/core/work-item-source.ts";
-import { recoverInterruptedRuns, stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
+import { pauseCoordinatorScheduler, reconcileStageSave, recoverInterruptedRuns, stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
+import { repairFixture } from "./stage-readiness-repair.test.ts";
+import { submitReadinessRepair } from "../src/daemon/stage-settlement.ts";
 import { recordInstructionBinding, toProjectMethod } from "../src/daemon/instruction-binding.ts";
 import { createCoordinatorRuntime, type CoordinatorRuntime } from "../src/daemon/runtime.ts";
-import { recoverStageContinuation } from "../src/daemon/stage.ts";
+import { startStageRun, recoverStageContinuation, submitRunInput, submitStageDecision } from "../src/daemon/stage.ts";
 import { readAgentInstructionsState, writeAgentInstructionsExpected } from "../src/shell/agent-instructions-config.ts";
 import { writeOrderConfig } from "../src/shell/config.ts";
-import { sha256Text } from "../src/shell/runtime.ts";
-import { initializeSchema, loadRunEvents, loadRunsForWorkItem, loadWorkItem, storeArtifact, storeRun, storeRunEvent, storeWorkItem } from "../src/shell/sqlite.ts";
+import { sha256, sha256Text } from "../src/shell/runtime.ts";
+import { initializeSchema, loadArtifact, loadArtifactDependencyEdgesForOwners, loadRun, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItemDecisions, storeArtifact, storeRun, storeRunEvent, storeWorkItem } from "../src/shell/sqlite.ts";
 
 const workId = "work_00000000-0000-4000-8000-000000000001", runId = "run_00000000-0000-4000-8000-000000000001";
 const time = "2026-12-16T00:00:00.000Z", hash = `sha256:${"0".repeat(64)}`;
@@ -80,7 +84,6 @@ const fixture = (phase: "BEFORE_INTENT" | "INTENT_POSTIMAGE" | "ADOPTED") => {
   const network = spyOn(globalThis, "fetch").mockImplementation(Object.assign(externalFetch, { preconnect: () => { throw new Error("Unexpected external preconnect"); } })); restoreFetch = () => network.mockRestore();
   return { runtime, item, run, decision, postimage, target };
 };
-
 test("LC-R03 restart settles publication before conformance and entry", async () => {
   for (const phase of ["BEFORE_INTENT", "INTENT_POSTIMAGE", "ADOPTED"] as const) {
     const f = fixture(phase), database = f.runtime.database, before = loadRunEvents(database, runId);
@@ -100,4 +103,48 @@ test("LC-R03 restart settles publication before conformance and entry", async ()
     expect(loadRunEvents(database, runId)).toEqual(after);
     await stopCoordinatorScheduler(f.runtime);
   }
+}, 30_000);
+test("R3-RP-SETTLEMENT", async () => {
+  const f=await repairFixture(false,"DESIGN"), {runtime,item}=f, db=runtime.database, id=item.id;
+  await submitRunInput(runtime,f.run.id,"Correct",f.finding.id); await runtime.stageTurnTasks.get(f.run.id); while(runtime.operatorMutations.has(id)) await Bun.sleep(1);
+  const {event:design}=await submitReadinessRepair(runtime,id,f.commandFor()); if(design.tag!=="READINESS_REPAIR_RECORDED") throw Error("missing DESIGN repair");
+  const exact=loadArtifact(db,design.artifactRefId); storeArtifact(db,{...exact,id:"artifact_00000000-0000-4000-8000-000000000001"}); f.replies.role="PLAN";
+  const run=await startStageRun(runtime,id,{mode:"INTERACTIVE",expectedTerminalRunId:f.run.id}), events=()=>loadRunEvents(db,run.id); await runtime.stageTurnTasks.get(run.id); while(runtime.operatorMutations.has(id)) await Bun.sleep(1);
+  const finding=events().find(e=>e.event.tag==="STAGE_OUTCOME_PROPOSED")!, outcome=finding.event; if(outcome.tag!=="STAGE_OUTCOME_PROPOSED"||outcome.completion.stage!=="R3"||!outcome.completion.returnTarget) throw Error("missing PLAN finding");
+  const target=outcome.completion.returnTarget, path=join(item.repositoryRoot,target.repositoryPath), markdown=readFileSync(path,"utf8")+"\nCorrected wording.\n";
+  await submitRunInput(runtime,run.id,"Correct",finding.id); await runtime.stageTurnTasks.get(run.id); while(runtime.operatorMutations.has(id)) await Bun.sleep(1);
+  const command=f.commandFor({run,events,target,markdown}), receipt=await submitReadinessRepair(runtime,id,command), {event}=receipt; if(event.tag!=="READINESS_REPAIR_RECORDED") throw Error("missing PLAN repair");
+  const evidence = `readiness-repair/${command.proposalEventId}/${event.consentEventId}.md`, hash = sha256Text(markdown);
+  expect(readFileSync(path,"utf8")).toBe(markdown); expect(readFileSync(join(runtime.stateRoot,"evidence",run.id,evidence),"utf8")).toBe(markdown);
+  expect(events().at(-2)?.event).toMatchObject({tag:"ARTIFACT_PROPOSAL_DISPOSITIONED", disposition:"ADOPTED",adoptedArtifactRefId:event.artifactRefId});
+  expect(events().at(-1)?.event).toMatchObject({tag:"CONFORMANCE_PASSED",stage:"PLAN",repairReceiptEventId:receipt.id,outputArtifactRefIds:[event.artifactRefId],evidence:[{relativePath:evidence,sha256:hash,mediaType:"text/markdown; charset=utf-8"}]});
+  const refs = loadArtifactDependencyEdgesForOwners(db,[event.artifactRefId]).map(([,id])=>loadArtifact(db,id));
+  expect(refs.filter(ref=>ref.role==="DESIGN")).toEqual([exact]); const retained=refs.filter(ref=>ref.orderSource); expect(retained.length).toBeGreaterThan(0); for(const ref of retained) expect(sha256(readFileSync(join(runtime.stateRoot,"authority","sha256",ref.sha256.slice(7))))).toBe(ref.sha256);
+  expect(refs.some(ref=>ref.repositoryPath==="scripts/check-output.sh")).toBe(true); expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
+  expect(loadRun(db,run.id).status).toBe("CANCELLED"); expect(loadWorkItem(db,item.id)).toMatchObject({stage:"R3",status:"ACTIVE"});
+}, 30_000);
+test("R3-RP-RECOVERY", async () => {
+  const f=await repairFixture(), {runtime,item,run,events}=f, db=runtime.database, root=item.repositoryRoot, id=item.id;
+  await submitRunInput(runtime,run.id,"Correct",f.finding.id); await runtime.stageTurnTasks.get(run.id); while(runtime.operatorMutations.has(id)) await Bun.sleep(1); pauseCoordinatorScheduler(runtime);
+  const c=f.commandFor(), path=join(root,c.target.repositoryPath); await expect(submitReadinessRepair(runtime,id,{...c,expectedDecisionSequence:0})).rejects.toThrow();
+  const interrupt="CREATE TEMP TRIGGER interrupt BEFORE INSERT ON workItemDecisions BEGIN SELECT RAISE(ABORT,'lost settlement'); END"; db.exec(interrupt);
+  await expect(submitReadinessRepair(runtime,id,c)).rejects.toThrow("lost settlement");
+  const pair=events().slice(c.expectedRunEventSequence), evidence=join(runtime.stateRoot,"evidence",run.id,"readiness-repair",c.proposalEventId,pair[0]!.id+".md");
+  expect(pair.map(e=>e.event.tag)).toEqual(["HUMAN_INPUT_RECEIVED","ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"]);
+  writeFileSync(path,f.original); await recoverInterruptedRuns(runtime); expect(readFileSync(path,"utf8")).toBe(f.original);
+  rmSync(evidence); await recoverInterruptedRuns(runtime); expect(readFileSync(path,"utf8")).toBe(f.markdown); db.exec("DROP TRIGGER interrupt");
+  for(const file of [item.sourcePath,"scripts/check-output.sh"]){const p=join(root,file), before=readFileSync(p);writeFileSync(p,"drift");await recoverInterruptedRuns(runtime);expect(events().slice(-2)).toEqual(pair);writeFileSync(p,before);}
+  rmSync(evidence); chmodSync(path,0o755); await recoverInterruptedRuns(runtime); expect(events().slice(-2)).toEqual(pair); chmodSync(path,0o644);
+  const inode=statSync(path).ino; db.exec(interrupt); await recoverInterruptedRuns(runtime); db.exec("DROP TRIGGER interrupt");
+  const retained=statSync(evidence); await recoverInterruptedRuns(runtime); expect(statSync(path).ino).toBe(inode); expect(statSync(evidence).ino).toBe(retained.ino); expect(statSync(evidence).mtimeMs).toBe(retained.mtimeMs);
+  const receipt=loadWorkItemDecisions(db,id).at(-1)!, settled=events(); if(receipt.event.tag!=="READINESS_REPAIR_RECORDED") throw Error("repair missing");
+  expect(receipt.event).toMatchObject({justification:"  Preserve café\n  and its spacing.  \n",consentEventId:pair[0]!.id}); expect(await submitReadinessRepair(runtime,id,c)).toEqual(receipt);
+  await expect(submitReadinessRepair(runtime,id,{...c,justification:"changed"})).rejects.toThrow(); expect(events()).toEqual(settled); expect(loadWorkItemDecisions(db,id)).toHaveLength(c.expectedDecisionSequence+1);
+  const saved=f.markdown+"\nEdited.\n", pending=await beginStageSave(runtime,loadWorkItem(db,id),{tag:"ARTIFACT",artifactRefId:receipt.event.artifactRefId},sha256Text(f.markdown),sha256Text(saved));
+  writeFileSync(path,saved); await reconcileStageSave(runtime,id,pending!.id); expect(events().at(-1)?.event).toEqual({tag:"STAGE_SAVE_COMPLETED",requestEventId:pending!.id});
+  const targetPath="docs/criterion.md", base=readFileSync(join(root,targetPath),"utf8"), content=base+"\nRevised criterion.\n";
+  f.replies.override=()=>[{tag:"ARTIFACT_PROPOSAL_CREATED",role:"GOVERNANCE",authorityLayer:"P2",targetPath,baseSha256:sha256Text(base),content,rationale:"Clarify",supersedesProposalEventId:null},{tag:"AGENT_MESSAGE_FINAL",text:"Review",evidence:[]}];
+  await submitStageDecision(runtime,id,{expectedStage:"R3",expectedApprovalId:null,expectedDecisionSequence:receipt.sequence,expectedSourceSha256:item.sourceSha256,expectedRunId:null,expectedRunEventSequence:0,decision:{tag:"RETURN",returnTo:"R2",reason:"Refine criterion"}});
+  const r2=loadRunsForWorkItem(db,id).findLast(r=>r.stage==="R2")!; await runtime.stageTurnTasks.get(r2.id); while(runtime.operatorMutations.has(id)) await Bun.sleep(1);
+  await adoptArtifactProposal(runtime,loadRunEvents(db,r2.id).find(e=>e.event.tag==="ARTIFACT_PROPOSAL_CREATED")!.id); expect(readFileSync(join(root,targetPath),"utf8")).toBe(content);
 }, 30_000);

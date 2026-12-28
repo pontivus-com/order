@@ -295,6 +295,26 @@ export const WorkItemContext = ({
     selectedEventId === undefined
       ? undefined
       : instructionEvents.find((event) => event.id === selectedEventId && event.runId === selectedRunId);
+  const linkedHistory = useQueries({
+    queries:
+      selectedRun?.role === "STAGE" &&
+      instructionEvents.some(
+        ({ event }) =>
+          event.tag === "HUMAN_INPUT_RECEIVED" &&
+          event.requestEventId !== null &&
+          !instructionEvents.some((member) => member.id === event.requestEventId),
+      )
+        ? (runsQuery.data ?? [])
+            .filter(
+              (run) => run.role === "STAGE" && run.stage === selectedRun.stage && run.attempt < selectedRun.attempt,
+            )
+            .map((run) => ({
+              queryKey: workbenchQueryKeys.runEvents(run.id),
+              queryFn: () => api.listRunEvents(run.id, 0),
+            }))
+        : [],
+  });
+  const triggerHistory = [...linkedHistory.flatMap((query) => query.data ?? []), ...instructionEvents];
   const instructionEvidence = runInstructionEvidence(instructionEvents);
   // LEG-I04/S-05: the one authenticated retained-model observation. It is a
   // single strict object (current v3 provenance or the anchored historical
@@ -414,7 +434,7 @@ export const WorkItemContext = ({
             requestBytes,
             providerSessionId: selectedRun?.providerSessionId ?? null,
             triggerEventIds: instructionEvents
-              .filter((event) => isProviderTurnTrigger(selectedRun, event))
+              .filter((event) => isProviderTurnTrigger(selectedRun, event, triggerHistory))
               .map((event) => event.id),
           });
           const prepared = validated.requestRef === null ? null : validated.prepared;

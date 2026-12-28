@@ -396,6 +396,13 @@ export const WorkItemWorkspace = ({
   // its exact adoption is observed, re-read the lifecycle material that an
   // earlier post-mutation fetch may have captured before the adopted bytes.
   const lastHumanReceipt = decisions.at(-1);
+  const pendingR3Publication =
+    workItem.stage === "AWAITING_SIGNOFF" &&
+    pendingHumanPublication &&
+    lastHumanReceipt?.event.tag === "STAGE_DECISION_RECORDED" &&
+    lastHumanReceipt.event.owningStage === "R3" &&
+    lastHumanReceipt.event.decision.tag === "ACCEPT" &&
+    lastHumanReceipt.event.decision.target.tag === "PROPOSAL";
   const settledR3PublicationId =
     workItem.stage === "AWAITING_SIGNOFF" &&
     decisionsReady &&
@@ -722,6 +729,9 @@ export const WorkItemWorkspace = ({
   } | null>(null);
   const authorityConfirmed = authorityCurrentnessQuery.isSuccess && !authorityCurrentnessQuery.isPlaceholderData;
   const packageConfirmed =
+    !pendingR3Publication &&
+    decisionsReady &&
+    runEventProofReady &&
     packageHash !== null &&
     signoffPackageQuery.isSuccess &&
     prospectiveArtifactsQuery.isSuccess &&
@@ -1022,6 +1032,16 @@ export const WorkItemWorkspace = ({
     refreshedDirtyArtifact === undefined
       ? explicitMaterial
       : { kind: "STAGE_DOCUMENT", artifactId: refreshedDirtyArtifact.id };
+  const currentR3ReturnTarget =
+    currentStageRun === null ? null : admittedReadinessReturnTarget(workItem.id, currentStageRun, allRunEvents);
+  const readinessFocus: WorkflowMaterial | null =
+    workItem.stage === "R3" && selectedStep === "R3" && currentStageRun !== null
+      ? currentStageInteraction?.tag === "REQUIRED_INPUT"
+        ? { kind: "STAGE_RUN", runId: currentStageRun.id }
+        : currentR3ReturnTarget || currentStageRun.status === "FAILED" || currentStageRun.status === "BLOCKED"
+          ? { kind: "READINESS_REVIEW" }
+          : null
+      : null;
   const resolvedMaterial = resolveWorkflowMaterial({
     workItem,
     selectedStep,
@@ -1038,7 +1058,10 @@ export const WorkItemWorkspace = ({
     tasks: selectedStep === "EXECUTION" ? inspectionTasks : tasks,
     selectedTaskId,
     selectedRunId,
-    explicitSelection: observedExplicitMaterial,
+    explicitSelection:
+      currentStageInteraction?.tag === "REQUIRED_INPUT" && readinessFocus
+        ? readinessFocus
+        : (observedExplicitMaterial ?? readinessFocus),
     dirtyDocument: dirty,
   });
   const material: WorkflowMaterial =
@@ -1111,7 +1134,7 @@ export const WorkItemWorkspace = ({
     tasks: coherenceTasks,
     selectedTaskId: null,
     selectedRunId: null,
-    explicitSelection: null,
+    explicitSelection: readinessFocus,
     dirtyDocument: false,
   });
   const canonicalCurrentMaterial: WorkflowMaterial =
@@ -1707,7 +1730,10 @@ export const WorkItemWorkspace = ({
 
   const currentStepSelected = selectedStep === workItem.stage;
   const currentProviderFailure = currentStageEvents.findLast(
-    (event) => event.event.tag === "PROVIDER_FAILED" || event.event.tag === "PRODUCTIVE_INVOCATION_FAILED",
+    (event) =>
+      event.event.tag === "PROVIDER_FAILED" ||
+      event.event.tag === "PRODUCTIVE_INVOCATION_FAILED" ||
+      (workItem.stage === "R3" && (event.event.tag === "STAGE_BLOCKED" || event.event.tag === "CONFORMANCE_FAILED")),
   );
   const currentProviderFailurePresentation =
     currentProviderFailure === undefined ? null : runEventPresentation(currentProviderFailure);
@@ -1725,8 +1751,14 @@ export const WorkItemWorkspace = ({
   const settledResumeError = mutationCommandsSettled ? resumeCurrent.error : null;
   const settledReconcileError = mutationCommandsSettled ? reconcileAuthority.error : null;
   const prerequisite = workItemReadinessRecovery(workItem, settledStartError ?? settledResumeError);
-  const summaryBlocker =
-    pendingSave !== null
+  const summaryBlocker = pendingR3Publication
+    ? {
+        status: "info" as const,
+        title: "Accepted Readiness publication is pending",
+        description:
+          "Approval stays open while Order publishes the reviewed document. Sign-off requires the settled, committed package.",
+      }
+    : pendingSave !== null
       ? {
           status: "error" as const,
           title: "Save settlement requires reconciliation",
@@ -1850,7 +1882,9 @@ export const WorkItemWorkspace = ({
                                         `${workflow.label} requires recovery`,
                                       description:
                                         currentProviderFailurePresentation?.detail ??
-                                        "Use the current governed recovery action before continuing.",
+                                        (workItem.stage === "R3" && currentStageRun?.status === "CANCELLED"
+                                          ? "Start a new Readiness review to assess the current package."
+                                          : "Use the current governed recovery action before continuing."),
                                     }
                                   : currentness.tag === "STALE"
                                     ? {
@@ -1900,8 +1934,6 @@ export const WorkItemWorkspace = ({
       />
     ) : null;
 
-  const currentR3ReturnTarget =
-    currentStageRun === null ? null : admittedReadinessReturnTarget(workItem.id, currentStageRun, allRunEvents);
   const currentR3ReturnReason =
     currentR3ReturnTarget === null
       ? null
@@ -2500,6 +2532,7 @@ export const WorkItemWorkspace = ({
               materialState={selectedStageMaterialState}
               materialStateForArtifact={materialStateForArtifact}
               reviewNotice={currentReviewNotice}
+              failureEvent={currentProviderFailure}
               reviewAction={historicalReturn ?? currentMaterialAction}
               returnAction={returnOnlyRegion}
               currentRunId={currentStageRun?.id ?? null}
@@ -2555,7 +2588,9 @@ export const WorkItemWorkspace = ({
                 supersededProspective
                   ? supersededPackage
                   : selectedApproval === null && workItem.stage === "AWAITING_SIGNOFF"
-                    ? (signoffPackageQuery.data ?? null)
+                    ? pendingR3Publication
+                      ? null
+                      : (signoffPackageQuery.data ?? null)
                     : null
               }
               packageConfirmed={packageConfirmed}
@@ -2602,7 +2637,7 @@ export const WorkItemWorkspace = ({
               tasksError={selectedApproval === null ? null : inspectionTasksObservation.error}
               events={allRunEvents}
               refreshFailures={signoffRefreshFailures}
-              mutationsDisabled={workflowMutationsDisabled}
+              mutationsDisabled={workflowMutationsDisabled || pendingR3Publication}
               onOpenArtifactEvidence={openArtifactEvidence}
               onContextDocumentChange={onContextDocumentChange}
               onMutationError={reportMutationError}
