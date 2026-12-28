@@ -434,6 +434,13 @@ timeoutSeconds = 45
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = ["bun.lock", "package.json", "tests/approval-prerequisite-errors.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
 
+[verification.approval-prereq-documentation]
+argv = ["bun", "test", "./tests/approval-prerequisite-errors.test.ts", "--test-name-pattern", "^AP-SIM-PREREQ-DOCUMENTATION$"]
+cwd = "."
+timeoutSeconds = 45
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-prerequisite-errors.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
 [verification.approval-package-membership]
 argv = ["bun", "test", "./tests/approval-current-review.test.ts", "--test-name-pattern", "^AP-SIM-PACKAGE-MEMBERSHIP$"]
 cwd = "."

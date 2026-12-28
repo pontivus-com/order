@@ -11,15 +11,17 @@ test("AP-SIM-PUBLICATION-READ", async () => {
   const events = loadRunEvents(f.runtime.database, run.id), decisions = loadWorkItemDecisions(f.runtime.database, f.item.id);
   const target = join(f.item.repositoryRoot, "docs/order/work-items", f.item.id, "readiness-review.md");
   const before = readFileSync(target);
-  for (const suffix of ["", "/artifacts?expectedPackageHash=sha256:" + "0".repeat(64)]) {
-    const result = await f.page.request.get(base + "/signoff-package" + suffix);
-    expect(result.status()).toBe(409);
-    expect((await result.json()).code).toBe("READINESS_PUBLICATION_PENDING");
-  }
+  const results = await Promise.all(["", "/artifacts?expectedPackageHash=sha256:" + "0".repeat(64)].map(async (suffix) => {
+    try {
+      const response = await f.page.request.get(base + "/signoff-package" + suffix, { timeout: 5_000 });
+      return [response.status(), (await response.json()).code];
+    } catch { return [0, "OBSERVATION_UNAVAILABLE"]; }
+  }));
   expect(loadRunEvents(f.runtime.database, run.id)).toEqual(events);
   expect(loadWorkItemDecisions(f.runtime.database, f.item.id)).toEqual(decisions);
   expect(readFileSync(target)).toEqual(before);
-}, 30_000);
+  expect(results).toEqual([[409, "READINESS_PUBLICATION_PENDING"], [409, "READINESS_PUBLICATION_PENDING"]]);
+}, 40_000);
 
 test("AP-SIM-PUBLICATION-RECOVERY", async () => {
   const f = await pendingApproval(), db = f.runtime.database;

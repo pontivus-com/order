@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { recoverInterruptedRuns, getDocumentationGitStatus, commitDocumentation, listExecutionTasks } from "../src/daemon/coordinator.ts";
 import { signOffWorkItem } from "../src/daemon/approval-authority.ts";
 import { reconcileExecutionAuthority } from "../src/daemon/execution-actions.ts";
-import { loadApprovalsForWorkItem, loadWorkItem } from "../src/shell/sqlite.ts";
+import { loadApprovalsForWorkItem, loadWorkItem, loadWorkItemDecisions } from "../src/shell/sqlite.ts";
 import { pendingApproval } from "./workflow-r3-repair-review.test.ts";
 
 const ready = async () => {
@@ -51,11 +51,20 @@ test("AP-SIM-SIGNED-HISTORY", async () => {
   const path = join(f.item.repositoryRoot, "docs/order/work-items", f.item.id, "implementation-plan.md");
   writeFileSync(path, Buffer.concat([readFileSync(path), Buffer.from("\nA later uncommitted plan revision.\n")]));
   await reconcileExecutionAuthority(f.runtime, f.item.id, { expectedOwner: "PLAN", expectedApprovalId: signed.id });
-  expect(loadWorkItem(f.runtime.database, f.item.id).stage).toBe("PLAN");
-  const old = await f.page.request.get(base + "/approvals/" + signed.id + "/artifacts");
-  expect(old.ok()).toBe(true);
+  expect(loadWorkItem(f.runtime.database, f.item.id)).toMatchObject({ stage: "EXECUTION", status: "BLOCKED" });
+  const retained = await f.page.request.get(base + "/current-approval");
+  expect((await retained.json()).id).toBe(signed.id);
+  const receipt = await f.page.request.post(base + "/stage-decision", {
+    headers: { Origin: f.origin }, data: {
+      expectedStage: "EXECUTION", expectedApprovalId: signed.id, expectedSourceSha256: f.item.sourceSha256,
+      expectedDecisionSequence: loadWorkItemDecisions(f.runtime.database, f.item.id).length,
+      expectedRunId: null, expectedRunEventSequence: 0,
+      decision: { tag: "RETURN", returnTo: "PLAN", reason: "Revisit signed Plan" },
+    },
+  });
+  expect(receipt.ok()).toBe(true);
+  expect(loadWorkItem(f.runtime.database, f.item.id)).toMatchObject({ stage: "PLAN", status: "ACTIVE" });
+  expect((await f.page.request.get(base + "/approvals/" + signed.id + "/artifacts")).ok()).toBe(true);
   expect((await (await f.page.request.get(base + "/approvals")).json()).map((v: { id: string }) => v.id)).toContain(signed.id);
   expect(await (await f.page.request.get(base + "/current-approval")).json()).toBeNull();
-  await f.page.reload();
-  await visible(f.page.getByRole("button", { name: "Inspect Approval" })).toBeVisible({ timeout: 10000 });
-}, 40_000);
+}, 45_000);

@@ -42,5 +42,6 @@ test("AP-SIM-CURRENT-REVIEW", async () => {
   await visible(sign).toBeEnabled({ timeout: 10000 });
   await f.page.route("**" + base + "/signoff-package", route => route.abort("failed"));
   await f.page.reload();
+  await visible(review.getByTestId("review-verdict")).not.toContainText("Ready for sign-off", { timeout: 10000 });
   if (await sign.count()) await visible(sign).toBeDisabled();
 }, 40_000);

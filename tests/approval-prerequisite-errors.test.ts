@@ -20,11 +20,26 @@ test("AP-SIM-PREREQUISITES", async () => {
   writeFileSync(sourcePath, Buffer.concat([before, Buffer.from("\n\nSource reconciliation is required.\n")]));
   const changed = await f.page.request.get(base + "/signoff-package");
   expect(changed.status()).toBe(409);
-  expect(await changed.json()).toMatchObject({ code: "CURRENT_STATE_CONFLICT", sourceDiagnostic: null });
+  expect(await changed.json()).toMatchObject({ code: "CURRENT_STATE_CONFLICT", sourceDiagnostic: null, staleAuthorityOwner: null });
   const refused = await f.page.request.post(base + "/signoff", {
     headers: { Origin: f.origin }, data: { expectedPackageHash: pkg.packageHash, approvedBy: "Operator" },
   });
   expect(refused.status()).toBe(409);
   expect(loadApprovalsForWorkItem(f.runtime.database, f.item.id)).toEqual([]);
   expect(loadWorkItem(f.runtime.database, f.item.id).stage).toBe("AWAITING_SIGNOFF");
+}, 35_000);
+
+test("AP-SIM-PREREQ-DOCUMENTATION", async () => {
+  const f = await pendingApproval(), base = f.origin + "/api/work-items/" + f.item.id;
+  await recoverInterruptedRuns(f.runtime);
+  const status = await getDocumentationGitStatus(f.runtime, f.item.id);
+  expect(status.blockers).toEqual([]);
+  expect(status.paths.some(v => v.state === "MODIFIED" || v.state === "UNTRACKED")).toBe(true);
+  const before = loadApprovalsForWorkItem(f.runtime.database, f.item.id);
+  const refused = await f.page.request.get(base + "/signoff-package");
+  expect(refused.status()).toBe(409);
+  expect(await refused.json()).toMatchObject({
+    code: "DOCUMENTATION_COMMIT_REQUIRED", sourceDiagnostic: null, staleAuthorityOwner: null,
+  });
+  expect(loadApprovalsForWorkItem(f.runtime.database, f.item.id)).toEqual(before);
 }, 35_000);

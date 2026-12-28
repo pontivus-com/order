@@ -7,9 +7,12 @@ import { recoverInterruptedRuns, getDocumentationGitStatus, commitDocumentation 
 import { pendingApproval } from "./workflow-r3-repair-review.test.ts";
 
 test("AP-SIM-GIT-TOOLBAR", async () => {
-  const f = await pendingApproval(), base = f.origin + "/api/work-items/" + f.item.id;
-  await f.page.request.get(base + "/documentation-git-status");
+  const f = await pendingApproval();
   await recoverInterruptedRuns(f.runtime);
+  const status = await getDocumentationGitStatus(f.runtime, f.item.id);
+  expect(status.blockers).toEqual([]);
+  expect(status.paths.some(v => v.state === "MODIFIED" || v.state === "UNTRACKED")).toBe(true);
+  await f.page.reload();
   writeFileSync(join(f.item.repositoryRoot, "unrelated.txt"), "Independent index entry\n");
   execFileSync("git", ["-C", f.item.repositoryRoot, "add", "--", "unrelated.txt"]);
   const action = f.page.getByTestId("document-git-controls").getByRole("button", { name: "Save documentation to Git" });
