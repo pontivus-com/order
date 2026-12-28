@@ -232,23 +232,84 @@ const gitMode = (mode: number): "100644" | "100755" => ((mode & 0o111) === 0 ? "
 
 // The same physical target proof is used by the guarded writer and by
 // read-only pending-publication inspection. Unknown I/O failures propagate.
+const proposalStagingConflict = (message: string): TypeError =>
+  Object.assign(new TypeError(message), { proposalStagingConflict: true as const });
+
 export const observeProposalTargetPublication = (
   target: string,
   baseSha256: Sha256 | null,
   baseGitMode: "100644" | "100755" | null,
   postimageSha256: Sha256,
   postimage: Uint8Array,
+  intentId?: RunEventId,
 ): Readonly<{ tag: "ABSENT" | "BASE" | "POSTIMAGE" | "CONFLICT"; mode: number }> => {
   verifyParentDirectory(target);
-  const stat = lstatSync(target, { throwIfNoEntry: false });
-  if (stat === undefined) return { tag: "ABSENT", mode: 0o644 };
-  if (stat.isSymbolicLink() || !stat.isFile()) return { tag: "CONFLICT", mode: stat.mode & 0o777 };
-  const observed = new Uint8Array(readFileSync(target));
-  const mode = stat.mode & 0o777;
-  if (baseGitMode !== null && gitMode(mode) !== baseGitMode) return { tag: "CONFLICT", mode };
-  const digest = sha256(observed);
-  if (digest === postimageSha256 && byteEqual(observed, postimage)) return { tag: "POSTIMAGE", mode };
-  return { tag: baseSha256 !== null && digest === baseSha256 ? "BASE" : "CONFLICT", mode };
+  const before = lstatSync(target, { throwIfNoEntry: false });
+  const mode = before === undefined ? 0o644 : before.mode & 0o777;
+  if (before !== undefined && (before.isSymbolicLink() || !before.isFile())) return { tag: "CONFLICT", mode };
+  let tag: "ABSENT" | "BASE" | "POSTIMAGE" | "CONFLICT" =
+    before === undefined && baseSha256 === null ? "ABSENT" : "CONFLICT";
+  if (before !== undefined) {
+    const descriptor = openSync(target, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const initial = fstatSync(descriptor);
+      if (
+        !initial.isFile() ||
+        initial.dev !== before.dev ||
+        initial.ino !== before.ino ||
+        initial.uid !== before.uid ||
+        initial.mode !== before.mode ||
+        initial.nlink !== before.nlink
+      ) throw new TypeError("proposal target identity changed during observation");
+      const observed = new Uint8Array(readFileSync(descriptor));
+      const after = lstatSync(target);
+      const held = fstatSync(descriptor);
+      if (
+        after.dev !== before.dev ||
+        after.ino !== before.ino ||
+        after.uid !== before.uid ||
+        after.mode !== before.mode ||
+        after.nlink !== before.nlink ||
+        after.size !== before.size ||
+        after.mtimeMs !== before.mtimeMs ||
+        after.ctimeMs !== before.ctimeMs ||
+        held.size !== initial.size ||
+        held.mtimeMs !== initial.mtimeMs ||
+        held.ctimeMs !== initial.ctimeMs
+      ) throw new TypeError("proposal target changed during observation");
+      const digest = sha256(observed);
+      tag =
+        baseGitMode !== null && gitMode(mode) !== baseGitMode
+          ? "CONFLICT"
+          : digest === postimageSha256 && byteEqual(observed, postimage)
+            ? "POSTIMAGE"
+            : baseSha256 !== null && digest === baseSha256
+              ? "BASE"
+              : "CONFLICT";
+    } finally {
+      closeSync(descriptor);
+    }
+  }
+  if (intentId !== undefined && tag !== "CONFLICT") {
+    try {
+      inspectProposalTemporary(
+        target,
+        proposalTemporary(target, intentId),
+        postimage,
+        mode,
+        tag === "POSTIMAGE",
+        false,
+      );
+    } catch (error) {
+      if (
+        error instanceof TypeError &&
+        "proposalStagingConflict" in error &&
+        error.proposalStagingConflict === true
+      ) return { tag: "CONFLICT", mode };
+      throw error;
+    }
+  }
+  return { tag, mode };
 };
 
 const inspectProposalTemporary = (
@@ -263,7 +324,7 @@ const inspectProposalTemporary = (
   const initial = lstatSync(temporary, { throwIfNoEntry: false });
   if (initial === undefined) {
     if (!remove && requireComplete) {
-      throw new TypeError("proposal intent staging disappeared");
+      throw proposalStagingConflict("proposal intent staging disappeared");
     }
     return "ABSENT";
   }
@@ -275,7 +336,7 @@ const inspectProposalTemporary = (
     initial.uid !== uid ||
     ![0o600, mode].includes(initial.mode & 0o777)
   ) {
-    throw new TypeError(
+    throw proposalStagingConflict(
       `proposal intent staging custody is unproved: ${JSON.stringify({ uid, initialUid: initial.uid, isFile: initial.isFile(), isSymlink: initial.isSymbolicLink(), initialMode: initial.mode & 0o777, expectedMode: mode })}`,
     );
   }
@@ -289,15 +350,15 @@ const inspectProposalTemporary = (
       before.mode !== initial.mode ||
       before.nlink !== initial.nlink
     ) {
-      throw new TypeError("proposal intent staging identity changed");
+      throw proposalStagingConflict("proposal intent staging identity changed");
     }
     const observed = new Uint8Array(readFileSync(descriptor));
     if (observed.length > bytes.length || !byteEqual(observed, bytes.subarray(0, observed.length))) {
-      throw new TypeError("proposal intent staging bytes are not an admitted prefix");
+      throw proposalStagingConflict("proposal intent staging bytes are not an admitted prefix");
     }
     const complete = before.nlink === 1 && (before.mode & 0o777) === mode && byteEqual(observed, bytes);
     if (requireComplete && !complete) {
-      throw new TypeError("proposal intent staging is not the complete admitted postimage");
+      throw proposalStagingConflict("proposal intent staging is not the complete admitted postimage");
     }
     if (before.nlink !== 1) {
       const actual = lstatSync(target, { throwIfNoEntry: false });
@@ -310,7 +371,7 @@ const inspectProposalTemporary = (
         (before.mode & 0o777) !== mode ||
         !byteEqual(observed, bytes)
       ) {
-        throw new TypeError("proposal intent staging link custody is unproved");
+        throw proposalStagingConflict("proposal intent staging link custody is unproved");
       }
     }
     // A recovered complete staging file may predate the original writer's
@@ -327,10 +388,9 @@ const inspectProposalTemporary = (
       after.size !== before.size ||
       held.size !== before.size ||
       held.mtimeMs !== before.mtimeMs ||
-      held.ctimeMs !== before.ctimeMs ||
-      !byteEqual(new Uint8Array(readFileSync(temporary)), observed)
+      held.ctimeMs !== before.ctimeMs
     ) {
-      throw new TypeError("proposal intent staging changed before settlement");
+      throw proposalStagingConflict("proposal intent staging changed before settlement");
     }
     if (remove) {
       unlinkSync(temporary);

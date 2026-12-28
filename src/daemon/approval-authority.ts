@@ -1225,15 +1225,27 @@ export const computeSignoffPackage = async (
       if (new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) !== proposal.event.content)
         throw new TypeError("Accepted Readiness publication postimage is not exact UTF-8");
       const target = ensureInsideRoot(workItem.repositoryRoot, proposal.event.targetPath, true);
-      const intent = listRunEvents(runtime, proposal.runId).find(
+      const intents = listRunEvents(runtime, proposal.runId).filter(
         ({ event }) => event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" && event.proposalEventId === proposal.id,
       );
+      if (intents.length > 1)
+        throw Object.assign(new TypeError("accepted R3 proposal has competing publication intents"), {
+          defect: true as const,
+        });
+      const intent = intents[0];
       const intentEvent = intent?.event;
       const provedIntent =
         intentEvent?.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" && "postimageSha256" in intentEvent;
       const mode = provedIntent ? intentEvent.baseGitMode : null;
       const postimage = provedIntent ? intentEvent.postimageSha256 : sha256(bytes);
-      const state = observeProposalTargetPublication(target, proposal.event.baseSha256, mode, postimage, bytes);
+      const state = observeProposalTargetPublication(
+        target,
+        proposal.event.baseSha256,
+        mode,
+        postimage,
+        bytes,
+        provedIntent ? intent?.id : undefined,
+      );
       const code = state.tag === "CONFLICT" ? "READINESS_PUBLICATION_CONFLICT" : "READINESS_PUBLICATION_PENDING";
       throw Object.assign(new TypeError("Accepted Readiness publication is not settled"), { orderCode: code });
     }
