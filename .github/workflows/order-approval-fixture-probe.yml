@@ -108,36 +108,16 @@ jobs:
           /home/vagrant/.opencode/bin/opencode --version
           test -x /home/vagrant/.opencode/bin/opencode
 
-      - name: Run exact existing fixture-dependent Approval case
+      - name: Run exact manifest-selected Approval case
         id: case
         shell: bash
         run: |
           set +e
-          timeout ${{ matrix.seconds }}s bun test "./${{ matrix.file }}" --test-name-pattern '^${{ matrix.case_name }} > "${RUNNER_TEMP}/case.log" 2>&1
+          timeout ${{ matrix.seconds }}s bun test "./${{ matrix.file }}" --test-name-pattern "^${{ matrix.case_name }}$" > "${RUNNER_TEMP}/case.log" 2>&1
           rc=$?
           cat "${RUNNER_TEMP}/case.log"
           echo "exit_code=${rc}" >> "${GITHUB_OUTPUT}"
           echo "APPROVAL_EXACT_CASE gate=${{ matrix.gate }} result=${rc} baseline=04638ab86d1ea48aa217c44149e9c67e269b1b0f"
-          exit 0
-
-      - name: Classify exact probe outcome
-        if: always()
-        shell: bash
-        run: |
-          if [ -z "${{ steps.case.outputs.exit_code }}" ]; then
-            echo "SETUP_BLOCKED: exact case not executed"
-            exit 1
-          fi
-          if [ "${{ steps.case.outputs.exit_code }}" != "0" ]; then
-            echo "EXACT_CASE_RED_OR_ERROR: see original preceding test log"
-            exit 1
-          fi
-          echo "EXACT_CASE_GREEN: case completed successfully"
- > "${RUNNER_TEMP}/case.log" 2>&1
-          rc=$?
-          cat "${RUNNER_TEMP}/case.log"
-          echo "exit_code=${rc}" >> "${GITHUB_OUTPUT}"
-          echo "APPROVAL_FIXTURE_PROBE result=${rc} baseline=04638ab86d1ea48aa217c44149e9c67e269b1b0f"
           exit 0
 
       - name: Classify exact probe outcome
