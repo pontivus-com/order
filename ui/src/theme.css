@@ -385,8 +385,9 @@
   margin: 0;
   padding: var(--spacing-0-5) 0;
   display: grid;
-  grid-template-columns: repeat(10, minmax(0, 1fr));
-  align-items: stretch;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: center;
   min-height: 2.75rem;
   list-style: none;
   min-width: 0;
@@ -395,8 +396,8 @@
   min-width: 0;
   position: relative;
   display: grid;
-  align-content: start;
-  justify-items: stretch;
+  align-content: center;
+  justify-items: center;
   gap: var(--spacing-0-5);
   padding-inline: var(--spacing-1);
 }
@@ -411,10 +412,10 @@
 }
 .order-workbench-rail li::before {
   inset-inline-start: 0;
-  inset-inline-end: calc(50% + var(--spacing-2) + var(--spacing-0-5));
+  inset-inline-end: calc(50% + var(--spacing-3) + var(--spacing-1));
 }
 .order-workbench-rail li::after {
-  inset-inline-start: calc(50% + var(--spacing-2) + var(--spacing-0-5));
+  inset-inline-start: calc(50% + var(--spacing-3) + var(--spacing-1));
   inset-inline-end: 0;
 }
 .order-workbench-rail li:first-child::before,
@@ -443,9 +444,11 @@
   min-height: var(--spacing-5);
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: var(--spacing-5) auto auto;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, auto) auto;
+  justify-content: stretch;
   justify-items: center;
+  column-gap: var(--spacing-1);
   row-gap: 0;
 }
 .order-workbench-rail-inspect .order-workbench-process-marker {
@@ -453,45 +456,37 @@
   grid-row: 1;
 }
 .order-workbench-rail-inspect .order-workbench-rail-label {
-  grid-column: 1;
-  grid-row: 2;
+  grid-column: 2;
+  grid-row: 1;
   white-space: normal;
   line-height: 1.1;
   text-align: center;
-  overflow-wrap: break-word;
+  overflow-wrap: normal;
 }
 .order-workbench-rail-inspect .order-workbench-rail-status:not([hidden]) {
-  grid-column: 1;
-  grid-row: 3;
-  min-width: 0;
-  max-width: 100%;
-  white-space: normal;
-  text-align: center;
+  grid-column: 1 / -1;
+  grid-row: 2;
+  white-space: nowrap;
   font-size: var(--font-size-xs);
   line-height: 1.1;
 }
 /* Inspect and the direct command are siblings with independent accessible
    names, hit areas and focus order. The command keeps a readable verb. */
-.order-workbench-rail .order-workbench-rail-command {
+.order-workbench-rail-command {
   min-height: var(--spacing-6);
-  width: 100%;
   padding-inline: var(--spacing-2);
   border: 1px solid var(--color-border-emphasized);
   border-radius: var(--radius-element);
   color: var(--color-text-accent);
   font-weight: 600;
-  white-space: normal;
-  line-height: 1.15;
-  text-align: center;
 }
-.order-workbench-rail .order-workbench-rail-command:disabled {
+.order-workbench-rail-command:disabled {
   color: var(--color-text-secondary);
   cursor: default;
 }
 .order-workbench-rail-command-label {
   min-width: 0;
   font-size: var(--font-size-sm);
-  overflow-wrap: break-word;
 }
 .order-workbench-process-marker {
   box-sizing: border-box;
@@ -537,7 +532,7 @@
   color: inherit;
   border-color: currentColor;
 }
-.order-workbench-rail [data-tone]:not([data-tone="neutral"]) .order-workbench-rail-inspect {
+.order-workbench-rail [data-tone]:not([data-tone="neutral"]) button {
   color: inherit;
 }
 .order-workbench-rail [data-state="reached"] .order-workbench-rail-label {
@@ -645,9 +640,21 @@
   min-height: 0;
   min-width: 0;
 }
-.order-workbench-dialogue-bubble {
+.order-workbench-dialogue-message {
+  width: min(100%, var(--order-prose-max-width));
   min-width: 0;
+  border: 1px solid var(--color-border-emphasized);
+  border-radius: var(--radius-container);
+  padding: var(--spacing-2) var(--spacing-3);
+  background: var(--color-background-muted);
   overflow-wrap: anywhere;
+}
+.order-workbench-dialogue-message[data-sender="assistant"] {
+  align-self: flex-start;
+}
+.order-workbench-dialogue-message[data-sender="user"] {
+  align-self: flex-end;
+  background: var(--color-accent-muted);
 }
 /* Real in-flow row below the transcript scrollport: a state/decision row and
    the composer row at most. Reduce padding/gaps, never the decision text. */
@@ -656,6 +663,7 @@
   display: grid;
   gap: var(--spacing-1);
   padding-block-start: var(--spacing-1);
+  border-top: 1px solid var(--color-border-emphasized);
   background: var(--color-background-surface);
 }
 /* One concise in-flow status/action row. Keep every decision control at its
@@ -2372,9 +2380,8 @@
   .order-workbench-rail ol {
     grid-template-columns: none;
     grid-auto-flow: column;
-    grid-auto-columns: 8.5rem;
-    width: max-content;
-    min-width: 100%;
+    grid-auto-columns: minmax(max-content, 1fr);
+    min-width: max-content;
   }
   .order-workbench-toolbar-main {
     gap: var(--spacing-2);
