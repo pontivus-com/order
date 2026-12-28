@@ -11,7 +11,11 @@ import {
   type WorkItemId,
 } from "../core/contracts.ts";
 import { workItemArchiveMarkerPath } from "../core/work-item-source.ts";
-import { commitDocumentationPaths, inspectDocumentationGit, isCommittedDocumentationFailure } from "../shell/documentation-git";
+import {
+  commitDocumentationPaths,
+  inspectDocumentationGit,
+  isCommittedDocumentationFailure,
+} from "../shell/documentation-git";
 import { resolveConfiguredProject } from "../shell/project.ts";
 import { loadRunsForWorkItem } from "../shell/sqlite.ts";
 import { currentLifecycleArtifacts, getWorkItem, requireSelectedRepositorySourcePaths } from "./authority.ts";

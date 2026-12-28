@@ -232,8 +232,7 @@ const currentPathStatus = async (
   try {
     workingTreeBytes = readWorkingTreeFile(repositoryRoot, canonicalPath);
   } catch (error) {
-    if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "ENOENT")
-      throw error;
+    if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "ENOENT") throw error;
   }
   const headBytes = await readCommittedFileIfPresent(repositoryRoot, headCommit, canonicalPath);
 
@@ -398,13 +397,23 @@ export const commitDocumentationPaths = async (
     try {
       observed = await readCommittedFileIfPresent(repositoryRoot, committed, expected.repositoryPath);
     } catch (error) {
-      throw committedDocumentationFailure(committed, "COMMIT_VERIFICATION_FAILED: committed documentation readback unavailable", error);
+      throw committedDocumentationFailure(
+        committed,
+        "COMMIT_VERIFICATION_FAILED: committed documentation readback unavailable",
+        error,
+      );
     }
     if (expected.sha256 === null) {
       if (observed !== null)
-        throw committedDocumentationFailure(committed, "COMMIT_VERIFICATION_FAILED: deleted documentation path remains in commit");
+        throw committedDocumentationFailure(
+          committed,
+          "COMMIT_VERIFICATION_FAILED: deleted documentation path remains in commit",
+        );
     } else if (observed === null || sha256(observed) !== expected.sha256) {
-      throw committedDocumentationFailure(committed, "COMMIT_VERIFICATION_FAILED: committed documentation bytes differ from reviewed hash");
+      throw committedDocumentationFailure(
+        committed,
+        "COMMIT_VERIFICATION_FAILED: committed documentation bytes differ from reviewed hash",
+      );
     }
   }
 

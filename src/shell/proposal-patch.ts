@@ -29,7 +29,9 @@ export const readProposalBase = (
   }
   const bytes = new Uint8Array(readFileSync(target));
   if (sha256(bytes) !== Sha256Schema.parse(baseSha256))
-    throw Object.assign(new TypeError("artifact proposal baseSha256 is stale"), { proposalCurrentDrift: true as const });
+    throw Object.assign(new TypeError("artifact proposal baseSha256 is stale"), {
+      proposalCurrentDrift: true as const,
+    });
   return bytes;
 };
 export const patchPaths = async (repositoryRoot: string, patch: Uint8Array): Promise<readonly RepositoryPath[]> => {

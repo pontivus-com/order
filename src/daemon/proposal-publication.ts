@@ -215,9 +215,7 @@ export const proposalTupleIsAdmitted = (
   proposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>,
 ): boolean => artifactProposalMatchesAdmittedTuple(proposal, tuples);
 const proposalCurrentDrift = (error: unknown): boolean =>
-  error instanceof TypeError &&
-  "proposalCurrentDrift" in error &&
-  error.proposalCurrentDrift === true;
+  error instanceof TypeError && "proposalCurrentDrift" in error && error.proposalCurrentDrift === true;
 export const verifyStageProposalApplicability = async (
   workItem: WorkItem,
   stage: PreSignoffStage,
