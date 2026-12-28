@@ -355,10 +355,7 @@ export const SignoffReview = ({
       let refused = false;
       if (submission !== null) {
         try {
-          const [history, owner] = await Promise.all([
-            api.listApprovals(workItem.id),
-            api.getWorkItem(workItem.id),
-          ]);
+          const [history, owner] = await Promise.all([api.listApprovals(workItem.id), api.getWorkItem(workItem.id)]);
           const matches = history.filter(
             (approval) =>
               approval.packageHash === submission.packageHash &&

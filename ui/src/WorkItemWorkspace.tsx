@@ -1758,16 +1758,17 @@ export const WorkItemWorkspace = ({
   const settledResumeError = mutationCommandsSettled ? resumeCurrent.error : null;
   const settledReconcileError = mutationCommandsSettled ? reconcileAuthority.error : null;
   const prerequisite = workItemReadinessRecovery(workItem, settledStartError ?? settledResumeError);
-  const summaryBlocker =
-    pendingR3Publication && (authorityError === null || authorityError.code === "READINESS_PUBLICATION_PENDING")
-      ? {
+  const pendingPublicationNotice =
+    pendingR3Publication && (authorityError === null || authorityError.code === "READINESS_PUBLICATION_PENDING");
+  const summaryBlocker = pendingPublicationNotice
+    ? {
         status: "info" as const,
         title: "Accepted Readiness publication is pending",
         description:
           "Approval stays open while Order publishes the reviewed document. Sign-off requires the settled, committed package.",
       }
-      : pendingSave !== null
-        ? {
+    : pendingSave !== null
+      ? {
           status: "error" as const,
           title: "Save settlement requires reconciliation",
           description: "Resolve the exact retained Save request before continuing.",
