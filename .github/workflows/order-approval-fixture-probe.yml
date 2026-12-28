@@ -1,4 +1,4 @@
-name: TEMP Order exact missing-proof qualification
+name: TEMP Order remaining proof boundaries
 on:
   push:
     branches: [release/v0.6.0]
@@ -16,22 +16,14 @@ jobs:
       max-parallel: 10
       matrix:
         include:
-          - gate: approval-publication-staging
-            file: tests/approval-publication-observation.test.ts
-            case_name: AP-SIM-PUBLICATION-STAGING
-            seconds: 55
-          - gate: approval-prereq-invalid
-            file: tests/approval-prerequisite-errors.test.ts
-            case_name: AP-SIM-PREREQ-INVALID
-            seconds: 70
           - gate: approval-git-deletion
             file: tests/approval-documentation-git.test.ts
             case_name: AP-SIM-GIT-DELETION
             seconds: 70
-          - gate: approval-git-readback
-            file: tests/approval-documentation-git.test.ts
-            case_name: AP-SIM-GIT-READBACK
-            seconds: 70
+          - gate: approval-unsigned-history
+            file: tests/approval-signoff-result.test.ts
+            case_name: AP-SIM-UNSIGNED-HISTORY
+            seconds: 130
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:

@@ -70,7 +70,10 @@ test("AP-SIM-GIT-DELETION", async () => {
   const initial = await getDocumentationGitStatus(f.runtime, f.item.id);
   await commitDocumentation(f.runtime, f.item.id, { expectedHeadCommit: initial.headCommit,
     expectedPaths: initial.paths.map(p => ({ repositoryPath: p.repositoryPath, sha256: p.workingTreeSha256 })) });
-  const path = "docs/order/work-items/" + f.item.id + "/readiness-review.md";
+  const path = "docs/order/work-items/" + f.item.id + "/.order-archived";
+  writeFileSync(join(f.item.repositoryRoot, path), "Previously committed archive marker.\n");
+  execFileSync("git", ["-C", f.item.repositoryRoot, "add", "--", path]);
+  execFileSync("git", ["-C", f.item.repositoryRoot, "commit", "-qm", "Fixture tracked archive marker"]);
   unlinkSync(join(f.item.repositoryRoot, path));
   const status = await getDocumentationGitStatus(f.runtime, f.item.id);
   expect(status.blockers).toEqual([]);
