@@ -1,4 +1,4 @@
-name: TEMP Order remaining proof boundaries
+name: TEMP Order remaining Approval boundary qualification
 on:
   push:
     branches: [release/v0.6.0]
@@ -16,14 +16,18 @@ jobs:
       max-parallel: 10
       matrix:
         include:
-          - gate: approval-git-deletion
-            file: tests/approval-documentation-git.test.ts
-            case_name: AP-SIM-GIT-DELETION
-            seconds: 70
           - gate: approval-unsigned-history
             file: tests/approval-signoff-result.test.ts
             case_name: AP-SIM-UNSIGNED-HISTORY
             seconds: 130
+          - gate: approval-prereq-baseline
+            file: tests/approval-prerequisite-errors.test.ts
+            case_name: AP-SIM-PREREQ-BASELINE
+            seconds: 65
+          - gate: approval-publication-unknown
+            file: tests/approval-publication-observation.test.ts
+            case_name: AP-SIM-PUBLICATION-UNKNOWN
+            seconds: 65
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:

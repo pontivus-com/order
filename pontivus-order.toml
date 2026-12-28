@@ -413,6 +413,13 @@ timeoutSeconds = 55
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = ["bun.lock", "package.json", "tests/approval-publication-observation.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
 
+[verification.approval-publication-unknown]
+argv = ["bun", "test", "./tests/approval-publication-observation.test.ts", "--test-name-pattern", "^AP-SIM-PUBLICATION-UNKNOWN$"]
+cwd = "."
+timeoutSeconds = 65
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-publication-observation.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
 [verification.approval-publication-staging]
 argv = ["bun", "test", "./tests/approval-publication-observation.test.ts", "--test-name-pattern", "^AP-SIM-PUBLICATION-STAGING$"]
 cwd = "."
@@ -473,6 +480,13 @@ materialRefs = ["bun.lock", "package.json", "tests/approval-prerequisite-errors.
 argv = ["bun", "test", "./tests/approval-prerequisite-errors.test.ts", "--test-name-pattern", "^AP-SIM-PREREQ-INVALID$"]
 cwd = "."
 timeoutSeconds = 70
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = ["bun.lock", "package.json", "tests/approval-prerequisite-errors.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
+
+[verification.approval-prereq-baseline]
+argv = ["bun", "test", "./tests/approval-prerequisite-errors.test.ts", "--test-name-pattern", "^AP-SIM-PREREQ-BASELINE$"]
+cwd = "."
+timeoutSeconds = 65
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = ["bun.lock", "package.json", "tests/approval-prerequisite-errors.test.ts", "tests/external-opencode-api.ts", "tests/stage-readiness-repair.test.ts", "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-repair-review.test.ts"]
 

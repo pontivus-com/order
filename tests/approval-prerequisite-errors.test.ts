@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { recoverInterruptedRuns, getDocumentationGitStatus, commitDocumentation, computeSignoffPackage } from "../src/daemon/coordinator.ts";
 import { loadApprovalsForWorkItem, loadWorkItem, storeArtifactDependency, loadArtifactDependencyEdgesForOwners } from "../src/shell/sqlite.ts";
@@ -83,4 +84,21 @@ test("AP-SIM-PREREQ-INVALID", async () => {
   expect(loadApprovalsForWorkItem(db, f.item.id)).toEqual(approvals);
   expect(response.status()).toBe(409);
   expect(await response.json()).toMatchObject({ code: "SIGNOFF_PACKAGE_INVALID", sourceDiagnostic: null, staleAuthorityOwner: null });
+}, 55_000);
+
+test("AP-SIM-PREREQ-BASELINE", async () => {
+  const f = await pendingApproval(), base = f.origin + "/api/work-items/" + f.item.id, project = f.item.repositoryRoot;
+  await recoverInterruptedRuns(f.runtime);
+  const status = await getDocumentationGitStatus(f.runtime, f.item.id);
+  await commitDocumentation(f.runtime, f.item.id, { expectedHeadCommit: status.headCommit,
+    expectedPaths: status.paths.map(p => ({ repositoryPath: p.repositoryPath, sha256: p.workingTreeSha256 })) });
+  const required = "scripts/check-output.sh";
+  execFileSync("git", ["-C", project, "rm", "--cached", "--", required]);
+  execFileSync("git", ["-C", project, "commit", "-qm", "Fixture required project material absent from HEAD"]);
+  expect(readFileSync(join(project, required), "utf8")).toContain("uat-output.txt");
+  const before = loadApprovalsForWorkItem(f.runtime.database, f.item.id);
+  const response = await f.page.request.get(base + "/signoff-package", { timeout: 8_000 });
+  expect(loadApprovalsForWorkItem(f.runtime.database, f.item.id)).toEqual(before);
+  expect(response.status()).toBe(409);
+  expect(await response.json()).toMatchObject({ code: "SIGNOFF_BASELINE_CONFLICT", sourceDiagnostic: null, staleAuthorityOwner: null });
 }, 55_000);
