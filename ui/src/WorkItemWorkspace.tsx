@@ -1473,10 +1473,11 @@ export const WorkItemWorkspace = ({
   // retain CONVERGING until all exact Run histories have been observed.
   const startCommand: StartWorkItemRun | null =
     stageStartReady && !currentStageHistoryPending ? selectAdmittedStartCommand(startCommandInput) : null;
+  // The exact core-selected Start, not presentational attention from a
+  // previous human epoch, decides admission. Retain all actual safety fences.
   const canStart =
     stageStartReady &&
     authorityReady &&
-    currentAttention === "ACTIONABLE" &&
     startCommand !== null &&
     !("expectedTerminalRunId" in startCommand) &&
     !("continueFromRunId" in startCommand);

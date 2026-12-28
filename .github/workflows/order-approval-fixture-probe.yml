@@ -1,4 +1,4 @@
-name: TEMP Order B3 current Run epoch and uncertain sign-off recheck
+name: TEMP Order B3 exact Start admission re-verification
 on:
   push:
     branches: [release/v0.6.0]

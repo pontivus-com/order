@@ -577,31 +577,32 @@ export const SignoffReview = ({
     };
   })();
 
-  const approvalDecision = currentApproval || unsettledSignoffSubmission ? (
-    <div className="order-approval-decision">
-      <TextInput
-        label="Approved by"
-        value={approvedBy}
-        onChange={setApprovedBy}
-        placeholder="Operator identity"
-        isDisabled={mutationsDisabled || signoff.isPending || unsettledSignoffSubmission || !currentApproval}
-        width="100%"
-      />
-      <WorkbenchAction
-        label="Sign off exact package"
-        tone="primary"
-        loading={signoff.isPending}
-        disabled={
-          mutationsDisabled ||
-          !currentApproval ||
-          signoffProofMissing !== null ||
-          approvedBy.trim().length === 0 ||
-          signoff.isPending
-        }
-        onClick={() => signoff.mutate()}
-      />
-    </div>
-  ) : undefined;
+  const approvalDecision =
+    currentApproval || unsettledSignoffSubmission ? (
+      <div className="order-approval-decision">
+        <TextInput
+          label="Approved by"
+          value={approvedBy}
+          onChange={setApprovedBy}
+          placeholder="Operator identity"
+          isDisabled={mutationsDisabled || signoff.isPending || unsettledSignoffSubmission || !currentApproval}
+          width="100%"
+        />
+        <WorkbenchAction
+          label="Sign off exact package"
+          tone="primary"
+          loading={signoff.isPending}
+          disabled={
+            mutationsDisabled ||
+            !currentApproval ||
+            signoffProofMissing !== null ||
+            approvedBy.trim().length === 0 ||
+            signoff.isPending
+          }
+          onClick={() => signoff.mutate()}
+        />
+      </div>
+    ) : undefined;
 
   const taskState = selectedTask === null ? null : taskStateLabel(selectedTask);
   const selectedTaskDescription =
