@@ -376,24 +376,26 @@
 }
 
 .order-workbench-rail {
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
+  min-width: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-base);
+  line-height: var(--text-body-leading);
   border-bottom: 1px solid var(--color-border-emphasized);
   background: var(--color-background-surface);
 }
 .order-workbench-rail ol {
   margin: 0;
-  padding: var(--spacing-0-5) 0 0;
-  display: grid;
-  grid-template-columns: repeat(10, minmax(0, 1fr));
-  min-height: 3.375rem;
+  position: relative;
+  padding: var(--spacing-0-5) 0 var(--spacing-6);
+  display: flex;
   list-style: none;
 }
 .order-workbench-rail li {
+  position: relative;
+  flex: 1 1 max-content;
+  min-width: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  justify-items: center;
-  align-content: start;
 }
 .order-workbench-rail button {
   box-sizing: border-box;
@@ -402,10 +404,10 @@
   background: transparent;
   cursor: pointer;
   font: inherit;
-  font-size: var(--font-size-base);
-  line-height: var(--text-body-leading);
+  overflow-wrap: anywhere;
 }
 .order-workbench-rail-inspect {
+  align-content: start;
   width: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -422,8 +424,8 @@
 .order-workbench-rail-axis::before,
 .order-workbench-rail-axis::after {
   content: "";
-  height: 1px;
-  background: var(--color-border-emphasized);
+  height: var(--spacing-0-5);
+  background: var(--color-text-secondary);
 }
 .order-workbench-rail li:first-child .order-workbench-rail-axis::before,
 .order-workbench-rail li:last-child .order-workbench-rail-axis::after {
@@ -445,20 +447,51 @@
   background: currentColor;
 }
 .order-workbench-rail-caption {
-  padding-inline: var(--spacing-0-5);
+  padding-inline: var(--spacing-1);
   text-align: center;
 }
-.order-workbench-rail-caption [aria-hidden="true"] {
-  margin-inline-end: var(--spacing-0-5);
+.order-workbench-rail-number {
+  margin-inline-end: var(--spacing-1);
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
-.order-workbench-rail [data-state="current"] .order-workbench-rail-label {
+.order-workbench-rail [data-state="current"] .order-workbench-rail-caption {
   color: var(--color-text-accent);
+  background: var(--color-accent-muted);
+  border-radius: var(--radius-inner);
+}
+/* Only the fixed stage identities size the sequence. The single admitted
+   action and current status share space below the inspection targets. */
+.order-workbench-rail-detail {
+  position: absolute;
+  inset-block-start: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  min-height: var(--spacing-6);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+.order-workbench-rail-detail[hidden] {
+  display: none;
+}
+.order-workbench-rail li:nth-child(-n + 2) .order-workbench-rail-detail {
+  left: var(--spacing-1);
+  transform: none;
+}
+.order-workbench-rail li:nth-last-child(-n + 2) .order-workbench-rail-detail {
+  left: auto;
+  right: var(--spacing-1);
+  transform: none;
+}
+.order-workbench-rail-owner {
+  display: none;
 }
 .order-workbench-rail-command {
   min-height: var(--spacing-6);
-  padding: 0 var(--spacing-1);
-  border: 1px solid var(--color-border-emphasized);
+  padding: 0 var(--spacing-2);
+  border: 1px solid var(--color-text-accent);
   border-radius: var(--radius-element);
   color: var(--color-text-accent);
 }
@@ -2262,10 +2295,31 @@
 /* 5. Canonical Workbench breakpoint overrides only. */
 @media (max-width: 1279px) {
   .order-workbench-rail ol {
-    grid-template-columns: repeat(10, minmax(10rem, 1fr));
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    row-gap: var(--spacing-2);
+    padding-bottom: var(--spacing-8);
   }
-  .order-workbench-rail:focus-within {
-    scroll-padding-inline: 40%;
+  .order-workbench-rail li {
+    position: static;
+  }
+  .order-workbench-rail li:nth-child(5n) .order-workbench-rail-axis::after,
+  .order-workbench-rail li:nth-child(5n + 1) .order-workbench-rail-axis::before {
+    visibility: hidden;
+  }
+  .order-workbench-rail .order-workbench-rail-detail {
+    top: auto;
+    bottom: var(--spacing-1);
+  }
+  .order-workbench-rail-owner {
+    display: inline;
+    color: var(--color-text-accent);
+    font-weight: 600;
+  }
+  .order-workbench-rail li:not([data-state="current"]) .order-workbench-rail-detail {
+    left: auto;
+    right: var(--spacing-1);
+    transform: none;
   }
   .order-workbench-dialogue-has-activity {
     grid-template-columns: minmax(0, 1fr);
@@ -2316,6 +2370,82 @@
 }
 
 @media (max-width: 799px) {
+  .order-workbench-rail ol {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(5, auto);
+    grid-auto-flow: column;
+    row-gap: 0;
+    padding-bottom: 0;
+  }
+  .order-workbench-rail-axis {
+    display: none;
+  }
+  .order-workbench-rail-inspect {
+    min-height: var(--spacing-8);
+    display: flex;
+    align-items: center;
+    position: relative;
+  }
+  .order-workbench-rail-caption {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    text-align: start;
+    padding-block: var(--spacing-0-5);
+  }
+  .order-workbench-rail-number {
+    min-width: var(--spacing-6);
+    text-align: center;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--color-text-secondary);
+  }
+  .order-workbench-rail [data-state="reached"] .order-workbench-rail-number {
+    color: var(--color-background-surface);
+    background: var(--color-text-secondary);
+  }
+  .order-workbench-rail [data-state="current"] .order-workbench-rail-number {
+    border-radius: var(--radius-inner);
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+  }
+  .order-workbench-rail-inspect::before,
+  .order-workbench-rail-inspect::after {
+    content: "";
+    position: absolute;
+    left: var(--spacing-4);
+    width: 1px;
+    height: calc(50% - var(--spacing-3));
+    background: var(--color-text-secondary);
+  }
+  .order-workbench-rail-inspect::before {
+    top: 0;
+  }
+  .order-workbench-rail-inspect::after {
+    bottom: 0;
+  }
+  .order-workbench-rail li:nth-child(5n + 1) .order-workbench-rail-inspect::before,
+  .order-workbench-rail li:nth-child(5n) .order-workbench-rail-inspect::after {
+    display: none;
+  }
+  .order-workbench-rail li {
+    display: contents;
+  }
+  .order-workbench-rail li .order-workbench-rail-detail {
+    position: static;
+    transform: none;
+    width: 100%;
+    grid-column: 1 / -1;
+    grid-row: 6;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: var(--spacing-1);
+    text-align: center;
+    overflow-wrap: anywhere;
+    padding: var(--spacing-1);
+  }
+  .order-workbench-rail li:not([data-state="current"]) .order-workbench-rail-detail {
+    grid-row: 7;
+  }
   .order-workbench-attention {
     align-items: stretch;
     flex-direction: column;

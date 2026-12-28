@@ -47,26 +47,33 @@ export const WorkbenchRail = ({ items }: Readonly<{ items: readonly WorkbenchRai
                 <span className="order-workbench-process-marker" title={description} />
               </span>
               <span className="order-workbench-rail-caption">
-                {item.markerSymbol === undefined && <span aria-hidden="true">{index + 1}</span>}
+                <span className="order-workbench-rail-number" aria-hidden="true">
+                  {index + 1}
+                </span>
                 <span className="order-workbench-rail-label">{item.label}</span>
               </span>
+            </button>
+            <div className="order-workbench-rail-detail" hidden={item.state !== "current" && !item.command}>
               <span id={descriptionId} className="order-workbench-rail-status" hidden={item.state !== "current"}>
+                <span className="order-workbench-rail-owner" aria-hidden="true">
+                  {item.label} ·{" "}
+                </span>
                 {item.markerSymbol && <span aria-hidden="true">{item.markerSymbol} </span>}
                 {description}
               </span>
-            </button>
-            {item.command === undefined ? null : (
-              <button
-                type="button"
-                className="order-workbench-rail-command"
-                aria-label={item.command.label}
-                aria-busy={item.command.pending === true}
-                disabled={item.command.disabled === true || item.command.pending === true}
-                onClick={item.command.onInvoke}
-              >
-                <span className="order-workbench-rail-command-label">{item.command.label}</span>
-              </button>
-            )}
+              {item.command === undefined ? null : (
+                <button
+                  type="button"
+                  className="order-workbench-rail-command"
+                  aria-label={item.command.label}
+                  aria-busy={item.command.pending === true}
+                  disabled={item.command.disabled === true || item.command.pending === true}
+                  onClick={item.command.onInvoke}
+                >
+                  <span className="order-workbench-rail-command-label">{item.command.label}</span>
+                </button>
+              )}
+            </div>
           </li>
         );
       })}
