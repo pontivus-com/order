@@ -2,7 +2,7 @@
 
 ## Proven defect/root cause
 
-Research R01–R11 demonstrates source-level defects in first-proposal admission, input/consent, publication/evidence, repair authority, R3 epoch, observation, Approval and acceptance proof. The installation-specific error cause is not proven without live RunEvents/filesystem evidence.
+Research R01–R11 identifies Order product defects in first-proposal admission, input/consent, publication/evidence, repair authority, R3 epoch, observation, Approval and acceptance proof. The Pontivus AWB example in `research.md` supplies incident context. The correction applies across projects.
 
 ## Functional authority disposition ledger
 
@@ -40,4 +40,4 @@ Change existing P3 proposal exception, P4 interaction consequences, P6 contracts
 
 ## Open product/authority questions
 
-**No new product/authority question.** The sole P3 DELTA is GW-FR-207. P6/P7 execution proof remains a distinct obligation: the retired joined gate has been replaced by nine declared, individually named criterion-specific gates, but eight prospective test identities are not yet authored or authorized. Before native sign-off independently assess the specified oracles, test-file feasibility, verification budget and reviewer sufficiency; later test authorship, actual non-skipped runs and measured runtime are separately authorized P8 evidence. A declared binding alone is not P8 proof. The unavailable installation trace is incident evidence, not a design substitute.
+**No new product/authority question.** The sole P3 DELTA is GW-FR-207. Nine individually named gates replace the retired joined gate. Eight prospective tests still require authorization and authorship. Before native sign-off, independently assess the specified oracles, test-file feasibility, verification budget and reviewer sufficiency. Test authorship, actual non-skipped runs and measured runtime belong to separately authorized P8 work.

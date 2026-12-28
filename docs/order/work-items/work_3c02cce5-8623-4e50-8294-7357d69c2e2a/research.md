@@ -2,7 +2,11 @@
 
 ## Observed symptom/reproduction
 
-The exact Approval error is emitted from src/daemon/approval-authority.ts:1168-1172 when one current R3 root cannot resolve. The Readiness sentence in ui/src/ReadinessWorkspace.tsx:332-340 displays for FAILED/BLOCKED latest R3 Run without an admitted outcome and does not explain its cause.
+**Order is the product being repaired. Pontivus AWB (`pontivus-awb`) is the configured project that supplied the example.** The local installation lists only Pontivus AWB as a repository root, and its database contains no configured `order` project. The `projectId` in this repository’s `work-request.md` identifies the product repository for this defect.
+
+In Pontivus AWB’s **K8s and Infra updates** WorkItem (`work_f815f6b2-ae39-4e85-b5c8-3bf5c4545001`), decision 6 accepted R3 and decision 7 returned from AWAITING_SIGNOFF to R3. The subsequent R3 Run `run_2925c2c9-e4fb-4e46-b071-b7b9aedb0d10` ended with `PROVIDER_FAILURE`.
+
+In Order, `src/daemon/approval-authority.ts:1168–1172` emits the Approval error when one current R3 root cannot resolve. `ui/src/ReadinessWorkspace.tsx:332–340` displays the Readiness message for a failed or blocked latest R3 Run without an admitted outcome.
 
 ## Proven root cause
 
@@ -34,7 +38,7 @@ GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID; GW-DOC-WORK-LIFECYCLE; GW-DOC-LIFECYCLE-CONTE
 
 ## Unresolved facts
 
-The installation-specific SQLite/RunEvent/file-hash trace is unavailable, so these verified source defects are not proof of that installation's particular causal incident. Actual integration, evidence persistence, recovery and test results remain P8 proof, never inferred from this investigation.
+The observed decisions and Run history establish the sequence of events. They do not establish which source defect, if any, caused the reported Approval error or the provider failure. The exact material and file hashes at the time of the error remain unverified.
 
 ## Verdict
 

@@ -60,7 +60,9 @@ These are **nine distinct invocations**, not nine implementation tasks; they bin
 
 The operator can request a first finding-qualified correction, consent once without provider replay, recover original intent and real evidence, independently review the repaired current package and sign only its exact committed baseline. Negative cases retain no hidden writes, duplicate receipts or AI phase choices. **P7 completeness is not P8 success:** independent pre-signoff verification-design adequacy and feasibility review remains pending; eight tests and their explicit editing authorization belong to later P8 realization. Actual V01–V12 results, independent implementation review and human R3/Approval cannot be inferred from these declarations.
 
-Before code execution, the native WorkItem must have adopted this current R2/DESIGN/PLAN sequence and cleared its governing campaign/authorization gates. Publication of these Markdown files does not create an Order stage decision or Approval.
+Implementation targets the Order product repository. The Pontivus AWB WorkItem identified in `research.md` supplies the example only. Its decisions cannot authorize this repair, and its repository and database are outside the change surface. Do not look for this product defect under an `order` project in the example installation.
+
+Before code execution, the governing WorkItem for this repair must have adopted this current R2/DESIGN/PLAN sequence and cleared its campaign and authorization gates. Publication of these Markdown files does not create an Order stage decision or Approval.
 
 ## 5. Sole proposed task block — proof targets declared, approval pending
 
