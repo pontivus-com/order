@@ -260,7 +260,8 @@ export const observeProposalTargetPublication = (
         initial.uid !== before.uid ||
         initial.mode !== before.mode ||
         initial.nlink !== before.nlink
-      ) throw new TypeError("proposal target identity changed during observation");
+      )
+        throw new TypeError("proposal target identity changed during observation");
       const observed = new Uint8Array(readFileSync(descriptor));
       const after = lstatSync(target);
       const held = fstatSync(descriptor);
@@ -276,7 +277,8 @@ export const observeProposalTargetPublication = (
         held.size !== initial.size ||
         held.mtimeMs !== initial.mtimeMs ||
         held.ctimeMs !== initial.ctimeMs
-      ) throw new TypeError("proposal target changed during observation");
+      )
+        throw new TypeError("proposal target changed during observation");
       const digest = sha256(observed);
       tag =
         baseGitMode !== null && gitMode(mode) !== baseGitMode
@@ -301,11 +303,8 @@ export const observeProposalTargetPublication = (
         false,
       );
     } catch (error) {
-      if (
-        error instanceof TypeError &&
-        "proposalStagingConflict" in error &&
-        error.proposalStagingConflict === true
-      ) return { tag: "CONFLICT", mode };
+      if (error instanceof TypeError && "proposalStagingConflict" in error && error.proposalStagingConflict === true)
+        return { tag: "CONFLICT", mode };
       throw error;
     }
   }

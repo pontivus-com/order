@@ -490,9 +490,7 @@ export const WorkItemWorkspace = ({
     selectedStep === "R1" || selectedStep === "R2" || selectedStep === "DESIGN" || selectedStep === "PLAN"
       ? selectedStep
       : null;
-  let currentStageRun = decisionsReady
-    ? currentHumanStageRun(workItem, runs, allRunEvents, decisions)
-    : latestCurrentStageRun(workItem, runs);
+  let currentStageRun = decisionsReady ? currentHumanStageRun(workItem, runs, allRunEvents, decisions) : null;
   let currentStageEvents =
     currentStageRun === null ? [] : allRunEvents.filter((event) => event.runId === currentStageRun?.id);
   const currentStageEventsPending =
