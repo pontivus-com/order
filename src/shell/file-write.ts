@@ -402,7 +402,8 @@ export const settleProposalFilePublication = (
   const temporary = proposalTemporary(target, intentId);
   const observe = () => {
     const state = observeProposalTargetPublication(target, baseSha256, expectedMode, postimageSha256, bytes);
-    if (state.tag === "CONFLICT") throw new TypeError("proposal target differs from durable intent base, postimage or mode");
+    if (state.tag === "CONFLICT")
+      throw new TypeError("proposal target differs from durable intent base, postimage or mode");
     return { published: state.tag === "POSTIMAGE", mode: state.mode };
   };
   const current = observe();

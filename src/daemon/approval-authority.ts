@@ -1208,24 +1208,25 @@ export const computeSignoffPackage = async (
   ) {
     const proposal = getRunEvent(runtime, accepted.event.decision.target.proposalEventId);
     if (unsettledHumanStagePublications([accepted], listRunEvents(runtime, proposal.runId)).length !== 0) {
-      if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" || !("content" in proposal.event) || typeof proposal.event.content !== "string")
+      if (
+        proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
+        !("content" in proposal.event) ||
+        typeof proposal.event.content !== "string"
+      )
         throw new TypeError("Accepted Readiness publication lacks a verifiable current postimage");
       const bytes = new TextEncoder().encode(proposal.event.content);
       if (new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) !== proposal.event.content)
         throw new TypeError("Accepted Readiness publication postimage is not exact UTF-8");
       const target = ensureInsideRoot(workItem.repositoryRoot, proposal.event.targetPath, true);
       const intent = listRunEvents(runtime, proposal.runId).find(
-        ({ event }) =>
-          event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
-          event.proposalEventId === proposal.id,
+        ({ event }) => event.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" && event.proposalEventId === proposal.id,
       );
       const intentEvent = intent?.event;
-      const provedIntent = intentEvent?.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" && "postimageSha256" in intentEvent;
+      const provedIntent =
+        intentEvent?.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" && "postimageSha256" in intentEvent;
       const mode = provedIntent ? intentEvent.baseGitMode : null;
       const postimage = provedIntent ? intentEvent.postimageSha256 : sha256(bytes);
-      const state = observeProposalTargetPublication(
-        target, proposal.event.baseSha256, mode, postimage, bytes,
-      );
+      const state = observeProposalTargetPublication(target, proposal.event.baseSha256, mode, postimage, bytes);
       const code = state.tag === "CONFLICT" ? "READINESS_PUBLICATION_CONFLICT" : "READINESS_PUBLICATION_PENDING";
       throw Object.assign(new TypeError("Accepted Readiness publication is not settled"), { orderCode: code });
     }
@@ -1513,7 +1514,7 @@ export const observeSignoffPackageArtifacts = async (
   ) {
     throw new TypeError("prospective sign-off closure identity is inconsistent");
   }
-  return [...persisted].sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+  return [...persisted].sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
 };
 export const signoffPackageForWorkItem = async (
   runtime: CoordinatorRuntime,
