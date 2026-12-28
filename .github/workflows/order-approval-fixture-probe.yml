@@ -57,9 +57,9 @@ jobs:
           curl -fL --retry 2 -o "${RUNNER_TEMP}/opencode-linux-x64.tar.gz" \
             https://github.com/anomalyco/opencode/releases/download/v2.4.4/opencode-linux-x64.tar.gz
           echo "c70a43cb2fbbf9724aaba2c7fa47124f5af434f382083fab01508e08ed51c93c  ${RUNNER_TEMP}/opencode-linux-x64.tar.gz" | sha256sum -c -
-          mkdir -p /home/vagrant/.opencode/bin
-          tar -xzf "${RUNNER_TEMP}/opencode-linux-x64.tar.gz" -C /home/vagrant/.opencode/bin opencode
-          chmod +x /home/vagrant/.opencode/bin/opencode
+          sudo mkdir -p /home/vagrant/.opencode/bin
+          sudo tar -xzf "${RUNNER_TEMP}/opencode-linux-x64.tar.gz" -C /home/vagrant/.opencode/bin opencode
+          sudo chmod +x /home/vagrant/.opencode/bin/opencode
           /home/vagrant/.opencode/bin/opencode --version
           test -x /home/vagrant/.opencode/bin/opencode
 
