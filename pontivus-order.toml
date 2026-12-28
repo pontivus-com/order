@@ -399,6 +399,76 @@ timeoutSeconds = 30
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = []
 
+[verification.approval-publication-read]
+argv = ["bun", "test", "./tests/approval-publication-observation.test.ts", "--test-name-pattern", "^AP-SIM-PUBLICATION-READ$"]
+cwd = "."
+timeoutSeconds = 45
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.approval-publication-recovery]
+argv = ["bun", "test", "./tests/approval-publication-observation.test.ts", "--test-name-pattern", "^AP-SIM-PUBLICATION-RECOVERY$"]
+cwd = "."
+timeoutSeconds = 45
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.approval-git-toolbar]
+argv = ["bun", "test", "./tests/approval-documentation-git.test.ts", "--test-name-pattern", "^AP-SIM-GIT-TOOLBAR$"]
+cwd = "."
+timeoutSeconds = 45
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.approval-git-settlement]
+argv = ["bun", "test", "./tests/approval-documentation-git.test.ts", "--test-name-pattern", "^AP-SIM-GIT-SETTLEMENT$"]
+cwd = "."
+timeoutSeconds = 45
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.approval-prerequisites]
+argv = ["bun", "test", "./tests/approval-prerequisite-errors.test.ts", "--test-name-pattern", "^AP-SIM-PREREQUISITES$"]
+cwd = "."
+timeoutSeconds = 45
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.approval-package-membership]
+argv = ["bun", "test", "./tests/approval-current-review.test.ts", "--test-name-pattern", "^AP-SIM-PACKAGE-MEMBERSHIP$"]
+cwd = "."
+timeoutSeconds = 45
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.approval-current-review]
+argv = ["bun", "test", "./tests/approval-current-review.test.ts", "--test-name-pattern", "^AP-SIM-CURRENT-REVIEW$"]
+cwd = "."
+timeoutSeconds = 50
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.approval-return]
+argv = ["bun", "test", "./tests/approval-return-continuity.test.ts", "--test-name-pattern", "^AP-SIM-RETURN$"]
+cwd = "."
+timeoutSeconds = 45
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.approval-signoff-result]
+argv = ["bun", "test", "./tests/approval-signoff-result.test.ts", "--test-name-pattern", "^AP-SIM-SIGNOFF-RESULT$"]
+cwd = "."
+timeoutSeconds = 50
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.approval-signed-history]
+argv = ["bun", "test", "./tests/approval-signoff-result.test.ts", "--test-name-pattern", "^AP-SIM-SIGNED-HISTORY$"]
+cwd = "."
+timeoutSeconds = 50
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
 [verification.typecheck]
 argv = ["bun", "run", "tsc", "--noEmit"]
 cwd = "."

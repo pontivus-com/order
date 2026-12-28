@@ -1,0 +1,30 @@
+import { expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { recoverInterruptedRuns, getDocumentationGitStatus, commitDocumentation } from "../src/daemon/coordinator.ts";
+import { loadApprovalsForWorkItem, loadWorkItem } from "../src/shell/sqlite.ts";
+import { pendingApproval } from "./workflow-r3-repair-review.test.ts";
+
+test("AP-SIM-PREREQUISITES", async () => {
+  const f = await pendingApproval(), base = f.origin + "/api/work-items/" + f.item.id;
+  await recoverInterruptedRuns(f.runtime);
+  const status = await getDocumentationGitStatus(f.runtime, f.item.id);
+  await commitDocumentation(f.runtime, f.item.id, {
+    expectedHeadCommit: status.headCommit,
+    expectedPaths: status.paths.map(v => ({ repositoryPath: v.repositoryPath, sha256: v.workingTreeSha256 })),
+  });
+  const packageResponse = await f.page.request.get(base + "/signoff-package");
+  expect(packageResponse.ok()).toBe(true);
+  const pkg = await packageResponse.json() as { packageHash: string };
+  const sourcePath = join(f.item.repositoryRoot, f.item.sourcePath), before = readFileSync(sourcePath);
+  writeFileSync(sourcePath, Buffer.concat([before, Buffer.from("\n\nSource reconciliation is required.\n")]));
+  const changed = await f.page.request.get(base + "/signoff-package");
+  expect(changed.status()).toBe(409);
+  expect(await changed.json()).toMatchObject({ code: "CURRENT_STATE_CONFLICT", sourceDiagnostic: null });
+  const refused = await f.page.request.post(base + "/signoff", {
+    headers: { Origin: f.origin }, data: { expectedPackageHash: pkg.packageHash, approvedBy: "Operator" },
+  });
+  expect(refused.status()).toBe(409);
+  expect(loadApprovalsForWorkItem(f.runtime.database, f.item.id)).toEqual([]);
+  expect(loadWorkItem(f.runtime.database, f.item.id).stage).toBe("AWAITING_SIGNOFF");
+}, 35_000);
