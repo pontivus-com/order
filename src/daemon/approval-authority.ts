@@ -37,6 +37,7 @@ import {
   type ExecutionTaskId,
   type GitCommit,
   type ProjectManifest,
+  type RepositoryPath,
   type Run,
   type RunEvent,
   type RunEventId,
@@ -1023,6 +1024,8 @@ export const rematerializeCommittedApprovalClosure = async (
   baselineCommit: GitCommit,
   priorR3: ArtifactRef,
   conformedClosure: readonly ArtifactRef[],
+  committedBytes: (path: RepositoryPath) => Promise<Uint8Array> = (path) =>
+    readCommittedFile(workItem.repositoryRoot, baselineCommit, path),
 ): Promise<
   Readonly<{
     plan: ArtifactRef;
@@ -1055,7 +1058,7 @@ export const rematerializeCommittedApprovalClosure = async (
       rematerializedFrom.set(prior.id, prior.id);
       continue;
     }
-    const bytes = await readCommittedFile(workItem.repositoryRoot, baselineCommit, prior.repositoryPath);
+    const bytes = await committedBytes(prior.repositoryPath);
     const digest = sha256(bytes);
     if (digest !== prior.sha256) {
       throw new TypeError(`committed sign-off bytes differ from conformed ArtifactRef: ${prior.repositoryPath}`);
@@ -1269,9 +1272,21 @@ export const computeSignoffPackage = async (
   }
   const baselineCommit = await resolveHeadCommit(workItem.repositoryRoot);
   const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
-  const currentProjectManifestSha256 = sha256(
-    await readCommittedFile(workItem.repositoryRoot, baselineCommit, "pontivus-order.toml"),
-  );
+  // A Git blob is immutable at one HEAD: reuse one verified observation within this command.
+  const committedReads = new Map<RepositoryPath, Promise<Uint8Array | null>>();
+  const committedIfPresent = (path: RepositoryPath): Promise<Uint8Array | null> => {
+    const current = committedReads.get(path);
+    if (current !== undefined) return current;
+    const read = readCommittedFileIfPresent(workItem.repositoryRoot, baselineCommit, path);
+    committedReads.set(path, read);
+    return read;
+  };
+  const committedBytes = async (path: RepositoryPath): Promise<Uint8Array> => {
+    const bytes = await committedIfPresent(path);
+    if (bytes === null) throw new TypeError("committed path must resolve to exactly one Git tree entry");
+    return bytes;
+  };
+  const currentProjectManifestSha256 = sha256(await committedBytes("pontivus-order.toml"));
   const committedArtifactIds = new Set<ArtifactRefId>();
   let workItemDocumentationUncommitted = false;
   let otherRequiredMaterialUncommitted = false;
@@ -1281,7 +1296,7 @@ export const computeSignoffPackage = async (
       committedArtifactIds.add(artifact.id);
       continue;
     }
-    const bytes = await readCommittedFileIfPresent(workItem.repositoryRoot, baselineCommit, artifact.repositoryPath);
+    const bytes = await committedIfPresent(artifact.repositoryPath);
     if (bytes !== null && sha256(bytes) === artifact.sha256) {
       committedArtifactIds.add(artifact.id);
       continue;
@@ -1349,7 +1364,7 @@ export const computeSignoffPackage = async (
 
   let committedSource: Uint8Array;
   try {
-    committedSource = await readCommittedFile(workItem.repositoryRoot, baselineCommit, workItem.sourcePath);
+    committedSource = await committedBytes(workItem.sourcePath);
   } catch (error) {
     throw new TypeError("WorkItem source is not committed at the selected sign-off baseline", { cause: error });
   }
@@ -1363,6 +1378,7 @@ export const computeSignoffPackage = async (
     baselineCommit,
     r3Root,
     conformedClosure,
+    committedBytes,
   );
   const { plan, r3, material, rematerializedFrom } = committedClosure;
   const conformedPlans = conformedClosure.filter((artifact) => artifact.role === "PLAN");
@@ -1379,7 +1395,7 @@ export const computeSignoffPackage = async (
     if (artifact.gitCommit !== baselineCommit) {
       throw new TypeError("sign-off material is not committed at the selected baseline");
     }
-    const bytes = await readCommittedFile(workItem.repositoryRoot, baselineCommit, artifact.repositoryPath);
+    const bytes = await committedBytes(artifact.repositoryPath);
     if (sha256(bytes) !== artifact.sha256) {
       throw new TypeError("sign-off material bytes do not match their ArtifactRef");
     }
@@ -1389,7 +1405,7 @@ export const computeSignoffPackage = async (
     }
   }
 
-  const planBytes = await readCommittedFile(workItem.repositoryRoot, baselineCommit, plan.repositoryPath);
+  const planBytes = await committedBytes(plan.repositoryPath);
   let taskBlock: ReturnType<typeof parseSignedTaskBlockFromPlan>;
   try {
     taskBlock = await validateTaskDefinitions(workItem, manifest, [plan, r3, ...material], planBytes);
