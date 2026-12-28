@@ -502,7 +502,9 @@ export type StageConformanceResolution = Readonly<{
 export const currentArtifactBytesMatch = (workItem: WorkItem, artifact: ArtifactRef): boolean => {
   try {
     return sha256(readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath)) === artifact.sha256;
-  } catch {
+  } catch (error) {
+    if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "ENOENT")
+      throw error;
     return false;
   }
 };
@@ -526,7 +528,9 @@ const persistedCurrentArtifactSnapshot = (
       sha256: currentSha256,
       gitCommit: null,
     });
-  } catch {
+  } catch (error) {
+    if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "ENOENT")
+      throw error;
     return null;
   }
 };

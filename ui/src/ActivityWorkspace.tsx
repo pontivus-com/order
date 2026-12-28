@@ -23,6 +23,7 @@ import {
   humanStageCompletionOptions,
   proposalEligibilityMatchesCreated,
   type StageRunInteraction,
+  type StageDecisionInput,
   stageDecisionInputForCurrent,
   stageDecisionIsAdmitted,
   stageReturnIsAdmitted,
@@ -126,6 +127,7 @@ export const StageDecisionRegion = ({
   reachedStages,
   currentRunId,
   currentAttention,
+  suppliedDecisionInput,
   mutationsDisabled = false,
   returnMutationsDisabled = mutationsDisabled,
   onMutationRefresh,
@@ -149,6 +151,7 @@ export const StageDecisionRegion = ({
   reachedStages: ReadonlySet<WorkStage>;
   currentRunId: Run["id"] | null;
   currentAttention: CurrentAttentionTag;
+  suppliedDecisionInput?: StageDecisionInput | null;
   mutationsDisabled?: boolean;
   returnMutationsDisabled?: boolean;
   onMutationRefresh: () => Promise<void>;
@@ -179,16 +182,19 @@ export const StageDecisionRegion = ({
   const expectedStage = DECISION_STAGES.find((candidate) => candidate === workItem.stage) ?? null;
   const latestSequence = events.reduce((maximum, event) => Math.max(maximum, event.sequence), 0);
   const recordedDecision = decisions.at(-1) ?? null;
-  const stageDecisionInput = stageDecisionInputForCurrent(
-    workItem,
-    run,
-    runs,
-    allEvents,
-    artifacts,
-    currentArtifactRefId,
-    reachedStages,
-    decisions,
-  );
+  const stageDecisionInput =
+    suppliedDecisionInput === undefined
+      ? stageDecisionInputForCurrent(
+          workItem,
+          run,
+          runs,
+          allEvents,
+          artifacts,
+          currentArtifactRefId,
+          reachedStages,
+          decisions,
+        )
+      : suppliedDecisionInput;
   const completionOptions = humanStageCompletionOptions(workItem);
   const completion: StageCompletion | null =
     stageDecisionInput?.completion !== null &&
@@ -258,7 +264,6 @@ export const StageDecisionRegion = ({
   const canReturn =
     isCurrent &&
     !returnMutationsDisabled &&
-    currentAttention !== "CONVERGING" &&
     currentAttention !== "MUTATION_CONFLICT" &&
     returnOptions.length > 0;
 
@@ -293,13 +298,13 @@ export const StageDecisionRegion = ({
         throw new TypeError("return owner or reason is not current");
       // A's pure admission owns the exact owner/run/sequence/outcome/target and
       // reached-owner checks. Fail closed on incoherent observations.
+      let admitted: boolean;
       try {
-        const admitted = stageDecisionIsAdmitted(stageDecisionInput, decision);
-        if (!admitted) throw new TypeError("stage decision is no longer admitted");
-      } catch (error) {
-        if (error instanceof TypeError && error.message === "stage decision is no longer admitted") throw error;
+        admitted = stageDecisionIsAdmitted(stageDecisionInput, decision);
+      } catch {
         throw new TypeError("stage decision admission could not be established");
       }
+      if (!admitted) throw new TypeError("stage decision is no longer admitted");
       // Re-read the exact Run history at dispatch time. A poll that advanced
       // the sequence invalidates this proof; no stale view may submit a
       // decision that was reviewed against an earlier turn.

@@ -1142,8 +1142,8 @@ export const stageDecisionIsAdmitted = (
   input: StageDecisionInput,
   decision: StageDecision | StageDecisionCommand["decision"],
 ): boolean => {
-  if (unsettledHumanStagePublications(input.decisions ?? [], input.events).length !== 0) return false;
   if (decision.tag === "RETURN") return stageReturnIsAdmitted(input, decision);
+  if (unsettledHumanStagePublications(input.decisions ?? [], input.events).length !== 0) return false;
   if (!owningStageRun(input) || !exactLatestSequence(input)) return false;
   if (decision.tag === "START_RESEARCH") return input.workItem.stage === "IDEA" && input.workItem.status === "ACTIVE";
   if (input.workItem.status !== "ACTIVE" && input.workItem.status !== "BLOCKED") return false;

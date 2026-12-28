@@ -49,6 +49,8 @@ import { newRunEventId, nowIsoDateTime, sha256 } from "../shell/runtime.ts";
 import {
   blockExecutionTasksForApproval,
   loadCurrentApprovalForWorkItem,
+  loadApprovalsForWorkItem,
+  loadCandidateReviewEvents,
   loadWorkItemDecisions,
   storeArtifact,
   storeArtifactDependency,
@@ -760,13 +762,26 @@ export const submitStageDecisionUnlocked = async (
   const signedClosure = approval === null ? null : approvalClosure(runtime, approval);
   const signedArtifacts =
     signedClosure === null ? [] : [signedClosure.plan, signedClosure.r3, ...signedClosure.material];
+  const retainedApprovals = loadApprovalsForWorkItem(runtime.database, workItemId);
+  const citedReviews = new Set(
+    events.flatMap((entry) =>
+      entry.event.tag === "STAGE_ENTRY_RECORDED" &&
+      entry.event.cause.tag === "SIGNED_RETURN" &&
+      entry.event.cause.candidateReviewEventId !== null
+        ? [entry.event.cause.approvalId]
+        : [],
+    ),
+  );
+  const retainedReviews = retainedApprovals.flatMap((member) =>
+    citedReviews.has(member.id) ? loadCandidateReviewEvents(runtime.database, member.id) : [],
+  );
   const reached = deriveReachedStages(
     workItem,
     runs,
     events,
     artifacts,
-    approval === null ? [] : [approval],
-    [],
+    retainedApprovals,
+    retainedReviews,
     decisions,
     signedArtifacts,
   );

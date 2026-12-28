@@ -1,6 +1,6 @@
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 
-import type { Approval, WorkItem } from "../../src/core/contracts.ts";
+import type { Approval, WorkItem, WorkItemDecision } from "../../src/core/contracts.ts";
 import { isPreSignoffStage } from "../../src/core/governance.ts";
 import * as api from "./http.ts";
 import { workbenchQueryKeys } from "./query-keys.ts";
@@ -128,6 +128,8 @@ export const useWorkItemInspectionObservation = ({
   selectedStep,
   explicitMaterial,
   returnSelection,
+  decisions,
+  decisionsReady,
   currentApproval,
   currentApprovalRequired,
   currentApprovalQuery,
@@ -139,6 +141,8 @@ export const useWorkItemInspectionObservation = ({
   selectedStep: WorkItem["stage"];
   explicitMaterial: WorkflowMaterial | null;
   returnSelection: { step: WorkItem["stage"]; material: WorkflowMaterial | null } | null;
+  decisions: readonly WorkItemDecision[];
+  decisionsReady: boolean;
   currentApproval: Approval | null | undefined;
   currentApprovalRequired: boolean;
   currentApprovalQuery: ReturnType<typeof useWorkItemCoreObservation>["currentApprovalQuery"];
@@ -177,11 +181,17 @@ export const useWorkItemInspectionObservation = ({
   });
   const allReviewEvents = qaHistories.flatMap((query) => query.data ?? []);
   const explicitApproval = explicitMaterial?.kind === "APPROVAL_PACKAGE" ? explicitMaterial : null;
+  const latestHumanDecision = decisions.findLast((receipt) => receipt.event.tag === "STAGE_DECISION_RECORDED");
+  const unsignedReturn =
+    latestHumanDecision?.event.tag === "STAGE_DECISION_RECORDED" &&
+    latestHumanDecision.event.owningStage === "AWAITING_SIGNOFF" &&
+    latestHumanDecision.event.decision.tag === "RETURN";
   const selectedApproval =
     explicitApproval?.approvalId === undefined
       ? workItem.stage === "AWAITING_SIGNOFF" || explicitApproval?.packageHash !== undefined
         ? null
-        : (currentApproval ?? (currentApprovalRequired ? null : (approvalsQuery.data?.at(-1) ?? null)))
+        : (currentApproval ??
+          (currentApprovalRequired || !decisionsReady || unsignedReturn ? null : (approvalsQuery.data?.at(-1) ?? null)))
       : (approvalsQuery.data?.find((approval) => approval.id === explicitApproval.approvalId) ?? null);
   const selectedApprovalUnresolved = explicitApproval?.approvalId !== undefined && selectedApproval === null;
   const selectedApprovalArtifactsQuery = useQuery({

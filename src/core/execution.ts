@@ -868,7 +868,9 @@ export const assertCriterionVerificationSufficiency = (input: CriterionVerificat
     !input.conformedClosureArtifactRefIds.includes(input.conformedR3.id) ||
     !input.conformedClosureArtifactRefIds.includes(input.conformedPlan.id)
   ) {
-    throw deterministicTaskBlockFailure("conformed R3 output or PLAN dependency is outside the conformed closure");
+    throw Object.assign(new TypeError("conformed R3 output or PLAN dependency is outside the conformed closure"), {
+      defect: true as const,
+    });
   }
   const conformedIds = new Set(input.conformedClosureArtifactRefIds);
   const committedIds = new Set(input.committedClosureArtifactRefIds);
@@ -878,13 +880,17 @@ export const assertCriterionVerificationSufficiency = (input: CriterionVerificat
     input.rematerializedFrom.size !== conformedIds.size ||
     committedIds.size !== conformedIds.size
   ) {
-    throw deterministicTaskBlockFailure("committed closure must correspond one-to-one to the conformed closure");
+    throw Object.assign(new TypeError("committed closure cannot correspond one-to-one to the conformed closure"), {
+      defect: true as const,
+    });
   }
   const mappedCommitted = new Set<string>();
   for (const conformedId of conformedIds) {
     const committedId = input.rematerializedFrom.get(conformedId);
     if (committedId === undefined || !committedIds.has(committedId) || mappedCommitted.has(committedId)) {
-      throw deterministicTaskBlockFailure("conformed material lacks a unique committed rematerialization identity");
+      throw Object.assign(new TypeError("conformed material lacks a unique committed rematerialization identity"), {
+        defect: true as const,
+      });
     }
     mappedCommitted.add(committedId);
   }
@@ -892,7 +898,9 @@ export const assertCriterionVerificationSufficiency = (input: CriterionVerificat
     input.rematerializedFrom.get(input.conformedR3.id) !== input.committedR3.id ||
     input.rematerializedFrom.get(input.conformedPlan.id) !== input.committedPlan.id
   ) {
-    throw deterministicTaskBlockFailure("committed R3/PLAN identities are not the rematerialized conformed roots");
+    throw Object.assign(new TypeError("committed R3/PLAN identities are not the rematerialized conformed roots"), {
+      defect: true as const,
+    });
   }
   const taskIds = new Set<string>();
   for (const task of input.tasks) {

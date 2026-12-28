@@ -3,7 +3,7 @@ import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } f
 import { lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { deriveAcceptanceDecision, reconstructCandidateRounds } from "../../src/core/candidate-verification";
-import { executionTaskRuns, latestCurrentStageRun } from "../../src/core/canonical";
+import { executionTaskRuns } from "../../src/core/canonical";
 import type {
   ArtifactRef,
   CandidateMembers,
@@ -277,6 +277,8 @@ export const WorkItemWorkspace = ({
     selectedStep,
     explicitMaterial,
     returnSelection,
+    decisions,
+    decisionsReady,
     currentApproval,
     currentApprovalRequired,
     currentApprovalQuery,
@@ -1010,12 +1012,12 @@ export const WorkItemWorkspace = ({
   // Return is a human stage decision with its own admission. A stale package
   // blocks sign-off, but cannot prevent returning to a reached authoring step.
   const returnDisabled =
-    interactionMutationsDisabled ||
+    currentAttention === "MUTATION_CONFLICT" ||
     sourceSettlement !== null ||
     pendingSave !== null ||
     continuationHold !== null ||
     resumedContinuation !== null ||
-    (observingPackage && (sourceAuthorityRequiresReconciliation || dirty));
+    dirty;
 
   const dirtyArtifact =
     dirty && explicitMaterial?.kind === "STAGE_DOCUMENT"
@@ -1920,11 +1922,8 @@ export const WorkItemWorkspace = ({
   const inspectedHistorical =
     !currentStepSelected || (materialIdentity !== canonicalCurrentMaterialIdentity && !inspectingCurrentPackage);
   const currentR3Review = currentStepSelected && workItem.stage === "R3" && material.kind === "READINESS_REVIEW";
-  // The R3 review Return must bind the exact current R3 Run. The human-decision
-  // selector can transiently resolve to null before the decision receipt or its
-  // linked STAGE_STARTED is observed; the canonical deterministic selector over
-  // Runs alone is the stable identity the pure admission predicate expects.
-  const currentR3ReviewRun = currentR3Review ? (currentStageRun ?? latestCurrentStageRun(workItem, runs)) : null;
+  // Only the current human-decision epoch owns Return, including a proved null Run.
+  const currentR3ReviewRun = currentR3Review ? currentStageRun : null;
   const currentR3ReviewEvents =
     currentR3ReviewRun === null ? [] : allRunEvents.filter((event) => event.runId === currentR3ReviewRun.id);
 
@@ -1946,9 +1945,6 @@ export const WorkItemWorkspace = ({
     (!inspectedHistorical || currentR3Review) &&
     !workItem.archived &&
     (currentStageRun === null || currentR3Review) &&
-    // An R3 review Return is only admitted once the exact current R3 Run is
-    // observed; submitting a null owner races the daemon's stage entry.
-    (!currentR3Review || currentR3ReviewRun !== null) &&
     workItem.stage !== "IDEA" &&
     (preSignoff.has(workItem.stage) ||
       workItem.stage === "AWAITING_SIGNOFF" ||
@@ -1982,6 +1978,7 @@ export const WorkItemWorkspace = ({
           decisionsReady={decisionsReady && reachedHistoryReady}
           currentRunId={currentR3ReviewRun?.id ?? null}
           currentAttention={currentAttention}
+          suppliedDecisionInput={currentStageDecisionInput}
           mutationsDisabled={returnDisabled}
           onMutationRefresh={refreshWorkbenchMutation}
           onMutationError={reportMutationError}
