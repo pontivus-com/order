@@ -1,4 +1,4 @@
-name: TEMP Order B1 remaining original-custody and integrity cases
+name: TEMP Order B1 exact persisted-integrity proof
 on:
   push:
     branches: [release/v0.6.0]
@@ -16,10 +16,6 @@ jobs:
       max-parallel: 10
       matrix:
         include:
-          - gate: approval-publication-staging
-            file: tests/approval-publication-observation.test.ts
-            case_name: AP-SIM-PUBLICATION-STAGING
-            seconds: 65
           - gate: approval-prereq-integrity
             file: tests/approval-prerequisite-errors.test.ts
             case_name: AP-SIM-PREREQ-INTEGRITY

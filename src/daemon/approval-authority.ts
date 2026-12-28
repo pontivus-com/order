@@ -1196,6 +1196,13 @@ export const computeSignoffPackage = async (
 > => {
   const validatedSource = await revalidateWorkItemSource(runtime, workItemId);
   const workItem = validatedSource.workItem;
+  try {
+    requireOrderDatabaseIntegrity(runtime.database);
+  } catch (error) {
+    throw Object.assign(new TypeError("persisted Approval authority integrity is unproved", { cause: error }), {
+      defect: true as const,
+    });
+  }
   if (!signoffOwnerIsAdmitted(workItem)) {
     throw new TypeError("WorkItem is not awaiting sign-off");
   }
