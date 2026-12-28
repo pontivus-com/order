@@ -2,13 +2,13 @@
 
 ## Readiness verdict
 
-**Historical advisory only — end-to-end Approval closure NOT READY for implementation sign-off.** The earlier nine repair gates establish their originally reviewed obligations, not the newly identified inability to classify and recover Approval prerequisites. The WorkItem DESIGN §7, canonical GW-FR-212/P6 §34.5 and prospective P7 §6 extend the assessment surface; they require independent review and fresh proof before human sign-off. No new native approval has been recorded.
+**NOT READY for native implementation sign-off.** The source assessment concerns `95a5f3eb6a6c0483863f6465447b914730eb4127`. The revised documents are prospective. They require independent review against their own exact revision. The historical repair authorization and results below apply only to that repair.
 
 This repository draft covers Order defect `work_3c02cce5-8623-4e50-8294-7357d69c2e2a` on `release/v0.6.0`, implementation baseline `89ef1ceab6ab246714aeb768c9a6b06d9fc52ec7` and the follow-up changes identified below. The operator authorized implementation outside native sign-off. No deployment or Pontivus AWB UAT was performed. Native R3 and Approval decisions remain unverified.
 
 ## Authority topology review
 
-The [work request](work-request.md) supplies the P2 outcome. The [R2 ledger](requirements.md) records the original GW-FR-207 R3-repair DELTA and the later GW-FR-212 Approval-interaction DELTA at their canonical P3 owner. The other referenced Workbench criteria and GW-DOC-WORK-LIFECYCLE retain their existing ownership. No local requirement competes with those owners. The [design](solution-design.md) applies GW-DOC-TECHNICAL-ARCHITECTURE and GW-DOC-CANONICAL-CONTRACTS §11.2 without a new P5 decision. Its S0–S8 sequence assigns admission to core, publication and settlement to the existing guarded daemon path, physical evidence to the shell and presentation to the browser. These boundaries support GW-P1-FCIS and GW-P1-CANONICAL-OWNERSHIP.
+The [work request](work-request.md) retains the P2 outcome. The [R2 ledger](requirements.md) identifies GW-FR-207 and GW-FR-212 as the existing deltas and traces additional unchanged Git, source, history and observation requirements. [DESIGN §7](solution-design.md) applies GW-DOC-TECHNICAL-ARCHITECTURE to existing core, shell, daemon and browser owners. No new P5 decision is proposed. Check the actual dependency direction and uniqueness of each decision against GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1 and GW-DOC-MINIMUM-CHANGE. In particular, verify P6 §§11, 18, 32 and 34.5 together across publication, Return, Git and HTTP errors.
 
 ## P1-P7 traceability review
 
@@ -28,7 +28,16 @@ The six `defect-v2` files occupy the expected paths under GW-DOC-WORK-ITEM-DOCUM
 
 ## Open decision/conflict ledger
 
-The original R3 repair introduced no new P2–P6 authority decision beyond the recorded proposal boundary. The later Approval failure required the bounded canonical GW-FR-212 presentation DELTA and typed P6 §34.5 prerequisite refusals, now specified by DESIGN §7; they are **not** covered by this historical readiness recommendation or its tests. The [research](research.md) identifies the Pontivus AWB incident separately. Its historical provider failure and Approval message remain unattributed until the exact installation API/decision/material evidence is collected. Independent review must reassess the new acceptance and P7 execution package.
+| [Research](research.md) evidence at the audited revision | Prospective disposition to review | Required evidence |
+|---|---|---|
+| R12 · publication proof and recovery | DESIGN §7.3, PLAN AP1/AP3 | B10–B11, A01–A03 |
+| R13–R15 · currentness, failure information and closure identity | DESIGN §7.4, AP2/AP3 | B10–B11, A04–A10 |
+| R16 · Git refresh, consent and readback | DESIGN §7.5, AP4 | B10–B11, A04–A06 |
+| R17–R18 · independent commands and retained causes | DESIGN §7.6, AP5/AP6 | B10–B11, A09–A11 |
+| R19 · uncertain outcome and episode selection | DESIGN §§7.6–7.7, AP7 | B11, A12–A13 |
+| Unattributed installation report | DESIGN §7.9, PLAN §6.4 | B12, A14 separately open |
+
+The proposed removals in DESIGN §7.8 need an independent check for both redundant ownership and lost safeguards. PLAN §6.5 still lacks authorized missing proof targets, fully bound criteria and a current executable task. AP8 requires the actual integrated diff. None of those checks is established by the original evidence below.
 
 ## Evidence
 
@@ -57,4 +66,4 @@ The first Proposal invocation exceeded its deadline and exited 124 at 20.08 seco
 
 ## Exact defective layer/return stage when not ready
 
-The freshness discrepancy belongs to P8 Approval implementation and verification. No upstream change in product intent, design or task scope follows from it. Human phase selection remains with the operator under GW-DOC-WORK-LIFECYCLE.
+The historical freshness discrepancy concerned P8. For the prospective correction, review R2 coverage, DESIGN §7 ownership and PLAN §6 scope and proof before native admission. An unresolved requirement belongs to R2, a competing semantic owner to DESIGN and an incomplete task or verification binding to PLAN. Implementation and installation evidence remain outstanding. The human selects any Return under GW-DOC-WORK-LIFECYCLE.

@@ -6,7 +6,7 @@
 
 In Pontivus AWB’s **K8s and Infra updates** WorkItem (`work_f815f6b2-ae39-4e85-b5c8-3bf5c4545001`), decision 6 accepted R3 and decision 7 returned from AWAITING_SIGNOFF to R3. The subsequent R3 Run `run_2925c2c9-e4fb-4e46-b071-b7b9aedb0d10` ended with `PROVIDER_FAILURE`.
 
-In Order, `src/daemon/approval-authority.ts:1168–1172` emits the Approval error when one current R3 root cannot resolve. `ui/src/ReadinessWorkspace.tsx:332–340` displays the Readiness message for a failed or blocked latest R3 Run without an admitted outcome.
+The [work request](work-request.md) dates the original Order symptom locations to `333fd8fb`. The installation observations above are historical. The follow-up below uses the committed Order sources only.
 
 ## Proven root cause
 
@@ -24,6 +24,21 @@ Source-level findings at verified commit `57a627ddfd4ec021b2d958aacc492074d398b6
 - **R10 — Inadmissible/insufficient behavior gate:** the previous documentation commit introduced `pontivus-order.toml [verification.r3-repair-behavior]`, which joins four complete test files. `AGENTS.md` §Engineering and targeted testing expressly prohibits joined regressions and grants no final-gate exception. Existing tests also lack V01–V12 behavior, and the signed proof target cannot be accepted merely because the gate id exists; test edits require exact current user authorization.
 - **R11 — P3 ownership contradiction:** Workbench §6.1/§20/`GW-FR-207` prohibit all cross-stage proposals while the lifecycle and P6 §11.2 authorize one qualified R3 correction.
 
+### Approval follow-up at `95a5f3eb6a6c0483863f6465447b914730eb4127`
+
+These are static source observations on `release/v0.6.0`. Conditional consequences describe reachable code branches, without a live reproduction or timing measurement. Paths below are relative to the repository root.
+
+| Evidence | Observed path and consequence |
+|---|---|
+| R12 · accepted publication | `src/daemon/stage-settlement.ts:973–982` commits the decision before awaiting effects. `src/daemon/proposal-publication.ts:932–981` handles both the receipt and durable requests. Package inspection at `src/daemon/approval-authority.ts:1193–1203` tests only for unsettled publication. It cannot say whether custody permits progress. First admission uses message comparisons at `proposal-publication.ts:217–224,275,396`. The staging checks in `src/shell/file-write.ts:243–320,367–435` include synchronization, removal and publication. |
+| R13 · authority and HTTP | `src/daemon/authority.ts:502–507,549–563,707–727` reduces a read exception to a failed byte match. A repaired output can therefore appear stale. `src/core/stage-admission.ts:1904–1934` returns null for both source mismatch and invalid artifact membership. Missing internal lookups at `src/shell/sqlite.ts:679,755` can match the public 404 regex at `src/daemon/server.ts:362–375`. An unmarked TypeError otherwise reaches 409. |
+| R14 · source and Save | `src/daemon/work-item-source.ts:467–476` throws an unmarked TypeError for a non-UNCHANGED plan. `src/daemon/source-observation.ts:394–509` separately produces source diagnostics. `src/daemon/runtime.ts:382–400` can refuse a pending Save before sign-off runs. This guard does not produce a Save settlement diagnostic. |
+| R15 · material and task proof | `src/daemon/approval-authority.ts:1215–1234,1283–1327,1030–1089` catches committed reads as absence and reads overlapping immutable blobs during preference selection, rematerialization, verification and PLAN parsing. `src/shell/repository.ts:44–61,170–194` distinguishes an empty tree lookup from a Git process failure, which can throw TypeError. `src/core/execution.ts:607–645,844–913` uses the same deterministic marker for PLAN errors and impossible correspondence. `observeSignoffPackageArtifacts` returns the semantic order from `src/core/governance.ts:474–511` and `src/core/canonical.ts:118–130`, which does not guarantee P6 §18 ID order. |
+| R16 · documentation Git | `ui/src/WorkItemWorkspace.tsx:406–423` refreshes lifecycle artifacts on observed adoption. Git status has a separate key and no interval in `ui/src/documentation-git.tsx:53–57`. An earlier invalidation can precede publication. The toolbar inherits every-Run readiness through `WorkItemWorkspace.tsx:964–997,2149–2153`. `src/shell/documentation-git.ts:390–413` accepts any failed deletion read as absence. `src/daemon/work-item-documentation.ts:141–195,206–231` recognizes verification failure by message prefix and can report failed readback as source settlement. |
+| R17 · Approval presentation | `ui/src/WorkItemWorkspace.tsx:384–440,731–738,1754–1762,2591–2594,2640` uses cached publication history for polling, the pending notice and hiding package data. Every Run and general workflow disablement affect sign-off. Approval history errors also enter prospective artifact proof at lines 2614–2634 and `ui/src/SignoffReview.tsx:293–305`. These queries have distinct owners. |
+| R18 · Return | `ui/src/WorkItemWorkspace.tsx:624–676,1011–1017,1920–1949` supplies retained signed history, gates Approval Return on source diagnostics and falls back to latest Run by stage. `ui/src/ActivityWorkspace.tsx:182–191,250–301` builds decision input again, vetoes convergence and compares error text. `src/core/stage-admission.ts:1141–1147,1190–1203` checks publication twice for Return. `src/daemon/stage-settlement.ts:722–772` permits persisted-source Return but supplies empty signed history before sign-off. A retained SIGNED_RETURN needs the Approval and any cited review at `stage-admission.ts:2284–2299`. See the retained entry in `tests/stage-recovery-capture.test.ts:86–95`. |
+| R19 · outcome and history | `ui/src/SignoffReview.tsx:257–264,319–327,487–499` treats pre-submit eligibility as settlement on error and a selected Approval as approved. Outside current Approval, `ui/src/useWorkItemObservation.ts:179–186` can default to an older signed Approval after a later unsigned Return. The actual transaction is in `src/daemon/approval-authority.ts:1494–1564`. |
+
 ## Producer→carrier→consumer path
 
 The affected existing chain is: exact R3 typed finding → explicit human input bound to that finding's event id (ordinary discussion remains null) → first eligible tuple → provider CREATED → exact draft-head review → nonproductive consent + one adoption intent → existing postimage writer → physical Run evidence → ADOPTED/ArtifactRef/repair receipt/conformance/dependencies/Run settlement → repaired-owner currentness → fresh R3 → independent human Advance → accepted R3 publication recovery → exact committed sign-off. `src/core/provider-contract.ts`, `src/daemon/stage-prompt.ts`, `src/daemon/run-history.ts`, `src/daemon/stage-feedback.ts`, `src/core/workflow-observation.ts` and `ui/src/WorkItemWorkspace.tsx` are material consumers, not replacement owners.
@@ -34,7 +49,7 @@ One human phase owner, one adoption intent and physical writer, real original-R3
 
 ## Governing authority
 
-GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID; GW-DOC-WORK-LIFECYCLE; GW-DOC-LIFECYCLE-CONTEXT; GW-DOC-TECHNICAL-ARCHITECTURE; GW-DOC-CANONICAL-CONTRACTS §§6, 11, 11.1, 11.2, 12, 18; GW-DOC-WORKBENCH-UX.
+GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID, GW-DOC-MINIMUM-CHANGE, GW-DOC-WORK-LIFECYCLE, GW-DOC-LIFECYCLE-CONTEXT, GW-DOC-TECHNICAL-ARCHITECTURE, GW-DOC-CANONICAL-CONTRACTS §§6, 11–14, 18, 32, 34.5, 38 and 40, GW-DOC-WORKBENCH-UX, GW-DOC-MARKDOWN-WORKBENCH and GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM.
 
 ## Unresolved facts
 
@@ -42,5 +57,5 @@ The observed decisions and Run history establish the sequence of events. They do
 
 ## Verdict
 
-At the investigated revision, R01–R11 called for coordinated corrections at the existing P3/P4/P6 owners and P7 forecast. No new P0/P1 rule, P2 product decision, lifecycle stage, ADR, publication engine or persisted evidence model was warranted. See the [implementation plan](implementation-plan.md) and [readiness assessment](readiness-review.md) for the subsequent changes and verification.
+R01–R11 describe the earlier revision. R12–R19 trace the remaining Approval concerns to the owners used by [DESIGN §7](solution-design.md). [PLAN §6](implementation-plan.md) distinguishes existing assertions from missing proof. The [readiness assessment](readiness-review.md) separates historical runs from current admission.
 
