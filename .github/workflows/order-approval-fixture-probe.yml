@@ -1,4 +1,4 @@
-name: TEMP Order remaining Approval boundary qualification
+name: TEMP Order signed Return current Start proof
 on:
   push:
     branches: [release/v0.6.0]
@@ -20,14 +20,6 @@ jobs:
             file: tests/approval-signoff-result.test.ts
             case_name: AP-SIM-UNSIGNED-HISTORY
             seconds: 130
-          - gate: approval-prereq-baseline
-            file: tests/approval-prerequisite-errors.test.ts
-            case_name: AP-SIM-PREREQ-BASELINE
-            seconds: 65
-          - gate: approval-publication-unknown
-            file: tests/approval-publication-observation.test.ts
-            case_name: AP-SIM-PUBLICATION-UNKNOWN
-            seconds: 65
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
