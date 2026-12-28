@@ -5,11 +5,12 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writ
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { selectProjectEffectiveMethod } from "../src/core/agent-instructions.ts";
+import { requireDurableCoordinatorOwnership } from "../src/daemon/approval-authority.ts";
 import { beginStageSave } from "../src/daemon/stage-save.ts";
 import { adoptArtifactProposal } from "../src/daemon/proposal-publication.ts";
 import { ArtifactRefSchema, RunEventSchema, RunSchema, WorkItemSchema, type RunEventPayload } from "../src/core/contracts.ts";
 import { renderWorkItemSourceMarkdown, stageTemplateForSchema } from "../src/core/work-item-source.ts";
-import { pauseCoordinatorScheduler, reconcileStageSave, recoverInterruptedRuns, stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
+import { reconcileStageSave, recoverInterruptedRuns, stopCoordinatorScheduler } from "../src/daemon/coordinator.ts";
 import { repairFixture } from "./stage-readiness-repair.test.ts";
 import { submitReadinessRepair } from "../src/daemon/stage-settlement.ts";
 import { recordInstructionBinding, toProjectMethod } from "../src/daemon/instruction-binding.ts";
@@ -17,9 +18,8 @@ import { createCoordinatorRuntime, type CoordinatorRuntime } from "../src/daemon
 import { startStageRun, recoverStageContinuation, submitRunInput, submitStageDecision } from "../src/daemon/stage.ts";
 import { readAgentInstructionsState, writeAgentInstructionsExpected } from "../src/shell/agent-instructions-config.ts";
 import { writeOrderConfig } from "../src/shell/config.ts";
-import { sha256, sha256Text } from "../src/shell/runtime.ts";
-import { initializeSchema, loadArtifact, loadArtifactDependencyEdgesForOwners, loadRun, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItemDecisions, storeArtifact, storeRun, storeRunEvent, storeWorkItem } from "../src/shell/sqlite.ts";
-
+import { sha256, sha256Text, statePaths } from "../src/shell/runtime.ts";
+import { openOrderDatabase, closeOrderDatabase, initializeSchema, loadArtifact, loadArtifactDependencyEdgesForOwners, loadRun, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItemDecisions, storeArtifact, storeRun, storeRunEvent, storeWorkItem } from "../src/shell/sqlite.ts";
 const workId = "work_00000000-0000-4000-8000-000000000001", runId = "run_00000000-0000-4000-8000-000000000001";
 const time = "2026-12-16T00:00:00.000Z", hash = `sha256:${"0".repeat(64)}`;
 const fixtures: { root: string; runtime: CoordinatorRuntime }[] = [];
@@ -124,27 +124,27 @@ test("R3-RP-SETTLEMENT", async () => {
   expect(loadRun(db,run.id).status).toBe("CANCELLED"); expect(loadWorkItem(db,item.id)).toMatchObject({stage:"R3",status:"ACTIVE"});
 }, 30_000);
 test("R3-RP-RECOVERY", async () => {
-  const f=await repairFixture(), {runtime,item,run,events}=f, db=runtime.database, root=item.repositoryRoot, id=item.id;
-  await submitRunInput(runtime,run.id,"Correct",f.finding.id); await runtime.stageTurnTasks.get(run.id); while(runtime.operatorMutations.has(id)) await Bun.sleep(1); pauseCoordinatorScheduler(runtime);
-  const c=f.commandFor(), path=join(root,c.target.repositoryPath); await expect(submitReadinessRepair(runtime,id,{...c,expectedDecisionSequence:0})).rejects.toThrow();
-  const interrupt="CREATE TEMP TRIGGER interrupt BEFORE INSERT ON workItemDecisions BEGIN SELECT RAISE(ABORT,'lost settlement'); END"; db.exec(interrupt);
-  await expect(submitReadinessRepair(runtime,id,c)).rejects.toThrow("lost settlement");
-  const pair=events().slice(c.expectedRunEventSequence), evidence=join(runtime.stateRoot,"evidence",run.id,"readiness-repair",c.proposalEventId,pair[0]!.id+".md");
-  expect(pair.map(e=>e.event.tag)).toEqual(["HUMAN_INPUT_RECEIVED","ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"]);
+  const f=await repairFixture(), {runtime:seed,item,run}=f, {stateRoot,environment,config}=seed, root=item.repositoryRoot, id=item.id;
+  await submitRunInput(seed,run.id,"Correct",f.finding.id); await seed.stageTurnTasks.get(run.id); while(seed.operatorMutations.has(id)) await Bun.sleep(1); await stopCoordinatorScheduler(seed);
+  seed.database.query("VACUUM INTO ?1").run(statePaths(stateRoot).database); let db=openOrderDatabase(stateRoot), runtime=createCoordinatorRuntime(db,stateRoot,environment,config); const events=()=>loadRunEvents(db,run.id);
+  try { const c=f.commandFor(), path=join(root,c.target.repositoryPath); await expect(submitReadinessRepair(runtime,id,{...c,expectedDecisionSequence:0})).rejects.toThrow();
+  const interrupt="CREATE TEMP TRIGGER interrupt BEFORE INSERT ON workItemDecisions BEGIN SELECT RAISE(ABORT,'lost settlement'); END"; db.exec(interrupt); await expect(submitReadinessRepair(runtime,id,c)).rejects.toThrow("lost settlement");
+  const pair=events().slice(c.expectedRunEventSequence), evidence=join(stateRoot,"evidence",run.id,"readiness-repair",c.proposalEventId,pair[0]!.id+".md"); expect(pair.map(e=>e.event.tag)).toEqual(["HUMAN_INPUT_RECEIVED","ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"]);
   writeFileSync(path,f.original); await recoverInterruptedRuns(runtime); expect(readFileSync(path,"utf8")).toBe(f.original);
   rmSync(evidence); await recoverInterruptedRuns(runtime); expect(readFileSync(path,"utf8")).toBe(f.markdown); db.exec("DROP TRIGGER interrupt");
   for(const file of [item.sourcePath,"scripts/check-output.sh"]){const p=join(root,file), before=readFileSync(p);writeFileSync(p,"drift");await recoverInterruptedRuns(runtime);expect(events().slice(-2)).toEqual(pair);writeFileSync(p,before);}
   rmSync(evidence); chmodSync(path,0o755); await recoverInterruptedRuns(runtime); expect(events().slice(-2)).toEqual(pair); chmodSync(path,0o644);
-  const inode=statSync(path).ino; db.exec(interrupt); await recoverInterruptedRuns(runtime); db.exec("DROP TRIGGER interrupt");
-  const retained=statSync(evidence); await recoverInterruptedRuns(runtime); expect(statSync(path).ino).toBe(inode); expect(statSync(evidence).ino).toBe(retained.ino); expect(statSync(evidence).mtimeMs).toBe(retained.mtimeMs);
+  const inode=statSync(path).ino; db.exec(interrupt); await recoverInterruptedRuns(runtime); const retained=statSync(evidence); await stopCoordinatorScheduler(runtime); await closeOrderDatabase(stateRoot,db);
+  db=openOrderDatabase(stateRoot); runtime=createCoordinatorRuntime(db,stateRoot,environment,config); requireDurableCoordinatorOwnership(runtime); expect(events().slice(-2)).toEqual(pair);
+  await recoverInterruptedRuns(runtime); expect(statSync(path).ino).toBe(inode); expect(statSync(evidence).ino).toBe(retained.ino); expect(statSync(evidence).mtimeMs).toBe(retained.mtimeMs);
   const receipt=loadWorkItemDecisions(db,id).at(-1)!, settled=events(); if(receipt.event.tag!=="READINESS_REPAIR_RECORDED") throw Error("repair missing");
+  expect(settled.slice(c.expectedRunEventSequence+2).map(e=>e.event.tag)).toEqual(["ARTIFACT_PROPOSAL_DISPOSITIONED","CONFORMANCE_PASSED"]); await recoverInterruptedRuns(runtime);
   expect(receipt.event).toMatchObject({justification:"  Preserve café\n  and its spacing.  \n",consentEventId:pair[0]!.id}); expect(await submitReadinessRepair(runtime,id,c)).toEqual(receipt);
   await expect(submitReadinessRepair(runtime,id,{...c,justification:"changed"})).rejects.toThrow(); expect(events()).toEqual(settled); expect(loadWorkItemDecisions(db,id)).toHaveLength(c.expectedDecisionSequence+1);
   const saved=f.markdown+"\nEdited.\n", pending=await beginStageSave(runtime,loadWorkItem(db,id),{tag:"ARTIFACT",artifactRefId:receipt.event.artifactRefId},sha256Text(f.markdown),sha256Text(saved));
   writeFileSync(path,saved); await reconcileStageSave(runtime,id,pending!.id); expect(events().at(-1)?.event).toEqual({tag:"STAGE_SAVE_COMPLETED",requestEventId:pending!.id});
-  const targetPath="docs/criterion.md", base=readFileSync(join(root,targetPath),"utf8"), content=base+"\nRevised criterion.\n";
-  f.replies.override=()=>[{tag:"ARTIFACT_PROPOSAL_CREATED",role:"GOVERNANCE",authorityLayer:"P2",targetPath,baseSha256:sha256Text(base),content,rationale:"Clarify",supersedesProposalEventId:null},{tag:"AGENT_MESSAGE_FINAL",text:"Review",evidence:[]}];
+  const targetPath="docs/criterion.md", base=readFileSync(join(root,targetPath),"utf8"), content=base+"\nRevised criterion.\n"; f.replies.override=()=>[{tag:"ARTIFACT_PROPOSAL_CREATED",role:"GOVERNANCE",authorityLayer:"P2",targetPath,baseSha256:sha256Text(base),content,rationale:"Clarify",supersedesProposalEventId:null},{tag:"AGENT_MESSAGE_FINAL",text:"Review",evidence:[]}];
   await submitStageDecision(runtime,id,{expectedStage:"R3",expectedApprovalId:null,expectedDecisionSequence:receipt.sequence,expectedSourceSha256:item.sourceSha256,expectedRunId:null,expectedRunEventSequence:0,decision:{tag:"RETURN",returnTo:"R2",reason:"Refine criterion"}});
-  const r2=loadRunsForWorkItem(db,id).findLast(r=>r.stage==="R2")!; await runtime.stageTurnTasks.get(r2.id); while(runtime.operatorMutations.has(id)) await Bun.sleep(1);
-  await adoptArtifactProposal(runtime,loadRunEvents(db,r2.id).find(e=>e.event.tag==="ARTIFACT_PROPOSAL_CREATED")!.id); expect(readFileSync(join(root,targetPath),"utf8")).toBe(content);
+  const r2=loadRunsForWorkItem(db,id).findLast(r=>r.stage==="R2")!; await runtime.stageTurnTasks.get(r2.id); while(runtime.operatorMutations.has(id)) await Bun.sleep(1); await adoptArtifactProposal(runtime,loadRunEvents(db,r2.id).find(e=>e.event.tag==="ARTIFACT_PROPOSAL_CREATED")!.id); expect(readFileSync(join(root,targetPath),"utf8")).toBe(content);
+  } finally { await stopCoordinatorScheduler(runtime); await closeOrderDatabase(stateRoot,db); }
 }, 30_000);

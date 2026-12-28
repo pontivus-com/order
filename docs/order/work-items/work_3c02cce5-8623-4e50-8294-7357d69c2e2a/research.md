@@ -42,5 +42,5 @@ The observed decisions and Run history establish the sequence of events. They do
 
 ## Verdict
 
-R01–R11 require coordinated corrections at the existing P3/P4/P6 owners and P7 forecast. The joined behavioral gate remains retired; the subsequent exact-identity P7 gate declarations and criterion bindings are proposed proof contracts, not executed tests. Independent P7 verification-design/feasibility assessment and native R3/human acceptance are pending; eight prospective tests still require separate test-edit authorization and later P8 execution evidence, not pre-signoff test passage. No new P0/P1 rule, P2 product decision, lifecycle stage, ADR, publication engine or persisted evidence model is warranted.
+At the investigated revision, R01–R11 called for coordinated corrections at the existing P3/P4/P6 owners and P7 forecast. No new P0/P1 rule, P2 product decision, lifecycle stage, ADR, publication engine or persisted evidence model was warranted. See the [implementation plan](implementation-plan.md) and [readiness assessment](readiness-review.md) for the subsequent changes and verification.
 

@@ -909,7 +909,13 @@ const currentApprovalMaterialSet = async (
     currentArtifactBytesMatch(workItem, closure.r3) ? closure.r3 : null,
   );
   if (currentState.staleStage !== null) return { material: [], staleStage: currentState.staleStage };
-  const current: ArtifactRef[] = [...expandLifecycleMaterialDependencies(runtime, currentState.context.artifacts)];
+  // An ordinary PLAN can still point at the pre-repair DESIGN. As at
+  // sign-off, prefer the live R3 selection over those historical edges.
+  // Approval freshness compares this projection against the signed bytes.
+  const selected = currentState.context.artifacts;
+  const current = [
+    ...expandLifecycleMaterialDependencies(runtime, selected, undefined, new Set(selected.map((ref) => ref.id))),
+  ];
 
   for (const artifact of signed) {
     if (

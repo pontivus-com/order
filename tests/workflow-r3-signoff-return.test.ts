@@ -7,11 +7,11 @@ import { execFileSync } from "node:child_process";
 import { repairFixture } from "./stage-readiness-repair.test.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { getDocumentationGitStatus, commitDocumentation, recoverInterruptedRuns, signoffPackageForWorkItem, computeSignoffPackage, listExecutionTasks } from "../src/daemon/coordinator.ts";
+import { startCoordinatorScheduler, getDocumentationGitStatus, commitDocumentation, recoverInterruptedRuns, signoffPackageForWorkItem, computeSignoffPackage, listExecutionTasks } from "../src/daemon/coordinator.ts";
 import { dependencyClosure, requireDurableCoordinatorOwnership, signOffWorkItem } from "../src/daemon/approval-authority.ts";
 import { startStageRun, submitRunInput, submitStageDecision } from "../src/daemon/stage.ts";
 import { submitReadinessRepair } from "../src/daemon/stage-settlement.ts";
-import { loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItemDecisions, loadArtifact } from "../src/shell/sqlite.ts";
+import { loadCandidateReviewEvents, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItemDecisions, loadArtifact } from "../src/shell/sqlite.ts";
 import { artifactHasCurrentStageConformance } from "../src/core/workflow-observation.ts";
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 type GitStatus = { headCommit: string; blockers: string[]; paths: { repositoryPath: string; workingTreeSha256: string | null }[] };
@@ -116,13 +116,11 @@ test("R3-RP-REVIEW", async () => {
   expect(artifactHasCurrentStageConformance(latest,runs,history,loadWorkItemDecisions(db,id),outputs,item.sourceSha256)).toBe(false);
 },35_000);
 test("R3-RP-APPROVAL",async()=>{
-  const f=await repairFixture(false,"DESIGN",true),{runtime,item}=f,db=runtime.database; await submitRunInput(runtime,f.run.id,"Correct",f.finding.id);
-  await runtime.stageTurnTasks.get(f.run.id); while(runtime.operatorMutations.has(item.id)) await Bun.sleep(1);
+  const f=await repairFixture(false,"DESIGN",true),{runtime,item}=f,db=runtime.database; await submitRunInput(runtime,f.run.id,"Correct",f.finding.id); await runtime.stageTurnTasks.get(f.run.id); while(runtime.operatorMutations.has(item.id)) await Bun.sleep(1);
   const {event}=await submitReadinessRepair(runtime,item.id,f.commandFor()); if(event.tag!=="READINESS_REPAIR_RECORDED") throw Error("missing DESIGN repair");
   f.replies.override=(turn,context)=>journeyReply(runtime,item,turn,context); const run=await startStageRun(runtime,item.id,{mode:"INTERACTIVE",expectedTerminalRunId:f.run.id});
   await runtime.stageTurnTasks.get(run.id); while(runtime.operatorMutations.has(item.id)) await Bun.sleep(1); await pendingApproval({f,run}); requireDurableCoordinatorOwnership(runtime);
-  const before=loadWorkItemDecisions(db,item.id),pending=await f.page.request.get(f.origin+"/api/work-items/"+item.id+"/signoff-package"); expect(pending.status()).toBe(409);
-  expect(await pending.text()).toContain("Accepted Readiness publication is pending");
+  const before=loadWorkItemDecisions(db,item.id),pending=await f.page.request.get(f.origin+"/api/work-items/"+item.id+"/signoff-package"); expect(pending.status()).toBe(409); expect(await pending.text()).toContain("Accepted Readiness publication is pending");
   await expect(signOffWorkItem(runtime,item.id,item.sourceSha256,"operator")).rejects.toThrow("pending"); expect(loadWorkItem(db,item.id).stage).toBe("AWAITING_SIGNOFF"); expect(loadWorkItemDecisions(db,item.id)).toEqual(before);
   const drift="scripts/additional.sh", git=["-C",item.repositoryRoot,"-c","core.hooksPath=/dev/null"]; writeFileSync(join(item.repositoryRoot,drift),"exit 1\n");
   execFileSync("git",[...git,"add",drift]); execFileSync("git",[...git,"commit","-qm","Additional verification","--",drift]);
@@ -131,12 +129,14 @@ test("R3-RP-APPROVAL",async()=>{
   await expect(signoffPackageForWorkItem(runtime,item.id)).rejects.toThrow("scripts/additional.sh"); await expect(signOffWorkItem(runtime,item.id,item.sourceSha256,"operator")).rejects.toThrow("scripts/additional.sh");
   execFileSync("git",[...git,"rm","-q",drift]); execFileSync("git",[...git,"commit","-qm","Restore reviewed materials"]);
   const pkg=await computeSignoffPackage(runtime,item.id); expect(pkg.conformedClosure.find(ref=>ref.role==="DESIGN")?.id).toBe(event.artifactRefId);
-  for (const ref of [pkg.plan.repositoryPath,pkg.r3.repositoryPath,item.sourcePath]) {
-    const path=join(item.repositoryRoot,ref), bytes=readFileSync(path); writeFileSync(path,Buffer.concat([bytes,Buffer.from("\nchanged")]));
+  for (const ref of [pkg.plan.repositoryPath,pkg.r3.repositoryPath,item.sourcePath]) { const path=join(item.repositoryRoot,ref), bytes=readFileSync(path); writeFileSync(path,Buffer.concat([bytes,Buffer.from("\nchanged")]));
     await expect(signOffWorkItem(runtime,item.id,pkg.packageHash,"operator")).rejects.toThrow(); writeFileSync(path,bytes);
   }
   expect(loadWorkItemDecisions(db,item.id)).toEqual(before); const signed=await signOffWorkItem(runtime,item.id,pkg.packageHash,"operator");
   expect(dependencyClosure(runtime,signed.r3ArtifactRefId)).toContain(signed.planArtifactRefId); expect(loadArtifact(db,signed.planArtifactRefId)).toMatchObject({role:"PLAN",sha256:pkg.conformedPlan.sha256,gitCommit:pkg.baselineCommit});
   expect(dependencyClosure(runtime,signed.r3ArtifactRefId).map(id=>loadArtifact(db,id))).toContainEqual(expect.objectContaining({role:"DESIGN",sha256:event.postimageSha256,gitCommit:pkg.baselineCommit}));
-  expect(loadWorkItem(db,item.id).stage).toBe("EXECUTION"); expect(await listExecutionTasks(runtime,item.id)).toMatchObject([{planTaskId:"uat-task",state:"TODO"}]); await expect(signOffWorkItem(runtime,item.id,pkg.packageHash,"operator")).rejects.toThrow();
+  expect(loadWorkItem(db,item.id).stage).toBe("EXECUTION"); const tasks=await listExecutionTasks(runtime,item.id); expect(tasks).toMatchObject([{approvalId:signed.id,planTaskId:"uat-task",state:"TODO"}]); await expect(signOffWorkItem(runtime,item.id,pkg.packageHash,"operator")).rejects.toThrow();
+  await startCoordinatorScheduler(runtime); await pwExpect.poll(()=>loadWorkItem(db,item.id).stage,{timeout:30_000}).toBe("COMPLETE");
+  expect(loadCandidateReviewEvents(db,signed.id).map(e=>e.event.tag)).toEqual(expect.arrayContaining(["OPENED","VERIFIED"]));
+  expect(await listExecutionTasks(runtime,item.id)).toMatchObject([{id:tasks[0]!.id,approvalId:signed.id,planTaskId:"uat-task",state:"CANDIDATE_DONE"}]);
 },35_000);

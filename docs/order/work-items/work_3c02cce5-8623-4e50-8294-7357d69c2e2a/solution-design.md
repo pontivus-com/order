@@ -1,7 +1,7 @@
 <!-- Order template: defect-design-v2; authority: GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-TECHNICAL-ARCHITECTURE-V2 -->
 # Solution design — R3 Readiness repair and Approval closure
 
-**Status:** Current corrective DESIGN for this WorkItem; implementation and sign-off not yet verified. Canonical P3: GW-DOC-WORK-LIFECYCLE and GW-DOC-WORKBENCH-UX. Canonical P4: GW-DOC-TECHNICAL-ARCHITECTURE. Canonical P6: GW-DOC-CANONICAL-CONTRACTS §§6, 11–12, 18. Requirements and investigation are in the same WorkItem directory. This file is the only current WorkItem solution design.
+**Authority.** This WorkItem design applies GW-DOC-WORK-LIFECYCLE and GW-DOC-WORKBENCH-UX at P3, GW-DOC-TECHNICAL-ARCHITECTURE at P4 and GW-DOC-CANONICAL-CONTRACTS §§6, 11–12, 18 at P6. Requirements and investigation are in the same WorkItem directory.
 
 ## 1. Architectural decision
 
@@ -90,8 +90,8 @@ Tests must obey GW-DOC-VALIDATION-STANDARD §6.1 size/literal-oracle rules, with
 
 ## 6. Functional Pyramid and approval
 
-P0/P1: one human authority owner, one proposal writer, one artifact and conformance meaning. P2: unchanged product intent. P3: targeted DELTA to GW-FR-207; other P3 REFERENCE dispositions. P4: core pure/daemon orchestrated/shell effects/UI presentation. P5: no new ADR. P6: exact §11.2 consent and one durable adoption intent. P7: one canonical implementation-plan.md and one cohesive signed task. P8: exact behavioral oracles, actual checks, independent review and final human sign-off, not a green typecheck by assertion.
+The design preserves P2 intent and P0/P1 human authority and ownership. It implements the sole P3 DELTA to GW-FR-207 through P4 core admission, daemon orchestration, shell effects and UI presentation. No new P5 ADR is needed. P6 §11.2 binds consent to one durable adoption intent.
 
 **Design scope:** the existing request/input, guarded publication, justification recovery, persisted material closure and R3 epoch owners apply across projects. The Pontivus AWB example in `research.md` introduces no project-specific runtime dependency.
 
-**Readiness gate:** the retired joined gate is replaced by nine exact-name `r3-rp-*` targets and six criterion bindings under the sole P7 PLAN. Before native R3 sign-off, independently assess their specified oracles, test-file feasibility, authority and bounded execution plan. Actual test authorship, non-skipped gate results and measured runtime belong to authorized P8 execution after sign-off. Eight prospective tests remain unauthored and no gate was executed. If acceptance genuinely requires observed P8 evidence before sign-off, only the separately operator-authorized bounded realization of `GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID` §3 applies. No claimed V01–V12 PASS follows from a gate declaration. No execution, test edits, R3 PASS, human advance or Approval is implied.
+The [P7 plan](implementation-plan.md) allocates V01–V12 to one task. The [readiness assessment](readiness-review.md) distinguishes implementation evidence from human readiness and Approval under GW-DOC-WORK-LIFECYCLE.

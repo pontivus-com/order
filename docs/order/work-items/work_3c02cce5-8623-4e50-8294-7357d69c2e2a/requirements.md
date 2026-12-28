@@ -40,4 +40,4 @@ Change existing P3 proposal exception, P4 interaction consequences, P6 contracts
 
 ## Open product/authority questions
 
-**No new product/authority question.** The sole P3 DELTA is GW-FR-207. Nine individually named gates replace the retired joined gate. Eight prospective tests still require authorization and authorship. Before native sign-off, independently assess the specified oracles, test-file feasibility, verification budget and reviewer sufficiency. Test authorship, actual non-skipped runs and measured runtime belong to separately authorized P8 work.
+**No new product or authority question.** The [implementation plan](implementation-plan.md#3-verification-ownership-and-limits) binds the acceptance obligations to individual tests. The [readiness assessment](readiness-review.md) records evidence and remaining gaps.
