@@ -938,28 +938,11 @@ export const currentHumanStageRun = (
   runs: readonly Run[],
   events: readonly RunEvent[],
   decisions: readonly WorkItemDecision[],
-): Run | null => {
-  const current = latestCurrentStageRun(
+): Run | null =>
+  latestCurrentStageRun(
     workItem,
     runs.filter((run) => stageRunBelongsToHumanDecision(run, events, decisions)),
   );
-  // A settled repair supersedes its producer without changing the human
-  // selection epoch. Keep it as retry history, never fall back to an older Run.
-  if (current?.stage === "R3" && current.status === "CANCELLED") {
-    const receipt = decisions.findLast((entry) => entry.workItemId === workItem.id);
-    if (
-      receipt?.event.tag === "READINESS_REPAIR_RECORDED" &&
-      events.some(
-        (entry) =>
-          entry.runId === current.id &&
-          entry.event.tag === "CONFORMANCE_PASSED" &&
-          entry.event.repairReceiptEventId === receipt.id,
-      )
-    )
-      return null;
-  }
-  return current;
-};
 
 /** One canonical decision input across current Workbench consumers. The same
  * current Run, event stream, artifact identity and reached set determine
@@ -1017,11 +1000,24 @@ export const stageDecisionInputForCurrent = (
 };
 
 const owningStageRun = (input: StageDecisionInput): boolean => {
-  if (input.run === null)
+  if (input.run === null) {
+    if (input.runs.some((run) => run.workItemId === input.workItem.id && activeLifecycleRun(run))) return false;
+    const current = currentHumanStageRun(input.workItem, input.runs, input.events, input.decisions ?? []);
+    if (current === null) return true;
+    // A settled repair leaves a retry predecessor but no live review to bind.
+    const receipt = input.decisions?.findLast((entry) => entry.workItemId === input.workItem.id);
     return (
-      currentHumanStageRun(input.workItem, input.runs, input.events, input.decisions ?? []) === null &&
-      !input.runs.some((run) => run.workItemId === input.workItem.id && activeLifecycleRun(run))
+      current.stage === "R3" &&
+      current.status === "CANCELLED" &&
+      receipt?.event.tag === "READINESS_REPAIR_RECORDED" &&
+      input.events.some(
+        (entry) =>
+          entry.runId === current.id &&
+          entry.event.tag === "CONFORMANCE_PASSED" &&
+          entry.event.repairReceiptEventId === receipt.id,
+      )
     );
+  }
   if (input.run.role !== "STAGE" || input.run.workItemId !== input.workItem.id) return false;
   const stage = input.workItem.stage === "AWAITING_SIGNOFF" ? "R3" : input.workItem.stage;
   return (
