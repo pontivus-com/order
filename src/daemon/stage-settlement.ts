@@ -591,7 +591,7 @@ export const validateReadinessEdits = async (
     ? new TextEncoder().encode(planEdit.content)
     : readWorkingTreeFile(item.repositoryRoot, plan.repositoryPath);
   if (sha256(planBytes) !== plan.sha256) throw new TypeError("plan changed during review");
-  const block = await validateTaskDefinitions(
+  await validateTaskDefinitions(
     item,
     manifest,
     [...contexts.get(plan.id)!.artifacts, plan],
@@ -604,7 +604,7 @@ export const validateReadinessEdits = async (
     requireScopeEvidence(
       contexts.get(plan.id)!.source,
       proposal,
-      block.tasks.map((task) => task.id),
+      undefined,
       new Map(edits.map((edit) => [edit.owner, decoder.decode(bases.get(edit.artifactRefId)!)])),
     );
   }
@@ -919,7 +919,7 @@ export const submitStageDecisionUnlocked = async (
               gitCommit: null,
             };
       const context = await prepareOutputContext(runtime, workItem, "PLAN", output, content);
-      const block = await validateTaskDefinitions(
+      await validateTaskDefinitions(
         workItem,
         await loadValidatedProjectManifest(workItem.repositoryRoot),
         context.artifacts,
@@ -927,12 +927,7 @@ export const submitStageDecisionUnlocked = async (
         [],
         "REVIEW",
       );
-      if (reviewedProposal)
-        requireScopeEvidence(
-          context.source,
-          reviewedProposal,
-          block.tasks.map((task) => task.id),
-        );
+      if (reviewedProposal) requireScopeEvidence(context.source, reviewedProposal);
     }
   }
   const input = stageDecisionInputForCurrent(
@@ -950,17 +945,12 @@ export const submitStageDecisionUnlocked = async (
   const reviewedContext =
     reviewedR3 && (await prepareOutputContext(runtime, workItem, "R3", reviewedR3, reviewedPostimage ?? undefined));
   if (reviewedContext && isDeliverySchema(workItem.schemaId)) {
-    const block = await validateDeliveryPlan(
+    await validateDeliveryPlan(
       workItem,
       reviewedContext.artifacts,
       await loadValidatedProjectManifest(workItem.repositoryRoot),
     );
-    if (reviewedProposal)
-      requireScopeEvidence(
-        reviewedContext.source,
-        reviewedProposal,
-        block.tasks.map((task) => task.id),
-      );
+    if (reviewedProposal) requireScopeEvidence(reviewedContext.source, reviewedProposal);
   }
   if (run !== null) await stopActiveProvider(runtime, run.id);
   if (!stageReturnEffectsDrained(runtime, runs, events, run?.id ?? ""))

@@ -9,7 +9,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startCoordinatorScheduler, getDocumentationGitStatus, commitDocumentation, recoverInterruptedRuns, signoffPackageForWorkItem, computeSignoffPackage, listExecutionTasks } from "../src/daemon/coordinator.ts";
 import { dependencyClosure, requireDurableCoordinatorOwnership, signOffWorkItem } from "../src/daemon/approval-authority.ts";
-import { submitRunInput, submitStageDecision } from "../src/daemon/stage.ts";
+import { startStageRun, submitRunInput, submitStageDecision } from "../src/daemon/stage.ts";
 import { submitReadinessRepair } from "../src/daemon/stage-settlement.ts";
 import { loadCandidateReviewEvents, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItemDecisions, loadArtifact } from "../src/shell/sqlite.ts";
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -92,19 +92,24 @@ test("WORKBENCH-READINESS retains accepted findings across a same-artifact faile
 test("R3-RP-REVIEW", async () => {
   const f=await repairFixture(), {runtime,item}=f, db=runtime.database, id=item.id;
   const reviews=()=>loadRunsForWorkItem(db,id).filter(r=>r.stage==="R3"), epoch=loadWorkItemDecisions(db,id).at(-1)!;
-  f.replies.count=0;
+  f.replies.count=-1; // Return FINDINGS with an empty list, including on format repair.
   const command=f.commandFor(), receipt=await submitReadinessRepair(runtime,id,command);
-  await pwExpect.poll(()=>reviews().length,{timeout:10_000}).toBe(2);
-  const run=reviews().at(-1)!, events=()=>loadRunEvents(db,run.id);
+  await pwExpect.poll(()=>reviews()[1]?.status,{timeout:10_000}).toBe("FAILED");
+  const failed=reviews()[1]!, first=loadRunEvents(db,failed.id)[0]?.event;
+  expect(first).toMatchObject({tag:"STAGE_STARTED",humanDecisionId:epoch.id,reassessmentReceiptId:receipt.id});
+  expect(first).not.toHaveProperty("continuedFromRunId");
+  f.replies.count=0;
+  const run=await startStageRun(runtime,id,{mode:"INTERACTIVE",expectedTerminalRunId:failed.id});
+  const events=()=>loadRunEvents(db,run.id);
   await pwExpect.poll(()=>events().at(-1)?.event.tag).toBe("AGENT_MESSAGE_FINAL");
-  expect(events()[0]?.event).toMatchObject({tag:"STAGE_STARTED",humanDecisionId:epoch.id,reassessmentReceiptId:receipt.id});
-  expect(events()[0]?.event).not.toHaveProperty("continuedFromRunId");
+  expect(loadWorkItemDecisions(db,id).filter(d=>d.event.tag==="READINESS_REPAIR_RECORDED")).toEqual([receipt]);
+  for(const target of f.targets) expect(readFileSync(target.path,"utf8")).toBe(target.original+"\nCorrections for 4 findings.\n");
   expect(events().find(e=>e.event.tag==="ARTIFACT_PROPOSAL_CREATED")?.event).toMatchObject({assessment:{result:"CLEAR",edits:[]}});
   expect(await submitReadinessRepair(runtime,id,command)).toEqual(receipt);
   expect(loadWorkItem(db,id)).toMatchObject({stage:"R3",status:"ACTIVE"});
   f.replies.count=2; await submitRunInput(runtime,run.id,"Add two findings",null); await runtime.stageTurnTasks.get(run.id);
   expect(events().findLast(e=>e.event.tag==="ARTIFACT_PROPOSAL_CREATED")?.event).toMatchObject({assessment:{result:"FINDINGS"}});
-  expect(reviews()).toHaveLength(2); expect(loadWorkItem(db,id).stage).toBe("R3");
+  expect(reviews()).toHaveLength(3); expect(loadWorkItem(db,id).stage).toBe("R3");
   expect(f.events().some(e=>e.event.tag==="READINESS_FINDINGS_ACCEPTED")).toBe(true);
 },35_000);
 test("R3-RP-APPROVAL",async()=>{

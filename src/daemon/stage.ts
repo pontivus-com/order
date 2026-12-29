@@ -29,7 +29,7 @@ import {
   type WorkItemId,
 } from "../core/contracts.ts";
 import { isPreSignoffStage, type PreSignoffStage, permanentAuthorityProposalIsAdmitted } from "../core/governance.ts";
-import { transitionWorkItem } from "../core/lifecycle.ts";
+import { stageRank, transitionWorkItem } from "../core/lifecycle.ts";
 import type { RunEventPayloadJsonSchemaOptions } from "../core/provider-contract";
 import {
   latestHumanStageDecision,
@@ -229,18 +229,17 @@ const persistAndReactStageBatch = async (
     const edits = [...p.assessment.edits];
     for (const b of bases) {
       if (edits.some((e) => e.owner === b.owner)) continue;
-      const order = ["R1", "R2", "DESIGN", "PLAN"];
       if (
         !refresh.has(b.artifactRefId) &&
         !p.registration &&
-        !edits.some((e) => order.indexOf(e.owner) < order.indexOf(b.owner))
+        !edits.some((e) => stageRank(e.owner) < stageRank(b.owner))
       )
         continue;
       const content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
         readWorkingTreeFile(currentWorkItem.repositoryRoot, b.targetPath),
       );
       edits.push({ ...b, content, revalidate: true });
-      edits.sort((a, b) => order.indexOf(a.owner) - order.indexOf(b.owner));
+      edits.sort((a, b) => stageRank(a.owner) - stageRank(b.owner));
     }
     return RunEventPayloadSchema.parse({ ...p, assessment: { ...p.assessment, edits } });
   });
@@ -266,15 +265,16 @@ const persistAndReactStageBatch = async (
       continue;
     }
     const { source } = await revalidateWorkItemSource(runtime, currentWorkItem.id);
-    let plan: Uint8Array | undefined;
+    let taskIds: string[] | undefined;
     if (event.tag === "ARTIFACT_PROPOSAL_CREATED" && event.role === "PLAN")
-      plan = new TextEncoder().encode(event.content);
-    if (event.tag === "HUMAN_INPUT_REQUESTED" && typeof event.scopeEvidence?.question === "object") {
+      parseSignedTaskBlockFromPlan(new TextEncoder().encode(event.content));
+    if (event.tag === "HUMAN_INPUT_REQUESTED" && event.scopeEvidence?.question) {
       const current = currentLifecycleOutput(currentWorkItem.id, "PLAN", artifacts);
       if (!current) throw new TypeError("scope prerequisite requires the current PLAN");
-      plan = await readArtifactBytes(runtime.stateRoot, currentWorkItem.repositoryRoot, current);
+      const plan = await readArtifactBytes(runtime.stateRoot, currentWorkItem.repositoryRoot, current);
+      taskIds = parseSignedTaskBlockFromPlan(plan).tasks.map((task) => task.id);
     }
-    requireScopeEvidence(source, event, plan && parseSignedTaskBlockFromPlan(plan).tasks.map((task) => task.id));
+    requireScopeEvidence(source, event, taskIds);
   }
   const completion = payloads.find(
     (payload): payload is Extract<RunEventPayload, { tag: "STAGE_COMPLETED" }> => payload.tag === "STAGE_COMPLETED",

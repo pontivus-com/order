@@ -46,12 +46,9 @@ import {
   stageRank,
 } from "./lifecycle.ts";
 import { conformanceEventMatchesRepair } from "./governance.ts";
+import { markdownSections, pinnedMarkdownBlocks } from "./markdown-blocks.ts";
 import { providerTagsForRole } from "./provider-contract.ts";
-import {
-  allowedR1CompletionsForSchema,
-  prospectiveR1CompletionsForSchema,
-  requireSourceScope,
-} from "./work-item-source.ts";
+import { allowedR1CompletionsForSchema, prospectiveR1CompletionsForSchema } from "./work-item-source.ts";
 
 export type { UpstreamReturnStage } from "./contracts.ts";
 
@@ -1543,58 +1540,60 @@ export const durableDecisionCompletionIsAdmitted = (
   // cannot discharge the answer.
   return linkedStart !== undefined && rationale.runId === run.id && rationale.sequence > linkedStart.sequence;
 };
-// The reviewer judges the meaning of each source range. Admission proves
-// that its declared effects, tasks and corrections agree with that judgment.
+
+// Match by title only when unambiguous. Position comes from the parsed
+// heading, since the same cited text can occur in unrelated sections.
+const uniqueSections = (text: string) => {
+  const headings = pinnedMarkdownBlocks(text).filter((b) => b.type === "ATXHeading2" || b.type === "SetextHeading2");
+  const sections = new Map<string, { from: number; to: number } | null>();
+  markdownSections(text).forEach(({ title, body }, i) => {
+    const heading = headings[i]!;
+    sections.set(title, sections.has(title) ? null : { from: heading.from, to: heading.to + body.length });
+  });
+  return sections;
+};
+
 export const requireScopeEvidence = (
-  source: Pick<WorkItemSourceSnapshot, "sha256" | "bodyMarkdown" | "metadata">,
+  source: Pick<WorkItemSourceSnapshot, "sha256">,
   event: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" | "HUMAN_INPUT_REQUESTED" }>,
   planTaskIds: readonly string[] = [],
   bases: ReadonlyMap<string, string> = new Map(),
 ): void => {
   const evidence = event.scopeEvidence;
-  if (!evidence) throw new TypeError("missing scope evidence");
-  requireSourceScope(source, evidence);
-  const { question, outcomes, tasks, deviations } = evidence;
+  if (!evidence || evidence.sourceSha256 !== source.sha256)
+    throw new TypeError("scope evidence must identify the current Work request");
+  const { question, deviations } = evidence;
   const proposal = event.tag === "ARTIFACT_PROPOSAL_CREATED" ? event : null;
-  if ((question === undefined) !== (proposal !== null))
-    throw new TypeError("scope question must identify the requested input");
-  for (const { owner, start, end } of deviations) {
+  if (
+    question &&
+    (proposal || !question.taskId.trim() || planTaskIds.filter((id) => id === question.taskId).length !== 1)
+  )
+    throw new TypeError("scope prerequisite must name one current PLAN task on an input request");
+  for (const owner of new Set(deviations.map((d) => d.owner))) {
     const base = bases.get(owner);
     const edit = proposal?.assessment?.edits.find((member) => member.owner === owner);
     if (
       proposal?.role !== "R3" ||
       proposal.assessment?.result !== "FINDINGS" ||
       base === undefined ||
-      start >= end ||
-      end > base.length ||
-      !base.slice(start, end).trim() ||
       !edit ||
       edit.revalidate ||
       edit.content === base
     )
       throw new TypeError("scope deviation requires the cited owner and a changed replacement");
+    const before = uniqueSections(base);
+    const after = uniqueSections(edit.content);
+    for (const { start, end } of deviations.filter((d) => d.owner === owner)) {
+      if (start < 0 || start >= end || end > base.length || !base.slice(start, end).trim())
+        throw new TypeError("scope deviation requires a nonblank range in its exact base");
+      for (const [title, section] of before) {
+        if (!section || start < section.from || end > section.to) continue;
+        const current = after.get(title);
+        if (current && base.slice(section.from, section.to) === edit.content.slice(current.from, current.to))
+          throw new TypeError("scope correction leaves the cited section unchanged");
+      }
+    }
   }
-  if (proposal?.role !== "PLAN" && proposal?.role !== "R3" && typeof question !== "object") {
-    if (tasks.length) throw new TypeError("scope may not bind tasks on this turn");
-    return;
-  }
-  const bindings = new Map(planTaskIds.map((id) => [id, new Set<number>()]));
-  if (bindings.size !== planTaskIds.length) throw new TypeError("scope requires unique PLAN task ids");
-  const covered = new Set<number>();
-  for (const { taskId, outcome } of tasks) {
-    const indices = bindings.get(taskId);
-    if (!indices || indices.has(outcome) || !outcomes[outcome]?.delegated)
-      throw new TypeError("scope task binding requires a unique current task and delegated outcome");
-    indices.add(outcome);
-    covered.add(outcome);
-  }
-  if (
-    [...bindings.values()].some((indices) => !indices.size) ||
-    outcomes.some((o, i) => o.delegated && !covered.has(i))
-  )
-    throw new TypeError("scope must bind every PLAN task and every delegated outcome");
-  if (typeof question === "object" && !bindings.has(question.taskId))
-    throw new TypeError("scope prerequisite must name an authorized current PLAN task");
 };
 
 export const validateStageProviderTurn = (

@@ -220,16 +220,17 @@ const projectRunEventPayloadJsonSchema = (
     }
     return null;
   };
-  const scopeSchema = (schema: unknown, question: boolean) => {
-    if (!isJsonSchemaObject(schema) || !schema.properties) throw new TypeError("missing canonical scope evidence");
+  const scopeSchema = (schema: unknown, stage: WorkStage | "INPUT") => {
+    if (!isJsonSchemaObject(schema) || !isJsonSchemaObject(schema.properties?.deviations))
+      throw new TypeError("missing canonical scope evidence");
     const fields = schema.properties;
     return {
       ...schema,
-      required: [...(schema.required ?? []), ...(question ? ["question"] : [])],
       properties: {
         ...fields,
         sourceSha256: constField(fields.sourceSha256, options.scopeSourceSha256!, "scope source"),
-        question: question ? fields.question : false,
+        deviations: stage === "R3" ? fields.deviations : { ...schema.properties.deviations, maxItems: 0 },
+        question: stage === "INPUT" ? fields.question : false,
       },
     };
   };
@@ -280,7 +281,7 @@ const projectRunEventPayloadJsonSchema = (
           ...properties,
           scopeEvidence:
             options.scopeSourceSha256 && tuple.role === options.stageCompletion?.stage
-              ? scopeSchema(properties.scopeEvidence, false)
+              ? scopeSchema(properties.scopeEvidence, options.stageCompletion.stage)
               : false,
           registration: false,
           registrationRequest: tuple.role === "R2" || tuple.role === "R3" ? properties.registrationRequest : false,
@@ -502,7 +503,7 @@ const projectRunEventPayloadJsonSchema = (
     if (tag === "HUMAN_INPUT_REQUESTED") {
       const scoped = options.scopeSourceSha256 && options.stageCompletion?.stage === "R3";
       if (scoped) required.add("scopeEvidence");
-      projectedProperties.scopeEvidence = scoped ? scopeSchema(properties.scopeEvidence, true) : false;
+      projectedProperties.scopeEvidence = scoped ? scopeSchema(properties.scopeEvidence, "INPUT") : false;
     }
     if ((tag === "REVIEW_PASSED" || tag === "REVIEW_FAILED") && options.qaFindingIds !== undefined) {
       const existing = properties.qaAssessments;
@@ -626,7 +627,8 @@ export const runEventPayloadSchemaForTags = (
         scoped
           ? !value.scopeEvidence ||
             value.scopeEvidence.sourceSha256 !== options.scopeSourceSha256 ||
-            (value.scopeEvidence.question !== undefined) !== input
+            (!input && value.scopeEvidence.question !== undefined) ||
+            (value.scopeEvidence.deviations.length > 0 && (input || value.assessment?.result !== "FINDINGS"))
           : value.scopeEvidence !== undefined
       )
         ctx.addIssue({ code: "custom", message: "scope evidence must bind the current source and turn" });

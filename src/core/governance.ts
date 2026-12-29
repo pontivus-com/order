@@ -20,13 +20,14 @@ import {
   type Run,
   type RunEventPayload,
   type Sha256,
+  type WorkItem,
   type WorkItemDecision,
   type WorkItemId,
   WorkItemIdSchema,
   type WorkStage,
 } from "./contracts.ts";
 import { stageOrder } from "./lifecycle.ts";
-import { declaredRequirementKeys, projectRequirementOwners } from "./work-item-source.ts";
+import { declaredRequirementKeys, projectRequirementOwners, stageTemplateForSchema } from "./work-item-source.ts";
 
 export type PreSignoffStage = Extract<WorkStage, "R1" | "R2" | "DESIGN" | "PLAN" | "R3">;
 
@@ -379,20 +380,62 @@ export const requireProjectP3AuthorityRefs = (
   }
 };
 
-/** Validate reviewed bindings against the selected authority before adding
- * keys. The shell supplies hashes of the resulting source bytes. */
 const isRequirementSource = (source: string) =>
   source.endsWith("/requirements.md") && WorkItemIdSchema.safeParse(source.split("/").at(-2)).success;
-export const unregisteredRequirements = (
-  authority: ResolvedProjectAuthority,
-  source: RepositoryPath,
-  content: string,
+const isRegistrationKey = (key: string) => key.length > 0 && !/\s/.test(key) && !key.startsWith("WF-FR-");
+
+// Candidates for review only. The reviewer establishes applicability, including
+// whether a local declaration is intended for reuse by this WorkItem.
+export const requirementGaps = (
+  schemaId: WorkItem["schemaId"],
+  stage: "R2" | "R3",
+  requirements: string | undefined,
+  sources: ReadonlyMap<RepositoryPath, { content: string; sha256: Sha256 }>,
+  refs: ProjectManifest["refs"],
 ) => {
-  if (!isRequirementSource(source)) return [];
-  const keys = new Map(authority.authorityRefs);
-  return declaredRequirementKeys(content, true).filter((key) => keys.get(key) !== source);
+  const template = stageTemplateForSchema(schemaId, "R2");
+  const initial = requirements === undefined || requirements === template;
+  if (initial && stage === "R3") return { error: "R3 requires a populated R2 document" };
+  let owners: Set<AuthorityRef>;
+  try {
+    owners = new Set(initial ? [] : projectRequirementOwners(requirements));
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return { error: error.message };
+  }
+  const gaps = [];
+  const sourceErrors = [];
+  for (const [source, { content, sha256 }] of sources) {
+    if (!source.endsWith(".md")) continue;
+    let declarations: readonly string[];
+    try {
+      declarations = declaredRequirementKeys(content, isRequirementSource(source));
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+      sourceErrors.push({ source, sourceSha256: sha256, error: error.message });
+      continue;
+    }
+    const keys = new Map<string, number>();
+    for (const key of declarations) if (isRegistrationKey(key)) keys.set(key, (keys.get(key) ?? 0) + 1);
+    const candidates = [];
+    for (const [key, count] of keys) {
+      const owner = Object.hasOwn(refs, key) ? refs[key] : undefined;
+      if (owner === source && owners.has(key) && count === 1) continue;
+      candidates.push({
+        key,
+        missingRow: !owners.has(key),
+        missingBinding: owner === undefined,
+        ...(owner && owner !== source ? { boundElsewhere: owner } : {}),
+        ...(count > 1 ? { duplicate: true } : {}),
+      });
+    }
+    if (candidates.length) gaps.push({ source, sourceSha256: sha256, candidates });
+  }
+  return { gaps, sourceErrors };
 };
 
+/** Validate reviewed bindings against the selected authority before adding
+ * keys. The shell supplies hashes of the resulting source bytes. */
 export const requireEligibleRegistration = (
   authority: ResolvedProjectAuthority,
   additions: Registration["additions"],
@@ -424,8 +467,7 @@ export const requireEligibleRegistration = (
     for (const [key, source] of existing) if (source === requirementsPath) requireDeclaration(key, source);
   const seen = new Set<string>();
   for (const { key, source, sourceSha256 } of additions) {
-    if (seen.has(key) || !key || /\s/.test(key) || key.startsWith("WF-FR-"))
-      throw new TypeError("Invalid or duplicate registration key: " + key);
+    if (seen.has(key) || !isRegistrationKey(key)) throw new TypeError("Invalid or duplicate registration key: " + key);
     seen.add(key);
     if (existing.has(key) && existing.get(key) !== source) throw new TypeError("Registration would remap " + key);
     if (source !== requirementsPath && !owners.has(key)) throw new TypeError("R2 does not reference " + key);

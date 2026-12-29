@@ -22,7 +22,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { canonicalJson } from "../src/core/canonical.ts";
+import { canonicalJson, classifyStageInput } from "../src/core/canonical.ts";
 import {
   type ArtifactRef,
   type EvidenceRef,
@@ -510,6 +510,31 @@ const eventRow = z.object({
   baselineCommit: z.string(),
 });
 const decodeEvent = (value: string) => z.record(z.string(), z.unknown()).parse(JSON.parse(value));
+// Admit the exact retired shape before dropping its redundant scope index.
+// The current RunEvent schema still owns every surviving field.
+const retiredRange = z.strictObject({ start: z.number().int().nonnegative(), end: z.number().int().positive() });
+const retiredScope = z.strictObject({
+  sourceSha256: Sha256Schema,
+  outcomes: z.array(retiredRange.extend({ delegated: z.boolean() })),
+  exclusions: z.array(retiredRange),
+  tasks: z.array(z.strictObject({ taskId: z.string().min(1), outcome: z.number().int().nonnegative() })),
+  deviations: z.array(z.unknown()),
+  question: z.union([z.enum(["CLARIFICATION", "DECISION"]), z.strictObject({ taskId: z.string().min(1) })]).optional(),
+});
+const convertScope = (event: Record<string, unknown>) => {
+  const { sourceSha256, deviations, question, outcomes, exclusions, tasks } = retiredScope.parse(event.scopeEvidence);
+  const input = event.tag === "HUMAN_INPUT_REQUESTED";
+  if (
+    input !== (question !== undefined) ||
+    (input && deviations.length) ||
+    [...outcomes, ...exclusions].some(({ start, end }) => start >= end) ||
+    tasks.some(({ outcome }) => !outcomes[outcome]?.delegated) ||
+    (typeof question === "object" && !tasks.some(({ taskId }) => taskId === question.taskId))
+  )
+    refuse("Inconsistent predecessor scope evidence");
+  const scopeEvidence = { sourceSha256, deviations, ...(typeof question === "object" ? { question } : {}) };
+  return RunEventPayloadSchema.parse({ ...event, scopeEvidence });
+};
 const retainHistory = async (
   db: Database,
   id: WorkItemId,
@@ -560,6 +585,31 @@ const retainHistory = async (
       inert.add(String(e.proposalEventId));
   }
   const keep = (runId: RunId, key: string, bytes: Uint8Array, ext = "json") => preserve(stored, runId, key, bytes, ext);
+  const revisions = new Map<string, { before: Sha256; after: Sha256 }>();
+  const changed = new Set<string>();
+  for (const row of history) {
+    const e = row.event;
+    if (
+      (e.tag !== "HUMAN_INPUT_REQUESTED" && e.tag !== "ARTIFACT_PROPOSAL_CREATED") ||
+      e.scopeEvidence === undefined ||
+      RunEventPayloadSchema.safeParse(e).success
+    )
+      continue;
+    if (inert.has(row.id)) refuse(id + ": ambiguous predecessor proposal");
+    const current = convertScope(e);
+    if (current.tag === "ARTIFACT_PROPOSAL_CREATED") {
+      const prior = current.supersedesProposalEventId;
+      if (prior && (prior === row.id || inert.has(prior) || events.get(prior)?.event.tag !== current.tag))
+        refuse(id + ": broken proposal lineage");
+      revisions.set(row.id, {
+        before: sha256(encode(canonicalJson(e))),
+        after: sha256(encode(canonicalJson(current))),
+      });
+    }
+    keep(row.runId, row.id, encode(row.eventJson));
+    db.run("UPDATE runEvents SET eventJson=? WHERE id=?", [canonicalJson(current), row.id]);
+    changed.add(row.id);
+  }
   const receipts = new Set<unknown>();
   if (userVersion(db) >= 7) {
     for (const row of db
@@ -592,7 +642,34 @@ const retainHistory = async (
       }
       if (event.tag !== "READINESS_REPAIR_RECORDED") continue;
       receipts.add(event.proposalEventId);
-      if (parsed.success) continue;
+      if (parsed.success && parsed.data.tag === "READINESS_REPAIR_RECORDED") {
+        const receipt = parsed.data;
+        const revision = revisions.get(receipt.proposalEventId);
+        if (!revision) continue;
+        // Rebind only an already proved consent/receipt pair in the staged
+        // copy. The recovery set retains all three original records.
+        const consent = events.get(receipt.consentEventId);
+        if (
+          consent?.event.tag !== "READINESS_FINDINGS_ACCEPTED" ||
+          consent.event.proposalEventId !== receipt.proposalEventId ||
+          changed.has(consent.id) ||
+          consent.event.revisionSha256 !== revision.before ||
+          receipt.revisionSha256 !== revision.before
+        )
+          return refuse(id + ": unproved predecessor revision");
+        keep(consent.runId, consent.id, encode(consent.eventJson));
+        keep(consent.runId, key, encode(eventJson));
+        db.run("UPDATE runEvents SET eventJson=? WHERE id=?", [
+          canonicalJson({ ...consent.event, revisionSha256: revision.after }),
+          consent.id,
+        ]);
+        db.run("UPDATE workItemDecisions SET eventJson=? WHERE id=?", [
+          canonicalJson({ ...receipt, revisionSha256: revision.after }),
+          key,
+        ]);
+        changed.add(consent.id);
+        continue;
+      }
       const consent = events.get(String(event.consentEventId));
       const proposal = events.get(String(event.proposalEventId));
       const artifact = loadArtifact(db, ArtifactRefIdSchema.parse(event.artifactRefId));
@@ -642,6 +719,9 @@ const retainHistory = async (
   }
   for (const row of history) {
     const e = row.event;
+    if (changed.has(row.id)) continue;
+    if (e.tag === "READINESS_FINDINGS_ACCEPTED" && revisions.has(String(e.proposalEventId)))
+      refuse(id + ": unmatched predecessor consent");
     if (
       e.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
       !closed.has(e.proposalEventId) &&
@@ -670,6 +750,7 @@ const retainHistory = async (
       row.id,
     ]);
   }
+  return changed;
 };
 
 type Member = {
@@ -817,6 +898,7 @@ const stagedDatabase = async (
         "SELECT w.id,w.projectId,w.repositoryRoot,w.concernIdsJson,s.schemaId,s.sourcePath,s.sourceSha256 FROM workItems w LEFT JOIN workItemSources s ON w.id=s.workItemId ORDER BY w.id",
       )
       .all();
+    const converted = new Map<string, Set<string>>();
     for (const input of inputs) {
       const row = z
         .object({
@@ -847,7 +929,7 @@ const stagedDatabase = async (
       }
       if (m.before !== m.after)
         db.run("UPDATE workItemSources SET schemaId=?,sourceSha256=? WHERE workItemId=?", [m.schemaId, m.after, m.id]);
-      await retainHistory(db, m.id, m.root, evidenceRoot, original, stored);
+      converted.set(m.id, await retainHistory(db, m.id, m.root, evidenceRoot, original, stored));
     }
     if (convertExternal) convertExternalStages(db, stored, convertExternal);
     if (version >= 3) {
@@ -858,6 +940,25 @@ const stagedDatabase = async (
         for (const approval of loadApprovalsForWorkItem(db, item.id)) loadTaskStatesForApproval(db, approval.id);
         const runs = loadRunsForWorkItem(db, item.id);
         const events = runs.flatMap((run) => loadRunEvents(db, run.id));
+        const changed = converted.get(item.id);
+        if (changed?.size) {
+          for (const row of events) {
+            if (row.event.tag !== "HUMAN_INPUT_RECEIVED" || !row.event.requestEventId) continue;
+            const run = runs.find((r) => r.id === row.runId);
+            if (run?.role === "STAGE" && run.stage === "R3" && !classifyStageInput(run, row, events))
+              refuse(item.id + ": unproved input link");
+          }
+          for (const { id, event } of decisions) {
+            if (event.tag !== "READINESS_REPAIR_RECORDED" || !changed.has(event.proposalEventId)) continue;
+            const proved = new Set(
+              events.flatMap(({ event: proof }) =>
+                proof.tag === "CONFORMANCE_PASSED" && proof.repairReceiptEventId === id ? [proof.stage] : [],
+              ),
+            );
+            if (event.members.some((member) => !proved.has(member.owner)))
+              refuse(item.id + ": missing converted repair proof");
+          }
+        }
         for (const { runId, event } of events) {
           if (event.tag !== "CONFORMANCE_PASSED" || event.repairReceiptEventId == null) continue;
           const receipt = decisions.find((d) => d.id === event.repairReceiptEventId);
@@ -866,7 +967,8 @@ const stagedDatabase = async (
           const proposal = events.find((e) => e.id === proposalEventId);
           const run = runs.find((r) => r.id === runId);
           const artifact = loadArtifact(db, event.outputArtifactRefIds[0]!);
-          if (!proposal || !run || !repairReceiptHistory(receipt, artifact, run, events))
+          const proof = run && repairReceiptHistory(receipt, artifact, run, events);
+          if (!proposal || !proof || sha256(encode(proof.target.content)) !== artifact.sha256)
             return refuse(item.id + ": unproved repair history");
           for (const ref of event.evidence)
             if (sha256(original(join(evidenceRoot, proposal.runId, ref.relativePath))) !== ref.sha256)

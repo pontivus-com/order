@@ -978,16 +978,19 @@ const readinessEdit = z.strictObject({
   content: ProposalContentSchema,
 });
 export type ReadinessEdit = z.infer<typeof readinessEdit>;
-const scopeRange = z.strictObject({ start: z.number().int().nonnegative(), end: z.number().int().positive() });
 const scopeEvidence = z.strictObject({
   sourceSha256: Sha256Schema,
-  outcomes: z.array(scopeRange.extend({ delegated: z.boolean() })).readonly(),
-  exclusions: z.array(scopeRange).readonly(),
-  tasks: z.array(z.strictObject({ taskId: z.string().min(1), outcome: z.number().int().nonnegative() })).readonly(),
-  deviations: z.array(scopeRange.extend({ owner: editOwner })).readonly(),
-  question: z.union([z.enum(["CLARIFICATION", "DECISION"]), z.strictObject({ taskId: z.string().min(1) })]).optional(),
+  deviations: z
+    .array(
+      z.strictObject({
+        owner: editOwner,
+        start: z.number().int().nonnegative(),
+        end: z.number().int().positive(),
+      }),
+    )
+    .readonly(),
+  question: z.strictObject({ taskId: z.string().regex(/\S/) }).optional(),
 });
-export type ScopeEvidence = z.infer<typeof scopeEvidence>;
 export const readinessAssessmentSchema = z.strictObject({
   result: z.enum(["CLEAR", "FINDINGS"]),
   edits: z.array(readinessEdit).max(4).readonly(),

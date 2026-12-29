@@ -8,7 +8,6 @@ import {
   type ProjectManifest,
   type RepositoryPath,
   RepositoryPathSchema,
-  type ScopeEvidence,
   type Sha256,
   type StageCompletion,
   type WorkItem,
@@ -586,46 +585,6 @@ const requiredTemplateSections = (template: string): readonly string[] =>
     .split("\n")
     .filter((line) => line.startsWith("## "))
     .map((line) => line.slice(3));
-
-export const scopeSections = (source: Pick<WorkItemSourceSnapshot, "metadata" | "bodyMarkdown">) => {
-  const id = source.metadata.schemaId;
-  if (!isDeliverySchema(id)) throw new TypeError("scope requires a Change or Defect source");
-  const sections = markdownSections(source.bodyMarkdown);
-  const read = (heading: string) => {
-    const matches = sections.filter((s) => s.title === heading);
-    if (matches.length !== 1) throw new TypeError(`scope requires one ${heading} section`);
-    return matches[0]!.body.trim();
-  };
-  return workItemKindForSchema(id) === "CHANGE"
-    ? { outcome: read("Requested outcome"), exclusions: read("Constraints/non-goals") }
-    : { outcome: read("Expected behavior"), exclusions: read("Behavior that must remain unchanged") };
-};
-
-export const requireSourceScope = (
-  source: Pick<WorkItemSourceSnapshot, "sha256" | "metadata" | "bodyMarkdown">,
-  evidence: ScopeEvidence,
-) => {
-  if (source.sha256 !== evidence.sourceSha256) throw new TypeError("scope references a different Work request");
-  const { outcome, exclusions } = scopeSections(source);
-  if (!outcome && evidence.question !== "CLARIFICATION") throw new TypeError("missing requested outcome");
-  const covers = (text: string, ranges: ScopeEvidence["exclusions"]) => {
-    let offset = 0;
-    for (const { start, end } of ranges) {
-      if (
-        start < offset ||
-        start >= end ||
-        end > text.length ||
-        text.slice(offset, start).trim() ||
-        !text.slice(start, end).trim()
-      )
-        return false;
-      offset = end;
-    }
-    return !text.slice(offset).trim();
-  };
-  if (!covers(outcome, evidence.outcomes) || !covers(exclusions, evidence.exclusions))
-    throw new TypeError("scope must cover the exact requested outcome and exclusions in source order");
-};
 
 type AuthorityDisposition = "REFERENCE" | "DELTA" | "LOCAL";
 type AuthorityDispositionRow = readonly [

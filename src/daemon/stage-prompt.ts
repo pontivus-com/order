@@ -1,5 +1,6 @@
 import { clearFindingsText } from "../core/markdown-blocks.ts";
-import { isDeliverySchema, scopeSections, stageRequiresScopeEvidence } from "../core/work-item-source.ts";
+import { currentLifecycleOutput } from "../core/stage-admission.ts";
+import { isDeliverySchema, stageRequiresScopeEvidence } from "../core/work-item-source.ts";
 import { renderInstructionMethod } from "../core/agent-instructions.ts";
 import { canonicalJson } from "../core/canonical.ts";
 import {
@@ -13,7 +14,7 @@ import {
   type WorkItem,
 } from "../core/contracts.ts";
 import { readArtifactBytes } from "../shell/authority-bytes.ts";
-import { unregisteredRequirements, type PreSignoffStage } from "../core/governance.ts";
+import { requirementGaps, type PreSignoffStage } from "../core/governance.ts";
 import {
   prospectiveR1CompletionsForSchema,
   stageTemplateForSchema,
@@ -40,25 +41,7 @@ export const stagePrompt = async (
   draftHeadEventId: RunEventId | null = null,
 ): Promise<string> => {
   const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
-  const scope = stageRequiresScopeEvidence(workItem.schemaId, stage) ? scopeSections(context.source) : null;
-  const unbound = [];
-  if (isDeliverySchema(workItem.schemaId) && (stage === "R2" || stage === "R3")) {
-    for (const artifact of context.artifacts) {
-      if (
-        artifact.authorityLayer !== "P3" ||
-        artifact.orderSource ||
-        !artifact.repositoryPath.endsWith("/requirements.md")
-      )
-        continue;
-      const bytes = await readArtifactBytes(stateRoot, workItem.repositoryRoot, artifact);
-      const keys = unregisteredRequirements(
-        context.authority,
-        artifact.repositoryPath,
-        new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-      );
-      if (keys.length) unbound.push({ source: artifact.repositoryPath, sourceSha256: artifact.sha256, keys });
-    }
-  }
+  const scope = stageRequiresScopeEvidence(workItem.schemaId, stage);
   const expectedOutputPath = workItemDocumentPath(manifest.workItems.root, workItem.id, stage);
   // Current output material can be unchanged from an earlier adoption.
   // Render exact bound bytes as well as changed drafts; IDs alone cannot
@@ -68,6 +51,24 @@ export const stagePrompt = async (
       [...currentStageDrafts, ...completionArtifacts].map((artifact) => [artifact.id, artifact] as const),
     ).values(),
   ];
+  let comparison = "";
+  if (scope && (stage === "R2" || stage === "R3")) {
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    const read = async (artifact: ArtifactRef) =>
+      decoder.decode(await readArtifactBytes(stateRoot, workItem.repositoryRoot, artifact));
+    const r2 = currentLifecycleOutput(workItem.id, "R2", stage === "R2" ? reviewArtifacts : context.artifacts);
+    const sources = new Map<ArtifactRef["repositoryPath"], { content: string; sha256: ArtifactRef["sha256"] }>();
+    for (const artifact of context.artifacts) {
+      if (artifact.authorityLayer === "P3" && !artifact.orderSource)
+        sources.set(artifact.repositoryPath, { content: await read(artifact), sha256: artifact.sha256 });
+    }
+    const result = requirementGaps(workItem.schemaId, stage, r2 ? await read(r2) : undefined, sources, manifest.refs);
+    comparison = [
+      "Review selected P3 declarations for applicability independently of [refs] and R2. Correct a malformed ledger first. Candidates are not findings. Ignore generic headings, unrelated obligations and private LOCAL rows.",
+      canonicalJson(result),
+      "For each applicable owner, supply any missing REFERENCE or DELTA row. For a missing binding only, explain the exact declaration and project reuse, then include registrationRequest: [{key,source,sourceSha256}] on the proposal using the resulting P3 source hash. Resolve duplicates or conflicting owners before publication. Never supply TOML, registration or revalidation edits.",
+    ].join("\n");
+  }
   const completionBindings = completionArtifacts.map((artifact) => ({
     id: artifact.id,
     repositoryPath: artifact.repositoryPath,
@@ -112,15 +113,9 @@ export const stagePrompt = async (
       "Only each precedence list is semantic same-layer precedence; remaining source ordering is deterministic processing order only.",
       canonicalJson(context.authority),
     ].join("\n"),
-    isDeliverySchema(workItem.schemaId) && (stage === "R2" || stage === "R3")
-      ? "Compare the request and the actual selected P3 sources against R2 independently of [refs]. Include one structured REFERENCE or DELTA row per applicable owner. Do not promote private LOCAL rows, unrelated obligations or prose aliases. For a missing project binding, state the exact declaration, key, path and reuse rationale in the review and supply registrationRequest: [{key,source,sourceSha256}] on the lifecycle proposal using the exact resulting selected P3 source hash. Never supply TOML, registration or revalidation edits."
-      : "",
+    comparison,
     isDeliverySchema(workItem.schemaId) && ["DESIGN", "PLAN", "R3"].includes(stage)
       ? "Trace each applicable R2 owner by exact key in the DESIGN authority header and relevant text. For a PLAN with no delegated work, check its authority header and text. For delivery, header mentions cannot replace bindings in the responsible tasks. Use acceptanceRefs and criterionProofs for acceptance obligations and authorityRefs for governing inputs. Check only existing or proposed outputs."
-      : "",
-    unbound.length
-      ? "Review these unbound ledger declarations individually for applicability. A missing binding alone is not a finding. Include applicable omissions even when the consuming ledger omits them. " +
-        canonicalJson(unbound)
       : "",
     !scope && (stage === "R1" || stage === "R2")
       ? `Canonical WorkItem source Markdown:\n${context.source.markdown}`
@@ -201,14 +196,10 @@ export const stagePrompt = async (
     stage === "R3" ? `\n\n${stageDecisionText.R3}` : "",
     scope
       ? [
-          "\nFor each lifecycle proposal supply scopeEvidence. Assess the original request independently of inherited requirements, draft tasks and previous replies.",
-          `Use zero-based half-open UTF-16 offsets within trimmed source sections. Cover the entire requested outcome or expected behavior [0,${scope.outcome.length}) and exclusions or behavior that must remain unchanged [0,${scope.exclusions.length}). Empty sections use [].`,
-          "Split mixed outcomes in order. Mark delegated true only for separately requested deliverables or effects. Reviewing a procedure does not delegate its execution. For ambiguous intent ask for clarification.",
-          "In PLAN and R3 bind each resulting taskId to its delegated outcome index (zero-based) and cover all delegated outcomes. Otherwise tasks: [].",
+          "\nSupply scopeEvidence on each lifecycle proposal with sourceSha256 from the current Work request and deviations: []. Omit question from proposals.",
           stage === "R3"
-            ? "For scope deviations cite the first divergent passage by owner and UTF-16 offsets within its exact base. Supply the corrected documents in FINDINGS. For HUMAN_INPUT_REQUESTED also supply scopeEvidence with question: CLARIFICATION for unclear intent or DECISION for a non-execution dependency, both with empty tasks. For execution prerequisites use question: {taskId} and bind all current PLAN tasks. Never request prerequisites for an unauthorized task."
-            : "",
-          "Use deviations: [] where none. Omit question from proposals.",
+            ? "For FINDINGS with existing scope conflicts populate deviations with each first divergent passage {owner,start,end} in its exact base (zero-based half-open UTF-16). Never invent a range for an omission. HUMAN_INPUT_REQUESTED also requires scopeEvidence with the same hash and empty deviations. Include scopeEvidence.question: {taskId} only for a prerequisite of a requested effect delegated to that exact current PLAN task."
+            : "Compare the request and exclusions with each proposed effect. For Defect include expected behavior and behavior to preserve. In the rationale account for each requested output and trace each actual task to the effect requested. Ask only when intent is ambiguous.",
         ]
           .filter(Boolean)
           .join("\n")
@@ -234,13 +225,11 @@ export const stageDecisionText: Record<PreSignoffStage, string> = {
     "Resolve technical architecture/decisions/contracts within higher authority. Prove every design decision traces to accepted functional authority; do not change product intent.",
   PLAN: "Define the minimum work requested. Preserve procedural instructions without delegating the activities they describe unless the request includes performing them. Trace each delivery task to resolved requirement and design authority.",
   R3: [
-    "Start a fresh assessment. Quote the controlling request in your verdict or reply. Distinguish the requested action from actions described in supplied material. Recheck previous findings against that request before carrying them forward. A task in a draft or a prior request for permissions cannot authorize execution.",
-    "1. Scope. Identify the requested output, permitted effects and exclusions. Trace every objective, path, command and decision through R1, R2, DESIGN and PLAN. Describing an operation does not authorize performing it. Evaluate mixed requests obligation by obligation. Never infer intent from terminology, filenames, project identity, examples or task count.",
-    "2. Coverage. Cite the request and first divergent passage for each unsupported action. Correct its origin and every affected downstream reference, task, check and finding together. Preserve valid procedure steps, prerequisites and stop conditions. Never request access or configuration to enable an out-of-scope action. Check for omitted obligations independently of declared keys.",
-    "3. Proof. For review or correction of this package, check completeness, consistency, feasibility, ordering, expected results, failure handling and verification instructions. For requested delivery, including a separate documentation artifact, verify the actual target, allowed changes and each task's observable proof. Delegate only the requested delivery.",
-    "4. Timing. Separate decisions due before delegation, checks before each action and observations after it. A missing verification procedure is a current defect. Never demand or claim future results during authoring. Activities merely documented require no execution permissions, operation bindings or results.",
+    "1. Scope. Start fresh from the current Work request. Quote it in your verdict or reply. Identify requested outputs, permitted effects and exclusions, including expected behavior and behavior to preserve for Defect. Recheck earlier findings. A draft task or earlier conversation cannot authorize execution.",
+    "2. Coverage. Trace each output through R1, R2, DESIGN and PLAN even if all references resolve. In the authority review cite the requested effect behind each task, path, command and decision. Correct omissions and unsupported effects from their origin through every affected document. Verify each correction against the combined replacement, including moved or repeated passages and shared targets. An unrelated edit cannot resolve a finding.",
+    "3. Proof. For a procedure check feasibility, sequence, prerequisites, expected results, failure handling and verification instructions. For separately requested delivery, including a document, check the target and allowed changes. In mixed work apply each check only where due. Report missing checks now. Never request future results or permission to perform a step merely described, even as a decision.",
     "Use ordinary Markdown prose. Answer explanations in chat. Never emit completion or outcome. Ask about scope only when the governing intent is ambiguous. If it changes, report the boundary and stop.",
-    "If any finding needs configuration beyond reviewed [refs] additions, evidence due now or an outstanding external decision, emit HUMAN_INPUT_REQUESTED with the exact prerequisites and an AGENT_MESSAGE_FINAL listing all findings. Omit ARTIFACT_PROPOSAL_CREATED entirely. Never offer placeholder edits that only record a gap or defer work.",
+    "Only for a missing fact, evidence or governing choice needed now, emit HUMAN_INPUT_REQUESTED. Explain what it blocks and cite the governing requirement for a decision. Include an AGENT_MESSAGE_FINAL listing all findings. Omit ARTIFACT_PROPOSAL_CREATED entirely. Correct a draft that conflicts with clear intent instead of asking for permission.",
     "Only for a complete assessment emit one OPEN R3 proposal plus a final message. Include the entire review in content. Put every finding and proposed correction under ## Findings immediately after the verdict. Keep supporting evidence separate.",
     "FINDINGS requires assessment.edits (empty only for registration alone) with full replacement content for every affected editBases tuple, once per document in R1, R2, DESIGN, PLAN order. Remove superseded edits.",
     `Only at zero findings use CLEAR, edits: [] and Findings text: ${clearFindingsText}`,
