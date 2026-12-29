@@ -92,7 +92,7 @@ Change the delivery pins, R2 and R3 proposal and settlement data, receipt link, 
 
 ### Before signing
 
-Before signing, bind GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION as an acceptance criterion and verify that the selected proof for GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW covers the [addendum behaviors](solution-design-addendum.md#behavioral-checks). Registration, scope and evidence-timing proof remain pending. Verify checkpoint support on the signing baseline with `WF-J01 source-backed browser journey reaches verified completion` in `tests/workflow-browser-journey.test.ts`. Confirm the builder requests the signed gate, the coordinator records its result and the same Run and session continue under GW-DOC-CANONICAL-CONTRACTS §37.6. Resolve the final scope and gate inputs against that baseline.
+Before signing, verify the [addendum behaviors](solution-design-addendum.md#behavioral-checks) using the five named checks below. The workflow tests script external reviewer replies. They establish what Order supplies, accepts and persists. Assess independent reviewer judgment separately against the live example. Verify checkpoint support on the signing baseline with `WF-J01 source-backed browser journey reaches verified completion` in `tests/workflow-browser-journey.test.ts`. Confirm the builder requests the signed gate, the coordinator records its result and the same Run and session continue under GW-DOC-CANONICAL-CONTRACTS §37.6. Resolve the final scope and gate inputs against that baseline.
 
 ### Behavioral tests alongside implementation
 
@@ -100,6 +100,11 @@ Seven Readiness checks share `repairFixture` in `tests/stage-readiness-repair.te
 
 | Step | Check | Behavior to verify |
 |---|---|---|
+| A1–A4 | `R3-DOCUMENT-REVIEW` · `tests/readiness-scope.test.ts` | Correct an unauthorized deletion task into a procedure with no delegated work. Preserve the source on both turns, reassess once and remain in R3 without approval. |
+| A1–A2 | `R3-DELIVERY-BOUNDARY` · `tests/readiness-scope.test.ts` | Admit a complete executable task. Reject an empty delivery, a missing gate and a missing criterion proof. |
+| A2–A4 | `R3-MIXED-SCOPE` · `tests/readiness-scope.test.ts` | Supply the full mixed request to the first review. Retain the procedure and its future checks. Delegate only report creation, with its own proof and no execution during review. |
+| A2–A4 | `R3-REGISTRATION` · `tests/readiness-registration.test.ts` | Compare ordinary R2 and repaired R3 outputs. Bind only the reviewed key, retain unchanged content and confirm exact resulting manifest dependencies. |
+| A3–A4 | `R3-REGISTRATION-RECOVERY` · `tests/readiness-registration.test.ts` | Refuse stale consent before writes. Interrupt settlement after publication, retry twice and prove one binding, one receipt and no duplicate manifest replacement. |
 | 1 | `r3-rp-input` · `tests/stage-command-input.test.ts` | Update the LC-P04 schema fixture. Preserve open chat, exact question binding and refusal of stale answers. |
 | 2–3 | `r3-rp-proposal`, `r3-rp-consent` | V3–V4. Replace the complete revision after chat in step 2. In step 3 accept exactly the displayed set without justification and reject stale versions. |
 | 3 | `r3-rp-settlement`, `r3-rp-recovery` · `tests/stage-publication-recovery.test.ts` | V4–V5. Apply all four findings across shared and distinct targets. Interrupt between writes, retry repeatedly, verify one receipt, preserve unrelated bytes and refuse foreign edits. |
@@ -119,6 +124,7 @@ Recheck failures at the affected boundary. Verify the exact integrated candidate
     "objective": "Deliver CR1–CR8 in one candidate with reviewed R2 and R3 registration, complete displayed-set acceptance, independent reassessment, Markdown conversation and separate conversion of existing WorkItems.",
     "dependsOn": [],
     "scope": [
+      "tests/readiness-scope.test.ts", "tests/readiness-registration.test.ts",
       "src/daemon/registration.ts", "src/shell/registration.ts",
       "scripts/convert-work-items.ts", "src/installer.ts", "src/core/authority-selection.ts",
       "src/daemon/run-evidence.ts",
@@ -150,6 +156,7 @@ Recheck failures at the affected boundary. Verify the exact integrated candidate
     ],
     "exclusions": [],
     "changeSurface": [
+      "tests/readiness-scope.test.ts", "tests/readiness-registration.test.ts",
       "src/daemon/registration.ts", "src/shell/registration.ts",
       "scripts/convert-work-items.ts", "src/installer.ts", "src/core/authority-selection.ts",
       "src/daemon/run-evidence.ts",
@@ -180,12 +187,14 @@ Recheck failures at the affected boundary. Verify the exact integrated candidate
       "tests/workflow-r3-signoff-return.test.ts", "tests/workflow-r3-repair-review.test.ts", "tests/workflow-browser-journey.test.ts", "tests/convert-work-items.test.ts"
     ],
     "acceptanceRefs": [
+      "GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION",
       "GW-FR-068-LIVE-SAFE-MARKDOWN-PREVIEW", "GW-FR-221-READINESS-REVIEW-HIERARCHY",
       "GW-FR-242-DIALOGUE-REPLY-CONTEXT", "GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY",
       "GW-FR-001-GOVERNED-LIFECYCLE", "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW",
       "GW-FR-011-VERSIONED-AUTHORING-SCHEMAS", "GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY"
     ],
-    "gateIds": ["dependency-lock","typecheck","build","r3-rp-input","r3-rp-proposal","r3-rp-consent","r3-rp-settlement","r3-rp-recovery","r3-rp-review","r3-rp-approval","r3-rp-readiness-ui","r3-conversion"],
+    "gateIds": ["dependency-lock","typecheck","build","r3-rp-input","r3-rp-proposal","r3-rp-consent","r3-rp-settlement","r3-rp-recovery","r3-rp-review","r3-rp-approval","r3-rp-readiness-ui","r3-conversion",
+      "r3-document-review","r3-delivery-boundary","r3-mixed-scope","r3-registration","r3-registration-recovery"],
     "operationIds": [],
     "criterionProofs": [
       {"acceptanceRef":"GW-FR-068-LIVE-SAFE-MARKDOWN-PREVIEW","targets":[{"kind":"GATE","id":"r3-rp-readiness-ui"}]},
@@ -193,7 +202,8 @@ Recheck failures at the affected boundary. Verify the exact integrated candidate
       {"acceptanceRef":"GW-FR-242-DIALOGUE-REPLY-CONTEXT","targets":[{"kind":"GATE","id":"r3-rp-input"},{"kind":"GATE","id":"r3-rp-proposal"}]},
       {"acceptanceRef":"GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY","targets":[{"kind":"GATE","id":"r3-rp-consent"},{"kind":"GATE","id":"r3-rp-settlement"},{"kind":"GATE","id":"r3-rp-recovery"}]},
       {"acceptanceRef":"GW-FR-001-GOVERNED-LIFECYCLE","targets":[{"kind":"GATE","id":"r3-rp-review"},{"kind":"GATE","id":"r3-rp-approval"}]},
-      {"acceptanceRef":"GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW","targets":[{"kind":"GATE","id":"r3-rp-proposal"},{"kind":"GATE","id":"r3-rp-review"}]},
+      {"acceptanceRef":"GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION","targets":[{"kind":"GATE","id":"r3-registration"},{"kind":"GATE","id":"r3-registration-recovery"}]},
+      {"acceptanceRef":"GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW","targets":[{"kind":"GATE","id":"r3-rp-proposal"},{"kind":"GATE","id":"r3-rp-review"},{"kind":"GATE","id":"r3-document-review"},{"kind":"GATE","id":"r3-delivery-boundary"},{"kind":"GATE","id":"r3-mixed-scope"}]},
       {"acceptanceRef":"GW-FR-011-VERSIONED-AUTHORING-SCHEMAS","targets":[{"kind":"GATE","id":"typecheck"},{"kind":"GATE","id":"r3-rp-proposal"},{"kind":"GATE","id":"r3-conversion"}]},
       {"acceptanceRef":"GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY","targets":[{"kind":"GATE","id":"r3-conversion"}]}
     ],

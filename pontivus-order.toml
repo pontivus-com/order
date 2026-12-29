@@ -350,6 +350,41 @@ timeoutSeconds = 30
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = []
 
+[verification.r3-document-review]
+argv = ["bun", "test", "./tests/readiness-scope.test.ts", "--test-name-pattern", "^R3-DOCUMENT-REVIEW$"]
+cwd = "."
+timeoutSeconds = 50
+inheritEnv = ["PATH", "HOME", "TMPDIR", "ORDER_TEST_CHROMIUM"]
+materialRefs = []
+
+[verification.r3-delivery-boundary]
+argv = ["bun", "test", "./tests/readiness-scope.test.ts", "--test-name-pattern", "^R3-DELIVERY-BOUNDARY$"]
+cwd = "."
+timeoutSeconds = 10
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r3-mixed-scope]
+argv = ["bun", "test", "./tests/readiness-scope.test.ts", "--test-name-pattern", "^R3-MIXED-SCOPE$"]
+cwd = "."
+timeoutSeconds = 50
+inheritEnv = ["PATH", "HOME", "TMPDIR", "ORDER_TEST_CHROMIUM"]
+materialRefs = []
+
+[verification.r3-registration]
+argv = ["bun", "test", "./tests/readiness-registration.test.ts", "--test-name-pattern", "^R3-REGISTRATION$"]
+cwd = "."
+timeoutSeconds = 70
+inheritEnv = ["PATH", "HOME", "TMPDIR", "ORDER_TEST_CHROMIUM"]
+materialRefs = []
+
+[verification.r3-registration-recovery]
+argv = ["bun", "test", "./tests/readiness-registration.test.ts", "--test-name-pattern", "^R3-REGISTRATION-RECOVERY$"]
+cwd = "."
+timeoutSeconds = 45
+inheritEnv = ["PATH", "HOME", "TMPDIR", "ORDER_TEST_CHROMIUM"]
+materialRefs = []
+
 [verification.r3-rp-proposal]
 argv = ["bun", "test", "./tests/stage-readiness-repair.test.ts", "--test-name-pattern", "^R3-RP-PROPOSAL$"]
 cwd = "."
