@@ -83,6 +83,7 @@ import {
 } from "../shell/project.ts";
 import {
   readCommittedFile,
+  readCommittedFileIfPresent,
   readWorkingTreeFile,
   readWorkingTreeFileIfPresent,
   resolveHeadCommit,
@@ -172,13 +173,8 @@ export const inspectCurrentFileArtifact = async (
   const bytes = readWorkingTreeFile(workItem.repositoryRoot, path);
   const digest = sha256(bytes);
   const head = await resolveHeadCommit(workItem.repositoryRoot);
-  let gitCommit: GitCommit | null = null;
-  try {
-    const committed = await readCommittedFile(workItem.repositoryRoot, head, path);
-    if (byteEqual(bytes, committed)) gitCommit = head;
-  } catch {
-    gitCommit = null;
-  }
+  const committed = await readCommittedFileIfPresent(workItem.repositoryRoot, head, path);
+  const gitCommit: GitCommit | null = committed !== null && byteEqual(bytes, committed) ? head : null;
   return ArtifactRefSchema.parse({
     id: newArtifactRefId(),
     workItemId: workItem.id,
