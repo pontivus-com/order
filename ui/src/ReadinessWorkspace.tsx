@@ -209,6 +209,19 @@ export const ReadinessWorkspace = ({
     pending: loadingBases,
   } = useReadinessRevision(workItem.id, revision, currentLifecycleArtifacts);
   const assessment = proposal?.assessment;
+  // Discovery can supply a current review draft without a completed assessment.
+  // It is readable, but never a verdict, a proposal or a sign-off package.
+  const inspectionDraft =
+    latestReviewSelected && !completion && !revision && workItem.stage === "AWAITING_SIGNOFF"
+      ? currentLifecycleArtifacts.find(
+          (artifact) =>
+            artifact.workItemId === workItem.id &&
+            artifact.role === "R3" &&
+            artifact.authorityLayer === "P7" &&
+            !artifact.orderSource,
+        )
+      : undefined;
+  const displayArtifact = readinessArtifact ?? inspectionDraft;
   const publishing = assessment?.result === "FINDINGS" && proposalDecision.tag === "ADOPTION_IN_PROGRESS";
   const reviewOpen =
     workItem.stage === "R3" &&
@@ -219,14 +232,14 @@ export const ReadinessWorkspace = ({
     assessmentCurrent &&
     proposalDecision.tag === "PENDING";
   const readinessContentQuery = useQuery({
-    queryKey: workbenchQueryKeys.artifactContent(readinessArtifact?.id ?? null),
+    queryKey: workbenchQueryKeys.artifactContent(displayArtifact?.id ?? null),
     queryFn: () => {
-      if (readinessArtifact === null) {
+      if (!displayArtifact) {
         throw new TypeError("readiness artifact selection required");
       }
-      return api.readArtifactContent(readinessArtifact.id);
+      return api.readArtifactContent(displayArtifact.id);
     },
-    enabled: readinessArtifact !== null,
+    enabled: !!displayArtifact,
   });
   const readinessMarkdown =
     readinessContentQuery.data === undefined ? null : decodeCanonicalMarkdown(readinessContentQuery.data);
@@ -425,7 +438,7 @@ export const ReadinessWorkspace = ({
       <div data-testid="readiness-findings">
         <WorkbenchProse>{findingsMarkdown}</WorkbenchProse>
       </div>
-    ) : readinessArtifact !== null && readinessContentQuery.isPending ? (
+    ) : displayArtifact && readinessContentQuery.isPending ? (
       <WorkbenchState kind="loading" title="Loading readiness findings…" />
     ) : reviewedText !== null || readinessContentQuery.isError ? (
       <WorkbenchState
@@ -787,11 +800,11 @@ export const ReadinessWorkspace = ({
             id: "governed-review",
             title: "Governed review",
             content:
-              proposal !== null ? (
+              reviewedText !== null && (proposal !== null || inspectionDraft) ? (
                 <WorkbenchDisclosure
-                  key={revision?.id}
-                  label="Read full assessment and supporting evidence"
-                  content={<WorkbenchProse>{proposal.content}</WorkbenchProse>}
+                  key={revision?.id ?? inspectionDraft?.id}
+                  label={inspectionDraft ? "Read full review document" : "Read full assessment and supporting evidence"}
+                  content={<WorkbenchProse>{reviewedText}</WorkbenchProse>}
                 />
               ) : readinessArtifact === null ? (
                 <WorkbenchState

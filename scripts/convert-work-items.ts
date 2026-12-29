@@ -1,5 +1,7 @@
 // Offline only. Stop Order and repository writers, then run from the matching release:
-// bun scripts/convert-work-items.ts --state-root /absolute/state [--repository /absolute/repo] [--prepare|--apply]
+// bun scripts/convert-work-items.ts --state-root /absolute/state [--repository /absolute/repo] [--active-only] [--prepare|--apply]
+// --active-only keeps archived requests as archived-work-request.md beside their
+// original documents. The recovery set retains the full pre-conversion database.
 // Preview is read-only. --prepare saves the validated recovery set. --apply prepares or resumes it.
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
@@ -71,7 +73,12 @@ import {
 import { readOrderConfigForUpgrade } from "../src/installer/legacy-conversion.ts";
 import { readCurrentOrderAuthorityCatalog } from "../src/shell/authority-catalog.ts";
 import { readOrderConfig } from "../src/shell/config.ts";
-import { createRegularFileExclusive, fsyncParent, replaceRegularFileExpectedHash } from "../src/shell/file-write.ts";
+import {
+  createRegularFileExclusive,
+  fsyncParent,
+  removeRegularFileExpectedHash,
+  replaceRegularFileExpectedHash,
+} from "../src/shell/file-write.ts";
 import { readOrderV2MigrationStateForInstall } from "../src/shell/installer-database.ts";
 import { acquireDescriptorLock } from "../src/shell/process.ts";
 import {
@@ -89,6 +96,7 @@ import {
 } from "../src/shell/repository.ts";
 import { byteEqual, observeRunEvidenceBytes, sha256, statePaths, writeRunEvidenceBytes } from "../src/shell/runtime.ts";
 import {
+  recordRow,
   loadWorkItemDecisions,
   loadWorkItems,
   loadRunsForWorkItem,
@@ -738,6 +746,48 @@ const convertExternalStages = (
         if (changed.has(item.id + "/" + artifact.role))
           refuse(item.id + ": earlier conformance would override the converted draft");
 };
+type ArchivedSource = { id: WorkItemId; projectId: string; root: string; path: string; hash: Sha256 };
+
+// Only the deserialized replacement image is filtered. The journal retains
+// the exact original database, including all archived history and approvals.
+const isolateArchivedRows = (db: Database, archived: Map<WorkItemId, ArchivedSource>) => {
+  if (userVersion(db) !== 7) refuse("Active-only conversion requires the current SQLite layout");
+  for (const raw of db
+    .query(`SELECT w.id,w.projectId,w.repositoryRoot,s.sourcePath,s.sourceSha256
+    FROM workItems w LEFT JOIN workItemSources s ON s.workItemId=w.id WHERE w.archived=1`)
+    .all()) {
+    const row = recordRow(raw);
+    const saved = archived.get(WorkItemIdSchema.parse(row.id));
+    if (
+      !saved ||
+      saved.projectId !== row.projectId ||
+      saved.root !== row.repositoryRoot ||
+      saved.path !== row.sourcePath ||
+      saved.hash !== row.sourceSha256
+    )
+      refuse("Archived database record does not match its marked source: " + row.id);
+  }
+  for (const item of archived.values()) {
+    if (db.query("SELECT id FROM workItems WHERE id=? AND archived=0").get(item.id))
+      refuse("Archive marker disagrees with active record: " + item.id);
+  }
+  db.exec(`
+    BEGIN;
+    PRAGMA defer_foreign_keys=ON;
+    DELETE FROM candidateReviewEvents WHERE approvalId IN (SELECT id FROM approvals WHERE workItemId IN (SELECT id FROM workItems WHERE archived=1));
+    DELETE FROM executionTasks WHERE approvalId IN (SELECT id FROM approvals WHERE workItemId IN (SELECT id FROM workItems WHERE archived=1));
+    DELETE FROM approvals WHERE workItemId IN (SELECT id FROM workItems WHERE archived=1);
+    DELETE FROM runEvents WHERE runId IN (SELECT id FROM runs WHERE workItemId IN (SELECT id FROM workItems WHERE archived=1));
+    DELETE FROM runs WHERE workItemId IN (SELECT id FROM workItems WHERE archived=1);
+    DELETE FROM workItemDecisions WHERE workItemId IN (SELECT id FROM workItems WHERE archived=1);
+    DELETE FROM artifactDependencies WHERE artifactRefId IN (SELECT id FROM artifactRefs WHERE workItemId IN (SELECT id FROM workItems WHERE archived=1));
+    DELETE FROM artifactRefs WHERE workItemId IN (SELECT id FROM workItems WHERE archived=1);
+    DELETE FROM workItemSources WHERE workItemId IN (SELECT id FROM workItems WHERE archived=1);
+    DELETE FROM workItems WHERE archived=1;
+    COMMIT;
+  `);
+  requireOrderDatabaseIntegrity(db);
+};
 const stagedDatabase = async (
   bytes: Uint8Array,
   members: Map<string, Member>,
@@ -745,6 +795,7 @@ const stagedDatabase = async (
   original: (path: string) => Uint8Array,
   stored: StoredEvidence[],
   convertExternal: ((artifact: ArtifactRef) => Uint8Array | null) | null,
+  archived?: Map<WorkItemId, ArchivedSource>,
 ) => {
   const db = databaseImage(bytes);
   try {
@@ -760,6 +811,7 @@ const stagedDatabase = async (
         .get()
     )
       refuse("Resolve active Runs and signed execution before conversion");
+    if (archived) isolateArchivedRows(db, archived);
     const inputs = db
       .query(
         "SELECT w.id,w.projectId,w.repositoryRoot,w.concernIdsJson,s.schemaId,s.sourcePath,s.sourceSha256 FROM workItems w LEFT JOIN workItemSources s ON w.id=s.workItemId ORDER BY w.id",
@@ -843,6 +895,7 @@ const stagedDatabase = async (
 
 const entrySchema = z.strictObject({
   path: z.string(),
+  archiveTo: z.string().optional(),
   key: z.string(),
   mode: z.number().int(),
   before: Sha256Schema,
@@ -865,7 +918,12 @@ const draftPresent = (draft: Draft, resume: boolean) => {
     refuse("Foreign draft during conversion: " + target);
   return true;
 };
-type Options = { stateRoot: string; repositories?: readonly string[]; mode?: "preview" | "prepare" | "apply" };
+type Options = {
+  stateRoot: string;
+  repositories?: readonly string[];
+  activeOnly?: boolean;
+  mode?: "preview" | "prepare" | "apply";
+};
 
 const checkStoppedDatabase = (path: string) => {
   for (const name of ["-wal", "-journal", "-shm"]) {
@@ -883,9 +941,19 @@ const stoppedDatabase = (root: string) => {
   return exists(previous) ? previous : database;
 };
 const verifyEntry = (file: Entry, complete = false) => {
+  if (file.archiveTo) {
+    if (file.archiveTo !== join(dirname(file.path), "archived-work-request.md")) refuse("Invalid archive destination");
+    if (exists(file.archiveTo)) {
+      const copy = snapshot(file.archiveTo);
+      if (copy.mode !== file.mode || copy.hash !== file.before) refuse("Foreign archive: " + file.archiveTo);
+      if (!exists(file.path)) return copy;
+    }
+    if (complete) refuse("Archive relocation incomplete: " + file.path);
+  }
   const current = snapshot(file.path);
   if (
     current.mode !== file.mode ||
+    (file.archiveTo && current.key !== file.key) ||
     (current.hash !== file.after && (complete || current.hash !== file.before || current.key !== file.key))
   )
     refuse("Foreign change during conversion: " + file.path);
@@ -909,7 +977,7 @@ const externalSources = (root: string): string[] => {
     .sort();
 };
 
-const planConversion = async ({ stateRoot, repositories = [] }: Options, pending: string) => {
+const planConversion = async ({ stateRoot, repositories = [], activeOnly = false }: Options, pending: string) => {
   const paths = statePaths(stateRoot);
   const resume = exists(pending);
   const journal = join(pending, "inventory.json");
@@ -923,6 +991,7 @@ const planConversion = async ({ stateRoot, repositories = [] }: Options, pending
   const files = new Map<string, Entry>();
   const blobs = new Map<Sha256, Uint8Array>();
   const inventory = new Map<string, Member>();
+  const archived = new Map<WorkItemId, ArchivedSource>();
   const stored: StoredEvidence[] = [];
   const original = (path: string) => {
     const prior = previous.get(path);
@@ -972,6 +1041,7 @@ const planConversion = async ({ stateRoot, repositories = [] }: Options, pending
   }
   const blockers: string[] = [];
   const external = config?.version === 2 ? config.workItemRoot : null;
+  if (activeOnly && external) refuse("Active-only conversion requires repository-backed WorkItems");
   const inspect = (path: string, check: () => void) => {
     try {
       check();
@@ -1028,6 +1098,31 @@ const planConversion = async ({ stateRoot, repositories = [] }: Options, pending
       const path = workItemSourcePathForId(manifest.workItems.root, id.data);
       inspect(join(repositoryRoot, path), () => {
         assertDirectory(join(dir, name));
+        const source = join(repositoryRoot, path);
+        const destination = join(dir, name, "archived-work-request.md");
+        if (
+          readWorkItemArchived(repositoryRoot, manifest.workItems.root, id.data) &&
+          (activeOnly || exists(destination))
+        ) {
+          if (!exists(source) && exists(destination) && !previous.has(source)) {
+            snapshot(destination);
+            return;
+          }
+          if (!activeOnly || (exists(destination) && previous.get(source)?.archiveTo !== destination))
+            refuse("Archive destination already occupied: " + destination);
+          if (
+            project.authority.authorityRefs.some(([, ref]) => ref === path) ||
+            Object.values(manifest.concerns).some((concern) => concern.authority.includes(path))
+          )
+            refuse("Archived intake is a project authority: " + path);
+          if (archived.has(id.data) || inventory.has(id.data)) refuse("Duplicate archived identity: " + id.data);
+          original(join(repositoryRoot, workItemArchiveMarkerPath(manifest.workItems.root, id.data)));
+          const hash = sha256(original(source));
+          files.get(source)!.archiveTo = destination;
+          archived.set(id.data, { id: id.data, projectId: manifest.projectId, root: repositoryRoot, path, hash });
+          return;
+        }
+        if (archived.has(id.data)) refuse("Duplicate WorkItem: " + id.data);
         if (!exists(join(repositoryRoot, path))) {
           if (external && inventory.get(id.data)?.root === repositoryRoot) return;
           // A scoped copy may retain another item's authority documents.
@@ -1035,6 +1130,7 @@ const planConversion = async ({ stateRoot, repositories = [] }: Options, pending
           const files = readdirSync(join(dir, name)).map(
             (file) => manifest.workItems.root + "/" + id.data + "/" + file,
           );
+          if (!files.length) return;
           const authority = new Set([
             ...project.authority.authorityRefs.map(([, ref]) => ref),
             ...Object.values(manifest.concerns).flatMap((concern) => concern.authority),
@@ -1090,11 +1186,13 @@ const planConversion = async ({ stateRoot, repositories = [] }: Options, pending
         original,
         stored,
         external ? convertExternal : null,
+        activeOnly ? archived : undefined,
       ),
     );
   const members = [...inventory.values()];
   const record = {
     stateRoot,
+    ...(activeOnly ? { activeOnly: true } : {}),
     members,
     drafts,
     files: [...files.values()].sort((a, b) => a.path.localeCompare(b.path)),
@@ -1121,9 +1219,10 @@ const publish = async (options: Options) => {
   const report = {
     mode,
     items: record.members,
+    archivedRequests: record.files.flatMap((file) => (file.archiveTo ? [file.archiveTo] : [])),
     changes: [...changed.map((f) => f.path), ...record.drafts.map((d) => join(d.root, d.path))],
   };
-  if (mode === "preview" || !changed.length) return report;
+  if (mode === "preview" || (!changed.length && !report.archivedRequests.length)) return report;
   if (!resume) {
     const stage = mkdtempSync(join(stateRoot, ".work-item-conversion-"));
     for (const [digest, content] of blobs) {
@@ -1155,6 +1254,16 @@ const publish = async (options: Options) => {
     if (writeRunEvidenceBytes(stateRoot, e.runId, e.ref.relativePath, e.bytes) !== e.ref.sha256)
       refuse("Evidence publication failed");
   for (const file of changed) if (file.path !== database) write(file);
+  for (const file of record.files) {
+    if (!file.archiveTo) continue;
+    verifyEntry(file);
+    if (!exists(file.archiveTo))
+      createRegularFileExclusive(file.archiveTo, verifiedBlob(pending, file.before), file.mode);
+    verifyEntry(file);
+    if (exists(file.path) && removeRegularFileExpectedHash(file.path, file.before).tag !== "REMOVED")
+      refuse("Archive source changed: " + file.path);
+    verifyEntry(file, true);
+  }
   for (const draft of record.drafts)
     if (!draftPresent(draft, resume))
       createWorkingTreeFileExclusive(draft.root, draft.path, verifiedBlob(pending, draft.after));
@@ -1218,16 +1327,18 @@ if (import.meta.main) {
     options: {
       "state-root": { type: "string" },
       repository: { type: "string", multiple: true },
+      "active-only": { type: "boolean" },
       prepare: { type: "boolean" },
       apply: { type: "boolean" },
     },
   });
   if (!values["state-root"] || (values.prepare && values.apply))
-    refuse("Expected --state-root DIR [--repository REPO] [--prepare|--apply]");
+    refuse("Expected --state-root DIR [--repository REPO] [--active-only] [--prepare|--apply]");
   console.log(
     JSON.stringify(
       await convertWorkItems({
         stateRoot: resolve(values["state-root"]!),
+        activeOnly: values["active-only"],
         repositories: values.repository?.map((root) => resolve(root)),
         mode: values.prepare ? "prepare" : values.apply ? "apply" : "preview",
       }),
