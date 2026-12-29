@@ -1883,12 +1883,14 @@ export const WorkItemWorkspace = ({
                                   : currentness.tag === "STALE"
                                     ? {
                                         status: "warning" as const,
-                                        title: "Approval authority is stale",
+                                        title: observingPackage
+                                          ? "Approval authority is stale"
+                                          : "Workflow authority is stale",
                                         description:
                                           (observingPackage && effectiveStaleFailure !== null
                                             ? effectiveStaleFailure.message + " "
                                             : "") +
-                                          "Return workflow ownership to " +
+                                          "Use “Return to an earlier step” and select " +
                                           workflowPresentation(currentness.owner).label +
                                           " before continuing.",
                                       }
@@ -1927,7 +1929,7 @@ export const WorkItemWorkspace = ({
     ) : null;
 
   const currentR3ReturnReason =
-    currentR3ReturnTarget === null
+    currentR3ReturnTarget === null || currentness.tag === "STALE"
       ? null
       : `Return to ${currentR3ReturnTarget.owner} to incorporate R3 finding ${currentR3ReturnTarget.findingId} for ${currentR3ReturnTarget.repositoryPath}`;
 
@@ -1977,7 +1979,11 @@ export const WorkItemWorkspace = ({
           onMutationRefresh={refreshWorkbenchMutation}
           onMutationError={reportMutationError}
           defaultReturnTo={
-            observingPackage ? (staleFailure?.staleAuthorityOwner ?? null) : (currentR3ReturnTarget?.owner ?? null)
+            currentR3Review && currentness.tag === "STALE"
+              ? currentness.owner
+              : observingPackage
+                ? (staleFailure?.staleAuthorityOwner ?? null)
+                : (currentR3ReturnTarget?.owner ?? null)
           }
           defaultReason={currentR3ReturnReason}
         />
@@ -2224,7 +2230,7 @@ export const WorkItemWorkspace = ({
             : observingPackage
               ? "Recheck approval authority"
               : currentness.tag === "STALE"
-                ? `Return to ${workflowPresentation(currentness.owner).label}`
+                ? `Recheck ${workflowPresentation(currentness.owner).label} authority`
                 : "Reconcile authority",
         onInvoke: () => {
           reconcileAuthority.reset();
