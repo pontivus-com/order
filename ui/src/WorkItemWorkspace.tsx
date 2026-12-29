@@ -206,6 +206,7 @@ export const WorkItemWorkspace = ({
   const [confirmArchive, setConfirmArchive] = useState<SetWorkItemArchived | null>(null);
   const [independentPredecessor, setIndependentPredecessor] = useState<Run["id"] | null>(null);
   const [mutationConflict, setMutationConflict] = useState(false);
+  const submittedSignoff = useRef<import("./SignoffReview.tsx").SubmittedSignoff | null>(null);
   const [unsettledSignoffSubmission, setUnsettledSignoffSubmission] = useState(false);
   const [sourceSettlement, setSourceSettlement] = useState<WorkItemSourceDiagnostic | null>(null);
   const [mutationRefreshPending, setMutationRefreshPending] = useState(false);
@@ -2667,6 +2668,7 @@ export const WorkItemWorkspace = ({
               onOpenArtifactEvidence={openArtifactEvidence}
               onContextDocumentChange={onContextDocumentChange}
               onMutationError={reportMutationError}
+              submittedSignoff={submittedSignoff}
               unsettledSignoffSubmission={unsettledSignoffSubmission}
               onUnsettledSignoffSubmissionChange={setUnsettledSignoffSubmission}
             />

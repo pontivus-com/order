@@ -1,6 +1,6 @@
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useState } from "react";
 
 import type {
   Approval,
@@ -186,6 +186,14 @@ const taskDetailSections = (
   ] as const;
 };
 
+export type SubmittedSignoff = Readonly<{
+  workItemId: WorkItem["id"];
+  packageHash: Sha256;
+  approvedBy: string;
+  knownApprovalIds: ReadonlySet<Approval["id"]> | null;
+  taskIds: readonly string[];
+}>;
+
 export const SignoffReview = ({
   workItem,
   packageValue,
@@ -209,6 +217,7 @@ export const SignoffReview = ({
   members,
   refreshFailures = 0,
   mutationsDisabled = false,
+  submittedSignoff,
   unsettledSignoffSubmission = false,
   onUnsettledSignoffSubmissionChange,
   reviewNotice,
@@ -240,6 +249,7 @@ export const SignoffReview = ({
   members: CandidateMembers;
   refreshFailures?: number;
   mutationsDisabled?: boolean;
+  submittedSignoff: RefObject<SubmittedSignoff | null>;
   unsettledSignoffSubmission?: boolean;
   onUnsettledSignoffSubmissionChange?: (unsettled: boolean) => void;
   reviewNotice?: ReactNode;
@@ -257,15 +267,7 @@ export const SignoffReview = ({
       packageHash: selection.packageHash,
       ...detail,
     });
-  const [approvedBy, setApprovedBy] = useState("");
-  const submittedSignoff = useRef<Readonly<{
-    workItemId: WorkItem["id"];
-    packageHash: Sha256;
-    approvedBy: string;
-    knownApprovalIds: ReadonlySet<Approval["id"]> | null;
-    taskIds: readonly string[];
-  }> | null>(null);
-
+  const [approvedBy, setApprovedBy] = useState(() => submittedSignoff.current?.approvedBy ?? "");
   // WorkItemWorkspace is the single presentational stale owner; it supplies the
   // latched determination as `packageStale`. This view only consumes it.
 
@@ -359,8 +361,9 @@ export const SignoffReview = ({
     onError: async (error) => {
       const submission = submittedSignoff.current;
       let proven = false;
-      let refused = false;
-      if (submission !== null) {
+      const refused =
+        api.isOrderHttpRequestFailure(error) && error.status === 409 && api.sourceSettlementDiagnostic(error) === null;
+      if (submission !== null && !refused) {
         try {
           const [history, owner] = await Promise.all([
             api.listApprovals(submission.workItemId),
@@ -391,12 +394,7 @@ export const SignoffReview = ({
               tasks.length > 0 &&
               ids.size === submission.taskIds.length &&
               tasks.length === ids.size &&
-              tasks.every((task) => task.approvalId === matches[0]!.id && ids.delete(task.id));
-          } else if (known !== null && matches.length === 0) {
-            refused =
-              owner.id === submission.workItemId &&
-              owner.stage === "AWAITING_SIGNOFF" &&
-              api.isCurrentStateConflict(error);
+              tasks.every((task) => task.approvalId === matches[0]!.id && ids.delete(task.planTaskId));
           }
         } catch {
           // Unavailable or ambiguous readback cannot establish settlement.

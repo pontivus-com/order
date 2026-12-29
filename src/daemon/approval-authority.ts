@@ -1223,7 +1223,12 @@ export const computeSignoffPackage = async (
     accepted.event.decision.tag === "ACCEPT" &&
     accepted.event.decision.target.tag === "PROPOSAL"
   ) {
-    const proposal = getRunEvent(runtime, accepted.event.decision.target.proposalEventId);
+    let proposal: RunEvent;
+    try {
+      proposal = getRunEvent(runtime, accepted.event.decision.target.proposalEventId);
+    } catch (cause) {
+      throw new Error("accepted Readiness receipt lacks its proposal", { cause });
+    }
     if (unsettledHumanStagePublications([accepted], listRunEvents(runtime, proposal.runId)).length !== 0) {
       if (
         proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" ||
@@ -1364,10 +1369,13 @@ export const computeSignoffPackage = async (
     if (bytes === null) throw new TypeError("committed path must resolve to exactly one Git tree entry");
     return bytes;
   };
-  const currentProjectManifestSha256 = sha256(await committedBytes("pontivus-order.toml"));
+  const committedManifest = await committedIfPresent("pontivus-order.toml");
+  const currentProjectManifestSha256 = committedManifest === null ? undefined : sha256(committedManifest);
   const committedArtifactIds = new Set<ArtifactRefId>();
   let workItemDocumentationUncommitted = false;
-  let otherRequiredMaterialUncommitted = false;
+  let otherRequiredMaterialUncommitted =
+    currentProjectManifestSha256 === undefined ||
+    currentProjectManifestSha256 !== sha256(readWorkingTreeFile(workItem.repositoryRoot, "pontivus-order.toml"));
   let documentation: readonly RepositoryPath[] | undefined;
   for (const artifact of [...currentR3.context.artifacts, r3Root]) {
     if (artifact.orderSource !== undefined) {
@@ -1382,16 +1390,6 @@ export const computeSignoffPackage = async (
     documentation ??= (await governedDocumentationPaths(runtime, workItemId)).paths;
     if (documentation.includes(artifact.repositoryPath)) workItemDocumentationUncommitted = true;
     else otherRequiredMaterialUncommitted = true;
-  }
-  if (otherRequiredMaterialUncommitted) {
-    throw Object.assign(new TypeError("required non-WorkItem material differs from the Git sign-off baseline"), {
-      orderCode: "SIGNOFF_BASELINE_CONFLICT" as const,
-    });
-  }
-  if (workItemDocumentationUncommitted) {
-    throw Object.assign(new TypeError("reviewed WorkItem documentation requires an explicit Git commit"), {
-      orderCode: "DOCUMENTATION_COMMIT_REQUIRED" as const,
-    });
   }
   const reviewedId = reviewedR3MaterialRoot(runtime, r3Root);
   const currentMaterial = [
@@ -1441,14 +1439,19 @@ export const computeSignoffPackage = async (
     );
   }
 
-  let committedSource: Uint8Array;
-  try {
-    committedSource = await committedBytes(workItem.sourcePath);
-  } catch (error) {
-    throw new TypeError("WorkItem source is not committed at the selected sign-off baseline", { cause: error });
+  const committedSource = await committedIfPresent(workItem.sourcePath);
+  const sourceMatches = committedSource !== null && sha256(committedSource) === workItem.sourceSha256;
+  if ((await resolveHeadCommit(workItem.repositoryRoot)) !== baselineCommit)
+    throw new TypeError("Git HEAD changed during sign-off inspection");
+  if (otherRequiredMaterialUncommitted) {
+    throw Object.assign(new TypeError("required non-WorkItem material differs from the Git sign-off baseline"), {
+      orderCode: "SIGNOFF_BASELINE_CONFLICT" as const,
+    });
   }
-  if (sha256(committedSource) !== workItem.sourceSha256) {
-    throw new TypeError("WorkItem source bytes do not match the selected sign-off baseline");
+  if (!sourceMatches || workItemDocumentationUncommitted) {
+    throw Object.assign(new TypeError("reviewed WorkItem documentation requires an explicit Git commit"), {
+      orderCode: "DOCUMENTATION_COMMIT_REQUIRED" as const,
+    });
   }
 
   const committedClosure = await rematerializeCommittedApprovalClosure(
@@ -1510,7 +1513,7 @@ export const computeSignoffPackage = async (
       taskBlock,
       { r3: r3Root, plan: conformedPlan, closure: conformedClosure },
       { r3, plan, material, rematerializedFrom },
-      sha256(committedSource) === workItem.sourceSha256,
+      sourceMatches,
       baselineCommit,
     );
   } catch (error) {

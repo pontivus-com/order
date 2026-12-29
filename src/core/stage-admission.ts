@@ -1001,7 +1001,10 @@ export const stageDecisionInputForCurrent = (
 
 const owningStageRun = (input: StageDecisionInput): boolean => {
   if (input.run === null)
-    return !input.runs.some((run) => run.workItemId === input.workItem.id && activeLifecycleRun(run));
+    return (
+      currentHumanStageRun(input.workItem, input.runs, input.events, input.decisions ?? []) === null &&
+      !input.runs.some((run) => run.workItemId === input.workItem.id && activeLifecycleRun(run))
+    );
   if (input.run.role !== "STAGE" || input.run.workItemId !== input.workItem.id) return false;
   const stage = input.workItem.stage === "AWAITING_SIGNOFF" ? "R3" : input.workItem.stage;
   return (
