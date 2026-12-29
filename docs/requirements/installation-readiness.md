@@ -52,7 +52,7 @@ Order follows **preserve first, prompt second**.
 On install/update:
 
 1. valid current configuration is retained;
-2. the installer alone converts supported predecessor formats under its exclusive custody; unattributed global model, workflow and reference choices require explicit adoption for an exact registered Project/root rather than inferred migration;
+2. the installer alone converts supported predecessor installation and configuration formats under its exclusive custody. Unattributed global model, workflow and reference choices require explicit adoption for an exact registered Project/root.
 3. repository-native WorkItem/lifecycle documents are retained or migrated according to their canonical document owner;
 4. existing OpenCode saved-account state is retained when it already resides in the installation-owned private OpenCode namespace being preserved/migrated;
 5. configuration that cannot be proven or mapped safely is not guessed.

@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "id": "work_faaf0df4-97e7-4f2a-a060-4fdcbcd7146e",
   "projectId": "order",
-  "concernIds": ["core", "daemon", "ui", "verification"],
+  "concernIds": ["core", "daemon", "foundation", "shell", "ui", "verification"],
   "schemaId": "change-v2"
 }
 ---
@@ -29,4 +29,4 @@ Provide standalone conversion of existing WorkItems under GW-DOC-TECHNICAL-ARCHI
 
 ## Evidence/references
 
-The [solution design](solution-design.md) identifies the source observations, affected contracts and behavioral proof. This request records design intent only.
+The [solution design](solution-design.md) and [implementation plan](implementation-plan.md) record the requested design and associated tasks. They grant no execution or conversion authority.

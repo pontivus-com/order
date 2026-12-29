@@ -569,9 +569,9 @@ The proposal is an `ARTIFACT_PROPOSAL_CREATED` `RunEvent` containing:
 
 The event id is the proposal identity. A proposal is content-bearing, not patch-bearing: its content is the complete postimage against the pinned base/absence, with exact UTF-8 bytes; content is literal document text, never interpreted as patch syntax, and has no terminal-LF requirement. Git is the sole authority for unified-diff format, generation and application; Order does not implement a diff parser, hunk interpreter, patch repair or normalization. Any diff used for human inspection or retained as evidence is derived presentation from the exact base and proposal content by Git, never proposal transport or publication authority.
 
-Lifecycle publication consumes the exact WorkItem-owned human receipt under `GW-DOC-CANONICAL-CONTRACTS` §11.1; permanent-governance Adopt remains separate. Reject discards the exact unaccepted head. Refinement uses the same proposal/supersession owner, not a second content writer.
+Ordinary lifecycle publication consumes the exact human receipt under `GW-DOC-CANONICAL-CONTRACTS` §11.1. Permanent-governance Adopt remains separate. Refinement uses the same proposal and supersession owner. Readiness uses the §11.2 set path below for corrections and §11.1 only for advancing the reviewed document.
 
-Adoption:
+Ordinary document adoption follows these steps.
 
 1. loads the exact persisted proposal event;
 2. verifies its persisted base hash still matches or the target remains absent, and proves regular-file Git mode;
@@ -581,7 +581,7 @@ Adoption:
 6. invalidates affected downstream conformance;
 7. re-resolves context before the next productive agent turn.
 
-Retained historical `unifiedDiff` proposals remain immutable evidence and retain their original exact applicability proof; Git alone governs any historical patch application.
+For Accept findings the existing writer applies the nested edits. The §11.2 receipt closes the set instead of emitting a single-document disposition against the review. Core consumes ordered Run events and WorkItem decisions together for this determination. The daemon supplies both histories during live use and restart. §7 governs conversion of historical proposals.
 
 Conversation text alone never mutates an authoritative artifact.
 
@@ -1247,7 +1247,7 @@ The source/document implementation preserves these boundary obligations:
 - for `GW-DOC-CANONICAL-CONTRACTS` §11.2 the pure core selects the applicable revision, ordered corrections and receipt members. The daemon guards `submitReadinessRepair` and restart reconciliation with WorkItem then ordered path custody. Both use the existing unlocked proposal writer and shell evidence custody. The daemon owns set settlement and recovery of the independent successor. Browser observations never initiate recovery or infer authority from prose.
 - final sign-off proves exactly one canonical executable task block from the current PLAN bytes; prompt wording or a section heading is not task-contract proof;
 - R3 `READY_FOR_SIGNOFF` additionally validates that the current PLAN task definitions resolve every signed gate, concern and authority/acceptance ref, include concern-required gates, keep each change-surface path inside signed scope/outside exclusions, and do not mutate the current material authority closure; a return-to-* R3 outcome remains available when PLAN is defective;
-- delivery-schema v2 stage Markdown satisfies its pinned ordered structural template before promotion; v2 R2 additionally has a non-empty `REFERENCE | DELTA | LOCAL` authority-disposition ledger with canonical `GW-*` owners where required; historical v1 schema pins retain their original structural semantics.
+- Each current delivery schema uses its pinned ordered templates and the R2 disposition check in `GW-DOC-CANONICAL-CONTRACTS` §11.1. Derive applicability from the catalog, independently of template version suffixes.
 - repository v2 WorkItem documents must not declare canonical concern ownership, introduce the retired `WF-FR-*` namespace, or leave the R2 authority ledger absent or structurally empty; this is a semantic hygiene proposition established by review and applicable content validation, not by a source-topology sensor.
 
 ##### Browser
@@ -2393,7 +2393,7 @@ Authority-array order and filesystem order remain processing order only. They ne
 
 The selected `authority.p1`–`authority.p6` sources are a **reachable authority set**, not an instruction to materialize every selected source into every stage. Stage materiality remains owned by `GW-DOC-LIFECYCLE-CONTEXT`: the current pinned WorkItem schema/template, mandatory stage policy, explicit upstream/signed authority references and their dependencies select the applicable subset. A stable `GW-DOC-*` ref resolves the current canonical owner; an explicit versioned ref resolves that exact retained semantic snapshot. A retained older semantic source may therefore remain selected/reachable so its versioned ref is live under P6 without entering a current-schema context merely because it shares the same authority layer.
 
-The pure resolved projection must preserve enough ref/source identity to make that applicability deterministic. The daemon materializes only the applicable authority sources for the current stage and schema pin, then applies explicit same-layer precedence among sources that are simultaneously applicable. It must not turn `projectAuthorityForLayers(...)` or raw layer membership into an "include every selected file" context policy. Conversion resolves retired schema pins under their exact versioned authority. Current v2 work consumes current stable owners unless a governing template/task explicitly names an older versioned ref.
+The pure resolved projection preserves ref and source identity for deterministic applicability. The daemon materializes only applicable authority for the current stage and schema pin. Apply explicit same-layer precedence among simultaneously applicable sources. Layer membership alone does not select context. Conversion resolves retired pins under their exact versioned authority. All current schemas consume stable owners unless a governing template or task explicitly names a versioned ref.
 
 `src/shell/authority-catalog.ts` owns distribution catalog derivation and exact source verification. `src/shell/authority-bytes.ts` owns immutable full-byte retention and the common ArtifactRef read boundary; historical reads do not depend on the current installation. Catalog entries are derived from the committed Order manifest and explicit exact selectors, not a second semantic registry. The catalog consumes `parseProjectManifestText` and `repositoryPatternMatches` from the existing manifest shell owner; it does not independently parse TOML or interpret repository patterns. The installed candidate validates catalog/source commit and bytes before daemon activation. Retained source blobs are included in state backup/restore. `src/shell/project.ts` remains the repository-pattern/I/O owner. It expands authority and precedence selections against normalized repository-relative paths and validates that every referenced/precedence/override/extension source is reachable. It does not decide semantic authority.
 

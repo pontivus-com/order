@@ -1,4 +1,4 @@
-<!-- Order template: change-r2-v2; authority: GW-DOC-WORK-LIFECYCLE-V1, GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-SPECIFICATION-STANDARD-V2, GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION -->
+<!-- Order template: change-r2-v2; authority: GW-DOC-WORK-LIFECYCLE-V1, GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-SPECIFICATION-STANDARD-V2, GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION, GW-DOC-TECHNICAL-ARCHITECTURE, GW-DOC-MARKDOWN-WORKBENCH, GW-DOC-WORK-LIFECYCLE, GW-DOC-SPECIFICATION-STANDARD, GW-DOC-LIFECYCLE-CONTEXT, GW-DOC-INSTALLATION-READINESS, GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM -->
 
 ## P2 intent and R1 factual basis
 
@@ -8,13 +8,14 @@ The [operator request](work-request.md) and [observed omissions](research.md) re
 
 | Requirement | Disposition | Canonical owner |
 |---|---|---|
-| Both senders and draft presentation | DELTA | GW-DOC-MARKDOWN-WORKBENCH |
-| Complete findings and conversational changes | DELTA | GW-DOC-LIFECYCLE-CONTEXT |
-| Single Review action and supporting material | DELTA | GW-DOC-WORKBENCH-UX |
-| Whole revision and independent reassessment | DELTA | GW-DOC-WORK-LIFECYCLE |
-| Review structure | DELTA | GW-DOC-SPECIFICATION-STANDARD |
-| Existing document conversion | DELTA | GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM |
-| Upgrade continuity | DELTA | GW-DOC-INSTALLATION-READINESS |
+| CR1 Both senders and draft presentation | DELTA | GW-FR-068-LIVE-SAFE-MARKDOWN-PREVIEW |
+| CR2 Complete findings and supporting material | DELTA | GW-FR-221-READINESS-REVIEW-HIERARCHY |
+| CR3 Conversational changes | DELTA | GW-DOC-LIFECYCLE-CONTEXT |
+| CR4 One whole revision | DELTA | GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY |
+| CR5 Independent reassessment and human advancement | DELTA | GW-DOC-WORK-LIFECYCLE |
+| CR6 Review structure | DELTA | GW-DOC-SPECIFICATION-STANDARD |
+| CR7 Current document formats | DELTA | GW-FR-011-VERSIONED-AUTHORING-SCHEMAS |
+| CR8 Existing WorkItem continuity | DELTA | GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY |
 
 ## Required observable outcome/delta
 
@@ -22,7 +23,16 @@ Read the full current assessment and refine it in the same conversation. Accept 
 
 ## Acceptance criteria
 
-Use [design V1–V6](solution-design.md#validation-obligations). In particular, if conversation changes five findings to six and then four, acceptance incorporates those four exactly once. Zero findings leaves chat available and requires explicit Advance to progress.
+| ID | Observable acceptance | Reject or preserve |
+|---|---|---|
+| CR1 | Both speakers and previews show formatted prose, lists, tables and intentional code in current and prior chats. | No executable content, altered submission or whole-draft code styling. |
+| CR2 | All six observed descriptions are readable together, each once. | Evidence remains accessible without displacing prose. |
+| CR3 | Chat changes five findings to six and then four. Explanations preserve the current four. | Removed findings and their effects stay removed. Answers resolve only their own question. |
+| CR4 | One click incorporates those four across every affected document exactly once. | No subset, stale consent, unrelated write, duplicate effect or completed result during interruption. |
+| CR5 | Successful settlement starts one fresh review. At zero, continue the conversation and raise new findings. | Failed restart leaves changes intact. Only Advance progresses. |
+| CR6 | Review separates findings from verdict, references and concurrency checks. | Fenced examples cannot split a finding. Missing or invalid content cannot mean zero. |
+| CR7 | Existing items open in the current application after separate conversion. | Obsolete inputs receive actionable refusal without mutation. |
+| CR8 | A repeated or resumed conversion preserves identity, conversation, evidence and decisions. | Ambiguity stops activation without loss or invented consent. |
 
 ## Scope/exclusions
 

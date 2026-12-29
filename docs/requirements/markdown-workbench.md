@@ -281,7 +281,7 @@ The Git status/action belongs to the selected WorkItem's Documents/workflow cont
 
 ### GW-FR-022-GOVERNED-MARKDOWN-EDITING
 
-**Required behavior:** the operator can edit and explicitly save WorkItem/R1/R2/DESIGN/PLAN Markdown through their canonical mutation paths with stale-write protection and downstream freshness consequences; R3 readiness is inspectable and revised through the stage Run, except the exact human repair postimage under `GW-DOC-CANONICAL-CONTRACTS` §11.2.
+**Required behavior:** the operator can edit and explicitly save WorkItem/R1/R2/DESIGN/PLAN Markdown through their canonical mutation paths with stale-write protection and downstream freshness consequences. R3 is inspectable and revised through the stage Run. Accept findings uses the separate publication path under `GW-DOC-CANONICAL-CONTRACTS` §11.2.
 
 **Acceptance criterion:** a save carries the loaded snapshot hash; if the daemon-observed current bytes no longer match that hash before the write effect, no write occurs and the operator receives a stale/conflict outcome. Successful Order writes are atomic and are followed by canonical refetch/reconciliation.
 
@@ -605,7 +605,7 @@ This extension does not authorize:
 
 ### GW-FR-068-LIVE-SAFE-MARKDOWN-PREVIEW
 
-**Required behavior:** Preview renders the current browser-local Markdown buffer through the existing safe Order Markdown renderer before or after save.
+**Required behavior:** Preview renders the current browser-local Markdown buffer before or after save. Use the same safe presentation for both speakers, findings and drafts under §17.5.
 
 **Acceptance criterion:** unsaved source changes can be inspected as rendered Markdown and the renderer has no mutation authority over the source.
 

@@ -1,7 +1,7 @@
-<!-- Order template: change-design-v2; authority: GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-TECHNICAL-ARCHITECTURE-V2 -->
+<!-- Order template: change-design-v2; authority: GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-TECHNICAL-ARCHITECTURE-V2, GW-DOC-LIFECYCLE-CONTEXT, GW-DOC-TECHNICAL-ARCHITECTURE, GW-DOC-CANONICAL-CONTRACTS, GW-DOC-WORK-LIFECYCLE, GW-DOC-WORKBENCH-UX, GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE, GW-DOC-WORKBENCH-THEME, GW-DOC-MARKDOWN-WORKBENCH, GW-FR-221-READINESS-REVIEW-HIERARCHY, GW-FR-242-DIALOGUE-REPLY-CONTEXT, GW-DOC-TECHNICAL-DECISIONS, GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM, GW-DOC-INSTALLATION-READINESS, GW-DOC-MINIMUM-CHANGE, GW-DOC-SPECIFICATION-STANDARD -->
 # Solution design — Conversational Readiness and Markdown in chat
 
-**Draft for review** · [Work request](work-request.md) · [Research](research.md) · [Requirements](requirements.md) · Original implementation baseline `9a588496`
+**Design for review** · [Request](work-request.md) · [Research](research.md) · [Requirements](requirements.md) · [Implementation plan](implementation-plan.md) · Source baseline `a36c2622`
 
 Readiness shows **one Markdown document, one conversation and one Accept findings action**. The conversation can change the document. One click incorporates every finding shown at that moment into all relevant documents and starts a fresh review. The operator can keep asking questions, including after a review with zero findings.
 
@@ -9,15 +9,16 @@ Readiness shows **one Markdown document, one conversation and one Accept finding
 
 | Operator need | Design decision | Proof |
 |---|---|---|
-| Read formatted Markdown throughout chat | Use the existing Markdown renderer for every conversational body and document preview | V1 |
-| See the full current assessment | Render the complete findings section from the selected revision | V2 |
-| Refine findings by talking to the reviewer | Each completed assessment replaces the whole previous revision | V3 |
-| Incorporate every displayed finding once | Bind acceptance to the complete displayed revision and its exact document changes | V4–V5 |
-| Continue in Readiness | Reassess independently after publication. Keep Advance separate | V6 |
+| CR1 Read Markdown throughout chat | One safe rendering path for both speakers and previews | V1 |
+| CR2, CR6 See every finding | One complete section with supporting evidence separate | V2 |
+| CR3 Refine the assessment | A replacement supersedes the whole revision | V3 |
+| CR4 Incorporate every displayed finding once | Bind acceptance to the displayed revision and all its document edits | V4–V5 |
+| CR5 Remain in Readiness | Reassess independently and keep Advance separate | V6 |
+| CR7, CR8 Continue existing work | Convert outside Order before switching versions | V2, V7 |
 
 ## Canonical owner/affected boundaries
 
-This is a proposed change to the existing owners. It confers no execution authority. Resolve the following through `pontivus-order.toml` before implementation.
+The stable owners below govern this change. Retain the authoring template pins in the header. GW-DOC-TECHNICAL-DECISIONS governs full document proposals and exact Git-derived diffs. GW-DOC-MINIMUM-CHANGE and GW-DOC-SPECIFICATION-STANDARD S7 bound the design. No execution or migration is authorized by this document.
 
 - **Interaction** — GW-DOC-WORKBENCH-UX §§5.6, 9 and 14.6, GW-FR-221-READINESS-REVIEW-HIERARCHY and GW-FR-242-DIALOGUE-REPLY-CONTEXT own attention, findings and dialogue. GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE and GW-DOC-WORKBENCH-THEME own composition and typography. GW-DOC-MARKDOWN-WORKBENCH owns exact source and safe preview.
 - **Authority** — GW-DOC-WORK-LIFECYCLE and GW-DOC-LIFECYCLE-CONTEXT own human progression and the boundary between a proposed edit and a new upstream decision. GW-DOC-TECHNICAL-ARCHITECTURE owns dependency direction.
@@ -32,7 +33,7 @@ This is a proposed change to the existing owners. It confers no execution author
 | A pending ordinary R3 draft can prevent a repair request. The current button sends fixed text instead of the operator's instructions. | Let the existing conversation revise one R3 draft containing the findings and exact proposed edits together. Remove the separate request, justification and reject controls for this form. |
 | `submitReadinessRepair` retires the producing Run after one document. | Settle all members of one accepted revision before retiring that Run. Reuse the admitted independent start. |
 
-The only new relationship is between one review revision and its proposed document edits. Findings have no individual records, status, severity or independent lifecycle.
+Only the association of a complete assessment with its document edits, the operator's consent to that set and proof of its settlement need new contract data. Existing proposal, intent and decision histories own them. Findings have no individual records, status, severity or independent lifecycle.
 
 ## Technical requirements/architecture
 
@@ -67,7 +68,11 @@ Use ordinary headings, short paragraphs and emphasis. Put citations, hashes, pat
 1. In `primitives/WorkbenchDialogue.tsx`, make `WorkbenchDialogueMessage` take the original message string and render it once through the existing Astryx `Markdown` component. Keep sender, timestamp and controls outside the Markdown. In `ActivityWorkspace.tsx` pass operator text, agent questions and responses through this path for every stage, including historical attempts. Keep the composer, draft identity and submission text unchanged.
 2. Use the same renderer settings for findings and complete Markdown proposals. Keep `DocumentChangeView` for explicit change inspection. Only intentional code, literal source inspection, diffs and raw evidence use code styling. Ask the reviewer to emit ordinary Markdown prose without enclosing the response in a code fence, indenting entire paragraphs as code or serializing the provider envelope into chat. Never strip legitimate fences or rewrite stored content to improve display.
 3. Use the existing prose width, start alignment and theme tokens. Give heading levels distinct sizes, separate paragraphs and list items, preserve nested lists, quotes, emphasis, links, inline code and tables. Wrap long prose and URLs within the bubble. Confine horizontal scrolling to wide tables and code blocks. Use the renderer's safe link and HTML policies for both senders. No injected HTML or execution of embedded content.
-4. Under a new schema pin, reserve a single second-level **Findings** heading in the R3 template and `stage-prompt.ts`. Keep verdict, evidence, traceability and concurrency material in their own sections. Use the existing Markdown block parser to select through the next heading of equal or higher level, ignoring headings inside code fences. Render the slice without splitting it into cards or extracting instructions from its words. Never infer zero from unrecognized, missing or unreadable content.
+4. In `src/core/work-item-source.ts` own the current schema catalog and R3 section validation. Move only the pure top-level Markdown span calculation from `DocumentChangeView.tsx` into a browser-safe lower owner using the existing Markdown language parser. Both change inspection and R3 selection consume it. The daemon validates before admission and the browser takes the same source slice. No UI dependency enters core. Apply GW-DOC-CANONICAL-CONTRACTS §31 to both. Keep the review and proposed documents as exact strings.
+
+### Authority and version selection
+
+Use catalog membership and stage template identity for the applicable current kind. In `authority.ts`, `stage-prompt.ts`, `stage-settlement.ts` and `execution.ts` remove delivery behavior selected by a v2 suffix. The new delivery pins retain the existing R2 ledger and PLAN checks. Resolve all declared material through the selected project authority and include applicable upstream dependencies. Reject missing refs before invocation. A newer schema does not promote a draft or change the original approval.
 
 ## Contracts/state/data-flow changes
 
@@ -77,7 +82,9 @@ Keep `ActivityComposer` and the existing Run input endpoint. Send ordinary conve
 
 Use the §11.2 assessment on the existing R3 proposal. The displayed document and proposed edits belong to one revision. One document may address several findings and one finding may affect several documents. The reviewer must account for every displayed finding. Clarify missing information in the existing conversation before acceptance. Never offer a partial set or derive a clean result from missing edits.
 
-The daemon admits one coherent response against the provider turn's exact context. Use the existing proposal identity and supersession chain. Core selects the latest applicable revision from that Run. The browser displays the findings and previews from that same revision. A new turn, unresolved question, unsent instructions, changed base or missing observations prevents accepting an outdated view. Preserve the draft and show the reason. No parsing of chat text into consent.
+The daemon validates one coherent response against the captured turn. Use the existing proposal identity and supersession chain. Core selects the latest applicable revision across the admitted linked lineage. The browser keys the displayed text, previews and button to that same proposal and sequence. Discard late observations. Suspend acceptance during a turn, unresolved question, unsent instructions, changed base or missing observation. A settled explanation preserves eligibility after fresh checks. An invalid replacement keeps the earlier text for inspection only.
+
+The provider must account for every displayed finding in the proposed texts, remove superseded changes and preserve unrelated bytes. Exact tuple and digest checks prove which bytes were reviewed. They cannot prove the meaning of prose. Keep full previews available alongside the findings, with no second confirmation. On a request for clarification, preserve the visible review and continue in the same chat. A clean assessment uses an OPEN proposal turn so further dialogue remains possible.
 
 ### Accept findings → documents
 
@@ -87,7 +94,9 @@ Core checks complete membership, unique paths, correct owners, changed bytes and
 
 In `stage-settlement.ts` revalidate under the existing WorkItem and repository guards. Hold exclusion for every affected path in stable path order. Check the complete set before the first effect. Persist consent and one set-scoped adoption intent in one SQLite transaction. Bind each member's base, mode and postimage digest to the original proposal. Identify each member by proposal id and role. In `proposal-publication.ts` use the existing shell writer and staging custody per member. Keep the original intent open until every postimage is proved. File writes are sequential and may be partially visible on disk.
 
-After readback, revalidate the combined material. In one settlement transaction record the set disposition, new ArtifactRefs, dependency edges, per-document evidence and conformance with one set receipt identifying every repaired owner. Extend the existing receipt lookup to select the exact member by owner. Retire the original Run once. Preserve the assessment as history without publishing it as a successful R3 Advance. No second writer, mutable finding store or new lifecycle state.
+After readback, `authority.ts` resolves the combined material again. A changed upstream output invalidates older dependent proof even when the dependent file is byte-identical. Retain its exact identity, recheck dependencies and never assert fresh conformance from unchanged bytes alone. Refuse invalid combinations before the first write. Recheck at settlement to catch drift.
+
+Use GW-DOC-CANONICAL-CONTRACTS §§11–12 for the sole settlement transaction. `stage-admission.ts` joins proposal and consent history with the WorkItem receipt. Ordinary disposition continues to identify one adopted document. The set receipt closes the correction intent without claiming the review itself was published. Live queries, startup reconciliation, feedback, approval and recovery consume that same rule. Missing evidence keeps the result unproved. Preserve the producing Run as history and use the current linked Run for command freshness.
 
 ### Settlement → reassessment → continued chat
 
@@ -103,7 +112,15 @@ The daemon uses the existing independent R3 start with the exact retired predece
 
 ## Compatibility/preservation
 
-Apply GW-DOC-TECHNICAL-ARCHITECTURE §7 before activating the new R3 format. The standalone converter inventories affected WorkItems, previews changes and recovers finding descriptions even when recorded under the verdict. Preserve supporting tables, dialogue, drafts, approval evidence and exact original bytes. Stop on ambiguous material or unsettled publication and identify the required resolution. Validate converted documents before adoption. A retry must recognize completed conversions without replaying any repair. Update the provider schema, prompt, format repair, event validation and readback together.
+### External conversion of existing WorkItems
+
+Under GW-DOC-TECHNICAL-ARCHITECTURE §7, use a separately invoked Bun tool in `scripts/convert-work-items.ts`. Only the tool knows predecessor schemas and event shapes. It may import current pure validators and existing filesystem/SQLite primitives. The installed launcher, daemon, CLI, browser and ordinary installer never load it. Ship it separately from application entry points. No runtime fallback or dependency addition.
+
+1. **Inventory.** With writers stopped, enumerate all configured project roots, deterministic WorkItem directories, archive markers and matching installation records. Compare by project and WorkItem id. Report missing, conflicting or duplicate sources. Inventory all items, including this WorkItem. Preview the changes without modifying authoritative inputs. Resolve pending writes and active signed execution under the predecessor before cutover.
+2. **Prepare.** Save recoverable originals and exact digests, modes and locations outside productive discovery. Stage converted copies separately. Map Change and Defect v1/v2 to the corresponding v3 pin and Investigation and Audit v1 to their current v2 pins. Verify already current items without rewriting them. Preserve source identity, body, kind, archive state and existing stages. Never create missing stage results. Use original template semantics to place content under current headings, resolve material references and validate all current structures and task bindings. Refuse ambiguous mappings or missing decisions without inventing content.
+3. **Recover the review.** For the observed AWB layout carry the six numbered verdict descriptions into Findings in source order. Preserve the verdict, other sections and concurrency tables separately. Preserve substantive details and original evidence. Check source-to-output coverage, including fenced content. Do not assume a particular count for other reviews. A converted document is readable material. It cannot supply a live correction command. Obtain current assessed edits through the existing R3 conversation.
+4. **Preserve history.** Keep signed packages, original event streams, snapshots and exact historical proofs immutable. Use the verified historical base and Git for old patch evidence. Retain original single-target consent and receipts as evidence only. A current inspection copy identifies its original by WorkItem, Run, event and digest. Preserve message order, authorship and exact text. Never construct a new accepted set or replay an old decision. Recompute current document identities and dependencies through normal discovery and validation. Changed material loses prior eligibility for sign-off. Leave completed work closed.
+5. **Switch and verify.** Apply GW-DOC-INSTALLATION-READINESS §6. The tool records original and expected digests for each replacement and the stopped installation snapshot. Verify all prospective files and current readback before activation. Replace guarded files and settle the matching current state under exclusive custody. On retry skip exact converted material, continue only from exact originals and stop on foreign bytes. Restore from retained originals only where custody is proved. Reconcile the full inventory with the application running without the tool. Resume ordinary use only after successful reconciliation.
 
 ## Failure behavior
 
@@ -125,4 +142,5 @@ These are proposed behavioral oracles, not executed evidence.
 | V3 | Start with five findings. Chat adds one, then consolidates or removes two. See six then four with obsolete changes withdrawn. Explanations preserve the revision. A required question keeps its precise binding. Incomplete changes for even one finding prevent partial acceptance. A stale revision cannot be applied. |
 | V4 | One acceptance incorporates all four displayed findings across exactly the reviewed documents, including a shared target and a cross-document change. Verify exact bytes, mode, receipt membership and dependencies, including unchanged dependents. No phase change, Git commit or sign-off. |
 | V5 | Interrupt after the first file, restart and repeat the original request. Prove one settlement and one successor. Repeat with foreign bytes, missing observations and a lost response. No overwrite, duplicate publication or invented completion. |
-| V6 | Reassessment yields zero. Ask another question and obtain two findings. Accept and reassess again. R3 stays open until explicit Advance. Confirm Approval observes the final reviewed material after its ordinary prerequisites. |
+| V6 | Interrupt after settlement before start, then after successor admission. Recover one successor without another write. Reassessment yields zero. Ask another question and obtain two findings. Accept and reassess again. R3 stays open until explicit Advance. Advance alone never applies suggested edits. Approval observes the final material after ordinary prerequisites. |
+| V7 | Preview all source pins and archives without writes. Prove coverage by identity, preserved conversation and immutable original approvals. Refuse missing authority, unresolved effects and ambiguous conversion. Interrupt between documents and state switch, resume twice and compare bytes. Demonstrate current-only discovery, refusal of retired input and no runtime dependency on the converter. Check that v3 still enforces R2 ownership and non-vacuous PLAN. |

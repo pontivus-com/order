@@ -1,4 +1,4 @@
-<!-- Order template: change-r1-v2; authority: GW-DOC-WORK-LIFECYCLE-V1, GW-DOC-LIFECYCLE-CONTEXT-V2 -->
+<!-- Order template: change-r1-v2; authority: GW-DOC-WORK-LIFECYCLE-V1, GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-WORK-LIFECYCLE, GW-DOC-TECHNICAL-ARCHITECTURE, GW-DOC-CANONICAL-CONTRACTS -->
 
 ## Current state/absence
 
@@ -17,6 +17,8 @@ GW-DOC-WORK-LIFECYCLE governs progression. GW-DOC-CANONICAL-CONTRACTS owns propo
 ## Affected producer→consumer path
 
 The reviewer produces the assessment. Stage admission records it, Review presents it, and the daemon publishes what the operator accepts. Historical reviews reach the new reader through standalone conversion.
+
+At `a36c2622` the 16 repository Work requests use seven change-v2, six defect-v2, two change-v1 and one audit-v1 pins. All require conversion at cutover, including this request. This count excludes other configured projects. The current checker includes tests in `tsconfig.json`. Existing R3-RP-CONSENT and R3-RP-READINESS-UI assertions require the old rationale input and cannot certify the replacement.
 
 ## Downstream invariants
 
