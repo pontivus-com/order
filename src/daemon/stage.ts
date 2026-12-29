@@ -155,6 +155,7 @@ import {
   persistStageCompletionBatch,
   startAcceptedConformanceRunUnlocked,
   submitStageDecisionUnlocked,
+  validateReadinessEdits,
 } from "./stage-settlement.ts";
 
 /**
@@ -232,6 +233,8 @@ const persistAndReactStageBatch = async (
         proposal,
         tuples,
       );
+      if (currentStage === "R3" && proposal.assessment?.result === "FINDINGS")
+        await validateReadinessEdits(runtime, currentWorkItem, currentRun, proposal.assessment.edits);
     }
   }
   const completion = payloads.find(

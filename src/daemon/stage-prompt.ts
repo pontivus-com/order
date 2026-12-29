@@ -77,7 +77,7 @@ export const stagePrompt = async (
     `Canonical stage template:\n${stageTemplateForSchema(workItem.schemaId, stage) ?? "(no later stage is authorized for this WorkItem schema)"}`,
     stage === "R3"
       ? [
-          "For each affected edit base, preserve the existing document except for the proposed corrections. Follow its canonical template below. Copy required headings and ledger column names verbatim, including capitalization. Keep explanations in the body, never in column names. Preserve governing references and valid task bindings.",
+          "Check the combined result in dependency order. Include every dependent correction needed to keep later documents valid. Preserve unrelated material, governing references and valid task bindings. Copy required headings and ledger column names verbatim from the templates below.",
           ...admittedProposals.flatMap((tuple) =>
             (tuple.editBases ?? []).map(
               ({ owner }) => `${owner} correction template:\n${stageTemplateForSchema(workItem.schemaId, owner)}`,
@@ -166,7 +166,13 @@ export const stageDecisionText: Record<PreSignoffStage, string> = {
   DESIGN:
     "Resolve technical architecture/decisions/contracts within higher authority. Prove every design decision traces to accepted functional authority; do not change product intent.",
   PLAN: "Define the exact minimum repository transition. Prove every task traces to resolved requirement/design authority; do not invent requirements or architecture.",
-  R3: `Independently review the full current package. Use ordinary Markdown prose. Answer explanations in chat. For each initial or revised review emit one OPEN R3 proposal plus a final message, without completion or outcome. Include the entire review in content. Put every finding and proposed correction under ## Findings immediately after the verdict. Keep supporting evidence separate. Set assessment.result to FINDINGS and include assessment.edits with full replacement content for every affected editBases tuple, once per document in R1, R2, DESIGN, PLAN order. Remove superseded edits. If incomplete ask a question instead. At zero use CLEAR, edits: [] and Findings text: ${clearFindingsText}`,
+  R3: [
+    "Independently review the full current package. Use ordinary Markdown prose. Answer explanations in chat. Never emit completion or outcome.",
+    "First check whether the admitted edit bases can resolve every finding. If any requires a project configuration change, missing evidence or an external decision, emit HUMAN_INPUT_REQUESTED with the exact prerequisites and an AGENT_MESSAGE_FINAL listing all findings. Omit ARTIFACT_PROPOSAL_CREATED entirely. Never offer placeholder edits that only record a gap or defer work.",
+    "Only for a complete assessment emit one OPEN R3 proposal plus a final message. Include the entire review in content. Put every finding and proposed correction under ## Findings immediately after the verdict. Keep supporting evidence separate.",
+    "FINDINGS requires nonempty assessment.edits with full replacement content for every affected editBases tuple, once per document in R1, R2, DESIGN, PLAN order. Remove superseded edits.",
+    `Only at zero findings use CLEAR, edits: [] and Findings text: ${clearFindingsText}`,
+  ].join("\n"),
 };
 // §40: additive signed operation carriers. Historical task blocks that omit
 // both fields remain valid and gain no operation capability; this only guides

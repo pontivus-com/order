@@ -2692,13 +2692,7 @@ export const stageRecoveryStartIsAdmitted = (
   currentness: MaterialCurrentness,
   events: readonly RunEvent[],
 ): boolean => {
-  if (
-    !stageStartOwnerIsAdmitted(workItem) ||
-    proposal.tag !== "NONE" ||
-    currentness.tag !== "CURRENT" ||
-    interaction === null
-  )
-    return false;
+  if (!stageStartOwnerIsAdmitted(workItem) || currentness.tag !== "CURRENT" || interaction === null) return false;
   const predecessor = latestCurrentStageRun(workItem, runs);
   if (
     predecessor === null ||
@@ -2706,6 +2700,17 @@ export const stageRecoveryStartIsAdmitted = (
   )
     return false;
   const accepted = unfinishedAcceptedDecisionForWorkItem(workItem, runs, events);
+  // A failed revision leaves the prior assessment inspectable. Only a linked
+  // retry may continue that conversation while the proposal is pending.
+  if (proposal.tag !== "NONE")
+    return (
+      accepted === null &&
+      workItem.stage === "R3" &&
+      proposal.tag === "PENDING" &&
+      recovery.tag === "RETRY_CURRENT_STAGE" &&
+      predecessor.status === "FAILED" &&
+      stagePredecessorInteractionIsAdmitted(predecessor, interaction, true)
+    );
   if (accepted !== null) {
     const stage = workItem.stage;
     if (stage !== "R1" && stage !== "R2" && stage !== "DESIGN" && stage !== "PLAN" && stage !== "R3") return false;
@@ -2804,7 +2809,7 @@ export const selectAdmittedStartCommand = (
       : unfinishedAcceptedDecisionForWorkItem(input.workItem, input.runs, input.events);
   const independent = input.independentPredecessor;
   if (independent !== null) {
-    if (accepted !== null) return null;
+    if (accepted !== null || input.proposal.tag !== "NONE") return null;
     if (
       input.recovery.tag === "RETRY_CURRENT_STAGE" &&
       independent === latestCurrentStageRun(input.workItem, input.runs)?.id &&

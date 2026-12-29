@@ -11,6 +11,8 @@ import {
   type RunEventId,
   type RunEventPayload,
   type ReadinessRepairCommand,
+  type ReadinessEdit,
+  type WorkItem,
   type Sha256,
   ReadinessRepairCommandSchema,
   type RunMode,
@@ -553,6 +555,26 @@ const stageReturnEffectsDrained = (
       (run.executionTaskId === null || !runtime.executionDrives.has(run.executionTaskId)),
   );
 
+// Prove the proposed package before offering it, and again under the
+// publication guards. A valid individual document can stale its dependents.
+export const validateReadinessEdits = async (
+  runtime: CoordinatorRuntime,
+  item: WorkItem,
+  run: Run,
+  edits: readonly ReadinessEdit[],
+) => {
+  const bases = new Map(edits.map((e) => [e.artifactRefId, readWorkingTreeFile(item.repositoryRoot, e.targetPath)]));
+  const outputs = editArtifacts(item, edits);
+  const { contexts, plan } = await repairContexts(runtime, item, run, edits, outputs, bases, false);
+  const manifest = await loadValidatedProjectManifest(item.repositoryRoot);
+  const planEdit = edits.find((e) => e.owner === "PLAN");
+  const planBytes = planEdit
+    ? new TextEncoder().encode(planEdit.content)
+    : readWorkingTreeFile(item.repositoryRoot, plan.repositoryPath);
+  if (sha256(planBytes) !== plan.sha256) throw new TypeError("plan changed during review");
+  await validateTaskDefinitions(item, manifest, [...contexts.get(plan.id)!.artifacts, plan], planBytes);
+};
+
 export const submitReadinessRepair = (
   runtime: CoordinatorRuntime,
   workItemId: WorkItemId,
@@ -613,25 +635,14 @@ export const submitReadinessRepair = (
             throw new TypeError("stale or incomplete findings");
         };
         check();
-        const bases = new Map(
-          edits.map((e) => [e.artifactRefId, readWorkingTreeFile(item.repositoryRoot, e.targetPath)]),
-        );
         const inspect = () =>
           edits.map((e) => {
             const proof = verifyProposalContentAdoption(item.repositoryRoot, e.targetPath, e.baseSha256, e.content);
             if (!proof.baseGitMode) throw new TypeError("missing upstream base");
             return { owner: e.owner, baseGitMode: proof.baseGitMode, postimageSha256: proof.postimageSha256 };
           });
-        const members = inspect(),
-          outputs = editArtifacts(item, edits);
-        const { contexts, plan } = await repairContexts(runtime, item, run, edits, outputs, bases, false);
-        const manifest = await loadValidatedProjectManifest(item.repositoryRoot);
-        const planEdit = edits.find((e) => e.owner === "PLAN");
-        const planBytes = planEdit
-          ? new TextEncoder().encode(planEdit.content)
-          : readWorkingTreeFile(item.repositoryRoot, plan.repositoryPath);
-        if (sha256(planBytes) !== plan.sha256) throw new TypeError("plan changed during review");
-        await validateTaskDefinitions(item, manifest, [...contexts.get(plan.id)!.artifacts, plan], planBytes);
+        const members = inspect();
+        await validateReadinessEdits(runtime, item, run, edits);
         check();
         await stopActiveProvider(runtime, run.id);
         const recorded = withTransaction(runtime.database, () => {
