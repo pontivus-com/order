@@ -63,6 +63,15 @@ test("AP-SIM-PUBLICATION-STAGING", async () => {
   const run = loadRunsForWorkItem(db, f.item.id).findLast(v => v.stage === "R3")!;
   const before = loadRunEvents(db, run.id), decisions = loadWorkItemDecisions(db, f.item.id);
   const target = join(f.item.repositoryRoot, "docs/order/work-items", f.item.id, "readiness-review.md");
+  const accepted = decisions.at(-1)!.event;
+  if (accepted.tag !== "STAGE_DECISION_RECORDED" || accepted.decision.tag !== "ACCEPT" ||
+      accepted.decision.target.tag !== "PROPOSAL") throw Error("Expected accepted Readiness proposal");
+  const { proposalEventId } = accepted.decision.target;
+  expect(before.find(entry => entry.id === proposalEventId)?.event).toMatchObject({
+    tag: "ARTIFACT_PROPOSAL_CREATED",
+    targetPath: "docs/order/work-items/" + f.item.id + "/readiness-review.md",
+    baseSha256: "sha256:" + new Bun.CryptoHasher("sha256").update(readFileSync(target)).digest("hex"),
+  });
   unlinkSync(target);
   expect(existsSync(target)).toBe(false);
   const result = await f.page.request.get(base + "/signoff-package", { timeout: 8_000 });
@@ -70,7 +79,7 @@ test("AP-SIM-PUBLICATION-STAGING", async () => {
   expect(loadWorkItemDecisions(db, f.item.id)).toEqual(decisions);
   expect(existsSync(target)).toBe(false);
   expect(result.status()).toBe(409);
-  expect(await result.json()).toMatchObject({ code: "READINESS_PUBLICATION_PENDING", sourceDiagnostic: null, staleAuthorityOwner: null });
+  expect(await result.json()).toMatchObject({ code: "READINESS_PUBLICATION_CONFLICT", sourceDiagnostic: null, staleAuthorityOwner: null });
 }, 45_000);
 
 test("AP-SIM-PUBLICATION-UNKNOWN", async () => {
