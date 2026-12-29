@@ -938,11 +938,28 @@ export const currentHumanStageRun = (
   runs: readonly Run[],
   events: readonly RunEvent[],
   decisions: readonly WorkItemDecision[],
-): Run | null =>
-  latestCurrentStageRun(
+): Run | null => {
+  const current = latestCurrentStageRun(
     workItem,
     runs.filter((run) => stageRunBelongsToHumanDecision(run, events, decisions)),
   );
+  // A settled repair supersedes its producer without changing the human
+  // selection epoch. Keep it as retry history, never fall back to an older Run.
+  if (current?.stage === "R3" && current.status === "CANCELLED") {
+    const receipt = decisions.findLast((entry) => entry.workItemId === workItem.id);
+    if (
+      receipt?.event.tag === "READINESS_REPAIR_RECORDED" &&
+      events.some(
+        (entry) =>
+          entry.runId === current.id &&
+          entry.event.tag === "CONFORMANCE_PASSED" &&
+          entry.event.repairReceiptEventId === receipt.id,
+      )
+    )
+      return null;
+  }
+  return current;
+};
 
 /** One canonical decision input across current Workbench consumers. The same
  * current Run, event stream, artifact identity and reached set determine
