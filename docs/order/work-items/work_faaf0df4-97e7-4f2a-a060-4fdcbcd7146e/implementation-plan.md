@@ -1,7 +1,7 @@
 <!-- Order template: change-plan-v2; authority: GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-CANONICAL-CONTRACTS-V2, GW-DOC-SPECIFICATION-STANDARD-V2, GW-DOC-LIFECYCLE-CONTEXT, GW-DOC-CANONICAL-CONTRACTS, GW-DOC-SPECIFICATION-STANDARD, GW-DOC-TECHNICAL-ARCHITECTURE, GW-DOC-VALIDATION-STANDARD, GW-DOC-AGENT-OPERATING-RULES, GW-DOC-MINIMUM-CHANGE -->
 # Conversational Readiness implementation plan
 
-**Unsigned. Implementation hold pending verification qualification.** [Request](work-request.md) · [Research](research.md) · [Requirements](requirements.md) · [Design](solution-design.md) · Audited baseline `326ef0b7`
+**Unsigned. Implementation hold pending verification qualification.** [Request](work-request.md) · [Research](research.md) · [Requirements](requirements.md) · [Design](solution-design.md) · Audited baseline `cba770ba`
 
 ## Exact task units/dependencies/objectives
 
@@ -9,19 +9,21 @@
 
 | planTaskId | independent on Approval.baselineCommit | task-local refs/concern scope | ordering-only dependsOn + rationale | physical forecast + semantic owner/effect boundary | independent gateIds/validation + safe overlap |
 |---|---|---|---|---|---|
-| CR-DELIVERY | Yes, after the prerequisites below | See the single block below | None. One coherent format transition | Core admission, daemon publication, shell custody, Review and offline conversion | No concurrent pair. Each step consumes the preceding candidate. |
+| CR-DELIVERY | Yes, after the prerequisites below | See the single block below | None. One coherent format transition | Core admission, daemon publication, shell custody, Review and offline conversion | One candidate. Overlap only disjoint assignments within a step. |
+
+The integration coordinator is the lead implementer. After qualification and approval, the lead pins the approved baseline, resolves the signed scope, implements the shared contracts and delegates UI and conversion to two specialist sub-agents. These are working arrangements within the builder task. They add no Order roles, Runs or delegation machinery. Under GW-DOC-AGENT-OPERATING-RULES the lead alone handles Git integration and authorized delivery in the shared checkout.
 
 ## Requirement/design traceability
 
 The Work request supplies P2 intent. The CR identifiers below refer to the P3 acceptance criteria in [Requirements](requirements.md#acceptance-criteria). Follow [Design](solution-design.md#canonical-owneraffected-boundaries) for P4 boundaries and P5 decisions, GW-DOC-CANONICAL-CONTRACTS for P6 and the single P7 block for execution scope. The design's V1–V7 are behavioral examples, distinct from the validation standard's phases.
 
-| Step | P3 criteria and acceptance owners | Integration output | Design proof |
+| Step and lead | P3 criteria and acceptance owners | Integration output | Design proof |
 |---|---|---|---|
-| 1 | CR6, CR7 · GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW, GW-FR-011-VERSIONED-AUTHORING-SCHEMAS | One current catalog, one section interpretation | V2, V7 |
-| 2 | CR2–4 · GW-FR-221-READINESS-REVIEW-HIERARCHY, GW-FR-242-DIALOGUE-REPLY-CONTEXT, GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY | One complete revision with exact edits | V2–V3 |
-| 3 | CR4–5 · GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY, GW-FR-001-GOVERNED-LIFECYCLE | One settled set and one independent successor | V4–V6 |
-| 4 | CR1–5 · GW-FR-068-LIVE-SAFE-MARKDOWN-PREVIEW and the step 2–3 owners | One Review surface using the admitted revision | V1–V4, V6 |
-| 5 | CR6–8 · step 1 owners and GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY | Converted current material admitted without the converter | V2, V7 |
+| 1 · Coordinator | CR6, CR7 · GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW, GW-FR-011-VERSIONED-AUTHORING-SCHEMAS | One current catalog, one section interpretation | V2, V7 |
+| 2 · Coordinator | CR2–4 · GW-FR-221-READINESS-REVIEW-HIERARCHY, GW-FR-242-DIALOGUE-REPLY-CONTEXT, GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY | One complete revision with exact edits | V2–V3 |
+| 3 · Coordinator | CR4–5 · GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY, GW-FR-001-GOVERNED-LIFECYCLE | One settled set and one independent successor | V4–V6 |
+| 4 · Specialist A | CR1–5 · GW-FR-068-LIVE-SAFE-MARKDOWN-PREVIEW and the step 2–3 owners | One Review surface using the admitted revision | V1–V4, V6 |
+| 5 · Specialist B | CR6–8 · step 1 owners and GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY | Converted current material admitted without the converter | V2, V7 |
 
 ### 1. Integrate the current schema across every reader
 
@@ -62,11 +64,21 @@ Follow GW-DOC-TECHNICAL-ARCHITECTURE §§5–8, 14 and 30. Keep section parsing,
 
 Before sign-off verify §37.6 on the actual execution baseline. At each step update strict producers and all affected consumers together. A breaking signature moves its necessary consumer adaptation into that same step. Later steps consume the new contract exclusively. No parallel decoder or permissive union may bridge checkpoints.
 
-After each step request the signed `typecheck` checkpoint. After steps 4 and 5 also request `build`. Inspect the compiler-resolved dependencies and the actual diff before the next step. A failed checkpoint must be corrected within scope before continuing. Complete end-to-end observations when both sides of the integration exist. A checkpoint cannot substitute for reviewer proof.
+The lead releases each interface to its consumers once stable. Pause affected work on an unexpected dependency, scope conflict or missing decision. Return the precise conflict to the lead for resolution at the owning layer. Transfer custody only after the previous writer stops and the lead checks the pending diff.
+
+At the end of each of the five steps pause writes. The lead checks the combined diff, compiler-resolved dependencies and exit conditions, then requests `typecheck` through the builder. After steps 4 and 5 request `build` on the resumed turn. Use GW-DOC-CANONICAL-CONTRACTS §37.6 for each request. Resolve failures before releasing the next step. Complete end-to-end observations when both sides exist.
 
 ## Expected production and test/validation surface
 
-The task block forecasts the physical paths. Core owns current schemas, template admission, proposal correlation and receipt selection. Stage commands, authority, history, startup and publication consume those owners. Use the existing shell publication and SQLite boundaries. The pure Markdown span function moves out of the UI to avoid a core-to-browser dependency. The converter is an external script excluded from ordinary entry points. Installer changes are limited to enforcing conversion readiness before activation.
+### Exclusive write assignments
+
+Apply each row only to paths listed in the task block. Read required authorities and relevant dependencies across boundaries. Each writer edits only the paths granted for the active step.
+
+| Writer | Forecast paths | Inputs and handoff |
+|---|---|---|
+| Coordinator | Listed paths under `src/core/`, `src/daemon/` and `src/shell/` | Extract the pure span calculation from the existing UI source. Supply the new import and strict signatures to A in steps 1–3. In step 5 remove historical readers and patch fallback in coordination with B, retaining the current writer. |
+| Specialist A · Markdown and Review | Listed paths under `ui/src/` | Replace the old span calculation with the shared import in step 1. Adapt affected consumers as contracts change through step 3. Complete step 4 against the admitted head, member bases and receipt observations. |
+| Specialist B · Offline conversion | `scripts/convert-work-items.ts` and `src/installer.ts` | During step 4 inspect the predecessor readers and current validators read-only. In step 5 isolate predecessor handling in the tool and limit the installer to checking conversion readiness. Return the inventory mapping and evidence of separation. |
 
 The verification surface is the existing exact R3 selectors and V1–V7 of the design. Test files and gate definitions are outside this task's write scope. GW-DOC-AGENT-OPERATING-RULES governs test permission. Run no conversion against live project data as part of candidate verification.
 
@@ -76,15 +88,21 @@ Remove runtime predecessor WorkItem readers, version-suffix dispatch, fieldless 
 
 ## Completion evidence
 
+Each specialist returns changed paths, interfaces consumed, exit observations, unresolved issues and confirmation that writes have stopped. The lead checks these against the shared diff and records integrated results once. The independent reviewer evaluates the exact candidate and reports findings without editing it.
+
 Supply the actual candidate diff against the approved baseline, mapping to steps, compiler-resolved dependencies, checkpoint results and signed reviewer proof events. Include exact before/after document identities, interruption and retry observations, one receipt and one successor, visible Markdown and conversation checks, and a conversion report matching every inventoried identity. Account for every variance and failed or unavailable check. Require independent semantic review under GW-DOC-VALIDATION-STANDARD.
 
 ## Minimum-change forecast
+
+Reuse the lead's integration map. Give each specialist the baseline, assigned steps and criteria, authority references, exact write grant, relevant interface locations, exclusions and expected handoff. Send only changes to those inputs on follow-up. Avoid copying conversation history, full source files or routine logs into assignments.
 
 The necessary changes are the delivery pins, R3 assessment and consent/intent/receipt payloads, a receipt reference on the independent start, replacement payload on the existing repair route, shared Markdown section interpretation and standalone conversion. The receipt link prevents duplicate starts without inheriting conversation. Reuse the existing transaction, observation, tick and installer boundaries. No extra stage, per-finding records, new endpoint, library, background service, test harness, project configuration rewrite or general migration framework. Apply GW-DOC-MINIMUM-CHANGE before enlarging the forecast.
 
 ## Verification contract
 
 **Pre-sign-off qualification remains open.** The block is an unsigned forecast. Its selectors resolve, but several currently require retired behavior. They cannot serve as proof of this change. Before signing, align the separately authorized verification inputs and update the manifest and block together against the resulting baseline. Bind a qualified offline conversion gate to CR7 and CR8. Remove any selector that has no relevant current proposition from the proposed bindings. Never keep an obsolete production branch, weaken the compiler or skip a required check for a historical test.
+
+The lead coordinates verification once per integrated boundary. Specialists report observations without launching duplicate checks. For separately authorized targeted checks, use input and proposal at step 2, consent through approval at step 3, Review UI at step 4 and conversion at step 5. On failure send the exact diagnostic to the responsible writer, inspect the correction and repeat the affected check. Keep all mandatory checkpoints and final gates. Under GW-DOC-CANONICAL-CONTRACTS §40 cite one current reviewer event per distinct shared proof target. Earlier checkpoint results cannot supply final proof.
 
 | Candidate gate under `pontivus-order.toml` | Required observable evidence to qualify the binding |
 |---|---|
