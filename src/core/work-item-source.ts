@@ -137,18 +137,20 @@ const r3ConcurrencyClosingLines: readonly string[] = [
   "",
 ];
 
+const changeOutcome = "Requested outcome";
+const defectOutcome = "Expected behavior";
 const authoringTemplates: Readonly<Record<WorkItemSchemaId, string>> = Object.freeze({
   "change-v3": renderTemplate(
     "change-intake-v2",
     ["GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM-V2", "GW-DOC-WORK-LIFECYCLE-V1"],
-    ["Requested outcome", "Current context", "Constraints/non-goals", "Evidence/references"],
+    [changeOutcome, "Current context", "Constraints/non-goals", "Evidence/references"],
   ),
   "defect-v3": renderTemplate(
     "defect-intake-v2",
     ["GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM-V2", "GW-DOC-WORK-LIFECYCLE-V1"],
     [
       "Observed behavior",
-      "Expected behavior",
+      defectOutcome,
       "Reproduction/evidence",
       "Behavior that must remain unchanged",
       "Impact/context",
@@ -391,6 +393,13 @@ export const isDeliverySchema = (id: WorkItemSchemaId) => {
 };
 export const stageRequiresScopeEvidence = (id: WorkItemSchemaId, stage: WorkStage) =>
   isDeliverySchema(id) && (stage === "R2" || stage === "DESIGN" || stage === "PLAN" || stage === "R3");
+export const requestedOutcome = (source: Pick<WorkItemSourceSnapshot, "metadata" | "bodyMarkdown">) => {
+  const kind = workItemKindForSchema(source.metadata.schemaId);
+  if (kind !== "CHANGE" && kind !== "DEFECT") return null;
+  const heading = kind === "CHANGE" ? changeOutcome : defectOutcome;
+  const matches = markdownSections(source.bodyMarkdown).filter(({ title }) => title === heading);
+  return matches.length === 1 ? matches[0]!.body.trim() || null : null;
+};
 export const workItemKindForSchema = (schemaId: WorkItemSchemaId): WorkItemKind => {
   const canonical = WorkItemSchemaIdSchema.parse(schemaId);
   const entry = catalogBySchema.get(canonical);

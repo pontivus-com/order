@@ -1,6 +1,5 @@
 import { clearFindingsText } from "../core/markdown-blocks.ts";
 import { currentLifecycleOutput } from "../core/stage-admission.ts";
-import { isDeliverySchema, stageRequiresScopeEvidence } from "../core/work-item-source.ts";
 import { renderInstructionMethod } from "../core/agent-instructions.ts";
 import { canonicalJson } from "../core/canonical.ts";
 import {
@@ -16,7 +15,10 @@ import {
 import { readArtifactBytes } from "../shell/authority-bytes.ts";
 import { requirementGaps, type PreSignoffStage } from "../core/governance.ts";
 import {
+  isDeliverySchema,
   prospectiveR1CompletionsForSchema,
+  requestedOutcome,
+  stageRequiresScopeEvidence,
   stageTemplateForSchema,
   workItemDocumentPath,
 } from "../core/work-item-source.ts";
@@ -200,6 +202,9 @@ export const stagePrompt = async (
     .filter((value) => value.length > 0)
     .join("\n\n");
   const decision = [
+    scope
+      ? `\n\nRequested output from the admitted Work request: ${canonicalJson(requestedOutcome(context.source))}. If absent or ambiguous, ask for clarification. Respect the source exclusions.`
+      : "",
     stage === "R3" ? `\n\n${stageDecisionText.R3}` : "",
     scope
       ? [
@@ -232,9 +237,9 @@ export const stageDecisionText: Record<PreSignoffStage, string> = {
     "Resolve technical architecture/decisions/contracts within higher authority. Prove every design decision traces to accepted functional authority; do not change product intent.",
   PLAN: "Define the minimum work requested. Preserve procedural instructions without delegating the activities they describe unless the request includes performing them. Trace each delivery task to resolved requirement and design authority.",
   R3: [
-    "1. Scope. Start fresh from the current Work request. Quote it in your verdict or reply. Identify requested outputs, permitted effects and exclusions, including expected behavior and behavior to preserve for Defect. Recheck earlier findings. A draft task or earlier conversation cannot authorize execution.",
-    "2. Coverage. Trace each output through R1, R2, DESIGN and PLAN even if all references resolve. In the authority review cite the requested effect behind each task, path, command and decision. Correct omissions and unsupported effects from their origin through every affected document. Verify each correction against the combined replacement, including moved or repeated passages and shared targets. An unrelated edit cannot resolve a finding.",
-    "3. Proof. For a procedure check feasibility, sequence, prerequisites, expected results, failure handling and verification instructions. For separately requested delivery, including a document, check the target and allowed changes. In mixed work apply each check only where due. Report missing checks now. Never request future results or permission to perform a step merely described, even as a decision.",
+    "1. Scope. In the verdict state what the operator asks Order to deliver now and what is excluded. Distinguish the requested action from the subject of that action. A procedure supplied for review describes future work. Its imperatives, environment limits, draft tasks and past conversation cannot delegate that work. Apply the same distinction to expected behavior and preservation for Defect.",
+    '2. Coverage. Trace every requested output through R1, R2, DESIGN and PLAN even if all references resolve. In the authority review quote the request supporting each task and check its actual effects. Restore omitted deliverables and remove unsupported ones. If reviewing or correcting this package is the entire request, keep the procedure and verification instructions with exactly {"version":1,"tasks":[]}. For mixed requests delegate only the separate outputs requested. Correct the first divergence and every affected document, including task references and proof demands. Check each finding against the combined edits, including moved or repeated passages and shared targets.',
+    "3. Proof. Evaluate gates, observers, concurrency and execution prerequisites only for tasks remaining after scope correction. For instructions assess feasibility, sequence, prerequisites, expected results, failure handling and verification. Report missing checks now. Do not require future results or permission to execute the described steps.",
     "Use ordinary Markdown prose. Answer explanations in chat. Never emit completion or outcome. Ask about scope only when the governing intent is ambiguous. If it changes, report the boundary and stop.",
     "Only for a missing fact, evidence or governing choice needed now, emit HUMAN_INPUT_REQUESTED. Explain what it blocks and cite the governing requirement for a decision. Include an AGENT_MESSAGE_FINAL listing all findings. Omit ARTIFACT_PROPOSAL_CREATED entirely. Correct a draft that conflicts with clear intent instead of asking for permission.",
     "Only for a complete assessment emit one OPEN R3 proposal plus a final message. Include the entire review in content. Put every finding and proposed correction under ## Findings immediately after the verdict. Keep supporting evidence separate.",
