@@ -277,8 +277,6 @@ export const WorkItemWorkspace = ({
     selectedStep,
     explicitMaterial,
     returnSelection,
-    decisions,
-    decisionsReady,
     currentApproval,
     currentApprovalRequired,
     currentApprovalQuery,
@@ -2602,6 +2600,7 @@ export const WorkItemWorkspace = ({
               packageStale={selectedApproval === null && !selectedApprovalUnresolved && effectiveStaleOwner !== null}
               selectedApproval={selectedApproval}
               approvals={approvalsQuery.data ?? []}
+              approvalsReady={approvalsQuery.isSuccess && approvalsQuery.data !== undefined}
               selection={material.kind === "APPROVAL_PACKAGE" ? material : { kind: "APPROVAL_PACKAGE" }}
               onSelectionChange={(next) => requestSelection({ step: "AWAITING_SIGNOFF", material: next })}
               materialStateForArtifact={(artifact) =>

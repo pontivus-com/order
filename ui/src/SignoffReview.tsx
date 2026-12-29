@@ -194,6 +194,7 @@ export const SignoffReview = ({
   packageSuperseded = false,
   selectedApproval,
   approvals,
+  approvalsReady,
   selection,
   onSelectionChange,
   materialStateForArtifact,
@@ -223,6 +224,7 @@ export const SignoffReview = ({
   packageSuperseded?: boolean;
   selectedApproval: Approval | null;
   approvals: readonly Approval[];
+  approvalsReady: boolean;
   selection: ApprovalSelection;
   onSelectionChange: (material: ApprovalSelection) => void;
   materialStateForArtifact: (artifact: ArtifactRef) => MaterialPresentationState | null;
@@ -255,9 +257,10 @@ export const SignoffReview = ({
     });
   const [approvedBy, setApprovedBy] = useState("");
   const submittedSignoff = useRef<Readonly<{
+    workItemId: WorkItem["id"];
     packageHash: Sha256;
     approvedBy: string;
-    knownApprovalIds: ReadonlySet<Approval["id"]>;
+    knownApprovalIds: ReadonlySet<Approval["id"]> | null;
     taskIds: readonly string[];
   }> | null>(null);
 
@@ -327,9 +330,10 @@ export const SignoffReview = ({
         throw new TypeError("current sign-off package is unavailable");
       }
       submittedSignoff.current = {
+        workItemId: workItem.id,
         packageHash: packageValue.packageHash,
         approvedBy: approvedBy.trim(),
-        knownApprovalIds: new Set(approvals.map((approval) => approval.id)),
+        knownApprovalIds: approvalsReady ? new Set(approvals.map((approval) => approval.id)) : null,
         taskIds: packageValue.taskBlock.tasks.map((task) => task.id),
       };
       onUnsettledSignoffSubmissionChange?.(true);
@@ -339,9 +343,10 @@ export const SignoffReview = ({
       const submission = submittedSignoff.current;
       if (
         submission !== null &&
+        approval.workItemId === submission.workItemId &&
         approval.packageHash === submission.packageHash &&
         approval.approvedBy === submission.approvedBy &&
-        !submission.knownApprovalIds.has(approval.id)
+        (submission.knownApprovalIds === null || !submission.knownApprovalIds.has(approval.id))
       ) {
         submittedSignoff.current = null;
         setApprovedBy("");
@@ -355,23 +360,34 @@ export const SignoffReview = ({
       let refused = false;
       if (submission !== null) {
         try {
-          const [history, owner] = await Promise.all([api.listApprovals(workItem.id), api.getWorkItem(workItem.id)]);
-          const matches = history.filter(
-            (approval) =>
-              approval.packageHash === submission.packageHash &&
-              approval.approvedBy === submission.approvedBy &&
-              !submission.knownApprovalIds.has(approval.id),
-          );
-          if (matches.length === 1) {
+          const [history, owner] = await Promise.all([
+            api.listApprovals(submission.workItemId),
+            api.getWorkItem(submission.workItemId),
+          ]);
+          const known = submission.knownApprovalIds;
+          const matches = known === null
+            ? []
+            : history.filter(
+                (approval) =>
+                  approval.workItemId === submission.workItemId &&
+                  approval.packageHash === submission.packageHash &&
+                  approval.approvedBy === submission.approvedBy &&
+                  !known.has(approval.id),
+              );
+          if (known !== null && matches.length === 1) {
             const tasks = await api.listExecutionTasks(workItem.id, matches[0]!.id);
             const ids = new Set(submission.taskIds);
             proven =
+              owner.id === submission.workItemId &&
               ["EXECUTION", "AWAITING_ACCEPTANCE", "COMPLETE"].includes(owner.stage) &&
               tasks.length > 0 &&
               tasks.length === ids.size &&
               tasks.every((task) => task.approvalId === matches[0]!.id && ids.has(task.id));
-          } else if (matches.length === 0) {
-            refused = owner.stage === "AWAITING_SIGNOFF" && api.isCurrentStateConflict(error);
+          } else if (known !== null && matches.length === 0) {
+            refused =
+              owner.id === submission.workItemId &&
+              owner.stage === "AWAITING_SIGNOFF" &&
+              api.isCurrentStateConflict(error);
           }
         } catch {
           // Unavailable or ambiguous readback cannot establish settlement.
