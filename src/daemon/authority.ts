@@ -82,7 +82,6 @@ import {
   resolveConcernAuthoritySources,
 } from "../shell/project.ts";
 import {
-  readCommittedFile,
   readCommittedFileIfPresent,
   readWorkingTreeFile,
   readWorkingTreeFileIfPresent,
