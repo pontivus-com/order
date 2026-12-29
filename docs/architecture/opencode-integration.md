@@ -111,7 +111,7 @@ deny action="*" resource="*"
 
 All unlisted capabilities remain denied, including shell/execute, external-directory access outside the exact STAGE reference-root rules, subagents, web and schedule operations. Skills and MCP tools are not ambient capabilities: they are available only when the productive Run's explicit role/integration configuration admits them and the installed session permission rules allow their exact skill/server/tool resources. Console-supplied skills/MCPs belong to the selected trusted Console integration; Order-owned skills/MCPs belong to the Run-specific configuration. `write` and the bound OpenCode build's multi-file `patch` use OpenCode's canonical `edit` permission action; certification proves every patch source/destination resource is included in the permission assertion before mutation. Order never uses `ask` as a hidden human-interaction path.
 
-The format-repair turn uses a deny-all profile with zero tools.
+Both follow-ups under GW-DOC-CANONICAL-CONTRACTS §25 use a deny-all profile with zero tools, no operations and no access to repository or reference roots through tools. Verify the restriction before dispatch and preserve the admitted profile for subsequent ordinary turns.
 
 Pre-signoff **provider/agent-proposed** canonical artifact mutation remains exclusively Order's proposal/adoption boundary. The governed Markdown workbench's explicit direct-human Save is a separate daemon-owned mutation ingress defined by `GW-DOC-MARKDOWN-WORKBENCH-V1`; it grants no additional OpenCode edit permission and never lets provider conversation mutate authority directly. The STAGE prompt includes the exact configured reference-root paths in a separately labeled non-authoritative read-only section so the model can deliberately inspect them; Order does not preload their bytes into resolved canonical context. Readable reference-root bytes are evidence/context only and do not become Order/project authority without the normal governed artifact/adoption path. Post-signoff native edit capability is bounded by the transient signed-scope envelope above, while semantic mutation authority remains the signed task objective, `scope`/`exclusions`, resolved P1-P6 authority and coordinator validation; `changeSurface` remains only the reviewed forecast. Order-owned provider capabilities do not expose destructive Git, commit, push, merge, deployment or arbitrary external-directory mutation in v1. Explicit MCP servers contributed by the selected trusted integration are separate trusted integration capabilities under `GW-DOC-OPENCODE-INTEGRATION-V1`; Order admits their exact server namespaces as a trust decision rather than attempting to classify arbitrary MCP tool names by inferred side-effect semantics.
 
@@ -121,11 +121,13 @@ Signed operations (`GW-DOC-CANONICAL-CONTRACTS-V4` §40) are admitted through th
 
 ## 7. Prompt admission and serialization
 
-Order serializes productive prompts: at most one Order prompt is in flight per OpenCode session.
+Order serializes all requests, including follow-ups. At most one Order prompt is in flight per OpenCode session.
 
 Every productive provider turn is triggered by an already-persisted Order RunEvent. Order derives one deterministic OpenCode prompt id from `runId + triggering RunEvent id + contextHash`; the derived value must satisfy the pinned V2 `SessionMessage.ID` contract and therefore starts with `msg_`. This OpenCode input id is the admission/correlation identity. Order does not add a second textual turn-marker protocol to the prompt body.
 
 The released V2 `session.prompt` operation is the admission boundary. In the bound OpenCode build the input is durably admitted before advisory execution begins. Reusing the same user-input id for the same Session and input type is idempotent: the first admission wins and later same-id requests reconcile to that durable admission rather than creating another input. Order therefore never creates a new OpenCode prompt id merely because the original HTTP response was lost or uncertain.
+
+For a follow-up authorized by GW-DOC-CANONICAL-CONTRACTS §25, bind the same admitted session and apply §26 to the original productive prompt ID and follow-up kind. Preserve the existing FORMAT_REPAIR derivation. The separate R3_CORRECTION ID identifies a different request with the Order validation feedback. Never use it to reconcile a lost productive response. Verify the ID against the captured trigger before transport and on readback.
 
 Order does not use OpenCode steering/queue features to create concurrent Order decisions in one session.
 
@@ -133,7 +135,7 @@ Order does not use OpenCode steering/queue features to create concurrent Order d
 
 v1 does not use OpenCode's live event stream or experimental `session.wait` as correctness/completion authority. It may subscribe to the released authenticated event stream only for the bounded best-effort operator activity defined in §8.1; missing activity never changes the completion algorithm below.
 
-For each serialized productive turn Order:
+For each serialized request, including a follow-up, Order:
 
 1. reads `session.get` and records the current `Session.Info.time.idle` boundary, if any;
 2. calls `session.prompt` with the deterministic prompt id;
@@ -143,9 +145,9 @@ For each serialized productive turn Order:
 
 The bound OpenCode build guarantees a strictly advancing idle boundary for each non-shutdown terminal projection. `session.active` is process-local liveness only and is never completion authority.
 
-Every productive turn has a fixed 3600-second wall-clock bound from admission/reconciliation through terminal projection. At expiry Order calls `session.interrupt`; if terminal success still cannot be proved through the normal idle/outcome/context path, the Run receives `PROVIDER_FAILURE`.
+Every productive turn has a fixed 3600-second wall-clock bound from admission/reconciliation through terminal projection. R3_CORRECTION uses only the remaining time in that turn. At expiry Order calls `session.interrupt` for an outstanding request. If terminal success still cannot be proved through the normal idle/outcome/context path, the Run receives `PROVIDER_FAILURE`.
 
-If a `session.prompt` HTTP result is uncertain while the same provider process/session remains available, Order reconciles the durable projection and may repeat only the same deterministic prompt id. It never creates a second id for the same Order turn.
+If a `session.prompt` HTTP result is uncertain while the same provider process and session remain available, reconcile the durable projection. Where GW-DOC-CANONICAL-CONTRACTS §21 permits a resend, reuse the exact request ID. For R3_CORRECTION observe only, without resubmission or session replacement. Require confirmation of that specific input and its corresponding completed result within the existing timeout. If unproved, record the uncertainty and stop under §21. An earlier successful response cannot serve as the correction.
 
 Provider-process loss never authorizes hidden provider resumption. Pre-signoff read-only stage work may replace the session from current canonical context. Every post-signoff `BUILDER`, `REVIEWER` or `REMEDIATOR` provider loss terminates the current Run and enters the bounded operational-action policy in [GW-DOC-CANONICAL-CONTRACTS §21](../contracts/canonical-contracts.md). A permitted replacement is a new Order Run, fresh D1 checkout and fresh OpenCode session with the same role/trigger identity.
 
@@ -194,9 +196,9 @@ For STAGE turns, `providerOutputContract("STAGE")` is the **single producer rend
 
 The last rule guarantees a substantive conversational anchor whenever the resulting STAGE interaction is OPEN. A `HUMAN_INPUT_REQUESTED` question is itself the anchor for required input; block/completion turns do not create a reply surface.
 
-Order retrieves the completed assistant message through the released V2 session contract, parses JSON and validates it with the canonical Zod schema. If formatting alone is invalid, Order may perform exactly one tool-disabled format-repair turn whose only job is to re-encode the immediately preceding answer. A second invalid result is `PROVIDER_FAILED`.
+Order retrieves the completed assistant message through the released V2 session contract, parses JSON and validates it with the canonical Zod schema. Apply GW-DOC-CANONICAL-CONTRACTS §25 to select the response projection. The shell handles formatting failures only. The daemon can request material correction only after complete STAGE batch admission. It supplies the validated discrepancies and obligations through the existing prompt renderer. Reuse the same parser and admission owners for the replacement.
 
-A provider-successful response can still fail later Order STAGE-batch admission. In that case the raw assistant output is not persisted; the daemon records only the bounded Order-admission diagnostic defined by the canonical contracts and fails the Run without persisting any rejected workflow effect.
+Keep transport success separate from Order admission. On batch rejection or material failure retain only the evidence permitted by GW-DOC-CANONICAL-CONTRACTS §34.6. Never persist raw rejected output, expose it as a draft or turn it into operator input.
 
 A later native schema-output contract may replace this rendering only after a pinned V2 capability audit; Zod validation remains mandatory.
 
@@ -381,7 +383,7 @@ Names are illustrative. The implementation must preserve current FCIS/SoC owners
 
 STAGE, BUILDER, REVIEWER and REMEDIATOR orchestration must call this same boundary. Role-specific prompt assembly and task/candidate handling remain with their current owners.
 
-Format repair remains a separate deny-all turn on an already admitted session and receives no repository tools.
+Apply the follow-up permission profile above to the already admitted session. A failure to establish that profile blocks dispatch.
 
 ### GW-TR-077-PRODUCTIVE-INVOCATION-FAILURE-BOUNDARY
 
@@ -530,7 +532,7 @@ If an AGENTS.md is legitimate project instruction material but is not declared/r
 | Builder | fresh exact execution checkout | read/glob/grep + signed-scope edit capability envelope with immutable-path hard denies | exact visible selected-account skills + trusted MCP server tools | none | required |
 | Reviewer | fresh replayed candidate checkout | read/glob/grep | exact visible selected-account skills + trusted MCP server tools | none | required |
 | Remediator | fresh replayed candidate checkout | read/glob/grep + signed-scope edit capability envelope with immutable-path hard denies | exact visible selected-account skills + trusted MCP server tools | none | required |
-| Format repair | already admitted session | no tools | none | none | inherits admitted session |
+| Format repair or R3 correction | already admitted session | no tools | none | none | inherits admitted session |
 | Account/model control | private non-project control workspace | non-productive integration operations | account/integration control only | none | project instruction closure not applicable |
 
 ### 14.4 Productive boundary obligations
@@ -583,7 +585,7 @@ The following rows describe the productive boundary behavior required by `GW-FR-
 33. Builder productive session uses shared admission and the signed-scope capability envelope with immutable-path hard denies;
 34. Reviewer productive session uses shared admission and remains read-only;
 35. Remediator productive session uses shared admission and the signed-scope capability envelope with immutable-path hard denies;
-36. format-repair turn has deny-all tools after an otherwise admitted session.
+36. both follow-up kinds use distinct deterministic identities and deny all tools on the admitted session. Verify the next ordinary turn uses its admitted profile.
 
 #### 14.4.5 Failure-origin classification
 
@@ -595,7 +597,7 @@ The following rows describe the productive boundary behavior required by `GW-FR-
 42. session creation/model binding/permission binding failure -> correct provider-origin classification;
 43. productive turn transport failure -> PROVIDER_FAILURE;
 44. productive turn timeout -> PROVIDER_FAILURE with existing bounded replacement policy;
-45. invalid provider output after the one permitted format-repair path -> PROVIDER_FAILURE;
+45. verify §7 identity and §8 completion independently for each permitted follow-up. Prove that an uncertain R3 correction is never resent, a second invalid output fails and no follow-up chains into another;
 46. coordinator restart/interruption -> COORDINATOR_INTERRUPTED, not PROVIDER_FAILURE.
 
 #### 14.4.6 Freshness and restart

@@ -611,10 +611,10 @@ The exact provider isolation/bootstrap contract is owned by [GW-DOC-OPENCODE-INT
 - treat pinned read-triggered nested `AGENTS.md` injection only as a rendering of Order-pre-resolved, material P1 authority; unresolved repository instruction files block productive invocation;
 - install deny-first, exact role-specific permissions; STAGE may receive only the configured P6 reference-root `external_directory` read boundary and its prompt lists those roots as non-authoritative read-only locations, while every post-signoff role remains external-directory denied; BUILDER/REMEDIATOR native edit capability is a transient signed-scope envelope with immutable authority/instruction/Git/symlink hard denies, while exact scope/exclusion semantics remain coordinator-owned and `ExecutionTask.changeSurface` is only the immutable forecast;
 - bind and read back the exact provider/model from the canonical persisted Order configuration; silent fallback is rejected;
-- derive one deterministic prompt id from persisted Order identity; no event stream or experimental wait endpoint is correctness authority; the event stream may be consumed best-effort only for bounded/redacted operator-visible activity under `GW-DOC-OPENCODE-INTEGRATION-V1`;
+- derive each request ID under `GW-DOC-OPENCODE-INTEGRATION-V1` §7. No event stream or experimental wait endpoint is completion authority. Use the event stream only for bounded, redacted, best-effort operator activity.
 - prove terminal completion through advancing `time.idle` + outcome + final context;
 - bound every productive turn to 3600 seconds and interrupt/fail if terminal success cannot be proved;
-- allow at most one tool-disabled format-repair turn.
+- use GW-DOC-CANONICAL-CONTRACTS §25 for follow-up eligibility and GW-DOC-OPENCODE-INTEGRATION-V1 for transport. Keep material validation in the existing Order admission path.
 
 OpenCode session state never crosses a Order Run. Every post-signoff builder, reviewer or remediator replacement is a new Run with a fresh P5-D1 checkout and fresh OpenCode session. Exact candidate bytes cross those Runs only through Order evidence as defined in §24/P6.
 

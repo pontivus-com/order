@@ -117,7 +117,7 @@ Consume the single P6 §§10–11/25 provider and decision grammar. Validate the
 
 For each productive STAGE turn `src/daemon/stage.ts` captures the exact linked lineage's `currentUnacceptedDraftHead` from `src/core/stage-admission.ts` together with the admitted proposal tuples. Supply the head event id or null to `src/core/provider-contract.ts` for both JSON Schema and runtime validation of `supersedesProposalEventId`. `src/daemon/stage-prompt.ts` renders the same values. Before persistence re-derive the head and reject a changed identity or lineage. Require explicit supersession on every proposal. The browser consumes the same §11 decision with current WorkItem receipts.
 
-The shell renders the projected grammar for productive and format-repair turns. General provider-role/tag admission remains owned by `src/core/provider-contract.ts`; `src/core/stage-admission.ts` owns linked draft and complete STAGE batch admission. Prompt prose, parser and daemon effect code consume those decisions and never supply a competing supersession rule.
+The shell renders the projected grammar for productive requests and follow-ups under GW-DOC-CANONICAL-CONTRACTS §25. General provider-role/tag admission remains owned by `src/core/provider-contract.ts`. The linked draft and complete STAGE batch admission belong to `src/core/stage-admission.ts`. Prompt prose, parser and daemon effect code consume those decisions and never supply a competing supersession rule. A rejected R3 attempt cannot replace the visible draft or enable acceptance.
 
 ### 4.4 Required-input admission
 
