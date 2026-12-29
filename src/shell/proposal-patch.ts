@@ -12,7 +12,11 @@ import {
 // Historical-only decode: consumed exclusively by the retained Git-scratch
 // proof for unifiedDiff events. No current content-bearing proposal path uses it.
 import { interpretMarkdownProposal } from "../core/markdown-proposal.ts";
-import { requireProposalTemporaryAbsent, settleProposalFilePublication } from "./file-write.ts";
+import {
+  proposalBaseModeMatches,
+  requireProposalTemporaryAbsent,
+  settleProposalFilePublication,
+} from "./file-write.ts";
 import { createWorkingTreeFileExclusive, ensureInsideRoot, readWorkingTreeFile, runGit, utf8 } from "./repository.ts";
 import { byteEqual, sha256 } from "./runtime.ts";
 
@@ -191,7 +195,7 @@ export const adoptProposalPatch = async (
   if (
     identity.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" ||
     !("postimageSha256" in identity) ||
-    (baseSha256 === null) !== (identity.baseGitMode === null)
+    !proposalBaseModeMatches(baseSha256, identity.baseGitMode)
   ) {
     throw new TypeError("proposal adoption intent mode/postimage is unproved");
   }
@@ -298,7 +302,7 @@ export const adoptProposalContent = (
   if (
     identity.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" ||
     !("postimageSha256" in identity) ||
-    (baseSha256 === null) !== (identity.baseGitMode === null)
+    !proposalBaseModeMatches(baseSha256, identity.baseGitMode)
   ) {
     throw new TypeError("proposal adoption intent mode/postimage is unproved");
   }

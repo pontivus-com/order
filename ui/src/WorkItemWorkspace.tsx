@@ -399,13 +399,6 @@ export const WorkItemWorkspace = ({
   // its exact adoption is observed, re-read the lifecycle material that an
   // earlier post-mutation fetch may have captured before the adopted bytes.
   const lastHumanReceipt = decisions.at(-1);
-  const pendingR3Publication =
-    workItem.stage === "AWAITING_SIGNOFF" &&
-    pendingHumanPublication &&
-    lastHumanReceipt?.event.tag === "STAGE_DECISION_RECORDED" &&
-    lastHumanReceipt.event.owningStage === "R3" &&
-    lastHumanReceipt.event.decision.tag === "ACCEPT" &&
-    lastHumanReceipt.event.decision.target.tag === "PROPOSAL";
   const settledR3PublicationId =
     workItem.stage === "AWAITING_SIGNOFF" &&
     decisionsReady &&
@@ -1762,14 +1755,12 @@ export const WorkItemWorkspace = ({
   const settledResumeError = mutationCommandsSettled ? resumeCurrent.error : null;
   const settledReconcileError = mutationCommandsSettled ? reconcileAuthority.error : null;
   const prerequisite = workItemReadinessRecovery(workItem, settledStartError ?? settledResumeError);
-  const pendingPublicationNotice =
-    pendingR3Publication && (authorityError === null || authorityError.code === "READINESS_PUBLICATION_PENDING");
+  const pendingPublicationNotice = observingPackage && authorityError?.code === "READINESS_PUBLICATION_PENDING";
   const summaryBlocker = pendingPublicationNotice
     ? {
         status: "info" as const,
-        title: "Accepted Readiness publication is pending",
-        description:
-          "Approval stays open while Order publishes the reviewed document. Sign-off requires the settled, committed package.",
+        title: "Readiness publication",
+        description: authorityError.message,
       }
     : pendingSave !== null
       ? {
@@ -1911,16 +1902,14 @@ export const WorkItemWorkspace = ({
                                           workflowPresentation(currentness.owner).label +
                                           " before continuing.",
                                       }
-                                    : workItem.stage === "AWAITING_SIGNOFF" &&
-                                        !initialPackageLoad &&
-                                        !signoffPackageQuery.isSuccess
+                                    : observingPackage && !initialPackageLoad && observationError !== null
                                       ? {
                                           status: "error" as const,
                                           title: "Approval package unavailable",
                                           description:
                                             authorityError?.message ??
-                                            (signoffPackageQuery.error instanceof Error
-                                              ? signoffPackageQuery.error.message
+                                            (observationError instanceof Error
+                                              ? observationError.message
                                               : "The current package could not be confirmed. Retry inspection."),
                                         }
                                       : null;

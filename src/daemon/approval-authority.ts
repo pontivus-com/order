@@ -97,7 +97,7 @@ import {
   readWorkingTreeFile,
   resolveHeadCommit,
 } from "../shell/repository.ts";
-import { observeProposalTargetPublication } from "../shell/file-write.ts";
+import { observeProposalTargetPublication, proposalBaseModeMatches } from "../shell/file-write.ts";
 import {
   newApprovalId,
   newArtifactRefId,
@@ -1266,11 +1266,12 @@ export const computeSignoffPackage = async (
         intentEvent?.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
         "postimageSha256" in intentEvent &&
         (intentEvent.postimageSha256 !== postimage ||
+          !proposalBaseModeMatches(proposal.event.baseSha256, intentEvent.baseGitMode) ||
           intent!.sequence <= proposal.sequence ||
           !("stageDecisionEventId" in intentEvent) ||
           intentEvent.stageDecisionEventId !== accepted.id)
       )
-        throw Object.assign(new TypeError("accepted R3 intent differs from its receipt or postimage"), {
+        throw Object.assign(new TypeError("accepted R3 intent differs from its receipt, base mode or postimage"), {
           defect: true as const,
         });
       let target: string;
@@ -1331,7 +1332,7 @@ export const computeSignoffPackage = async (
       const conflict = state.tag === "CONFLICT";
       const code = conflict ? "READINESS_PUBLICATION_CONFLICT" : "READINESS_PUBLICATION_PENDING";
       const detail = conflict
-        ? `Accepted R3 target or staging is incompatible with the original publication: ${proposal.event.targetPath}`
+        ? `Restore ${proposal.event.targetPath} to its reviewed base (${proposal.event.baseSha256 ?? "absent"}) or exact postimage (${postimage}, Git mode ${mode ?? "100644"}). Preserve any staging evidence for publication ${intent?.id ?? proposal.id}.`
         : intent === undefined
           ? "Accepted R3 first publication is admitted but its original intent is not yet recorded."
           : state.tag === "POSTIMAGE"

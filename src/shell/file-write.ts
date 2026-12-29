@@ -229,6 +229,8 @@ export const requireProposalTemporaryAbsent = (target: string, intentId: RunEven
 };
 
 const gitMode = (mode: number): "100644" | "100755" => ((mode & 0o111) === 0 ? "100644" : "100755");
+export const proposalBaseModeMatches = (base: Sha256 | null, mode: "100644" | "100755" | null): boolean =>
+  (base === null) === (mode === null);
 
 // The same physical target proof is used by the guarded writer and by
 // read-only pending-publication inspection. Unknown I/O failures propagate.
@@ -463,7 +465,7 @@ export const settleProposalFilePublication = (
   dispositionOnly: boolean,
 ): Sha256 => {
   verifyParentDirectory(target);
-  if ((baseSha256 === null) !== (baseGitMode === null) || sha256(bytes) !== Sha256Schema.parse(postimageSha256)) {
+  if (!proposalBaseModeMatches(baseSha256, baseGitMode) || sha256(bytes) !== Sha256Schema.parse(postimageSha256)) {
     throw new TypeError("proposal publication does not match durable intent");
   }
   const expectedMode = baseGitMode ?? "100644";
