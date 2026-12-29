@@ -13,6 +13,7 @@ import {
   type RunEventPayloadTag,
   type RunRole,
   type RunEventId,
+  type Sha256,
   type StageCompletion,
   type WorkStage,
   z,
@@ -22,6 +23,7 @@ const evidenceRefMatches = (left: EvidenceRef, right: EvidenceRef): boolean =>
   left.relativePath === right.relativePath && left.sha256 === right.sha256 && left.mediaType === right.mediaType;
 
 export type RunEventPayloadJsonSchemaOptions = Readonly<{
+  scopeSourceSha256?: Sha256;
   stageBlockedOwningStage?: WorkStage;
   requireReviewerMinimumChange?: boolean;
   admittedProposalTuples?: readonly AdmittedArtifactProposalTuple[];
@@ -125,6 +127,7 @@ const providerEventSchemaOptionsForRole = (
   role === "STAGE"
     ? {
         stageCompletion: context.stageCompletion,
+        scopeSourceSha256: context.scopeSourceSha256,
         admittedProposalTuples: context.admittedProposalTuples,
         draftHeadEventId: context.draftHeadEventId,
         admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
@@ -217,6 +220,19 @@ const projectRunEventPayloadJsonSchema = (
     }
     return null;
   };
+  const scopeSchema = (schema: unknown, question: boolean) => {
+    if (!isJsonSchemaObject(schema) || !schema.properties) throw new TypeError("missing canonical scope evidence");
+    const fields = schema.properties;
+    return {
+      ...schema,
+      required: [...(schema.required ?? []), ...(question ? ["question"] : [])],
+      properties: {
+        ...fields,
+        sourceSha256: constField(fields.sourceSha256, options.scopeSourceSha256!, "scope source"),
+        question: question ? fields.question : false,
+      },
+    };
+  };
   const constrainAssessment = (schema: unknown, bases: AdmittedArtifactProposalTuple["editBases"]) => {
     if (!isJsonSchemaObject(schema)) throw new TypeError("canonical R3 assessment is missing");
     const edits = schema.properties?.edits;
@@ -255,9 +271,17 @@ const projectRunEventPayloadJsonSchema = (
       if (options.admittedProposalTuples.length === 0) return [];
       return options.admittedProposalTuples.map((tuple) => ({
         ...branch,
-        ...(tuple.role === "R3" ? { required: [...(branch.required ?? []), "assessment"] } : {}),
+        required: [
+          ...(branch.required ?? []),
+          ...(tuple.role === "R3" ? ["assessment"] : []),
+          ...(options.scopeSourceSha256 && tuple.role === options.stageCompletion?.stage ? ["scopeEvidence"] : []),
+        ],
         properties: {
           ...properties,
+          scopeEvidence:
+            options.scopeSourceSha256 && tuple.role === options.stageCompletion?.stage
+              ? scopeSchema(properties.scopeEvidence, false)
+              : false,
           registration: false,
           registrationRequest: tuple.role === "R2" || tuple.role === "R3" ? properties.registrationRequest : false,
           assessment: tuple.role === "R3" ? constrainAssessment(properties.assessment, tuple.editBases) : false,
@@ -475,6 +499,11 @@ const projectRunEventPayloadJsonSchema = (
     }
 
     const required = new Set(branch.required ?? []);
+    if (tag === "HUMAN_INPUT_REQUESTED") {
+      const scoped = options.scopeSourceSha256 && options.stageCompletion?.stage === "R3";
+      if (scoped) required.add("scopeEvidence");
+      projectedProperties.scopeEvidence = scoped ? scopeSchema(properties.scopeEvidence, true) : false;
+    }
     if ((tag === "REVIEW_PASSED" || tag === "REVIEW_FAILED") && options.qaFindingIds !== undefined) {
       const existing = properties.qaAssessments;
       if (!isJsonSchemaObject(existing)) {
@@ -588,6 +617,20 @@ export const runEventPayloadSchemaForTags = (
   role?: RunRole,
 ) =>
   RunEventPayloadSchema.superRefine((value, ctx) => {
+    if (value.tag === "ARTIFACT_PROPOSAL_CREATED" || value.tag === "HUMAN_INPUT_REQUESTED") {
+      const input = value.tag === "HUMAN_INPUT_REQUESTED";
+      const scoped =
+        options.scopeSourceSha256 &&
+        (input ? options.stageCompletion?.stage === "R3" : value.role === options.stageCompletion?.stage);
+      if (
+        scoped
+          ? !value.scopeEvidence ||
+            value.scopeEvidence.sourceSha256 !== options.scopeSourceSha256 ||
+            (value.scopeEvidence.question !== undefined) !== input
+          : value.scopeEvidence !== undefined
+      )
+        ctx.addIssue({ code: "custom", message: "scope evidence must bind the current source and turn" });
+    }
     if (!allowedTags.includes(value.tag)) {
       ctx.addIssue({ code: "custom", message: `provider event tag ${value.tag} is not admitted` });
     }

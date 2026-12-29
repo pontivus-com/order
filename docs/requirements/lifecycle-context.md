@@ -488,6 +488,8 @@ Audit findings return to the exact owning layer rather than being converted auto
 
 ## 7. Continuous pyramid conformance
 
+Under `GW-DOC-CANONICAL-CONTRACTS` §11.1 each delivery-stage author from R2 through PLAN traces the proposed output to the current request, keeping applicable project requirements distinct from delegated work. R3 repeats this assessment independently before requesting prerequisites or offering findings or clearance. The reviewer owns the interpretation. Order checks source, coverage and consistency of that evidence without inferring authority from document vocabulary.
+
 The selected stage Run resolves applicable higher authority, assesses the artifact and records findings. These findings inform the human's phase decision; they are not a promotion gate. Signed execution separately enforces the approved task and its validation obligations.
 
 A lower stage may become more specific. It may not silently weaken an obligation inherited from above.

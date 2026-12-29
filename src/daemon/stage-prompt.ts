@@ -1,5 +1,5 @@
 import { clearFindingsText } from "../core/markdown-blocks.ts";
-import { isDeliverySchema } from "../core/work-item-source.ts";
+import { isDeliverySchema, scopeSections, stageRequiresScopeEvidence } from "../core/work-item-source.ts";
 import { renderInstructionMethod } from "../core/agent-instructions.ts";
 import { canonicalJson } from "../core/canonical.ts";
 import {
@@ -40,6 +40,7 @@ export const stagePrompt = async (
   draftHeadEventId: RunEventId | null = null,
 ): Promise<string> => {
   const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
+  const scope = stageRequiresScopeEvidence(workItem.schemaId, stage) ? scopeSections(context.source) : null;
   const unbound = [];
   if (isDeliverySchema(workItem.schemaId) && (stage === "R2" || stage === "R3")) {
     for (const artifact of context.artifacts) {
@@ -78,7 +79,7 @@ export const stagePrompt = async (
   const renderMaterial = (artifacts: readonly ArtifactRef[]) =>
     renderArtifacts(
       workItem,
-      stage === "R3"
+      scope || stage === "R3"
         ? artifacts.filter(
             (artifact) =>
               artifact.workItemId !== workItem.id ||
@@ -91,7 +92,7 @@ export const stagePrompt = async (
     );
   const prompt = [
     `Order lifecycle stage: ${stage}`,
-    stage === "R3"
+    scope || stage === "R3"
       ? `Current Work request (P2 intent) · ${context.source.path} · ${context.source.sha256}\nCanonical WorkItem source Markdown:\n${context.source.markdown}`
       : "",
     stage === "R3" ? "" : stageDecisionText[stage],
@@ -121,7 +122,9 @@ export const stagePrompt = async (
       ? "Review these unbound ledger declarations individually for applicability. A missing binding alone is not a finding. Include applicable omissions even when the consuming ledger omits them. " +
         canonicalJson(unbound)
       : "",
-    stage === "R1" || stage === "R2" ? `Canonical WorkItem source Markdown:\n${context.source.markdown}` : "",
+    !scope && (stage === "R1" || stage === "R2")
+      ? `Canonical WorkItem source Markdown:\n${context.source.markdown}`
+      : "",
     `Canonical stage template:\n${stageTemplateForSchema(workItem.schemaId, stage) ?? "(no later stage is authorized for this WorkItem schema)"}`,
     stage === "R3"
       ? [
@@ -169,7 +172,7 @@ export const stagePrompt = async (
           canonicalJson(adoptedDecisionArtifacts),
           "Current canonical material identities for coverage:",
           canonicalJson([...context.artifacts, ...reviewArtifacts]),
-          stage === "DESIGN" || stage === "PLAN"
+          !scope && (stage === "DESIGN" || stage === "PLAN")
             ? "Current canonical WorkItem source for decision coverage (evidence only, not additional stage authority):\n" +
               context.source.markdown
             : "",
@@ -194,7 +197,23 @@ export const stagePrompt = async (
   ]
     .filter((value) => value.length > 0)
     .join("\n\n");
-  const decision = stage === "R3" ? `\n\n${stageDecisionText.R3}` : "";
+  const decision = [
+    stage === "R3" ? `\n\n${stageDecisionText.R3}` : "",
+    scope
+      ? [
+          "\nFor each lifecycle proposal supply scopeEvidence. Assess the original request independently of inherited requirements, draft tasks and previous replies.",
+          `Use zero-based half-open UTF-16 offsets within trimmed source sections. Cover the entire requested outcome or expected behavior [0,${scope.outcome.length}) and exclusions or behavior that must remain unchanged [0,${scope.exclusions.length}). Empty sections use [].`,
+          "Split mixed outcomes in order. Mark delegated true only for separately requested deliverables or effects. Reviewing a procedure does not delegate its execution. For ambiguous intent ask for clarification.",
+          "In PLAN and R3 bind each resulting taskId to its delegated outcome index (zero-based) and cover all delegated outcomes. Otherwise tasks: [].",
+          stage === "R3"
+            ? "For scope deviations cite the first divergent passage by owner and UTF-16 offsets within its exact base. Supply the corrected documents in FINDINGS. For HUMAN_INPUT_REQUESTED also supply scopeEvidence with question: CLARIFICATION for unclear intent or DECISION for a non-execution dependency, both with empty tasks. For execution prerequisites use question: {taskId} and bind all current PLAN tasks. Never request prerequisites for an unauthorized task."
+            : "",
+          "Use deviations: [] where none. Omit question from proposals.",
+        ]
+          .filter(Boolean)
+          .join("\n")
+      : "",
+  ].join("");
   if (method === null) return prompt + decision;
   // Render the exact bytes of the immutable bound Project-qualified method.
   // No global or markdown-default text is substituted for the selection

@@ -565,6 +565,15 @@ type StageContinuationOperation =
   | { tag: "ACCEPT"; decisionEventId: RunEventId }
   | { tag: "LINKED"; predecessorRunId: RunId; predecessorEventId: RunEventId };
 
+type ScopeEvidence = {
+  sourceSha256: Sha256;
+  outcomes: readonly { start: number; end: number; delegated: boolean }[];
+  exclusions: readonly { start: number; end: number }[];
+  tasks: readonly { taskId: string; outcome: number }[];
+  deviations: readonly { owner: "R1" | "R2" | "DESIGN" | "PLAN"; start: number; end: number }[];
+  question?: "CLARIFICATION" | "DECISION" | { taskId: string };
+};
+
 type RunEventPayload =
   | { tag: "STAGE_STARTED"; stage: WorkStage; mode: RunMode; contextHash: Sha256; humanDecisionId?: RunEventId; continuedFromRunId?: RunId; acceptedDecisionEventId?: RunEventId; reassessmentReceiptId?: RunEventId; entryEventId?: RunEventId | null; initialEntry?: boolean } // humanDecisionId binds the current phase epoch. Only §11.2 consumes a reassessment receipt.
   | { tag: "STAGE_ENTRY_RECORDED"; previousEntryEventId: RunEventId | null; from: WorkStage; to: StageCompletion["stage"]; cause: StageEntryCause }
@@ -574,7 +583,7 @@ type RunEventPayload =
   | { tag: "STAGE_CONTINUATION_HELD"; operation: StageContinuationOperation; classification: "PRECONDITION_FAILED" | "ENVIRONMENT_BLOCKED"; detail: string; evidence: readonly EvidenceRef[] }
   | { tag: "STAGE_CONTINUATION_RESUMED"; holdEventId: RunEventId }
   | { tag: "AGENT_MESSAGE_FINAL"; text: string; evidence: readonly EvidenceRef[] }
-  | { tag: "HUMAN_INPUT_REQUESTED"; category: HumanInputCategory; question: string }
+  | { tag: "HUMAN_INPUT_REQUESTED"; category: HumanInputCategory; question: string; scopeEvidence?: ScopeEvidence }
   | { tag: "HUMAN_INPUT_RECEIVED"; requestEventId: RunEventId | null; text: string }
   | {
       tag: "AGENT_ACTIVITY_RECORDED";
@@ -593,6 +602,7 @@ type RunEventPayload =
       content: string;
       rationale: string;
       supersedesProposalEventId: RunEventId | null;
+      scopeEvidence?: ScopeEvidence; // §11.1
       registration?: { // §37.2, stored R2 or R3 lifecycle proposal
         baseSha256: Sha256; postimageSha256: Sha256;
         baseContent: string; content: string;
@@ -786,6 +796,12 @@ Reconcile the same durable intent using admitted mode and exact target identity,
 Reject explicitly discards only the exact current unaccepted head, with no durable intent or competing turn/effect. Append REJECTED with null adoptedArtifactRefId under the existing owner guard; no repository mutation or progression. Exact base/applicability proof is not a discard prerequisite. Replacement uses supersession, not invented rejection. Cancellation settles/discards the exact unaccepted head atomically with Run terminalization; durable accepted intent cannot be cancelled away. Reconcile it first or retain exact conflict.
 
 ### 11.1 WorkItem-owned human decisions and assistance history
+
+**Evidence of requested scope.** For Change and Defect require `scopeEvidence` on every new R2, DESIGN, PLAN or R3 lifecycle proposal and every R3 input request, including when there is no proposal. Use the same projection for productive and format-repair turns. Bind the admitted source hash. Use zero-based half-open UTF-16 ranges relative to the trimmed bodies of Requested outcome and Constraints/non-goals (Defect uses Expected behavior and Behavior that must remain unchanged). Each ordered list covers all non-whitespace content without overlap or blank ranges. Only clarification may lack an outcome. The reviewer distinguishes delegated work from material to describe, splitting mixed outcomes. Neither a P3 registration nor an earlier task supplies that judgment.
+
+At R2 and DESIGN leave task bindings empty. For PLAN and §11.2 bind every resulting task id to delegated outcome indices and every delegated outcome to a task. Use unique pairs, with no foreign ids or other indices. Only FINDINGS may cite deviations. Each identifies a nonblank range in the exact upstream base document and requires a changed replacement of that owner. Recheck the same trace at consent. Historical events remain immutable. This evidence grants no decision or execution authority.
+
+Use `question` only on R3 input requests. For ambiguous intent use CLARIFICATION and for a separate non-execution dependency use DECISION. Neither carries task bindings. For execution prerequisites identify the task and require the same complete bindings against the current PLAN. No question may carry unresolved scope deviations. Reject inconsistent evidence before persisting the provider response or entering WAITING_FOR_INPUT. Ordinary conversation remains available.
 
 `GW-DOC-WORK-LIFECYCLE` owns human phase selection through final approval. Its exact durable carrier is `WorkItemDecision` (§10), an append-only per-WorkItem stream with contiguous positive sequence, canonical event JSON and an immutable `event_<uuid>` identity. Persist each human decision once independently of whether its entitled stage Run starts. Never fabricate a Run, provider outcome or RunEvent decision to carry a phase selection. Published pins, old decisions, completion/conformance events and entry links remain immutable evidence without automatic progression or restart authority. The §11.2 receipt selects corrected outputs by owner. It never replaces the last applicable R3 `STAGE_DECISION_RECORDED` epoch. Intervening human Return or new selection invalidates that epoch.
 

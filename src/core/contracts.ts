@@ -978,6 +978,16 @@ const readinessEdit = z.strictObject({
   content: ProposalContentSchema,
 });
 export type ReadinessEdit = z.infer<typeof readinessEdit>;
+const scopeRange = z.strictObject({ start: z.number().int().nonnegative(), end: z.number().int().positive() });
+const scopeEvidence = z.strictObject({
+  sourceSha256: Sha256Schema,
+  outcomes: z.array(scopeRange.extend({ delegated: z.boolean() })).readonly(),
+  exclusions: z.array(scopeRange).readonly(),
+  tasks: z.array(z.strictObject({ taskId: z.string().min(1), outcome: z.number().int().nonnegative() })).readonly(),
+  deviations: z.array(scopeRange.extend({ owner: editOwner })).readonly(),
+  question: z.union([z.enum(["CLARIFICATION", "DECISION"]), z.strictObject({ taskId: z.string().min(1) })]).optional(),
+});
+export type ScopeEvidence = z.infer<typeof scopeEvidence>;
 export const readinessAssessmentSchema = z.strictObject({
   result: z.enum(["CLEAR", "FINDINGS"]),
   edits: z.array(readinessEdit).max(4).readonly(),
@@ -991,6 +1001,7 @@ export const ArtifactProposalCreatedContentSchema = z.strictObject({
   content: ProposalContentSchema,
   registrationRequest: additions.optional(),
   registration: registrationSchema.optional(),
+  scopeEvidence: scopeEvidence.optional(),
   assessment: readinessAssessmentSchema.optional(),
   rationale: z.string(),
   supersedesProposalEventId: RunEventIdSchema.nullable(),
@@ -1904,7 +1915,12 @@ const RunEventPayloadBaseSchema = z.union([
     acceptedDecisionEventId: RunEventIdSchema,
   }),
   z.strictObject({ tag: z.literal("AGENT_MESSAGE_FINAL"), text: z.string(), evidence: evidenceArray }),
-  z.strictObject({ tag: z.literal("HUMAN_INPUT_REQUESTED"), category: HumanInputCategorySchema, question: z.string() }),
+  z.strictObject({
+    tag: z.literal("HUMAN_INPUT_REQUESTED"),
+    category: HumanInputCategorySchema,
+    question: z.string(),
+    scopeEvidence: scopeEvidence.optional(),
+  }),
   z.strictObject({
     tag: z.literal("HUMAN_INPUT_RECEIVED"),
     requestEventId: RunEventIdSchema.nullable(),

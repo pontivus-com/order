@@ -1,4 +1,5 @@
 import { isDeliverySchema } from "../core/work-item-source.ts";
+import { revalidateWorkItemSource } from "./work-item-source.ts";
 import { canonicalJson, canonicalUtf8 } from "../core/canonical.ts";
 import {
   type ArtifactRef,
@@ -31,6 +32,7 @@ import {
   durableDecisionCompletionIsAdmitted,
   nextStageRunStatus,
   readinessAssessmentIsCurrent,
+  requireScopeEvidence,
   readinessReturnTargetIsAdmitted,
   unresolvedStageSaveRequest,
   stageDecisionIsAdmitted,
@@ -130,7 +132,7 @@ const validateDeliveryPlan = async (
   if (!plan) throw new TypeError("R3 READY_FOR_SIGNOFF requires exactly one current PLAN artifact");
   const bytes = readWorkingTreeFile(item.repositoryRoot, plan.repositoryPath);
   if (sha256(bytes) !== plan.sha256) throw new TypeError("R3 READY_FOR_SIGNOFF references stale PLAN bytes");
-  await validateTaskDefinitions(item, manifest, artifacts, bytes);
+  return validateTaskDefinitions(item, manifest, artifacts, bytes);
 };
 
 export const persistStageCompletionBatch = async (
@@ -589,7 +591,7 @@ export const validateReadinessEdits = async (
     ? new TextEncoder().encode(planEdit.content)
     : readWorkingTreeFile(item.repositoryRoot, plan.repositoryPath);
   if (sha256(planBytes) !== plan.sha256) throw new TypeError("plan changed during review");
-  await validateTaskDefinitions(
+  const block = await validateTaskDefinitions(
     item,
     manifest,
     [...contexts.get(plan.id)!.artifacts, plan],
@@ -597,6 +599,15 @@ export const validateReadinessEdits = async (
     edits,
     "REVIEW",
   );
+  if (isDeliverySchema(item.schemaId)) {
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    requireScopeEvidence(
+      contexts.get(plan.id)!.source,
+      proposal,
+      block.tasks.map((task) => task.id),
+      new Map(edits.map((edit) => [edit.owner, decoder.decode(bases.get(edit.artifactRefId)!)])),
+    );
+  }
 };
 
 export const submitReadinessRepair = (
@@ -838,6 +849,10 @@ export const submitStageDecisionUnlocked = async (
       reviewedPostimage = (
         await verifyStageProposalApplicability(workItem, stage, authority, manifest, proposal.event, tuples)
       ).postimage;
+      if ((stage === "R2" || stage === "DESIGN") && isDeliverySchema(workItem.schemaId)) {
+        const { source } = await revalidateWorkItemSource(runtime, workItemId);
+        requireScopeEvidence(source, reviewedProposal);
+      }
       if (stage === "R3")
         reviewedR3 = {
           id: reviewedR3ArtifactId(decisionId),
@@ -904,7 +919,7 @@ export const submitStageDecisionUnlocked = async (
               gitCommit: null,
             };
       const context = await prepareOutputContext(runtime, workItem, "PLAN", output, content);
-      await validateTaskDefinitions(
+      const block = await validateTaskDefinitions(
         workItem,
         await loadValidatedProjectManifest(workItem.repositoryRoot),
         context.artifacts,
@@ -912,6 +927,12 @@ export const submitStageDecisionUnlocked = async (
         [],
         "REVIEW",
       );
+      if (reviewedProposal)
+        requireScopeEvidence(
+          context.source,
+          reviewedProposal,
+          block.tasks.map((task) => task.id),
+        );
     }
   }
   const input = stageDecisionInputForCurrent(
@@ -928,12 +949,19 @@ export const submitStageDecisionUnlocked = async (
     throw new TypeError("human phase decision does not bind the current reviewed owner");
   const reviewedContext =
     reviewedR3 && (await prepareOutputContext(runtime, workItem, "R3", reviewedR3, reviewedPostimage ?? undefined));
-  if (reviewedContext && isDeliverySchema(workItem.schemaId))
-    await validateDeliveryPlan(
+  if (reviewedContext && isDeliverySchema(workItem.schemaId)) {
+    const block = await validateDeliveryPlan(
       workItem,
       reviewedContext.artifacts,
       await loadValidatedProjectManifest(workItem.repositoryRoot),
     );
+    if (reviewedProposal)
+      requireScopeEvidence(
+        reviewedContext.source,
+        reviewedProposal,
+        block.tasks.map((task) => task.id),
+      );
+  }
   if (run !== null) await stopActiveProvider(runtime, run.id);
   if (!stageReturnEffectsDrained(runtime, runs, events, run?.id ?? ""))
     throw new TypeError("human decision requires drained effects and settled Save");

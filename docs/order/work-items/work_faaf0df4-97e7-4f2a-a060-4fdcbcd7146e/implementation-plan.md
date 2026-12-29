@@ -5,7 +5,7 @@
 
 ## Exact task units/dependencies/objectives
 
-Deliver **CR-DELIVERY** as one candidate. For the [addendum tasks A1–A4](solution-design-addendum.md#implementation-tasks), retain the registration implementation at `c6e0128c`. A1 establishes the admission boundary under GW-DOC-CANONICAL-CONTRACTS §37.4. A2 extends steps 1–2, A3 integrates step 3 and A4 verifies the combined result. Separate Runs start from the same approved baseline. Only the integrated result can be deployed.
+Deliver **CR-DELIVERY** as one candidate. For the [addendum tasks A1–A4](solution-design-addendum.md#implementation-tasks), retain the registration implementation at `c6e0128c`. A1 establishes the admission boundary under GW-DOC-CANONICAL-CONTRACTS §§11.1–11.2 and 37.4. A2 extends steps 1–2, A3 integrates step 3 and A4 verifies the combined result. Separate Runs start from the same approved baseline. Only the integrated result can be deployed.
 
 | planTaskId | independent on Approval.baselineCommit | task-local refs/concern scope | ordering-only dependsOn + rationale | physical forecast + semantic owner/effect boundary | independent gateIds/validation + safe overlap |
 |---|---|---|---|---|---|
@@ -92,7 +92,7 @@ Change the delivery pins, R2 and R3 proposal and settlement data, receipt link, 
 
 ### Before signing
 
-Before signing, verify the [addendum behaviors](solution-design-addendum.md#behavioral-checks) using the five named checks below. The workflow tests script external reviewer replies. They establish what Order supplies, accepts and persists. Assess independent reviewer judgment separately against the live example. Verify checkpoint support on the signing baseline with `WF-J01 source-backed browser journey reaches verified completion` in `tests/workflow-browser-journey.test.ts`. Confirm the builder requests the signed gate, the coordinator records its result and the same Run and session continue under GW-DOC-CANONICAL-CONTRACTS §37.6. Resolve the final scope and gate inputs against that baseline.
+Before signing, verify the [addendum behaviors](solution-design-addendum.md#behavioral-checks) using the A1–A4 checks below. The workflow tests script external reviewer replies. They establish what Order supplies, accepts and persists. Assess independent reviewer judgment separately against the live example. Verify checkpoint support on the signing baseline with `WF-J01 source-backed browser journey reaches verified completion` in `tests/workflow-browser-journey.test.ts`. Confirm the builder requests the signed gate, the coordinator records its result and the same Run and session continue under GW-DOC-CANONICAL-CONTRACTS §37.6. Resolve the final scope and gate inputs against that baseline.
 
 ### Behavioral tests alongside implementation
 
@@ -100,6 +100,9 @@ Seven Readiness checks share `repairFixture` in `tests/stage-readiness-repair.te
 
 | Step | Check | Behavior to verify |
 |---|---|---|
+| A1–A2 | `R2-INTENT-TRACE` · `tests/readiness-intent.test.ts` | Check the current source references and exclusions. Refuse a premature task binding. |
+| A2–A3 | `R3-PREREQUISITE-SCOPE` · `tests/readiness-intent.test.ts` | Require a delegated current task for an execution prerequisite even without a proposal. Preserve intent clarification. |
+| A2–A3 | `R3-SCOPE-CLEAR` · `tests/readiness-intent.test.ts` | Refuse unsupported or missing task coverage and a clear assessment with an unresolved deviation. |
 | A1–A4 | `R3-DOCUMENT-REVIEW` · `tests/readiness-scope.test.ts` | Correct an unauthorized deletion task into a procedure with no delegated work. Preserve the source on both turns, reassess once and remain in R3 without approval. |
 | A1–A2 | `R3-DELIVERY-BOUNDARY` · `tests/readiness-scope.test.ts` | Admit a complete executable task. Reject an empty delivery, a missing gate and a missing criterion proof. |
 | A2–A4 | `R3-MIXED-SCOPE` · `tests/readiness-scope.test.ts` | Supply the full mixed request to the first review. Retain the procedure and its future checks. Delegate only report creation, with its own proof and no execution during review. |
@@ -124,6 +127,7 @@ Recheck failures at the affected boundary. Verify the exact integrated candidate
     "objective": "Deliver CR1–CR8 in one candidate with reviewed R2 and R3 registration, complete displayed-set acceptance, independent reassessment, Markdown conversation and separate conversion of existing WorkItems.",
     "dependsOn": [],
     "scope": [
+      "tests/readiness-intent.test.ts",
       "tests/readiness-scope.test.ts", "tests/readiness-registration.test.ts",
       "src/daemon/registration.ts", "src/shell/registration.ts",
       "scripts/convert-work-items.ts", "src/installer.ts", "src/core/authority-selection.ts",
@@ -156,6 +160,7 @@ Recheck failures at the affected boundary. Verify the exact integrated candidate
     ],
     "exclusions": [],
     "changeSurface": [
+      "tests/readiness-intent.test.ts",
       "tests/readiness-scope.test.ts", "tests/readiness-registration.test.ts",
       "src/daemon/registration.ts", "src/shell/registration.ts",
       "scripts/convert-work-items.ts", "src/installer.ts", "src/core/authority-selection.ts",
@@ -194,7 +199,8 @@ Recheck failures at the affected boundary. Verify the exact integrated candidate
       "GW-FR-011-VERSIONED-AUTHORING-SCHEMAS", "GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY"
     ],
     "gateIds": ["dependency-lock","typecheck","build","r3-rp-input","r3-rp-proposal","r3-rp-consent","r3-rp-settlement","r3-rp-recovery","r3-rp-review","r3-rp-approval","r3-rp-readiness-ui","r3-conversion",
-      "r3-document-review","r3-delivery-boundary","r3-mixed-scope","r3-registration","r3-registration-recovery"],
+      "r3-document-review","r3-delivery-boundary","r3-mixed-scope","r3-registration","r3-registration-recovery",
+      "r2-intent-trace","r3-prerequisite-scope","r3-scope-clear"],
     "operationIds": [],
     "criterionProofs": [
       {"acceptanceRef":"GW-FR-068-LIVE-SAFE-MARKDOWN-PREVIEW","targets":[{"kind":"GATE","id":"r3-rp-readiness-ui"}]},
@@ -203,7 +209,7 @@ Recheck failures at the affected boundary. Verify the exact integrated candidate
       {"acceptanceRef":"GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY","targets":[{"kind":"GATE","id":"r3-rp-consent"},{"kind":"GATE","id":"r3-rp-settlement"},{"kind":"GATE","id":"r3-rp-recovery"}]},
       {"acceptanceRef":"GW-FR-001-GOVERNED-LIFECYCLE","targets":[{"kind":"GATE","id":"r3-rp-review"},{"kind":"GATE","id":"r3-rp-approval"}]},
       {"acceptanceRef":"GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION","targets":[{"kind":"GATE","id":"r3-registration"},{"kind":"GATE","id":"r3-registration-recovery"}]},
-      {"acceptanceRef":"GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW","targets":[{"kind":"GATE","id":"r3-rp-proposal"},{"kind":"GATE","id":"r3-rp-review"},{"kind":"GATE","id":"r3-document-review"},{"kind":"GATE","id":"r3-delivery-boundary"},{"kind":"GATE","id":"r3-mixed-scope"}]},
+      {"acceptanceRef":"GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW","targets":[{"kind":"GATE","id":"r3-rp-proposal"},{"kind":"GATE","id":"r3-rp-review"},{"kind":"GATE","id":"r3-document-review"},{"kind":"GATE","id":"r3-delivery-boundary"},{"kind":"GATE","id":"r3-mixed-scope"},{"kind":"GATE","id":"r2-intent-trace"},{"kind":"GATE","id":"r3-prerequisite-scope"},{"kind":"GATE","id":"r3-scope-clear"}]},
       {"acceptanceRef":"GW-FR-011-VERSIONED-AUTHORING-SCHEMAS","targets":[{"kind":"GATE","id":"typecheck"},{"kind":"GATE","id":"r3-rp-proposal"},{"kind":"GATE","id":"r3-conversion"}]},
       {"acceptanceRef":"GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY","targets":[{"kind":"GATE","id":"r3-conversion"}]}
     ],

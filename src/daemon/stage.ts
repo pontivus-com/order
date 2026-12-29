@@ -1,4 +1,7 @@
 import { currentArtifactBytesMatch } from "./authority.ts";
+import { revalidateWorkItemSource } from "./work-item-source.ts";
+import { parseSignedTaskBlockFromPlan } from "../core/execution.ts";
+import { readArtifactBytes } from "../shell/authority-bytes.ts";
 import { selectProjectEffectiveMethod } from "../core/agent-instructions.ts";
 import { latestCurrentStageRun } from "../core/canonical";
 import { prepareProposalRegistration, publicationPaths } from "./registration.ts";
@@ -35,6 +38,8 @@ import {
   readinessTargetMaterialIsCurrent,
   deriveProposalDecision,
   currentUnacceptedDraftHead,
+  currentLifecycleOutput,
+  requireScopeEvidence,
   nextStageRunStatus,
   ordinaryStageStartIsAdmitted,
   type StageContinuationOperation,
@@ -51,7 +56,7 @@ import {
   unfinishedAcceptedStageCustody,
   validateStageProviderTurn,
 } from "../core/stage-admission";
-import { workItemKindForSchema } from "../core/work-item-source.ts";
+import { stageRequiresScopeEvidence, workItemKindForSchema } from "../core/work-item-source.ts";
 import { readAgentInstructionsState } from "../shell/agent-instructions-config.ts";
 import { captureCandidate, materializeStageInspectionWorkspace } from "../shell/candidate-workspace.ts";
 import { readOrderConfig } from "../shell/config.ts";
@@ -209,11 +214,12 @@ const persistAndReactStageBatch = async (
   const project = await loadValidatedProjectManifest(currentWorkItem.repositoryRoot);
   const currentHistory = listRunEvents(runtime, currentRun.id);
   const refresh = new Set<string>();
+  const artifacts = await currentRepairArtifacts(runtime, currentRun, refresh);
   const tuples = await admittedProposalTuples(currentWorkItem, currentStage, currentAuthority, project, [], {
     run: currentRun,
     events: currentHistory,
     triggeringEventId,
-    artifacts: await currentRepairArtifacts(runtime, currentRun, refresh),
+    artifacts,
   });
   payloads = payloads.map((payload) => {
     if (payload.tag !== "ARTIFACT_PROPOSAL_CREATED") return payload;
@@ -247,23 +253,28 @@ const persistAndReactStageBatch = async (
     tuples,
     draftInputForStageRun(runtime, currentRun),
   );
-  const proposals = payloads.filter(
-    (payload): payload is Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }> =>
-      payload.tag === "ARTIFACT_PROPOSAL_CREATED",
-  );
-  if (proposals.length > 0) {
-    for (const proposal of proposals) {
-      await verifyStageProposalApplicability(
-        currentWorkItem,
-        currentStage,
-        currentAuthority,
-        project,
-        proposal,
-        tuples,
-      );
-      if (currentStage === "R3" && proposal.assessment)
-        await validateReadinessEdits(runtime, currentWorkItem, currentRun, proposal);
+  const scoped = stageRequiresScopeEvidence(currentWorkItem.schemaId, currentStage);
+  for (const event of payloads) {
+    if (event.tag === "ARTIFACT_PROPOSAL_CREATED") {
+      await verifyStageProposalApplicability(currentWorkItem, currentStage, currentAuthority, project, event, tuples);
+      if (currentStage === "R3" && event.assessment) {
+        await validateReadinessEdits(runtime, currentWorkItem, currentRun, event);
+        continue;
+      }
+      if (!scoped || event.role !== currentStage) continue;
+    } else if (event.tag !== "HUMAN_INPUT_REQUESTED" || !scoped || currentStage !== "R3") {
+      continue;
     }
+    const { source } = await revalidateWorkItemSource(runtime, currentWorkItem.id);
+    let plan: Uint8Array | undefined;
+    if (event.tag === "ARTIFACT_PROPOSAL_CREATED" && event.role === "PLAN")
+      plan = new TextEncoder().encode(event.content);
+    if (event.tag === "HUMAN_INPUT_REQUESTED" && typeof event.scopeEvidence?.question === "object") {
+      const current = currentLifecycleOutput(currentWorkItem.id, "PLAN", artifacts);
+      if (!current) throw new TypeError("scope prerequisite requires the current PLAN");
+      plan = await readArtifactBytes(runtime.stateRoot, currentWorkItem.repositoryRoot, current);
+    }
+    requireScopeEvidence(source, event, plan && parseSignedTaskBlockFromPlan(plan).tasks.map((task) => task.id));
   }
   const completion = payloads.find(
     (payload): payload is Extract<RunEventPayload, { tag: "STAGE_COMPLETED" }> => payload.tag === "STAGE_COMPLETED",
@@ -486,6 +497,7 @@ export const runStageTurn = async (
     const capturedDraftHeadEventId =
       currentUnacceptedDraftHead(draftInputForStageRun(runtime, run))?.proposal.id ?? null;
     const stageProjectionOptions: RunEventPayloadJsonSchemaOptions = {
+      scopeSourceSha256: stageRequiresScopeEvidence(workItem.schemaId, runStage) ? context.source.sha256 : undefined,
       stageBlockedOwningStage: runStage,
       admittedProposalTuples: promptTuples,
       draftHeadEventId: capturedDraftHeadEventId,

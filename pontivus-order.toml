@@ -350,6 +350,27 @@ timeoutSeconds = 30
 inheritEnv = ["PATH", "HOME", "TMPDIR"]
 materialRefs = []
 
+[verification.r2-intent-trace]
+argv = ["bun", "test", "./tests/readiness-intent.test.ts", "--test-name-pattern", "^R2-INTENT-TRACE$"]
+cwd = "."
+timeoutSeconds = 10
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r3-prerequisite-scope]
+argv = ["bun", "test", "./tests/readiness-intent.test.ts", "--test-name-pattern", "^R3-PREREQUISITE-SCOPE$"]
+cwd = "."
+timeoutSeconds = 10
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
+[verification.r3-scope-clear]
+argv = ["bun", "test", "./tests/readiness-intent.test.ts", "--test-name-pattern", "^R3-SCOPE-CLEAR$"]
+cwd = "."
+timeoutSeconds = 10
+inheritEnv = ["PATH", "HOME", "TMPDIR"]
+materialRefs = []
+
 [verification.r3-document-review]
 argv = ["bun", "test", "./tests/readiness-scope.test.ts", "--test-name-pattern", "^R3-DOCUMENT-REVIEW$"]
 cwd = "."

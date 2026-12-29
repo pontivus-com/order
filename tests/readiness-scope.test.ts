@@ -7,7 +7,6 @@ import type { AdmittedArtifactProposalTuple, ArtifactProposalCreatedContent } fr
 import { admitSignedTaskBlockForSchema, parseSignedTaskBlockFromPlan, signedOperationCarrierIsAdmitted } from "../src/core/execution.ts";
 import { submitReadinessRepair } from "../src/daemon/stage-settlement.ts";
 import { submitStageDecision } from "../src/daemon/stage.ts";
-import { saveWorkItemSource } from "../src/daemon/work-item-source.ts";
 import { sha256Text } from "../src/shell/runtime.ts";
 import { loadApprovalsForWorkItem, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItemDecisions } from "../src/shell/sqlite.ts";
 import { fixture, journeyReply } from "./workflow-browser-journey.test.ts";
@@ -19,26 +18,28 @@ const procedure = "Before disposal verify retention dates. After disposal verify
 const clean = "No current findings. You can continue the conversation.";
 
 const review = async (intent: string) => {
-  const f = await fixture(), {runtime} = f, db = runtime.database;
-  const path = join(f.item.repositoryRoot,f.item.sourcePath);
-  const markdown = readFileSync(path,"utf8").replace("## Requested outcome","## Requested outcome\n\n"+intent);
-  await saveWorkItemSource(runtime,f.item.id,{expectedSha256:f.item.sourceSha256,markdown});
-  expect(readFileSync(path,"utf8").includes(intent)).toBe(true);
-  const item = loadWorkItem(db,f.item.id), prompts:string[]=[];
+  const f = await fixture(false,intent), {runtime,item} = f, db = runtime.database, prompts:string[]=[];
+  expect(readFileSync(join(item.repositoryRoot,item.sourcePath),"utf8").includes(intent)).toBe(true);
+  const outcomes = [{start:0,end:request.length,delegated:false}];
+  if (intent!==request) outcomes.push({start:request.length+1,end:intent.length,delegated:true});
+  const tasks = intent===request ? [] : [{taskId:"uat-task",outcome:1}];
   f.installReply((turn,context)=>{
     const [p,...rest] = journeyReply(runtime,item,turn,context) as [ArtifactProposalCreatedContent,...unknown[]];
     if (p.role==="PLAN") return [{...p,content:p.content.replace("Create uat-output.txt containing ready","Delete expired records")},...rest];
     if (p.role!=="R3") return [p,...rest];
     prompts.push(context.prompt);
-    if (prompts.length>1) return [p,...rest];
+    const scopeEvidence = {...p.scopeEvidence!,outcomes,tasks};
+    if (prompts.length>1) return [{...p,scopeEvidence},...rest];
     const tuple = JSON.parse(context.prompt.match(/^- (\{.*"editBases":.*\})$/m)![1]!) as AdmittedArtifactProposalTuple;
     const base = tuple.editBases!.find(b=>b.owner==="PLAN")!;
-    const draft = readFileSync(join(item.repositoryRoot,base.targetPath),"utf8").replace(" -->",", FR-01 -->");
+    const prior = readFileSync(join(item.repositoryRoot,base.targetPath),"utf8"), start = prior.indexOf("Delete expired records");
+    const draft = prior.replace(" -->",", FR-01 -->");
     const corrected = intent===request ? draft.replace(/^\{"version":1,.*$/m,'{"version":1,"tasks":[]}')
       : draft.replace("Delete expired records","Create uat-output.txt containing ready");
     const content = p.content.replace(clean,"Remove unauthorized deletion and document verification timing.");
     const edits = [{...base,content:corrected+procedure+"\n"}];
-    return [{...p,content,assessment:{result:"FINDINGS",edits}},...rest];
+    const deviations = [{owner:"PLAN",start,end:start+"Delete expired records".length}];
+    return [{...p,content,scopeEvidence:{...scopeEvidence,deviations},assessment:{result:"FINDINGS",edits}},...rest];
   });
   const run = await reachReadiness({...f,item});
   return {runtime,item,db,run,prompts};
