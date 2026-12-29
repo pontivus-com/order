@@ -1028,7 +1028,26 @@ const planConversion = async ({ stateRoot, repositories = [] }: Options, pending
       const path = workItemSourcePathForId(manifest.workItems.root, id.data);
       inspect(join(repositoryRoot, path), () => {
         assertDirectory(join(dir, name));
-        if (external && inventory.get(id.data)?.root === repositoryRoot && !exists(join(repositoryRoot, path))) return;
+        if (!exists(join(repositoryRoot, path))) {
+          if (external && inventory.get(id.data)?.root === repositoryRoot) return;
+          // A scoped copy may retain another item's authority documents.
+          // Guard those inputs without treating them as conversion targets.
+          const files = readdirSync(join(dir, name)).map(
+            (file) => manifest.workItems.root + "/" + id.data + "/" + file,
+          );
+          const authority = new Set([
+            ...project.authority.authorityRefs.map(([, ref]) => ref),
+            ...Object.values(manifest.concerns).flatMap((concern) => concern.authority),
+          ]);
+          if (
+            files.length &&
+            files.every((file) => authority.has(file)) &&
+            !readWorkItemArchived(repositoryRoot, manifest.workItems.root, id.data)
+          ) {
+            for (const file of files) original(join(repositoryRoot, file));
+            return;
+          }
+        }
         add(repositoryRoot, path, project, id.data);
       });
     }
