@@ -971,10 +971,10 @@ export const WorkItemWorkspace = ({
   let acceptedConformanceUnsettled = false;
   try {
     acceptedConformanceUnsettled =
-      !runEventProofReady ||
+      !decisionsReady ||
       (decisions.length > 0
-        ? unsettledHumanStagePublications(decisions, allRunEvents).length !== 0
-        : unfinishedAcceptedDecisionForWorkItem(workItem, runs, allRunEvents) !== null);
+        ? pendingHumanPublication
+        : !runEventProofReady || unfinishedAcceptedDecisionForWorkItem(workItem, runs, allRunEvents) !== null);
   } catch {
     acceptedConformanceUnsettled = true;
   }
@@ -987,20 +987,14 @@ export const WorkItemWorkspace = ({
   );
   const settledAuthoringDisabled =
     interactionMutationsDisabled ||
+    !runEventProofReady ||
     acceptedConformanceUnsettled ||
     (activeRunOwnsAuthoring && settledWriteFence === null) ||
     approvalMembershipUnresolved ||
     sourceSettlement !== null ||
     pendingSave !== null ||
     continuationHold !== null;
-  const documentationGitMutationsDisabled =
-    interactionMutationsDisabled ||
-    acceptedConformanceUnsettled ||
-    approvalMembershipUnresolved ||
-    sourceSettlement !== null ||
-    pendingSave !== null ||
-    continuationHold !== null;
-  const documentMutationsDisabled = documentationGitMutationsDisabled || activeRunOwnsAuthoring;
+  const documentMutationsDisabled = settledAuthoringDisabled || activeRunOwnsAuthoring;
   const authoringBlockedReason = settledAuthoringDisabled
     ? "Document authoring is unavailable until the current workflow state is reconciled."
     : undefined;
@@ -1015,13 +1009,22 @@ export const WorkItemWorkspace = ({
   const workflowMutationsDisabled = workflowMutationBlocked || (currentness.tag === "STALE" && !activeRunOwnsAuthoring);
   // Return is a human stage decision with its own admission. A stale package
   // blocks sign-off, but cannot prevent returning to a reached authoring step.
-  const returnDisabled =
+  const reviewMutationBlocked =
+    terminalDrainPending ||
+    mutationRefreshPending ||
     currentAttention === "MUTATION_CONFLICT" ||
     sourceSettlement !== null ||
     pendingSave !== null ||
     continuationHold !== null ||
     resumedContinuation !== null ||
     dirty;
+  const returnDisabled = reviewMutationBlocked || unsettledSignoffSubmission;
+  const documentationGitMutationsDisabled =
+    returnDisabled ||
+    !documentationGit.statusQuery.isSuccess ||
+    !runsQuery.isSuccess ||
+    activeRunOwnsAuthoring ||
+    acceptedConformanceUnsettled;
 
   const dirtyArtifact =
     dirty && explicitMaterial?.kind === "STAGE_DOCUMENT"
@@ -2656,15 +2659,7 @@ export const WorkItemWorkspace = ({
               tasksError={selectedApproval === null ? null : inspectionTasksObservation.error}
               events={allRunEvents}
               refreshFailures={signoffRefreshFailures}
-              mutationsDisabled={
-                currentAttention === "MUTATION_CONFLICT" ||
-                dirty ||
-                sourceSettlement !== null ||
-                pendingSave !== null ||
-                continuationHold !== null ||
-                resumedContinuation !== null ||
-                mutationRefreshPending
-              }
+              mutationsDisabled={reviewMutationBlocked}
               onOpenArtifactEvidence={openArtifactEvidence}
               onContextDocumentChange={onContextDocumentChange}
               onMutationError={reportMutationError}
