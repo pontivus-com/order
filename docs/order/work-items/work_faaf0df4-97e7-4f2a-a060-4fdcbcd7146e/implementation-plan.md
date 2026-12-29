@@ -1,7 +1,7 @@
 <!-- Order template: change-plan-v2; authority: GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-CANONICAL-CONTRACTS-V2, GW-DOC-SPECIFICATION-STANDARD-V2, GW-DOC-LIFECYCLE-CONTEXT, GW-DOC-CANONICAL-CONTRACTS, GW-DOC-SPECIFICATION-STANDARD, GW-DOC-TECHNICAL-ARCHITECTURE, GW-DOC-VALIDATION-STANDARD, GW-DOC-AGENT-OPERATING-RULES, GW-DOC-MINIMUM-CHANGE -->
 # Conversational Readiness implementation plan
 
-**Unsigned refactoring proposal** · [Request](work-request.md) · [Requirements](requirements.md) · [Design](solution-design.md) · [Gap analysis and design changes](solution-design-addendum.md) · Baseline `85f5c8be`
+**Unsigned refactoring proposal** · [Request](work-request.md) · [Requirements](requirements.md) · [Design](solution-design.md) · [Deterministic Readiness refactoring](solution-design-addendum.md#5-deterministic-readiness-refactoring) · Baseline `f4d69931`
 
 ## Exact task units/dependencies/objectives
 
@@ -13,26 +13,27 @@ Keep one review, one displayed set of findings and one acceptance action. Reuse 
 |---|---|---|---|---|---|
 | CR-READINESS | Yes | CR4, CR5, CR8 and the [addendum](solution-design-addendum.md#requirement-to-solution-map) | None | Core admission, daemon integration, standalone conversion and tests | One candidate. A1 and A2 share the prompt. A3 uses their results. A4 verifies the candidate. |
 
+**Before implementation** resolve the [chapter 5 authority prerequisite](solution-design-addendum.md#5-deterministic-readiness-refactoring) at the canonical owners. The task below consumes that decision and cannot amend governance. Confirm the contract and affected paths before signing.
+
 ### A1 — Simplify the review and input handling
 
-- Consolidate the repeated scope, coverage and proof instructions in `stage-prompt.ts` into one review sequence. Compare the request with the documents, identify omitted obligations, then assess what is needed now. Use the same sequence on a fresh assessment. Preserve the exact source, exclusions and current authority on every turn.
-- Apply GW-DOC-CANONICAL-CONTRACTS §§10–11.2 and 37.3 and GW-DOC-LIFECYCLE-CONTEXT to the producer and consumers together. Keep one schema in `contracts.ts` and one projection in `provider-contract.ts` for first responses and format repair. Remove dead range and index validation from `work-item-source.ts` and `stage-admission.ts`. Preserve source freshness and the existing PLAN parser.
+- Replace offset instructions in `stage-prompt.ts` and positional checks in `stage-admission.ts` with the approved owner evidence. Change `contracts.ts` and `provider-contract.ts` together for productive and repair responses. Preserve the current source hash, exclusions, question binding and actual PLAN parser. Keep meaning and proof adequacy in the independent review.
 - In `scripts/convert-work-items.ts` extend `retainHistory` for the [two affected event types](solution-design-addendum.md#compatibilitypreservation). Reuse the recovery set and current validators. Ship the tool with the contract change. Verify conversion before activating against affected data. This task grants no live migration.
-- In `stage.ts` resolve the current task for an execution prerequisite even without a proposal. Core checks the binding before waiting for input. A missing fact or genuine outside decision uses the existing question path. If the draft expands a clear request, return the discrepancy for correction. Check this last judgment independently in A4.
 
 ### A2 — Complete the existing requirement comparison
 
-- Extend `unregisteredRequirements` in `governance.ts` into the single comparison consumed at R2 and R3. Remove the daemon filename filter and the old unbound-only branch. Use the admitted P3 bytes, `declaredRequirementKeys`, `projectRequirementOwners` and the manifest. Apply the [initial, malformed and populated ledger rules](solution-design-addendum.md#2-establish-applicability-and-registration).
-- Surface missing ledger rows independently of missing bindings. For applicable obligations repair the missing row, the missing binding or both. Request no change when both are current. Resolve duplicates and conflicting owners before publication. Preserve private and unrelated material. Reuse `requireEligibleRegistration` for additions and `requireRequirementCoverage` for the resulting DESIGN and PLAN. No automatic registration.
+- In `governance.ts` share declaration, row and binding comparison between `requirementGaps` and `requireEligibleRegistration`. Use existing parsers and the [ledger rules](solution-design-addendum.md#2-establish-applicability-and-registration). Return the independent failures for A3. Preserve selection, uniqueness, source hash and remapping checks.
+- Consume the comparison at R2 and R3 on current and proposed material. Run `requireRequirementCoverage` on the resulting package. Keep registration explicit and preserve publishing and consuming ledger distinctions.
 
 ### A3 — Reuse one correction check at preview and consent
 
-- Extend the deviation check in `requireScopeEvidence` under GW-DOC-CANONICAL-CONTRACTS §11.1. Reuse `pinnedMarkdownBlocks` for exact positions and `markdownSections` for section identity. Use the established validators for missing declarations, bindings and sections. The reviewer judges changes within a section, moved or ambiguous text and whether the combined replacement resolves each discrepancy.
-- Keep `validateReadinessEdits` as the entry point at preview and consent. Recheck fresh inputs under the existing guards. Replace the local ordering array in `stage.ts` with `stageRank`. Preserve unchanged dependent revalidation, one replacement per owner and registration-only acceptance. Reuse the existing writer, receipt and independent R3 start.
+- Integrate A1 and A2 in `validateReadinessEdits`. Consolidate registration preparation and checks across `registration.ts`, `proposal-publication.ts` and `stage-settlement.ts` within one admission. Preserve ordinary R2 validation. Check declared owners against substantive edits and reject unresolved mechanical gaps, including on CLEAR.
+- Move dependent selection from `stage.ts` to the existing closure comparison in `authority.ts`. Derive preview and receipt membership from the same decision. Preserve currentness checks at consent, publication and settlement.
+- In `stage.ts` route eligible admission failures through the existing reviewer invocation once under the revised §25. Recheck the complete replacement. Preserve diagnostics, cancellation and stale turn protection. Keep input requests, format repair, publication recovery and independent reassessment separate.
 
 ### A4 — Verify the combined behavior
 
-Apply the [verification contract](#verification-contract) to the integrated changes. Keep the existing shared fixtures. Remove their default assumption that every request delegates execution. Script provider responses only to test Order's handling of them. Report independent reviewer performance separately.
+Apply the [verification contract](#verification-contract) to the integrated changes. Update affected evidence in the existing shared fixtures. Script provider responses only to test Order's handling of them. Report independent reviewer performance separately.
 
 ## Requirement/design traceability
 
@@ -56,10 +57,10 @@ Run the three subagents in parallel in the shared checkout. Each owns only the l
 
 | Owner | Exclusive files | Handoff |
 |---|---|---|
-| Core subagent · A1, A3 | `contracts.ts`, `provider-contract.ts`, `work-item-source.ts`, `stage-admission.ts`, `readiness-intent.test.ts` | Share the evidence shape and admission signature with all consumers before integration. |
+| Core subagent · A1, A3 | `contracts.ts`, `provider-contract.ts`, `stage-admission.ts`, `readiness-intent.test.ts` | Share the evidence shape and admission signature with all consumers before integration. |
 | Requirements subagent · A1, A2 | `governance.ts`, `stage-prompt.ts`, `readiness-registration.test.ts` | Own both prompt changes. Confirm the R2 and R3 inputs with the coordinator. |
 | Conversion subagent · A1, A4 | `convert-work-items.ts`, `convert-work-items.test.ts` | Verify both event shapes against the core change before cutover. |
-| Coordinator · A1, A3, A4 | `stage.ts`, `stage-settlement.ts`, `workflow-browser-journey.test.ts`, `readiness-scope.test.ts`, `workflow-r3-signoff-return.test.ts` | Integrate admission and shared fixtures, check compiler-resolved dependencies, coordinate verification once and commit the combined change. |
+| Coordinator · A3, A4 | `stage.ts`, `stage-settlement.ts`, `authority.ts`, `registration.ts`, `proposal-publication.ts`, `workflow-browser-journey.test.ts`, `readiness-scope.test.ts`, `workflow-r3-signoff-return.test.ts`, `stage-readiness-repair.test.ts`, `stage-publication-recovery.test.ts` | Integrate admission and shared fixtures, check compiler-resolved dependencies, coordinate verification once and commit the combined change. |
 
 ## Expected production and test/validation surface
 
@@ -69,10 +70,9 @@ The single block below lists the forecast. A1 owns the contract consumers and pr
 
 | Remove | Retain or reuse |
 |---|---|
-| Exhaustive provider-generated outcome and exclusion offsets, delegated flags and task-to-outcome indices | Exact admitted source, actual PLAN task and requirement references, independent review of excluded and missing work |
-| Duplicate question labels and repeated review instructions | Existing input categories, current task reference for execution prerequisites, one scope assessment |
-| Unbound-only candidate discovery and duplicate filename selection | One declaration comparison at both stages |
-| Whole-file inequality as the only correction check and local lifecycle ordering | Exact bases, existing deviation citations, section checks, semantic review and canonical stage order |
+| UTF-16 ranges and `uniqueSections` as correction evidence | Exact bases, required owners, material replacements and independent content review |
+| Repeated registration checks within the same admission | One comparison per snapshot, fresh checks across transaction boundaries |
+| Blanket revalidation by stage rank or registration presence | Actual dependency changes, canonical publication order |
 
 ## Completion evidence
 
@@ -89,10 +89,12 @@ Use the existing named checks below for the [behavioral examples](solution-desig
 | Step | Existing checks | Decisive observation |
 |---|---|---|
 | A1, A4 | R3-CONVERSION | With the intake already current, convert both prior event shapes. Cover clarification, decision and task questions, linked answers and proposals with receipts. Verify immutable originals, current readback without the tool, unchanged identities and no replay. Reject malformed history before writes. Repeat without changes. |
-| A1 | R2-INTENT-TRACE, R3-PREREQUISITE-SCOPE | Change and Defect preserve current intent and exclusions. On first response and format repair reject a stale source, retired evidence fields, a task binding on a proposal or deviations on a question. Before waiting, refuse a blank or foreign task or a missing or empty PLAN for a task question. Accept genuine clarification, a separate decision and an eligible task question. |
+| A1 | R2-INTENT-TRACE, R3-PREREQUISITE-SCOPE | Change and Defect preserve current intent and exclusions. Reject stale sources, retired fields, task bindings on proposals and correction owners on questions. Before waiting, refuse a blank or foreign task or a missing or empty PLAN for a task question. Accept genuine clarification, a separate decision and an eligible task question. |
 | A1 | R3-DOCUMENT-REVIEW, R3-DELIVERY-BOUNDARY, R3-MIXED-SCOPE | Preserve the procedure, reject empty executable delivery and delegate only the requested separate output in a mixed request. Distinguish missing checks from results due later. |
-| A2 | R3-REGISTRATION | Start with an untouched template. Distinguish malformed material. Compare ordinary and repaired packages with both omissions, unrelated and private rows, collision and binding-only cases. Verify exact keys and downstream dependencies. |
-| A3 | R3-SCOPE-CLEAR, R3-RP-PROPOSAL, R3-RP-CONSENT | Reject an unrelated section change. Check insertion, replacement, deletion, moved and repeated text, shared targets and stale revisions. A revised set supersedes all prior effects. |
+| A2 | R3-REGISTRATION | Exercise all four row and binding combinations at R2 and R3. Distinguish template, malformed ledger, publisher, consumer, private and unrelated rows. Reject collisions and missing downstream references. A binding alone cannot repair a missing row. |
+| A3 | R3-SCOPE-CLEAR, R3-RP-CONSENT | Reject a missing required owner, unchanged replacement, revalidation in place of correction, stale consent and false CLEAR with unresolved references. Combine shared targets once. Changing only chat wording cannot alter mechanical eligibility. |
+| A3 | R3-RP-PROPOSAL | Return multiple independent discrepancies together. Admit only a complete corrected revision. Verify one correction at most, no writes and no obsolete acceptance on repeat failure, cancellation, interruption or drift. A forbidden action receives no correction attempt. |
+| A3 | R3-RP-SETTLEMENT | With identical document bytes vary only the dependency closure. Verify reuse, revalidation without a write and refusal when the dependent becomes invalid. Check preview against receipt. |
 | A3–A4 | R3-REGISTRATION-RECOVERY, R3-RP-SETTLEMENT, R3-RP-RECOVERY | Interrupt after a document but before the manifest and separately after publication before settlement. Restart and retry. Preserve foreign bytes, issue one receipt and start one linked reassessment. |
 | A4 | R3-RP-REVIEW | Fail reassessment after settlement. Retry only review. Preserve history, expose remaining findings and keep zero interactive without automatic advancement. |
 
@@ -107,11 +109,13 @@ Use a separately authorized clean Readiness assessment on the exact installed ca
   "version": 1,
   "tasks": [{
     "id": "CR-READINESS",
-    "objective": "Simplify scope review, detect missing applicable requirements, verify combined corrections and preserve affected events through standalone conversion under CR4, CR5 and CR8.",
+    "objective": "Unify requirement comparison and package admission, simplify correction evidence, bound proposal recovery and preserve affected history through standalone conversion under CR4, CR5 and CR8.",
     "dependsOn": [],
     "scope": [
       "scripts/convert-work-items.ts", "tests/convert-work-items.test.ts",
-      "src/core/contracts.ts", "src/core/provider-contract.ts", "src/core/work-item-source.ts",
+      "src/daemon/authority.ts", "src/daemon/registration.ts", "src/daemon/proposal-publication.ts",
+      "tests/stage-readiness-repair.test.ts", "tests/stage-publication-recovery.test.ts",
+      "src/core/contracts.ts", "src/core/provider-contract.ts",
       "src/core/stage-admission.ts", "src/core/governance.ts",
       "src/daemon/stage-prompt.ts", "src/daemon/stage.ts", "src/daemon/stage-settlement.ts",
       "tests/readiness-intent.test.ts", "tests/readiness-scope.test.ts", "tests/readiness-registration.test.ts",
@@ -120,7 +124,9 @@ Use a separately authorized clean Readiness assessment on the exact installed ca
     "exclusions": [],
     "changeSurface": [
       "scripts/convert-work-items.ts", "tests/convert-work-items.test.ts",
-      "src/core/contracts.ts", "src/core/provider-contract.ts", "src/core/work-item-source.ts",
+      "src/daemon/authority.ts", "src/daemon/registration.ts", "src/daemon/proposal-publication.ts",
+      "tests/stage-readiness-repair.test.ts", "tests/stage-publication-recovery.test.ts",
+      "src/core/contracts.ts", "src/core/provider-contract.ts",
       "src/core/stage-admission.ts", "src/core/governance.ts",
       "src/daemon/stage-prompt.ts", "src/daemon/stage.ts", "src/daemon/stage-settlement.ts",
       "tests/readiness-intent.test.ts", "tests/readiness-scope.test.ts", "tests/readiness-registration.test.ts",

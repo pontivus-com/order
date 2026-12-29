@@ -1,6 +1,6 @@
 # Solution design addendum — Requirement registration and Readiness corrections
 
-[Solution design](solution-design.md) · [Requirements](requirements.md) · [Readiness refactoring tasks](implementation-plan.md#readiness-refactoring) · Order baseline `85f5c8be`
+[Solution design](solution-design.md) · [Requirements](requirements.md) · [Readiness refactoring tasks](implementation-plan.md#readiness-refactoring) · Order baseline `f4d69931`
 
 **CR4, CR5 and CR8.** Readiness verifies the deliverable requested by the operator. Describing an operation does not authorize performing it. Given the same approved inputs and resulting documents, ordinary publication and Readiness correction must produce equivalent active bindings, dependencies, coverage and proof obligations. Each path retains its own consent and history. CR8 covers the affected retained events.
 
@@ -56,9 +56,9 @@ Use the source's requested outcome and exclusions to challenge the R2 interpreta
 
 Apply GW-DOC-CANONICAL-CONTRACTS §§10–11.2 and 37.3 on first response, format repair and reassessment. Reuse the admitted source and actual PLAN instead of asking the provider to reconstruct both as a second scope model.
 
-Use the proposal's existing rationale or the review's authority section to cite the requested effect for each real task. Check the task's actual requirement and proof references through the existing PLAN validator. Core can verify currency, identity and membership. The reviewer must compare the cited outcome and exclusions with the effects, including the case where all references resolve but the objective is wrong. Removing the index retires the mechanical check that every reviewer-labelled outcome has a task. Independently test for missing requested delivery before accepting that trade.
+Use the proposal's existing rationale or the review's authority section to cite the requested effect for each real task. Check the task's actual requirement and proof references through the existing PLAN validator. Core can verify currency, identity and membership. The reviewer must compare the cited outcome and exclusions with the effects, including the case where all references resolve but the objective is wrong.
 
-Use the existing input category for a missing fact, evidence or governing decision. The question must explain what is missing and why it matters now. Keep the existing task reference only for a prerequisite of delegated execution. Resolve it against the current PLAN before waiting. Unknown tasks and prerequisites against an empty PLAN fail. A well-formed question can still be wrong. Challenge the need for the operation against the request in the same review, including when it is phrased as a decision. No keyword classifier or additional review turn.
+Use the existing input category for a missing fact, evidence or governing decision. The question must explain what is missing and why it matters now. Keep the existing task reference only for a prerequisite of delegated execution. Resolve it against the current PLAN before waiting. Unknown tasks and prerequisites against an empty PLAN fail. A well-formed question can still be wrong. Challenge the need for the operation against the request in the same review, including when it is phrased as a decision.
 
 ### 2. Establish applicability and registration
 
@@ -90,15 +90,34 @@ Show the exact manifest diff beside the affected documents before ordinary accep
 
 Validate current bases against the original review, then resolve the proposed manifest and all resulting documents together in R1 → R2 → DESIGN → PLAN order. Reuse the same resolution for preview, guarded acceptance and settlement. A binding-only correction has a real manifest change and no document writes. It cannot be classified as CLEAR.
 
-In `repairContexts` compare the prior and resulting closure for each unchanged document. Use GW-DOC-CANONICAL-CONTRACTS §§11.2 and 12 to distinguish reuse, revalidation and a required correction. Surface the result in the preview and receipt.
-
 Guard the manifest, affected source paths and documents in stable order. Recheck all hashes under the guards. Include the manifest change in the existing durable intent and exclude competing writes and approval against pending material across WorkItems. Publish changed documents in dependency order, then the manifest. Keep the set pending until every member is verified. Re-resolve from disk, persist exact snapshots before their dependency edges and settle once with the existing receipt and conformance mechanism. Invalidate affected prior proof under the existing currentness rules, including for other consumers. Never rewrite another WorkItem or transfer previous approval.
 
-For each discrepancy explain the expected result alongside the correction in the existing Findings section. Apply GW-DOC-CANONICAL-CONTRACTS §11.1 to the combined replacement at preview and consent. Distinguish an unchanged dependent requiring revalidation from the owner of a cited defect.
-
-The reviewer compares each cited defect with the combined replacement, including changes elsewhere in the same section, moved or repeated text and several findings sharing a target. Section differences cannot prove resolution. Preserve one reviewed revision and one consent under §11.2. Do not add a text-matching engine, individual finding records or separate patch operations.
-
 After settlement repeat the same three questions once against the stored package in a fresh R3 session. Preserve the conversation for the operator while excluding previous conclusions from the reviewer input. A receipt proves publication. Remaining or new discrepancies produce a fresh set. A missing or failed assessment cannot mean CLEAR. Only **Advance** progresses. Ordinary acceptance retains its normal lifecycle transition.
+
+### 5. Deterministic Readiness refactoring
+
+At baseline the reviewer requested registration for seven keys despite receiving both missing-row and missing-binding flags for each. It also described a PLAN defect while offering no document changes. Order correctly refused the first invalid binding. The refactoring must expose the complete actionable discrepancy before consent, even when the response has valid JSON.
+
+**Decision boundary.** For the same admitted source, selected declarations, document bases, manifest and proposed revision, changing the conversation or subject alone must leave admission and effects unchanged. R3 can propose and, with consent, publish documentation and eligible bindings. It cannot execute a described operation. A PLAN task proves neither intent nor permission. The reviewer judges meaning, applicability and proof quality. No parser can establish those from free text. Keep the independent checks in §3 even when all mechanical checks pass.
+
+**One comparison.** In core, reuse the declaration and owner resolution behind `requirementGaps` for both the prompt and `requireEligibleRegistration`. Compute missing facts against the base, then run the same comparison on the combined proposed bytes. For an applicable external owner the required changes are:
+
+| R2 owner row | Correct manifest binding | Required change |
+|---|---|---|
+| Present | Present | None for this key |
+| Missing | Present | Add the row only |
+| Present | Missing | Add the binding only |
+| Missing | Missing | Supply both in the same revision |
+
+A registration request for an external key commits the proposal to using that owner. Reject it without the resulting row. A publishing ledger's own declaration needs no self-reference. Apply §2 before the table, including source selection and collisions. An unselected candidate alone cannot force registration. Recheck DESIGN and PLAN against the resulting ledger. Report all independent failures together, keyed by owner and requirement. When a source cannot be parsed, report that first and suppress speculative downstream errors.
+
+**One proposed package.** In the daemon prepare the manifest once, then pass the same proposed bytes and resolved authority to `validateReadinessEdits`. Remove repeated registration reads and checks within that admission. In `repairContexts` compare each owner's previous and proposed dependencies in canonical order. Reuse unchanged bytes with identical dependencies. Revalidate unchanged bytes against changed dependencies and include them in the preview and receipt only when required. If they fail, require a replacement. Only changed bytes are written. Stage position or a manifest addition alone cannot determine which dependents changed. Recompute under consent guards and from settled bytes to detect drift.
+
+**One correction set.** Replace positional scope citations with the distinct document owners requiring substantive changes in the existing evidence contract. Require a changed replacement for every declared owner, including omissions. Combine shared targets once. A revalidation, unrelated document edit or manifest addition cannot satisfy a required replacement. Permit registration alone only with a real addition, no required document changes and a valid resulting package. CLEAR requires a valid current package and no corrections. Preserve §11.2 whole-set consent. Do not introduce per-finding records, derive authority from Markdown or infer fixes from a changed section. Review the resulting content for omissions, moved text and ineffective edits. An undeclared prose defect remains a reviewer failure and must be exercised independently.
+
+**Bounded recovery.** Propose one correction attempt for a well-formed R3 proposal with correctable material errors. The daemon supplies the validation failures to the existing reviewer and requires a complete replacement through the same admission path. Bind it to the same run, turn, bases and draft head. Retain both attempts as evidence. Never publish the rejected response or merge partial corrections. On another failure, cancellation, changed inputs or interruption, stop automatic correction. Preserve history, block obsolete acceptance and expose the reason through the existing R3 failure or retry path. Never retry stale authority, invalid identities, forbidden effects or unresolved human decisions this way. Format repair stays encoding-only. Publication recovery and reassessment retain their own retry boundaries.
+
+**Authority prerequisite.** This chapter proposes changes to GW-DOC-CANONICAL-CONTRACTS §§10–11.2 and 25. Resolve the owner evidence, producer and retained event shapes, permitted correction turn, evidence identity and retry limit there before changing those behaviors. Align GW-DOC-LIFECYCLE-CONTEXT and the affected validation obligations at their owners. Until then retain the current range checks and admission failure behavior. No new phase, intake classification or runtime fallback is required.
 
 ## Decisions/rationale/rejected alternatives
 
@@ -106,7 +125,7 @@ Explicit binding additions distinguish public requirements from private rows in 
 
 ## Compatibility/preservation
 
-Existing valid bindings need no rewrite. Extend [external conversion](solution-design.md#external-conversion-of-existing-workitems) under GW-DOC-TECHNICAL-ARCHITECTURE §7. The evidence change affects both HUMAN_INPUT_REQUESTED and ARTIFACT_PROPOSAL_CREATED independently of the intake pin. In the offline tool handle this specific predecessor shape before generic historical fallback. Preserve the original bytes and digest. Keep the source hash, deviations and any task object. Drop the retired ranges, flags, indices and string question labels from the current copy. Preserve all other event fields and links, including question text, answers, proposal revisions and receipts. Validate the whole linked history. Refuse ambiguous input or broken references before activation. Leave current events byte-identical. No bulk conversion or archived WorkItem edits are part of this work.
+Existing valid bindings need no rewrite. Extend [external conversion](solution-design.md#external-conversion-of-existing-workitems) under GW-DOC-TECHNICAL-ARCHITECTURE §7 for affected HUMAN_INPUT_REQUESTED and ARTIFACT_PROPOSAL_CREATED events independently of the intake pin. Preserve original bytes and digests. Derive owners only from validated predecessor evidence, preserving source hashes, task bindings, answers, revision identities and linked receipts. Never infer historical meaning from prose or manufacture consent. Refuse ambiguous or broken chains before activation. Leave current events byte-identical. No bulk conversion or archived WorkItem edits are part of this work.
 
 ## Failure behavior
 
