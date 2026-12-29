@@ -6,7 +6,7 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
-- Documented the 0.6.0 design and implementation tasks for Markdown chat, one **Accept findings** action covering the full displayed revision, independent reassessment without automatic advancement and standalone conversion of existing WorkItems.
+- Documented the 0.6.0 design and integration steps for Markdown chat, one **Accept findings** action covering the displayed revision, restart-safe independent reassessment, explicit advancement and standalone WorkItem conversion. Identified verification gaps before implementation.
 
 - Established a permanent architecture rule for Order 0.6.0 and later. The application accepts current formats only. Incompatible WorkItem changes require a standalone converter. This documentation change ships no converter.
 
