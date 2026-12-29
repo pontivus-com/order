@@ -18,7 +18,7 @@
 
 ## Canonical owner/affected boundaries
 
-The scope and evidence changes below are proposed against Order `c6e0128c`. The Work request supplies P2 intent. GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW and GW-DOC-LIFECYCLE-CONTEXT govern the independent comparison with R1, R2, DESIGN and PLAN. GW-DOC-WORK-LIFECYCLE owns progression. GW-DOC-CANONICAL-CONTRACTS §§37.4, 38.1 and 40 own executable admission and proof. Adopt the A1 clarification before implementing a change to admission.
+The Work request supplies P2 intent. GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW and GW-DOC-LIFECYCLE-CONTEXT govern the independent comparison with R1, R2, DESIGN and PLAN. GW-DOC-WORK-LIFECYCLE owns progression. GW-DOC-CANONICAL-CONTRACTS §§11.2, 37.4, 38.1 and 40 own document validation, executable admission and proof.
 
 GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION governs requirement ownership. GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY governs review. GW-DOC-CANONICAL-CONTRACTS §§10–12 and 37.2 govern the registration exception. This design grants no operational authority.
 
@@ -73,9 +73,7 @@ The independent reviewer compares source intent to the ledger and checks the sub
 
 For an executable task, require its exact `acceptanceRefs` and `criterionProofs`. Use `authorityRefs` for governing inputs. Apply §§38.1 and 40 to the actual task effects, including independent observation of shared mutations. Identify what must be established before sign-off, before a particular action and after it. A missing verification procedure is a current document defect. A result due after the action is not evidence due at authoring.
 
-**Proposed admission boundary.** Keep one parser and the existing version 1 task block. When the entire requested output is the reviewed package and no delivery task remains, retain the procedure in PLAN and represent the absence of delegated work with `tasks: []`. Validate document structure, authority, coverage and dependencies even then. Do not fabricate a task that rewrites its own protected inputs. An empty array never establishes intent. Missing, malformed or contradictory material remains a finding. For a requested delivery, an absent task is a coverage defect. Every nonempty task retains all existing validation.
-
-Keep the nonempty delivery check at executable admission, including READY_FOR_SIGNOFF package validation and final sign-off. A document review can settle with no findings and stay in R3. It confers no execution approval, automatic advancement or new terminal outcome. Preserve the human controls under GW-DOC-WORK-LIFECYCLE. Do not change the WorkItem kind or introduce a second validator, scope flag or workflow.
+**Admission boundary.** Select §37.4 document validation for ordinary PLAN review and R3 corrections, including CLEAR. Retain the procedure in PLAN when `tasks: []` records no delegated work. Keep executable admission at READY_FOR_SIGNOFF package validation and final sign-off. Reuse the same parser without a scope flag, new workflow or change of WorkItem kind.
 
 ### 4. Publish and reassess
 

@@ -1,4 +1,9 @@
-import { authorityDispositionOwnerRefs, isDeliverySchema, stageDocumentAuthorityRefs } from "./work-item-source.ts";
+import {
+  authorityDispositionOwnerRefs,
+  isDeliverySchema,
+  stageDocumentAuthorityRefs,
+  validateStageDocumentStructure,
+} from "./work-item-source.ts";
 import {
   type Approval,
   type ApprovalId,
@@ -652,32 +657,43 @@ export const requireRequirementCoverage = (
   schemaId: WorkItemSchemaId,
   requirements: string,
   design?: string,
-  plan?: SignedTaskBlock,
+  plan?: ReturnType<typeof parseSignedPlan>,
 ): void => {
   if (!isDeliverySchema(schemaId)) return;
+  validateStageDocumentStructure(schemaId, "R2", requirements);
   const keys = new Set(authorityDispositionOwnerRefs(schemaId, "R2", requirements));
   const missing = (refs: readonly AuthorityRef[]) => {
     const declared = new Set(refs);
     return [...keys].filter((key) => !declared.has(key));
   };
   if (design !== undefined) {
+    validateStageDocumentStructure(schemaId, "DESIGN", design);
     const omitted = missing(stageDocumentAuthorityRefs(schemaId, "DESIGN", design));
     if (omitted.length) throw new TypeError("DESIGN omits applicable requirement keys: " + omitted.join(", "));
   }
   if (plan !== undefined) {
-    const omitted = missing(plan.tasks.flatMap((task) => [...task.authorityRefs, ...task.acceptanceRefs]));
+    validateStageDocumentStructure(schemaId, "PLAN", plan.prose);
+    const tasks = plan.taskBlock.tasks;
+    const omitted = missing(
+      tasks.length === 0
+        ? stageDocumentAuthorityRefs(schemaId, "PLAN", plan.prose)
+        : tasks.flatMap((task) => [...task.authorityRefs, ...task.acceptanceRefs]),
+    );
     if (omitted.length)
       throw deterministicTaskBlockFailure("PLAN omits applicable requirement keys: " + omitted.join(", "));
   }
 };
 
+export type TaskValidationPurpose = "REVIEW" | "DELIVERY";
+
 export const admitSignedTaskBlockForSchema = (
   schemaId: WorkItem["schemaId"],
   block: SignedTaskBlock,
+  purpose: TaskValidationPurpose = "DELIVERY",
 ): SignedTaskBlock => {
   if (!isDeliverySchema(schemaId)) return block;
 
-  if (block.tasks.length === 0) {
+  if (block.tasks.length === 0 && purpose !== "REVIEW") {
     throw deterministicTaskBlockFailure("current Change/Defect PLAN requires at least one signed task");
   }
   for (const task of block.tasks) {

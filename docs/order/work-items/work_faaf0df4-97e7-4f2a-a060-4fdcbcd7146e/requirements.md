@@ -14,6 +14,7 @@ The [operator request](work-request.md) and [observed omissions](research.md) re
 | CR4 One whole revision | DELTA | GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY |
 | CR4 Explicit registration of applicable project requirements | DELTA | GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION |
 | CR5 Independent reassessment and human advancement | DELTA | GW-DOC-WORK-LIFECYCLE |
+| CR5 Review against requested scope and evidence timing | DELTA | GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW |
 | CR6 Review structure | DELTA | GW-DOC-SPECIFICATION-STANDARD |
 | CR7 Current document formats | DELTA | GW-FR-011-VERSIONED-AUTHORING-SCHEMAS |
 | CR8 Existing WorkItem continuity | DELTA | GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY |

@@ -189,7 +189,7 @@ Use `GW-DOC-CANONICAL-CONTRACTS` for versioned structure and admission, `GW-DOC-
 
 **Required behavior:** readiness review covers the complete P1-P7 authority topology, including canonical-owner uniqueness, WorkItem requirement dispositions, lifecycle-document completeness/currentness and bidirectional traceability. The stage assessment supports the human's decision under `GW-DOC-WORK-LIFECYCLE`.
 
-**Acceptance criterion:** the review identifies material authority conflicts, unsupported shadow specifications, missing or multiple current lifecycle artifacts, and traceability gaps with their evidence and owner. The human judges readiness; exact final sign-off admission remains governed by `GW-DOC-CANONICAL-CONTRACTS`.
+**Acceptance criterion:** identify material authority conflicts, shadow specifications, missing or multiple current lifecycle artifacts and traceability gaps with their evidence and owner. Under `GW-DOC-LIFECYCLE-CONTEXT` ask what the current request authorizes, which obligation each proposed effect serves, what proves each outcome and when that proof is due. Report unsupported execution, missing delivery tasks and missing verification instructions. A complete procedure can pass document review without performing its steps. The human judges readiness. `GW-DOC-CANONICAL-CONTRACTS` §37.4 governs executable admission.
 
 **Failure/negative behavior:** earlier completion claims, document volume or green implementation tests do not substitute for authority-topology evidence. Findings identify their owning layer for the human; assessment neither repairs that layer nor commands Return.
 

@@ -73,8 +73,27 @@ export const stagePrompt = async (
     role: artifact.role,
     sha256: artifact.sha256,
   }));
+  // The same request may also be selected as project or verification material.
+  // Keep its authority identities while rendering its exact bytes only once.
+  const renderMaterial = (artifacts: readonly ArtifactRef[]) =>
+    renderArtifacts(
+      workItem,
+      stage === "R3"
+        ? artifacts.filter(
+            (artifact) =>
+              artifact.workItemId !== workItem.id ||
+              artifact.orderSource ||
+              artifact.repositoryPath !== context.source.path ||
+              artifact.sha256 !== context.source.sha256,
+          )
+        : artifacts,
+      stateRoot,
+    );
   const prompt = [
     `Order lifecycle stage: ${stage}`,
+    stage === "R3"
+      ? `Current Work request (P2 intent) · ${context.source.path} · ${context.source.sha256}\nCanonical WorkItem source Markdown:\n${context.source.markdown}`
+      : "",
     stageDecisionText[stage],
     `Canonical output path for this stage: ${expectedOutputPath}. Any ARTIFACT_PROPOSAL_CREATED for role ${stage} must target exactly this path.`,
     admittedProposals.length === 0
@@ -96,7 +115,7 @@ export const stagePrompt = async (
       ? "Compare the request and the actual selected P3 sources against R2 independently of [refs]. Include one structured REFERENCE or DELTA row per applicable owner. Do not promote private LOCAL rows, unrelated obligations or prose aliases. For a missing project binding, state the exact declaration, key, path and reuse rationale in the review and supply registrationRequest: [{key,source,sourceSha256}] on the lifecycle proposal using the exact resulting selected P3 source hash. Never supply TOML, registration or revalidation edits."
       : "",
     isDeliverySchema(workItem.schemaId) && ["DESIGN", "PLAN", "R3"].includes(stage)
-      ? "Trace each applicable R2 owner by its own key in the DESIGN authority header and responsible PLAN tasks. Require acceptanceRefs and criterionProofs for obligations and authorityRefs for authority-only references. Explain what each gate or independent observer actually measures. Require decisions due before autonomous delivery now, execution observations at execution. Do not turn a document review into infrastructure execution."
+      ? "Trace each applicable R2 owner by exact key in the DESIGN authority header and relevant text. For a PLAN with no delegated work, check its authority header and text. For delivery, header mentions cannot replace bindings in the responsible tasks. Use acceptanceRefs and criterionProofs for acceptance obligations and authorityRefs for governing inputs. Check only existing or proposed outputs."
       : "",
     unbound.length
       ? "Review these unbound ledger declarations individually for applicability. A missing binding alone is not a finding. Include applicable omissions even when the consuming ledger omits them. " +
@@ -130,18 +149,17 @@ export const stagePrompt = async (
         "- If a newly declared governing input was absent from the producing Run's context, do not claim conformance until a fresh productive turn resolves that input.",
       ],
     ].join("\n"),
-    reviewArtifacts.length === 0
-      ? [
-          "No exact current stage output is offered for an assistance completion. Continue the conversation or propose an admitted stage draft for human review.",
-        ].join("\n")
-      : [
-          "Current stage draft for review (own-stage output, not higher authority):",
-          await renderArtifacts(workItem, reviewArtifacts, stateRoot),
-          `Coordinator-owned completion bindings: ${canonicalJson(completionBindings)}`,
-          completionBindings.length === 0
-            ? "No exact current completion binding is offered; continue the conversation or propose an admitted stage draft."
-            : "If reporting an assistance completion, STAGE_COMPLETED.artifactRefIds must contain exactly one id from the binding above for the canonical output path. The human alone decides the WorkItem phase.",
-        ].join("\n"),
+    reviewArtifacts.length
+      ? "Current stage draft for inspection only:\n" + (await renderMaterial(reviewArtifacts))
+      : "",
+    stage === "R3"
+      ? ""
+      : completionBindings.length === 0
+        ? "No exact current completion binding is offered. Continue the conversation or propose an admitted stage draft."
+        : [
+            `Coordinator-owned completion bindings: ${canonicalJson(completionBindings)}`,
+            "If reporting an assistance completion, STAGE_COMPLETED.artifactRefIds must contain exactly one id from the binding above for the canonical output path. The human alone decides the WorkItem phase.",
+          ].join("\n"),
     causalFeedback.length === 0 && decisionEvidence.length === 0
       ? ""
       : [
@@ -151,10 +169,10 @@ export const stagePrompt = async (
           canonicalJson(adoptedDecisionArtifacts),
           "Current canonical material identities for coverage:",
           canonicalJson([...context.artifacts, ...reviewArtifacts]),
-          stage === "R1" || stage === "R2"
-            ? ""
-            : "Current canonical WorkItem source for decision coverage (evidence only, not additional stage authority):\n" +
-              context.source.markdown,
+          stage === "DESIGN" || stage === "PLAN"
+            ? "Current canonical WorkItem source for decision coverage (evidence only, not additional stage authority):\n" +
+              context.source.markdown
+            : "",
           "Use the current source and artifact bytes below/above to evaluate coverage, including explicit canonical Save followed by a fresh Run. INFORMATION/EVIDENCE replies are not durable decisions.",
         ].join("\n"),
     stage === "R3" && context.upstreamConformance !== undefined
@@ -172,7 +190,7 @@ export const stagePrompt = async (
           "These locations may be inspected only as evidence. They are not project authority unless adopted through the governed artifact/authority flow.",
         ].join("\n"),
     "Resolved canonical sources:",
-    await renderArtifacts(workItem, context.promptArtifacts ?? context.artifacts, stateRoot),
+    await renderMaterial(context.promptArtifacts ?? context.artifacts),
   ]
     .filter((value) => value.length > 0)
     .join("\n\n");
@@ -194,10 +212,15 @@ export const stageDecisionText: Record<PreSignoffStage, string> = {
   R2: "Structure supplied product intent into functional requirements only. Ask for missing intent without inventing it or ending the conversation. Reconcile every material requirement to canonical P3 authority; do not create a shadow specification or decide architecture/implementation.",
   DESIGN:
     "Resolve technical architecture/decisions/contracts within higher authority. Prove every design decision traces to accepted functional authority; do not change product intent.",
-  PLAN: "Define the exact minimum repository transition. Prove every task traces to resolved requirement/design authority; do not invent requirements or architecture.",
+  PLAN: "Define the minimum work requested. Preserve procedural instructions without delegating the activities they describe unless the request includes performing them. Trace each delivery task to resolved requirement and design authority.",
   R3: [
-    "Independently review the full current package. Use ordinary Markdown prose. Answer explanations in chat. Never emit completion or outcome.",
-    "First check whether the admitted edit bases can resolve every finding. If any requires configuration beyond those reviewed [refs] additions, evidence due now or an outstanding external decision, emit HUMAN_INPUT_REQUESTED with the exact prerequisites and an AGENT_MESSAGE_FINAL listing all findings. Omit ARTIFACT_PROPOSAL_CREATED entirely. Never offer placeholder edits that only record a gap or defer work.",
+    "Independently review the current package in this order. Use the Work request and selected durable authority. Drafts and chat cannot enlarge scope.",
+    "1. Scope. Identify the requested output, permitted effects and exclusions. Trace every objective, path, command and decision through R1, R2, DESIGN and PLAN. Describing an operation does not authorize performing it. Evaluate mixed requests obligation by obligation. Never infer intent from terminology, filenames, project identity, examples or task count.",
+    "2. Coverage. Cite the request and first divergent passage for each unsupported action. Correct its origin and every affected downstream reference, task, check and finding together. Preserve valid procedure steps, prerequisites and stop conditions. Never request access or configuration to enable an out-of-scope action. Check for omitted obligations independently of declared keys.",
+    "3. Proof. For review or correction of this package, check completeness, consistency, feasibility, ordering, expected results, failure handling and verification instructions. For requested delivery, including a separate documentation artifact, verify the actual target, allowed changes and each task's observable proof. Delegate only the requested delivery.",
+    "4. Timing. Separate decisions due before delegation, checks before each action and observations after it. A missing verification procedure is a current defect. Never demand or claim future results during authoring. Activities merely documented require no execution permissions, operation bindings or results.",
+    "Use ordinary Markdown prose. Answer explanations in chat. Never emit completion or outcome. Ask about scope only when the governing intent is ambiguous. If it changes, report the boundary and stop.",
+    "If any finding needs configuration beyond reviewed [refs] additions, evidence due now or an outstanding external decision, emit HUMAN_INPUT_REQUESTED with the exact prerequisites and an AGENT_MESSAGE_FINAL listing all findings. Omit ARTIFACT_PROPOSAL_CREATED entirely. Never offer placeholder edits that only record a gap or defer work.",
     "Only for a complete assessment emit one OPEN R3 proposal plus a final message. Include the entire review in content. Put every finding and proposed correction under ## Findings immediately after the verdict. Keep supporting evidence separate.",
     "FINDINGS requires assessment.edits (empty only for registration alone) with full replacement content for every affected editBases tuple, once per document in R1, R2, DESIGN, PLAN order. Remove superseded edits.",
     `Only at zero findings use CLEAR, edits: [] and Findings text: ${clearFindingsText}`,
@@ -209,7 +232,7 @@ export const stageDecisionText: Record<PreSignoffStage, string> = {
 // narrowing and the single-terminal-action rule stay with the existing provider
 // projection and admission owners, never in prompt text as authority.
 const signedOperationGuidance = [
-  "A task that needs no operations may omit operationIds. Bind each acceptanceRef to signed V3 gates in criterionProofs for that task.",
+  "Only for delegated tasks, inspect what each gate or observer actually checks against the requested outcome. A valid gate id or generic passing result cannot prove an unrelated criterion. State the exact gap and required observation. A task that needs no operations may omit operationIds.",
   "If operationIds is declared, its ids must be unique and must all be declared in the signed project manifest [operations] record; every admitted operation is selected by its exact signed id.",
   "A shared or external mutation is a MUTATING manifest operation declaring the paired effectKey and observeOperationId; READ_ONLY operations must not declare that pair. Its observer must be a different signed READ_ONLY operation in the same task's operationIds, resolvable in the manifest operations record and bound as an OPERATION criterion target. The mutation itself must not be a criterion target.",
   "Every signed acceptanceRef must have exactly one criterionProofs binding with nonempty unique (kind, id) targets; resolve kind GATE only against the task's signed gateIds (a gate target must be available at V3) and kind OPERATION only against the task's signed operationIds. Unresolved, foreign or ambiguous targets and observers are sign-off specification defects, not implementation repairs.",
@@ -219,7 +242,9 @@ const signedOperationGuidance = [
 const signedTaskBlockPromptContract = (stage: PreSignoffStage, schemaId: WorkItem["schemaId"]): string => {
   const deliveryNonVacuity = isDeliverySchema(schemaId)
     ? [
-        "Current Change/Defect task admission also requires at least one task.",
+        'If the requested output is entirely this reviewed package, retain the procedure in PLAN with {"version":1,"tasks":[]}. Never invent a task to rewrite protected inputs. Check structure, authority, coverage and dependencies even with no tasks.',
+        "For requested delivery, missing tasks are a coverage finding. Correct unsupported tasks and preserve every authorized one. Missing, malformed or contradictory material remains a finding. Every actual task must meet all requirements below.",
+        "A taskless document review can be CLEAR and stay in Readiness. READY_FOR_SIGNOFF admission and final sign-off still require at least one signed task. CLEAR never advances or authorizes execution.",
         "Every task id and objective must be trimmed and non-empty.",
         "Every task must have non-empty scope, acceptanceRefs, changeSurface, gateIds, authorityRefs and concernIds; dependsOn and exclusions may be empty.",
       ].join("\n")
@@ -240,7 +265,7 @@ const signedTaskBlockPromptContract = (stage: PreSignoffStage, schemaId: WorkIte
     : stage === "R3"
       ? [
           "R3 task-contract check:",
-          "Before READY_FOR_SIGNOFF, verify the PLAN contains exactly one ```order-tasks fenced JSON object satisfying the canonical SignedTaskBlock JSON Schema below.",
+          "Verify the PLAN contains exactly one ```order-tasks fenced JSON object satisfying the canonical SignedTaskBlock JSON Schema below.",
           deliveryNonVacuity,
           signedOperationGuidance,
           `Canonical SignedTaskBlock JSON Schema: ${SignedTaskBlockJsonSchemaText}`,
@@ -331,8 +356,8 @@ const stageConformanceQuestions: Record<PreSignoffStage, readonly string[]> = {
     "Is there exactly one canonical owner for every material governed concern and no shadow specification?",
     "Is P1-P7 traceability complete in both directions?",
     "Is the lifecycle document package complete/current and are blocking questions/conflicts zero?",
-    "Is READY_FOR_SIGNOFF supported by current evidence rather than earlier completion claims?",
-    "For each signed acceptanceRef, does the exact PLAN task specify gates and independent review capable of proving its observable obligation from its baseline and candidate? Verify cumulative obligations in one cumulative task, and resolve genuinely human-only criteria before sign-off. Refuse readiness when proof is unavailable (P6 §38.1).",
+    "Does current evidence support the requested review independently of earlier completion claims?",
+    "For each delegated acceptanceRef, can the exact PLAN task's gates, observers and independent review prove the obligation from its baseline and candidate? Keep cumulative obligations in one cumulative task. Resolve human-only criteria due before sign-off (P6 §38.1).",
     generatedConformanceQuestion(
       r3ConcurrencyQuestionKeys.concurrentPairIsolation,
       "For every pair of planTaskIds proposed for concurrent execution, independently prove there is no shared mutation, contract, effect boundary or verification coupling; any unproven overlap defeats that concurrency.",

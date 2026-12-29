@@ -338,11 +338,11 @@ Depending on the work, Design may create or amend applicable P4, P5, and P6 auth
 **Produces:**
 
 - P7 implementation plan;
-- explicit execution-task definitions;
+- execution-task definitions for delegated work under `GW-DOC-CANONICAL-CONTRACTS` §37.4;
 - change-surface forecast;
 - verification contract.
 
-**Assessment criteria:** every task traces upward, every required outcome traces downward, and no task delegates a material P1-P6 decision to implementation.
+**Assessment criteria:** every task traces upward, every required outcome traces downward, and no task delegates a material P1-P6 decision to implementation. When review or correction of this package is the whole request, retain the procedure and verification instructions in PLAN without inventing a delivery task. A separate deliverable, including a separate document, requires task coverage. For mixed requests delegate only the requested delivery work.
 
 ### R3 — Readiness review
 
@@ -350,6 +350,7 @@ Depending on the work, Design may create or amend applicable P4, P5, and P6 auth
 
 **Receives:**
 
+- the full current Work request once on every turn, including initial review, linked corrections and independent reassessment, from the same admitted context and source hash;
 - complete relevant P1-P7 authority chain;
 - applicable P0 controls;
 - current repository evidence needed to test freshness and feasibility;
@@ -368,7 +369,9 @@ Depending on the work, Design may create or amend applicable P4, P5, and P6 auth
 
 For independent reassessment resolve the newly settled package and current governing decisions afresh. Start a clean reviewer session without the prior transcript or conclusions. Preserve prior attempts for human inspection. Keep unresolved concerns visible to the operator until a complete fresh review supersedes the prior assessment. `GW-DOC-WORK-LIFECYCLE` owns progression.
 
-**Assessment criteria:** independently repeat the R2 applicability review, including omitted requirements. Trace each applicable key through Design and the responsible tasks. Check which obligations require acceptance evidence and what each proposed check actually observes under `GW-DOC-CANONICAL-CONTRACTS` §§38.1 and 40. Require feasible authorized verification and any human decision due before execution. Execution results remain due at their owning stage. Apply these checks before a clear assessment and on reassessment. After an external prerequisite changes, refresh the affected R3 inputs and reassess without reusing prior consent. A change to source intent returns to its owner. The human's readiness action and final approval are governed by `GW-DOC-WORK-LIFECYCLE`.
+**Assessment criteria:** apply `GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW` before a clear assessment and on reassessment. Establish the requested output, permitted effects and exclusions first. Compare R1, R2, DESIGN and PLAN with the request. Trace objectives, paths, commands and decisions to specific obligations. Cite the first unsupported passage and include corrections to its affected dependents in the same revision. Prior drafts, chat and procedural instructions grant no additional authority.
+
+Independently repeat the R2 applicability review, including omitted requirements. Check coverage under `GW-DOC-CANONICAL-CONTRACTS` §37.4, then evaluate what each check observes and when its evidence is due. For a procedure, assess prerequisites, sequence, expected results, failure handling and verification instructions without requesting access or results for operations merely described. For delegated work require feasible authorized proof and decisions due before execution under §§38.1 and 40. Results remain due at their owning stage. After an external prerequisite changes, refresh the affected R3 inputs and reassess without reusing prior consent. A change to source intent returns to its owner. `GW-DOC-WORK-LIFECYCLE` governs progression.
 
 ### IMPLEMENT
 
@@ -491,7 +494,7 @@ A lower stage may become more specific. It may not silently weaken an obligation
 
 Preapproval conformance is review evidence for the human; no fresh AI conformance Run or independent R3 model verdict is a phase prerequisite. Under `GW-DOC-CANONICAL-CONTRACTS` §11.2 the coordinator may emit `CONFORMANCE_PASSED` for a repaired owning stage from a human repair receipt and exact postimage hash without a provider turn; this remains review evidence for the human, not a phase gate, and waives no independent review or final sign-off. Independent post-implementation V4 verification remains mandatory within signed automated delivery under `GW-DOC-VALIDATION-STANDARD`.
 
-Stage prompts expose the applicable assessment questions and unresolved input to the human. R2 assessments cover canonical P3 ownership, scope and acceptance semantics; DESIGN assessments cover functional traceability; PLAN assessments cover task authority and executable completeness. The R3 assessment challenges that evidence independently. These content obligations do not grant a model phase authority. Exact artifact publication and immutable evidence follow `GW-DOC-CANONICAL-CONTRACTS`.
+Stage prompts expose the applicable assessment questions and unresolved input to the human. R2 assesses canonical P3 ownership, scope and acceptance semantics. DESIGN assesses functional traceability. PLAN checks coverage and the authority and completeness of any delegated tasks. R3 independently challenges scope, coverage, proof and evidence timing in that order. These content obligations do not grant a model phase authority. Exact artifact publication and immutable evidence follow `GW-DOC-CANONICAL-CONTRACTS`.
 
 ### GW-FR-097-STAGE-CONFORMANCE-OUTPUT-CLOSURE
 

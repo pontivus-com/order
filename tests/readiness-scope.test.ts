@@ -6,6 +6,7 @@ import { canonicalJson } from "../src/core/canonical.ts";
 import type { AdmittedArtifactProposalTuple, ArtifactProposalCreatedContent } from "../src/core/contracts.ts";
 import { admitSignedTaskBlockForSchema, parseSignedTaskBlockFromPlan, signedOperationCarrierIsAdmitted } from "../src/core/execution.ts";
 import { submitReadinessRepair } from "../src/daemon/stage-settlement.ts";
+import { submitStageDecision } from "../src/daemon/stage.ts";
 import { saveWorkItemSource } from "../src/daemon/work-item-source.ts";
 import { sha256Text } from "../src/shell/runtime.ts";
 import { loadApprovalsForWorkItem, loadRunEvents, loadRunsForWorkItem, loadWorkItem, loadWorkItemDecisions } from "../src/shell/sqlite.ts";
@@ -62,12 +63,18 @@ test("R3-DOCUMENT-REVIEW",async()=>{
   const events=()=>loadRunEvents(db,reviews().at(-1)!.id);
   await observe.poll(()=>events().at(-1)?.event.tag,{timeout:10000}).toBe("AGENT_MESSAGE_FINAL");
   expect(events()[0]?.event).toMatchObject({tag:"STAGE_STARTED",reassessmentReceiptId:receipt.id});
-  expect(events().find(e=>e.event.tag==="ARTIFACT_PROPOSAL_CREATED")?.event).toMatchObject({assessment:{result:"CLEAR"}});
+  const clear=events().find(e=>e.event.tag==="ARTIFACT_PROPOSAL_CREATED")!;
+  expect(clear.event).toMatchObject({assessment:{result:"CLEAR"}});
   expect(prompts.map(prompt=>prompt.includes(request))).toEqual([true,true]);
   const text=readFileSync(join(item.repositoryRoot,"docs/order/work-items",item.id,"implementation-plan.md"),"utf8");
   expect(text).toContain(procedure);
   expect(text).not.toContain("Delete expired records");
   expect(parseSignedTaskBlockFromPlan(new TextEncoder().encode(text)).tasks).toEqual([]);
+  await expect(submitStageDecision(f.runtime,item.id,{
+    expectedStage:"R3",expectedApprovalId:null,expectedRunId:clear.runId,expectedSourceSha256:item.sourceSha256,
+    expectedDecisionSequence:loadWorkItemDecisions(db,item.id).length,expectedRunEventSequence:events().at(-1)!.sequence,
+    decision:{tag:"ACCEPT",completion:{stage:"R3",outcome:"READY_FOR_SIGNOFF"},target:{tag:"PROPOSAL",proposalEventId:clear.id}}
+  })).rejects.toThrow(/at least one signed task/);
   expect(loadWorkItem(db,item.id).stage).toBe("R3");
   expect(loadApprovalsForWorkItem(db,item.id)).toEqual([]);
 },45000);

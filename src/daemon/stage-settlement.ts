@@ -22,11 +22,7 @@ import {
   WorkItemDecisionSchema,
   type WorkItemId,
 } from "../core/contracts.ts";
-import {
-  requireRequirementCoverage,
-  isDeterministicTaskBlockFailure,
-  parseSignedTaskBlockFromPlan,
-} from "../core/execution.ts";
+import { requireRequirementCoverage, isDeterministicTaskBlockFailure } from "../core/execution.ts";
 import { evaluateStageConformance, isPreSignoffStage, type PreSignoffStage } from "../core/governance.ts";
 import { stageRank, transitionWorkItem } from "../core/lifecycle.ts";
 import {
@@ -52,7 +48,7 @@ import { productiveInvocationFailure } from "../shell/opencode.ts";
 import { requireProposalIntentStagingAbsent, verifyProposalContentAdoption } from "../shell/proposal-patch.ts";
 import { loadValidatedProjectManifest, readProjectManifestSnapshot } from "../shell/project.ts";
 import { readWorkingTreeFile, readWorkingTreeFileIfPresent } from "../shell/repository.ts";
-import { newRunEventId, nowIsoDateTime, sha256 } from "../shell/runtime.ts";
+import { newArtifactRefId, newRunEventId, nowIsoDateTime, sha256 } from "../shell/runtime.ts";
 import {
   blockExecutionTasksForApproval,
   loadCurrentApprovalForWorkItem,
@@ -122,6 +118,20 @@ type StageRunWake = (
   command: RunMode | StartWorkItemRun,
   acceptedDecisionEventId?: RunEventId | null,
 ) => Promise<Run | null>;
+
+// The human Advance and the provider's readiness completion both require
+// executable material. Neither may rely on an earlier document review.
+const validateDeliveryPlan = async (
+  item: WorkItem,
+  artifacts: readonly ArtifactRef[],
+  manifest: Awaited<ReturnType<typeof loadValidatedProjectManifest>>,
+) => {
+  const plan = currentLifecycleOutput(item.id, "PLAN", artifacts);
+  if (!plan) throw new TypeError("R3 READY_FOR_SIGNOFF requires exactly one current PLAN artifact");
+  const bytes = readWorkingTreeFile(item.repositoryRoot, plan.repositoryPath);
+  if (sha256(bytes) !== plan.sha256) throw new TypeError("R3 READY_FOR_SIGNOFF references stale PLAN bytes");
+  await validateTaskDefinitions(item, manifest, artifacts, bytes);
+};
 
 export const persistStageCompletionBatch = async (
   runtime: CoordinatorRuntime,
@@ -197,10 +207,14 @@ export const persistStageCompletionBatch = async (
       if (sha256(planBytes) !== producingOutput.sha256) {
         throw new TypeError("PLAN task-definition proof references stale PLAN bytes");
       }
-      // Existing canonical parser owner: one grammar/task-block meaning, shared
-      // with authority.ts; no stage-local parser or schema policy.
-      parseSignedTaskBlockFromPlan(planBytes);
-      await validateTaskDefinitions(workItem, manifest, [...current.context.artifacts, ...outputArtifacts], planBytes);
+      await validateTaskDefinitions(
+        workItem,
+        manifest,
+        [...current.context.artifacts, ...outputArtifacts],
+        planBytes,
+        [],
+        "REVIEW",
+      );
     } catch (error) {
       const summary = error instanceof Error ? error.message : String(error);
       if (isDeterministicTaskBlockFailure(error)) {
@@ -220,20 +234,7 @@ export const persistStageCompletionBatch = async (
 
   if (outputConformanceFailure === null && run.stage === "R3" && completion.outcome === "READY_FOR_SIGNOFF") {
     try {
-      const plans = current.context.artifacts.filter(
-        (artifact) => artifact.workItemId === workItem.id && artifact.role === "PLAN",
-      );
-      if (plans.length !== 1 || plans[0] === undefined) {
-        throw new TypeError("R3 READY_FOR_SIGNOFF requires exactly one current PLAN artifact");
-      }
-      const planBytes = readWorkingTreeFile(workItem.repositoryRoot, plans[0].repositoryPath);
-      if (sha256(planBytes) !== plans[0].sha256) {
-        throw new TypeError("R3 READY_FOR_SIGNOFF references stale PLAN bytes");
-      }
-      // Same authoritative parser as PLAN completion and authority.ts; R3 may
-      // only judge the exact adopted task block, never create a second one.
-      parseSignedTaskBlockFromPlan(planBytes);
-      await validateTaskDefinitions(workItem, manifest, [...current.context.artifacts, ...outputArtifacts], planBytes);
+      await validateDeliveryPlan(workItem, [...current.context.artifacts, ...outputArtifacts], manifest);
     } catch (error) {
       const summary = error instanceof Error ? error.message : String(error);
       if (isDeterministicTaskBlockFailure(error)) {
@@ -588,7 +589,14 @@ export const validateReadinessEdits = async (
     ? new TextEncoder().encode(planEdit.content)
     : readWorkingTreeFile(item.repositoryRoot, plan.repositoryPath);
   if (sha256(planBytes) !== plan.sha256) throw new TypeError("plan changed during review");
-  await validateTaskDefinitions(item, manifest, [...contexts.get(plan.id)!.artifacts, plan], planBytes, edits);
+  await validateTaskDefinitions(
+    item,
+    manifest,
+    [...contexts.get(plan.id)!.artifacts, plan],
+    planBytes,
+    edits,
+    "REVIEW",
+  );
 };
 
 export const submitReadinessRepair = (
@@ -883,13 +891,26 @@ export const submitStageDecisionUnlocked = async (
       const decode = new TextDecoder("utf-8", { fatal: true });
       requireRequirementCoverage(workItem.schemaId, decode.decode(read("R2")), decode.decode(content));
     } else {
-      const context = await resolveStageContextState(runtime, workItem, "PLAN", false, null);
-      if (context.staleStage) throw new TypeError("stale PLAN inputs");
+      const output: ArtifactRef =
+        accepted.target.tag === "ARTIFACT"
+          ? getArtifact(runtime, accepted.target.artifactRefId)
+          : {
+              id: newArtifactRefId(),
+              workItemId,
+              repositoryPath: reviewedProposal!.targetPath,
+              role: "PLAN",
+              authorityLayer: null,
+              sha256: sha256(content),
+              gitCommit: null,
+            };
+      const context = await prepareOutputContext(runtime, workItem, "PLAN", output, content);
       await validateTaskDefinitions(
         workItem,
         await loadValidatedProjectManifest(workItem.repositoryRoot),
-        context.context.artifacts,
+        context.artifacts,
         content,
+        [],
+        "REVIEW",
       );
     }
   }
@@ -905,6 +926,14 @@ export const submitStageDecisionUnlocked = async (
   );
   if (input === null || !stageDecisionIsAdmitted(input, command.decision))
     throw new TypeError("human phase decision does not bind the current reviewed owner");
+  const reviewedContext =
+    reviewedR3 && (await prepareOutputContext(runtime, workItem, "R3", reviewedR3, reviewedPostimage ?? undefined));
+  if (reviewedContext && isDeliverySchema(workItem.schemaId))
+    await validateDeliveryPlan(
+      workItem,
+      reviewedContext.artifacts,
+      await loadValidatedProjectManifest(workItem.repositoryRoot),
+    );
   if (run !== null) await stopActiveProvider(runtime, run.id);
   if (!stageReturnEffectsDrained(runtime, runs, events, run?.id ?? ""))
     throw new TypeError("human decision requires drained effects and settled Save");
@@ -913,8 +942,6 @@ export const submitStageDecisionUnlocked = async (
     if (currentProof !== acceptedR2AuthorityProof)
       throw new TypeError("reviewed R2 selected P3 authority changed before human decision commit");
   }
-  const reviewedContext =
-    reviewedR3 && (await prepareOutputContext(runtime, workItem, "R3", reviewedR3, reviewedPostimage ?? undefined));
   const frozen = canonicalJson({ workItem, runs, events, decisions, approval });
   const receipt = withTransaction(runtime.database, () => {
     const currentOwner = getWorkItem(runtime, workItemId);

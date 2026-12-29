@@ -57,10 +57,12 @@ import {
   assertCriterionVerificationSufficiency,
   deterministicTaskBlockFailure,
   materializeExecutionTasks,
-  parseSignedTaskBlockFromPlan,
+  parseSignedPlan,
+  type parseSignedTaskBlockFromPlan,
   requireRequirementCoverage,
   isDeterministicTaskBlockFailure,
   signedOperationCarrierIsAdmitted,
+  type TaskValidationPurpose,
 } from "../core/execution.ts";
 import {
   changedApprovalMaterial,
@@ -666,9 +668,11 @@ export const validateTaskDefinitions = async (
   closureArtifacts: readonly ArtifactRef[],
   planBytes: Uint8Array,
   edits: readonly ReadinessEdit[] = [],
+  purpose: TaskValidationPurpose = "DELIVERY",
 ): Promise<ReturnType<typeof parseSignedTaskBlockFromPlan>> => {
   await validateProjectManifestResolution(workItem.repositoryRoot, manifest);
-  const block = admitSignedTaskBlockForSchema(workItem.schemaId, parseSignedTaskBlockFromPlan(planBytes));
+  const plan = parseSignedPlan(planBytes);
+  const block = admitSignedTaskBlockForSchema(workItem.schemaId, plan.taskBlock, purpose);
   if (isDeliverySchema(workItem.schemaId)) {
     const document = async (role: "R2" | "DESIGN") => {
       const output = currentLifecycleOutput(workItem.id, role, closureArtifacts);
@@ -682,7 +686,7 @@ export const validateTaskDefinitions = async (
       const bytes = await readArtifactBytes(undefined, workItem.repositoryRoot, output);
       return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     };
-    requireRequirementCoverage(workItem.schemaId, await document("R2"), await document("DESIGN"), block);
+    requireRequirementCoverage(workItem.schemaId, await document("R2"), await document("DESIGN"), plan);
   }
   for (const task of block.tasks) validateSignedTaskDefinition(task, manifest, closureArtifacts, "PLAN");
   // Criterion sufficiency is not decided by gate counts or changeSurface

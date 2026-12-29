@@ -5,7 +5,7 @@
 
 ## Exact task units/dependencies/objectives
 
-Deliver **CR-DELIVERY** as one candidate. For the [addendum tasks A1–A4](solution-design-addendum.md#implementation-tasks), retain the registration implementation at `c6e0128c`. A1 settles the proposed admission boundary before code changes. A2 extends steps 1–2, A3 integrates step 3 and A4 verifies the combined result. Separate Runs start from the same approved baseline. Only the integrated result can be deployed.
+Deliver **CR-DELIVERY** as one candidate. For the [addendum tasks A1–A4](solution-design-addendum.md#implementation-tasks), retain the registration implementation at `c6e0128c`. A1 establishes the admission boundary under GW-DOC-CANONICAL-CONTRACTS §37.4. A2 extends steps 1–2, A3 integrates step 3 and A4 verifies the combined result. Separate Runs start from the same approved baseline. Only the integrated result can be deployed.
 
 | planTaskId | independent on Approval.baselineCommit | task-local refs/concern scope | ordering-only dependsOn + rationale | physical forecast + semantic owner/effect boundary | independent gateIds/validation + safe overlap |
 |---|---|---|---|---|---|
@@ -29,7 +29,7 @@ The Work request supplies P2 intent. The CR identifiers below refer to the P3 ac
 
 - Change `contracts.ts` and `work-item-source.ts` together. Use catalog membership to resolve kind, stage and template in discovery, SQLite readback, provider context, authority selection and PLAN admission. Preserve current Investigation and Audit semantics. Remove productive predecessor branches and delivery checks based on a version suffix.
 - Move the existing pure top-level Markdown span calculation from `DocumentChangeView.tsx` to `core/markdown-blocks.ts`. Both template validation and display use this result. Do not import React or a UI module into core. Keep document source unchanged.
-- **Exit:** carry a current source from discovery through R2 ownership validation, DESIGN context, PLAN non-vacuity and R3 section admission. A fenced heading is inert. A missing or duplicate section fails. Retired input is refused before mutation. Pass the ordered section spans and current tuples to step 2.
+- **Exit:** carry a current source from discovery through R2 ownership validation, DESIGN context, PLAN document validation and R3 section admission. Verify that an empty review-only block fails executable admission. A fenced heading is inert. A missing or duplicate section fails. Retired input is refused before mutation. Pass the ordered section spans and current tuples to step 2.
 
 ### 2. Integrate conversation, revision and consent identity
 
