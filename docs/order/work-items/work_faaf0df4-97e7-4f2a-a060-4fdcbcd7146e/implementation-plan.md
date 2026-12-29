@@ -1,11 +1,29 @@
 <!-- Order template: change-plan-v2; authority: GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-CANONICAL-CONTRACTS-V2, GW-DOC-SPECIFICATION-STANDARD-V2, GW-DOC-LIFECYCLE-CONTEXT, GW-DOC-CANONICAL-CONTRACTS, GW-DOC-SPECIFICATION-STANDARD, GW-DOC-TECHNICAL-ARCHITECTURE, GW-DOC-VALIDATION-STANDARD, GW-DOC-AGENT-OPERATING-RULES, GW-DOC-MINIMUM-CHANGE -->
 # Conversational Readiness implementation plan
 
-**Unsigned. Verification prerequisites remain open.** [Request](work-request.md) · [Research](research.md) · [Requirements](requirements.md) · [Design](solution-design.md) · Audited baseline `a73c8cfb`
+**Unsigned.** [Request](work-request.md) · [Research](research.md) · [Requirements](requirements.md) · [Design](solution-design.md) · [Readiness refactoring](#readiness-refactoring) against `bcc7fa70`
 
 ## Exact task units/dependencies/objectives
 
-Deliver **CR-DELIVERY** as one candidate. For the [addendum tasks A1–A4](solution-design-addendum.md#implementation-tasks), retain the registration implementation at `c6e0128c`. A1 establishes the admission boundary under GW-DOC-CANONICAL-CONTRACTS §§11.1–11.2 and 37.4. A2 extends steps 1–2, A3 integrates step 3 and A4 verifies the combined result. Separate Runs start from the same approved baseline. Only the integrated result can be deployed.
+The remaining CR4–CR5 work is A1–A4 below. The five delivery steps and single **CR-DELIVERY** block describe the encompassing CR1–CR8 change. Do not repeat completed rollout work, run upstream stages or treat that unsigned block as authority to execute. The [addendum](solution-design-addendum.md#requirement-to-solution-map) identifies the gaps and expected behavior.
+
+### Readiness refactoring
+
+One integrated change. A1 and A2 supply the review inputs for A3. A4 verifies their combined behavior. The coordinator keeps one writer per path, including the shared prompt, and integrates the result. Apply the same review on entry, revision and reassessment. Keep the current interaction, proposal and receipt states.
+
+**A1 · Review intent and prerequisites (G1, G3).** In `stage-prompt.ts` consolidate the repeated scope, coverage and timing instructions into the existing R3 assessment questions. Leave format and task grammar with their existing owners. Present the requested outcome and exclusions before the proposed work. Require the reviewer to compare R2's interpretation with the source before assessing task prerequisites. For each request for information, identify the missing fact or governing decision and why the document cannot be completed now. A draft that expands a clear request requires a correction.
+
+First specify the consistency check at GW-DOC-CANONICAL-CONTRACTS §11.1 using §37.3. Pair clarification with conversational input and a separate non-execution decision with a durable decision. A task prerequisite may need evidence or a decision. In either case require the current task and delegated outcome. Apply this in `requireScopeEvidence` using `isDurableDecisionRequest` in `stage-admission.ts`. Keep current source and PLAN reads in `stage.ts`. A matching category cannot prove the question is necessary. Challenge its substance in the independent review. No new classifier, scope flag or retry prompt.
+
+**A2 · Check completeness (G2).** In `governance.ts` extend the comparison behind `unregisteredRequirements` to compare selected declarations, current R2 owners and manifest bindings by exact key and source. Reuse `declaredRequirementKeys` and `projectRequirementOwners` from `work-item-source.ts`. Replace the unbound-only list in `stage-prompt.ts` with this single comparison for R2 and R3. Leave authority selection with its existing owner. The daemon reads the admitted bytes. Remove its duplicate filename filter and let core interpret the selected Markdown using the existing ledger and heading rules. With no R2 yet, supply declarations for drafting. A malformed ledger must surface as a defect.
+
+The reviewer decides applicability. For an applicable omission correct R2 and downstream coverage. Request a binding only if missing. Preserve unrelated and private rows. Reuse `requireEligibleRegistration` for additions and `requireRequirementCoverage` for declared coverage. A collision requires resolution by its owner. Never register every candidate automatically.
+
+**A3 · Check the correction (G4, after A1 and A2).** In `requireScopeEvidence` compare the cited base passage with the proposed replacement. Refuse a change confined to unrelated text that leaves the cited defect intact. Use the existing Markdown section boundaries for context. Do not compare absolute offsets across revisions or require every occurrence of a phrase to disappear. Moved, repeated or ambiguous text needs semantic review. Check insertions through the existing declaration, binding and section validators. A textual difference alone cannot establish resolution.
+
+Use `validateReadinessEdits` for the complete proposed package at preview and consent. Recheck current bytes at consent. Keep one replacement per owner, including shared targets, and retain revalidation of unchanged dependents. In `stage.ts` use `stageRank` from `lifecycle.ts` instead of a local order array when adding revalidations. Keep the guarded publisher, retry, receipt and fresh R3 start unchanged. Evaluate unresolved meaning again from the settled documents. Do not add per-finding state, a second writer or a browser decision.
+
+**A4 · Verify the integrated result (G5, after A3).** Use the [verification contract](#verification-contract) and [acceptance example](solution-design-addendum.md#awb-acceptance-example). Check strict types, format, lint and compiler-resolved dependency direction. Review the diff against each responsibility above. Remove any duplicate selector, parser or validation branch. Repeating one decision on fresh inputs at consent is required. No UI, storage, conversion, installer, sign-off or operational changes are planned.
 
 | planTaskId | independent on Approval.baselineCommit | task-local refs/concern scope | ordering-only dependsOn + rationale | physical forecast + semantic owner/effect boundary | independent gateIds/validation + safe overlap |
 |---|---|---|---|---|---|
@@ -92,7 +110,11 @@ Change the delivery pins, R2 and R3 proposal and settlement data, receipt link, 
 
 ### Before signing
 
-Before signing, verify the [addendum behaviors](solution-design-addendum.md#behavioral-checks) using the A1–A4 checks below. The workflow tests script external reviewer replies. They establish what Order supplies, accepts and persists. Assess independent reviewer judgment separately against the live example. Verify checkpoint support on the signing baseline with `WF-J01 source-backed browser journey reaches verified completion` in `tests/workflow-browser-journey.test.ts`. Confirm the builder requests the signed gate, the coordinator records its result and the same Run and session continue under GW-DOC-CANONICAL-CONTRACTS §37.6. Resolve the final scope and gate inputs against that baseline.
+For A4 distinguish deterministic refusals, scripted workflow effects and independent reviewer judgment. The [addendum behaviors](solution-design-addendum.md#behavioral-checks) are expected results. The rows below identify where to extend existing checks under GW-DOC-AGENT-OPERATING-RULES. They make no claim that the new cases already pass.
+
+For independent evidence use an authorized clean R3 assessment of the unchanged example. Inspect the actual input to exclude the previous conversational correction and expected answers. Do not steer the reviewer, replay earlier stages or modify live data to manufacture the baseline. If that baseline is unavailable, report independent detection as unverified. After explicit acceptance verify the persisted documents, bindings, single receipt and fresh assessment. Record detection and post-publication verification separately. Stop in R3.
+
+For the encompassing delivery, verify checkpoint support on the signing baseline with `WF-J01 source-backed browser journey reaches verified completion` in `tests/workflow-browser-journey.test.ts`. Confirm the builder requests the signed gate, the coordinator records its result and the same Run and session continue under GW-DOC-CANONICAL-CONTRACTS §37.6. Resolve the final scope and gate inputs against that baseline.
 
 ### Behavioral tests alongside implementation
 
@@ -100,13 +122,13 @@ Seven Readiness checks share `repairFixture` in `tests/stage-readiness-repair.te
 
 | Step | Check | Behavior to verify |
 |---|---|---|
-| A1–A2 | `R2-INTENT-TRACE` · `tests/readiness-intent.test.ts` | Check the current source references and exclusions. Refuse a premature task binding. |
-| A2–A3 | `R3-PREREQUISITE-SCOPE` · `tests/readiness-intent.test.ts` | Require a delegated current task for an execution prerequisite even without a proposal. Preserve intent clarification. |
-| A2–A3 | `R3-SCOPE-CLEAR` · `tests/readiness-intent.test.ts` | Refuse unsupported or missing task coverage and a clear assessment with an unresolved deviation. |
+| A1 | `R2-INTENT-TRACE` · `tests/readiness-intent.test.ts` | Check Change and Defect source ranges and exclusions. Refuse a premature task binding. A valid range alone does not prove intent. |
+| A1 | `R3-PREREQUISITE-SCOPE` · `tests/readiness-intent.test.ts` | Exercise input without a proposal. Refuse contradictory categories and unbound execution requests before waiting. Admit genuine clarification, a separate decision and a prerequisite for an authorized task. |
+| A3 | `R3-SCOPE-CLEAR` · `tests/readiness-intent.test.ts` | Reject an unrelated edit leaving the cited defect intact, unresolved deviations on CLEAR and missing task coverage. Check actual removal, replacement and a missing declaration supplied at its destination. |
 | A1–A4 | `R3-DOCUMENT-REVIEW` · `tests/readiness-scope.test.ts` | Correct an unauthorized deletion task into a procedure with no delegated work. Preserve the source on both turns, reassess once and remain in R3 without approval. |
-| A1–A2 | `R3-DELIVERY-BOUNDARY` · `tests/readiness-scope.test.ts` | Admit a complete executable task. Reject an empty delivery, a missing gate and a missing criterion proof. |
-| A2–A4 | `R3-MIXED-SCOPE` · `tests/readiness-scope.test.ts` | Supply the full mixed request to the first review. Retain the procedure and its future checks. Delegate only report creation, with its own proof and no execution during review. |
-| A2–A4 | `R3-REGISTRATION` · `tests/readiness-registration.test.ts` | Compare ordinary R2 and repaired R3 outputs. Bind only the reviewed key, retain unchanged content and confirm exact resulting manifest dependencies. |
+| A1 | `R3-DELIVERY-BOUNDARY` · `tests/readiness-scope.test.ts` | Admit a complete executable task. Reject an empty delivery, a missing gate and a missing criterion proof. |
+| A1–A4 | `R3-MIXED-SCOPE` · `tests/readiness-scope.test.ts` | Retain the procedure and later checks. Delegate only report creation. Include a plausible but wrong classification in the material to challenge. Do not supply the answer to the independent review. |
+| A2–A4 | `R3-REGISTRATION` · `tests/readiness-registration.test.ts` | Exercise both omissions in addendum check 1 together with a scope correction. Compare R2 and R3 results, verify only the missing binding is added and inspect actual persisted dependencies. Include registration alone and a conflicting owner. |
 | A3–A4 | `R3-REGISTRATION-RECOVERY` · `tests/readiness-registration.test.ts` | Refuse stale consent before writes. Interrupt settlement after publication, retry twice and prove one binding, one receipt and no duplicate manifest replacement. |
 | 1 | `r3-rp-input` · `tests/stage-command-input.test.ts` | Update the LC-P04 schema fixture. Preserve open chat, exact question binding and refusal of stale answers. |
 | 2–3 | `r3-rp-proposal`, `r3-rp-consent` | V3–V4. Replace the complete revision after chat in step 2. In step 3 accept exactly the displayed set without justification and reject stale versions. |

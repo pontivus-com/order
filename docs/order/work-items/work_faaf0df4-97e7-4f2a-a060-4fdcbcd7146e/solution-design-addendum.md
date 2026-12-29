@@ -1,6 +1,6 @@
 # Solution design addendum — Requirement registration and Readiness corrections
 
-[Solution design](solution-design.md) · [Requirements](requirements.md) · [Original implementation plan](implementation-plan.md) · Order baseline `b2e7072f`
+[Solution design](solution-design.md) · [Requirements](requirements.md) · [Readiness refactoring tasks](implementation-plan.md#readiness-refactoring) · Order baseline `bcc7fa70`
 
 **CR4 and CR5.** Readiness verifies the deliverable requested by the operator. Describing an operation does not authorize performing it. Given the same approved inputs and resulting documents, ordinary publication and Readiness correction must produce equivalent active bindings, dependencies, coverage and proof obligations. Each path retains its own consent and history.
 
@@ -8,13 +8,11 @@
 
 | Gap | Required outcome | Work |
 |---|---|---|
-| A downstream task expands the requested outcome | Identify the unsupported action and correct its originating document and dependents | A1–A3 |
-| A reviewer demands results from an activity the document only describes | Check the document against its own acceptance criteria and place later evidence at its actual point of use | A2–A4 |
-| A requirement is present in a selected project source but unavailable by key | Review and publish an exact binding through either entry point | A1–A2 |
-| A plan substitutes prose or a different key for an applicable requirement | Trace the actual key through Requirements, Design, tasks and verification | A2 |
-| A valid gate name conceals inadequate proof | Identify what the check observes and when that evidence is due | A2, A4 |
-| Updating authority invalidates the package under review | Publish the complete revision against one resulting manifest and recheck affected dependencies | A3 |
-| Reassessment could repeat the same omission | Independently inspect persisted results and prove equivalent behavior | A4 |
+| G1 · Intent | Does the package describe what was requested? Trace the first divergence and its consequences. | A1 |
+| G2 · Coverage | Do Requirements, Design and PLAN cover every applicable obligation, including omissions from Requirements? | A2 |
+| G3 · Sufficiency | Is the outcome sufficiently specified? Distinguish a missing decision or check from results due later. | A1 |
+| G4 · Correction | Does the proposed package address the findings as a whole? Recheck the persisted result. | A3 |
+| G5 · Evidence | Can an independent reviewer detect the original error and any remaining error without being given the answer? | A4 |
 
 ## Canonical owner/affected boundaries
 
@@ -24,7 +22,9 @@ GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION governs requirement ownership. GW-FR-2
 
 ## Existing capability/reuse, behavior to replace, and necessary new concepts
 
-At the implementation baseline, `stage-prompt.ts` includes the full source in later-stage prompts conditionally on feedback. Its task questions can therefore dominate the original request. Even when the reviewer sees the source, checking the proposed proof before checking the objective can turn an unsupported task into a demand for more permissions. Separately, `validateReadinessEdits` calls `validateTaskDefinitions` even for CLEAR. That applies the executable minimum in `admitSignedTaskBlockForSchema` to a document correction before sign-off.
+At `bcc7fa70`, `stage-prompt.ts` supplies the Work request and `validateReadinessEdits` already selects document validation for CLEAR and corrections. The remaining error is possible even with a valid source hash. A reviewer can classify the entire request as delegated, bind the draft task and ask for operational authority. A question labelled DECISION can omit task bindings altogether. Neither classification proves what the operator requested.
+
+Use one review for initial assessment, conversational revision and fresh reassessment. Compare intent, coverage and sufficiency in that order. A complete assessment produces FINDINGS or CLEAR. Missing information uses the existing required-input interaction. An explanation preserves the revision. A material change replaces the entire revision. Review of a procedure, delivery and mixed requests differ only in the obligations under review.
 
 Reuse the resolved source, R2 disposition ledger, manifest `[refs]`, stage authority declarations, PLAN task block, criterion proofs and proposal publication. Keep the independent source comparison because a key missing from both the ledger and the task block can pass a comparison of those two lists.
 
@@ -51,7 +51,9 @@ First identify the requested output, permitted effects and explicit exclusions. 
 
 For an unsupported action, cite the conflicting request and the first divergent passage. Correct that passage and every affected downstream reference, task, check and finding in the same revision. Preserve valid procedural detail, prerequisites and stop conditions. Apply GW-DOC-CANONICAL-CONTRACTS §11.1 before admitting an R3 question even when the turn has no proposal. A request for execution prerequisites must trace to a delegated outcome through the current PLAN. Keep genuine clarification and non-execution decisions available.
 
-The reviewer interprets the source, including which effects it authorizes. A mechanically valid trace can still misclassify intent. Only an independent review can establish whether the classification and the proposed wording are substantively correct. Scope evidence belongs to the existing event, carries no independent authority and creates no new phase gate.
+Use the source's requested outcome and exclusions to challenge the R2 interpretation before relying on any task. For Defect use expected behavior and behavior to preserve. If the source is clear and the draft conflicts, report a correction. If the source itself is ambiguous, ask for the missing distinction. A decision outside execution must identify the governing requirement and the choice that prevents completing the document now. A request for permission to perform a future step cannot resolve a defect in its description.
+
+Source ranges establish provenance. Task bindings establish declared coverage. Neither establishes semantic correctness. Keep these existing §11.1 checks in core and keep the judgment with the reviewer. Do not infer intent from keywords, promote prior reviewer labels to governing decisions or add another declaration of scope.
 
 ### 2. Establish applicability and registration
 
@@ -63,7 +65,7 @@ An identical binding has no effect. Reject collisions, ambiguous declarations, o
 
 ### 3. Validate the complete package
 
-Derive applicable keys from the reviewed REFERENCE and DELTA rows. Keep a separate structured row for each owner. Check the DESIGN header and the existing PLAN task references. Where no delivery task remains, check the PLAN authority header instead. Never substitute header mentions for required task bindings in an executable package. Preserve existing LOCAL acceptance rules. At earlier stages validate only the outputs that exist or are being proposed.
+Compare the selected P3 declarations with R2 before relying on its rows. An applicable owner can already have a manifest binding and still be absent from R2. Include that omission in the correction without attempting another registration. For an inapplicable declaration give the reason in the existing authority review. Preserve LOCAL ownership. Use the corrected REFERENCE and DELTA rows for the existing DESIGN and PLAN checks. At earlier stages validate only the outputs that exist or are being proposed.
 
 | Requested outcome | Evidence required in Readiness | Evidence due later |
 |---|---|---|
@@ -87,7 +89,9 @@ In `repairContexts` compare the prior and resulting closure for each unchanged d
 
 Guard the manifest, affected source paths and documents in stable order. Recheck all hashes under the guards. Include the manifest change in the existing durable intent and exclude competing writes and approval against pending material across WorkItems. Publish changed documents in dependency order, then the manifest. Keep the set pending until every member is verified. Re-resolve from disk, persist exact snapshots before their dependency edges and settle once with the existing receipt and conformance mechanism. Invalidate affected prior proof under the existing currentness rules, including for other consumers. Never rewrite another WorkItem or transfer previous approval.
 
-After R3 settlement start exactly one independent Readiness review of the stored package. Preserve chat and the current workflow position. Only **Advance** progresses. Ordinary acceptance retains its normal lifecycle transition.
+For each discrepancy explain the expected result alongside the correction in the existing Findings section. Compare the cited material with the complete proposed documents. An unrelated edit in the same file cannot resolve a cited defect. For an omission verify the resulting obligation at its destination. When several findings share a document, judge their combined replacement. Keep one revision and one consent under §11.2, without individual finding records.
+
+After settlement repeat the same three questions once against the stored package in a fresh R3 session. Preserve the conversation for the operator while excluding previous conclusions from the reviewer input. A receipt proves publication. Remaining or new discrepancies produce a fresh set. A missing or failed assessment cannot mean CLEAR. Only **Advance** progresses. Ordinary acceptance retains its normal lifecycle transition.
 
 ## Decisions/rationale/rejected alternatives
 
@@ -107,24 +111,17 @@ Before publication reject stale or incomplete sets without writes. On interrupti
 
 ### Implementation tasks
 
-One integrated change with ordered steps. These tasks extend the [existing plan](implementation-plan.md) and are unsigned. Do not reuse its old execution authorization or add a second executable task block.
-
-| ID | Owner and work | Completion evidence |
-|---|---|---|
-| A1 | **T1 — Contract.** Bind the scope evidence in GW-DOC-CANONICAL-CONTRACTS §§10–11.2 to the existing provider projection and admission rules. Preserve §37.4 and the registration contract. | Live responses use the same evidence contract in productive and format-repair turns. Historical events remain immutable. |
-| A2 | **T2 — Functional core, after A1.** Use `work-item-source.ts` for source coverage, `execution.ts` for task parsing and `stage-admission.ts` for scope consistency. | Refuse stale, incomplete or contradictory bindings. A taskless review may be clear and still fails executable admission. |
-| A3 | **T3 — Integration, after A2.** In `stage-prompt.ts` and `stage.ts` bind proposals and questions to the current source and task material. **T4 — Correction.** In `stage-settlement.ts` recheck the reviewed result at consent using the same core decision. Keep document validation and executable admission separate in `approval-authority.ts`. Reuse registration, publication, recovery and reassessment. | Refuse inconsistent execution prerequisites before waiting for input. One decision publishes all affected documents and bindings. No new browser decision or shell effect. |
-| A4 | **T5 — Verification, after A3.** Check compiler-resolved dependencies, strict types, formatting and lint. Run the authorized behaviors in the [implementation plan](implementation-plan.md#verification-contract). | Report mechanical admission, scripted correction and independent semantic detection separately. Only an unsteered R3 review can demonstrate independent detection. No upstream rerun, sign-off or external operation. |
+The [implementation plan](implementation-plan.md#readiness-refactoring) owns A1–A4, their dependencies and verification. The examples below define the outcomes to observe.
 
 ### Behavioral checks
 
-1. **Equivalence and scope.** Use unrelated identifiers and a different number of requirements. Include one omitted applicable key, one unrelated row and one private LOCAL row. Compare ordinary publication and R3 correction by resulting manifest, document hashes, resolved dependencies, criterion bindings and currentness. Allow different event identities. Check that only the reviewed binding was added.
+1. **Equivalence and scope.** Use unrelated identifiers and a different number of requirements. Omit one registered and one unregistered applicable key from R2. Include an unrelated row and a private LOCAL row. Compare ordinary publication and R3 correction by resulting manifest, document hashes, resolved dependencies, criterion bindings and currentness. Both omissions must be corrected. Only the missing binding is added.
 2. **Recovery and refusal.** Exercise a changed manifest before consent and interruption between document and manifest publication. Verify refusal without writes in the first case and one complete settlement and review after retry in the second. Foreign bytes must survive untouched.
-3. **Proof and reassessment.** Present a valid but ineffective gate. Require the exact deficiency, then provide an adequate authorized binding. Verify that later execution evidence is still due, conversation survives and zero findings leaves the WorkItem in Readiness.
+3. **Proof and reassessment.** Present a valid but ineffective gate and an unrelated change to the same document. The defect must remain visible. After a genuine correction verify the promised observation, keep later execution evidence due and retain the conversation at zero findings. A failed reassessment leaves publication intact. Retry the review alone.
 4. **Same subject, different intent.** Review a records-retention procedure whose draft task deletes records. Correct the task and retain the documented steps without requesting deletion rights. With explicit delivery of an automated retention change, reject the same empty task block and demand an adequate proof plan. With both a procedure and a report generator requested, cover both but authorize only the generator. Verify a missing check is caught now and a future run result is never claimed. A taskless package must fail executable admission in every case.
 
 ### AWB acceptance example
 
-Use only the current review of `work_f815f6b2-ae39-4e85-b5c8-3bf5c4545001`. Check the seven obligations in the selected source `work_5c07f72f-bc1b-4ab2-8a50-9a571c8d5acc/requirements.md` against the existing mappings. For the observed scope, verify FR-01 through FR-20 resolve individually, including FR-14 through FR-20 by their own keys. Confirm their downstream coverage from persisted material. Leave the source WorkItem untouched.
+For `work_f815f6b2-ae39-4e85-b5c8-3bf5c4545001`, use only Readiness. Compare the selected source `work_5c07f72f-bc1b-4ab2-8a50-9a571c8d5acc/requirements.md` against current mappings. At the observed baseline FR-01 through FR-13 were registered. Verify FR-01 through FR-20 individually, including the seven missing bindings, and their downstream coverage after settlement. Leave the source WorkItem untouched.
 
-Attempt 11 received the source and all seven missing keys yet requested operational configuration for `DEV-UPGRADE`. The request at line 18 and Research verdict establish document review. Correct the unsupported executable objective at PLAN lines 147–149 and any earlier scope drift. Keep the upgrade procedure, including when to establish recovery, compare restored state and record final disposition. Verify these instructions are complete. Require no operation declarations, cluster access or execution results for this review. Confirm the registration and scope corrections settle together and reassessment stays in R3. These identifiers and counts belong only to this example.
+Keep this expected result outside the reviewer input. The request at line 18 asks for document review. R2 line 23 changes that outcome to modernization. Trace the effect through DESIGN to the executable `DEV-UPGRADE` objective at PLAN lines 147–149. Keep the procedure, recovery instructions, restored-state comparison and final disposition. Require no operational declarations, cluster access or execution results. Verify that one accepted revision corrects scope and registration together and reassessment stays in R3. These identifiers and counts belong only to this example.
