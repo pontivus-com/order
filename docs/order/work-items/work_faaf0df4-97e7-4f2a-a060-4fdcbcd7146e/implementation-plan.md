@@ -1,7 +1,7 @@
 <!-- Order template: change-plan-v2; authority: GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-CANONICAL-CONTRACTS-V2, GW-DOC-SPECIFICATION-STANDARD-V2, GW-DOC-LIFECYCLE-CONTEXT, GW-DOC-CANONICAL-CONTRACTS, GW-DOC-SPECIFICATION-STANDARD, GW-DOC-TECHNICAL-ARCHITECTURE, GW-DOC-VALIDATION-STANDARD, GW-DOC-AGENT-OPERATING-RULES, GW-DOC-MINIMUM-CHANGE -->
 # Conversational Readiness implementation plan
 
-**Unsigned. Verification prerequisites remain open.** [Request](work-request.md) · [Research](research.md) · [Requirements](requirements.md) · [Design](solution-design.md) · Audited baseline `87fb50fe`
+**Unsigned. Verification prerequisites remain open.** [Request](work-request.md) · [Research](research.md) · [Requirements](requirements.md) · [Design](solution-design.md) · Audited baseline `a73c8cfb`
 
 ## Exact task units/dependencies/objectives
 
@@ -74,7 +74,7 @@ Use only the paths in the task block. For external collaboration the coordinator
 | UI specialist | `ui/src/` | Adapt consumers alongside each contract change, then complete Review in step 4. |
 | Conversion specialist | `scripts/convert-work-items.ts`, `src/installer.ts` | Step 5. Isolate old formats in the tool and check readiness in the installer. |
 
-Share the relevant step, interfaces and any blockers. The external coordinator runs authorized checks on the integrated change. Test and manifest edits fall outside this task. GW-DOC-AGENT-OPERATING-RULES governs test permission.
+The coordinator runs authorized checks on the integrated change. The current 41 paths cover production and the converter. Before signing, include separately authorized, editable test paths in both `scope` and `changeSurface` for the steps below. Keep the manifest and protected verification material outside builder writes under GW-DOC-CANONICAL-CONTRACTS §37.7. GW-DOC-AGENT-OPERATING-RULES governs test permission.
 
 ## Required deletions/replacements
 
@@ -90,20 +90,25 @@ Change the delivery pins, R3 proposal and settlement data, receipt link, existin
 
 ## Verification contract
 
-**Before signing**, correct obsolete test expectations, register the offline conversion check in the manifest and bind it to CR7 and CR8 in the task block. Demonstrate builder checkpoint resumption under GW-DOC-CANONICAL-CONTRACTS §37.6. The current bindings are provisional.
+### Before signing
 
-Use the step exit examples as the behavioral checks. Exercise each public behavior where it becomes observable. Recheck failures at that boundary. Keep final verification on the exact integrated candidate under GW-DOC-CANONICAL-CONTRACTS §§13, 37–40. Cite shared evidence once per distinct target.
+- **Verify existing checkpoint support.** Once authorized, run `WF-J01 source-backed browser journey reaches verified completion` in `tests/workflow-browser-journey.test.ts` on the execution baseline. Confirm the builder requests the signed gate, the coordinator records its result and the same Run and session continue. This capability exists in code. Runtime evidence remains open under GW-DOC-CANONICAL-CONTRACTS §37.6.
+- **Resolve the proposed bindings.** Register one focused offline conversion check in `pontivus-order.toml`. Add its ID to `gateIds` and bind it to CR7 (GW-FR-011-VERSIONED-AUTHORING-SCHEMAS) and CR8 (GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY). Replace the provisional CR8 recovery and UI targets. Neither exercises conversion. Resolve the final scope and gate inputs against the signing baseline.
 
-| Candidate gate under `pontivus-order.toml` | Required observable evidence to qualify the binding |
-|---|---|
-| `r3-rp-readiness-ui` | V1–V2. Both speakers, safe rendering, preserved code and the six actual descriptions in one reading area. |
-| `r3-rp-input`, `r3-rp-proposal` | V3. Exact question binding and full replacement after chat. No finding-specific input, stale proposal or edit carried forward. Validate R3 structure and current schema admission. |
-| `r3-rp-consent`, `r3-rp-settlement` | V4. One action, four displayed findings, shared and multiple targets, unchanged unrelated material and one durable set receipt. |
-| `r3-rp-recovery` | V5 only. Interrupt publication at a target boundary, retain custody, resume the identical intent and refuse foreign bytes. |
-| `r3-rp-review`, `r3-rp-approval` | V6. Start one fresh review, preserve chat at zero findings, advance only on request and reject sign-off against stale documents. Verify the exact downstream package. |
-| Offline conversion — missing gate | V7. Prove complete inventory conversion, preservation and interruption recovery without the tool in the application. Neither the current recovery selector nor the browser selector exercises this boundary. |
+### Behavioral tests alongside implementation
 
-TypeScript includes tests. Check affected callers, starting with the retired pin in `tests/stage-command-input.test.ts`, rationale and single-finding assertions in `tests/stage-readiness-repair.test.ts` and `tests/workflow-r3-repair-review.test.ts`, and single-target fixtures in `tests/stage-publication-recovery.test.ts` and `tests/workflow-r3-signoff-return.test.ts`. Keep old formats only in conversion and refusal cases. For checkpoint evidence, first inspect the existing WF-J01 builder turn and verify that the same session resumes after the gate.
+Seven Readiness checks share `repairFixture` in `tests/stage-readiness-repair.test.ts`. Adapt it once for whole revisions and update its callers with the contract change. TypeScript includes tests, so move any required caller changes into the first step that changes their types. Preserve intentional predecessor inputs for conversion and refusal checks.
+
+| Step | Check | Behavior to verify |
+|---|---|---|
+| 1 | `r3-rp-input` · `tests/stage-command-input.test.ts` | Update the LC-P04 schema fixture. Preserve open chat, exact question binding and refusal of stale answers. |
+| 2–3 | `r3-rp-proposal`, `r3-rp-consent` | V3–V4. Replace the complete revision after chat in step 2. In step 3 accept exactly the displayed set without justification and reject stale versions. |
+| 3 | `r3-rp-settlement`, `r3-rp-recovery` · `tests/stage-publication-recovery.test.ts` | V4–V5. Apply all four findings across shared and distinct targets. Interrupt between writes, retry repeatedly, verify one receipt, preserve unrelated bytes and refuse foreign edits. |
+| 3 | `r3-rp-review`, `r3-rp-approval` · `tests/workflow-r3-signoff-return.test.ts` | V6. Observe one automatic fresh review without starting it from the test. Preserve chat at zero, require explicit Advance and reject stale sign-off. Verify the downstream package. |
+| 4 | `r3-rp-readiness-ui` · `tests/workflow-r3-repair-review.test.ts` | V1–V2. Render both speakers, drafts, legitimate code and six complete descriptions safely. Exercise **Accept findings** once. |
+| 5 | Offline conversion | V7. Compare identities, history, evidence and decisions before and after conversion. Interrupt, resume and repeat. Remove the converter and prove current operation and refusal of retired input. |
+
+Recheck failures at the affected boundary. Verify the exact integrated candidate under GW-DOC-CANONICAL-CONTRACTS §§13, 37–40. Cite shared evidence once per distinct target.
 
 ## Canonical order-tasks block
 
