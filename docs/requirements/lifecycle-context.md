@@ -263,7 +263,7 @@ R2 assistance structures explicitly supplied human/project intent under P3 and m
 - P3 functional requirements;
 - acceptance and exclusions.
 
-**Assessment criteria:** P3 output and any P2 clarification conform to P0/P1 and validated R1 facts. Unresolved intent is reported to the human, who directs the phase under `GW-DOC-WORK-LIFECYCLE`. Material originating-intent clarification follows the source-durability rule in §5 and `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`; dialogue alone does not change canonical intent.
+**Assessment criteria:** P3 output and any P2 clarification conform to P0/P1 and validated R1 facts. Compare the request and selected P3 sources with the ledger under `GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION`. Propose missing registrations under `GW-DOC-CANONICAL-CONTRACTS` §37.2. Unresolved intent is reported to the human, who directs the phase under `GW-DOC-WORK-LIFECYCLE`. Material originating-intent clarification follows the source-durability rule in §5 and `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM`. Dialogue alone does not change canonical intent.
 
 ### DESIGN — Technical architecture, decisions, and specification
 
@@ -368,7 +368,7 @@ Depending on the work, Design may create or amend applicable P4, P5, and P6 auth
 
 For independent reassessment resolve the newly settled package and current governing decisions afresh. Start a clean reviewer session without the prior transcript or conclusions. Preserve prior attempts for human inspection. Keep unresolved concerns visible to the operator until a complete fresh review supersedes the prior assessment. `GW-DOC-WORK-LIFECYCLE` owns progression.
 
-**Assessment criteria:** applicable pyramid layers are coherent, current and traceable, with implementation decisions resolved. The human's readiness action and final approval are governed by `GW-DOC-WORK-LIFECYCLE`.
+**Assessment criteria:** independently repeat the R2 applicability review, including omitted requirements. Trace each applicable key through Design and the responsible tasks. Check which obligations require acceptance evidence and what each proposed check actually observes under `GW-DOC-CANONICAL-CONTRACTS` §§38.1 and 40. Require feasible authorized verification and any human decision due before execution. Execution results remain due at their owning stage. Apply these checks before a clear assessment and on reassessment. After an external prerequisite changes, refresh the affected R3 inputs and reassess without reusing prior consent. A change to source intent returns to its owner. The human's readiness action and final approval are governed by `GW-DOC-WORK-LIFECYCLE`.
 
 ### IMPLEMENT
 

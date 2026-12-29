@@ -537,7 +537,7 @@ type WorkItemDecision = Readonly<{
         proposalEventId: RunEventId;
         consentEventId: RunEventId;
         revisionSha256: Sha256;
-        members: readonly { owner: UpstreamReturnStage; artifactRefId: ArtifactRefId; postimageSha256: Sha256 }[];
+        members: readonly { owner: UpstreamReturnStage; artifactRefId: ArtifactRefId; postimageSha256: Sha256; revalidate?: true }[];
       };
 }>;
 
@@ -593,10 +593,15 @@ type RunEventPayload =
       content: string;
       rationale: string;
       supersedesProposalEventId: RunEventId | null;
+      registration?: { // §37.2, stored R2 or R3 lifecycle proposal
+        baseSha256: Sha256; postimageSha256: Sha256;
+        baseContent: string; content: string;
+        additions: readonly { key: AuthorityRef; source: RepositoryPath; sourceSha256: Sha256 }[];
+      };
       assessment?: { // required exactly for R3, see §11.2
         result: "CLEAR" | "FINDINGS";
         edits: readonly { owner: UpstreamReturnStage; artifactRefId: ArtifactRefId;
-          targetPath: RepositoryPath; baseSha256: Sha256; content: string }[];
+          targetPath: RepositoryPath; baseSha256: Sha256; content: string; revalidate?: true }[];
       };
     }
   | { tag: "HISTORICAL_EVIDENCE"; evidence: readonly EvidenceRef[] } // offline conversion only, nonempty and inert
@@ -612,12 +617,14 @@ type RunEventPayload =
       tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"; // §11.2 set
       proposalEventId: RunEventId;
       consentEventId: RunEventId;
+      registration?: { baseGitMode: "100644" | "100755"; postimageSha256: Sha256 };
       stageDecisionEventId: null;
       members: readonly { owner: UpstreamReturnStage; baseGitMode: "100644" | "100755"; postimageSha256: Sha256 }[];
     }
   | {
       tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED";
       proposalEventId: RunEventId;
+      registration?: { baseGitMode: "100644" | "100755"; postimageSha256: Sha256 };
       baseGitMode: "100644" | "100755" | null;
       postimageSha256: Sha256;
       stageDecisionEventId?: RunEventId | null; // absent only in retained historical encoding
@@ -770,7 +777,9 @@ superseded/dispositioned/no head -> NONE for that proposal
 
 PENDING is material, not a competing turn owner. ADOPTION_IN_PROGRESS survives restart as exact durable intent. For §11.2 the matching set receipt closes that intent and retires the head. No new state field or draft aggregate. Re-admit exact base and lineage before refinement.
 
-Before review and again at adoption, prove permitted target, base or established absence, regular-file mode, exact UTF-8 content and digest, and distinct bytes for existing files. Only Git produces derived presentation diffs. Persist one adoption intent before effects. Ordinary lifecycle acceptance binds the §11.1 WorkItem decision. Separate GOVERNANCE consent and §11.2 set consent require their own exact proofs. A null stage decision alone grants nothing. Preserve producer, head, role, layer, path, configuration, root and custody. Use the guarded crash-atomic writer, verify readback and commit the ArtifactRef, disposition and dependency invalidation. Observation cannot supply consent. Publication alone never selects a phase or triggers a provider turn. §11.2 owns set settlement and the subsequent independent review.
+Before review and again at adoption, prove permitted target, base or established absence, regular-file mode, exact UTF-8 content and digest. Write existing files only for distinct bytes. Only Git produces derived presentation diffs. Persist one adoption intent before effects. Ordinary lifecycle acceptance binds the §11.1 WorkItem decision. Separate GOVERNANCE consent and §11.2 set consent require their own exact proofs. A null stage decision alone grants nothing. Preserve producer, head, role, layer, path, configuration, root and custody. Use the guarded crash-atomic writer, verify readback and commit the ArtifactRef, disposition and dependency invalidation. Observation cannot supply consent. Publication alone never selects a phase or triggers a provider turn. §11.2 owns set settlement and the subsequent independent review.
+
+**Registration publication.** For §37.2 additions, bind the exact stored proposal to ordinary R2 acceptance or §11.2 consent. Resolve the resulting manifest and documents together at preview, acceptance and settlement. Guard the manifest, affected sources and documents in stable path order and recheck their bases before consent. Bind the manifest mode and postimage digest to the same durable adoption intent. Fence competing writes and approval against pending material across WorkItems. Publish changed documents in dependency order, then the manifest, including when it is the sole write. Recovery proves each recorded base or postimage and resumes only missing effects. Retain exact reviewed bytes and source identities, verify readback and resolve the resulting package from disk before closing the intent. Invalidate affected proof across consumers under §12. Never rewrite another WorkItem or transfer an approval.
 
 Reconcile the same durable intent using admitted mode and exact target identity, authority and custody. Publish once only on a proved distinct base or admitted absence. An exact existing postimage and mode allow disposition after base, staging, durability and readback proof. Never infer a prior write or write again. If either identity or custody is uncertain, retain the conflict without mutation. Finish invocation-owned staging before disposition. For ordinary adoption register the exact ArtifactRef and disposition and invalidate affected conformance. For a set apply §11.2 settlement once. Without durable intent, drift refuses. Pending predecessor effects must be resolved under their original proof before offline conversion.
 
@@ -782,7 +791,7 @@ Reject explicitly discards only the exact current unaccepted head, with no durab
 
 Under §18 source and decision-sequence checks and exclusive effect custody, `START_RESEARCH` selects R1 and entitles its ordinary stage Run. `ACCEPT` carries the operator's typed completion and exact reviewed lifecycle ArtifactRef or proposal. It requires neither an advisory outcome, live Run, OPEN interaction, model availability nor a subsequent conformance turn. Prove the current role, path and reviewed bytes or exact proposal content and base. New Change/Defect R1 admission requires CONFIRMED. Investigation/Audit retain their catalog terminal sets. Permanent-authority proposals require separate consent. Chat, Save, verdict and proposal creation cannot select a phase.
 
-For every current Change or Defect schema under §31, enforce `GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION` on the reviewed R2 artifact or exact proposed bytes before ACCEPT and again on current R2 material entering DESIGN, including material behind earlier receipts. Require one correct three-column header and separator, nonempty exact three-cell rows, REFERENCE, DELTA or LOCAL, and resolvable non-shadow selected project P3 owners for REFERENCE and DELTA. Use the same check for R2 in §11.2. Failure refuses before mutation without rewriting history, decisions or pins. This material prerequisite is independent of AI conformance.
+For every current Change or Defect schema under §31, enforce `GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION` on the reviewed R2 artifact or exact proposed bytes before ACCEPT and again on current R2 material entering DESIGN, including material behind earlier receipts. Require one correct three-column header and separator, nonempty exact three-cell rows, REFERENCE, DELTA or LOCAL, and resolvable non-shadow selected project P3 owners for REFERENCE and DELTA. Check each applicable project key explicitly in Design and in the union of relevant PLAN task `authorityRefs` and `acceptanceRefs` as those outputs become available. Apply §38.1 to each acceptance obligation. Use the same checks in §11.2, including CLEAR. Failure refuses before mutation without rewriting history, decisions or pins. This material prerequisite is independent of AI conformance.
 
 Commit the exact receipt and selected WorkItem phase atomically after physical effect drainage and identity recheck. New preapproval `START_RESEARCH`, advancing `ACCEPT` and `RETURN` receipts selecting R1/R2/DESIGN/PLAN/R3 carry `stageRunEntry: true`; terminal R1 decisions, R3 readiness acceptance and signed handback omit it. If the prior phase has an active Run, the human `ACCEPT` settles it as `COMPLETED` and human `RETURN` settles it as `CANCELLED` in that same transaction after its actual effects drain; an already terminal Run retains its status and events. No provider completion or conformance event is fabricated by this settlement. A proposal receipt is durable consent/custody for only its original reviewed publication, including interruption before an adoption intent exists. Publication/recovery under §11 settles that effect once; it never replays the phase decision, launches conformance or changes the already-selected phase/status. Fence conflicting mutations while the receipt's publication remains unsettled and expose the actual technical diagnostic. Do not synthesize a semantic BLOCKED phase to represent file or publication uncertainty. Initialize the selected phase's absent canonical template only after dependent publication settles; preserve existing bytes. Initialization failure preserves the committed human decision and phase and permits the exact explicit §18 Create draft recovery. After publication and initialization settle, the marked receipt entitles one ordinary destination-stage Run; an unmarked historical receipt never acquires that entitlement by inference.
 
@@ -794,17 +803,17 @@ The ordinary stage Run is admitted only at the selected authoring phase under §
 
 ### 11.2 Accept findings
 
-**Revision.** An initial or changed R3 assessment is a nonterminal OPEN proposal under `GW-DOC-SPECIFICATION-STANDARD` S12. Require `assessment` exactly for R3. CLEAR has no edits. FINDINGS requires nonempty edits covering the whole document, one full postimage per affected owner. No subset or per-finding record is admissible. When the complete set cannot be supplied, use the existing question or failure path and preserve the prior review. A question or explanation alone cannot assert a replacement or clear result. Provider completion cannot close the conversation on delivery of an assessment.
+**Revision.** An initial or changed R3 assessment is a nonterminal OPEN proposal under `GW-DOC-SPECIFICATION-STANDARD` S12. Require `assessment` exactly for R3. CLEAR has neither edits nor registration. FINDINGS requires a changed document or a §37.2 addition and covers every finding in the displayed review. Include one full postimage per affected document owner. No subset or per-finding record is admissible. When the complete set cannot be supplied, use the existing question or failure path and preserve the prior review. A question or explanation alone cannot assert a replacement or clear result. Provider completion cannot close the conversation on delivery of an assessment.
 
 **Selection.** A changed assessment replaces the entire current head under §10, even when only prose changes. A question suspends acceptance. After an explanation alone, re-enable the same revision only on a settled OPEN turn with unchanged material and no outstanding input. An invalid update leaves the previous assessment inspectable but unavailable for acceptance pending a complete revision. Re-prove original turn context for history. Current authority requires the unique latest head in the selected R3 lineage.
 
-**Material.** Bind each edit to one current R1, R2, DESIGN or PLAN ArtifactRef, its deterministic repository path and base hash. Require distinct roles and paths in dependency order, exact changed UTF-8 content, valid structure and current authority. Resolve and validate the combined package before writing, including unchanged dependents. If an affected dependency cannot remain valid, require a complete revised proposal. Never change source intent, project configuration or signed material through this action.
+**Material.** Bind each edit to one current R1, R2, DESIGN or PLAN ArtifactRef, its deterministic repository path and base hash. Require distinct roles and paths in dependency order, exact UTF-8 content, valid structure and current authority. Resolve and validate the combined package before writing. For unchanged bytes preserve the output when its dependency closure is unchanged. When the closure changes, prove the same bytes against the resulting inputs and mark the edit and receipt member `revalidate: true`. Do not write that file. If validation fails, require a complete revised proposal. Protect source intent, signed material and all project configuration outside §37.2.
 
 **Consent.** In R3/ACTIVE accept only the strict §18 command for the displayed revision. Verify SHA-256 over the UTF-8 canonical JSON of the complete CREATED payload, including ordered edits. Bind the original proposal id and producer to the selected linked lineage. Bind WorkItem, Run, pre-consent event and decision sequences and source hash to the current selected Run and WorkItem. Reject stale observations, competing turns and outstanding effects. Under the WorkItem guard and all target guards acquired in stable path order, recheck the full set. Co-commit `READINESS_FINDINGS_ACCEPTED` and its adjacent set adoption intent on the current Run in one SQLite transaction. Only this set form may reference a proposal from an earlier linked Run, with exact lineage and current head proved. No chat text, separate justification or provider turn supplies consent.
 
-**Publication.** Guarded `submitReadinessRepair` and cold reconciliation use the same §11 unlocked writer within those guards. Bind each member by proposal and owner to its exact base, mode, staging custody and postimage digest. Publish the original UTF-8 bytes in dependency order. Verify readback, mode, staging and durability. Retain each exact postimage under the producing R3 Run at `readiness-repair/<proposalEventId>/<consentEventId>/<owner>.md` through §9 exclusive creation or identical-byte reuse. Reject symlinks and verify the EvidenceRef by readback and SHA-256 before settlement. Sequential writes can be visible on disk. Keep the entire intent pending until all members are proved.
+**Publication.** Guarded `submitReadinessRepair` and cold reconciliation use the same §11 unlocked writer within those guards. Bind each member by proposal and owner to its exact base, mode, staging custody and postimage digest. Publish changed bytes in dependency order under §11. Verify readback, mode, staging and durability. Retain each document postimage, including revalidated bytes, under the producing R3 Run at `readiness-repair/<proposalEventId>/<consentEventId>/<owner>.md` through §9 exclusive creation or identical-byte reuse. Reject symlinks and verify the EvidenceRef by readback and SHA-256 before settlement. Sequential writes can be visible on disk. Keep the entire intent pending until all members are proved.
 
-**Settlement.** Re-resolve each owning context and the combined dependency closure with `materializeArtifacts=false`. Hash stable semantic snapshots, retain and verify original Order authority bytes and recheck currentness after awaits. In one SQLite transaction verify the original consent, intent, revision, selection and material again. Persist every new owning ArtifactRef before dependent edges. Preserve exact selected ids for unchanged authoritative outputs. Resolve or insert missing supporting snapshots before use. Never persist provisional dependency ids. Invalidate stale dependent proof. Record one `READINESS_REPAIR_RECORDED` with all ordered members and one receipt-bound §12 conformance per changed owner with its own context, output, edges and physical evidence. The receipt is the terminal disposition of this set intent. Do not mark the R3 document itself adopted. Cancel the superseded Run once and invalidate its review for sign-off. Select each latest applicable receipt member by owner, exact output, hash, conformance, evidence and dependencies.
+**Settlement.** Re-resolve each owning context and the combined dependency closure with `materializeArtifacts=false`. Hash stable semantic snapshots, retain and verify original Order authority bytes and recheck currentness after awaits. In one SQLite transaction verify the original consent, intent, revision, selection and material again. Persist every new owning ArtifactRef before dependent edges. Preserve selected ids only for unchanged outputs with unchanged dependencies. Resolve or insert missing supporting snapshots before use. Never persist provisional dependency ids. Invalidate stale dependent proof. Record one `READINESS_REPAIR_RECORDED` with all ordered members and one receipt-bound §12 conformance per changed or revalidated owner with its own context, output, edges and physical evidence. The receipt is the terminal disposition of this set intent. Do not mark the R3 document itself adopted. Cancel the superseded Run once and invalidate its review for sign-off. Select each latest applicable receipt member by owner, exact output, hash, conformance, evidence and dependencies.
 
 **Recovery.** Check for an exact previous command before live sequence admission. Return its proven receipt on identical retry. Refuse changed or ambiguous retries. Before durable consent no writes are authorized. After consent reconcile the same intent before further mutation, Run admission or sign-off. Inspect all members first. Verify already published bytes without rewriting them and finish only exact original bases. Foreign changes, failed validation or uncertain custody leave a visible unresolved intent. Never overwrite, fabricate completion or start reassessment from partial material.
 
@@ -826,7 +835,7 @@ Current human progression uses §11.1, independently of AI conformance. When a s
 
 A later material authority change walks `artifactDependencies` transitively to identify stale downstream artifacts.
 
-Each `CONFORMANCE_PASSED` binds its Run contextHash except for §11.2. For each corrected owner the coordinator computes the owning-stage contextHash from the settled package. Bind the shared receipt through `repairReceiptEventId` and select its exact owner, artifactRefId and postimageSha256 member. Require the corresponding original R3 Run EvidenceRef verified under §9, conformance id and persisted dependency closure together. No invented provider feedback, phase selection or waiver of independent sign-off.
+Each `CONFORMANCE_PASSED` binds its Run contextHash except for §11.2. For each corrected or revalidated owner the coordinator computes the owning-stage contextHash from the settled package. Revalidation creates a fresh ArtifactRef with its own dependency edges and proof while preserving the original artifact and history. Bind the shared receipt through `repairReceiptEventId` and select its exact owner, artifactRefId and postimageSha256 member. Require the corresponding original R3 Run EvidenceRef verified under §9, conformance id and persisted dependency closure together. No invented provider feedback, phase selection or waiver of independent sign-off.
 
 Conformance events are coordinator-owned. The model cannot emit them.
 
@@ -3932,7 +3941,7 @@ Before a productive stage consumes authority, Order derives one transient resolv
 
 The projection is a functional result, not a canonical persisted/transport type. The manifest plus referenced authority bytes remain the authority/evidence inputs.
 
-### 37.2 R2/DESIGN permanent authority proposal admission
+### 37.2 Permanent authority proposals and requirement registration
 
 Existing `ARTIFACT_PROPOSAL_CREATED` is the only proposal carrier.
 
@@ -3946,6 +3955,10 @@ For a non-lifecycle proposal:
 - no new permanent authority file/owner may be created through this 0.6.0 path.
 
 Lifecycle proposals retain their role, layer and path constraints. Ordinary publication follows §11. Only §11.2 accepts the nested correction set. Historical patch interpretation belongs to standalone conversion under `GW-DOC-TECHNICAL-ARCHITECTURE` §7.
+
+**Requirement registration.** Only R2 and R3 lifecycle proposals may include missing `[refs]` bindings in the selected project manifest. The provider may supply only `registrationRequest`, a nonempty array of §10 additions. Each key must identify one unambiguous declaration in a selected project P3 source, declared in the publishing R2 or explicitly referenced by the consuming ledger. For a WorkItem ledger require the exact leading identifier in one requirement cell. Reject inferred keys, ambiguous or unselected sources, collisions, removal and remapping. Ignore identical bindings. Recheck existing bindings when a source changes and use the proposed source bytes for simultaneous edits.
+
+The daemon uses the shell manifest reader and writer to compute the §10 registration from exact source and manifest bytes. Insert only the missing bindings, preserve other settings, comments and mode, and validate the result. Omit registration when nothing changes. The stored revision binds the additions, source digests and both manifest images for preview and §11 publication. This permission does not extend to operation definitions, other configuration, governance file edits, signed material or builder writes.
 
 ### 37.3 Durable-decision human input
 

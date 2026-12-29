@@ -30,6 +30,7 @@ import {
 } from "../../src/core/stage-admission";
 import type { CurrentAttentionTag } from "../../src/core/workflow-observation";
 import { ActivityComposer } from "./ActivityComposer.tsx";
+import { RegistrationChange } from "./DocumentChangeView.tsx";
 import * as api from "./http.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import {
@@ -216,6 +217,7 @@ export const StageDecisionRegion = ({
   })();
   const target = proposedDecision?.target ?? null;
   const currentProposalId = target?.tag === "PROPOSAL" ? target.proposalEventId : null;
+  const created = currentProposalId ? allEvents.find((event) => event.id === currentProposalId) : undefined;
   // A linked attempt can review an earlier producer's exact proposal. The
   // proof sequence always belongs to the Run receiving the human decision.
   const proposalRunId = currentProposalId === null ? null : currentRunId;
@@ -249,10 +251,7 @@ export const StageDecisionRegion = ({
       proposedDecision.target.tag === "ARTIFACT" ||
       (proposalProof.isSuccess &&
         !proposalProof.isPlaceholderData &&
-        proposalEligibilityMatchesCreated(
-          allEvents.find((event) => event.id === currentProposalId),
-          proposalProof.data,
-        ));
+        proposalEligibilityMatchesCreated(created, proposalProof.data));
   }
   const returnOptions: readonly WorkStage[] = RETURN_TARGETS.filter((candidate) => {
     if (stageDecisionInput === null) return false;
@@ -321,7 +320,6 @@ export const StageDecisionRegion = ({
         decision,
       };
       if (decision.tag === "ACCEPT" && decision.target.tag === "PROPOSAL") {
-        const created = allEvents.find((event) => event.id === currentProposalId);
         const observed = await api.observeProposalAdoptionEligibility(
           decision.target.proposalEventId,
           proposalRunId ?? "",
@@ -499,6 +497,15 @@ export const StageDecisionRegion = ({
             />
           </div>
         </form>
+      ) : null}
+      {created?.event.tag === "ARTIFACT_PROPOSAL_CREATED" &&
+      created.event.registration &&
+      api.isOrderHttpRequestFailure(proposalProof.error) ? (
+        <WorkbenchNotice
+          tone="warning"
+          title="Registration cannot be verified"
+          description={proposalProof.error.orderError.message}
+        />
       ) : null}
       {regionError === null || failedDecisionPersisted ? null : (
         <WorkbenchNotice tone="danger" title="Stage decision could not be recorded" description={regionError} />
@@ -697,6 +704,9 @@ export const StageRunMaterial = ({
           }
         />
         <WorkbenchProse>{draftEvent.event.content}</WorkbenchProse>
+        {draftEvent.event.registration ? (
+          <RegistrationChange key={draftEvent.id} eventId={draftEvent.id} proposal={draftEvent.event} />
+        ) : null}
       </div>
     );
 

@@ -263,6 +263,8 @@ export const overlappingDurableAdoption = (
           findingsIntent && proposal.event.assessment
             ? proposal.event.assessment.edits.map((e) => e.targetPath)
             : [proposal.event.targetPath];
+        if (proposal.event.registration)
+          targets.push("pontivus-order.toml", ...proposal.event.registration.additions.map((a) => a.source));
         if (paths.some((path) => targets.some((target) => repositoryPathsOverlap(path, target)))) return true;
       }
     }

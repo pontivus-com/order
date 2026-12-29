@@ -1,4 +1,4 @@
-import { isDeliverySchema } from "../core/work-item-source.ts";
+import { authorityDispositionOwnerRefs, isDeliverySchema, stageDocumentAuthorityRefs } from "./work-item-source.ts";
 import {
   type Approval,
   type ApprovalId,
@@ -31,6 +31,7 @@ import {
   type ValidationClassification,
   type WorkItem,
   type WorkItemId,
+  type WorkItemSchemaId,
   type WorkOutcome,
 } from "./contracts.ts";
 
@@ -644,6 +645,31 @@ export const parseSignedPlan = (planBytes: Uint8Array) => {
 };
 
 export const parseSignedTaskBlockFromPlan = (planBytes: Uint8Array) => parseSignedPlan(planBytes).taskBlock;
+
+/** Applicability is reviewed at R2. Only structured downstream references
+ * count. The task validator proves each acceptance binding and its targets. */
+export const requireRequirementCoverage = (
+  schemaId: WorkItemSchemaId,
+  requirements: string,
+  design?: string,
+  plan?: SignedTaskBlock,
+): void => {
+  if (!isDeliverySchema(schemaId)) return;
+  const keys = new Set(authorityDispositionOwnerRefs(schemaId, "R2", requirements));
+  const missing = (refs: readonly AuthorityRef[]) => {
+    const declared = new Set(refs);
+    return [...keys].filter((key) => !declared.has(key));
+  };
+  if (design !== undefined) {
+    const omitted = missing(stageDocumentAuthorityRefs(schemaId, "DESIGN", design));
+    if (omitted.length) throw new TypeError("DESIGN omits applicable requirement keys: " + omitted.join(", "));
+  }
+  if (plan !== undefined) {
+    const omitted = missing(plan.tasks.flatMap((task) => [...task.authorityRefs, ...task.acceptanceRefs]));
+    if (omitted.length)
+      throw deterministicTaskBlockFailure("PLAN omits applicable requirement keys: " + omitted.join(", "));
+  }
+};
 
 export const admitSignedTaskBlockForSchema = (
   schemaId: WorkItem["schemaId"],

@@ -1426,7 +1426,7 @@ The detailed current-attention/recovery value remains owned by the primary mater
 
 ### GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY
 
-**Required behavior:** ordinary lifecycle proposals match their Run stage. Review R3 corrections under §14.6. No proposal publication selects a human phase.
+**Required behavior:** ordinary lifecycle proposals match their Run stage. Review R3 corrections under §14.6. Before R2 acceptance or **Accept findings**, show any proposed registration under `GW-DOC-CANONICAL-CONTRACTS` §37.2 with its exact key, source, requirement, reason for reuse and manifest diff beside the reviewed documents. Distinguish revalidation from a file change. One action covers the displayed revision. No proposal publication selects a human phase.
 
 ### GW-FR-208-ACTIVE-RUN-AUTHORITY-EXCLUSION
 

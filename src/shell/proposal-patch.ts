@@ -72,6 +72,7 @@ export const verifyProposalContentAdoption = (
   targetPath: RepositoryPath,
   baseSha256: Sha256 | null,
   content: string,
+  revalidation = false,
 ): ProposalPatchVerification => {
   const canonicalTarget = RepositoryPathSchema.parse(targetPath);
   const target = ensureInsideRoot(repositoryRoot, canonicalTarget, baseSha256 === null);
@@ -81,7 +82,8 @@ export const verifyProposalContentAdoption = (
     throw new TypeError("proposal target must be an existing regular file");
   const postimage = exactContentBytes(content);
   const postimageSha256 = sha256(postimage);
-  if (baseSha256 !== null && postimageSha256 === Sha256Schema.parse(baseSha256))
+  if (revalidation && baseSha256 !== postimageSha256) throw new TypeError("revalidation must preserve exact bytes");
+  if (!revalidation && baseSha256 !== null && postimageSha256 === Sha256Schema.parse(baseSha256))
     throw new TypeError("proposal postimage must differ from its existing base");
   const baseGitMode = stat === undefined ? null : (stat.mode & 0o111) !== 0 ? "100755" : "100644";
   return { baseGitMode, postimage, postimageSha256 };

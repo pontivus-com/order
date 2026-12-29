@@ -1,5 +1,7 @@
 import { Markdown } from "@astryxdesign/core/Markdown";
+import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
+import type { ArtifactProposalCreatedContent } from "../../src/core/contracts.ts";
 import { pinnedMarkdownBlocks } from "../../src/core/markdown-blocks.ts";
 
 import {
@@ -9,6 +11,7 @@ import {
   projectDocumentChange,
 } from "./document-change-presentation.ts";
 import { WorkbenchDisclosure } from "./primitives/WorkbenchDisclosure.tsx";
+import { reviewedDigest } from "./useWorkItemObservation.ts";
 
 const fallbackSegments = (run: ProposalChangeRun): readonly ProposalChangeSegment[] => [
   { kind: run.kind, text: run.text, structural: false },
@@ -17,22 +20,28 @@ const fallbackSegments = (run: ProposalChangeRun): readonly ProposalChangeSegmen
 export const DocumentChangeView = ({
   content,
   base,
+  format = "markdown",
 }: Readonly<{
   content: string;
   base: string | null | undefined;
+  format?: "markdown" | "toml";
 }>) => {
   // The complete proposed document is the primary surface. Changed regions are
   // marked by projecting the exact content against the exact pinned base; no
   // model-authored patch syntax is read. When the base could not be read, the
   // complete content is shown without claimed change markers.
   const projection = useMemo(() => projectDocumentChange(content, base), [content, base]);
-  const segments = useMemo(() => classifyProposalChangeSegments(projection.runs, pinnedMarkdownBlocks), [projection]);
+  const segments = useMemo(
+    () => (format === "toml" ? [] : classifyProposalChangeSegments(projection.runs, pinnedMarkdownBlocks)),
+    [projection, format],
+  );
+  const title = format === "toml" ? "Project requirement registrations in pontivus-order.toml" : "Proposed document";
 
   return (
     <div className="order-document-change-view" data-testid="document-change-view">
-      <section className="order-document-change-proposed" aria-label="Proposed document">
+      <section className="order-document-change-proposed" aria-label={title}>
         <header className="order-document-change-heading">
-          <h4>Proposed document</h4>
+          <h4>{title}</h4>
         </header>
         <div className="order-document-change-content">
           {projection.runs.map((run, index) => {
@@ -68,7 +77,11 @@ export const DocumentChangeView = ({
             );
             return run.kind === "context" ? (
               <div className="order-document-change-context" key={index}>
-                {renderSegments}
+                {format === "toml" ? (
+                  <WorkbenchDisclosure label="Show unchanged TOML" content={renderSegments} />
+                ) : (
+                  renderSegments
+                )}
                 {!run.text.endsWith("\n") && <small>No newline at end of file</small>}
               </div>
             ) : (
@@ -95,4 +108,41 @@ export const DocumentChangeView = ({
       </section>
     </div>
   );
+};
+
+export const RegistrationChange = ({
+  proposal,
+  eventId,
+}: Readonly<{ proposal: ArtifactProposalCreatedContent; eventId: string }>) => {
+  const { registration, assessment } = proposal;
+  const unchanged = useQuery({
+    queryKey: ["registeredRequirements", eventId],
+    enabled: !!registration && proposal.role === "R2",
+    queryFn: async () => (await reviewedDigest(new TextEncoder().encode(proposal.content))) === proposal.baseSha256,
+    staleTime: Infinity,
+    retry: false,
+  });
+  return registration ? (
+    <div className="order-document-change-view" data-testid="registration-change">
+      {(assessment ? !assessment.edits.some((edit) => !edit.revalidate) : unchanged.data) ? (
+        <p>Only the project manifest changes. No WorkItem document is rewritten.</p>
+      ) : null}
+      <DocumentChangeView format="toml" base={registration.baseContent} content={registration.content} />
+      <p>Registration rechecks affected dependencies. Other WorkItems may need a fresh review.</p>
+      <WorkbenchDisclosure
+        label="Inspect manifest and source hashes"
+        content={
+          <div className="order-document-change-text">
+            <p>Original manifest {registration.baseSha256}</p>
+            <p>Proposed manifest {registration.postimageSha256}</p>
+            {registration.additions.map(({ key, source, sourceSha256 }) => (
+              <p key={key}>
+                {key} · {source} · {sourceSha256}
+              </p>
+            ))}
+          </div>
+        }
+      />
+    </div>
+  ) : null;
 };

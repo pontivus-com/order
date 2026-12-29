@@ -956,7 +956,21 @@ export type AdmittedArtifactProposalTuple = Readonly<z.infer<typeof AdmittedArti
 type ArtifactProposalCreated = Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>;
 
 const editOwner = UpstreamReturnStageSchema.exclude(["R3"]);
+const additions = z
+  .array(z.strictObject({ key: AuthorityRefSchema.min(1), source: RepositoryPathSchema, sourceSha256: Sha256Schema }))
+  .min(1)
+  .readonly();
+const registrationSchema = z.strictObject({
+  baseSha256: Sha256Schema,
+  postimageSha256: Sha256Schema,
+  baseContent: z.string(),
+  content: z.string(),
+  additions,
+});
+export type Registration = z.infer<typeof registrationSchema>;
+const registrationIntent = z.strictObject({ baseGitMode: z.enum(["100644", "100755"]), postimageSha256: Sha256Schema });
 const readinessEdit = z.strictObject({
+  revalidate: z.literal(true).optional(),
   owner: editOwner,
   artifactRefId: ArtifactRefIdSchema,
   targetPath: RepositoryPathSchema,
@@ -975,6 +989,8 @@ export const ArtifactProposalCreatedContentSchema = z.strictObject({
   role: ArtifactRoleSchema,
   authorityLayer: AuthorityLayerSchema.nullable(),
   content: ProposalContentSchema,
+  registrationRequest: additions.optional(),
+  registration: registrationSchema.optional(),
   assessment: readinessAssessmentSchema.optional(),
   rationale: z.string(),
   supersedesProposalEventId: RunEventIdSchema.nullable(),
@@ -1707,7 +1723,14 @@ export const WorkItemDecisionSchema = z.strictObject({
       consentEventId: RunEventIdSchema,
       revisionSha256: Sha256Schema,
       members: z
-        .array(z.strictObject({ owner: editOwner, artifactRefId: ArtifactRefIdSchema, postimageSha256: Sha256Schema }))
+        .array(
+          z.strictObject({
+            owner: editOwner,
+            revalidate: z.literal(true).optional(),
+            artifactRefId: ArtifactRefIdSchema,
+            postimageSha256: Sha256Schema,
+          }),
+        )
         .min(1)
         .max(4)
         .readonly(),
@@ -1907,6 +1930,7 @@ const RunEventPayloadBaseSchema = z.union([
     tag: z.literal("ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"),
     proposalEventId: RunEventIdSchema,
     consentEventId: RunEventIdSchema,
+    registration: registrationIntent.optional(),
     stageDecisionEventId: z.null(),
     members: z
       .array(
@@ -1921,6 +1945,7 @@ const RunEventPayloadBaseSchema = z.union([
   z.strictObject({
     tag: z.literal("ARTIFACT_PROPOSAL_ADOPTION_REQUESTED"),
     proposalEventId: RunEventIdSchema,
+    registration: registrationIntent.optional(),
     baseGitMode: z.enum(["100644", "100755"]).nullable(),
     postimageSha256: Sha256Schema,
     stageDecisionEventId: RunEventIdSchema.nullable(),
@@ -2139,9 +2164,13 @@ export const RunEventPayloadSchema = RunEventPayloadBaseSchema.superRefine((valu
   if (value.tag === "ARTIFACT_PROPOSAL_CREATED") {
     const a = value.assessment;
     if (
+      ((value.registration || value.registrationRequest) && value.role !== "R2" && value.role !== "R3") ||
+      (value.registration && value.registrationRequest) ||
       (value.role === "R3") !== !!a ||
       (a &&
-        ((a.result === "CLEAR") !== !a.edits.length ||
+        ((a.result === "CLEAR" && a.edits.length > 0) ||
+          (a.result === "CLEAR") !==
+            (!a.edits.some((e) => !e.revalidate) && !value.registration && !value.registrationRequest) ||
           new Set(a.edits.map((e) => e.targetPath)).size !== a.edits.length ||
           a.edits.some(
             (edit, n) =>

@@ -9,7 +9,7 @@ import {
   type StageRunInteraction,
   stageProposalDecisionIsCurrent,
 } from "../../src/core/stage-admission";
-import { DocumentChangeView } from "./DocumentChangeView.tsx";
+import { DocumentChangeView, RegistrationChange } from "./DocumentChangeView.tsx";
 import * as api from "./http.ts";
 import { WorkbenchAction } from "./primitives/WorkbenchAction.tsx";
 import { WorkbenchNotice } from "./primitives/WorkbenchNotice.tsx";
@@ -289,6 +289,9 @@ export const ProposalReview = ({
                   />
                 ) : null}
                 <DocumentChangeView content={proposal.content} base={base} />
+                {proposal.registration ? (
+                  <RegistrationChange key={selection.eventId} eventId={selection.eventId} proposal={proposal} />
+                ) : null}
               </>
             ),
           },

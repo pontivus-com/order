@@ -15,15 +15,18 @@ import {
   type GateId,
   type GovernanceRule,
   type ProjectManifest,
+  type Registration,
   type RepositoryPath,
   type Run,
   type RunEventPayload,
   type Sha256,
   type WorkItemDecision,
   type WorkItemId,
+  WorkItemIdSchema,
   type WorkStage,
 } from "./contracts.ts";
 import { stageOrder } from "./lifecycle.ts";
+import { declaredRequirementKeys, projectRequirementOwners } from "./work-item-source.ts";
 
 export type PreSignoffStage = Extract<WorkStage, "R1" | "R2" | "DESIGN" | "PLAN" | "R3">;
 
@@ -373,6 +376,61 @@ export const requireProjectP3AuthorityRefs = (
     const declarations = authority.authorityRefs.filter(([id]) => id === ref);
     if (declarations.length !== 1 || !selectedP3.has(declarations[0]![1]))
       throw new TypeError(`R2 canonical P3 owner is not selected or uniquely resolved: ${ref}`);
+  }
+};
+
+/** Validate reviewed bindings against the selected authority before adding
+ * keys. The shell supplies hashes of the resulting source bytes. */
+const isRequirementSource = (source: string) =>
+  source.endsWith("/requirements.md") && WorkItemIdSchema.safeParse(source.split("/").at(-2)).success;
+export const unregisteredRequirements = (
+  authority: ResolvedProjectAuthority,
+  source: RepositoryPath,
+  content: string,
+) => {
+  if (!isRequirementSource(source)) return [];
+  const keys = new Map(authority.authorityRefs);
+  return declaredRequirementKeys(content, true).filter((key) => keys.get(key) !== source);
+};
+
+export const requireEligibleRegistration = (
+  authority: ResolvedProjectAuthority,
+  additions: Registration["additions"],
+  sources: ReadonlyMap<RepositoryPath, { content: string; sha256: Sha256 }>,
+  requirements: string,
+  requirementsPath: RepositoryPath,
+): void => {
+  const selected = new Set(resolvedAuthoritySourcePaths(authority, "p3"));
+  const existing = new Map(authority.authorityRefs);
+  const owners = new Set(projectRequirementOwners(requirements));
+  const declarations = new Map<RepositoryPath, readonly string[]>();
+  const requireDeclaration = (key: string, source: RepositoryPath) => {
+    const material = sources.get(source);
+    if (!selected.has(source) || !material) throw new TypeError(`Unselected P3 source for ${key}: ${source}`);
+    if (source === requirementsPath && material.content !== requirements)
+      throw new TypeError(`P3 declaration differs from proposed R2 for ${key}`);
+    let keys = declarations.get(source);
+    if (!keys) {
+      const ledger = source === requirementsPath || isRequirementSource(source);
+      keys = declaredRequirementKeys(material.content, ledger);
+      declarations.set(source, keys);
+    }
+    if (keys.filter((id) => id === key).length !== 1)
+      throw new TypeError(`Expected one exact declaration of ${key} in ${source}`);
+    return material;
+  };
+  // A publishing R2 may not drop or duplicate a previously registered key.
+  if (selected.has(requirementsPath))
+    for (const [key, source] of existing) if (source === requirementsPath) requireDeclaration(key, source);
+  const seen = new Set<string>();
+  for (const { key, source, sourceSha256 } of additions) {
+    if (seen.has(key) || !key || /\s/.test(key) || key.startsWith("WF-FR-"))
+      throw new TypeError("Invalid or duplicate registration key: " + key);
+    seen.add(key);
+    if (existing.has(key) && existing.get(key) !== source) throw new TypeError("Registration would remap " + key);
+    if (source !== requirementsPath && !owners.has(key)) throw new TypeError("R2 does not reference " + key);
+    if (requireDeclaration(key, source).sha256 !== sourceSha256)
+      throw new TypeError(`Registration source changed for ${key}: ${source}`);
   }
 };
 

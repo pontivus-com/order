@@ -1,6 +1,9 @@
 import { currentArtifactBytesMatch } from "./authority.ts";
 import { selectProjectEffectiveMethod } from "../core/agent-instructions.ts";
 import { latestCurrentStageRun } from "../core/canonical";
+import { prepareProposalRegistration, publicationPaths } from "./registration.ts";
+import { readWorkingTreeFile } from "../shell/repository.ts";
+import { RunEventPayloadSchema } from "../core/contracts.ts";
 import { canonicalJson, currentReadinessFinding } from "../core/canonical.ts";
 import {
   type ArtifactRef,
@@ -174,11 +177,12 @@ const cancelledStageRun = (runtime: CoordinatorRuntime, runId: RunId): Run | nul
   return null;
 };
 
-const currentRepairArtifacts = async (runtime: CoordinatorRuntime, run: Run) => {
+const currentRepairArtifacts = async (runtime: CoordinatorRuntime, run: Run, refresh?: Set<string>) => {
   if (run.stage !== "R3") return [];
   const state = await resolveStageContextState(runtime, getWorkItem(runtime, run.workItemId), "R3", false);
   if (state.staleStage !== null || state.context.contextHash !== run.contextHash)
     throw new TypeError("R3 correction target changed during the provider turn");
+  for (const id of state.revalidateIds ?? []) refresh?.add(id);
   return state.context.artifacts;
 };
 
@@ -204,11 +208,35 @@ const persistAndReactStageBatch = async (
   const [, currentAuthority] = await resolveCurrentStageAuthority(currentWorkItem, currentStage);
   const project = await loadValidatedProjectManifest(currentWorkItem.repositoryRoot);
   const currentHistory = listRunEvents(runtime, currentRun.id);
+  const refresh = new Set<string>();
   const tuples = await admittedProposalTuples(currentWorkItem, currentStage, currentAuthority, project, [], {
     run: currentRun,
     events: currentHistory,
     triggeringEventId,
-    artifacts: await currentRepairArtifacts(runtime, currentRun),
+    artifacts: await currentRepairArtifacts(runtime, currentRun, refresh),
+  });
+  payloads = payloads.map((payload) => {
+    if (payload.tag !== "ARTIFACT_PROPOSAL_CREATED") return payload;
+    const p = prepareProposalRegistration(currentWorkItem, payload, currentAuthority);
+    if (p.assessment?.result !== "FINDINGS") return RunEventPayloadSchema.parse(p);
+    const bases = tuples.find((t) => t.role === "R3")?.editBases ?? [];
+    const edits = [...p.assessment.edits];
+    for (const b of bases) {
+      if (edits.some((e) => e.owner === b.owner)) continue;
+      const order = ["R1", "R2", "DESIGN", "PLAN"];
+      if (
+        !refresh.has(b.artifactRefId) &&
+        !p.registration &&
+        !edits.some((e) => order.indexOf(e.owner) < order.indexOf(b.owner))
+      )
+        continue;
+      const content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+        readWorkingTreeFile(currentWorkItem.repositoryRoot, b.targetPath),
+      );
+      edits.push({ ...b, content, revalidate: true });
+      edits.sort((a, b) => order.indexOf(a.owner) - order.indexOf(b.owner));
+    }
+    return RunEventPayloadSchema.parse({ ...p, assessment: { ...p.assessment, edits } });
   });
   validateStageProviderTurn(
     currentRun,
@@ -233,8 +261,8 @@ const persistAndReactStageBatch = async (
         proposal,
         tuples,
       );
-      if (currentStage === "R3" && proposal.assessment?.result === "FINDINGS")
-        await validateReadinessEdits(runtime, currentWorkItem, currentRun, proposal.assessment.edits);
+      if (currentStage === "R3" && proposal.assessment)
+        await validateReadinessEdits(runtime, currentWorkItem, currentRun, proposal);
     }
   }
   const completion = payloads.find(
@@ -2012,7 +2040,7 @@ const continueAcceptedStageUnlocked = async (
       if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED") throw new TypeError("invalid accepted target");
       if (proposalDisposition(runtime, proposal) === null) {
         if (proposalAdoptionRequest(runtime, proposal) !== null) return null;
-        await withRepositoryMutation(runtime, owner.repositoryRoot, [proposal.event.targetPath], () =>
+        await withRepositoryMutation(runtime, owner.repositoryRoot, publicationPaths(proposal.event), () =>
           adoptArtifactProposalUnlocked(runtime, proposal.id, false, decision.id),
         );
       }
@@ -2060,7 +2088,7 @@ export const submitStageDecision = (
         await withRepositoryMutation(
           owner,
           getWorkItem(owner, workItemId).repositoryRoot,
-          [proposal.event.targetPath],
+          publicationPaths(proposal.event),
           () => adoptArtifactProposalUnlocked(owner, proposal.id, false, receipt.id),
           proposal.id,
         );

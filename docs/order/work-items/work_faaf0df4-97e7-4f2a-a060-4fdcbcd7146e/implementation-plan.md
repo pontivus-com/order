@@ -5,7 +5,7 @@
 
 ## Exact task units/dependencies/objectives
 
-Deliver **CR-DELIVERY** as one candidate. Each step uses the previous step's changes. Separate Runs start from the same approved baseline. Only the integrated result can be deployed.
+Deliver **CR-DELIVERY** as one candidate. Integrate [addendum tasks A1–A4](solution-design-addendum.md#implementation-tasks) in order. A1 governs the contract, A2 extends steps 1–2, A3 extends steps 3–4 and A4 verifies the combined result. Separate Runs start from the same approved baseline. Only the integrated result can be deployed.
 
 | planTaskId | independent on Approval.baselineCommit | task-local refs/concern scope | ordering-only dependsOn + rationale | physical forecast + semantic owner/effect boundary | independent gateIds/validation + safe overlap |
 |---|---|---|---|---|---|
@@ -21,7 +21,7 @@ The Work request supplies P2 intent. The CR identifiers below refer to the P3 ac
 |---|---|---|---|
 | 1 | CR6, CR7 · GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW, GW-FR-011-VERSIONED-AUTHORING-SCHEMAS | One current catalog, one section interpretation | V2, V7 |
 | 2 | CR2–4 · GW-FR-221-READINESS-REVIEW-HIERARCHY, GW-FR-242-DIALOGUE-REPLY-CONTEXT, GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY | One complete revision with exact edits | V2–V3 |
-| 3 | CR4–5 · GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY, GW-FR-001-GOVERNED-LIFECYCLE | One settled set and one independent successor | V4–V6 |
+| 3 | CR4–5 · GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION, GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY, GW-FR-001-GOVERNED-LIFECYCLE | Equivalent R2 and R3 registration, one settled set and one independent R3 successor | V4–V6 and addendum checks 1–3 |
 | 4 | CR1–5 · GW-FR-068-LIVE-SAFE-MARKDOWN-PREVIEW and the step 2–3 owners | One Review surface using the admitted revision | V1–V4, V6 |
 | 5 | CR6–8 · step 1 owners and GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY | Converted current material admitted without the converter | V2, V7 |
 
@@ -40,8 +40,8 @@ The Work request supplies P2 intent. The CR identifiers below refer to the P3 ac
 ### 3. Integrate publication, recovery and independent reassessment
 
 - Carry step 2 identity through `server.ts` to guarded `submitReadinessRepair`. Extend the existing `DraftHeadInput` with observed decisions. Build it consistently in `run-history.ts`, stage currentness, cancellation, Save, runtime and browser observation. Use the same core head and closure decision during approval and restart. Missing observations never mean no pending effect.
-- In `runtime.ts` resolve the producer across the linked history. Check overlap for every nested path, including while an intent is durable but no process holds it. Claim the ordered paths once with `withRepositoryMutation`. Check current bases and combined dependencies before consent. Live publication and `reconcilePendingArtifactProposals` call the same unlocked writer. Preserve ordinary single-document adoption for its existing purpose only.
-- Apply §11.2 in `proposal-publication.ts`, `authority.ts` and the SQLite transaction owner. Read back every member, recheck unchanged dependents and persist all outputs before dependency edges. The receipt closes the intent. All observers must agree even when the producer and accepting Run differ. No synthetic adoption of the R3 file.
+- In `runtime.ts` resolve the producer across the linked history. Use `daemon/registration.ts` to include the affected documents, sources and manifest in the same ordered claim across WorkItems, including during restart. Use `shell/registration.ts` for exact TOML insertion. Apply the same registration checks at R2 and R3 before consent. Live publication and `reconcilePendingArtifactProposals` use the same guarded writer.
+- Apply §§11–12 in `proposal-publication.ts`, `authority.ts` and the SQLite transaction owner. Resolve the combined package, revalidate unchanged dependents against changed inputs without writing them, publish the manifest last and verify every member. Persist outputs before dependency edges. The receipt closes the R3 intent. All observers must agree even when the producer and accepting Run differ. No synthetic adoption of the R3 file.
 - Reuse the coordinator's existing startup reconciliation and ready-root tick. Extend `recoverStageContinuation` in `stage.ts` before ordinary wake selection. Use the §11.2 receipt check in every start ingress and the same Run insertion transaction. Keep `coordinator.ts` as the caller. No reverse import, second scheduler or browser-triggered review.
 - **Exit:** interrupt before consent, after one file, after receipt and after Run insertion. Verify no effects before consent, no competing path mutation, one settlement and one receipt-linked start. A foreign edit stops recovery. Repeated calls return the same result. Supply authoritative observations to step 4.
 
@@ -49,7 +49,7 @@ The Work request supplies P2 intent. The CR identifiers below refer to the P3 ac
 
 - `WorkbenchDialogueMessage` renders both speakers from original strings. Update its consumers together. Reuse the safe renderer for drafts and step 1 section spans for findings. Remove the independent heading scan and raw prose containers. Preserve literal source and explicit change inspection.
 - In `useWorkItemObservation.ts` and `WorkItemWorkspace.tsx` join the Run, decision sequence and supersession head before rendering. Use existing exact artifact reads by member ArtifactRef for bases and the same proposal's content for previews. Bind all observations to the selected head. Never reuse the outer R3 file as an upstream base. Drop stale responses.
-- `ReadinessWorkspace.tsx` submits one whole-revision command through `http.ts`. Retire request, rationale and rejection controls there. The existing Advance command stays separate. Preserve earlier attempts and unsent text on refresh and successor selection.
+- Show the same exact registration diff in ordinary R2 review and `ReadinessWorkspace.tsx`. Identify revalidations separately from file writes. Submit one whole-revision command through `http.ts`. The existing Advance command stays separate. Preserve earlier attempts and unsent text on refresh and successor selection.
 - **Exit:** demonstrate both senders, drafts and six readable descriptions, inspect every target, accept the revision once, observe the independent review and send another message at zero. Advance alone progresses. No client-side recovery or second composer.
 
 ### 5. Integrate offline conversion and cutover
@@ -86,13 +86,13 @@ Use the candidate diff, compiler-resolved dependencies and recorded gate results
 
 ## Minimum-change forecast
 
-Change the delivery pins, R3 proposal and settlement data, receipt link, existing repair command and Markdown presentation. Reuse the writer, transaction, scheduler and installer. Keep conversion standalone. No new workflow, endpoint, dependency or migration framework. Apply GW-DOC-MINIMUM-CHANGE.
+Change the delivery pins, R2 and R3 proposal and settlement data, receipt link, existing repair command and Markdown presentation. Reuse the writer, transaction, scheduler and installer. Keep conversion standalone. No new workflow, endpoint, dependency or migration framework. Apply GW-DOC-MINIMUM-CHANGE.
 
 ## Verification contract
 
 ### Before signing
 
-Verify checkpoint support on the signing baseline with `WF-J01 source-backed browser journey reaches verified completion` in `tests/workflow-browser-journey.test.ts`. Confirm the builder requests the signed gate, the coordinator records its result and the same Run and session continue under GW-DOC-CANONICAL-CONTRACTS §37.6. Resolve the final scope and gate inputs against that baseline.
+Bind GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION as an acceptance criterion with authorized proof for the [addendum behaviors](solution-design-addendum.md#behavioral-checks) before signing. Registration proof is pending. Verify checkpoint support on the signing baseline with `WF-J01 source-backed browser journey reaches verified completion` in `tests/workflow-browser-journey.test.ts`. Confirm the builder requests the signed gate, the coordinator records its result and the same Run and session continue under GW-DOC-CANONICAL-CONTRACTS §37.6. Resolve the final scope and gate inputs against that baseline.
 
 ### Behavioral tests alongside implementation
 
@@ -116,9 +116,10 @@ Recheck failures at the affected boundary. Verify the exact integrated candidate
   "version": 1,
   "tasks": [{
     "id": "CR-DELIVERY",
-    "objective": "Deliver CR1–CR8 in one candidate with complete displayed-set acceptance, independent reassessment, Markdown conversation and separate conversion of existing WorkItems.",
+    "objective": "Deliver CR1–CR8 in one candidate with reviewed R2 and R3 registration, complete displayed-set acceptance, independent reassessment, Markdown conversation and separate conversion of existing WorkItems.",
     "dependsOn": [],
     "scope": [
+      "src/daemon/registration.ts", "src/shell/registration.ts",
       "scripts/convert-work-items.ts", "src/installer.ts", "src/core/authority-selection.ts",
       "src/daemon/run-evidence.ts",
       "tests/lifecycle-completion.test.ts", "tests/lifecycle-transition.test.ts", "tests/r2-p3-structure.test.ts",
@@ -149,6 +150,7 @@ Recheck failures at the affected boundary. Verify the exact integrated candidate
     ],
     "exclusions": [],
     "changeSurface": [
+      "src/daemon/registration.ts", "src/shell/registration.ts",
       "scripts/convert-work-items.ts", "src/installer.ts", "src/core/authority-selection.ts",
       "src/daemon/run-evidence.ts",
       "tests/lifecycle-completion.test.ts", "tests/lifecycle-transition.test.ts", "tests/r2-p3-structure.test.ts",
@@ -196,6 +198,7 @@ Recheck failures at the affected boundary. Verify the exact integrated candidate
       {"acceptanceRef":"GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY","targets":[{"kind":"GATE","id":"r3-conversion"}]}
     ],
     "authorityRefs": [
+      "GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION",
       "GW-DOC-SYSTEMS-GOVERNANCE-PYRAMID-V1","GW-DOC-MINIMUM-CHANGE","GW-DOC-AGENT-OPERATING-RULES",
       "GW-DOC-WORK-LIFECYCLE","GW-DOC-LIFECYCLE-CONTEXT","GW-DOC-SPECIFICATION-STANDARD","GW-DOC-VALIDATION-STANDARD",
       "GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM","GW-DOC-MARKDOWN-WORKBENCH","GW-DOC-WORKBENCH-UX","GW-DOC-INSTALLATION-READINESS",

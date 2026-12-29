@@ -37,6 +37,7 @@ import {
   type ExecutionTaskId,
   type GitCommit,
   type ProjectManifest,
+  type ReadinessEdit,
   type RepositoryPath,
   type Run,
   type RunEvent,
@@ -57,6 +58,7 @@ import {
   deterministicTaskBlockFailure,
   materializeExecutionTasks,
   parseSignedTaskBlockFromPlan,
+  requireRequirementCoverage,
   isDeterministicTaskBlockFailure,
   signedOperationCarrierIsAdmitted,
 } from "../core/execution.ts";
@@ -78,10 +80,11 @@ import { signoffOwnerIsAdmitted, signoffPackageIsAdmitted } from "../core/lifecy
 import { artifactReturnOwner, routeApprovalStale, transitionWorkItem } from "../core/lifecycle.ts";
 import {
   admittedTerminalR1Artifact,
+  currentLifecycleOutput,
   latestStageAuthorityDecision,
   unsettledHumanStagePublications,
 } from "../core/stage-admission";
-import { allowedR1CompletionsForSchema } from "../core/work-item-source.ts";
+import { allowedR1CompletionsForSchema, isDeliverySchema } from "../core/work-item-source.ts";
 import { readArtifactBytes, readRetainedOrderAuthority } from "../shell/authority-bytes.ts";
 import {
   loadValidatedProjectManifest,
@@ -152,7 +155,11 @@ import {
 } from "./proposal-publication.ts";
 import { getRun, getRunEvent, listRunEvents, listRuns } from "./run.ts";
 import { renderRequiredQaEvidence, validatePayloadEvidence } from "./run-evidence";
-import { type CoordinatorRuntime, withWorkItemOperatorMutation } from "./runtime.ts";
+import {
+  type CoordinatorRuntime,
+  requireRepositoryMutationAvailable,
+  withWorkItemOperatorMutation,
+} from "./runtime.ts";
 import { isSourceBoundaryFailure } from "./source-observation";
 import { currentWorkItemSource, revalidateWorkItemSource } from "./work-item-source.ts";
 
@@ -658,9 +665,25 @@ export const validateTaskDefinitions = async (
   manifest: ProjectManifest,
   closureArtifacts: readonly ArtifactRef[],
   planBytes: Uint8Array,
+  edits: readonly ReadinessEdit[] = [],
 ): Promise<ReturnType<typeof parseSignedTaskBlockFromPlan>> => {
   await validateProjectManifestResolution(workItem.repositoryRoot, manifest);
   const block = admitSignedTaskBlockForSchema(workItem.schemaId, parseSignedTaskBlockFromPlan(planBytes));
+  if (isDeliverySchema(workItem.schemaId)) {
+    const document = async (role: "R2" | "DESIGN") => {
+      const output = currentLifecycleOutput(workItem.id, role, closureArtifacts);
+      if (!output) throw new TypeError(`PLAN coverage requires the selected ${role} output`);
+      const edit = edits.find((member) => member.owner === role);
+      if (edit) {
+        if (edit.targetPath !== output.repositoryPath || sha256Text(edit.content) !== output.sha256)
+          throw new TypeError(`Proposed ${role} differs from PLAN material`);
+        return edit.content;
+      }
+      const bytes = await readArtifactBytes(undefined, workItem.repositoryRoot, output);
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    };
+    requireRequirementCoverage(workItem.schemaId, await document("R2"), await document("DESIGN"), block);
+  }
   for (const task of block.tasks) validateSignedTaskDefinition(task, manifest, closureArtifacts, "PLAN");
   // Criterion sufficiency is not decided by gate counts or changeSurface
   // overlap. It is proved at sign-off against the exact signed R3/PLAN closure
@@ -1719,6 +1742,7 @@ const signOffWorkItemUnlocked = async (
         throw new TypeError(`sign-off material changed before commit: ${artifact.repositoryPath}`);
       }
     }
+    requireRepositoryMutationAvailable(runtime, current.repositoryRoot, ["pontivus-order.toml"]);
     const transition = transitionWorkItem(current, { tag: "SIGN_OFF" });
     persistCommittedApprovalClosure(runtime, prepared.conformedR3, prepared);
     storeApproval(runtime.database, approval);

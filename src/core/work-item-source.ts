@@ -1,4 +1,4 @@
-import { markdownSections } from "./markdown-blocks.ts";
+import { markdownSections, pinnedMarkdownBlocks } from "./markdown-blocks.ts";
 import {
   type AuthorityRef,
   AuthorityRefSchema,
@@ -592,11 +592,11 @@ type AuthorityDispositionRow = readonly [
 ];
 
 const authorityDispositionSection = (markdown: string): readonly string[] => {
-  const lines = markdown.split("\n");
-  const headingIndex = lines.indexOf("## Functional authority disposition ledger");
-  if (headingIndex < 0) throw new TypeError("stage document is missing functional authority disposition ledger");
-  const sectionEnd = lines.findIndex((line, index) => index > headingIndex && line.startsWith("## "));
-  return lines.slice(headingIndex + 1, sectionEnd < 0 ? lines.length : sectionEnd);
+  const sections = markdownSections(markdown).filter(
+    (section) => section.title === "Functional authority disposition ledger",
+  );
+  if (sections.length !== 1) throw new TypeError("stage document requires one functional authority disposition ledger");
+  return sections[0]!.body.split("\n");
 };
 
 const authorityDispositionCells = (line: string): readonly string[] =>
@@ -647,6 +647,28 @@ const currentAuthorityDispositionRows = (markdown: string): readonly AuthorityDi
   return rows;
 };
 
+export const projectRequirementOwners = (markdown: string): readonly AuthorityRef[] =>
+  currentAuthorityDispositionRows(markdown)
+    .filter(([, disposition]) => disposition === "REFERENCE" || disposition === "DELTA")
+    .map(([, , owner]) => owner);
+
+// Only a leading identifier in the requirement cell declares a ledger key.
+// For other P3 Markdown a standalone heading can declare a key. Neither
+// citations, prose nor a secondary table confer ownership.
+export const declaredRequirementKeys = (markdown: string, workItemLedger: boolean): readonly string[] => {
+  if (workItemLedger || markdownSections(markdown).some((s) => s.title === "Functional authority disposition ledger"))
+    return currentAuthorityDispositionRows(markdown).map(([requirement]) => requirement.split(/\s+/, 1)[0]!);
+  return pinnedMarkdownBlocks(markdown)
+    .filter((b) => /^ATXHeading[1-6]$/.test(b.type))
+    .map((b) =>
+      markdown
+        .slice(b.from, b.to)
+        .replace(/^ {0,3}#{1,6}[ \t]+/, "")
+        .replace(/[ \t]+#+[ \t]*$/, "")
+        .trim(),
+    );
+};
+
 export const authorityDispositionOwnerRefs = (
   schemaId: WorkItemSchemaId,
   stage: Extract<WorkStage, "R1" | "R2" | "DESIGN" | "PLAN" | "R3">,
@@ -655,9 +677,7 @@ export const authorityDispositionOwnerRefs = (
   if (stage !== "R2" || !isDeliverySchema(schemaId)) {
     return [];
   }
-  return currentAuthorityDispositionRows(markdown)
-    .filter(([, disposition]) => disposition === "REFERENCE" || disposition === "DELTA")
-    .map(([, , owner]) => owner);
+  return projectRequirementOwners(markdown);
 };
 
 const requireStageSectionStructure = (

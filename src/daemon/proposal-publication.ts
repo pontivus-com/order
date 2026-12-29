@@ -1,3 +1,11 @@
+import {
+  checkRegistration,
+  manifestPath,
+  publicationPaths,
+  publishRegistration,
+  inspectRegistrationIntent,
+  registrationIntent,
+} from "./registration.ts";
 import { clearFindingsText, findingsSection } from "../core/markdown-blocks.ts";
 import { latestCurrentStageRun } from "../core/canonical";
 import { canonicalJson, canonicalUtf8 } from "../core/canonical.ts";
@@ -69,6 +77,8 @@ import {
 import {
   getWorkItem,
   repairContexts,
+  requireCurrentR2Material,
+  prepareOutputContext,
   storeOutputDependencies,
   resolveCurrentStageAuthority,
   resolveStageContextState,
@@ -232,6 +242,15 @@ export const verifyStageProposalApplicability = async (
   }
 
   try {
+    if (proposal.registration || proposal.registrationRequest) {
+      const selected = checkRegistration(workItem, proposal, authority);
+      if (proposal.role === "R2")
+        requireCurrentR2Material(
+          workItem.schemaId,
+          proposal.content,
+          (await resolveCurrentStageAuthority(workItem, "R2", undefined, selected))[1],
+        );
+    }
     if (proposal.role === "R3") {
       validateStageDocumentStructure(workItem.schemaId, "R3", proposal.content);
       if (
@@ -241,7 +260,13 @@ export const verifyStageProposalApplicability = async (
         throw new TypeError("Readiness assessment and Findings disagree");
       for (const edit of proposal.assessment.edits) {
         validateStageDocumentStructure(workItem.schemaId, edit.owner, edit.content);
-        verifyProposalContentAdoption(workItem.repositoryRoot, edit.targetPath, edit.baseSha256, edit.content);
+        verifyProposalContentAdoption(
+          workItem.repositoryRoot,
+          edit.targetPath,
+          edit.baseSha256,
+          edit.content,
+          edit.revalidate,
+        );
       }
     }
     return verifyProposalContentAdoption(
@@ -249,6 +274,9 @@ export const verifyStageProposalApplicability = async (
       proposal.targetPath,
       proposal.baseSha256,
       proposal.content,
+      !!proposal.registration &&
+        proposal.role === "R2" &&
+        sha256(new TextEncoder().encode(proposal.content)) === proposal.baseSha256,
     );
   } catch (error) {
     if (proposalCurrentDrift(error)) {
@@ -399,7 +427,12 @@ export const admitPendingArtifactProposal = async (
     )
       throw new TypeError("human publication owner changed during applicability proof");
     if (checkPublicationAvailability)
-      requireRepositoryMutationAvailable(runtime, workItem.repositoryRoot, [proposalPayload.targetPath], proposal.id);
+      requireRepositoryMutationAvailable(
+        runtime,
+        workItem.repositoryRoot,
+        publicationPaths(proposalPayload),
+        proposal.id,
+      );
     return { workItem, project, authority, tuples, verification };
   }
   // Read-only resolution: the same captured material that backs current
@@ -439,7 +472,12 @@ export const admitPendingArtifactProposal = async (
   )
     throw new TypeError("proposal authority or material changed during eligibility proof");
   if (checkPublicationAvailability) {
-    requireRepositoryMutationAvailable(runtime, workItem.repositoryRoot, [proposalPayload.targetPath], proposal.id);
+    requireRepositoryMutationAvailable(
+      runtime,
+      workItem.repositoryRoot,
+      publicationPaths(proposalPayload),
+      proposal.id,
+    );
   }
   return { workItem, project, authority, tuples, verification };
 };
@@ -647,7 +685,12 @@ export const publishFindingsUnlocked = async (
       proposalEventId: proposal.id,
       consentEventId: consent.id,
       revisionSha256: c.revisionSha256,
-      members: outputs.map((o) => ({ owner: o.role, artifactRefId: o.id, postimageSha256: o.sha256 })),
+      members: outputs.map((o, n) => ({
+        owner: o.role,
+        ...(edits[n].revalidate ? { revalidate: true } : {}),
+        artifactRefId: o.id,
+        postimageSha256: o.sha256,
+      })),
     },
   });
   const recheck = () => {
@@ -696,7 +739,7 @@ export const publishFindingsUnlocked = async (
     const original = observeRunEvidenceBytes(runtime.stateRoot, proposal.runId, path + ".base");
     const bytes = readWorkingTreeFileIfPresent(root, e.targetPath);
     if (!bytes) throw new TypeError("member disappeared");
-    if (sha256(bytes) === e.baseSha256) {
+    if (!e.revalidate && sha256(bytes) === e.baseSha256) {
       if (
         observeRunEvidenceBytes(runtime.stateRoot, proposal.runId, path) !== null ||
         verifyProposalContentAdoption(root, e.targetPath, e.baseSha256, e.content).baseGitMode !== m.baseGitMode
@@ -708,18 +751,20 @@ export const publishFindingsUnlocked = async (
     bases.set(e.artifactRefId, base);
     return { e, fileIntent, path, base, output: outputs[n] };
   });
-  const { contexts: before } = await repairContexts(runtime, item, run, edits, outputs, bases, false);
+  inspectRegistrationIntent(item, intent, p);
+  const { contexts: before } = await repairContexts(runtime, item, run, edits, outputs, bases, false, p.registration);
   recheck();
   for (const { path, base } of members)
     writeRunEvidence(runtime, proposal.runId, path + ".base", base, "text/markdown; charset=utf-8");
   for (const { e, fileIntent, path, output } of members) {
-    adoptProposalContent(root, e.targetPath, e.baseSha256, e.content, fileIntent);
+    if (!e.revalidate) adoptProposalContent(root, e.targetPath, e.baseSha256, e.content, fileIntent);
     const bytes = requireProposalIntentPostimage(root, e.targetPath, fileIntent);
     const ref = writeRunEvidence(runtime, proposal.runId, path, bytes, "text/markdown; charset=utf-8");
     if (canonicalJson(ref) !== canonicalJson(repairEvidenceForReceipt(receipt, output)[0]))
       throw new TypeError("member evidence mismatch");
   }
-  const { contexts } = await repairContexts(runtime, item, run, edits, outputs, bases, true);
+  publishRegistration(item, intent, p);
+  const { contexts } = await repairContexts(runtime, item, run, edits, outputs, bases, true, p.registration);
   for (const [id, context] of contexts)
     if (before.get(id)?.contextHash !== context.contextHash) throw new TypeError("dependent material changed");
   withTransaction(runtime.database, () => {
@@ -796,6 +841,8 @@ export const adoptArtifactProposalUnlocked = async (
     const admitted = (await admitPendingArtifactProposal(runtime, proposal, run, null, false)).verification;
     verification = admitted;
     const intentId = newRunEventId();
+    if (createdProposalEvent.registration)
+      requireProposalIntentStagingAbsent(workItem.repositoryRoot, manifestPath, intentId);
     requireProposalIntentStagingAbsent(workItem.repositoryRoot, proposal.event.targetPath, intentId);
     adoptionRequest = withTransaction(runtime.database, () => {
       const currentRun = getRun(runtime, run.id);
@@ -816,6 +863,7 @@ export const adoptArtifactProposalUnlocked = async (
         {
           tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED",
           proposalEventId: proposal.id,
+          ...registrationIntent(workItem, createdProposalEvent.registration),
           baseGitMode: admitted.baseGitMode,
           postimageSha256: admitted.postimageSha256,
           stageDecisionEventId,
@@ -830,6 +878,7 @@ export const adoptArtifactProposalUnlocked = async (
   if (admittedIntent.event.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" || "members" in admittedIntent.event)
     throw new TypeError("ordinary intent required");
   requireProposalPublicationConsent(runtime, proposal, run, admittedIntent.event.stageDecisionEventId);
+  inspectRegistrationIntent(workItem, admittedIntent, createdProposalEvent);
   const resultingHash = adoptProposalContent(
     workItem.repositoryRoot,
     proposal.event.targetPath,
@@ -838,6 +887,7 @@ export const adoptArtifactProposalUnlocked = async (
     admittedIntent,
     verification,
   );
+  publishRegistration(workItem, admittedIntent, createdProposalEvent);
   if (proposal.event.role === "GOVERNANCE") {
     const [, currentAuthority] = await resolveCurrentStageAuthority(workItem, run.stage);
     if (!permanentAuthorityProposalIsAdmitted(run.stage, proposal.event, currentAuthority)) {
@@ -854,6 +904,11 @@ export const adoptArtifactProposalUnlocked = async (
     sha256: resultingHash,
     gitCommit: null,
   });
+  const registrationContext = createdProposalEvent.registration
+    ? await prepareOutputContext(runtime, workItem, "R2", artifact)
+    : null;
+  if (registrationContext)
+    requireProposalIntentPostimage(workItem.repositoryRoot, artifact.repositoryPath, admittedIntent);
   withTransaction(runtime.database, () => {
     if (proposalDisposition(runtime, proposal) !== null) {
       throw new TypeError("artifact proposal was dispositioned during adoption");
@@ -883,6 +938,7 @@ export const adoptArtifactProposalUnlocked = async (
               owner: artifactReturnOwner(artifact),
             });
     storeArtifact(runtime.database, artifact);
+    if (registrationContext) storeOutputDependencies(runtime, workItem, artifact, registrationContext);
     appendRunEvent(runtime, run.id, {
       tag: "ARTIFACT_PROPOSAL_DISPOSITIONED",
       proposalEventId: proposal.id,
@@ -920,12 +976,12 @@ const settleArtifactProposal = (
     throw new TypeError("proposalEventId does not identify an artifact proposal");
   const run = getRun(runtime, proposal.runId);
   const workItem = getWorkItem(runtime, run.workItemId);
-  const target = proposal.event.targetPath;
+  const paths = publicationPaths(proposal.event);
   return withWorkItemOperatorMutation(runtime, run.workItemId, () =>
     withRepositoryMutation(
       runtime,
       workItem.repositoryRoot,
-      [target],
+      paths,
       () => adoptArtifactProposalUnlocked(runtime, proposalEventId, recovering, stageDecisionEventId),
       proposal.id,
     ),
@@ -976,7 +1032,7 @@ export const reconcilePendingArtifactProposals = async (
             if (settledFindings(runtime, event)) continue;
             if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" || !proposal.event.assessment)
               throw new TypeError("missing assessment");
-            const paths = proposal.event.assessment.edits.map((e) => e.targetPath).sort();
+            const paths = publicationPaths(proposal.event);
             await withWorkItemOperatorMutation(runtime, workItem.id, () =>
               withRepositoryMutation(
                 runtime,

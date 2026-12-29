@@ -228,6 +228,7 @@ const projectRunEventPayloadJsonSchema = (
       ...item,
       properties: {
         ...fields,
+        revalidate: false,
         owner: constField(fields.owner, base.owner, "edit.owner"),
         artifactRefId: constField(fields.artifactRefId, base.artifactRefId, "edit.artifactRefId"),
         targetPath: constField(fields.targetPath, base.targetPath, "edit.targetPath"),
@@ -257,6 +258,8 @@ const projectRunEventPayloadJsonSchema = (
         ...(tuple.role === "R3" ? { required: [...(branch.required ?? []), "assessment"] } : {}),
         properties: {
           ...properties,
+          registration: false,
+          registrationRequest: tuple.role === "R2" || tuple.role === "R3" ? properties.registrationRequest : false,
           assessment: tuple.role === "R3" ? constrainAssessment(properties.assessment, tuple.editBases) : false,
           role: constField(properties.role, tuple.role, "role"),
           authorityLayer: constField(properties.authorityLayer, tuple.authorityLayer, "authorityLayer"),

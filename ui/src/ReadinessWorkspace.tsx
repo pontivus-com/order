@@ -22,7 +22,7 @@ import {
 } from "../../src/core/stage-admission";
 import type { CurrentAttentionTag, MaterialPresentationState } from "../../src/core/workflow-observation";
 import { StageRunMaterial } from "./ActivityWorkspace.tsx";
-import { DocumentChangeView } from "./DocumentChangeView.tsx";
+import { DocumentChangeView, RegistrationChange } from "./DocumentChangeView.tsx";
 import { ReadOnlyLifecycleDocumentMaterial } from "./DocumentWorkspace.tsx";
 import { EvidenceViewer } from "./EvidenceViewer.tsx";
 import * as api from "./http.ts";
@@ -245,15 +245,6 @@ export const ReadinessWorkspace = ({
     readinessContentQuery.data === undefined ? null : decodeCanonicalMarkdown(readinessContentQuery.data);
   const reviewedText = proposal?.content ?? readinessMarkdown;
   const findingsMarkdown = reviewedText === null ? null : findingsSection(reviewedText);
-  const canAccept =
-    reviewOpen &&
-    !mutationsDisabled &&
-    !repairPending &&
-    !activityDraft &&
-    assessment?.result === "FINDINGS" &&
-    revisionSha256 !== null &&
-    findingsMarkdown !== null;
-
   // S-05/c: Project-specific recovery destinations are derived only from the
   // sole S-05/a readiness mapping. The WorkItem's Project is admitted only as
   // one exact registered READY root; a reused id, ATTENTION or disconnected
@@ -265,7 +256,26 @@ export const ReadinessWorkspace = ({
   const repositoriesQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsRepositories,
     queryFn: api.getConnectedRepositories,
+    refetchInterval: proposal?.registration && !publishing ? 2000 : false,
   });
+  const manifestCurrent =
+    !proposal?.registration ||
+    (repositoriesQuery.isSuccess &&
+      repositoriesQuery.data.some(
+        (repository) =>
+          repository.projectId === workItem.projectId &&
+          repository.repositoryRoot === workItem.repositoryRoot &&
+          repository.manifestSha256 === proposal.registration?.baseSha256,
+      ));
+  const canAccept =
+    reviewOpen &&
+    !mutationsDisabled &&
+    !repairPending &&
+    !activityDraft &&
+    assessment?.result === "FINDINGS" &&
+    revisionSha256 !== null &&
+    findingsMarkdown !== null &&
+    manifestCurrent;
   const installationReadinessQuery = useQuery({
     queryKey: workbenchQueryKeys.settingsReadiness,
     queryFn: api.getInstallationReadiness,
@@ -643,6 +653,34 @@ export const ReadinessWorkspace = ({
       ),
     }));
   });
+  const repairReceipts = decisions.flatMap(({ id, event, sequence }) => {
+    if (event.tag !== "READINESS_REPAIR_RECORDED") return [];
+    const revision = runEvents.find((entry) => entry.id === event.proposalEventId)?.event;
+    const registration = revision?.tag === "ARTIFACT_PROPOSAL_CREATED" ? revision.registration : undefined;
+    if (!registration && !event.members.some((member) => member.revalidate)) return [];
+    return [
+      <WorkbenchDisclosure
+        key={id}
+        label={`Accepted findings · decision ${sequence}`}
+        content={
+          <>
+            {registration ? (
+              <p>
+                Registered {registration.additions.map((addition) => addition.key).join(", ")} in{" "}
+                <code>pontivus-order.toml</code>
+              </p>
+            ) : null}
+            {event.members.map((member) => (
+              <p key={member.artifactRefId}>
+                {member.revalidate ? "Revalidated without changing the file" : "Updated"} ·{" "}
+                {lifecycleArtifactLabel(member.owner)}
+              </p>
+            ))}
+          </>
+        }
+      />,
+    ];
+  });
 
   const attemptItems = stageRuns.map((run) => ({
     id: `attempt-${run.id}`,
@@ -741,19 +779,32 @@ export const ReadinessWorkspace = ({
                   ) : null}
                   {assessment?.result === "FINDINGS" ? (
                     <>
+                      {revision && proposal?.registration ? (
+                        <RegistrationChange key={revision.id} eventId={revision.id} proposal={proposal} />
+                      ) : null}
                       {assessment.edits.map((edit, index) => (
                         <WorkbenchDisclosure
                           key={revision?.id + edit.artifactRefId}
-                          label={`Inspect proposed ${lifecycleArtifactLabel(edit.owner)}`}
+                          label={
+                            edit.revalidate
+                              ? `Revalidate unchanged ${lifecycleArtifactLabel(edit.owner)}`
+                              : `Inspect proposed ${lifecycleArtifactLabel(edit.owner)}`
+                          }
                           content={
                             <>
                               <code>{edit.targetPath}</code>
+                              {edit.revalidate ? (
+                                <p>
+                                  Order will check the same document against updated inputs and record new evidence
+                                  without rewriting the file.
+                                </p>
+                              ) : null}
                               <WorkbenchProse>{edit.content}</WorkbenchProse>
                               <WorkbenchDisclosure
-                                label="View exact proposed source"
+                                label={edit.revalidate ? "View unchanged source" : "View exact proposed source"}
                                 content={<div className="order-document-change-text">{edit.content}</div>}
                               />
-                              {bases[index]?.data !== undefined ? (
+                              {!edit.revalidate && bases[index]?.data !== undefined ? (
                                 <WorkbenchDisclosure
                                   label="Inspect changes"
                                   content={<DocumentChangeView content={edit.content} base={bases[index]?.data} />}
@@ -765,7 +816,13 @@ export const ReadinessWorkspace = ({
                       ))}
                       {!publishing ? (
                         <>
-                          {baseError || (!loadingBases && revisionSha256 === null) ? (
+                          {!manifestCurrent && !repositoriesQuery.isPending ? (
+                            <WorkbenchNotice
+                              tone="warning"
+                              title="Cannot verify pontivus-order.toml"
+                              description="The project manifest is unavailable or has changed. Ask for a fresh assessment in chat."
+                            />
+                          ) : baseError || (!loadingBases && revisionSha256 === null) ? (
                             <WorkbenchNotice
                               tone="warning"
                               title="Cannot verify the reviewed documents"
@@ -869,12 +926,16 @@ export const ReadinessWorkspace = ({
           {
             id: "evidence",
             title: "Evidence",
-            content:
-              evidenceItems.length === 0 ? (
-                <WorkbenchState kind="empty" title="No readiness evidence" />
-              ) : (
-                <WorkbenchResourceList items={evidenceItems} />
-              ),
+            content: (
+              <>
+                {repairReceipts}
+                {evidenceItems.length === 0 && !repairReceipts.length ? (
+                  <WorkbenchState kind="empty" title="No readiness evidence" />
+                ) : evidenceItems.length ? (
+                  <WorkbenchResourceList items={evidenceItems} />
+                ) : null}
+              </>
+            ),
           },
           {
             id: "attempts",

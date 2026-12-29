@@ -3,7 +3,7 @@
 
 **Design for review** · [Request](work-request.md) · [Research](research.md) · [Requirements](requirements.md) · [Implementation plan](implementation-plan.md) · Source baseline `a36c2622`
 
-The [solution design addendum and implementation tasks](solution-design-addendum.md) extend CR4–CR5 to cover requirement registration, dependency updates and verification adequacy. The proposed change to manifest authority requires adoption before implementation.
+The [solution design addendum and implementation tasks](solution-design-addendum.md) extend CR4–CR5 to cover requirement registration, dependency updates and verification adequacy under GW-DOC-CANONICAL-CONTRACTS §37.2.
 
 Readiness shows **one Markdown document, one conversation and one Accept findings action**. The conversation can change the document. One click incorporates every finding shown at that moment into all relevant documents and starts a fresh review. The operator can keep asking questions, including after a review with zero findings.
 
@@ -14,17 +14,17 @@ Readiness shows **one Markdown document, one conversation and one Accept finding
 | CR1 Read Markdown throughout chat | One safe rendering path for both speakers and previews | V1 |
 | CR2, CR6 See every finding | One complete section with supporting evidence separate | V2 |
 | CR3 Refine the assessment | A replacement supersedes the whole revision | V3 |
-| CR4 Incorporate every displayed finding once | Bind acceptance to the displayed revision and all its document edits | V4–V5 |
-| CR5 Remain in Readiness | Reassess independently and keep Advance separate | V6 |
+| CR4 Incorporate every displayed finding once | Bind acceptance to the complete revision, including registration under GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION and GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY | V4–V5 and addendum checks 1–2 |
+| CR5 Remain in Readiness | Reassess the resulting package independently and keep Advance separate | V6 and addendum check 3 |
 | CR7, CR8 Continue existing work | Convert outside Order before switching versions | V2, V7 |
 
 ## Canonical owner/affected boundaries
 
 The stable owners below govern this change. Retain the authoring template pins in the header. GW-DOC-TECHNICAL-DECISIONS governs full document proposals and exact Git-derived diffs. GW-DOC-MINIMUM-CHANGE and GW-DOC-SPECIFICATION-STANDARD S7 bound the design. No execution or migration is authorized by this document.
 
-- **Interaction** — GW-DOC-WORKBENCH-UX §§5.6, 9 and 14.6, GW-FR-221-READINESS-REVIEW-HIERARCHY and GW-FR-242-DIALOGUE-REPLY-CONTEXT own attention, findings and dialogue. GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE and GW-DOC-WORKBENCH-THEME own composition and typography. GW-DOC-MARKDOWN-WORKBENCH owns exact source and safe preview.
+- **Interaction** — GW-DOC-WORKBENCH-UX §§5.6, 9 and 14.6, GW-FR-221-READINESS-REVIEW-HIERARCHY and GW-FR-242-DIALOGUE-REPLY-CONTEXT own attention, findings and dialogue. GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE and GW-DOC-WORKBENCH-THEME own composition and typography. GW-DOC-MARKDOWN-WORKBENCH and GW-FR-068-LIVE-SAFE-MARKDOWN-PREVIEW govern exact source and safe preview.
 - **Authority** — GW-DOC-WORK-LIFECYCLE and GW-DOC-LIFECYCLE-CONTEXT own human progression and the boundary between a proposed edit and a new upstream decision. GW-DOC-TECHNICAL-ARCHITECTURE owns dependency direction.
-- **Publication** — GW-DOC-CANONICAL-CONTRACTS §§10–11.2 owns revision identity, complete-set consent, publication, recovery and the independent successor. §31 owns the new delivery template. GW-DOC-TECHNICAL-ARCHITECTURE §7 governs standalone conversion.
+- **Publication** — GW-DOC-CANONICAL-CONTRACTS §§10–12 and 37.2 govern revision identity, complete-set consent, publication, recovery and the independent successor. §31 and GW-FR-011-VERSIONED-AUTHORING-SCHEMAS govern the delivery template. GW-DOC-TECHNICAL-ARCHITECTURE §7 and GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY govern standalone conversion.
 
 ## Existing capability/reuse, behavior to replace, and necessary new concepts
 
@@ -35,7 +35,7 @@ The stable owners below govern this change. Retain the authoring template pins i
 | A pending ordinary R3 draft can prevent a repair request. The current button sends fixed text instead of the operator's instructions. | Let the existing conversation revise one R3 draft containing the findings and exact proposed edits together. Remove the separate request, justification and reject controls for this form. |
 | `submitReadinessRepair` retires the producing Run after one document. | Settle all members of one accepted revision before retiring that Run. Reuse the admitted independent start. |
 
-Only the association of a complete assessment with its document edits, the operator's consent to that set and proof of its settlement need new contract data. Existing proposal, intent and decision histories own them. Findings have no individual records, status, severity or independent lifecycle.
+Existing proposal, intent and decision histories bind the complete assessment, document edits, registration, revalidation, consent and settlement proof. Findings have no individual records, status, severity or independent lifecycle.
 
 ## Technical requirements/architecture
 
@@ -90,17 +90,17 @@ The provider must account for every displayed finding in the proposed texts, rem
 
 ### Accept findings → documents
 
-Replace the readiness-repair command payload with one strict set format, including for a single target. Bind the WorkItem, Run, expected event and decision sequences, source hash, selected proposal id and digest of the reviewed content and ordered edits. The daemon reconstructs them from the immutable proposal. Record the explicit action against that revision as consent. Preserve the actual conversation as evidence without inventing a human justification.
+Use one strict readiness-repair command, including for a single target. Bind the WorkItem, Run, expected event and decision sequences, source hash, selected proposal id and digest of the entire stored proposal. Record the explicit action against that revision as consent. Preserve the actual conversation as evidence without inventing a human justification.
 
-Core checks complete membership, unique paths, correct owners, changed bytes and current bases. Allow Research, Requirements, Solution design and Implementation plan in dependency order. Resolve paths from the WorkItem. Recompute affected dependencies against the proposed combined result before writing. If a dependent document needs another correction, obtain a revised set first. Source intent, project manifest, general repository files and decisions outside the admitted authority retain their existing owning actions.
+Core checks complete membership, unique paths, owners and current bases in Research, Requirements, Solution design and Implementation plan order. Ordinary R2 acceptance and R3 correction share the addendum's registration and coverage checks. Include the exact manifest diff and any revalidation in the reviewed revision. Keep source intent and configuration outside GW-DOC-CANONICAL-CONTRACTS §37.2 with their existing owners.
 
 In `stage-settlement.ts` revalidate under the existing WorkItem and repository guards. Hold exclusion for every affected path in stable path order. Check the complete set before the first effect. Persist consent and one set-scoped adoption intent in one SQLite transaction. Bind each member's base, mode and postimage digest to the original proposal. Identify each member by proposal id and role. In `proposal-publication.ts` use the existing shell writer and staging custody per member. Keep the original intent open until every postimage is proved. File writes are sequential and may be partially visible on disk.
 
-After readback, `authority.ts` resolves the combined material again. A changed upstream output invalidates older dependent proof even when the dependent file is byte-identical. Retain its exact identity, recheck dependencies and never assert fresh conformance from unchanged bytes alone. Refuse invalid combinations before the first write. Recheck at settlement to catch drift.
+Resolve the combined package in `authority.ts` before writing and again after readback. Retain unchanged outputs with unchanged dependencies. For a changed closure, revalidate the existing bytes, retain the prior proof and bind a fresh output and proof without rewriting the file. Refuse invalid combinations before the first write. Recheck at settlement to catch drift.
 
 Use GW-DOC-CANONICAL-CONTRACTS §§11–12 for the sole settlement transaction. Extend `DraftHeadInput` in `stage-admission.ts` with the existing WorkItem decisions. `run-history.ts` supplies the admitted linked events and decisions. Use the same core decision for browser observation, cancellation, Save, live publication, restart, feedback and approval. A missing or inconsistent observation cannot release custody. Keep one producer identity across linked attempts. Ordinary disposition identifies one adopted document. The set receipt closes only the correction intent.
 
-In `runtime.ts`, resolve the durable claim from the producer's ordered edits across the full lineage. The outer target is the R3 assessment. Locking only that path leaves every actual write unprotected. Claim the complete sorted path list in one existing repository guard under WorkItem exclusion. Only reconciliation of this exact intent may re-enter its durable claim. Preserve dependency order for the writes themselves. In Review use the existing artifact content query for each exact member base and the proposal's own complete text for its preview. No per-member write command.
+In `runtime.ts`, resolve the durable claim from the producer's ordered edits and registration across the full lineage. Claim all affected document, source and manifest paths in stable order under WorkItem exclusion. Only reconciliation of this exact intent may re-enter its durable claim. Publish changed documents in dependency order and the manifest last. Preview each document against its exact ArtifactRef and the manifest against the retained base. No per-member write command.
 
 ### Settlement → reassessment → continued chat
 

@@ -79,6 +79,7 @@ import { readCurrentOrderAuthorityCatalog, readCurrentOrderAuthoritySource } fro
 import {
   expandRepositoryPatterns,
   loadValidatedProjectManifest,
+  parseProjectManifestText,
   readProjectManifestSnapshot,
   resolveAuthoritySources,
   resolveConcernAuthoritySources,
@@ -174,8 +175,9 @@ export const inspectCurrentFileArtifact = async (
   authorityLayer: ArtifactRef["authorityLayer"],
   committedReads?: Map<string, Uint8Array | null>,
   baseline?: GitCommit,
+  override?: Uint8Array,
 ): Promise<ArtifactRef> => {
-  const bytes = readWorkingTreeFile(workItem.repositoryRoot, path);
+  const bytes = override ?? readWorkingTreeFile(workItem.repositoryRoot, path);
   const digest = sha256(bytes);
   const head = baseline ?? (await resolveHeadCommit(workItem.repositoryRoot));
   const committed = await readCommittedFileIfPresent(workItem.repositoryRoot, head, path, committedReads);
@@ -274,8 +276,9 @@ export const resolveCurrentStageAuthority = async (
   workItem: WorkItem,
   _stage: PreSignoffStage,
   catalog?: OrderAuthorityCatalog,
+  proposed?: ProjectManifest,
 ): Promise<readonly [ProjectManifest, ResolvedProjectAuthority]> => {
-  const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
+  const manifest = proposed ?? (await loadValidatedProjectManifest(workItem.repositoryRoot));
   if (manifest.projectId !== workItem.projectId) {
     throw new TypeError("WorkItem projectId no longer matches pontivus-order.toml");
   }
@@ -445,6 +448,12 @@ const applicableAuthorityPaths = async (
 
   const concernPaths = await resolveConcernAuthoritySources(workItem.repositoryRoot, manifest, workItem.concernIds);
   concernPaths.forEach((path) => applicablePaths.add(path));
+  // A missing registry entry cannot select its own declaration for review.
+  if (isDeliverySchema(workItem.schemaId) && (stage === "R2" || stage === "R3")) {
+    const own = workItemDocumentPath(manifest.workItems.root, workItem.id, stage);
+    for (const layer of authority.layers)
+      if (layer.layer === "p3") for (const path of layer.sources) if (path !== own) applicablePaths.add(path);
+  }
   // A declared project P1 instruction is mandatory provider material. An
   // undeclared instruction remains inadmissible; never infer P1 from filename.
   for (const layer of authority.layers) {
@@ -485,6 +494,7 @@ const applicableAuthorityPaths = async (
 
 export type StageContextResolution = Readonly<{
   changedMaterial?: readonly ArtifactRef[];
+  revalidateIds?: readonly ArtifactRefId[];
   context: ResolvedContext;
   staleStage: PreSignoffStage | null;
 }>;
@@ -868,12 +878,23 @@ const resolveStageContextStateWithMemo = async (
   repairBytes?: ReadonlyMap<ArtifactRefId, Uint8Array>,
   committedReads = new Map<string, Uint8Array | null>(),
   reviewing = false,
+  files?: ReadonlyMap<string, Uint8Array>,
 ): Promise<StageContextResolution> => {
   const validated = await revalidateWorkItemSource(runtime, workItem.id);
   workItem = validated.workItem;
   const source = validated.source;
-  const [manifest, authority] = await resolveCurrentStageAuthority(workItem, stage, catalog);
-  const currentProjectManifestSha256 = readProjectManifestSnapshot(workItem.repositoryRoot).sha256;
+  const manifestBytes = files?.get("pontivus-order.toml");
+  const [manifest, authority] = await resolveCurrentStageAuthority(
+    workItem,
+    stage,
+    catalog,
+    manifestBytes
+      ? parseProjectManifestText(new TextDecoder("utf-8", { fatal: true }).decode(manifestBytes))
+      : undefined,
+  );
+  const currentProjectManifestSha256 = manifestBytes
+    ? sha256(manifestBytes)
+    : readProjectManifestSnapshot(workItem.repositoryRoot).sha256;
   const priorOutputs: ArtifactRef[] = [];
   const upstreamConformance: StageUpstreamConformance[] = [];
   let changedMaterial: readonly ArtifactRef[] | undefined;
@@ -892,6 +913,7 @@ const resolveStageContextStateWithMemo = async (
         repairBytes,
         committedReads,
         reviewing,
+        files,
       ));
     if (cached === undefined) memo.set(priorStage, conformance);
     if (conformance.staleStage !== null) {
@@ -941,8 +963,21 @@ const resolveStageContextStateWithMemo = async (
     path: RepositoryPath,
     role: ArtifactRef["role"],
     authorityLayer: ArtifactRef["authorityLayer"],
-  ): Promise<ArtifactRef> =>
-    currentFileArtifact(runtime, workItem, path, role, authorityLayer, materializeArtifacts, committedReads, baseline);
+  ): Promise<ArtifactRef> => {
+    const overlay = files?.get(path);
+    return overlay
+      ? inspectCurrentFileArtifact(workItem, path, role, authorityLayer, committedReads, baseline, overlay)
+      : currentFileArtifact(
+          runtime,
+          workItem,
+          path,
+          role,
+          authorityLayer,
+          materializeArtifacts,
+          committedReads,
+          baseline,
+        );
+  };
   for (const entry of applicable.resolved) {
     artifacts.push(await resolveCurrentArtifact(entry.path, "GOVERNANCE", entry.authorityLayer));
   }
@@ -1012,6 +1047,7 @@ const resolveStageContextStateWithMemo = async (
       currentProjectManifestSha256,
     ),
     staleStage,
+    revalidateIds: [...memo.values()].flatMap((x) => x.revalidateIds ?? []),
     changedMaterial,
   };
 };
@@ -1049,7 +1085,20 @@ export const repairContexts = async (
   outputs: readonly ArtifactRef[],
   bases: ReadonlyMap<ArtifactRefId, Uint8Array>,
   retain: boolean,
+  registration?: import("../core/contracts").Registration,
 ) => {
+  const previous = new Map<string, Uint8Array>();
+  const proposed = new Map<string, Uint8Array>();
+  for (const e of edits) {
+    const base = bases.get(e.artifactRefId);
+    if (!base || sha256(base) !== e.baseSha256) throw new TypeError("changed repair base");
+    previous.set(e.targetPath, base);
+    proposed.set(e.targetPath, new TextEncoder().encode(e.content));
+  }
+  if (registration) {
+    previous.set("pontivus-order.toml", new TextEncoder().encode(registration.baseContent));
+    proposed.set("pontivus-order.toml", new TextEncoder().encode(registration.content));
+  }
   const catalog = await readCurrentOrderAuthorityCatalog();
   const original = await resolveStageContextStateWithMemo(
     runtime,
@@ -1063,6 +1112,7 @@ export const repairContexts = async (
     bases,
     undefined,
     true,
+    previous,
   );
   if (original.staleStage || original.context.contextHash !== run.contextHash)
     throw new TypeError("reviewed authority changed");
@@ -1082,7 +1132,7 @@ export const repairContexts = async (
         edit.artifactRefId !== prior.id ||
         edit.baseSha256 !== prior.sha256 ||
         edit.targetPath !== prior.repositoryPath ||
-        output.sha256 === prior.sha256
+        (output.sha256 === prior.sha256) !== !!edit.revalidate
       )
         throw new TypeError("reviewed base changed");
       if (owner !== "R2") validateStageDocumentStructure(item.schemaId, owner, edit.content);
@@ -1098,6 +1148,9 @@ export const repairContexts = async (
       output,
       retain && !!edit,
       bytes,
+      undefined,
+      false,
+      proposed,
     );
     if (state.staleStage) throw staleAuthorityFailure(state.staleStage, "stale findings material");
     if (!edit) {
@@ -1243,6 +1296,7 @@ const resolveStageConformanceStateWithMemo = async (
   repairBytes?: ReadonlyMap<ArtifactRefId, Uint8Array>,
   committedReads = new Map<string, Uint8Array | null>(),
   reviewing = false,
+  files?: ReadonlyMap<string, Uint8Array>,
 ): Promise<StageConformanceResolution> => {
   const repair = repairCompletionForOwner(runtime, workItem, stage, repairBytes);
   const document = reviewing ? publishedDocument(runtime, workItem, stage, "REVIEW_PRIOR_SOURCE", repairBytes) : null;
@@ -1260,6 +1314,8 @@ const resolveStageConformanceStateWithMemo = async (
       false,
       repairBytes,
       committedReads,
+      false,
+      files,
     );
     if (state.staleStage !== null) return { ...state, outputs: [] };
     if (document) return { context: state.context, outputs: [document], staleStage: null };
@@ -1277,8 +1333,18 @@ const resolveStageConformanceStateWithMemo = async (
           (ref) =>
             lifecycleRoleOrder.some((role) => role === ref.role) && !stored.some((member) => member.id === ref.id),
         )
-      )
+      ) {
+        // A fresh review may inspect the retained document, never inherit
+        // its stale conformance for sign-off or another workflow step.
+        if (reviewing && workItem.stage === "R3")
+          return {
+            context: state.context,
+            outputs: [humanArtifact],
+            staleStage: null,
+            revalidateIds: [humanArtifact.id],
+          };
         return { context: state.context, outputs: [], staleStage: stage, changedMaterial };
+      }
       for (const ref of stored) if (ref.orderSource) readRetainedOrderAuthority(runtime.stateRoot, ref);
       return {
         context: state.context,

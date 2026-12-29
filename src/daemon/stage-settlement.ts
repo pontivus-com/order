@@ -11,7 +11,7 @@ import {
   type RunEventId,
   type RunEventPayload,
   type ReadinessRepairCommand,
-  type ReadinessEdit,
+  type ArtifactProposalCreatedContent,
   type WorkItem,
   type Sha256,
   ReadinessRepairCommandSchema,
@@ -22,7 +22,11 @@ import {
   WorkItemDecisionSchema,
   type WorkItemId,
 } from "../core/contracts.ts";
-import { isDeterministicTaskBlockFailure, parseSignedTaskBlockFromPlan } from "../core/execution.ts";
+import {
+  requireRequirementCoverage,
+  isDeterministicTaskBlockFailure,
+  parseSignedTaskBlockFromPlan,
+} from "../core/execution.ts";
 import { evaluateStageConformance, isPreSignoffStage, type PreSignoffStage } from "../core/governance.ts";
 import { stageRank, transitionWorkItem } from "../core/lifecycle.ts";
 import {
@@ -61,6 +65,7 @@ import {
   updateWorkItemLifecycle,
   withTransaction,
 } from "../shell/sqlite.ts";
+import { checkRegistration, publicationPaths, registrationIntent, manifestPath } from "./registration.ts";
 import { approvalClosure, validateTaskDefinitions } from "./approval-authority.ts";
 import {
   currentLifecycleArtifacts,
@@ -561,18 +566,29 @@ export const validateReadinessEdits = async (
   runtime: CoordinatorRuntime,
   item: WorkItem,
   run: Run,
-  edits: readonly ReadinessEdit[],
+  proposal: ArtifactProposalCreatedContent,
 ) => {
+  const edits = proposal.assessment!.edits;
+  const [, authority] = await resolveCurrentStageAuthority(item, "R3");
+  const manifest = checkRegistration(item, proposal, authority);
   const bases = new Map(edits.map((e) => [e.artifactRefId, readWorkingTreeFile(item.repositoryRoot, e.targetPath)]));
   const outputs = editArtifacts(item, edits);
-  const { contexts, plan } = await repairContexts(runtime, item, run, edits, outputs, bases, false);
-  const manifest = await loadValidatedProjectManifest(item.repositoryRoot);
+  const { contexts, plan } = await repairContexts(
+    runtime,
+    item,
+    run,
+    edits,
+    outputs,
+    bases,
+    false,
+    proposal.registration,
+  );
   const planEdit = edits.find((e) => e.owner === "PLAN");
   const planBytes = planEdit
     ? new TextEncoder().encode(planEdit.content)
     : readWorkingTreeFile(item.repositoryRoot, plan.repositoryPath);
   if (sha256(planBytes) !== plan.sha256) throw new TypeError("plan changed during review");
-  await validateTaskDefinitions(item, manifest, [...contexts.get(plan.id)!.artifacts, plan], planBytes);
+  await validateTaskDefinitions(item, manifest, [...contexts.get(plan.id)!.artifacts, plan], planBytes, edits);
 };
 
 export const submitReadinessRepair = (
@@ -595,7 +611,7 @@ export const submitReadinessRepair = (
     return withRepositoryMutation(
       runtime,
       item.repositoryRoot,
-      edits.map((e) => e.targetPath).sort(),
+      publicationPaths(p),
       async () => {
         const run = getRun(runtime, command.expectedRunId);
         if (run.workItemId !== item.id || run.stage !== "R3") throw new TypeError("foreign review");
@@ -637,19 +653,31 @@ export const submitReadinessRepair = (
         check();
         const inspect = () =>
           edits.map((e) => {
-            const proof = verifyProposalContentAdoption(item.repositoryRoot, e.targetPath, e.baseSha256, e.content);
+            const proof = verifyProposalContentAdoption(
+              item.repositoryRoot,
+              e.targetPath,
+              e.baseSha256,
+              e.content,
+              e.revalidate,
+            );
             if (!proof.baseGitMode) throw new TypeError("missing upstream base");
             return { owner: e.owner, baseGitMode: proof.baseGitMode, postimageSha256: proof.postimageSha256 };
           });
         const members = inspect();
-        await validateReadinessEdits(runtime, item, run, edits);
+        const registration = registrationIntent(item, p.registration);
+        await validateReadinessEdits(runtime, item, run, p);
         check();
         await stopActiveProvider(runtime, run.id);
         const recorded = withTransaction(runtime.database, () => {
           check();
-          if (canonicalJson(inspect()) !== canonicalJson(members) || runtime.activeProviders.has(run.id))
+          if (
+            canonicalJson(registration) !== canonicalJson(registrationIntent(item, p.registration)) ||
+            canonicalJson(inspect()) !== canonicalJson(members) ||
+            runtime.activeProviders.has(run.id)
+          )
             throw new TypeError("member changed before consent");
           const id = newRunEventId();
+          if (p.registration) requireProposalIntentStagingAbsent(item.repositoryRoot, manifestPath, id);
           for (const e of edits) requireProposalIntentStagingAbsent(item.repositoryRoot, e.targetPath, id);
           const consent = appendRunEvent(runtime, run.id, payload);
           return appendRunEvent(
@@ -660,6 +688,7 @@ export const submitReadinessRepair = (
               proposalEventId: proposal.id,
               consentEventId: consent.id,
               stageDecisionEventId: null,
+              ...registration,
               members,
             },
             id,
@@ -823,9 +852,46 @@ export const submitStageDecisionUnlocked = async (
           )
         : reviewedPostimage;
     if (bytes === null) throw new TypeError("reviewed R2 postimage is missing");
-    requireCurrentR2Material(workItem.schemaId, bytes, authority);
+    if (!reviewedProposal?.registration) {
+      const content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      checkRegistration(workItem, { role: "R2", content }, authority);
+    }
+    const selected = reviewedProposal?.registration
+      ? (
+          await resolveCurrentStageAuthority(
+            workItem,
+            "R2",
+            undefined,
+            checkRegistration(workItem, reviewedProposal, authority),
+          )
+        )[1]
+      : authority;
+    requireCurrentR2Material(workItem.schemaId, bytes, selected);
     acceptedR2ProjectSha = manifestSha256;
     acceptedR2AuthorityProof = proof;
+  }
+  if (accepted && isDeliverySchema(workItem.schemaId) && (stage === "DESIGN" || stage === "PLAN")) {
+    const read = (owner: "R2" | "DESIGN" | "PLAN") => {
+      const output = currentLifecycleOutput(workItem.id, owner, currentArtifacts);
+      if (!output) throw new TypeError("missing " + owner + " coverage input");
+      const bytes = readWorkingTreeFile(workItem.repositoryRoot, output.repositoryPath);
+      if (sha256(bytes) !== output.sha256) throw new TypeError("changed " + owner + " coverage input");
+      return bytes;
+    };
+    const content = reviewedPostimage ?? read(stage);
+    if (stage === "DESIGN") {
+      const decode = new TextDecoder("utf-8", { fatal: true });
+      requireRequirementCoverage(workItem.schemaId, decode.decode(read("R2")), decode.decode(content));
+    } else {
+      const context = await resolveStageContextState(runtime, workItem, "PLAN", false, null);
+      if (context.staleStage) throw new TypeError("stale PLAN inputs");
+      await validateTaskDefinitions(
+        workItem,
+        await loadValidatedProjectManifest(workItem.repositoryRoot),
+        context.context.artifacts,
+        content,
+      );
+    }
   }
   const input = stageDecisionInputForCurrent(
     workItem,
@@ -892,7 +958,7 @@ export const submitStageDecisionUnlocked = async (
       requireRepositoryMutationAvailable(
         runtime,
         workItem.repositoryRoot,
-        [reviewedProposal.targetPath],
+        publicationPaths(reviewedProposal),
         accepted?.target.tag === "PROPOSAL" ? accepted.target.proposalEventId : undefined,
       );
     }

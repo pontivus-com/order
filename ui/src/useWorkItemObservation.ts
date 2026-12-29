@@ -128,7 +128,7 @@ export const useWorkItemCoreObservation = (workItem: WorkItem, selectedStep: Wor
   };
 };
 
-const reviewedDigest = async (bytes: Uint8Array) => {
+export const reviewedDigest = async (bytes: Uint8Array) => {
   const hash = await crypto.subtle.digest("SHA-256", bytes.slice());
   return Sha256Schema.parse(
     `sha256:${[...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`,
@@ -164,7 +164,8 @@ export const useReadinessRevision = (
     })),
   });
   const current =
-    edits.length > 0 &&
+    !proposal?.registrationRequest &&
+    (edits.length > 0 || proposal?.registration !== undefined) &&
     edits.every((edit, index) => {
       const member = currentLifecycleOutput(workItemId, edit.owner, currentArtifacts);
       return (

@@ -12,7 +12,8 @@ import {
   type StageCompletion,
   type WorkItem,
 } from "../core/contracts.ts";
-import type { PreSignoffStage } from "../core/governance.ts";
+import { readArtifactBytes } from "../shell/authority-bytes.ts";
+import { unregisteredRequirements, type PreSignoffStage } from "../core/governance.ts";
 import {
   prospectiveR1CompletionsForSchema,
   stageTemplateForSchema,
@@ -39,6 +40,24 @@ export const stagePrompt = async (
   draftHeadEventId: RunEventId | null = null,
 ): Promise<string> => {
   const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
+  const unbound = [];
+  if (isDeliverySchema(workItem.schemaId) && (stage === "R2" || stage === "R3")) {
+    for (const artifact of context.artifacts) {
+      if (
+        artifact.authorityLayer !== "P3" ||
+        artifact.orderSource ||
+        !artifact.repositoryPath.endsWith("/requirements.md")
+      )
+        continue;
+      const bytes = await readArtifactBytes(stateRoot, workItem.repositoryRoot, artifact);
+      const keys = unregisteredRequirements(
+        context.authority,
+        artifact.repositoryPath,
+        new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+      );
+      if (keys.length) unbound.push({ source: artifact.repositoryPath, sourceSha256: artifact.sha256, keys });
+    }
+  }
   const expectedOutputPath = workItemDocumentPath(manifest.workItems.root, workItem.id, stage);
   // Current output material can be unchanged from an earlier adoption.
   // Render exact bound bytes as well as changed drafts; IDs alone cannot
@@ -73,6 +92,16 @@ export const stagePrompt = async (
       "Only each precedence list is semantic same-layer precedence; remaining source ordering is deterministic processing order only.",
       canonicalJson(context.authority),
     ].join("\n"),
+    isDeliverySchema(workItem.schemaId) && (stage === "R2" || stage === "R3")
+      ? "Compare the request and the actual selected P3 sources against R2 independently of [refs]. Include one structured REFERENCE or DELTA row per applicable owner. Do not promote private LOCAL rows, unrelated obligations or prose aliases. For a missing project binding, state the exact declaration, key, path and reuse rationale in the review and supply registrationRequest: [{key,source,sourceSha256}] on the lifecycle proposal using the exact resulting selected P3 source hash. Never supply TOML, registration or revalidation edits."
+      : "",
+    isDeliverySchema(workItem.schemaId) && ["DESIGN", "PLAN", "R3"].includes(stage)
+      ? "Trace each applicable R2 owner by its own key in the DESIGN authority header and responsible PLAN tasks. Require acceptanceRefs and criterionProofs for obligations and authorityRefs for authority-only references. Explain what each gate or independent observer actually measures. Require decisions due before autonomous delivery now, execution observations at execution. Do not turn a document review into infrastructure execution."
+      : "",
+    unbound.length
+      ? "Review these unbound ledger declarations individually for applicability. A missing binding alone is not a finding. Include applicable omissions even when the consuming ledger omits them. " +
+        canonicalJson(unbound)
+      : "",
     stage === "R1" || stage === "R2" ? `Canonical WorkItem source Markdown:\n${context.source.markdown}` : "",
     `Canonical stage template:\n${stageTemplateForSchema(workItem.schemaId, stage) ?? "(no later stage is authorized for this WorkItem schema)"}`,
     stage === "R3"
@@ -168,9 +197,9 @@ export const stageDecisionText: Record<PreSignoffStage, string> = {
   PLAN: "Define the exact minimum repository transition. Prove every task traces to resolved requirement/design authority; do not invent requirements or architecture.",
   R3: [
     "Independently review the full current package. Use ordinary Markdown prose. Answer explanations in chat. Never emit completion or outcome.",
-    "First check whether the admitted edit bases can resolve every finding. If any requires a project configuration change, missing evidence or an external decision, emit HUMAN_INPUT_REQUESTED with the exact prerequisites and an AGENT_MESSAGE_FINAL listing all findings. Omit ARTIFACT_PROPOSAL_CREATED entirely. Never offer placeholder edits that only record a gap or defer work.",
+    "First check whether the admitted edit bases can resolve every finding. If any requires configuration beyond those reviewed [refs] additions, evidence due now or an outstanding external decision, emit HUMAN_INPUT_REQUESTED with the exact prerequisites and an AGENT_MESSAGE_FINAL listing all findings. Omit ARTIFACT_PROPOSAL_CREATED entirely. Never offer placeholder edits that only record a gap or defer work.",
     "Only for a complete assessment emit one OPEN R3 proposal plus a final message. Include the entire review in content. Put every finding and proposed correction under ## Findings immediately after the verdict. Keep supporting evidence separate.",
-    "FINDINGS requires nonempty assessment.edits with full replacement content for every affected editBases tuple, once per document in R1, R2, DESIGN, PLAN order. Remove superseded edits.",
+    "FINDINGS requires assessment.edits (empty only for registration alone) with full replacement content for every affected editBases tuple, once per document in R1, R2, DESIGN, PLAN order. Remove superseded edits.",
     `Only at zero findings use CLEAR, edits: [] and Findings text: ${clearFindingsText}`,
   ].join("\n"),
 };

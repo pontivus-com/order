@@ -2,7 +2,7 @@
 
 [Solution design](solution-design.md) · [Requirements](requirements.md) · [Original implementation plan](implementation-plan.md) · Order baseline `b2e7072f`
 
-**Proposed extension to CR4 and CR5.** Given the same approved inputs and resulting documents, ordinary publication and Readiness correction must produce equivalent active requirement bindings, dependencies, task coverage and proof obligations. Each path retains its own consent and history. The original design remains in force outside the changes below.
+**CR4 and CR5.** Given the same approved inputs and resulting documents, ordinary publication and Readiness correction must produce equivalent active requirement bindings, dependencies, task coverage and proof obligations. Each path retains its own consent and history. The original design remains in force outside the changes below.
 
 ## Requirement-to-solution map
 
@@ -18,13 +18,13 @@
 
 AWB commit `904c693bf` bound 13 keys to a WorkItem Requirements document selected as project P3. Commit `101622bdc` added seven LOCAL rows to that source without adding bindings. The consuming WorkItem used prose to group them under existing references. Its eighth Readiness attempt persisted all four document outputs, dependencies and conformance records. The missing bindings predated that repair.
 
-GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION governs requirement ownership. A LOCAL row belongs to its WorkItem. Selecting the file as a project source does not confer project authority on every row. GW-DOC-CANONICAL-CONTRACTS §§11.2 and 37.2 currently exclude manifest edits from this action. **A1 must change the owning rules first.** This addendum grants no authority to write a manifest, operate infrastructure or change a signed package.
+GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION governs requirement ownership. GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY governs review. GW-DOC-CANONICAL-CONTRACTS §§10–12 and 37.2 govern the registration exception. This design grants no operational authority.
 
 ## Existing capability/reuse, behavior to replace, and necessary new concepts
 
 Reuse the R2 disposition ledger, manifest `[refs]`, stage authority declarations, PLAN task block, criterion proofs and proposal publication. Today the resolver checks supplied keys and the proof validator checks supplied criteria. Neither can identify a requirement omitted from both lists. Replace reliance on those checks alone with an independent applicability review followed by exact checks on the selected keys.
 
-The only additional proposal material is an optional, reviewed set of **missing key-to-source bindings** with the manifest base hash, source hashes and resulting manifest hash. Use the existing proposal, intent and receipt. The manifest remains the single project registry. No second requirements database, background synchronizer, compatibility reader or new workflow stage.
+Use the existing proposal, intent and receipt. Order prepares the reviewed manifest diff from requested additions and marks dependencies requiring revalidation. The manifest remains the single project registry. No second requirements database, background synchronizer, compatibility reader or new workflow stage.
 
 ## Technical requirements/architecture
 
@@ -61,7 +61,7 @@ Show the exact manifest diff beside the affected documents before ordinary accep
 
 Validate current bases against the original review, then resolve the proposed manifest and all resulting documents together in R1 → R2 → DESIGN → PLAN order. Reuse the same resolution for preview, guarded acceptance and settlement. A binding-only correction has a real manifest change and no document writes. It cannot be classified as CLEAR.
 
-For each unchanged document keep the original output when its dependency closure is identical. When the closure changes, validate the same bytes against the new inputs. If valid, record a fresh ArtifactRef with its own edges and receipt-bound conformance, retaining the original artifact and proof. Distinguish this revalidation from a file write in the preview and receipt. If invalid, require a revised set before any write. This replaces the unconditional demand for a content edit on a changed repair context in `repairContexts`.
+In `repairContexts` compare the prior and resulting closure for each unchanged document. Use GW-DOC-CANONICAL-CONTRACTS §§11.2 and 12 to distinguish reuse, revalidation and a required correction. Surface the result in the preview and receipt.
 
 Guard the manifest, affected source paths and documents in stable order. Recheck all hashes under the guards. Include the manifest change in the existing durable intent and exclude competing writes and approval against pending material across WorkItems. Publish changed documents in dependency order, then the manifest. Keep the set pending until every member is verified. Re-resolve from disk, persist exact snapshots before their dependency edges and settle once with the existing receipt and conformance mechanism. Invalidate affected prior proof under the existing currentness rules, including for other consumers. Never rewrite another WorkItem or transfer previous approval.
 
