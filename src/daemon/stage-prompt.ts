@@ -62,7 +62,14 @@ export const stagePrompt = async (
       if (artifact.authorityLayer === "P3" && !artifact.orderSource)
         sources.set(artifact.repositoryPath, { content: await read(artifact), sha256: artifact.sha256 });
     }
-    const result = requirementGaps(workItem.schemaId, stage, r2 ? await read(r2) : undefined, sources, manifest.refs);
+    const result = requirementGaps(
+      workItem.schemaId,
+      stage,
+      workItemDocumentPath(manifest.workItems.root, workItem.id, "R2"),
+      r2 ? await read(r2) : undefined,
+      sources,
+      manifest.refs,
+    );
     comparison = [
       "Review selected P3 declarations for applicability independently of [refs] and R2. Correct a malformed ledger first. Candidates are not findings. Ignore generic headings, unrelated obligations and private LOCAL rows.",
       canonicalJson(result),

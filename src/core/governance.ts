@@ -389,6 +389,7 @@ const isRegistrationKey = (key: string) => key.length > 0 && !/\s/.test(key) && 
 export const requirementGaps = (
   schemaId: WorkItem["schemaId"],
   stage: "R2" | "R3",
+  requirementsPath: RepositoryPath,
   requirements: string | undefined,
   sources: ReadonlyMap<RepositoryPath, { content: string; sha256: Sha256 }>,
   refs: ProjectManifest["refs"],
@@ -420,10 +421,13 @@ export const requirementGaps = (
     const candidates = [];
     for (const [key, count] of keys) {
       const owner = Object.hasOwn(refs, key) ? refs[key] : undefined;
-      if (owner === source && owners.has(key) && count === 1) continue;
+      // A publishing ledger already contains the declaration. Only a
+      // consuming ledger needs a separate REFERENCE or DELTA for that key.
+      const missingRow = source !== requirementsPath && !owners.has(key);
+      if (owner === source && !missingRow && count === 1) continue;
       candidates.push({
         key,
-        missingRow: !owners.has(key),
+        missingRow,
         missingBinding: owner === undefined,
         ...(owner && owner !== source ? { boundElsewhere: owner } : {}),
         ...(count > 1 ? { duplicate: true } : {}),
