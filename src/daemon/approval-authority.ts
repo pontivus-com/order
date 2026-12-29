@@ -66,6 +66,7 @@ import {
   deduplicateArtifacts,
   deduplicateArtifactsPreservingOrder,
   type ExpandedAuthoritySources,
+  materialIdentity,
   type PreSignoffStage,
   projectAuthorityForSources,
   projectAuthorityLayers,
@@ -483,29 +484,32 @@ const expandLifecycleMaterialDependencies = (
   runtime: CoordinatorRuntime,
   artifacts: readonly ArtifactRef[],
   currentProjectManifestSha256?: Sha256,
-  preferredArtifactIds?: ReadonlySet<ArtifactRefId>,
-): readonly ArtifactRef[] =>
-  deduplicateArtifacts(
-    [
-      ...artifacts,
-      ...artifacts
-        .filter(
-          (artifact) =>
-            artifact.role === "R1" ||
-            artifact.role === "R2" ||
-            artifact.role === "DESIGN" ||
-            artifact.role === "PLAN" ||
-            artifact.role === "R3",
-        )
-        .flatMap((artifact) => dependencyClosure(runtime, artifact.id).map((id) => getArtifact(runtime, id)))
-        // R3 resolves the complete current gate and operation patterns. A
-        // historical dependency edge cannot restore deleted verification
-        // material or override its freshly observed digest.
-        .filter((artifact) => artifact.role !== "VERIFICATION_MATERIAL"),
-    ],
+  reviewedRoot?: ArtifactRefId,
+): readonly ArtifactRef[] => {
+  // Resolve each side against its own direct selection. Older upstream
+  // snapshots must not replace a selected ref, even when their bytes match.
+  const selected = new Set(artifacts.map(materialIdentity));
+  const roots =
+    reviewedRoot === undefined
+      ? artifacts
+          .filter(({ role }) => role === "R1" || role === "R2" || role === "DESIGN" || role === "PLAN" || role === "R3")
+          .map(({ id }) => id)
+      : [reviewedRoot];
+  const inherited = roots
+    .flatMap((root) => dependencyClosure(runtime, root).map((id) => getArtifact(runtime, id)))
+    .filter((ref) => {
+      if (ref.workItemId !== artifacts[0]?.workItemId)
+        throw new Error("foreign WorkItem dependency in Approval material");
+      // Only the live R3 resolves current gate patterns, including deletions.
+      if (reviewedRoot === undefined && ref.role === "VERIFICATION_MATERIAL") return false;
+      return !selected.has(materialIdentity(ref));
+    });
+  return deduplicateArtifacts(
+    [...artifacts, ...inherited],
     currentProjectManifestSha256,
-    preferredArtifactIds,
+    new Set(artifacts.map((ref) => ref.id)),
   );
+};
 export const approvalClosure = (
   runtime: CoordinatorRuntime,
   approval: Approval,
@@ -930,9 +934,7 @@ const currentApprovalMaterialSet = async (
   // sign-off, prefer the live R3 selection over those historical edges.
   // Approval freshness compares this projection against the signed bytes.
   const selected = currentState.context.artifacts;
-  const current = [
-    ...expandLifecycleMaterialDependencies(runtime, selected, undefined, new Set(selected.map((ref) => ref.id))),
-  ];
+  const current = [...expandLifecycleMaterialDependencies(runtime, selected)];
 
   for (const artifact of signed) {
     if (
@@ -1372,46 +1374,34 @@ export const computeSignoffPackage = async (
   };
   const committedManifest = await committedIfPresent("pontivus-order.toml");
   const currentProjectManifestSha256 = committedManifest === null ? undefined : sha256(committedManifest);
-  const committedArtifactIds = new Set<ArtifactRefId>();
   let workItemDocumentationUncommitted = false;
   let otherRequiredMaterialUncommitted =
     currentProjectManifestSha256 === undefined ||
     currentProjectManifestSha256 !== sha256(readWorkingTreeFile(workItem.repositoryRoot, "pontivus-order.toml"));
   let documentation: readonly RepositoryPath[] | undefined;
   for (const artifact of [...currentR3.context.artifacts, r3Root]) {
-    if (artifact.orderSource !== undefined) {
-      committedArtifactIds.add(artifact.id);
-      continue;
-    }
+    if (artifact.orderSource !== undefined) continue;
     const bytes = await committedIfPresent(artifact.repositoryPath);
-    if (bytes !== null && sha256(bytes) === artifact.sha256) {
-      committedArtifactIds.add(artifact.id);
-      continue;
-    }
+    if (bytes !== null && sha256(bytes) === artifact.sha256) continue;
     documentation ??= (await governedDocumentationPaths(runtime, workItemId)).paths;
     if (documentation.includes(artifact.repositoryPath)) workItemDocumentationUncommitted = true;
     else otherRequiredMaterialUncommitted = true;
   }
   const reviewedId = reviewedR3MaterialRoot(runtime, r3Root);
-  const currentMaterial = [
-    r3Root,
-    ...expandLifecycleMaterialDependencies(
-      runtime,
-      deduplicateArtifacts(currentR3.context.artifacts, currentProjectManifestSha256, committedArtifactIds),
-      currentProjectManifestSha256,
-      committedArtifactIds,
-    ),
-  ];
-  const preferredArtifactIds = new Set([...currentMaterial.map((artifact) => artifact.id), ...committedArtifactIds]);
-  const conformedClosure = deduplicateArtifacts(
-    [r3Root, ...dependencyClosure(runtime, reviewedId).map((id) => getArtifact(runtime, id))],
-    currentProjectManifestSha256,
-    preferredArtifactIds,
-  );
   // Expansion through an ordinary upstream owner can add dependencies
   // after Advance. Compare the direct review separately from its closure.
   const reviewed = loadArtifactDependencyEdgesForOwners(runtime.database, [reviewedId]).map(([, id]) =>
     getArtifact(runtime, id),
+  );
+  const currentMaterial = [
+    r3Root,
+    ...expandLifecycleMaterialDependencies(runtime, currentR3.context.artifacts, currentProjectManifestSha256),
+  ];
+  const conformedClosure = expandLifecycleMaterialDependencies(
+    runtime,
+    [r3Root, ...reviewed],
+    currentProjectManifestSha256,
+    reviewedId,
   );
   const changes = [
     ...changedApprovalMaterial(reviewed, currentR3.context.artifacts),
