@@ -173,14 +173,22 @@ export const readCommittedFileIfPresent = async (
   repositoryRoot: string,
   commit: GitCommit,
   path: RepositoryPath,
+  observations?: Map<string, Uint8Array | null>,
 ): Promise<Uint8Array | null> => {
   const canonicalCommit = GitCommitSchema.parse(commit);
   const canonicalPath = RepositoryPathSchema.parse(path);
+  // The caller owns one resolution. Only completed immutable observations are reusable.
+  const key = JSON.stringify([repositoryRoot, canonicalCommit, canonicalPath]);
+  const prior = observations?.get(key);
+  if (prior !== undefined) return prior;
   await verifyCommit(repositoryRoot, canonicalCommit);
   const entry = await runGit(repositoryRoot, ["ls-tree", "-z", "--full-tree", canonicalCommit, "--", canonicalPath]);
-  if (entry.byteLength === 0) return null;
-  const objectId = parseLsTree(entry, canonicalPath);
-  return runGit(repositoryRoot, ["cat-file", "blob", objectId]);
+  const bytes =
+    entry.byteLength === 0
+      ? null
+      : await runGit(repositoryRoot, ["cat-file", "blob", parseLsTree(entry, canonicalPath)]);
+  observations?.set(key, bytes);
+  return bytes;
 };
 
 export const readCommittedFile = async (

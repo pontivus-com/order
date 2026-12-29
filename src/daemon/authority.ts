@@ -171,11 +171,13 @@ export const inspectCurrentFileArtifact = async (
   path: RepositoryPath,
   role: ArtifactRef["role"],
   authorityLayer: ArtifactRef["authorityLayer"],
+  committedReads?: Map<string, Uint8Array | null>,
+  baseline?: GitCommit,
 ): Promise<ArtifactRef> => {
   const bytes = readWorkingTreeFile(workItem.repositoryRoot, path);
   const digest = sha256(bytes);
-  const head = await resolveHeadCommit(workItem.repositoryRoot);
-  const committed = await readCommittedFileIfPresent(workItem.repositoryRoot, head, path);
+  const head = baseline ?? (await resolveHeadCommit(workItem.repositoryRoot));
+  const committed = await readCommittedFileIfPresent(workItem.repositoryRoot, head, path, committedReads);
   const gitCommit: GitCommit | null = committed !== null && byteEqual(bytes, committed) ? head : null;
   return ArtifactRefSchema.parse({
     id: newArtifactRefId(),
@@ -195,8 +197,10 @@ export const currentFileArtifact = async (
   role: ArtifactRef["role"],
   authorityLayer: ArtifactRef["authorityLayer"],
   materialize = true,
+  committedReads?: Map<string, Uint8Array | null>,
+  baseline?: GitCommit,
 ): Promise<ArtifactRef> => {
-  const inspected = await inspectCurrentFileArtifact(workItem, path, role, authorityLayer);
+  const inspected = await inspectCurrentFileArtifact(workItem, path, role, authorityLayer, committedReads, baseline);
   const { id: _, ...snapshot } = inspected;
   const existing =
     role === "R3" && inspected.gitCommit === null
@@ -857,18 +861,13 @@ const resolveStageContextStateWithMemo = async (
   producingOutput?: ArtifactRef | null,
   retainRepairSources = false,
   repairBytes?: ReadonlyMap<ArtifactRefId, Uint8Array>,
+  committedReads = new Map<string, Uint8Array | null>(),
 ): Promise<StageContextResolution> => {
   const validated = await revalidateWorkItemSource(runtime, workItem.id);
   workItem = validated.workItem;
   const source = validated.source;
   const [manifest, authority] = await resolveCurrentStageAuthority(workItem, stage, catalog);
   const currentProjectManifestSha256 = readProjectManifestSnapshot(workItem.repositoryRoot).sha256;
-  const resolveCurrentArtifact = (
-    path: RepositoryPath,
-    role: ArtifactRef["role"],
-    authorityLayer: ArtifactRef["authorityLayer"],
-  ): Promise<ArtifactRef> => currentFileArtifact(runtime, workItem, path, role, authorityLayer, materializeArtifacts);
-
   const priorOutputs: ArtifactRef[] = [];
   const upstreamConformance: StageUpstreamConformance[] = [];
   let staleStage: PreSignoffStage | null = null;
@@ -884,6 +883,7 @@ const resolveStageContextStateWithMemo = async (
         memo,
         catalog,
         repairBytes,
+        committedReads,
       ));
     if (cached === undefined) memo.set(priorStage, conformance);
     if (conformance.staleStage !== null) {
@@ -929,6 +929,13 @@ const resolveStageContextStateWithMemo = async (
     authority,
     applicable.resolved.map((entry) => entry.path),
   );
+  const baseline = await resolveHeadCommit(workItem.repositoryRoot);
+  const resolveCurrentArtifact = (
+    path: RepositoryPath,
+    role: ArtifactRef["role"],
+    authorityLayer: ArtifactRef["authorityLayer"],
+  ): Promise<ArtifactRef> =>
+    currentFileArtifact(runtime, workItem, path, role, authorityLayer, materializeArtifacts, committedReads, baseline);
   for (const entry of applicable.resolved) {
     artifacts.push(await resolveCurrentArtifact(entry.path, "GOVERNANCE", entry.authorityLayer));
   }
@@ -954,9 +961,9 @@ const resolveStageContextStateWithMemo = async (
       gitCommit: catalog.gitCommit,
       orderSource: applicableOrderSource(entry, authority.inheritedDefaultRuleIds),
     });
-    verifyOrderAuthorityBytes(artifact, bytes);
     if (materializeArtifacts || retainRepairSources)
       retainOrderAuthority(runtime.stateRoot, runtime.config.repositoryRoots, artifact, bytes);
+    else verifyOrderAuthorityBytes(artifact, bytes);
     if (materializeArtifacts) {
       const { id: _, ...snapshot } = artifact;
       const existing = findArtifactSnapshot(runtime.database, snapshot);
@@ -984,6 +991,8 @@ const resolveStageContextStateWithMemo = async (
     for (const path of paths) artifacts.push(await resolveCurrentArtifact(path, "VERIFICATION_MATERIAL", null));
   }
 
+  if ((await resolveHeadCommit(workItem.repositoryRoot)) !== baseline)
+    throw new TypeError("repository HEAD changed during stage material observation");
   artifacts.push(...priorOutputs);
   return {
     context: resolvedContext(
@@ -1171,6 +1180,7 @@ const resolveStageConformanceStateWithMemo = async (
   memo: Map<PreSignoffStage, StageConformanceResolution>,
   catalog: OrderAuthorityCatalog,
   repairBytes?: ReadonlyMap<ArtifactRefId, Uint8Array>,
+  committedReads = new Map<string, Uint8Array | null>(),
 ): Promise<StageConformanceResolution> => {
   const repair = repairCompletionForOwner(runtime, workItem, stage, repairBytes);
   const humanArtifact = repair?.artifact ?? humanAcceptedStageArtifact(runtime, workItem, stage, repairBytes);
@@ -1185,6 +1195,7 @@ const resolveStageConformanceStateWithMemo = async (
       humanArtifact,
       false,
       repairBytes,
+      committedReads,
     );
     if (state.staleStage !== null) return { context: state.context, outputs: [], staleStage: state.staleStage };
     if (repair !== null) {
@@ -1305,6 +1316,7 @@ const resolveStageConformanceStateWithMemo = async (
       exactOutput,
       false,
       repairBytes,
+      committedReads,
     );
   } catch (error) {
     if (exactOutput === null || !(error instanceof Error && "rejectedDeclaration" in error)) throw error;
@@ -1320,6 +1332,7 @@ const resolveStageConformanceStateWithMemo = async (
       null,
       false,
       repairBytes,
+      committedReads,
     );
     return {
       context: withoutOutput.context,

@@ -1362,15 +1362,9 @@ export const computeSignoffPackage = async (
   }
   const baselineCommit = await resolveHeadCommit(workItem.repositoryRoot);
   const manifest = await loadValidatedProjectManifest(workItem.repositoryRoot);
-  // A Git blob is immutable at one HEAD: reuse one verified observation within this command.
-  const committedReads = new Map<RepositoryPath, Promise<Uint8Array | null>>();
-  const committedIfPresent = (path: RepositoryPath): Promise<Uint8Array | null> => {
-    const current = committedReads.get(path);
-    if (current !== undefined) return current;
-    const read = readCommittedFileIfPresent(workItem.repositoryRoot, baselineCommit, path);
-    committedReads.set(path, read);
-    return read;
-  };
+  const committedReads = new Map<string, Uint8Array | null>();
+  const committedIfPresent = (path: RepositoryPath) =>
+    readCommittedFileIfPresent(workItem.repositoryRoot, baselineCommit, path, committedReads);
   const committedBytes = async (path: RepositoryPath): Promise<Uint8Array> => {
     const bytes = await committedIfPresent(path);
     if (bytes === null) throw new TypeError("committed path must resolve to exactly one Git tree entry");
