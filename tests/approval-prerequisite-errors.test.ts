@@ -7,18 +7,42 @@ import { loadApprovalsForWorkItem, loadWorkItem, storeArtifactDependency, loadAr
 import { pendingApproval } from "./workflow-r3-repair-review.test.ts";
 import { fixture, journeyReply } from "./workflow-browser-journey.test.ts";
 import { reachReadiness } from "./stage-readiness-repair.test.ts";
+import { currentFileArtifact } from "../src/daemon/authority.ts";
+
+const reviewedContract = async () => {
+  const f = await fixture(), { item, runtime } = f, root = item.repositoryRoot;
+  const manifest = join(root, "pontivus-order.toml"), contract = join(root, "docs/contract.md");
+  writeFileSync(manifest, readFileSync(manifest, "utf8").replace("p6 = []", 'p6 = ["docs/contract.md"]')
+    .replace('authority = ["docs/criterion.md"]', 'authority = ["docs/criterion.md", "docs/contract.md"]'));
+  writeFileSync(contract, "Earlier contract\n");
+  const earlier = await currentFileArtifact(runtime, item, "docs/contract.md", "GOVERNANCE", "P6");
+  writeFileSync(contract, "Reviewed contract\n");
+  execFileSync("git", ["-C", root, "add", "pontivus-order.toml", "docs/contract.md"]);
+  execFileSync("git", ["-C", root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Reviewed P6"]);
+  f.installReply((turn, context) => journeyReply(runtime, item, turn, context));
+  await pendingApproval({ f, run: await reachReadiness(f, true) });
+  await recoverInterruptedRuns(runtime);
+  const base = f.origin + "/api/work-items/" + item.id;
+  const refs = await (await f.page.request.get(base + "/lifecycle-artifacts")).json();
+  const plan = refs.find((ref: { role: string }) => ref.role === "PLAN");
+  storeArtifactDependency(runtime.database, plan.id, earlier.id);
+  const status = await getDocumentationGitStatus(runtime, item.id);
+  await commitDocumentation(runtime, item.id, { expectedHeadCommit: status.headCommit,
+    expectedPaths: status.paths.map(v => ({ repositoryPath: v.repositoryPath, sha256: v.workingTreeSha256 })) });
+  return { f, base, contract };
+};
 
 test("AP-SIM-PREREQUISITES", async () => {
-  const f = await pendingApproval(), base = f.origin + "/api/work-items/" + f.item.id;
-  await recoverInterruptedRuns(f.runtime);
-  const status = await getDocumentationGitStatus(f.runtime, f.item.id);
-  await commitDocumentation(f.runtime, f.item.id, {
-    expectedHeadCommit: status.headCommit,
-    expectedPaths: status.paths.map(v => ({ repositoryPath: v.repositoryPath, sha256: v.workingTreeSha256 })),
-  });
+  const { f, base, contract } = await reviewedContract();
   const packageResponse = await f.page.request.get(base + "/signoff-package");
   expect(packageResponse.ok()).toBe(true);
   const pkg = await packageResponse.json() as { packageHash: string };
+  writeFileSync(contract, "Changed after Readiness\n");
+  const stale = await f.page.request.get(base + "/signoff-package");
+  expect(stale.status()).toBe(409);
+  expect(await stale.json()).toMatchObject({ code: "STALE_AUTHORITY", staleAuthorityOwner: "DESIGN", sourceDiagnostic: null });
+  expect(loadApprovalsForWorkItem(f.runtime.database, f.item.id)).toEqual([]);
+  writeFileSync(contract, "Reviewed contract\n");
   const sourcePath = join(f.item.repositoryRoot, f.item.sourcePath), before = readFileSync(sourcePath);
   writeFileSync(sourcePath, Buffer.concat([before, Buffer.from("\n\nSource reconciliation is required.\n")]));
   const changed = await f.page.request.get(base + "/signoff-package");
