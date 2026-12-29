@@ -7,18 +7,17 @@
 
 ### Readiness refactoring
 
-Keep one review, one displayed set of findings and one acceptance action. Reuse that review after publication. The remaining work addresses CR4 and CR5. The [original rollout plan](https://github.com/pontivus-com/order/blob/85f5c8be/docs/order/work-items/work_faaf0df4-97e7-4f2a-a060-4fdcbcd7146e/implementation-plan.md) is provenance.
+Keep one review, one displayed set of findings and one acceptance action. Reuse that review after publication. CR8 applies only to continuity across the CR4–CR5 evidence change. The [original rollout plan](https://github.com/pontivus-com/order/blob/85f5c8be/docs/order/work-items/work_faaf0df4-97e7-4f2a-a060-4fdcbcd7146e/implementation-plan.md) is provenance.
 
 | planTaskId | Independent on Approval.baselineCommit | Task-local authority | Dependencies | Change and owner | Verification and overlap |
 |---|---|---|---|---|---|
-| CR-READINESS | Yes, after the prerequisites below | CR4–CR5 and the [addendum](solution-design-addendum.md#requirement-to-solution-map) | None | One integrated change to core admission, daemon integration and tests | One candidate. A1 and A2 share the prompt. A3 uses their results. A4 verifies the candidate. |
-
-**Before signing.** Resolve the [proposed simplification](solution-design-addendum.md#1-establish-scope-before-checking-proof) and [correction rule](solution-design-addendum.md#4-publish-and-reassess) at their P6 owner. Align GW-DOC-LIFECYCLE-CONTEXT with the resulting contract. Confirm how retained events remain readable and immutable. The current Order WorkItem declares retired `change-v2`. Obtain current material through authorized external conversion under GW-DOC-TECHNICAL-ARCHITECTURE §7 before Order admission. No conversion, contract decision or historical rewrite is delegated to the builder. Recheck the task and verification bindings on that baseline.
+| CR-READINESS | Yes | CR4, CR5, CR8 and the [addendum](solution-design-addendum.md#requirement-to-solution-map) | None | Core admission, daemon integration, standalone conversion and tests | One candidate. A1 and A2 share the prompt. A3 uses their results. A4 verifies the candidate. |
 
 ### A1 — Simplify the review and input handling
 
 - Consolidate the repeated scope, coverage and proof instructions in `stage-prompt.ts` into one review sequence. Compare the request with the documents, identify omitted obligations, then assess what is needed now. Use the same sequence on a fresh assessment. Preserve the exact source, exclusions and current authority on every turn.
-- After P6 approval, remove the redundant evidence fields listed under [Required deletions](#required-deletionsreplacements) from the current producer and consumers together. Keep one schema in `contracts.ts` and one projection in `provider-contract.ts` for first responses and format repair. Remove dead range and index validation from `work-item-source.ts` and `stage-admission.ts`. Preserve source freshness and the existing PLAN parser.
+- Apply GW-DOC-CANONICAL-CONTRACTS §§10–11.2 and 37.3 and GW-DOC-LIFECYCLE-CONTEXT to the producer and consumers together. Keep one schema in `contracts.ts` and one projection in `provider-contract.ts` for first responses and format repair. Remove dead range and index validation from `work-item-source.ts` and `stage-admission.ts`. Preserve source freshness and the existing PLAN parser.
+- In `scripts/convert-work-items.ts` extend `retainHistory` for the [two affected event types](solution-design-addendum.md#compatibilitypreservation). Reuse the recovery set and current validators. Ship the tool with the contract change. Verify conversion before activating against affected data. This task grants no live migration.
 - In `stage.ts` resolve the current task for an execution prerequisite even without a proposal. Core checks the binding before waiting for input. A missing fact or genuine outside decision uses the existing question path. If the draft expands a clear request, return the discrepancy for correction. Check this last judgment independently in A4.
 
 ### A2 — Complete the existing requirement comparison
@@ -28,7 +27,7 @@ Keep one review, one displayed set of findings and one acceptance action. Reuse 
 
 ### A3 — Reuse one correction check at preview and consent
 
-- Extend the existing deviation check in `requireScopeEvidence` under the approved P6 rule. Reuse `markdownSections` and the exact base to detect an unchanged, uniquely identified cited section. Use the established validators for missing declarations, bindings and sections. The reviewer judges changes within a section, moved or ambiguous text and whether the combined replacement resolves each discrepancy.
+- Extend the deviation check in `requireScopeEvidence` under GW-DOC-CANONICAL-CONTRACTS §11.1. Reuse `pinnedMarkdownBlocks` for exact positions and `markdownSections` for section identity. Use the established validators for missing declarations, bindings and sections. The reviewer judges changes within a section, moved or ambiguous text and whether the combined replacement resolves each discrepancy.
 - Keep `validateReadinessEdits` as the entry point at preview and consent. Recheck fresh inputs under the existing guards. Replace the local ordering array in `stage.ts` with `stageRank`. Preserve unchanged dependent revalidation, one replacement per owner and registration-only acceptance. Reuse the existing writer, receipt and independent R3 start.
 
 ### A4 — Verify the combined behavior
@@ -43,8 +42,9 @@ Apply the [verification contract](#verification-contract) to the integrated chan
 | G2 · omitted requirements | CR4 · GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION | A2 · core compares declarations and bindings |
 | G4 · ineffective corrections | CR4 · GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY | A3 · core checks material, daemon reuses publication |
 | G5 · independent proof | CR5 · GW-FR-001-GOVERNED-LIFECYCLE and GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW | A4 · integrated tests and independent assessment |
+| Retained events | CR8 · GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY | A1 and A4 · standalone conversion and current readback |
 
-The remaining [Requirements](requirements.md#functional-authority-disposition-ledger) owners constrain preservation of chat, Markdown, current formats and continuity. They do not delegate another UI or conversion rollout.
+The remaining [Requirements](requirements.md#functional-authority-disposition-ledger) owners constrain preservation of chat, Markdown and current formats.
 
 ## Module ownership/decomposition constraints and architecture-feedback checkpoints
 
@@ -69,7 +69,7 @@ Record the exact candidate, changes, check results, publication and reassessment
 
 ## Minimum-change forecast
 
-The only additional production decisions are identifying omissions beyond the registration index and refusing an unrelated change to an unambiguously unchanged cited section. Keep document validation separate from executable admission. Leave ordinary authoring, consent, publication, recovery, sign-off, installer, conversion and UI behavior intact. No legacy reader or parallel fallback.
+Keep document validation separate from executable admission. Limit predecessor handling to the standalone converter. Preserve consent, publication, recovery, sign-off, installer and UI behavior.
 
 ## Verification contract
 
@@ -77,7 +77,8 @@ Use the existing named checks below for the [behavioral examples](solution-desig
 
 | Step | Existing checks | Decisive observation |
 |---|---|---|
-| A1 | R2-INTENT-TRACE, R3-PREREQUISITE-SCOPE | Change and Defect preserve current intent and exclusions. On the actual provider path refuse a prerequisite citing a foreign task or an empty PLAN before waiting. Accept genuine clarification, a separate decision and an eligible task question. |
+| A1, A4 | R3-CONVERSION | With the intake already current, convert both prior event shapes. Cover clarification, decision and task questions, linked answers and proposals with receipts. Verify immutable originals, current readback without the tool, unchanged identities and no replay. Reject malformed history before writes. Repeat without changes. |
+| A1 | R2-INTENT-TRACE, R3-PREREQUISITE-SCOPE | Change and Defect preserve current intent and exclusions. On first response and format repair reject a stale source, retired evidence fields, a task binding on a proposal or deviations on a question. Before waiting, refuse a blank or foreign task or a missing or empty PLAN for a task question. Accept genuine clarification, a separate decision and an eligible task question. |
 | A1 | R3-DOCUMENT-REVIEW, R3-DELIVERY-BOUNDARY, R3-MIXED-SCOPE | Preserve the procedure, reject empty executable delivery and delegate only the requested separate output in a mixed request. Distinguish missing checks from results due later. |
 | A2 | R3-REGISTRATION | Start with an untouched template. Distinguish malformed material. Compare ordinary and repaired packages with both omissions, unrelated and private rows, collision and binding-only cases. Verify exact keys and downstream dependencies. |
 | A3 | R3-SCOPE-CLEAR, R3-RP-PROPOSAL, R3-RP-CONSENT | Reject an unrelated section change. Check insertion, replacement, deletion, moved and repeated text, shared targets and stale revisions. A revised set supersedes all prior effects. |
@@ -95,9 +96,10 @@ Use a separately authorized clean Readiness assessment on the exact installed ca
   "version": 1,
   "tasks": [{
     "id": "CR-READINESS",
-    "objective": "Simplify scope review, detect missing applicable requirements and verify combined corrections in Readiness under CR4 and CR5.",
+    "objective": "Simplify scope review, detect missing applicable requirements, verify combined corrections and preserve affected events through standalone conversion under CR4, CR5 and CR8.",
     "dependsOn": [],
     "scope": [
+      "scripts/convert-work-items.ts", "tests/convert-work-items.test.ts",
       "src/core/contracts.ts", "src/core/provider-contract.ts", "src/core/work-item-source.ts",
       "src/core/stage-admission.ts", "src/core/governance.ts",
       "src/daemon/stage-prompt.ts", "src/daemon/stage.ts", "src/daemon/stage-settlement.ts",
@@ -106,6 +108,7 @@ Use a separately authorized clean Readiness assessment on the exact installed ca
     ],
     "exclusions": [],
     "changeSurface": [
+      "scripts/convert-work-items.ts", "tests/convert-work-items.test.ts",
       "src/core/contracts.ts", "src/core/provider-contract.ts", "src/core/work-item-source.ts",
       "src/core/stage-admission.ts", "src/core/governance.ts",
       "src/daemon/stage-prompt.ts", "src/daemon/stage.ts", "src/daemon/stage-settlement.ts",
@@ -113,11 +116,12 @@ Use a separately authorized clean Readiness assessment on the exact installed ca
       "tests/workflow-browser-journey.test.ts", "tests/workflow-r3-signoff-return.test.ts"
     ],
     "acceptanceRefs": [
+      "GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY",
       "GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION", "GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW",
       "GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY", "GW-FR-001-GOVERNED-LIFECYCLE"
     ],
     "gateIds": [
-      "dependency-lock", "typecheck", "build",
+      "dependency-lock", "typecheck", "build", "r3-conversion",
       "r2-intent-trace", "r3-prerequisite-scope", "r3-scope-clear",
       "r3-document-review", "r3-delivery-boundary", "r3-mixed-scope",
       "r3-registration", "r3-registration-recovery",
@@ -125,6 +129,7 @@ Use a separately authorized clean Readiness assessment on the exact installed ca
     ],
     "operationIds": [],
     "criterionProofs": [
+      {"acceptanceRef":"GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY","targets":[{"kind":"GATE","id":"r3-conversion"}]},
       {"acceptanceRef":"GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION","targets":[{"kind":"GATE","id":"r3-registration"},{"kind":"GATE","id":"r3-registration-recovery"}]},
       {"acceptanceRef":"GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW","targets":[{"kind":"GATE","id":"r2-intent-trace"},{"kind":"GATE","id":"r3-prerequisite-scope"},{"kind":"GATE","id":"r3-scope-clear"},{"kind":"GATE","id":"r3-document-review"},{"kind":"GATE","id":"r3-delivery-boundary"},{"kind":"GATE","id":"r3-mixed-scope"}]},
       {"acceptanceRef":"GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY","targets":[{"kind":"GATE","id":"r3-rp-proposal"},{"kind":"GATE","id":"r3-rp-consent"},{"kind":"GATE","id":"r3-rp-settlement"},{"kind":"GATE","id":"r3-rp-recovery"}]},
@@ -136,10 +141,9 @@ Use a separately authorized clean Readiness assessment on the exact installed ca
       "GW-DOC-TECHNICAL-ARCHITECTURE", "GW-DOC-CANONICAL-CONTRACTS", "GW-DOC-VALIDATION-STANDARD",
       "GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM", "GW-DOC-MARKDOWN-WORKBENCH",
       "GW-FR-068-LIVE-SAFE-MARKDOWN-PREVIEW", "GW-FR-221-READINESS-REVIEW-HIERARCHY",
-      "GW-FR-242-DIALOGUE-REPLY-CONTEXT", "GW-FR-011-VERSIONED-AUTHORING-SCHEMAS",
-      "GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY"
+      "GW-FR-242-DIALOGUE-REPLY-CONTEXT", "GW-FR-011-VERSIONED-AUTHORING-SCHEMAS"
     ],
-    "concernIds": ["core", "daemon", "verification"]
+    "concernIds": ["core", "daemon", "foundation", "verification"]
   }]
 }
 ```

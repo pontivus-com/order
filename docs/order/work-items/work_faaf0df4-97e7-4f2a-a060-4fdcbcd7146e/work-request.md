@@ -4,7 +4,7 @@
   "id": "work_faaf0df4-97e7-4f2a-a060-4fdcbcd7146e",
   "projectId": "order",
   "concernIds": ["core", "daemon", "foundation", "shell", "ui", "verification"],
-  "schemaId": "change-v2"
+  "schemaId": "change-v3"
 }
 ---
 # Conversational Readiness review and readable Markdown throughout chat

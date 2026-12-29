@@ -488,7 +488,9 @@ Audit findings return to the exact owning layer rather than being converted auto
 
 ## 7. Continuous pyramid conformance
 
-Under `GW-DOC-CANONICAL-CONTRACTS` §11.1 each delivery-stage author from R2 through PLAN traces the proposed output to the current request, keeping applicable project requirements distinct from delegated work. R3 repeats this assessment independently before requesting prerequisites or offering findings or clearance. The reviewer owns the interpretation. Order checks source, coverage and consistency of that evidence without inferring authority from document vocabulary.
+From R2 through PLAN compare the proposed output with the current request and exclusions. For Defect include expected behavior and behavior to preserve. In the existing rationale or review authority section account for each requested output and trace each task back to a requested effect. R3 independently repeats both comparisons before asking for input or offering findings or clearance. Report omitted delivery and unsupported work even when all declared references resolve. Order checks the source, citations and declared references under `GW-DOC-CANONICAL-CONTRACTS` §§11.1 and 37.4.
+
+Ask only for a fact, evidence or governing choice needed now. Explain what it blocks. A prerequisite of requested execution must identify its responsible task. Permission to perform an operation merely described in a document is outside scope even when phrased as a decision. If the request is clear, report the conflicting draft for correction. If intent is unclear, ask for the missing distinction. The reviewer judges this from the request and proposed effects.
 
 The selected stage Run resolves applicable higher authority, assesses the artifact and records findings. These findings inform the human's phase decision; they are not a promotion gate. Signed execution separately enforces the approved task and its validation obligations.
 

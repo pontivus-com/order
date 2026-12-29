@@ -567,11 +567,8 @@ type StageContinuationOperation =
 
 type ScopeEvidence = {
   sourceSha256: Sha256;
-  outcomes: readonly { start: number; end: number; delegated: boolean }[];
-  exclusions: readonly { start: number; end: number }[];
-  tasks: readonly { taskId: string; outcome: number }[];
   deviations: readonly { owner: "R1" | "R2" | "DESIGN" | "PLAN"; start: number; end: number }[];
-  question?: "CLARIFICATION" | "DECISION" | { taskId: string };
+  question?: { taskId: string };
 };
 
 type RunEventPayload =
@@ -797,11 +794,13 @@ Reject explicitly discards only the exact current unaccepted head, with no durab
 
 ### 11.1 WorkItem-owned human decisions and assistance history
 
-**Evidence of requested scope.** For Change and Defect require `scopeEvidence` on every new R2, DESIGN, PLAN or R3 lifecycle proposal and every R3 input request, including when there is no proposal. Use the same projection for productive and format-repair turns. Bind the admitted source hash. Use zero-based half-open UTF-16 ranges relative to the trimmed bodies of Requested outcome and Constraints/non-goals (Defect uses Expected behavior and Behavior that must remain unchanged). Each ordered list covers all non-whitespace content without overlap or blank ranges. Only clarification may lack an outcome. The reviewer distinguishes delegated work from material to describe, splitting mixed outcomes. Neither a P3 registration nor an earlier task supplies that judgment.
+**Evidence of requested scope.** For Change and Defect require the strict §10 `scopeEvidence` on every new R2, DESIGN, PLAN or R3 lifecycle proposal and every R3 input request, including without a proposal. Use the same projection for productive and format-repair turns. Match `sourceSha256` to the current admitted Work request. Apply §37.4 to the resulting package and GW-DOC-LIFECYCLE-CONTEXT to the meaning and completeness of the requested work. Evidence grants no decision or execution authority.
 
-At R2 and DESIGN leave task bindings empty. For PLAN and §11.2 bind every resulting task id to delegated outcome indices and every delegated outcome to a task. Use unique pairs, with no foreign ids or other indices. Only FINDINGS may cite deviations. Each identifies a nonblank range in the exact upstream base document and requires a changed replacement of that owner. Recheck the same trace at consent. Historical events remain immutable. This evidence grants no decision or execution authority.
+Only R3 FINDINGS may have nonempty `deviations`. Cite each existing scope conflict with a nonblank, in-bounds, zero-based half-open UTF-16 range in the exact base of its owner. Require a changed replacement of that owner. If the citation lies wholly in one level-two section whose title is unique in both versions, reject a byte-identical section even when another section changed. Revalidation cannot correct a cited conflict. For omissions check the resulting declarations and references without inventing a range. The reviewer assesses the combined correction, including moved, repeated or ambiguous text and edits within the cited section. Apply the same material checks at consent under §11.2.
 
-Use `question` only on R3 input requests. For ambiguous intent use CLARIFICATION and for a separate non-execution dependency use DECISION. Neither carries task bindings. For execution prerequisites identify the task and require the same complete bindings against the current PLAN. No question may carry unresolved scope deviations. Reject inconsistent evidence before persisting the provider response or entering WAITING_FOR_INPUT. Ordinary conversation remains available.
+Require `scopeEvidence.question` exactly for an R3 input request about a prerequisite of delegated execution. Its nonblank `taskId` must resolve uniquely in the current PLAN. An absent PLAN or empty task block cannot support it. Other requests use the existing §37.3 category and question text alone alongside the source hash and empty deviations. Proposals omit the question binding. Reject inconsistent evidence before persisting the provider response or entering WAITING_FOR_INPUT. Ordinary conversation remains available.
+
+Preserve immutable originals under GW-DOC-TECHNICAL-ARCHITECTURE §7. Offline conversion of otherwise current proposals and input requests preserves event identities, ordering, links and meaning. Validate the current representation before activation. Conversion cannot create a task binding, consent or approval.
 
 `GW-DOC-WORK-LIFECYCLE` owns human phase selection through final approval. Its exact durable carrier is `WorkItemDecision` (§10), an append-only per-WorkItem stream with contiguous positive sequence, canonical event JSON and an immutable `event_<uuid>` identity. Persist each human decision once independently of whether its entitled stage Run starts. Never fabricate a Run, provider outcome or RunEvent decision to carry a phase selection. Published pins, old decisions, completion/conformance events and entry links remain immutable evidence without automatic progression or restart authority. The §11.2 receipt selects corrected outputs by owner. It never replaces the last applicable R3 `STAGE_DECISION_RECORDED` epoch. Intervening human Return or new selection invalidates that epoch.
 

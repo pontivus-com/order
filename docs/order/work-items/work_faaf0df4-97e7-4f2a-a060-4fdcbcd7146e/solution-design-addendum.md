@@ -2,7 +2,7 @@
 
 [Solution design](solution-design.md) · [Requirements](requirements.md) · [Readiness refactoring tasks](implementation-plan.md#readiness-refactoring) · Order baseline `85f5c8be`
 
-**CR4 and CR5.** Readiness verifies the deliverable requested by the operator. Describing an operation does not authorize performing it. Given the same approved inputs and resulting documents, ordinary publication and Readiness correction must produce equivalent active bindings, dependencies, coverage and proof obligations. Each path retains its own consent and history.
+**CR4, CR5 and CR8.** Readiness verifies the deliverable requested by the operator. Describing an operation does not authorize performing it. Given the same approved inputs and resulting documents, ordinary publication and Readiness correction must produce equivalent active bindings, dependencies, coverage and proof obligations. Each path retains its own consent and history. CR8 covers the affected retained events.
 
 ## Requirement-to-solution map
 
@@ -12,6 +12,7 @@
 | G2 · Coverage | Do Requirements, Design and PLAN cover every applicable obligation, including omissions from Requirements? | A2 |
 | G3 · Sufficiency | Is the outcome sufficiently specified? Distinguish a missing decision or check from results due later. | A1 |
 | G4 · Correction | Does the proposed package address the findings as a whole? Recheck the persisted result. | A3 |
+| CR8 · Continuity | Can the current reader reopen converted requests and proposals with original evidence and links intact? | A1, A4 |
 | G5 · Evidence | Can an independent reviewer detect the original error and any remaining error without being given the answer? | A4 |
 
 ## Canonical owner/affected boundaries
@@ -53,7 +54,7 @@ For an unsupported action, cite the conflicting request and the first divergent 
 
 Use the source's requested outcome and exclusions to challenge the R2 interpretation before relying on any task. For Defect use expected behavior and behavior to preserve. If the source is clear and the draft conflicts, report a correction. If the source itself is ambiguous, ask for the missing distinction. A decision outside execution must identify the governing requirement and the choice that prevents completing the document now. A request for permission to perform a future step cannot resolve a defect in its description.
 
-**Proposed simplification, before implementation.** Resolve this change at GW-DOC-CANONICAL-CONTRACTS §§10–11.2 and 37.3 with GW-DOC-LIFECYCLE-CONTEXT. Until then the current evidence contract remains binding. Remove the provider's exhaustive character ranges for outcomes and exclusions, its delegated flags, the parallel task-to-outcome index and the duplicate CLARIFICATION and DECISION labels. Retain the existing source identity, exact document bases, task references, cited deviations and human input categories. Do not replace the deleted fields with another scope model.
+Apply GW-DOC-CANONICAL-CONTRACTS §§10–11.2 and 37.3 on first response, format repair and reassessment. Reuse the admitted source and actual PLAN instead of asking the provider to reconstruct both as a second scope model.
 
 Use the proposal's existing rationale or the review's authority section to cite the requested effect for each real task. Check the task's actual requirement and proof references through the existing PLAN validator. Core can verify currency, identity and membership. The reviewer must compare the cited outcome and exclusions with the effects, including the case where all references resolve but the objective is wrong. Removing the index retires the mechanical check that every reviewer-labelled outcome has a task. Independently test for missing requested delivery before accepting that trade.
 
@@ -93,7 +94,7 @@ In `repairContexts` compare the prior and resulting closure for each unchanged d
 
 Guard the manifest, affected source paths and documents in stable order. Recheck all hashes under the guards. Include the manifest change in the existing durable intent and exclude competing writes and approval against pending material across WorkItems. Publish changed documents in dependency order, then the manifest. Keep the set pending until every member is verified. Re-resolve from disk, persist exact snapshots before their dependency edges and settle once with the existing receipt and conformance mechanism. Invalidate affected prior proof under the existing currentness rules, including for other consumers. Never rewrite another WorkItem or transfer previous approval.
 
-For each discrepancy explain the expected result alongside the correction in the existing Findings section. Verify missing declarations and references against the resulting package. For an existing scope deviation, keep its exact base citation. When its containing section is uniquely identifiable in both versions and unchanged, reject an edit elsewhere offered as the correction. An unchanged section that depends on a corrected owner is revalidation, not a correction to that section. Resolve this refusal rule in §11.1 before implementation.
+For each discrepancy explain the expected result alongside the correction in the existing Findings section. Apply GW-DOC-CANONICAL-CONTRACTS §11.1 to the combined replacement at preview and consent. Distinguish an unchanged dependent requiring revalidation from the owner of a cited defect.
 
 The reviewer compares each cited defect with the combined replacement, including changes elsewhere in the same section, moved or repeated text and several findings sharing a target. Section differences cannot prove resolution. Preserve one reviewed revision and one consent under §11.2. Do not add a text-matching engine, individual finding records or separate patch operations.
 
@@ -105,7 +106,7 @@ Explicit binding additions distinguish public requirements from private rows in 
 
 ## Compatibility/preservation
 
-Existing valid bindings need no rewrite. Preserve source intent, protected history, signed material and unrelated projects. Apply GW-DOC-TECHNICAL-ARCHITECTURE §7 if persisted formats change. Any required historical conversion stays outside Order. No bulk conversion or archived WorkItem edits are part of this work.
+Existing valid bindings need no rewrite. Extend [external conversion](solution-design.md#external-conversion-of-existing-workitems) under GW-DOC-TECHNICAL-ARCHITECTURE §7. The evidence change affects both HUMAN_INPUT_REQUESTED and ARTIFACT_PROPOSAL_CREATED independently of the intake pin. In the offline tool handle this specific predecessor shape before generic historical fallback. Preserve the original bytes and digest. Keep the source hash, deviations and any task object. Drop the retired ranges, flags, indices and string question labels from the current copy. Preserve all other event fields and links, including question text, answers, proposal revisions and receipts. Validate the whole linked history. Refuse ambiguous input or broken references before activation. Leave current events byte-identical. No bulk conversion or archived WorkItem edits are part of this work.
 
 ## Failure behavior
 
