@@ -1238,7 +1238,10 @@ export const computeSignoffPackage = async (
       const intent = intents[0];
       const intentEvent = intent?.event;
       const postimage = sha256(bytes);
-      if (intent !== undefined && (intentEvent?.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" || !("postimageSha256" in intentEvent)))
+      if (
+        intent !== undefined &&
+        (intentEvent?.tag !== "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" || !("postimageSha256" in intentEvent))
+      )
         throw new TypeError("accepted R3 publication intent lacks exact postimage proof");
       if (
         intentEvent?.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" &&
@@ -1253,11 +1256,16 @@ export const computeSignoffPackage = async (
       // A stable incompatible target is a physical conflict even when the
       // first entitled intent has not been persisted. Unknown prior Git mode
       // cannot itself constitute a conflict for an existing base.
-      const firstPhysical = intent === undefined
-        ? observeProposalTargetPublication(
-            target, proposal.event.baseSha256, proposal.event.baseSha256 === null ? null : undefined, postimage, bytes,
-          )
-        : null;
+      const firstPhysical =
+        intent === undefined
+          ? observeProposalTargetPublication(
+              target,
+              proposal.event.baseSha256,
+              proposal.event.baseSha256 === null ? null : undefined,
+              postimage,
+              bytes,
+            )
+          : null;
       if (firstPhysical?.tag === "CONFLICT")
         throw Object.assign(new TypeError("Accepted R3 publication target is incompatible with its original base"), {
           orderCode: "READINESS_PUBLICATION_CONFLICT" as const,
@@ -1265,18 +1273,26 @@ export const computeSignoffPackage = async (
       // Reuse the admitted first-intent branch without mutation custody or
       // a second eligibility rule. It verifies original consent, target and
       // current authority before a no-intent receipt is classified as pending.
-      const first = intent === undefined
-        ? (await admitPendingArtifactProposal(runtime, proposal, getRun(runtime, proposal.runId), null, false)).verification
-        : null;
+      const first =
+        intent === undefined
+          ? (await admitPendingArtifactProposal(runtime, proposal, getRun(runtime, proposal.runId), null, false))
+              .verification
+          : null;
       if (first !== null && first.postimageSha256 !== postimage)
         throw new TypeError("accepted R3 first publication differs from its postimage");
-      const mode = first !== null
-        ? first.baseGitMode
-        : intentEvent?.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" && "baseGitMode" in intentEvent
-          ? intentEvent.baseGitMode
-          : null;
+      const mode =
+        first !== null
+          ? first.baseGitMode
+          : intentEvent?.tag === "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED" && "baseGitMode" in intentEvent
+            ? intentEvent.baseGitMode
+            : null;
       const state = observeProposalTargetPublication(
-        target, proposal.event.baseSha256, mode, postimage, bytes, intent?.id,
+        target,
+        proposal.event.baseSha256,
+        mode,
+        postimage,
+        bytes,
+        intent?.id,
       );
       const conflict = state.tag === "CONFLICT";
       const code = conflict ? "READINESS_PUBLICATION_CONFLICT" : "READINESS_PUBLICATION_PENDING";

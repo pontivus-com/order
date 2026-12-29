@@ -365,15 +365,16 @@ export const SignoffReview = ({
             api.getWorkItem(submission.workItemId),
           ]);
           const known = submission.knownApprovalIds;
-          const matches = known === null
-            ? []
-            : history.filter(
-                (approval) =>
-                  approval.workItemId === submission.workItemId &&
-                  approval.packageHash === submission.packageHash &&
-                  approval.approvedBy === submission.approvedBy &&
-                  !known.has(approval.id),
-              );
+          const matches =
+            known === null
+              ? []
+              : history.filter(
+                  (approval) =>
+                    approval.workItemId === submission.workItemId &&
+                    approval.packageHash === submission.packageHash &&
+                    approval.approvedBy === submission.approvedBy &&
+                    !known.has(approval.id),
+                );
           if (known !== null && matches.length === 1) {
             const tasks = await api.listExecutionTasks(workItem.id, matches[0]!.id);
             const ids = new Set(submission.taskIds);

@@ -81,7 +81,12 @@ import {
   resolveAuthoritySources,
   resolveConcernAuthoritySources,
 } from "../shell/project.ts";
-import { readCommittedFile, readWorkingTreeFile, readWorkingTreeFileIfPresent, resolveHeadCommit } from "../shell/repository.ts";
+import {
+  readCommittedFile,
+  readWorkingTreeFile,
+  readWorkingTreeFileIfPresent,
+  resolveHeadCommit,
+} from "../shell/repository.ts";
 import { byteEqual, newArtifactRefId, sha256, sha256Text } from "../shell/runtime.ts";
 import {
   findArtifactSnapshot,
@@ -745,8 +750,19 @@ export const currentStageDraftArtifacts = async (
     if (readWorkingTreeFileIfPresent(workItem.repositoryRoot, candidate.repositoryPath) === null) continue;
     drafts.push(
       materializeArtifacts
-        ? await currentFileArtifact(runtime, workItem, candidate.repositoryPath, candidate.role, candidate.authorityLayer)
-        : await inspectCurrentFileArtifact(workItem, candidate.repositoryPath, candidate.role, candidate.authorityLayer),
+        ? await currentFileArtifact(
+            runtime,
+            workItem,
+            candidate.repositoryPath,
+            candidate.role,
+            candidate.authorityLayer,
+          )
+        : await inspectCurrentFileArtifact(
+            workItem,
+            candidate.repositoryPath,
+            candidate.role,
+            candidate.authorityLayer,
+          ),
     );
   }
   return deduplicateArtifacts(drafts);

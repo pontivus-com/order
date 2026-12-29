@@ -184,7 +184,9 @@ export const useWorkItemInspectionObservation = ({
       ? (approvalsQuery.data?.find((approval) => approval.id === explicitApproval.approvalId) ?? null)
       : workItem.stage === "AWAITING_SIGNOFF" || explicitApproval?.packageHash !== undefined
         ? null
-        : (currentApprovalRequired ? (currentApproval ?? null) : null);
+        : currentApprovalRequired
+          ? (currentApproval ?? null)
+          : null;
   const selectedApprovalUnresolved = explicitApproval?.approvalId !== undefined && selectedApproval === null;
   const selectedApprovalArtifactsQuery = useQuery({
     queryKey: workbenchQueryKeys.approvalArtifacts(workItem.id, selectedApproval?.id ?? null),
