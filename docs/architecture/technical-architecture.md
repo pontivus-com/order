@@ -356,7 +356,7 @@ It must not create:
 - a scheduler abstraction over the single daemon timer;
 - a command/event bus around direct function calls;
 - generated HTTP clients or transport models for this same-process repository;
-- a database migration/legacy-compatibility framework; the current implementation supports only the current productive schema.
+- a database migration framework in the application.
 
 A boundary may start as a small number of functions in one module. Split it when a present semantic responsibility, effect boundary, or independently testable invariant requires the split.
 
@@ -390,6 +390,14 @@ These rules are the current architecture authority; the physical module arrangem
 - No parallel state representation, DTO family, service/repository/controller layer, generic workflow controller, event bus, dependency-injection framework or speculative abstraction is admitted.
 - Module boundaries are determined by responsibility and effect boundaries, never by filename, module count, directory inventory, registration list or source-location assertion. Decomposition may relocate any declaration when the semantic owner and dependency direction stay correct.
 - Architecture is verified by strict production compilation, canonical schema and contract checks, actual effect-boundary review, compiler-resolved dependency evidence and independent review of semantic cohesion. A structural source scan proves none of these propositions.
+
+### Current formats and migration
+
+Order's application must contain no legacy compatibility code. The daemon, ordinary CLI, browser and their dependencies consume only current contracts for each purpose. This applies to discovery, authoring, persistence, transport, rendering, replay and recovery. Reject unsupported formats without mutation and identify the required upgrade. Never fall back to a retired parser, renderer, command or write path, translate on read, or invoke migration during ordinary operation.
+
+Every incompatible WorkItem format change must ship with a standalone conversion tool before the new application takes over existing work. Only that tool may interpret retired WorkItem formats. It may consume current validators. The application must build and run without the tool or its readers. Installer duties for installation state and file placement remain scoped to §§2 and 30.
+
+Preserve original evidence and its meaning. Where history needs conversion for display, produce a current representation traceable to the immutable original. Conversion grants no consent, conformance or approval. Verify the dependency direction by compiler-resolved review and demonstrate current operation without the converter, refusal of obsolete input without side effects and successful admission of validated converted material.
 
 ### Semantic responsibility boundaries and dependency direction
 
@@ -875,8 +883,7 @@ v1 does not add:
 - generic Markdown/document platform or arbitrary repository file editor;
 - code/test/config/candidate/evidence/runtime-state editing through the Markdown workspace;
 - semantic-diff materiality heuristics, automatic Markdown merge/rebase or filesystem watcher;
-- Markdown AST/rendering/editor, YAML/frontmatter, diff or Git-library dependency for this feature;
-- database migration or legacy-compatibility path for this feature; the source-backed implementation materializes only the current productive schema.
+- Markdown AST/rendering/editor, YAML/frontmatter, diff or Git-library dependency for this feature.
 
 A later requirement may change an exclusion only through the normal Order governance lifecycle.
 
@@ -1411,7 +1418,7 @@ This preserves the existing Approval/domain shape while making its originating s
 
 ### 30.9 v2 → v3 bounded migration
 
-The productive installer is the only migration boundary.
+The installer alone owns this v2 → v3 source relocation and installation-state transition. WorkItem format conversion follows §7.
 
 Before activating v3 it:
 
@@ -2386,7 +2393,7 @@ Authority-array order and filesystem order remain processing order only. They ne
 
 The selected `authority.p1`–`authority.p6` sources are a **reachable authority set**, not an instruction to materialize every selected source into every stage. Stage materiality remains owned by `GW-DOC-LIFECYCLE-CONTEXT`: the current pinned WorkItem schema/template, mandatory stage policy, explicit upstream/signed authority references and their dependencies select the applicable subset. A stable `GW-DOC-*` ref resolves the current canonical owner; an explicit versioned ref resolves that exact retained semantic snapshot. A retained older semantic source may therefore remain selected/reachable so its versioned ref is live under P6 without entering a current-schema context merely because it shares the same authority layer.
 
-The pure resolved projection must preserve enough ref/source identity to make that applicability deterministic. The daemon materializes only the applicable authority sources for the current stage and schema pin, then applies explicit same-layer precedence among sources that are simultaneously applicable. It must not turn `projectAuthorityForLayers(...)` or raw layer membership into an "include every selected file" context policy. Historical schema pins remain resolvable under their exact versioned authority while current v2 work consumes current stable owners unless a governing template/task explicitly names an older versioned ref.
+The pure resolved projection must preserve enough ref/source identity to make that applicability deterministic. The daemon materializes only the applicable authority sources for the current stage and schema pin, then applies explicit same-layer precedence among sources that are simultaneously applicable. It must not turn `projectAuthorityForLayers(...)` or raw layer membership into an "include every selected file" context policy. Conversion resolves retired schema pins under their exact versioned authority. Current v2 work consumes current stable owners unless a governing template/task explicitly names an older versioned ref.
 
 `src/shell/authority-catalog.ts` owns distribution catalog derivation and exact source verification. `src/shell/authority-bytes.ts` owns immutable full-byte retention and the common ArtifactRef read boundary; historical reads do not depend on the current installation. Catalog entries are derived from the committed Order manifest and explicit exact selectors, not a second semantic registry. The catalog consumes `parseProjectManifestText` and `repositoryPatternMatches` from the existing manifest shell owner; it does not independently parse TOML or interpret repository patterns. The installed candidate validates catalog/source commit and bytes before daemon activation. Retained source blobs are included in state backup/restore. `src/shell/project.ts` remains the repository-pattern/I/O owner. It expands authority and precedence selections against normalized repository-relative paths and validates that every referenced/precedence/override/extension source is reachable. It does not decide semantic authority.
 
@@ -2402,7 +2409,7 @@ The existing `ARTIFACT_PROPOSAL_CREATED` / adoption path is extended rather than
 - During DESIGN, a non-lifecycle proposal may target only an existing manifest-resolved P4, P5 or P6 authority path and must declare `role = GOVERNANCE` plus the exact matching authority layer.
 - The target path must already be selected by the current resolved authority graph for that exact layer; this 0.6.0 design does not authorize creation of a new permanent authority owner.
 - The proposal `baseSha256` must match the current target bytes. Adoption re-resolves the project manifest/authority immediately before mutation and again before disposition.
-- Lifecycle-document proposals retain their current stage-role/path semantics. Current proposals carry complete desired document content against the pinned base/absence; retained historical `unifiedDiff` proposals remain decodable under their original proof law.
+- Lifecycle-document proposals retain their current stage-role/path semantics and carry complete desired document content against the pinned base/absence. Only §7 conversion decodes retained `unifiedDiff` proposals under their original proof law.
 - Lifecycle and permanent-authority proposals share the single-head refinement/custody grammar under P6 §11; their consent boundaries differ. No second proposal queue/state machine.
 
 An adopted permanent-authority proposal creates the ordinary immutable `GOVERNANCE` ArtifactRef for the changed bytes and uses existing dependency/freshness invalidation. The WorkItem lifecycle document records only the package consequence; it does not become a second permanent owner.

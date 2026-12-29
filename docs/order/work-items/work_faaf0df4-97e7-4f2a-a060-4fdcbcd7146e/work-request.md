@@ -25,6 +25,8 @@ An actual review put its six findings under the verdict while the primary findin
 
 Keep one chat and one findings action. Omit severity labels, individual dispositions, rejection controls, separate commentary forms and additional workflow stages. Preserve exact review, operator consent, history and independent sign-off.
 
+Provide standalone conversion of existing WorkItems under GW-DOC-TECHNICAL-ARCHITECTURE §7. Preserve all six observed findings and their supporting evidence through conversion.
+
 ## Evidence/references
 
 The [solution design](solution-design.md) identifies the source observations, affected contracts and behavioral proof. This request records design intent only.

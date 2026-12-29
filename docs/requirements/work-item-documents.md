@@ -89,9 +89,9 @@ The exact front-matter grammar, identifier formats and persisted source projecti
 
 Order provides one canonical resolved authoring catalog. The UI, Markdown creator, source validator and agent-intake path consume that same catalog; none owns a parallel list.
 
-The built-in catalog resolves every published schema pin and identifies one ordinary-authoring default per WorkItem kind.
+The built-in catalog exposes one current schema per WorkItem kind for creation, discovery and continued work. Under `GW-DOC-TECHNICAL-ARCHITECTURE` §7, discovery reports retired sources for standalone conversion without adopting or rewriting them.
 
-The historical v1 pins remain:
+The conversion inputs are:
 
 - `change-v1`;
 - `defect-v1`;
@@ -115,11 +115,11 @@ Lifecycle prerequisite ordering and stage ownership remain governed solely by `G
 
 Templates guide content; they do not create a second definition of R1/R2/DESIGN/PLAN/R3 semantics. Stage templates must cite and conform to the canonical stage owner rather than restating those rules as an independent specification.
 
-Published schema identifiers are immutable semantic pins. A material change to a schema's template or structural validation semantics requires a new schema identifier; an existing published identifier must remain resolvable with its original meaning for previously authored WorkItems. Retained `change-v1`/`defect-v1`/`change-v2`/`defect-v2` completion and source records, including historical negative R1 outcomes, therefore remain parseable and retain their recorded meaning. That historical preservation never licenses a **new** Change/Defect negative terminal admission: the P3 human-led lifecycle owner rejects those prospective workflow actions without altering the published templates or past human consent.
+Published schema identifiers are immutable semantic pins. A material template or structural validation change requires a new identifier. Conversion resolves the original pin, preserves WorkItem identity, source evidence, past consent and recorded outcomes, and validates the converted documents against the current schema before discovery. Ambiguous conversions leave the originals intact and identify the affected WorkItem. Historical negative R1 outcomes never authorize a new Change/Defect negative terminal admission.
 
 ### 6.1 Delivery schema v2 authority-hygiene correction
 
-The published `change-v1` and `defect-v1` schema pins remain supported with their original template/validation semantics. They are historical compatibility pins and are no longer the ordinary authoring defaults after the authority-hygiene correction.
+Conversion interprets `change-v1` and `defect-v1` with their original templates and validation semantics.
 
 New Change and Defect authoring uses `change-v2` and `defect-v2`. These v2 schemas preserve the existing intake and R1 evidence semantics but replace the shared generic downstream delivery templates with kind-specific R2/DESIGN/PLAN templates and one strengthened delivery R3 template. Their R1 templates preserve the v1 evidence-section structure but are separate v2 template pins that bind the current `GW-DOC-LIFECYCLE-CONTEXT` concern; the exact v2 schema template resolves that current semantic snapshot as lifecycle-context V2, while new v2 WorkItems must not inherit the historical lifecycle-context V1 authority pin merely because the R1 evidence shape is unchanged.
 
@@ -135,11 +135,9 @@ The v2 R2 template contains a **functional authority disposition ledger**. Each 
 
 These dispositions are requirement-authoring semantics, not new runtime state, persistence fields or WorkItem kinds. R3 independently challenges their correctness.
 
-The catalog exposes which schema is the current authoring default for each kind while continuing to resolve every published historical schema id. Ordinary Create presents only the current authoring default per kind; discovery and existing WorkItems continue to accept their pinned historical schemas.
-
 ### 6.2 Investigation/Audit v2 authority-hygiene correction
 
-The published `investigation-v1` and `audit-v1` schema pins remain resolvable with their original intake/R1 templates and lifecycle-context V1 authority references for existing pinned WorkItems.
+Conversion interprets `investigation-v1` and `audit-v1` with their original intake/R1 templates and lifecycle-context V1 authority references.
 
 New Investigation and Audit authoring uses `investigation-v2` and `audit-v2`. These schemas do **not** add downstream delivery stages or change their allowed successful R1 outcomes. They preserve the existing intake/R1 content structure while binding the current `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM` and `GW-DOC-LIFECYCLE-CONTEXT` semantic owners. This prevents newly authored terminal-analysis work from inheriting historical lifecycle authority solely because its R1 document shape is unchanged.
 

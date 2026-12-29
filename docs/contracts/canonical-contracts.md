@@ -585,7 +585,7 @@ type RunEventPayload =
       resource: RepositoryPath | null;
     }
   // Current encoding: complete desired document content against the pinned
-  // base. Retained historical `unifiedDiff` proposals remain decodable.
+  // base. Historical proposal conversion is specified below.
   | {
       tag: "ARTIFACT_PROPOSAL_CREATED";
       targetPath: RepositoryPath;
@@ -595,16 +595,6 @@ type RunEventPayload =
       content: string;
       rationale: string;
       supersedesProposalEventId: RunEventId | null;
-    }
-  | {
-      tag: "ARTIFACT_PROPOSAL_CREATED";
-      targetPath: RepositoryPath;
-      baseSha256: Sha256 | null;
-      role: ArtifactRole;
-      authorityLayer: AuthorityLayer;
-      unifiedDiff: string;
-      rationale: string;
-      supersedesProposalEventId?: RunEventId | null; // retained historical encoding only
     }
   | {
       tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED";
@@ -727,7 +717,8 @@ RunEvent invariants:
 - `OBSERVATION_RECORDED`, `AGENT_ACTIVITY_RECORDED` and diagnostic/coordinator events never satisfy the conversational-anchor rule;
 - a STAGE turn may create at most one `ARTIFACT_PROPOSAL_CREATED` in a settled OPEN-result or required-input batch, including a typed outcome proposal for its lifecycle role; never alongside terminal completion. New productive CREATED requires explicit supersedesProposalEventId (null for first draft, exact current head for replacement); one current head across the admitted linked stage lineage under §11. An unaccepted draft is not a turn lock;
 - for lifecycle roles `R1|R2|DESIGN|PLAN|R3`, authorityLayer is null and role ordinarily equals the producing STAGE Run stage; the only cross-stage exception is the exact R3 typed-finding/target/bytes tuple authorized by §11.2. The exception does not relax ordinary lifecycle proposal, disposition, or publication admission under §§11/25/37.2;
-- `ARTIFACT_PROPOSAL_CREATED.content` in the current encoding is the complete desired document text against the pinned base/absence, not a unified diff. Its exact UTF-8 bytes are the proposal postimage: encode the decoded string once as UTF-8 with no replacement or loss, and preserve those bytes byte-for-byte. Content is literal document text, never interpreted as unified-diff syntax, and has no terminal-LF requirement. Order never appends, trims, repairs, interprets or normalizes proposal content or unified-diff syntax to derive or alter the proposal postimage; any human-review or evidentiary diff is derived presentation from the exact base and proposal content by Git and is never proposal transport or publication authority. Retained `ARTIFACT_PROPOSAL_CREATED.unifiedDiff` history remains decodable and inspectable under its original exact proof law; current productive provider output cannot carry it;
+- `ARTIFACT_PROPOSAL_CREATED.content` is complete literal document text against the pinned base/absence. Encode the decoded string once as UTF-8 without loss or replacement. Preserve those exact postimage bytes without normalization, trimming, repair or a terminal-LF requirement. Git derives presentation diffs from the exact base and content. Diffs carry no transport or publication authority.
+- Under `GW-DOC-TECHNICAL-ARCHITECTURE` §7 only the converter decodes historical proposals with `unifiedDiff: string` in place of `content` and optional `supersedesProposalEventId`. Preserve the original proof for inspection. Never infer a new actionable proposal from historical evidence.
 - current human `STAGE_DECISION_RECORDED` is carried by WorkItemDecision (§11.1); the same-tag RunEvent and `acceptedDecisionEventId` are retained historical encodings. `ARTIFACT_PROPOSAL_ADOPTION_REQUESTED.stageDecisionEventId` resolves a current WorkItem receipt before the historical RunEvent branch;
 - a new ordinary `STAGE_STARTED` binds its exact current WorkItem decision epoch with `humanDecisionId`; reject a foreign/stale epoch, wrong selected phase or contradictory predecessor. Historical entryEventId/initialEntry pairs and STAGE_ENTRY_RECORDED chains remain validated immutable evidence, including fork/cycle/missing-link refusal. They are not pending human phase authority and are not created by current human decisions, Save or machine freshness reactions;
 - STAGE_SAVE_REQUESTED is coordinator-only changed-byte write custody on an actual same-stage Run anchor. Prove exact WorkItem/root/target, base/postimage, current event fence, explicit draft-discard identity and physical drainage. A fenced request is expectedRunEventSequence+1 on expectedRunId; ordinary no-active writes use null/0/null. Until settled, fence competing appends, WorkItem mutations and overlapping repository/configuration effects. Recheck the original request and pre-request facts, not a newly observed fence. Exact regular-file durable postimage plus source/artifact validation admits STAGE_SAVE_COMPLETED, projection/snapshot, exact discard and any attempt retirement atomically; it creates no StageEntry, phase route or AI request. Exact base with settled staging/drain admits STAGE_SAVE_ABORTED without discarding the draft or changing lifecycle. Other/unproved bytes or identity retain §34.5 conflict. Without a same-stage Run, use existing exact filesystem/WorkItem settlement without fabricating an anchor. Unchanged-byte Save creates no request or invalidation. Recover the admitted write under §§18/21 without republishing or inferring consent from hashes;
@@ -1765,7 +1756,7 @@ Example:
   "id": "work_550e8400-e29b-41d4-a716-446655440000",
   "projectId": "example-service",
   "concernIds": ["workflow"],
-  "schemaId": "defect-v1"
+  "schemaId": "defect-v2"
 }
 ---
 # Agreement structure regression
@@ -1909,12 +1900,8 @@ const WorkItemKindSchema = z.enum([
 ]);
 
 const WorkItemSchemaIdSchema = z.enum([
-  "change-v1",
-  "defect-v1",
   "change-v2",
   "defect-v2",
-  "investigation-v1",
-  "audit-v1",
   "investigation-v2",
   "audit-v2",
 ]);
@@ -1926,22 +1913,20 @@ const WorkItemSchemaCatalogEntrySchema = z.strictObject({
 });
 ```
 
-The built-in catalog in `src/core/work-item-source.ts` is the only schemaId -> kind mapping. Published schema ids are immutable semantic pins; the catalog also identifies the one current ordinary-authoring default for each kind without changing historical schema meaning.
+The built-in catalog in `src/core/work-item-source.ts` owns the current schemaId → kind mapping and identifies the authoring default for each kind.
 
 The authoring templates are owned in the same module as immutable Markdown strings keyed by schema id. They reference the owning lifecycle/functional document identifiers and do not copy the complete normative lifecycle rules.
 
-A published schema id pins its template and structural validation semantics. A later release must not change what an existing `*-v1` source means or make a previously valid source invalid by changing that schema's required structure. A materially changed template/validation contract requires a new schema id; the existing id remains resolvable for previously authored WorkItems.
-
-The same core owner resolves the complete authoring/stage-template policy across historical and current schema pins; call sites do not maintain kind-specific switches. The minimum template set is:
+Apply the immutable pin semantics of `GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM` §6. Under `GW-DOC-TECHNICAL-ARCHITECTURE` §7 the core catalog resolves only current rows (Authoring default = yes). Other rows specify standalone conversion inputs only. Their historical outcomes describe evidence, with no new admission under a retired pin. Call sites do not maintain kind-specific switches.
 
 | Schema | Authoring default | Intake template | R1 template | Later stage templates | Retained R1 outcome encodings | New R1 successful admission |
 |---|---|---|---|---|---|---|
-| `change-v1` | no | `change-intake-v1` | `change-r1-v1` | `delivery-r2-v1`, `delivery-design-v1`, `delivery-plan-v1`, `delivery-r3-v1` | `CONFIRMED`, `DISPROVEN`, `DUPLICATE`, `ALREADY_SATISFIED` | `CONFIRMED` only |
-| `defect-v1` | no | `defect-intake-v1` | `defect-r1-v1` | `delivery-r2-v1`, `delivery-design-v1`, `delivery-plan-v1`, `delivery-r3-v1` | `CONFIRMED`, `DISPROVEN`, `DUPLICATE`, `ALREADY_SATISFIED` | `CONFIRMED` only |
+| `change-v1` | no | `change-intake-v1` | `change-r1-v1` | `delivery-r2-v1`, `delivery-design-v1`, `delivery-plan-v1`, `delivery-r3-v1` | `CONFIRMED`, `DISPROVEN`, `DUPLICATE`, `ALREADY_SATISFIED` | none |
+| `defect-v1` | no | `defect-intake-v1` | `defect-r1-v1` | `delivery-r2-v1`, `delivery-design-v1`, `delivery-plan-v1`, `delivery-r3-v1` | `CONFIRMED`, `DISPROVEN`, `DUPLICATE`, `ALREADY_SATISFIED` | none |
 | `change-v2` | yes | `change-intake-v2` | `change-r1-v2` | `change-r2-v2`, `change-design-v2`, `change-plan-v2`, `delivery-r3-v2` | `CONFIRMED`, `DISPROVEN`, `DUPLICATE`, `ALREADY_SATISFIED` | `CONFIRMED` only |
 | `defect-v2` | yes | `defect-intake-v2` | `defect-r1-v2` | `defect-r2-v2`, `defect-design-v2`, `defect-plan-v2`, `delivery-r3-v2` | `CONFIRMED`, `DISPROVEN`, `DUPLICATE`, `ALREADY_SATISFIED` | `CONFIRMED` only |
-| `investigation-v1` | no | `investigation-intake-v1` | `investigation-r1-v1` | none | `INVESTIGATION_COMPLETE`, `DUPLICATE`, `ALREADY_SATISFIED` | Same kind-valid set, after human ACCEPT |
-| `audit-v1` | no | `audit-intake-v1` | `audit-r1-v1` | none | `AUDIT_COMPLETE`, `DUPLICATE`, `ALREADY_SATISFIED` | Same kind-valid set, after human ACCEPT |
+| `investigation-v1` | no | `investigation-intake-v1` | `investigation-r1-v1` | none | `INVESTIGATION_COMPLETE`, `DUPLICATE`, `ALREADY_SATISFIED` | none |
+| `audit-v1` | no | `audit-intake-v1` | `audit-r1-v1` | none | `AUDIT_COMPLETE`, `DUPLICATE`, `ALREADY_SATISFIED` | none |
 | `investigation-v2` | yes | `investigation-intake-v2` | `investigation-r1-v2` | none | `INVESTIGATION_COMPLETE`, `DUPLICATE`, `ALREADY_SATISFIED` | Same kind-valid set, after human ACCEPT |
 | `audit-v2` | yes | `audit-intake-v2` | `audit-r1-v2` | none | `AUDIT_COMPLETE`, `DUPLICATE`, `ALREADY_SATISFIED` | Same kind-valid set, after human ACCEPT |
 

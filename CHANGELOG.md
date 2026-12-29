@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Established a permanent architecture rule for Order 0.6.0 and later. The application accepts current formats only. Incompatible WorkItem changes require a standalone converter. This documentation change ships no converter.
+
 - Prefer the current committed document when identical drafts exist. Reuse exact recorded file identities during read-only approval checks so unchanged verification scripts remain in the sign-off package.
 
 - Keep human Return available for a stale approval package. Distinguish rechecking authority from returning to an earlier step and show the provider-run consequence before confirmation.
