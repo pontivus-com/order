@@ -15,7 +15,7 @@
 
 Read the current findings as one formatted Markdown document. Use the existing chat to question, clarify, add, remove, combine or revise findings. Show the complete current result. Make Markdown equally readable throughout chat, including messages from the operator.
 
-**Accept findings** incorporates the reviewed changes wherever needed across the upstream lifecycle documents and starts independent reassessment in Readiness. Keep the conversation available even at zero findings. **Advance** alone progresses the workflow.
+**Accept findings** incorporates every finding displayed at the moment of acceptance into all relevant upstream documents. Refine the set in chat before accepting. Start independent reassessment in Readiness and keep the conversation available even at zero findings. **Advance** alone progresses the workflow.
 
 ## Current context
 

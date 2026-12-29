@@ -85,7 +85,7 @@ GW-DOC-WORK-LIFECYCLE owns phase selection and edit/invalidation consequences; G
 
 ### 4.2 Derived STAGE Run interaction
 
-`src/core/stage-admission.ts` owns the browser-safe pure interaction derivation from one canonical `Run` and its ordered `RunEvent[]`. One acyclic pure classifier in `src/core/canonical.ts` identifies §11.2's exact paired consent from the ordered same-Run history; stage admission and provider-trigger readers consume it. A single-event tag-only trigger check cannot distinguish repair consent.
+`src/core/stage-admission.ts` owns browser-safe interaction derivation from the canonical Run and ordered events. Stage admission and provider-trigger readers use the same pure classification under `GW-DOC-CANONICAL-CONTRACTS` §10.
 
 Conceptually:
 
@@ -131,10 +131,6 @@ OPEN
   + requestEventId == null
   -> accept ordinary free-form continuation
 
-OPEN / current R3 finding F
-  + explicit Request correction proposal, requestEventId == F.eventId
-  -> accept productive finding-bound input; admit only F's upstream proposal tuple
-
 REQUIRED_INPUT(Q)
   + requestEventId == Q
   -> accept exactly once
@@ -147,7 +143,7 @@ CLOSED
   -> reject
 ```
 
-Ordinary accepted input resolves one exact required question or continues OPEN discussion. The existing Readiness finding presents **Request correction proposal**, submitting productive input referencing that current R3 `STAGE_OUTCOME_PROPOSED` event id; ordinary chat uses null and cannot admit upstream proposal output. Separate coordinator-owned §11.2 consent names the proposal and is co-committed with its adoption intent, answering no question and scheduling no provider turn. All consumers use the one P6 §10 event-kind/causal classification; feedback verifies lawful historical proposals without treating them as actionable heads.
+Use `GW-DOC-CANONICAL-CONTRACTS` §§10–11.2 for input classification and distinct publication consent. The shared Dialogue message primitive renders original strings through the existing Markdown renderer under `GW-DOC-MARKDOWN-WORKBENCH` §17.5. All stages and attempts use it for both senders. Draft previews use the same presentation with explicit source and diff inspection separate.
 
 ### 4.5 Monotonic reached history
 
@@ -484,7 +480,7 @@ If cancellation wins the finalization race, the provider result cannot later pro
 
 ### 5.4 Human input
 
-`submitRunInput` handles productive STAGE input, including the exact current R3 finding-referenced Request correction proposal; §11.2 repair Accept uses the separate guarded `submitReadinessRepair` command and proposal-publication owner, never this input command.
+`submitRunInput` handles STAGE dialogue. Accept findings invokes guarded `submitReadinessRepair` for the displayed revision under `GW-DOC-CANONICAL-CONTRACTS` §11.2.
 
 Inside one transaction it:
 
@@ -733,7 +729,7 @@ supporting package/evidence/history access
 
 The typed R3 outcome drives the human verdict but the raw outcome enum is not ordinary UI copy.
 
-The complete R3 Markdown document is **not** embedded wholesale under a “Findings” region. Readiness maps the canonical verdict, findings/return-owner content and supporting package/history into their declared Review regions so headings/verdicts are not duplicated.
+Use the admitted revision for the Findings section, document previews and action identity. Present the full assessment and evidence through supporting resources. Reuse the existing transcript and composer within Review without a second primary frame. Preserve local input across observation refreshes and never submit it automatically to a successor Run. Follow the admitted successor through observation and retain access to earlier attempts.
 
 Readiness has no generic material selector and is never wrapped by a generic workflow frame or outer attention surface.
 

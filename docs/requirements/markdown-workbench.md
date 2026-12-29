@@ -111,7 +111,7 @@ A successful Save updates exact reviewed bytes and exposes affected freshness un
 
 ### 6.2 R3 independence
 
-R3 readiness Markdown is inspectable but not directly editable. Its assessment, revision and human phase decision are owned by `GW-DOC-LIFECYCLE-CONTEXT`, `GW-DOC-CANONICAL-CONTRACTS` and `GW-DOC-WORK-LIFECYCLE`; this editor exposes no alternate R3 write path, except the exact human readiness-repair postimage under `GW-DOC-CANONICAL-CONTRACTS` §11.2: it is limited to the exact artifact named by a typed R3 finding, the R3 role and an exact current-hash guard, creates a new ArtifactRef rather than editing signed bytes, and is not a general editor or provider write path.
+R3 Markdown remains read-only in the editor. Review and acceptance under `GW-DOC-CANONICAL-CONTRACTS` §11.2 use the Readiness surface exclusively.
 
 ### 6.3 Project authority outside the lifecycle-owned Markdown set
 
@@ -285,7 +285,7 @@ The Git status/action belongs to the selected WorkItem's Documents/workflow cont
 
 **Acceptance criterion:** a save carries the loaded snapshot hash; if the daemon-observed current bytes no longer match that hash before the write effect, no write occurs and the operator receives a stale/conflict outcome. Successful Order writes are atomic and are followed by canonical refetch/reconciliation.
 
-**Failure/negative behavior:** R3 readiness, signed material, historical assessments, production code/tests/configuration, candidate/evidence/runtime state and unrelated project authority must not become directly editable through this editor; the only narrowing is the exact, hash-guarded human repair under `GW-DOC-CANONICAL-CONTRACTS` §11.2, which is not a general editor capability; its sole admitted provider turn is the exact §11.2 R3 repair proposal.
+**Failure/negative behavior:** R3 readiness, signed material, historical assessments, production code/tests/configuration, candidate/evidence/runtime state and unrelated project authority remain outside direct editor Save.
 
 ### GW-FR-023-MARKDOWN-SOURCE-FIDELITY
 
@@ -522,6 +522,10 @@ Line numbers may be used when they improve source navigation but must remain vis
 These capabilities are source-editing aids only. They must not introduce repository autocomplete, language servers, code intelligence, multi-file editing or other IDE behavior.
 
 ### 17.5 Preview behavior
+
+Render operator messages, reviewer questions and replies, historical conversation, findings and Markdown draft previews with the same safe prose presentation. Preserve heading hierarchy, paragraphs, nested lists, emphasis, quotations, tables, links and intentional inline and fenced code. Keep literal source, evidence and explicit diffs inspectable. Never infer code from sender or document role, strip fences or rewrite stored or submitted content.
+
+Escape raw HTML, reject unsafe link schemes and suppress executable embeds for every sender. Wrap long prose and URLs within the reading width. Confine horizontal overflow to wide tables and code blocks. Use `GW-DOC-WORKBENCH-THEME` typography and spacing.
 
 Preview renders the current in-memory Markdown buffer, not merely the last saved bytes, so the operator can inspect the document before saving.
 

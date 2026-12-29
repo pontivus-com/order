@@ -6,6 +6,8 @@ Versioning and release governance are owned by `GW-DOC-PUBLIC-REPOSITORY-DELIVER
 
 ## [Unreleased]
 
+- Specified Markdown throughout chat and one **Accept findings** action for the entire displayed Readiness revision in 0.6.0. The design includes conversion of existing reviews and independent reassessment without automatic advancement.
+
 - Established a permanent architecture rule for Order 0.6.0 and later. The application accepts current formats only. Incompatible WorkItem changes require a standalone converter. This documentation change ships no converter.
 
 - Prefer the current committed document when identical drafts exist. Reuse exact recorded file identities during read-only approval checks so unchanged verification scripts remain in the sign-off package.

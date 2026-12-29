@@ -98,7 +98,7 @@ The conversion inputs are:
 - `investigation-v1`;
 - `audit-v1`.
 
-The current ordinary-authoring defaults are `change-v2`, `defect-v2`, `investigation-v2` and `audit-v2`. Investigation/Audit v2 preserve the v1 intake/R1 structure and terminal outcome semantics; their new schema pins exist only so newly authored work binds the current WorkItem-document and lifecycle-context authority rather than historical V1 template authority.
+The conversational Readiness release replaces `change-v2` and `defect-v2` with `change-v3` and `defect-v3` at conversion. Only the delivery R3 template changes. Preserve all earlier stage structures and the original meaning of historical pins under `GW-DOC-CANONICAL-CONTRACTS` §31. Investigation and Audit remain on v2.
 
 A WorkItem pins its schema when created or first adopted. A later Order release may offer a newer default schema, but it must not silently reinterpret an existing WorkItem under the newer schema.
 
@@ -121,7 +121,7 @@ Published schema identifiers are immutable semantic pins. A material template or
 
 Conversion interprets `change-v1` and `defect-v1` with their original templates and validation semantics.
 
-New Change and Defect authoring uses `change-v2` and `defect-v2`. These v2 schemas preserve the existing intake and R1 evidence semantics but replace the shared generic downstream delivery templates with kind-specific R2/DESIGN/PLAN templates and one strengthened delivery R3 template. Their R1 templates preserve the v1 evidence-section structure but are separate v2 template pins that bind the current `GW-DOC-LIFECYCLE-CONTEXT` concern; the exact v2 schema template resolves that current semantic snapshot as lifecycle-context V2, while new v2 WorkItems must not inherit the historical lifecycle-context V1 authority pin merely because the R1 evidence shape is unchanged.
+The v2 Change and Defect templates preserve the existing intake and R1 evidence semantics and replace the shared generic downstream delivery templates with kind-specific R2/DESIGN/PLAN templates and one strengthened delivery R3 template. Their R1 templates preserve the v1 evidence-section structure while binding lifecycle-context V2. The same intake through PLAN templates apply to v3.
 
 Current Change/Defect v2 DESIGN templates are not reduced package-local design summaries. They carry the complete `GW-DOC-SPECIFICATION-STANDARD` S7 content obligations, including existing capability/reuse, behavior to replace/delete, necessary new concepts, decision rationale and rejected alternatives, so the productive design agent is told the same design-completeness contract later challenged by R3.
 

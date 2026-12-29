@@ -117,7 +117,9 @@ Migration must:
 - avoid creating a second productive document location;
 - retain sufficient rollback/recovery evidence until installation succeeds.
 
-If document migration cannot map an item unambiguously to a configured target repository/project, that item must be reported as unresolved rather than silently assigned.
+Report ambiguous project mappings without assignment. For format changes apply `GW-DOC-TECHNICAL-ARCHITECTURE` §7 separately from layout relocation. Preview affected WorkItems without writing. Resolve pending writes before conversion. Preserve recoverable originals and verify identity, bytes and authority references.
+
+On interruption resume from verified inputs or restore the saved originals without overwriting intervening changes. Repeating a completed conversion must have no effect. Block activation on ambiguity, failed current validation or incomplete reconciliation and report the affected WorkItem and recovery action. Confirm discovery against the converted repositories with the converter absent.
 
 ## 7. Installation Settings and Project configuration
 

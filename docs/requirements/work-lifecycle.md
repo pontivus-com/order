@@ -177,9 +177,9 @@ Human readiness actions:
 - `READY_FOR_SIGNOFF`;
 - explicit Return to an earlier reached authoring phase;
 - request revision of the readiness document through the established stage dialogue;
-- an explicit human readiness-repair decision supplying one exact UTF-8 postimage for the exact upstream artifact named by a typed R3 finding under `GW-DOC-CANONICAL-CONTRACTS` §11.2. It creates a new owning-stage ArtifactRef without an owning-stage provider rerun; changed material invalidates the former R3 review, and a new sign-off package exists only from subsequently accepted current reviewed R3 material. R3 does not author replacement requirements, design or plan, and provider assertion alone is never human consent.
+- **Accept findings** in R3/ACTIVE authorizes incorporation of every finding in the displayed revision into all relevant documents under `GW-DOC-CANONICAL-CONTRACTS` §11.2 and one independent reassessment after settlement. The operator refines the set in conversation before acceptance. No subset can be accepted. Decisions outside R3 retain their owning action.
 
-Historical readiness verdicts remain evidence. The human's selected action owns progression. R3 does not author replacement requirement/design/plan; the §11.2 repair applies only the exact human-confirmed repair proposal for the named artifact, and no review PASS, independent validation or final sign-off is waived.
+Corrections invalidate the previous assessment for sign-off. Keep it and its conversation inspectable. A new assessment, including one with zero findings, leaves R3 interactive. Only explicit human Advance selects AWAITING_SIGNOFF with current reviewed material, independently of the advisory verdict. Advance never applies suggested corrections. Independent validation and final sign-off remain required.
 
 ### 2.1 Canonical lifecycle state-transition model
 
@@ -255,7 +255,7 @@ The following table is exhaustive for phase changes. Preapproval human commands 
 | DESIGN | human accepts reviewed material and `ACCEPTED` | PLAN / ACTIVE |
 | PLAN | human accepts reviewed material and `ACCEPTED` | R3 / ACTIVE |
 | R3 | human selects `READY_FOR_SIGNOFF` for reviewed readiness | AWAITING_SIGNOFF / ACTIVE |
-| R3 | explicit human readiness-repair decision for the exact artifact named by a typed R3 finding (`GW-DOC-CANONICAL-CONTRACTS` §11.2) | remain R3 / ACTIVE; new owning-stage ArtifactRef and repair receipt, prior R3 material invalidated; no owning-stage Run or phase selection |
+| R3 | Accept findings under `GW-DOC-CANONICAL-CONTRACTS` §11.2 | stay R3 / ACTIVE through publication and independent reassessment under the same phase selection, with no upstream Run |
 | R1/R2/DESIGN/PLAN/R3 or AWAITING_SIGNOFF | explicit human Return to an earlier reached owner | selected owner / ACTIVE; affected proof invalidated |
 | any pre-signoff stage or AWAITING_SIGNOFF | source/artifact Save, reconciliation, publication or authority drift | preserve selected phase; update bytes/identity and invalidate affected proof |
 | AWAITING_SIGNOFF | inspect/read current or stale package | no transition |

@@ -1,9 +1,9 @@
 <!-- Order template: change-design-v2; authority: GW-DOC-LIFECYCLE-CONTEXT-V2, GW-DOC-TECHNICAL-ARCHITECTURE-V2 -->
 # Solution design — Conversational Readiness and Markdown in chat
 
-**Draft for review** · [Work request](work-request.md) · Order `release/v0.6.0` at `9a588496`
+**Draft for review** · [Work request](work-request.md) · [Research](research.md) · [Requirements](requirements.md) · Original implementation baseline `9a588496`
 
-Readiness shows **one Markdown document, one conversation and one Accept findings action**. A new answer can change the document. Accepting it changes the affected upstream documents and starts a fresh review. The operator can continue asking questions at any point when the reviewer is available, including after a review with zero findings.
+Readiness shows **one Markdown document, one conversation and one Accept findings action**. The conversation can change the document. One click incorporates every finding shown at that moment into all relevant documents and starts a fresh review. The operator can keep asking questions, including after a review with zero findings.
 
 ## Requirement-to-solution map
 
@@ -12,7 +12,7 @@ Readiness shows **one Markdown document, one conversation and one Accept finding
 | Read formatted Markdown throughout chat | Use the existing Markdown renderer for every conversational body and document preview | V1 |
 | See the full current assessment | Render the complete findings section from the selected revision | V2 |
 | Refine findings by talking to the reviewer | Each completed assessment replaces the whole previous revision | V3 |
-| Incorporate all agreed changes once | Bind one acceptance to the displayed revision and its exact document changes | V4–V5 |
+| Incorporate every displayed finding once | Bind acceptance to the complete displayed revision and its exact document changes | V4–V5 |
 | Continue in Readiness | Reassess independently after publication. Keep Advance separate | V6 |
 
 ## Canonical owner/affected boundaries
@@ -21,7 +21,7 @@ This is a proposed change to the existing owners. It confers no execution author
 
 - **Interaction** — GW-DOC-WORKBENCH-UX §§5.6, 9 and 14.6, GW-FR-221-READINESS-REVIEW-HIERARCHY and GW-FR-242-DIALOGUE-REPLY-CONTEXT own attention, findings and dialogue. GW-DOC-WORKBENCH-COMPONENT-ARCHITECTURE and GW-DOC-WORKBENCH-THEME own composition and typography. GW-DOC-MARKDOWN-WORKBENCH owns exact source and safe preview.
 - **Authority** — GW-DOC-WORK-LIFECYCLE and GW-DOC-LIFECYCLE-CONTEXT own human progression and the boundary between a proposed edit and a new upstream decision. GW-DOC-TECHNICAL-ARCHITECTURE owns dependency direction.
-- **Required contract change** — GW-DOC-CANONICAL-CONTRACTS §§10–11.2 currently require a finding-specific request, one target, a proposal-specific justification and a single-document receipt. Amend those owners and the corresponding lifecycle and Workbench rules together for the new R3 proposal form. Ordinary chat may produce reviewable suggestions. Only the explicit acceptance authorizes publication. Existing contracts remain binding until amended.
+- **Publication** — GW-DOC-CANONICAL-CONTRACTS §§10–11.2 owns revision identity, complete-set consent, publication, recovery and the independent successor. §31 owns the new delivery template. GW-DOC-TECHNICAL-ARCHITECTURE §7 governs standalone conversion.
 
 ## Existing capability/reuse, behavior to replace, and necessary new concepts
 
@@ -75,7 +75,7 @@ Use ordinary headings, short paragraphs and emphasis. Put citations, hashes, pat
 
 Keep `ActivityComposer` and the existing Run input endpoint. Send ordinary conversation with a null request reference and answers with the exact required question reference. `stage-feedback.ts` supplies the conversation to the reviewer. The prompt requires a complete replacement R3 proposal whenever the assessment changes, including an explicit empty result. A clarifying question or an explanation alone keeps the previous revision. An answer can later add findings even after zero.
 
-Require `edits` on each complete R3 assessment proposal in `src/core/contracts.ts`. An empty set means no applicable corrections. Only an explicit assessment can establish zero findings. Each edit binds one existing upstream role, current ArtifactRef, repository path, base digest and complete proposed UTF-8 text. Reuse the current proposal tuple and byte validators. One document may address several findings. One finding may affect several documents. Keep prose in the Markdown and exact write authority in the edits. When clarification is needed, use the existing question turn and keep the last assessment visible without enabling acceptance.
+Use the §11.2 assessment on the existing R3 proposal. The displayed document and proposed edits belong to one revision. One document may address several findings and one finding may affect several documents. The reviewer must account for every displayed finding. Clarify missing information in the existing conversation before acceptance. Never offer a partial set or derive a clean result from missing edits.
 
 The daemon admits one coherent response against the provider turn's exact context. Use the existing proposal identity and supersession chain. Core selects the latest applicable revision from that Run. The browser displays the findings and previews from that same revision. A new turn, unresolved question, unsent instructions, changed base or missing observations prevents accepting an outdated view. Preserve the draft and show the reason. No parsing of chat text into consent.
 
@@ -121,8 +121,8 @@ These are proposed behavioral oracles, not executed evidence.
 | Proof | Observable result |
 |---|---|
 | V1 | In R3 and another stage, send and receive Markdown containing headings, emphasis, nested lists, quotes, links, a table, inline code and fenced code. Inspect semantic elements, readable wrapping, safe links and preserved literal code in current and historical chat. Verify prose previews use body typography and raw source remains exact. |
-| V2 | With the converter absent, refuse the old layout without mutation. Convert separately and reopen in the current application. All six descriptions appear once, supporting tables remain accessible and a fenced heading cannot cut the section short. Repeating conversion changes nothing. |
-| V3 | Start with five findings. Chat adds one, then consolidates or removes two. See six then four with no stale entries. A required question keeps its precise answer binding. An obsolete revision cannot be applied. |
-| V4 | One acceptance updates all and only the previewed documents, including a shared target and a cross-document change. Verify exact bytes, mode, receipt membership and refreshed dependencies. No phase change, Git commit or sign-off. |
+| V2 | With the converter absent, refuse the old layout without mutation. Convert separately and reopen in the current application. All six descriptions appear once, supporting tables remain accessible and a fenced heading cannot cut the section short. Repeating conversion changes nothing. Missing, empty and duplicate sections cannot establish zero. |
+| V3 | Start with five findings. Chat adds one, then consolidates or removes two. See six then four with obsolete changes withdrawn. Explanations preserve the revision. A required question keeps its precise binding. Incomplete changes for even one finding prevent partial acceptance. A stale revision cannot be applied. |
+| V4 | One acceptance incorporates all four displayed findings across exactly the reviewed documents, including a shared target and a cross-document change. Verify exact bytes, mode, receipt membership and dependencies, including unchanged dependents. No phase change, Git commit or sign-off. |
 | V5 | Interrupt after the first file, restart and repeat the original request. Prove one settlement and one successor. Repeat with foreign bytes, missing observations and a lost response. No overwrite, duplicate publication or invented completion. |
 | V6 | Reassessment yields zero. Ask another question and obtain two findings. Accept and reassess again. R3 stays open until explicit Advance. Confirm Approval observes the final reviewed material after its ordinary prerequisites. |

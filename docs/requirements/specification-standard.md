@@ -181,7 +181,9 @@ These package-quality criteria inform human review; they do not authorize a mach
 
 ### S12 — Readiness verdict
 
-The readiness record identifies the reviewed package, findings and supporting evidence. Stage assessment follows `GW-DOC-LIFECYCLE-CONTEXT`; human readiness and Return actions follow `GW-DOC-WORK-LIFECYCLE`.
+The readiness record identifies the reviewed package. In the conversational delivery template, put every finding in one nonempty second-level `Findings` section. Explain the problem, consequence, affected owners and proposed correction or required decision. A clean assessment explicitly says there are no current findings. Keep the verdict, authority and traceability checks, decision ledger, citations, dependency tables and concurrency evidence in their own sections. Preserve a complete review even if no correction can be proposed.
+
+Use `GW-DOC-CANONICAL-CONTRACTS` for versioned structure and admission, `GW-DOC-LIFECYCLE-CONTEXT` for assessment and `GW-DOC-WORK-LIFECYCLE` for human readiness and Return.
 
 ### GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW
 

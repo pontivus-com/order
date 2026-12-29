@@ -361,6 +361,8 @@ Useful activity is shown live while processing when the selected technical integ
 
 ### 5.6 Conversation transcript and reply context
 
+Apply `GW-DOC-MARKDOWN-WORKBENCH` §17.5 to every message body in every stage and attempt, including operator messages. Sender, timestamp, actions and composer remain outside the rendered content.
+
 A reply-capable workflow interaction is always a **Dialogue** interaction, not an isolated input control.
 
 Whenever the operator can submit a free-form continuation or answer required input, the primary Dialogue surface must visibly provide the human/agent conversation needed to understand that response.
@@ -388,7 +390,7 @@ Operational activity supplements this transcript; it does not replace it. Raw pr
 
 A proposal is owned by the Run that created it.
 
-A lifecycle-document proposal ordinarily targets only the lifecycle role owned by its Run's stage. The sole cross-stage exception is the finding-qualified R3 correction under `GW-DOC-WORK-LIFECYCLE` and `GW-DOC-CANONICAL-CONTRACTS` §11.2: the operator explicitly selects **Request correction proposal** beside the exact typed R3 finding, rather than ordinary chat; the existing input carrier binds that request to the finding event without interpreting message wording. Only the named upstream artifact may then be proposed, reviewed and separately consented to by the human, with no phase selection or new upstream decision.
+Each lifecycle proposal belongs to the producing stage. An R3 assessment may include reviewed upstream corrections under `GW-DOC-CANONICAL-CONTRACTS` §11.2. Suggestions in chat have no publication authority.
 
 Other cross-stage lifecycle proposals and adoption that skips a human lifecycle decision remain prohibited.
 
@@ -412,7 +414,7 @@ A canonical Save is a workflow mutation.
 
 ### 7.2 Active-Run exclusion
 
-Order must not use ordinary source/lifecycle Save while a productive turn, unresolved question or durable effect owns mutation. At an admitted settled authoring turn, explicit source or editable-artifact Save follows P6 §18, including exact unaccepted draft discard, hash-conflict and invalidation warnings. No other active-Run **Save** exception exists. The distinct §11.2 finding-qualified R3 proposal adoption is not editor Save: it uses explicit human consent, a single durable publication intent and exclusive effect custody, then retires the superseded R3 Run.
+Order must not use ordinary source/lifecycle Save while a productive turn, unresolved question or durable effect owns mutation. At an admitted settled authoring turn, explicit source or editable-artifact Save follows P6 §18, including exact unaccepted draft discard, hash-conflict and invalidation warnings. No other active-Run **Save** exception exists. Accept findings is a separate Review action.
 
 This prevents a later-stage Run from remaining active against authority that has just been moved upstream.
 
@@ -944,7 +946,11 @@ Primary hierarchy:
 
 If a legitimate required-input request exists, the current Run interaction temporarily becomes the required current task without turning all Readiness into a chat screen.
 
-Readiness review material is read-only, except the exact, hash-guarded human repair postimage under `GW-DOC-CANONICAL-CONTRACTS` §11.2, which targets only the artifact named by a typed R3 finding in the R3 role, creates a new ArtifactRef without an owning-stage provider rerun, and waives no independent assessment or final sign-off. A failed or blocked Readiness Run must expose the actual provider, conformance or publication diagnostic and its admitted action; a generic failure label alone is insufficient. Approval separately identifies unsettled accepted R3 publication rather than misclassifying it as genuine stale authority.
+In the Review reading area show one complete formatted Findings document, then **Accept findings**, the conversation and one composer. Keep the same reading order on narrow screens. Make every affected document's exact proposed text and diff inspectable before acceptance. Keep technical evidence and the full review separately accessible. Omit severity badges, per-finding controls, rejection and justification forms. Preserve the current assessment when a required question takes focus.
+
+**Accept findings** always covers the entire displayed revision. When any finding lacks a correction, preserve the full document and explain what needs clarification in chat. Disable acceptance during clarification, pending input, unsent instructions, missing evidence or stale material. Only an explicit clean assessment shows “No current findings. You can continue the conversation.” Omit acceptance at zero. Keep Advance separate under `GW-DOC-WORK-LIFECYCLE`.
+
+Distinguish pending publication, partial publication, reassessment and failure. After settlement with an unavailable successor show “Changes applied. Review incomplete.” Offer review recovery only. Expose the actual diagnostic and admitted action. Approval distinguishes unsettled R3 publication from stale authority.
 
 The ordinary Readiness primary composition is one Review. Its verdict/currentness, findings, supporting package material and review actions remain inside that Review composition; Readiness does not receive a separate `WorkbenchSurface`/`WorkbenchAttention` wrapper merely because the workflow step is current. If an exact required-input interaction is promoted to another primary interaction class, that class replaces the selected primary composition for the duration of that interaction rather than nesting around or inside Review.
 
@@ -1153,7 +1159,7 @@ The following are non-compliant:
 5. accepting an unbound free-form answer while one exact required input owns the Run;
 6. mutating workflow state during GET/read operations;
 7. returning an operation error while leaving an unreported lifecycle mutation behind;
-8. allowing a cross-stage lifecycle proposal except the exact human-consented R3 finding repair governed by `GW-DOC-CANONICAL-CONTRACTS` §11.2;
+8. allowing cross-stage changes outside the reviewed R3 set under `GW-DOC-CANONICAL-CONTRACTS` §11.2;
 9. treating proposal adoption as stage completion;
 10. saving authority through ordinary editor Save while a WorkItem Run has productive/undrained custody, or using the exact §11.2 R3 consent exception as a general editor Save permission;
 11. hiding current blockers because historical material is selected;
@@ -1420,7 +1426,7 @@ The detailed current-attention/recovery value remains owned by the primary mater
 
 ### GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY
 
-**Required behavior:** ordinary lifecycle proposals match the owning Run stage; the sole R3 exception requires an explicit finding-bound proposal request distinct from ordinary discussion, targets its exact upstream artifact, requires separate human publication consent and preserves R3 phase ownership. No proposal publication selects a human phase.
+**Required behavior:** ordinary lifecycle proposals match their Run stage. Review R3 corrections under §14.6. No proposal publication selects a human phase.
 
 ### GW-FR-208-ACTIVE-RUN-AUTHORITY-EXCLUSION
 
@@ -1611,7 +1617,7 @@ The following scenarios define functional obligations. Verification is owned by 
 7. Stale Approval package inspection performs no hidden transition.
 8. Source diagnostic blocks Start before the operator invokes it.
 9. Editing upstream authority during an in-flight turn or unresolved effect cannot be saved; a settled exact authoring Save invalidates affected authority and follows its owner.
-10. A lifecycle proposal from R1 cannot target PLAN/R3. R3 may propose only the exact §11.2 finding-qualified upstream correction; neither its adoption nor any other proposal/conformance selects a human phase.
+10. An R1 proposal cannot target PLAN/R3. Verify R3 corrections under §14.6 and distinguish acceptance from phase selection.
 11. A blocked execution task is visible even when an older completed task was previously selected.
 12. Final Run completion/failure/conformance events remain visible after terminalization.
 13. The second pre-signoff attempt does not change the primary canvas width.

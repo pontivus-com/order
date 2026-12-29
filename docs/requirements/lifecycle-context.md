@@ -362,9 +362,11 @@ Depending on the work, Design may create or amend applicable P4, P5, and P6 auth
 
 **Must not decide:**
 
-- replacement requirements/design/plan on behalf of the owning stage. R3 may emit one exact UTF-8 repair proposal for the artifact named by its typed finding; only the human's explicit acceptance of the exact reviewed proposal under `GW-DOC-CANONICAL-CONTRACTS` §11.2 authorizes its publication and repair receipt. Ordinary chat replies and provider assertions are not publication consent; no owning-stage Run rerun is implied.
+- making an upstream decision or writing documents directly. The reviewer may suggest exact corrections to admitted upstream material under `GW-DOC-CANONICAL-CONTRACTS` §11.2. Report unresolved decisions and material outside this authority even when no edit is possible.
 
-**Produces:** an advisory assessment with evidence and, under §11.2, the human repair receipt bound to the repaired owning-stage ArtifactRef and postimage hash. Historical typed verdicts remain assessment data; `GW-DOC-WORK-LIFECYCLE` owns the human readiness decision.
+**Produces:** one complete assessment under `GW-DOC-SPECIFICATION-STANDARD` S12. Use the current conversation and selected revision to add, remove, combine or clarify findings. Regenerate the entire proposed set when the assessment changes, withdrawing obsolete corrections even for shared targets. If any finding lacks a complete correction, explain what is needed before the set can be accepted. Never silently omit a finding. An explanation or required question alone preserves the assessment. Never infer consent from chat.
+
+For independent reassessment resolve the newly settled package and current governing decisions afresh. Start a clean reviewer session without the prior transcript or conclusions. Preserve prior attempts for human inspection. Keep unresolved concerns visible to the operator until a complete fresh review supersedes the prior assessment. `GW-DOC-WORK-LIFECYCLE` owns progression.
 
 **Assessment criteria:** applicable pyramid layers are coherent, current and traceable, with implementation decisions resolved. The human's readiness action and final approval are governed by `GW-DOC-WORK-LIFECYCLE`.
 
