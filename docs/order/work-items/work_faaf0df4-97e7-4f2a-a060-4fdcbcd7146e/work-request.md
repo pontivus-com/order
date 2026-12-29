@@ -1,0 +1,30 @@
+---
+{
+  "formatVersion": 1,
+  "id": "work_faaf0df4-97e7-4f2a-a060-4fdcbcd7146e",
+  "projectId": "order",
+  "concernIds": ["core", "daemon", "ui", "verification"],
+  "schemaId": "change-v2"
+}
+---
+# Conversational Readiness review and readable Markdown throughout chat
+
+<!-- Order template: change-intake-v2; authority: GW-DOC-WORK-ITEM-DOCUMENT-SYSTEM-V2, GW-DOC-WORK-LIFECYCLE-V1 -->
+
+## Requested outcome
+
+Read the current findings as one formatted Markdown document. Use the existing chat to question, clarify, add, remove, combine or revise findings. Show the complete current result. Make Markdown equally readable throughout chat, including messages from the operator.
+
+**Accept findings** incorporates the reviewed changes wherever needed across the upstream lifecycle documents and starts independent reassessment in Readiness. Keep the conversation available even at zero findings. **Advance** alone progresses the workflow.
+
+## Current context
+
+An actual review put its six findings under the verdict while the primary findings view selected other sections. Accepting the assessment published that document alone. The earlier single-document repair design is recorded in [R3 repair and Approval closure](../work_3c02cce5-8623-4e50-8294-7357d69c2e2a/solution-design.md).
+
+## Constraints/non-goals
+
+Keep one chat and one findings action. Omit severity labels, individual dispositions, rejection controls, separate commentary forms and additional workflow stages. Preserve exact review, operator consent, history and independent sign-off.
+
+## Evidence/references
+
+The [solution design](solution-design.md) identifies the source observations, affected contracts and behavioral proof. This request records design intent only.
