@@ -57,8 +57,8 @@ import {
   admittedStageCompletion,
   currentLifecycleOutput,
   currentStageConformanceRun,
-  humanAcceptedStageCompletion,
   latestStageAuthorityDecision,
+  publishedStageOutput,
   readinessRepairReceiptArtifact,
   repairReceiptHistory,
 } from "../core/stage-admission";
@@ -694,6 +694,41 @@ export const currentStageCompletionArtifacts = (
   return output === null ? [] : [output];
 };
 
+// A fresh review may inspect the unchanged published document against a new
+// request. Never carry forward the old decision as evidence for that request.
+const publishedDocument = (
+  runtime: CoordinatorRuntime,
+  workItem: WorkItem,
+  stage: PreSignoffStage,
+  selection: "CURRENT" | "REVIEW_PRIOR_SOURCE",
+  bases?: ReadonlyMap<ArtifactRefId, Uint8Array>,
+): ArtifactRef | null => {
+  const receipt = latestStageAuthorityDecision(
+    workItem.id,
+    stage,
+    loadWorkItemDecisions(runtime.database, workItem.id),
+  );
+  if (!receipt) return null;
+  if (selection === "REVIEW_PRIOR_SOURCE") {
+    if (workItem.stage !== "R3" || stage === "R3" || receipt.sourceSha256 === workItem.sourceSha256) return null;
+  } else {
+    if (receipt.event.tag === "READINESS_REPAIR_RECORDED")
+      return repairCompletionForOwner(runtime, workItem, stage, bases)?.artifact ?? null;
+    if (receipt.sourceSha256 !== workItem.sourceSha256) return null;
+  }
+  if (receipt.event.tag !== "STAGE_DECISION_RECORDED" || receipt.event.decision.tag !== "ACCEPT") return null;
+  const target = receipt.event.decision.target;
+  const events =
+    target.tag === "PROPOSAL" ? listRunEvents(runtime, getRunEvent(runtime, target.proposalEventId).runId) : [];
+  const output = publishedStageOutput(workItem.id, stage, receipt, events, listArtifacts(runtime, workItem.id));
+  if (!output) return null;
+  const bytes = bases?.get(output.id) ?? readWorkingTreeFileIfPresent(workItem.repositoryRoot, output.repositoryPath);
+  if (!bytes || sha256(bytes) !== output.sha256) return null;
+  if (selection === "REVIEW_PRIOR_SOURCE")
+    validateStageDocumentStructure(workItem.schemaId, stage, new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  return output;
+};
+
 /** The human receipt selects the stage output; publication must have finished
  * before that output can enter a downstream context or signed package. */
 export const humanAcceptedStageArtifact = (
@@ -701,23 +736,7 @@ export const humanAcceptedStageArtifact = (
   workItem: WorkItem,
   stage: PreSignoffStage,
   repairBytes?: ReadonlyMap<ArtifactRefId, Uint8Array>,
-): ArtifactRef | null => {
-  const decisions = loadWorkItemDecisions(runtime.database, workItem.id);
-  const receipt = latestStageAuthorityDecision(workItem.id, stage, decisions);
-  if (receipt === undefined) return null;
-  const artifacts = listArtifacts(runtime, workItem.id);
-  if (receipt.event.tag === "READINESS_REPAIR_RECORDED")
-    return repairCompletionForOwner(runtime, workItem, stage, repairBytes)?.artifact ?? null;
-  if (receipt.event.tag !== "STAGE_DECISION_RECORDED" || receipt.event.decision.tag !== "ACCEPT") return null;
-  const target = receipt.event.decision.target;
-  const events =
-    target.tag === "PROPOSAL" ? listRunEvents(runtime, getRunEvent(runtime, target.proposalEventId).runId) : [];
-  const completion = humanAcceptedStageCompletion(workItem, stage, decisions, events, artifacts);
-  const artifact = artifacts.find((member) => member.id === completion?.artifactRefIds[0]);
-  return artifact !== undefined && (repairBytes?.has(artifact.id) || currentArtifactBytesMatch(workItem, artifact))
-    ? artifact
-    : null;
-};
+): ArtifactRef | null => publishedDocument(runtime, workItem, stage, "CURRENT", repairBytes);
 
 export const currentStageDraftArtifacts = async (
   runtime: CoordinatorRuntime,
@@ -774,7 +793,9 @@ export const currentLifecycleArtifacts = async (
   const head = await resolveHeadCommit(workItem.repositoryRoot);
   for (const role of lifecycleRoleOrder) {
     if (workItem.stage === "R3" && role !== "R3") {
-      const selectedOutput = humanAcceptedStageArtifact(runtime, workItem, role);
+      const selectedOutput =
+        humanAcceptedStageArtifact(runtime, workItem, role) ??
+        publishedDocument(runtime, workItem, role, "REVIEW_PRIOR_SOURCE");
       if (selectedOutput !== null) {
         current.push(selectedOutput);
         continue;
@@ -846,6 +867,7 @@ const resolveStageContextStateWithMemo = async (
   retainRepairSources = false,
   repairBytes?: ReadonlyMap<ArtifactRefId, Uint8Array>,
   committedReads = new Map<string, Uint8Array | null>(),
+  reviewing = false,
 ): Promise<StageContextResolution> => {
   const validated = await revalidateWorkItemSource(runtime, workItem.id);
   workItem = validated.workItem;
@@ -869,6 +891,7 @@ const resolveStageContextStateWithMemo = async (
         catalog,
         repairBytes,
         committedReads,
+        reviewing,
       ));
     if (cached === undefined) memo.set(priorStage, conformance);
     if (conformance.staleStage !== null) {
@@ -1009,6 +1032,10 @@ export const resolveStageContextState = async (
     new Map(),
     catalog,
     producingOutput,
+    false,
+    undefined,
+    undefined,
+    stage === "R3" && workItem.stage === "R3",
   );
 };
 
@@ -1034,6 +1061,8 @@ export const repairContexts = async (
     undefined,
     false,
     bases,
+    undefined,
+    true,
   );
   if (original.staleStage || original.context.contextHash !== run.contextHash)
     throw new TypeError("reviewed authority changed");
@@ -1213,9 +1242,12 @@ const resolveStageConformanceStateWithMemo = async (
   catalog: OrderAuthorityCatalog,
   repairBytes?: ReadonlyMap<ArtifactRefId, Uint8Array>,
   committedReads = new Map<string, Uint8Array | null>(),
+  reviewing = false,
 ): Promise<StageConformanceResolution> => {
   const repair = repairCompletionForOwner(runtime, workItem, stage, repairBytes);
-  const humanArtifact = repair?.artifact ?? humanAcceptedStageArtifact(runtime, workItem, stage, repairBytes);
+  const document = reviewing ? publishedDocument(runtime, workItem, stage, "REVIEW_PRIOR_SOURCE", repairBytes) : null;
+  const humanArtifact =
+    document ?? repair?.artifact ?? humanAcceptedStageArtifact(runtime, workItem, stage, repairBytes);
   if (humanArtifact !== null) {
     const state = await resolveStageContextStateWithMemo(
       runtime,
@@ -1230,6 +1262,7 @@ const resolveStageConformanceStateWithMemo = async (
       committedReads,
     );
     if (state.staleStage !== null) return { ...state, outputs: [] };
+    if (document) return { context: state.context, outputs: [document], staleStage: null };
     if (repair !== null) {
       const stored = loadArtifactDependencyEdgesForOwners(runtime.database, [humanArtifact.id]).map(([, dependency]) =>
         getArtifact(runtime, dependency),

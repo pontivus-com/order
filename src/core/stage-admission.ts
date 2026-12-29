@@ -1898,8 +1898,34 @@ export const humanAcceptedStageCompletion = (
     decision.event.decision.completion.stage !== stage
   )
     return null;
-  const accepted = decision.event.decision;
-  const target = accepted.target;
+  const artifact = publishedStageOutput(workItem.id, stage, decision, events, artifacts);
+  return artifact === null
+    ? null
+    : Object.freeze({
+        tag: "STAGE_COMPLETED" as const,
+        completion: decision.event.decision.completion,
+        artifactRefIds: [artifact.id],
+      });
+};
+
+/** Publication identifies document bytes. It does not establish that the
+ * decision is current for a different source revision. */
+export const publishedStageOutput = (
+  workItemId: WorkItem["id"],
+  stage: AdmittedDraftStage,
+  decision: WorkItemDecision,
+  events: readonly RunEvent[],
+  artifacts: readonly ArtifactRef[],
+): ArtifactRef | null => {
+  if (
+    decision.workItemId !== workItemId ||
+    decision.event.tag !== "STAGE_DECISION_RECORDED" ||
+    decision.event.owningStage !== stage ||
+    decision.event.decision.tag !== "ACCEPT" ||
+    decision.event.decision.completion.stage !== stage
+  )
+    return null;
+  const target = decision.event.decision.target;
   let artifactRefId: ArtifactRefId | null = target.tag === "ARTIFACT" ? target.artifactRefId : null;
   if (target.tag === "PROPOSAL") {
     artifactRefId = publishedHumanProposalArtifact(decision, events);
@@ -1908,17 +1934,13 @@ export const humanAcceptedStageCompletion = (
   const artifact = artifacts.find((member) => member.id === artifactRefId);
   if (
     artifact === undefined ||
-    artifact.workItemId !== workItem.id ||
+    artifact.workItemId !== workItemId ||
     artifact.role !== stage ||
     artifact.authorityLayer !== null ||
     artifact.orderSource !== undefined
   )
     return null;
-  return Object.freeze({
-    tag: "STAGE_COMPLETED" as const,
-    completion: accepted.completion,
-    artifactRefIds: [artifactRefId],
-  });
+  return artifact;
 };
 /** A committed promotion names its conformance owner even when retained aliases
  * have later attempt numbers. Re-entry leaves the new stage attempt in control. */
