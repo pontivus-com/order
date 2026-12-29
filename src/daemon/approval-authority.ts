@@ -1295,10 +1295,16 @@ export const computeSignoffPackage = async (
               bytes,
             )
           : null;
-      if (firstPhysical?.tag === "CONFLICT")
-        throw Object.assign(new TypeError("Accepted R3 publication target is incompatible with its original base"), {
+      if (firstPhysical?.tag === "CONFLICT") {
+        const { targetPath, baseSha256 } = proposal.event;
+        const restoration =
+          baseSha256 === null
+            ? `Preserve the unexpected file and restore the original absence of ${targetPath}.`
+            : `Restore the reviewed Readiness file at ${targetPath} with hash ${baseSha256}.`;
+        throw Object.assign(new TypeError(restoration), {
           orderCode: "READINESS_PUBLICATION_CONFLICT" as const,
         });
+      }
       // Reuse the admitted first-intent branch without mutation custody or
       // a second eligibility rule. It verifies original consent, target and
       // current authority before a no-intent receipt is classified as pending.
