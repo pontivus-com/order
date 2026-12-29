@@ -3,7 +3,7 @@
 
 **Design for review** · [Request](work-request.md) · [Research](research.md) · [Requirements](requirements.md) · [Implementation plan](implementation-plan.md) · Source baseline `a36c2622`
 
-The [solution design addendum and implementation tasks](solution-design-addendum.md) extend CR4–CR5 to cover requirement registration, dependency updates and verification adequacy under GW-DOC-CANONICAL-CONTRACTS §37.2.
+The [solution design addendum and implementation tasks](solution-design-addendum.md) extend CR4–CR5 to cover requirement registration, dependency updates and review against the original requested scope. Its proposed distinction between document review and executable admission requires A1 before implementation.
 
 Readiness shows **one Markdown document, one conversation and one Accept findings action**. The conversation can change the document. One click incorporates every finding shown at that moment into all relevant documents and starts a fresh review. The operator can keep asking questions, including after a review with zero findings.
 
@@ -15,7 +15,7 @@ Readiness shows **one Markdown document, one conversation and one Accept finding
 | CR2, CR6 See every finding | One complete section with supporting evidence separate | V2 |
 | CR3 Refine the assessment | A replacement supersedes the whole revision | V3 |
 | CR4 Incorporate every displayed finding once | Bind acceptance to the complete revision, including registration under GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION and GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY | V4–V5 and addendum checks 1–2 |
-| CR5 Remain in Readiness | Reassess the resulting package independently and keep Advance separate | V6 and addendum check 3 |
+| CR5 Remain in Readiness | Independently reassess scope, coverage and evidence timing against the source. Keep Advance separate. | V6 and addendum checks 3–4 |
 | CR7, CR8 Continue existing work | Convert outside Order before switching versions | V2, V7 |
 
 ## Canonical owner/affected boundaries

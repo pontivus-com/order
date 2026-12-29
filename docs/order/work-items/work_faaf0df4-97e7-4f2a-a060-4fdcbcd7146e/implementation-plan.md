@@ -5,7 +5,7 @@
 
 ## Exact task units/dependencies/objectives
 
-Deliver **CR-DELIVERY** as one candidate. Integrate [addendum tasks A1–A4](solution-design-addendum.md#implementation-tasks) in order. A1 governs the contract, A2 extends steps 1–2, A3 extends steps 3–4 and A4 verifies the combined result. Separate Runs start from the same approved baseline. Only the integrated result can be deployed.
+Deliver **CR-DELIVERY** as one candidate. For the [addendum tasks A1–A4](solution-design-addendum.md#implementation-tasks), retain the registration implementation at `c6e0128c`. A1 settles the proposed admission boundary before code changes. A2 extends steps 1–2, A3 integrates step 3 and A4 verifies the combined result. Separate Runs start from the same approved baseline. Only the integrated result can be deployed.
 
 | planTaskId | independent on Approval.baselineCommit | task-local refs/concern scope | ordering-only dependsOn + rationale | physical forecast + semantic owner/effect boundary | independent gateIds/validation + safe overlap |
 |---|---|---|---|---|---|
@@ -21,7 +21,7 @@ The Work request supplies P2 intent. The CR identifiers below refer to the P3 ac
 |---|---|---|---|
 | 1 | CR6, CR7 · GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW, GW-FR-011-VERSIONED-AUTHORING-SCHEMAS | One current catalog, one section interpretation | V2, V7 |
 | 2 | CR2–4 · GW-FR-221-READINESS-REVIEW-HIERARCHY, GW-FR-242-DIALOGUE-REPLY-CONTEXT, GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY | One complete revision with exact edits | V2–V3 |
-| 3 | CR4–5 · GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION, GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY, GW-FR-001-GOVERNED-LIFECYCLE | Equivalent R2 and R3 registration, one settled set and one independent R3 successor | V4–V6 and addendum checks 1–3 |
+| 3 | CR4–5 · GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION, GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW, GW-FR-207-PROPOSAL-AUTHORITY-BOUNDARY, GW-FR-001-GOVERNED-LIFECYCLE | Equivalent registration, one settled set and independent R3 review of scope and proof timing with executable admission preserved | V4–V6 and addendum checks 1–4 |
 | 4 | CR1–5 · GW-FR-068-LIVE-SAFE-MARKDOWN-PREVIEW and the step 2–3 owners | One Review surface using the admitted revision | V1–V4, V6 |
 | 5 | CR6–8 · step 1 owners and GW-FR-082-REPOSITORY-AND-DOCUMENT-CONTINUITY | Converted current material admitted without the converter | V2, V7 |
 
@@ -92,7 +92,7 @@ Change the delivery pins, R2 and R3 proposal and settlement data, receipt link, 
 
 ### Before signing
 
-Bind GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION as an acceptance criterion with authorized proof for the [addendum behaviors](solution-design-addendum.md#behavioral-checks) before signing. Registration proof is pending. Verify checkpoint support on the signing baseline with `WF-J01 source-backed browser journey reaches verified completion` in `tests/workflow-browser-journey.test.ts`. Confirm the builder requests the signed gate, the coordinator records its result and the same Run and session continue under GW-DOC-CANONICAL-CONTRACTS §37.6. Resolve the final scope and gate inputs against that baseline.
+Before signing, bind GW-FR-096-LIFECYCLE-AUTHORITY-DISPOSITION as an acceptance criterion and verify that the selected proof for GW-FR-098-READINESS-AUTHORITY-TOPOLOGY-REVIEW covers the [addendum behaviors](solution-design-addendum.md#behavioral-checks). Registration, scope and evidence-timing proof remain pending. Verify checkpoint support on the signing baseline with `WF-J01 source-backed browser journey reaches verified completion` in `tests/workflow-browser-journey.test.ts`. Confirm the builder requests the signed gate, the coordinator records its result and the same Run and session continue under GW-DOC-CANONICAL-CONTRACTS §37.6. Resolve the final scope and gate inputs against that baseline.
 
 ### Behavioral tests alongside implementation
 
