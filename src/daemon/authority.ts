@@ -81,7 +81,7 @@ import {
   resolveAuthoritySources,
   resolveConcernAuthoritySources,
 } from "../shell/project.ts";
-import { readCommittedFile, readWorkingTreeFile, resolveHeadCommit } from "../shell/repository.ts";
+import { readCommittedFile, readWorkingTreeFile, readWorkingTreeFileIfPresent, resolveHeadCommit } from "../shell/repository.ts";
 import { byteEqual, newArtifactRefId, sha256, sha256Text } from "../shell/runtime.ts";
 import {
   findArtifactSnapshot,
@@ -500,12 +500,8 @@ export type StageConformanceResolution = Readonly<{
 }>;
 
 export const currentArtifactBytesMatch = (workItem: WorkItem, artifact: ArtifactRef): boolean => {
-  try {
-    return sha256(readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath)) === artifact.sha256;
-  } catch (error) {
-    if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "ENOENT") throw error;
-    return false;
-  }
+  const bytes = readWorkingTreeFileIfPresent(workItem.repositoryRoot, artifact.repositoryPath);
+  return bytes !== null && sha256(bytes) === artifact.sha256;
 };
 
 const persistedCurrentArtifactSnapshot = (
@@ -513,24 +509,20 @@ const persistedCurrentArtifactSnapshot = (
   workItem: WorkItem,
   artifact: ArtifactRef,
 ): ArtifactRef | null => {
-  try {
-    const currentSha256 = sha256(readWorkingTreeFile(workItem.repositoryRoot, artifact.repositoryPath));
-    if (currentSha256 === artifact.sha256) return artifact;
-    // Lifecycle selection already visits every physical R3 snapshot.
-    // A same-hash fallback here could instead return a review-only ref.
-    if (artifact.role === "R3") return null;
-    return findArtifactSnapshot(runtime.database, {
-      workItemId: artifact.workItemId,
-      repositoryPath: artifact.repositoryPath,
-      role: artifact.role,
-      authorityLayer: artifact.authorityLayer,
-      sha256: currentSha256,
-      gitCommit: null,
-    });
-  } catch (error) {
-    if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "ENOENT") throw error;
-    return null;
-  }
+  const bytes = readWorkingTreeFileIfPresent(workItem.repositoryRoot, artifact.repositoryPath);
+  if (bytes === null) return null;
+  const currentSha256 = sha256(bytes);
+  if (currentSha256 === artifact.sha256) return artifact;
+  // A same-hash R3 fallback could instead select review-only material.
+  if (artifact.role === "R3") return null;
+  return findArtifactSnapshot(runtime.database, {
+    workItemId: artifact.workItemId,
+    repositoryPath: artifact.repositoryPath,
+    role: artifact.role,
+    authorityLayer: artifact.authorityLayer,
+    sha256: currentSha256,
+    gitCommit: null,
+  });
 };
 
 const lifecycleRoleOrder = ["R1", "R2", "DESIGN", "PLAN", "R3"] as const;
@@ -748,26 +740,14 @@ export const currentStageDraftArtifacts = async (
 
   const drafts: ArtifactRef[] = [];
   for (const candidate of semantic.values()) {
-    try {
-      drafts.push(
-        materializeArtifacts
-          ? await currentFileArtifact(
-              runtime,
-              workItem,
-              candidate.repositoryPath,
-              candidate.role,
-              candidate.authorityLayer,
-            )
-          : await inspectCurrentFileArtifact(
-              workItem,
-              candidate.repositoryPath,
-              candidate.role,
-              candidate.authorityLayer,
-            ),
-      );
-    } catch {
-      // Missing/non-regular historical outputs have no current draft to review.
-    }
+    // Only positive absence may be ignored. Integrity and inspection failures
+    // must reach the authority owner rather than becoming an empty draft.
+    if (readWorkingTreeFileIfPresent(workItem.repositoryRoot, candidate.repositoryPath) === null) continue;
+    drafts.push(
+      materializeArtifacts
+        ? await currentFileArtifact(runtime, workItem, candidate.repositoryPath, candidate.role, candidate.authorityLayer)
+        : await inspectCurrentFileArtifact(workItem, candidate.repositoryPath, candidate.role, candidate.authorityLayer),
+    );
   }
   return deduplicateArtifacts(drafts);
 };

@@ -355,7 +355,7 @@ type PendingAdmission = Readonly<{
   tuples: readonly AdmittedProposalTuple[];
   verification: ProposalPatchVerification;
 }>;
-const admitPendingArtifactProposal = async (
+export const admitPendingArtifactProposal = async (
   runtime: CoordinatorRuntime,
   proposal: RunEvent,
   run: Run,

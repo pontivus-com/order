@@ -238,7 +238,7 @@ const proposalStagingConflict = (message: string): TypeError =>
 export const observeProposalTargetPublication = (
   target: string,
   baseSha256: Sha256 | null,
-  baseGitMode: "100644" | "100755" | null,
+  baseGitMode: "100644" | "100755" | null | undefined,
   postimageSha256: Sha256,
   postimage: Uint8Array,
   intentId?: RunEventId,
@@ -246,6 +246,7 @@ export const observeProposalTargetPublication = (
   verifyParentDirectory(target);
   const before = lstatSync(target, { throwIfNoEntry: false });
   const mode = before === undefined ? 0o644 : before.mode & 0o777;
+  const expectedMode = baseGitMode === null ? "100644" : baseGitMode;
   if (before !== undefined && (before.isSymbolicLink() || !before.isFile())) return { tag: "CONFLICT", mode };
   let tag: "ABSENT" | "BASE" | "POSTIMAGE" | "CONFLICT" =
     before === undefined && baseSha256 === null ? "ABSENT" : "CONFLICT";
@@ -281,7 +282,7 @@ export const observeProposalTargetPublication = (
         throw new TypeError("proposal target changed during observation");
       const digest = sha256(observed);
       tag =
-        baseGitMode !== null && gitMode(mode) !== baseGitMode
+        expectedMode !== undefined && gitMode(mode) !== expectedMode
           ? "CONFLICT"
           : digest === postimageSha256 && byteEqual(observed, postimage)
             ? "POSTIMAGE"
