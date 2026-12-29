@@ -1,8 +1,11 @@
 import { expect, test } from "bun:test";
 import { chmodSync, existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { recoverInterruptedRuns, getDocumentationGitStatus, commitDocumentation } from "../src/daemon/coordinator.ts";
-import { loadRunEvents, loadRunsForWorkItem, loadWorkItemDecisions } from "../src/shell/sqlite.ts";
+import { loadRunEvents, loadRunsForWorkItem, loadWorkItemDecisions, storeRunEvent } from "../src/shell/sqlite.ts";
+import { startStageRun } from "../src/daemon/stage.ts";
+import { fixture, journeyReply } from "./workflow-browser-journey.test.ts";
+import { reachReadiness } from "./stage-readiness-repair.test.ts";
 import { pendingApproval } from "./workflow-r3-repair-review.test.ts";
 
 test("AP-SIM-PUBLICATION-READ", async () => {
@@ -58,20 +61,51 @@ test("AP-SIM-PUBLICATION-CONFLICT", async () => {
   });
 }, 45_000);
 
+const interruptedNewFile = async () => {
+  const f = await fixture(), { item, runtime } = f;
+  const target = join(item.repositoryRoot, "docs/order/work-items", item.id, "readiness-review.md");
+  f.installReply((turn, context) => {
+    const reply = journeyReply(runtime, item, turn, context) as { tag: string }[];
+    if (!context.prompt.includes("Order lifecycle stage: R3")) return reply;
+    if (existsSync(target)) return [reply.at(-1)!];
+    return reply.map(event => event.tag === "ARTIFACT_PROPOSAL_CREATED" ? { ...event, baseSha256: null } : event);
+  });
+  const prior = await reachReadiness(f);
+  unlinkSync(target);
+  const run = await startStageRun(runtime, item.id, {
+    mode: "INTERACTIVE", continueFromRunId: prior.id, expectedAdoptedArtifactRefId: null,
+  });
+  await runtime.stageTurnTasks.get(run.id);
+  while (runtime.operatorMutations.has(item.id)) await Bun.sleep(1);
+  await pendingApproval({ f, run });
+  const events = loadRunEvents(runtime.database, run.id);
+  const proposal = events.find(entry => entry.event.tag === "ARTIFACT_PROPOSAL_CREATED")!;
+  if (proposal.event.tag !== "ARTIFACT_PROPOSAL_CREATED" || !("content" in proposal.event)) throw Error("Missing postimage");
+  expect(proposal.event.baseSha256).toBeNull();
+  return { ...f, run, target, proposal, content: proposal.event.content };
+};
+
+const stagePrefix = (f: Awaited<ReturnType<typeof interruptedNewFile>>) => {
+  const db = f.runtime.database, events = loadRunEvents(db, f.run.id);
+  const receipt = loadWorkItemDecisions(db, f.item.id).at(-1)!;
+  const id = "event_" + crypto.randomUUID();
+  storeRunEvent(db, { id, runId: f.run.id, sequence: events.at(-1)!.sequence + 1, occurredAt: new Date().toISOString(),
+    event: { tag: "ARTIFACT_PROPOSAL_ADOPTION_REQUESTED", proposalEventId: f.proposal.id, stageDecisionEventId: receipt.id,
+      baseGitMode: null, postimageSha256: "sha256:" + new Bun.CryptoHasher("sha256").update(f.content).digest("hex") } });
+  const sibling = join(dirname(f.target), ".order-write-" + id + ".tmp");
+  writeFileSync(sibling, f.content.slice(0, 12), { mode: 0o600, flag: "wx" });
+  return sibling;
+};
+
 test("AP-SIM-PUBLICATION-STAGING", async () => {
   const f = await pendingApproval(), db = f.runtime.database, base = f.origin + "/api/work-items/" + f.item.id;
   const run = loadRunsForWorkItem(db, f.item.id).findLast(v => v.stage === "R3")!;
   const before = loadRunEvents(db, run.id), decisions = loadWorkItemDecisions(db, f.item.id);
   const target = join(f.item.repositoryRoot, "docs/order/work-items", f.item.id, "readiness-review.md");
-  const accepted = decisions.at(-1)!.event;
-  if (accepted.tag !== "STAGE_DECISION_RECORDED" || accepted.decision.tag !== "ACCEPT" ||
-      accepted.decision.target.tag !== "PROPOSAL") throw Error("Expected accepted Readiness proposal");
-  const { proposalEventId } = accepted.decision.target;
-  expect(before.find(entry => entry.id === proposalEventId)?.event).toMatchObject({
-    tag: "ARTIFACT_PROPOSAL_CREATED",
-    targetPath: "docs/order/work-items/" + f.item.id + "/readiness-review.md",
-    baseSha256: "sha256:" + new Bun.CryptoHasher("sha256").update(readFileSync(target)).digest("hex"),
-  });
+  const proposal = before.find(entry => entry.event.tag === "ARTIFACT_PROPOSAL_CREATED")!;
+  expect(decisions.at(-1)?.event).toMatchObject({ tag: "STAGE_DECISION_RECORDED", decision: { tag: "ACCEPT", target: { tag: "PROPOSAL", proposalEventId: proposal.id } } });
+  expect(proposal.event).toMatchObject({ tag: "ARTIFACT_PROPOSAL_CREATED", targetPath: "docs/order/work-items/" + f.item.id + "/readiness-review.md",
+    baseSha256: "sha256:" + new Bun.CryptoHasher("sha256").update(readFileSync(target)).digest("hex") });
   unlinkSync(target);
   expect(existsSync(target)).toBe(false);
   const result = await f.page.request.get(base + "/signoff-package", { timeout: 8_000 });
@@ -80,6 +114,13 @@ test("AP-SIM-PUBLICATION-STAGING", async () => {
   expect(existsSync(target)).toBe(false);
   expect(result.status()).toBe(409);
   expect(await result.json()).toMatchObject({ code: "READINESS_PUBLICATION_CONFLICT", sourceDiagnostic: null, staleAuthorityOwner: null });
+  const fresh = await interruptedNewFile(), sibling = stagePrefix(fresh);
+  const pending = await fresh.page.request.get(fresh.origin + "/api/work-items/" + fresh.item.id + "/signoff-package");
+  expect([pending.status(), (await pending.json()).code]).toEqual([409, "READINESS_PUBLICATION_PENDING"]);
+  expect(existsSync(fresh.target)).toBe(false);
+  expect(readFileSync(sibling, "utf8")).toBe(fresh.content.slice(0, 12));
+  await recoverInterruptedRuns(fresh.runtime);
+  expect([readFileSync(fresh.target, "utf8"), existsSync(sibling)]).toEqual([fresh.content, false]);
 }, 45_000);
 
 test("AP-SIM-PUBLICATION-UNKNOWN", async () => {

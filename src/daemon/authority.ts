@@ -40,6 +40,7 @@ import {
   changedApprovalMaterial,
   deduplicateArtifacts,
   deduplicateArtifactsPreservingOrder,
+  invalidatedArtifactIds,
   type PreSignoffStage,
   priorStagesForStage,
   projectAuthorityForSources,
@@ -90,8 +91,10 @@ import {
 import { byteEqual, newArtifactRefId, sha256, sha256Text } from "../shell/runtime.ts";
 import {
   findArtifactSnapshot,
+  loadArtifactDependencyEdges,
   loadArtifactDependencyEdgesForOwners,
   loadApproval,
+  loadApprovalsForWorkItem,
   loadArtifact,
   loadArtifactsForWorkItem,
   loadCurrentApprovalForWorkItem,
@@ -1216,6 +1219,15 @@ const resolveStageConformanceStateWithMemo = async (
     }
     if (materializeArtifacts && stage !== "R3")
       withTransaction(runtime.database, () => {
+        // Reaccepting unchanged bytes can select an earlier signed snapshot.
+        // Adding today's dependencies would change that Approval's immutable closure.
+        if (humanArtifact.gitCommit !== null) {
+          const approvals = loadApprovalsForWorkItem(runtime.database, workItem.id);
+          if (approvals.length) {
+            const affected = invalidatedArtifactIds([humanArtifact.id], loadArtifactDependencyEdges(runtime.database));
+            if (approvals.some((approval) => affected.includes(approval.r3ArtifactRefId))) return;
+          }
+        }
         for (const dependency of state.context.artifacts) {
           if (dependency.id !== humanArtifact.id)
             storeArtifactDependency(runtime.database, humanArtifact.id, dependency.id);
