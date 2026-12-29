@@ -585,7 +585,7 @@ const providerOutputContract = (projection: ProviderOutputProjection): string =>
           "STAGE_COMPLETED settles only the assistance Run against exact offered output; it never selects or approves a WorkItem phase.",
           "ARTIFACT_PROPOSAL_CREATED is a working draft, not a turn lock: it may accompany HUMAN_INPUT_REQUESTED or STAGE_OUTCOME_PROPOSED, never STAGE_COMPLETED.",
           "ARTIFACT_PROPOSAL_CREATED carries content: the complete desired document text against the pinned base (or against absence when no base exists), plus explicit supersedesProposalEventId = null for the first draft, or the exact current unaccepted head event id for a replacement; state the full resulting document text, never diff, hunk, or patch text, and never a patch chain.",
-          "A non-controlling turn and a STAGE_OUTCOME_PROPOSED each require exactly one non-blank AGENT_MESSAGE_FINAL stating the rationale. STAGE_COMPLETED with selected operator input also requires a non-blank final-message rationale; otherwise it needs no reply message. HUMAN_INPUT_REQUESTED is itself the conversational anchor.",
+          "Every AGENT_MESSAGE_FINAL must include text and evidence, even alongside HUMAN_INPUT_REQUESTED. Use evidence: [] when no evidence is cited. A non-controlling turn and a STAGE_OUTCOME_PROPOSED each require exactly one non-blank AGENT_MESSAGE_FINAL stating the rationale. STAGE_COMPLETED with selected operator input also requires a non-blank final-message rationale; otherwise it needs no reply message. HUMAN_INPUT_REQUESTED is itself the conversational anchor.",
           "OBSERVATION_RECORDED is observational and never satisfies the conversational-anchor rule.",
         ].join(" ")
       : "",
