@@ -5,12 +5,13 @@ import { readArtifactBytes } from "../shell/authority-bytes.ts";
 import { selectProjectEffectiveMethod } from "../core/agent-instructions.ts";
 import { latestCurrentStageRun } from "../core/canonical";
 import { prepareProposalRegistration, publicationPaths } from "./registration.ts";
-import { readWorkingTreeFile } from "../shell/repository.ts";
 import { RunEventPayloadSchema } from "../core/contracts.ts";
 import { canonicalJson, currentReadinessFinding } from "../core/canonical.ts";
 import {
   type ArtifactRef,
   type ArtifactRefId,
+  type ArtifactProposalCreatedContent,
+  type ReadinessGap,
   type EvidenceRef,
   type InstructionMethod,
   type Run,
@@ -29,7 +30,7 @@ import {
   type WorkItemId,
 } from "../core/contracts.ts";
 import { isPreSignoffStage, type PreSignoffStage, permanentAuthorityProposalIsAdmitted } from "../core/governance.ts";
-import { stageRank, transitionWorkItem } from "../core/lifecycle.ts";
+import { transitionWorkItem } from "../core/lifecycle.ts";
 import type { RunEventPayloadJsonSchemaOptions } from "../core/provider-contract";
 import {
   latestHumanStageDecision,
@@ -40,6 +41,8 @@ import {
   currentUnacceptedDraftHead,
   currentLifecycleOutput,
   requireScopeEvidence,
+  readinessCorrectionProposal,
+  replacementGaps,
   nextStageRunStatus,
   ordinaryStageStartIsAdmitted,
   type StageContinuationOperation,
@@ -68,10 +71,12 @@ import {
 } from "../shell/opencode.ts";
 import {
   type ProviderOutputProjection,
+  openCodePromptId,
+  r3CorrectionPromptId,
   providerOutputProjectionForRole,
   runOpenCodeTurn,
 } from "../shell/opencode-turn";
-import { loadValidatedProjectManifest } from "../shell/project.ts";
+import { loadValidatedProjectManifest, readProjectManifestSnapshot } from "../shell/project.ts";
 import { resolveHeadCommit } from "../shell/repository.ts";
 import { freshStageWorkspacePath, newRunEventId, newRunId, nowIsoDateTime, sha256Text } from "../shell/runtime.ts";
 import { loadWorkItemDecisions, updateWorkItemLifecycle, withTransaction } from "../shell/sqlite.ts";
@@ -98,6 +103,7 @@ import {
 } from "./instruction-binding";
 import {
   admittedProposalTuples,
+  exactBaseHash,
   adoptArtifactProposalUnlocked,
   hasUnresolvedArtifactProposal,
   proposalAdoptionRequest,
@@ -107,6 +113,8 @@ import {
 } from "./proposal-publication.ts";
 import {
   createInvocationEvidenceSink,
+  providerTurnUsedFormatRepair,
+  r3MaterialRejectionPath,
   readConfirmedProviderTurnEvidence,
   stageTurnWasUninvoked,
 } from "./provider-invocation";
@@ -130,6 +138,7 @@ import {
   offeredProviderEvidence,
   persistProviderEvents,
   recordProviderDiagnostics,
+  writeRunEvidence,
   recordStageProviderBatchAdmissionDiagnostic,
 } from "./run-evidence";
 import { failRunForProductiveInvocation, failRunForProvider } from "./run-failure";
@@ -158,7 +167,7 @@ import {
 } from "./stage-currentness.ts";
 import { projectReferenceRootsAreReady, readinessFailure, requireAvailableProjectModel } from "./settings-readiness.ts";
 import { stageDecisionEvidence } from "./stage-feedback";
-import { stageCompletionOutcomes, stagePrompt } from "./stage-prompt.ts";
+import { readinessCorrectionPrompt, stageCompletionOutcomes, stagePrompt } from "./stage-prompt.ts";
 import {
   persistStageCompletionBatch,
   startAcceptedConformanceRunUnlocked,
@@ -182,25 +191,30 @@ const cancelledStageRun = (runtime: CoordinatorRuntime, runId: RunId): Run | nul
   return null;
 };
 
-const currentRepairArtifacts = async (runtime: CoordinatorRuntime, run: Run, refresh?: Set<string>) => {
+const currentRepairArtifacts = async (runtime: CoordinatorRuntime, run: Run) => {
   if (run.stage !== "R3") return [];
   const state = await resolveStageContextState(runtime, getWorkItem(runtime, run.workItemId), "R3", false);
   if (state.staleStage !== null || state.context.contextHash !== run.contextHash)
     throw new TypeError("R3 correction target changed during the provider turn");
-  for (const id of state.revalidateIds ?? []) refresh?.add(id);
   return state.context.artifacts;
 };
 
 const persistAndReactStageBatch = async (
   runtime: CoordinatorRuntime,
   run: Run,
-  triggeringEventId: RunEventId,
+  admission: {
+    project: Awaited<ReturnType<typeof resolveCurrentStageAuthority>>[0];
+    currentAuthority: Awaited<ReturnType<typeof resolveCurrentStageAuthority>>[1];
+    artifacts: readonly ArtifactRef[];
+    tuples: Awaited<ReturnType<typeof admittedProposalTuples>>;
+  },
   payloads: readonly RunEventPayload[],
   offeredArtifacts: readonly ArtifactRef[],
   assertOwner: () => void,
   confirmTurn: () => readonly EvidenceRef[],
   historicalDecisionEvidence: readonly RunEvent[] = [],
-): Promise<Readonly<{ run: Run; persisted: readonly RunEvent[] }>> => {
+  unmet: readonly ReadinessGap[] = [],
+): Promise<Readonly<{ run: Run; persisted: readonly RunEvent[] }> | { gaps: readonly ReadinessGap[] }> => {
   const currentRun = getRun(runtime, run.id);
   if (currentRun.status === "CANCELLED") {
     return { run: currentRun, persisted: [] };
@@ -210,39 +224,8 @@ const persistAndReactStageBatch = async (
   }
   const currentStage = currentRun.stage;
   const currentWorkItem = getWorkItem(runtime, currentRun.workItemId);
-  const [, currentAuthority] = await resolveCurrentStageAuthority(currentWorkItem, currentStage);
-  const project = await loadValidatedProjectManifest(currentWorkItem.repositoryRoot);
+  const { project, currentAuthority, artifacts, tuples } = admission;
   const currentHistory = listRunEvents(runtime, currentRun.id);
-  const refresh = new Set<string>();
-  const artifacts = await currentRepairArtifacts(runtime, currentRun, refresh);
-  const tuples = await admittedProposalTuples(currentWorkItem, currentStage, currentAuthority, project, [], {
-    run: currentRun,
-    events: currentHistory,
-    triggeringEventId,
-    artifacts,
-  });
-  payloads = payloads.map((payload) => {
-    if (payload.tag !== "ARTIFACT_PROPOSAL_CREATED") return payload;
-    const p = prepareProposalRegistration(currentWorkItem, payload, currentAuthority);
-    if (p.assessment?.result !== "FINDINGS") return RunEventPayloadSchema.parse(p);
-    const bases = tuples.find((t) => t.role === "R3")?.editBases ?? [];
-    const edits = [...p.assessment.edits];
-    for (const b of bases) {
-      if (edits.some((e) => e.owner === b.owner)) continue;
-      if (
-        !refresh.has(b.artifactRefId) &&
-        !p.registration &&
-        !edits.some((e) => stageRank(e.owner) < stageRank(b.owner))
-      )
-        continue;
-      const content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-        readWorkingTreeFile(currentWorkItem.repositoryRoot, b.targetPath),
-      );
-      edits.push({ ...b, content, revalidate: true });
-      edits.sort((a, b) => stageRank(a.owner) - stageRank(b.owner));
-    }
-    return RunEventPayloadSchema.parse({ ...p, assessment: { ...p.assessment, edits } });
-  });
   validateStageProviderTurn(
     currentRun,
     currentHistory,
@@ -253,13 +236,42 @@ const persistAndReactStageBatch = async (
     draftInputForStageRun(runtime, currentRun),
   );
   const scoped = stageRequiresScopeEvidence(currentWorkItem.schemaId, currentStage);
-  for (const event of payloads) {
+  const incoming = payloads;
+  const prepared: RunEventPayload[] = [];
+  for (const raw of incoming) {
+    const event = raw.tag === "ARTIFACT_PROPOSAL_CREATED" ? prepareProposalRegistration(currentWorkItem, raw) : raw;
+    prepared.push(event);
     if (event.tag === "ARTIFACT_PROPOSAL_CREATED") {
-      await verifyStageProposalApplicability(currentWorkItem, currentStage, currentAuthority, project, event, tuples);
+      const gaps: ReadinessGap[] = [...unmet];
+      const requested = raw.tag === "ARTIFACT_PROPOSAL_CREATED" ? raw.registrationRequest : undefined;
+      await verifyStageProposalApplicability(
+        currentWorkItem,
+        currentStage,
+        currentAuthority,
+        project,
+        event,
+        tuples,
+        gaps,
+        requested,
+      );
       if (currentStage === "R3" && event.assessment) {
-        await validateReadinessEdits(runtime, currentWorkItem, currentRun, event);
+        const manifestHash = artifacts.find((a) => a.role === "PROJECT_MANIFEST")?.sha256;
+        if (!manifestHash) throw new TypeError("missing admitted manifest");
+        const edits = await validateReadinessEdits(runtime, currentWorkItem, currentRun, event, {
+          authority: currentAuthority,
+          gaps,
+          manifestHash,
+          registrationRequest: requested,
+          editBases: tuples.find((t) => t.role === "R3")?.editBases ?? [],
+        });
+        if (gaps.length) return { gaps: [...new Map(gaps.map((g) => [canonicalJson(g), g])).values()] };
+        prepared[prepared.length - 1] = RunEventPayloadSchema.parse({
+          ...event,
+          assessment: { ...event.assessment, edits },
+        });
         continue;
       }
+      RunEventPayloadSchema.parse(event);
       if (!scoped || event.role !== currentStage) continue;
     } else if (event.tag !== "HUMAN_INPUT_REQUESTED" || !scoped || currentStage !== "R3") {
       continue;
@@ -276,6 +288,7 @@ const persistAndReactStageBatch = async (
     }
     requireScopeEvidence(source, event, taskIds);
   }
+  payloads = prepared;
   const completion = payloads.find(
     (payload): payload is Extract<RunEventPayload, { tag: "STAGE_COMPLETED" }> => payload.tag === "STAGE_COMPLETED",
   );
@@ -547,107 +560,195 @@ export const runStageTurn = async (
       ) {
         throw new TypeError("stage transport owner retired");
       }
-    };
-    const confirmTurn = (): readonly EvidenceRef[] => {
-      assertOwner();
-      if (
-        canonicalJson(stageDecisionEvidence(runtime, run, triggeringEventId)) !==
-        canonicalJson([causalFeedback, decisionEvidence])
-      ) {
-        throw new TypeError("stage feedback changed after productive prompt assembly");
+      if (correction) {
+        const input = draftInputForStageRun(runtime, current);
+        const tuple = promptTuples.find((t) => t.role === "R3");
+        if (
+          !tuple?.editBases ||
+          !stageRunBelongsToHumanDecision(current, listRunEvents(runtime, current.id), input.decisions) ||
+          (currentUnacceptedDraftHead(input)?.proposal.id ?? null) !== capturedDraftHeadEventId ||
+          owner.sourceSha256 !== context.source.sha256 ||
+          exactBaseHash(owner.repositoryRoot, owner.sourcePath) !== context.source.sha256 ||
+          exactBaseHash(owner.repositoryRoot, tuple.targetPath) !== tuple.baseSha256 ||
+          tuple.editBases.some((b) => exactBaseHash(owner.repositoryRoot, b.targetPath) !== b.baseSha256) ||
+          readProjectManifestSnapshot(owner.repositoryRoot).sha256 !== correction.manifestHash
+        )
+          throw new TypeError("Readiness correction inputs changed");
       }
-      return confirmProviderResultEvidence(runtime, run, events, () =>
-        readConfirmedProviderTurnEvidence(
+    };
+    const startedAt = Date.now();
+    const productiveId = openCodePromptId(run, triggeringEventId);
+    let correction:
+      | {
+          original: ArtifactProposalCreatedContent;
+          gaps: readonly ReadinessGap[];
+          prompt: string;
+          projection: ProviderOutputProjection;
+          evidence: EvidenceRef;
+          manifestHash: Sha256;
+        }
+      | undefined;
+    const recordActivity = createAgentActivityRecorder(runtime, run.id);
+    for (;;) {
+      const confirmTurn = (): readonly EvidenceRef[] => {
+        assertOwner();
+        if (
+          canonicalJson(stageDecisionEvidence(runtime, run, triggeringEventId)) !==
+          canonicalJson([causalFeedback, decisionEvidence])
+        ) {
+          throw new TypeError("stage feedback changed after productive prompt assembly");
+        }
+        return confirmProviderResultEvidence(runtime, run, events, () =>
+          readConfirmedProviderTurnEvidence(
+            runtime,
+            run,
+            null,
+            triggeringEventId,
+            binding,
+            retainedModel,
+            prompt,
+            projection,
+            correction,
+          ),
+        );
+      };
+      const events = await runOpenCodeTurn(
+        active.server,
+        active.sessionId,
+        run,
+        triggeringEventId,
+        "STAGE",
+        null,
+        projectReferenceRootsForRun(runtime, workItem),
+        correction?.prompt ?? prompt,
+        retainedModel,
+        (record, stderr) => {
+          diagnosticEvidence = [...diagnosticEvidence, ...recordProviderDiagnostics(runtime, run.id, record, stderr)];
+        },
+        recordActivity,
+        createInvocationEvidenceSink(
           runtime,
           run,
           null,
           triggeringEventId,
           binding,
           retainedModel,
-          prompt,
-          projection,
+          correction?.evidence,
         ),
+        assertOwner,
+        active.cancellation.signal,
+        correction?.projection ?? projection,
+        correction ? startedAt : undefined,
       );
-    };
-    const events = await runOpenCodeTurn(
-      active.server,
-      active.sessionId,
-      run,
-      triggeringEventId,
-      "STAGE",
-      null,
-      projectReferenceRootsForRun(runtime, workItem),
-      prompt,
-      retainedModel,
-      (record, stderr) => {
-        diagnosticEvidence = recordProviderDiagnostics(runtime, run.id, record, stderr);
-      },
-      createAgentActivityRecorder(runtime, run.id),
-      createInvocationEvidenceSink(runtime, run, null, triggeringEventId, binding, retainedModel),
-      assertOwner,
-      active.cancellation.signal,
-      projection,
-    );
-    const cancelled = cancelledStageRun(runtime, run.id);
-    if (cancelled !== null) return cancelled;
-    assertOwner();
-    const [, currentAuthority] = await resolveCurrentStageAuthority(workItem, runStage);
-    const cancelledAfterAuthority = cancelledStageRun(runtime, run.id);
-    if (cancelledAfterAuthority !== null) return cancelledAfterAuthority;
-    assertOwner();
-    const admittedProject = await loadValidatedProjectManifest(workItem.repositoryRoot);
-    const currentRun = getRun(runtime, run.id);
-    const currentHistory = listRunEvents(runtime, run.id);
-    const admittedTuples = await admittedProposalTuples(workItem, runStage, currentAuthority, admittedProject, [], {
-      run: currentRun,
-      events: currentHistory,
-      triggeringEventId,
-      artifacts: await currentRepairArtifacts(runtime, currentRun),
-    });
-    const currentDraftInput = draftInputForStageRun(runtime, currentRun);
-    const currentDraftHeadEventId = currentUnacceptedDraftHead(currentDraftInput)?.proposal.id ?? null;
-    const rejection =
-      currentDraftHeadEventId !== capturedDraftHeadEventId
-        ? "STALE_DRAFT_SUPERSESSION"
-        : stageProviderBatchRejectionCode(
-            currentRun,
-            listRunEvents(runtime, run.id),
-            events,
-            (proposal) => permanentAuthorityProposalIsAdmitted(runStage, proposal, currentAuthority),
-            admittedTuples,
-            currentDraftInput,
-          );
-    if (rejection !== null) {
-      const admissionEvidence = recordStageProviderBatchAdmissionDiagnostic(
-        runtime,
-        run.id,
+      const cancelled = cancelledStageRun(runtime, run.id);
+      if (cancelled !== null) return cancelled;
+      assertOwner();
+      const [admittedProject, currentAuthority] = await resolveCurrentStageAuthority(workItem, runStage);
+      const cancelledAfterAuthority = cancelledStageRun(runtime, run.id);
+      if (cancelledAfterAuthority !== null) return cancelledAfterAuthority;
+      assertOwner();
+      const currentRun = getRun(runtime, run.id);
+      const currentHistory = listRunEvents(runtime, run.id);
+      const artifacts = await currentRepairArtifacts(runtime, currentRun);
+      const admittedTuples = await admittedProposalTuples(workItem, runStage, currentAuthority, admittedProject, [], {
+        run: currentRun,
+        events: currentHistory,
         triggeringEventId,
-        rejection,
+        artifacts,
+      });
+      const currentDraftInput = draftInputForStageRun(runtime, currentRun);
+      const currentDraftHeadEventId = currentUnacceptedDraftHead(currentDraftInput)?.proposal.id ?? null;
+      const rejection =
+        currentDraftHeadEventId !== capturedDraftHeadEventId
+          ? "STALE_DRAFT_SUPERSESSION"
+          : stageProviderBatchRejectionCode(
+              currentRun,
+              listRunEvents(runtime, run.id),
+              events,
+              (proposal) => permanentAuthorityProposalIsAdmitted(runStage, proposal, currentAuthority),
+              admittedTuples,
+              currentDraftInput,
+            );
+      if (rejection !== null) {
+        const admissionEvidence = recordStageProviderBatchAdmissionDiagnostic(
+          runtime,
+          run.id,
+          triggeringEventId,
+          rejection,
+          events,
+        );
+        await stopActiveProvider(runtime, run.id);
+        const message =
+          runStage === "R3"
+            ? `${stageProviderBatchRejectionMessage(rejection)} (${rejection})`
+            : "Agent result could not be accepted";
+        return failRunForProvider(runtime, run.id, new TypeError(message), [
+          ...diagnosticEvidence,
+          ...admissionEvidence,
+        ]);
+      }
+      confirmTurn();
+      const candidate = readinessCorrectionProposal(events);
+      if (correction && !candidate) throw new TypeError("incomplete Readiness correction");
+      const reaction = await persistAndReactStageBatch(
+        runtime,
+        run,
+        { project: admittedProject, currentAuthority, artifacts, tuples: admittedTuples },
         events,
+        offeredArtifacts,
+        assertOwner,
+        confirmTurn,
+        [...causalFeedback, ...decisionEvidence].filter((event) => event.runId !== run.id),
+        correction && candidate ? replacementGaps(correction.original, candidate, correction.gaps) : [],
       );
-      await stopActiveProvider(runtime, run.id);
-      const message =
-        runStage === "R3"
-          ? `${stageProviderBatchRejectionMessage(rejection)} (${rejection})`
-          : "Agent result could not be accepted";
-      return failRunForProvider(runtime, run.id, new TypeError(message), [...diagnosticEvidence, ...admissionEvidence]);
+      if ("gaps" in reaction) {
+        const { gaps } = reaction;
+        if (!candidate || runStage !== "R3" || providerTurnUsedFormatRepair(runtime, run, triggeringEventId))
+          throw new TypeError("Readiness material failed validation: " + canonicalJson(gaps));
+        const tuple = promptTuples.find((t) => t.role === "R3");
+        const manifestHash = context.artifacts.find((a) => a.role === "PROJECT_MANIFEST")?.sha256;
+        if (!tuple?.editBases || !manifestHash) throw new TypeError("unproved Readiness material");
+        const obligations = {
+          proposalSha256: sha256Text(canonicalJson(candidate)),
+          draftHead: capturedDraftHeadEventId,
+          sourceSha256: context.source.sha256,
+          manifestSha256: manifestHash,
+          bases: tuple.editBases,
+          owners: candidate.assessment!.edits.map((e) => e.owner),
+          deviations: candidate.scopeEvidence?.deviations ?? [],
+          registrations: candidate.registrationRequest ?? [],
+        };
+        assertOwner();
+        const evidence = writeRunEvidence(
+          runtime,
+          run.id,
+          r3MaterialRejectionPath(correction ? r3CorrectionPromptId(productiveId) : productiveId),
+          new TextEncoder().encode(canonicalJson({ gaps, obligations })),
+          "application/json",
+        );
+        appendRunEvent(runtime, run.id, { tag: "PROVIDER_DIAGNOSTICS_RECORDED", evidence: [evidence] });
+        diagnosticEvidence = [...diagnosticEvidence, evidence];
+        if (correction) throw new TypeError("Readiness correction failed validation: " + canonicalJson(gaps));
+        await currentRepairArtifacts(runtime, currentRun);
+        confirmTurn();
+        if (readProjectManifestSnapshot(workItem.repositoryRoot).sha256 !== manifestHash)
+          throw new TypeError("Readiness manifest changed before correction");
+        correction = {
+          original: candidate,
+          manifestHash,
+          gaps,
+          evidence,
+          prompt: readinessCorrectionPrompt(gaps, obligations),
+          projection: providerOutputProjectionForRole("STAGE", { ...stageProjectionOptions, r3Correction: true }),
+        };
+        continue;
+      }
+      const reacted = reaction.run;
+      if (!activeRunStatuses.has(reacted.status)) {
+        await stopActiveProvider(runtime, run.id);
+      }
+      return reacted;
     }
-    confirmTurn();
-    const reaction = await persistAndReactStageBatch(
-      runtime,
-      run,
-      triggeringEventId,
-      events,
-      offeredArtifacts,
-      assertOwner,
-      confirmTurn,
-      [...causalFeedback, ...decisionEvidence].filter((event) => event.runId !== run.id),
-    );
-    const reacted = reaction.run;
-    if (!activeRunStatuses.has(reacted.status)) {
-      await stopActiveProvider(runtime, run.id);
-    }
-    return reacted;
   } catch (error) {
     // Only the exact shutdown-caused abort retains the current Run for
     // recovery. A concurrent unrelated failure still owns its normal failure.

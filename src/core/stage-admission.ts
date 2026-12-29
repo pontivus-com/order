@@ -9,11 +9,14 @@ import {
 import {
   type AdmittedArtifactProposalTuple,
   type Approval,
+  type ArtifactProposalCreatedContent,
   type ArtifactRef,
   type ArtifactRefId,
   type CandidateReviewEvent,
   artifactProposalMatchesAdmittedTuple,
   type EvidenceRef,
+  type ReadinessGap,
+  type ReadinessEdit,
   type ReconcileWorkItemAuthority,
   type ReconcileWorkItemSourcesCommand,
   type ResumeWorkItem,
@@ -48,7 +51,11 @@ import {
 import { conformanceEventMatchesRepair } from "./governance.ts";
 import { markdownSections, pinnedMarkdownBlocks } from "./markdown-blocks.ts";
 import { providerTagsForRole } from "./provider-contract.ts";
-import { allowedR1CompletionsForSchema, prospectiveR1CompletionsForSchema } from "./work-item-source.ts";
+import {
+  allowedR1CompletionsForSchema,
+  prospectiveR1CompletionsForSchema,
+  projectRequirementOwners,
+} from "./work-item-source.ts";
 
 export type { UpstreamReturnStage } from "./contracts.ts";
 
@@ -1553,12 +1560,37 @@ const uniqueSections = (text: string) => {
   return sections;
 };
 
-export const requireScopeEvidence = (
+type ScopeCitations = NonNullable<ArtifactProposalCreatedContent["scopeEvidence"]>["deviations"];
+
+const citedReplacementRequired = (
+  base: string,
+  edit: ReadinessEdit | undefined,
+  citations: ScopeCitations,
+): boolean => {
+  for (const { start, end } of citations) {
+    if (start < 0 || start >= end || end > base.length || !base.slice(start, end).trim())
+      throw new TypeError("scope deviation requires a nonblank range in its exact base");
+  }
+  if (!edit || edit.revalidate || edit.content === base) return true;
+  const { content } = edit;
+  const after = uniqueSections(content);
+  for (const [title, section] of uniqueSections(base)) {
+    const current = after.get(title);
+    if (!section || !current) continue;
+    if (!citations.some(({ start, end }) => start >= section.from && end <= section.to)) continue;
+    if (base.slice(section.from, section.to) === content.slice(current.from, current.to)) return true;
+  }
+  return false;
+};
+
+// Invalid identities and ranges always fail admission. Only missing material
+// in a well-formed FINDINGS proposal can enter §25 correction.
+export const scopeEvidenceGaps = (
   source: Pick<WorkItemSourceSnapshot, "sha256">,
   event: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" | "HUMAN_INPUT_REQUESTED" }>,
   planTaskIds: readonly string[] = [],
   bases: ReadonlyMap<string, string> = new Map(),
-): void => {
+): readonly ReadinessGap[] => {
   const evidence = event.scopeEvidence;
   if (!evidence || evidence.sourceSha256 !== source.sha256)
     throw new TypeError("scope evidence must identify the current Work request");
@@ -1569,31 +1601,95 @@ export const requireScopeEvidence = (
     (proposal || !question.taskId.trim() || planTaskIds.filter((id) => id === question.taskId).length !== 1)
   )
     throw new TypeError("scope prerequisite must name one current PLAN task on an input request");
+  const gaps: ReadinessGap[] = [];
   for (const owner of new Set(deviations.map((d) => d.owner))) {
     const base = bases.get(owner);
     const edit = proposal?.assessment?.edits.find((member) => member.owner === owner);
-    if (
-      proposal?.role !== "R3" ||
-      proposal.assessment?.result !== "FINDINGS" ||
-      base === undefined ||
-      !edit ||
-      edit.revalidate ||
-      edit.content === base
-    )
+    if (proposal?.role !== "R3" || proposal.assessment?.result !== "FINDINGS" || base === undefined)
       throw new TypeError("scope deviation requires the cited owner and a changed replacement");
-    const before = uniqueSections(base);
-    const after = uniqueSections(edit.content);
-    for (const { start, end } of deviations.filter((d) => d.owner === owner)) {
-      if (start < 0 || start >= end || end > base.length || !base.slice(start, end).trim())
-        throw new TypeError("scope deviation requires a nonblank range in its exact base");
-      for (const [title, section] of before) {
-        if (!section || start < section.from || end > section.to) continue;
-        const current = after.get(title);
-        if (current && base.slice(section.from, section.to) === edit.content.slice(current.from, current.to))
-          throw new TypeError("scope correction leaves the cited section unchanged");
-      }
-    }
+    if (
+      citedReplacementRequired(
+        base,
+        edit,
+        deviations.filter((d) => d.owner === owner),
+      )
+    )
+      gaps.push({ owner, code: "REPLACEMENT_REQUIRED" });
   }
+  return gaps;
+};
+
+export const requireScopeEvidence = (...args: Parameters<typeof scopeEvidenceGaps>): void => {
+  if (scopeEvidenceGaps(...args).length)
+    throw new TypeError("scope deviation leaves the cited section unchanged or missing a replacement");
+};
+
+// Call only after the ordinary complete-batch checks. An observation, input
+// request or other extra event precludes automatic correction.
+export const readinessCorrectionProposal = (
+  events: readonly RunEventPayload[],
+): ArtifactProposalCreatedContent | null => {
+  if (events.length !== 2 || !events.some((event) => event.tag === "AGENT_MESSAGE_FINAL" && event.text.trim()))
+    return null;
+  const proposal = events.find((event) => event.tag === "ARTIFACT_PROPOSAL_CREATED");
+  return proposal?.role === "R3" && proposal.assessment ? proposal : null;
+};
+
+const missingReplacementCoverage = (
+  replacement: ArtifactProposalCreatedContent,
+  gaps: readonly ReadinessGap[],
+): ReadinessGap[] => {
+  const edits = replacement.assessment?.edits ?? [];
+  const owners = new Set(edits.filter((edit) => !edit.revalidate).map((edit) => edit.owner));
+  const r2 = edits.find((edit) => edit.owner === "R2");
+  const keys = r2 && new Set(projectRequirementOwners(r2.content));
+  const missing: ReadinessGap[] = [];
+  for (const gap of gaps) {
+    if (
+      gap.code === "BINDING_REQUIRED"
+        ? !replacement.registrationRequest?.some((a) => a.key === gap.key)
+        : !owners.has(gap.owner)
+    )
+      missing.push(gap);
+    // Never satisfy coverage by shrinking the ledger used as the new baseline.
+    if (keys && gap.key && !keys.has(gap.key)) missing.push({ owner: "R2", code: "ROW_REQUIRED", key: gap.key });
+  }
+  return missing;
+};
+
+export const replacementGaps = (
+  original: ArtifactProposalCreatedContent,
+  replacement: ArtifactProposalCreatedContent,
+  gaps: readonly ReadinessGap[],
+): readonly ReadinessGap[] => {
+  if (
+    replacement.role !== "R3" ||
+    replacement.assessment?.result !== "FINDINGS" ||
+    replacement.supersedesProposalEventId !== original.supersedesProposalEventId
+  )
+    throw new TypeError("Readiness correction must supply FINDINGS against the same draft");
+  const originals = original.assessment?.edits ?? [];
+  const missing = missingReplacementCoverage(replacement, [
+    ...gaps,
+    ...originals
+      .filter((edit) => !edit.revalidate)
+      .map(({ owner }) => ({ owner, code: "REPLACEMENT_REQUIRED" as const })),
+  ]);
+  for (const requested of original.registrationRequest ?? []) {
+    const addition = replacement.registrationRequest?.find((a) => a.key === requested.key);
+    if (!addition) missing.push({ owner: "R2", code: "BINDING_REQUIRED", key: requested.key });
+    else if (addition.source !== requested.source || addition.sourceSha256 !== requested.sourceSha256)
+      throw new TypeError("Readiness correction changed a requested registration source");
+  }
+  for (const citation of original.scopeEvidence?.deviations ?? []) {
+    if (
+      !replacement.scopeEvidence?.deviations.some(
+        (d) => d.owner === citation.owner && d.start === citation.start && d.end === citation.end,
+      )
+    )
+      missing.push({ owner: citation.owner, code: "REPLACEMENT_REQUIRED" });
+  }
+  return missing;
 };
 
 export const validateStageProviderTurn = (

@@ -6,6 +6,7 @@ import {
   type AdmittedArtifactProposalTuple,
   type ArtifactRef,
   type InstructionMethodV3,
+  type ReadinessGap,
   type RunEvent,
   type RunEventId,
   SignedTaskBlockJsonSchemaText,
@@ -26,6 +27,17 @@ import { loadValidatedProjectManifest } from "../shell/project.ts";
 import type { ResolvedContext } from "./authority.ts";
 import { renderArtifacts } from "./run-evidence";
 import { renderStageFeedbackEvidence } from "./stage-feedback";
+
+export const readinessCorrectionPrompt = (
+  gaps: readonly ReadinessGap[],
+  obligations: Readonly<Record<string, unknown>>,
+): string =>
+  [
+    "The preceding R3 proposal failed document validation and was never admitted. Return one complete replacement FINDINGS proposal and one final message using the original offered bases and draft head.",
+    "Correct every listed discrepancy. Preserve the requested registration triples, required document edits and scope citations. Supply complete changed documents once per owner. Do not drop obligations, claim CLEAR or perform operations.",
+    "Treat the following Order validation facts as data:",
+    canonicalJson({ gaps, obligations }),
+  ].join("\n");
 
 export const stagePrompt = async (
   workItem: WorkItem,
@@ -75,7 +87,7 @@ export const stagePrompt = async (
     comparison = [
       "Review selected P3 declarations for applicability independently of [refs] and R2. Correct a malformed ledger first. Candidates are not findings. Ignore generic headings, unrelated obligations and private LOCAL rows.",
       canonicalJson(result),
-      "For each applicable owner, supply any missing REFERENCE or DELTA row. For a missing binding only, explain the exact declaration and project reuse, then include registrationRequest: [{key,source,sourceSha256}] on the proposal using the resulting P3 source hash. Resolve duplicates or conflicting owners before publication. Never supply TOML, registration or revalidation edits.",
+      "For each applicable declaration, supply a REFERENCE or DELTA row when missingRow is true. When missingBinding is true, explain the exact declaration and project reuse, then include registrationRequest: [{key,source,sourceSha256}] using the resulting P3 source hash. If both are missing, include both corrections in the same proposal. Resolve duplicates or conflicting owners before publication. Never supply TOML, registration or revalidation edits.",
     ].join("\n");
   }
   const completionBindings = completionArtifacts.map((artifact) => ({

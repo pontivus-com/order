@@ -5,6 +5,7 @@ import {
   type OpenCodeModelRef,
   type ProviderDiagnosticRecord,
   ProviderDiagnosticRecordSchema,
+  type ProviderPreparedRequest,
   type ProviderTurnOutcome,
   ProviderTurnOutcomeSchema,
   type Run,
@@ -54,8 +55,13 @@ export const openCodePromptId = (run: Pick<Run, "id" | "contextHash">, triggerin
     }),
   );
 
+type RequestKind = ProviderPreparedRequest["kind"];
+const followUpPromptId = (kind: Exclude<RequestKind, "PRODUCTIVE">, productivePromptId: string): string =>
+  `msg_${sha256TextHex(canonicalJson({ kind, productivePromptId }))}`;
 export const formatRepairPromptId = (productivePromptId: string): string =>
-  `msg_${sha256TextHex(canonicalJson({ kind: "FORMAT_REPAIR", productivePromptId }))}`;
+  followUpPromptId("FORMAT_REPAIR", productivePromptId);
+export const r3CorrectionPromptId = (productivePromptId: string): string =>
+  followUpPromptId("R3_CORRECTION", productivePromptId);
 
 const idleAdvanced = (current: number | undefined, prior: number | undefined): boolean =>
   current !== undefined && (prior === undefined || current > prior);
@@ -310,14 +316,14 @@ const promptWithReconciliation = async (
   sessionID: string,
   promptId: string,
   text: string,
-  kind: "PRODUCTIVE" | "FORMAT_REPAIR",
+  kind: RequestKind,
   admittedModel: OpenCodeModelRef,
   deadline: number,
   onCapture?: ProviderInvocationCapture,
   selectedModel?: SelectedInstructionModel,
   beforeSubmission?: () => void,
   cancellationSignal?: AbortSignal,
-): Promise<void> => {
+): Promise<"confirmed" | "observe"> => {
   const assertSubmission = (): void => {
     beforeSubmission?.();
     if (cancellationSignal?.aborted) {
@@ -360,6 +366,8 @@ const promptWithReconciliation = async (
     }
     if (providerErrorHasStructuredMetadata(error))
       return failStructuredProviderPrompt(error, assertSubmission, onCapture, promptId, selectedModel);
+    // §21: a prepared correction consumes the allowance, even on uncertain admission.
+    if (kind === "R3_CORRECTION") return "observe";
     try {
       assertSubmission();
       await withTurnDeadline(deadline, cancellationSignal, (signal) =>
@@ -386,15 +394,30 @@ const promptWithReconciliation = async (
       model: selectedModel?.model,
       modelOrigin: selectedModel?.modelOrigin,
     });
+  return "confirmed";
 };
 
-const completedAssistantText = (context: readonly SessionMessageInfo[], promptId: string): string => {
+const completedAssistantText = (
+  context: readonly SessionMessageInfo[],
+  promptId: string,
+  uncertainInput?: string,
+): string => {
   const promptIndex = context.findIndex((message) => message.type === "user" && message.id === promptId);
   if (promptIndex === -1) {
     throw new TypeError("OpenCode final context does not contain the admitted prompt");
   }
 
-  const assistant = [...context.slice(promptIndex + 1)].reverse().find((message) => message.type === "assistant");
+  const replies = context.slice(promptIndex + 1);
+  if (uncertainInput !== undefined) {
+    const submitted = context[promptIndex];
+    if (
+      submitted?.type !== "user" ||
+      submitted.text !== uncertainInput ||
+      replies.some((message) => message.type === "user")
+    )
+      throw new TypeError("OpenCode context cannot confirm the exact correction request");
+  }
+  const assistant = replies.reverse().find((message) => message.type === "assistant");
   if (assistant === undefined) {
     throw new TypeError("OpenCode final context does not contain a completed assistant message");
   }
@@ -513,7 +536,7 @@ export const providerOutputProjectionForRole = (
     // is carried here so confirmation readers cannot substitute a different
     // (role-only) contract for the admitted turn.
     context: Object.freeze({ ...context, admittedEvidenceRefs: context.admittedEvidenceRefs ?? [] }),
-    tags: providerTagsForRole(role),
+    tags: providerTagsForRole(role, context),
     schemaText: providerEventJsonSchemaTextForRole(role, context),
     canonicalParseEvent: (value: unknown): RunEventPayload => RunEventPayloadSchema.parse(value),
     parseEvent: (value: unknown): RunEventPayload => providerEventSchemaForRole(role, context).parse(value),
@@ -577,18 +600,20 @@ const providerOutputContract = (projection: ProviderOutputProjection): string =>
     `For role ${projection.role}, only these event tags are admitted: ${projection.tags.join(", ")}.`,
     "Do not rename fields, add wrapper keys, or substitute synonyms.",
     "Evidence references are immutable same-Run identities supplied by Order. Use only exact offered references in the schema (empty arrays when none are offered), including nested QA assessments. Cite repository files, lines and revisions in narrative or artifact content; never invent Run evidence paths or hashes.",
-    projection.role === "STAGE"
-      ? [
-          "STAGE turn grammar: return a non-empty batch with at most one AGENT_MESSAGE_FINAL, HUMAN_INPUT_REQUESTED, STAGE_OUTCOME_PROPOSED, STAGE_COMPLETED, and lifecycle ARTIFACT_PROPOSAL_CREATED.",
-          "HUMAN_INPUT_REQUESTED, STAGE_OUTCOME_PROPOSED, and STAGE_COMPLETED are mutually exclusive controlling events; each occurs at most once.",
-          "STAGE_OUTCOME_PROPOSED carries only { completion }, the StageCompletion allowed by the owning stage and pinned schema. It is a nonterminal suggestion and never selects a WorkItem phase.",
-          "STAGE_COMPLETED settles only the assistance Run against exact offered output; it never selects or approves a WorkItem phase.",
-          "ARTIFACT_PROPOSAL_CREATED is a working draft, not a turn lock: it may accompany HUMAN_INPUT_REQUESTED or STAGE_OUTCOME_PROPOSED, never STAGE_COMPLETED.",
-          "ARTIFACT_PROPOSAL_CREATED carries content: the complete desired document text against the pinned base (or against absence when no base exists), plus explicit supersedesProposalEventId = null for the first draft, or the exact current unaccepted head event id for a replacement; state the full resulting document text, never diff, hunk, or patch text, and never a patch chain.",
-          "Every AGENT_MESSAGE_FINAL must include text and evidence, even alongside HUMAN_INPUT_REQUESTED. Use evidence: [] when no evidence is cited. A non-controlling turn and a STAGE_OUTCOME_PROPOSED each require exactly one non-blank AGENT_MESSAGE_FINAL stating the rationale. STAGE_COMPLETED with selected operator input also requires a non-blank final-message rationale; otherwise it needs no reply message. HUMAN_INPUT_REQUESTED is itself the conversational anchor.",
-          "OBSERVATION_RECORDED is observational and never satisfies the conversational-anchor rule.",
-        ].join(" ")
-      : "",
+    projection.context.r3Correction
+      ? "Return exactly one R3 ARTIFACT_PROPOSAL_CREATED with the complete replacement FINDINGS assessment and one nonblank AGENT_MESSAGE_FINAL with evidence. No other events."
+      : projection.role === "STAGE"
+        ? [
+            "STAGE turn grammar: return a non-empty batch with at most one AGENT_MESSAGE_FINAL, HUMAN_INPUT_REQUESTED, STAGE_OUTCOME_PROPOSED, STAGE_COMPLETED, and lifecycle ARTIFACT_PROPOSAL_CREATED.",
+            "HUMAN_INPUT_REQUESTED, STAGE_OUTCOME_PROPOSED, and STAGE_COMPLETED are mutually exclusive controlling events; each occurs at most once.",
+            "STAGE_OUTCOME_PROPOSED carries only { completion }, the StageCompletion allowed by the owning stage and pinned schema. It is a nonterminal suggestion and never selects a WorkItem phase.",
+            "STAGE_COMPLETED settles only the assistance Run against exact offered output; it never selects or approves a WorkItem phase.",
+            "ARTIFACT_PROPOSAL_CREATED is a working draft, not a turn lock: it may accompany HUMAN_INPUT_REQUESTED or STAGE_OUTCOME_PROPOSED, never STAGE_COMPLETED.",
+            "ARTIFACT_PROPOSAL_CREATED carries content: the complete desired document text against the pinned base (or against absence when no base exists), plus explicit supersedesProposalEventId = null for the first draft, or the exact current unaccepted head event id for a replacement; state the full resulting document text, never diff, hunk, or patch text, and never a patch chain.",
+            "Every AGENT_MESSAGE_FINAL must include text and evidence, even alongside HUMAN_INPUT_REQUESTED. Use evidence: [] when no evidence is cited. A non-controlling turn and a STAGE_OUTCOME_PROPOSED each require exactly one non-blank AGENT_MESSAGE_FINAL stating the rationale. STAGE_COMPLETED with selected operator input also requires a non-blank final-message rationale; otherwise it needs no reply message. HUMAN_INPUT_REQUESTED is itself the conversational anchor.",
+            "OBSERVATION_RECORDED is observational and never satisfies the conversational-anchor rule.",
+          ].join(" ")
+        : "",
     `Canonical role-specific RunEventPayload JSON Schema: ${projection.schemaText}`,
   ]
     .filter((value) => value.length > 0)
@@ -609,7 +634,7 @@ export type ProviderInvocationCapture = (
     | {
         phase: "PREPARED";
         promptId: string;
-        kind: "PRODUCTIVE" | "FORMAT_REPAIR";
+        kind: RequestKind;
         providerSessionId: string;
         text: string;
         admittedModel: OpenCodeModelRef;
@@ -768,7 +793,7 @@ const runPromptToText = async (
   expectedModel: OpenCodeModelRef,
   expectedPermissions: readonly PermissionRule[],
   onActivity?: AgentActivitySink,
-  kind: "PRODUCTIVE" | "FORMAT_REPAIR" = "PRODUCTIVE",
+  kind: RequestKind = "PRODUCTIVE",
   onCapture?: ProviderInvocationCapture,
   selectedModel?: SelectedInstructionModel,
   beforeSubmission?: () => void,
@@ -794,25 +819,27 @@ const runPromptToText = async (
   }
 
   const activityController = onActivity === undefined ? null : new AbortController();
+  let observing = false;
   if (activityController !== null && onActivity !== undefined) {
     void consumeLiveActivity(client, sessionID, activityController.signal, onActivity).catch(() => undefined);
   }
   try {
     let terminal: SessionInfo;
     try {
-      await promptWithReconciliation(
-        client,
-        sessionID,
-        promptId,
-        prompt,
-        kind,
-        observedModel,
-        deadline,
-        onCapture,
-        selectedModel,
-        beforeSubmission,
-        cancellationSignal,
-      );
+      observing =
+        (await promptWithReconciliation(
+          client,
+          sessionID,
+          promptId,
+          prompt,
+          kind,
+          observedModel,
+          deadline,
+          onCapture,
+          selectedModel,
+          beforeSubmission,
+          cancellationSignal,
+        )) === "observe";
       terminal = await pollForTerminal(client, sessionID, before.time.idle, deadline, cancellationSignal);
     } catch (error) {
       if (!isProviderTurnFailure(error) || error.providerOutcome !== "TIMEOUT") {
@@ -876,12 +903,30 @@ const runPromptToText = async (
       if (onActivity !== undefined) {
         await recordTerminalContextActivity(context, promptId, onActivity);
       }
-      return completedAssistantText(context, promptId);
+      const result = completedAssistantText(context, promptId, observing ? prompt : undefined);
+      if (observing) {
+        beforeSubmission?.();
+        observing = false;
+        await onCapture?.({
+          phase: "CONFIRMED",
+          promptId,
+          model: selectedModel?.model,
+          modelOrigin: selectedModel?.modelOrigin,
+        });
+      }
+      return result;
     } catch (error) {
       throw providerTurnFailure("FAILED", "COMPLETION", error);
     }
   } finally {
     activityController?.abort();
+    if (observing)
+      await onCapture?.({
+        phase: "UNCONFIRMED",
+        promptId,
+        model: selectedModel?.model,
+        modelOrigin: selectedModel?.modelOrigin,
+      });
   }
 };
 
@@ -894,6 +939,25 @@ export const formatRepairPrompt = (projection: ProviderOutputProjection | RunRol
     "Return only a valid JSON array. Do not add commentary, markdown fences, or new substantive content.",
     providerOutputContract(asProviderOutputProjection(projection)),
   ].join("\n\n");
+
+const requireCorrectionDeadline = (
+  output: ProviderOutputProjection,
+  originalStartedAt: number | undefined,
+  capture: ProviderInvocationCapture | undefined,
+  owner: (() => void) | undefined,
+): number => {
+  if (
+    output.role !== "STAGE" ||
+    output.context.stageCompletion?.stage !== "R3" ||
+    !capture ||
+    !owner ||
+    originalStartedAt === undefined ||
+    !Number.isSafeInteger(originalStartedAt) ||
+    originalStartedAt > Date.now()
+  )
+    throw new TypeError("R3 correction requires an admitted stage, trigger deadline and durable capture");
+  return originalStartedAt + productiveTurnTimeoutMillis;
+};
 
 export const runOpenCodeTurn = async (
   server: OpenCodeServer,
@@ -911,13 +975,20 @@ export const runOpenCodeTurn = async (
   assertAdmittedOwner?: () => void,
   cancellationSignal?: AbortSignal,
   projection?: ProviderOutputProjection | RunRole,
+  originalStartedAt?: number,
 ): Promise<readonly RunEventPayload[]> => {
   const output = asProviderOutputProjection(projection ?? role);
+  const correction = output.context.r3Correction === true;
+  if (output.role !== role) throw new TypeError("OpenCode projection role differs from admitted Run");
+  const correctionDeadline = correction
+    ? requireCorrectionDeadline(output, originalStartedAt, onCapture, assertAdmittedOwner)
+    : undefined;
   // Productive admission uses the exact supplied projection; a successful
   // deny-all repair switches admission to the operation-free projection.
   let admissionProjection = output;
   const requiredPermissions = openCodePermissionRules(role, task, referenceRoots);
-  const promptId = openCodePromptId(run, triggeringRunEventId);
+  const productiveId = openCodePromptId(run, triggeringRunEventId);
+  const promptId = correction ? r3CorrectionPromptId(productiveId) : productiveId;
   const startedAt = nowIsoDateTime();
   server.diagnosticStderr.reset();
 
@@ -970,15 +1041,15 @@ export const runOpenCodeTurn = async (
     const productivePermissions = binding.permissions;
     assertOwner();
     try {
-      const observed = await server.client.mcp.list(
-        { location: { directory: server.workspace } },
-        { signal: AbortSignal.timeout(startupTimeoutMillis) },
+      const admissionDeadline = () => Math.min(Date.now() + startupTimeoutMillis, correctionDeadline ?? Infinity);
+      const observed = await withTurnDeadline(admissionDeadline(), cancellationSignal, (signal) =>
+        server.client.mcp.list({ location: { directory: server.workspace } }, { signal }),
       );
       const names = [...new Set(observed.data.map((value) => value.name))].sort();
       if (canonicalJson(names) !== canonicalJson(binding.mcpServerNames)) {
         throw new TypeError("OpenCode MCP server names changed after admission");
       }
-      if (retainedModel !== null) {
+      if (retainedModel !== null && !correction) {
         // Prove the retained selection is actually available on the admitted
         // server (no fallback to the configured default), then bind the
         // admitted provider session to that exact reference. Both are existing
@@ -991,80 +1062,74 @@ export const runOpenCodeTurn = async (
         );
       }
       requireSessionBinding(
-        await server.client.session.get({ sessionID }, { signal: AbortSignal.timeout(startupTimeoutMillis) }),
+        await withTurnDeadline(admissionDeadline(), cancellationSignal, (signal) =>
+          server.client.session.get({ sessionID }, { signal }),
+        ),
         admittedModel,
         productivePermissions,
       );
     } catch (error) {
       await stopOpenCodeServer(server).catch(() => undefined);
+      if (isProviderTurnFailure(error)) throw error;
       throw providerTurnFailure("FAILED", "ADMISSION", error);
     }
-    const text = await runPromptToText(
-      server.client,
-      sessionID,
-      promptId,
-      productiveRequestText(output, prompt),
-      productiveTurnTimeoutMillis,
-      admittedModel,
-      productivePermissions,
-      onActivity,
-      "PRODUCTIVE",
-      onCapture,
-      retainedModel ?? undefined,
-      assertOwner,
-      cancellationSignal,
-    );
-
-    try {
-      events = parseCanonicalProviderEvents(text, output);
-    } catch {
-      formatRepairAttempted = true;
-      formatRepairSucceeded = false;
-      const repairOutput = operationFreeProjection(output);
-      try {
-        assertOwner();
-        await server.client.session.update({
-          sessionID,
-          permissions: [denyAllRule()],
-        });
-        requireSessionBinding(await server.client.session.get({ sessionID }), admittedModel, [denyAllRule()]);
-        assertOwner();
-      } catch (error) {
-        throw providerTurnFailure("TRANSPORT_ERROR", "FORMAT_REPAIR", error);
-      }
-
-      const repairedText = await runPromptToText(
+    const setProfile = async (permissions: readonly PermissionRule[], deadline: number) => {
+      assertOwner();
+      await withTurnDeadline(deadline, cancellationSignal, (signal) =>
+        server.client.session.update({ sessionID, permissions: [...permissions] }, { signal }),
+      );
+      const observed = await withTurnDeadline(deadline, cancellationSignal, (signal) =>
+        server.client.session.get({ sessionID }, { signal }),
+      );
+      requireSessionBinding(observed, admittedModel, permissions);
+      assertOwner();
+    };
+    const submit = async (kind: RequestKind, id: string, text: string) => {
+      const restricted = kind !== "PRODUCTIVE";
+      const deadline = correctionDeadline ?? Date.now() + productiveTurnTimeoutMillis;
+      const permissions = restricted ? [denyAllRule()] : productivePermissions;
+      if (restricted) await setProfile(permissions, deadline);
+      const result = await runPromptToText(
         server.client,
         sessionID,
-        formatRepairPromptId(promptId),
-        formatRepairPrompt(repairOutput),
-        productiveTurnTimeoutMillis,
+        id,
+        text,
+        deadline - Date.now(),
         admittedModel,
-        [denyAllRule()],
-        undefined,
-        "FORMAT_REPAIR",
+        permissions,
+        restricted ? undefined : onActivity,
+        kind,
         onCapture,
         retainedModel ?? undefined,
         assertOwner,
         cancellationSignal,
+      );
+      if (restricted) await setProfile(productivePermissions, deadline);
+      return result;
+    };
+    const text = await submit(
+      correction ? "R3_CORRECTION" : "PRODUCTIVE",
+      promptId,
+      productiveRequestText(output, prompt),
+    );
+
+    try {
+      events = parseCanonicalProviderEvents(text, output);
+    } catch (error) {
+      if (correction) throw providerTurnFailure("INVALID_OUTPUT", "PARSE", error);
+      formatRepairAttempted = true;
+      formatRepairSucceeded = false;
+      const repairOutput = operationFreeProjection(output);
+      const repairedText = await submit(
+        "FORMAT_REPAIR",
+        formatRepairPromptId(promptId),
+        formatRepairPrompt(repairOutput),
       ).catch((error: unknown) => {
         if (isProviderTurnFailure(error)) {
           throw providerTurnFailure(error.providerOutcome, "FORMAT_REPAIR", error);
         }
         throw providerTurnFailure("FAILED", "FORMAT_REPAIR", error);
       });
-
-      try {
-        assertOwner();
-        await server.client.session.update({
-          sessionID,
-          permissions: productivePermissions,
-        });
-        const rebound = await server.client.session.get({ sessionID });
-        requireSessionBinding(rebound, admittedModel, productivePermissions);
-      } catch (error) {
-        throw providerTurnFailure("TRANSPORT_ERROR", "FORMAT_REPAIR", error);
-      }
 
       try {
         events = parseCanonicalProviderEvents(repairedText, repairOutput);

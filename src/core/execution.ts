@@ -22,6 +22,7 @@ import {
   type OperationId,
   type OperationRequestedPayload,
   qaAssessmentsAreAdmitted,
+  type ReadinessGap,
   type Run,
   type RunEvent,
   type RunEventId,
@@ -653,35 +654,50 @@ export const parseSignedTaskBlockFromPlan = (planBytes: Uint8Array) => parseSign
 
 /** Applicability is reviewed at R2. Only structured downstream references
  * count. The task validator proves each acceptance binding and its targets. */
+export const requirementCoverageGaps = (
+  schemaId: WorkItemSchemaId,
+  requirements: string,
+  design?: string,
+  plan?: ReturnType<typeof parseSignedPlan>,
+  missingRows: readonly string[] = [],
+): readonly ReadinessGap[] => {
+  if (!isDeliverySchema(schemaId)) return [];
+  validateStageDocumentStructure(schemaId, "R2", requirements);
+  const keys = new Set([...authorityDispositionOwnerRefs(schemaId, "R2", requirements), ...missingRows]);
+  const gaps: ReadinessGap[] = [];
+  const compare = (owner: "DESIGN" | "PLAN", refs: readonly AuthorityRef[]) => {
+    const declared = new Set(refs);
+    for (const key of keys) if (!declared.has(key)) gaps.push({ owner, code: "COVERAGE_REQUIRED", key });
+  };
+  if (design !== undefined) {
+    validateStageDocumentStructure(schemaId, "DESIGN", design);
+    compare("DESIGN", stageDocumentAuthorityRefs(schemaId, "DESIGN", design));
+  }
+  if (plan !== undefined) {
+    validateStageDocumentStructure(schemaId, "PLAN", plan.prose);
+    const tasks = plan.taskBlock.tasks;
+    compare(
+      "PLAN",
+      tasks.length === 0
+        ? stageDocumentAuthorityRefs(schemaId, "PLAN", plan.prose)
+        : tasks.flatMap((task) => [...task.authorityRefs, ...task.acceptanceRefs]),
+    );
+  }
+  return gaps;
+};
+
 export const requireRequirementCoverage = (
   schemaId: WorkItemSchemaId,
   requirements: string,
   design?: string,
   plan?: ReturnType<typeof parseSignedPlan>,
 ): void => {
-  if (!isDeliverySchema(schemaId)) return;
-  validateStageDocumentStructure(schemaId, "R2", requirements);
-  const keys = new Set(authorityDispositionOwnerRefs(schemaId, "R2", requirements));
-  const missing = (refs: readonly AuthorityRef[]) => {
-    const declared = new Set(refs);
-    return [...keys].filter((key) => !declared.has(key));
-  };
-  if (design !== undefined) {
-    validateStageDocumentStructure(schemaId, "DESIGN", design);
-    const omitted = missing(stageDocumentAuthorityRefs(schemaId, "DESIGN", design));
-    if (omitted.length) throw new TypeError("DESIGN omits applicable requirement keys: " + omitted.join(", "));
-  }
-  if (plan !== undefined) {
-    validateStageDocumentStructure(schemaId, "PLAN", plan.prose);
-    const tasks = plan.taskBlock.tasks;
-    const omitted = missing(
-      tasks.length === 0
-        ? stageDocumentAuthorityRefs(schemaId, "PLAN", plan.prose)
-        : tasks.flatMap((task) => [...task.authorityRefs, ...task.acceptanceRefs]),
-    );
-    if (omitted.length)
-      throw deterministicTaskBlockFailure("PLAN omits applicable requirement keys: " + omitted.join(", "));
-  }
+  const gaps = requirementCoverageGaps(schemaId, requirements, design, plan);
+  if (!gaps.length) return;
+  const owner = gaps[0].owner;
+  const omitted = gaps.filter((gap) => gap.owner === owner).map((gap) => gap.key);
+  const message = owner + " omits applicable requirement keys: " + omitted.join(", ");
+  throw owner === "PLAN" ? deterministicTaskBlockFailure(message) : new TypeError(message);
 };
 
 export type TaskValidationPurpose = "REVIEW" | "DELIVERY";

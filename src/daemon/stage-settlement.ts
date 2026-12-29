@@ -13,6 +13,8 @@ import {
   type RunEventPayload,
   type ReadinessRepairCommand,
   type ArtifactProposalCreatedContent,
+  type AdmittedArtifactProposalTuple,
+  type ReadinessGap,
   type WorkItem,
   type Sha256,
   ReadinessRepairCommandSchema,
@@ -23,7 +25,12 @@ import {
   WorkItemDecisionSchema,
   type WorkItemId,
 } from "../core/contracts.ts";
-import { requireRequirementCoverage, isDeterministicTaskBlockFailure } from "../core/execution.ts";
+import {
+  parseSignedPlan,
+  requirementCoverageGaps,
+  requireRequirementCoverage,
+  isDeterministicTaskBlockFailure,
+} from "../core/execution.ts";
 import { evaluateStageConformance, isPreSignoffStage, type PreSignoffStage } from "../core/governance.ts";
 import { stageRank, transitionWorkItem } from "../core/lifecycle.ts";
 import {
@@ -33,6 +40,7 @@ import {
   nextStageRunStatus,
   readinessAssessmentIsCurrent,
   requireScopeEvidence,
+  scopeEvidenceGaps,
   readinessReturnTargetIsAdmitted,
   unresolvedStageSaveRequest,
   stageDecisionIsAdmitted,
@@ -570,13 +578,47 @@ export const validateReadinessEdits = async (
   item: WorkItem,
   run: Run,
   proposal: ArtifactProposalCreatedContent,
+  preview?: {
+    gaps: ReadinessGap[];
+    manifestHash: string;
+    registrationRequest?: ArtifactProposalCreatedContent["registrationRequest"];
+    editBases: NonNullable<AdmittedArtifactProposalTuple["editBases"]>;
+    authority: Awaited<ReturnType<typeof resolveCurrentStageAuthority>>[1];
+  },
 ) => {
   const edits = proposal.assessment!.edits;
-  const [, authority] = await resolveCurrentStageAuthority(item, "R3");
-  const manifest = checkRegistration(item, proposal, authority);
-  const bases = new Map(edits.map((e) => [e.artifactRefId, readWorkingTreeFile(item.repositoryRoot, e.targetPath)]));
+  const authority = preview?.authority ?? (await resolveCurrentStageAuthority(item, "R3"))[1];
+  const manifest = checkRegistration(item, proposal, authority, preview);
+  const bases = new Map(
+    (preview?.editBases ?? edits).map((e) => {
+      const bytes = readWorkingTreeFile(item.repositoryRoot, e.targetPath);
+      if (sha256(bytes) !== e.baseSha256) throw new TypeError("changed repair base");
+      return [e.artifactRefId, bytes] as const;
+    }),
+  );
+  if (preview && isDeliverySchema(item.schemaId)) {
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    const before = new Map(preview.editBases.map((b) => [b.owner, decoder.decode(bases.get(b.artifactRefId)!)]));
+    const material = (owner: "R2" | "DESIGN" | "PLAN") => {
+      const text = edits.find((e) => e.owner === owner)?.content ?? before.get(owner);
+      if (text === undefined) throw new TypeError("missing review material for " + owner);
+      return text;
+    };
+    const { gaps } = preview;
+    gaps.push(...scopeEvidenceGaps({ sha256: item.sourceSha256 }, proposal, [], before));
+    gaps.push(
+      ...requirementCoverageGaps(
+        item.schemaId,
+        material("R2"),
+        material("DESIGN"),
+        parseSignedPlan(new TextEncoder().encode(material("PLAN"))),
+        gaps.flatMap((g) => (g.code === "ROW_REQUIRED" && g.key ? [g.key] : [])),
+      ),
+    );
+    if (gaps.length) return edits;
+  }
   const outputs = editArtifacts(item, edits);
-  const { contexts, plan } = await repairContexts(
+  const { contexts, plan, revalidations } = await repairContexts(
     runtime,
     item,
     run,
@@ -585,6 +627,7 @@ export const validateReadinessEdits = async (
     bases,
     false,
     proposal.registration,
+    !!preview && proposal.assessment!.result === "FINDINGS",
   );
   const planEdit = edits.find((e) => e.owner === "PLAN");
   const planBytes = planEdit
@@ -599,7 +642,7 @@ export const validateReadinessEdits = async (
     edits,
     "REVIEW",
   );
-  if (isDeliverySchema(item.schemaId)) {
+  if (!preview && isDeliverySchema(item.schemaId)) {
     const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
     requireScopeEvidence(
       contexts.get(plan.id)!.source,
@@ -608,6 +651,7 @@ export const validateReadinessEdits = async (
       new Map(edits.map((edit) => [edit.owner, decoder.decode(bases.get(edit.artifactRefId)!)])),
     );
   }
+  return [...edits, ...revalidations].sort((a, b) => stageRank(a.owner) - stageRank(b.owner));
 };
 
 export const submitReadinessRepair = (

@@ -63,12 +63,39 @@ export const repairFixture = async (count = 4, verificationGlob = false) => {
   return { ...f, commandFor, run, targets, events, replies };
 };
 
+const correctionTurn = async (f: Awaited<ReturnType<typeof repairFixture>>, repeat: boolean) => {
+  const before=f.events().length, transport=globalThis.fetch;
+  let proposal:ArtifactProposalCreatedContent|undefined;
+  const ids:string[]=[], profiles:unknown[]=[]; f.replies.explain=false;
+  globalThis.fetch=Object.assign(async(input:RequestInfo|URL,init?:RequestInit)=>{
+    const request=new Request(input instanceof Request?input.clone():input,init), path=new URL(request.url).pathname;
+    if(request.method==="POST" && path.endsWith("/prompt")){
+      ids.push((await request.json()).id);
+      profiles.push((await (await transport(request.url.replace("/prompt",""))).json()).data.permissions);
+    }
+    if(!path.endsWith("/context")) return transport(input,init);
+    if(!proposal) {
+      const [draft]=JSON.parse((await (await transport(input,init)).json()).data[1].content[0].text);
+      proposal={...draft,scopeEvidence:{sourceSha256:f.item.sourceSha256,deviations:[{owner:"PLAN",start:0,end:1}]}};
+    }
+    const assessment={result:"FINDINGS",edits:proposal!.assessment!.edits.slice(0,repeat||ids.length===1?1:2)};
+    const text=JSON.stringify([{...proposal,assessment},{tag:"AGENT_MESSAGE_FINAL",text:"Review both corrections.",evidence:[]}]);
+    return Response.json({data:[{type:"user",id:ids.at(-1)},{type:"assistant",id:"reply-"+ids.length,model:{providerID:"fixture",id:"old-model"},content:[{type:"text",text}]}]});
+  },{preconnect:transport.preconnect});
+  try { await submitRunInput(f.runtime,f.run.id,repeat?"Check the PLAN change":"Add one",null); await f.runtime.stageTurnTasks.get(f.run.id); }
+  finally { globalThis.fetch=transport; }
+  expect(ids).toHaveLength(2); expect(new Set(ids).size).toBe(2);
+  expect(profiles[1]).toEqual([{action:"*",resource:"*",effect:"deny"}]);
+  return f.events().slice(before).flatMap(e=>e.event.tag==="ARTIFACT_PROPOSAL_CREATED"?[e.event.assessment?.edits]:[]);
+};
+
 test("R3-RP-PROPOSAL", async () => {
   const f = await repairFixture(5), { runtime, run, events, item } = f;
   const first = f.commandFor();
   for (const [message,count] of [["Add one",6],["Remove two",4]] as const) {
     const prior = f.commandFor(); f.replies.count=count;
-    await submitRunInput(runtime,run.id,message,null); await runtime.stageTurnTasks.get(run.id);
+    if(count===6) expect(await correctionTurn(f,false)).toHaveLength(1);
+    else { await submitRunInput(runtime,run.id,message,null); await runtime.stageTurnTasks.get(run.id); }
     while(runtime.operatorMutations.has(item.id)) await Bun.sleep(1);
     const revised = events().findLast(e=>e.event.tag==="ARTIFACT_PROPOSAL_CREATED")!.event;
     if(revised.tag!=="ARTIFACT_PROPOSAL_CREATED") throw Error("missing revision");
@@ -81,8 +108,10 @@ test("R3-RP-PROPOSAL", async () => {
   while(runtime.operatorMutations.has(item.id)) await Bun.sleep(1);
   expect(f.commandFor().proposalEventId).toBe(head.proposalEventId);
   await expect(submitReadinessRepair(runtime,item.id,{...f.commandFor(),proposalEventId:first.proposalEventId,revisionSha256:first.revisionSha256})).rejects.toThrow();
+  expect(await correctionTurn(f,true)).toEqual([]);
+  expect(loadRunsForWorkItem(runtime.database,item.id).find(r=>r.id===run.id)?.status).toBe("FAILED");
   for(const {path,original} of f.targets) expect(readFileSync(path,"utf8")).toBe(original);
-}, 35_000);
+}, 40_000);
 
 test("R3-RP-CONSENT", async () => {
   const f = await repairFixture(), {runtime,item,run,events}=f, command=f.commandFor(), before=events();

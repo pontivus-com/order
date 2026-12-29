@@ -1086,6 +1086,7 @@ export const repairContexts = async (
   bases: ReadonlyMap<ArtifactRefId, Uint8Array>,
   retain: boolean,
   registration?: import("../core/contracts").Registration,
+  preview = false,
 ) => {
   const previous = new Map<string, Uint8Array>();
   const proposed = new Map<string, Uint8Array>();
@@ -1100,12 +1101,13 @@ export const repairContexts = async (
     proposed.set("pontivus-order.toml", new TextEncoder().encode(registration.content));
   }
   const catalog = await readCurrentOrderAuthorityCatalog();
+  const previousStages = new Map<PreSignoffStage, StageConformanceResolution>();
   const original = await resolveStageContextStateWithMemo(
     runtime,
     item,
     "R3",
     false,
-    new Map(),
+    previousStages,
     catalog,
     undefined,
     false,
@@ -1116,6 +1118,7 @@ export const repairContexts = async (
   );
   if (original.staleStage || original.context.contextHash !== run.contextHash)
     throw new TypeError("reviewed authority changed");
+  const revalidations: ReadinessEdit[] = [];
   const memo = new Map<PreSignoffStage, StageConformanceResolution>();
   const bytes = new Map<ArtifactRefId, Uint8Array>();
   const contexts = new Map<ArtifactRefId, ResolvedContext>();
@@ -1153,18 +1156,30 @@ export const repairContexts = async (
       proposed,
     );
     if (state.staleStage) throw staleAuthorityFailure(state.staleStage, "stale findings material");
-    if (!edit) {
-      const earlier = latestStageAuthorityDecision(item.id, owner, loadWorkItemDecisions(runtime.database, item.id));
-      if (
-        earlier?.event.tag === "READINESS_REPAIR_RECORDED" &&
-        repairReceiptProof(runtime, earlier, prior).conformance.contextHash !== state.context.contextHash
-      )
-        throw new TypeError("dependent correction needed for " + owner);
+    if (!edit || edit.revalidate) {
+      const before = previousStages.get(owner);
+      if (!before) throw new TypeError("missing prior dependency context for " + owner);
+      const changed =
+        before.context.contextHash !== state.context.contextHash || before.revalidateIds?.includes(prior.id) === true;
+      if (changed && !edit && preview) {
+        const content = readWorkingTreeFile(item.repositoryRoot, prior.repositoryPath);
+        if (sha256(content) !== prior.sha256) throw new TypeError("dependent changed during review");
+        revalidations.push({
+          owner,
+          artifactRefId: prior.id,
+          targetPath: prior.repositoryPath,
+          baseSha256: prior.sha256,
+          content: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(content),
+          revalidate: true,
+        });
+      } else if (changed !== !!edit?.revalidate) {
+        throw new TypeError("dependent revalidation mismatch for " + owner);
+      }
     }
     contexts.set(output.id, state.context);
     memo.set(owner, { context: state.context, outputs: [output], staleStage: null });
   }
-  return { contexts, plan: memo.get("PLAN")!.outputs[0] };
+  return { contexts, plan: memo.get("PLAN")!.outputs[0], revalidations };
 };
 
 // Retain immutable sources before SQL. A reviewed proposal supplies its

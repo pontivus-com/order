@@ -1,6 +1,7 @@
 import { canonicalJson } from "../core/canonical.ts";
 import type {
   ArtifactProposalCreatedContent,
+  ReadinessGap,
   Registration,
   RepositoryPath,
   RunEvent,
@@ -26,40 +27,38 @@ export const publicationPaths = (proposal: ArtifactProposalCreatedContent) => {
   return [...new Set(paths)].sort();
 };
 
-export const prepareProposalRegistration = (
-  item: WorkItem,
-  proposal: ArtifactProposalCreatedContent,
-  authority: ResolvedProjectAuthority,
-) => {
+export const prepareProposalRegistration = (item: WorkItem, proposal: ArtifactProposalCreatedContent) => {
   if (proposal.registration || proposal.assessment?.edits.some((e) => e.revalidate))
     throw new TypeError("registration bytes and revalidation belong to Order");
   const { registrationRequest, ...rest } = proposal;
   if (!registrationRequest) return proposal;
   const registration = prepareRegistration(readWorkingTreeFile(item.repositoryRoot, manifestPath), registrationRequest);
-  const prepared = registration.baseSha256 === registration.postimageSha256 ? rest : { ...rest, registration };
-  checkRegistration(item, prepared, authority);
-  return prepared;
+  return registration.baseSha256 === registration.postimageSha256 ? rest : { ...rest, registration };
 };
 
 export const checkRegistration = (
   item: WorkItem,
   p: Pick<ArtifactProposalCreatedContent, "role" | "content" | "assessment" | "registration" | "registrationRequest">,
   authority: ResolvedProjectAuthority,
+  preview?: { gaps: ReadinessGap[]; manifestHash: string; registrationRequest?: Registration["additions"] },
+  requested?: Registration["additions"],
 ) => {
   const r = p.registration;
   if (r && !isDeliverySchema(item.schemaId)) throw new TypeError("registration requires a delivery WorkItem");
   const snapshot = readProjectManifestSnapshot(item.repositoryRoot);
+  if (preview && snapshot.sha256 !== preview.manifestHash) throw new TypeError("reviewed manifest changed");
   if (p.registrationRequest) throw new TypeError("unprepared registration");
   if (
     r &&
     (snapshot.sha256 !== r.baseSha256 ||
-      canonicalJson(prepareRegistration(readWorkingTreeFile(item.repositoryRoot, manifestPath), r.additions)) !==
-        canonicalJson(r))
+      (!preview &&
+        canonicalJson(prepareRegistration(readWorkingTreeFile(item.repositoryRoot, manifestPath), r.additions)) !==
+          canonicalJson(r)))
   )
     throw new TypeError("registration no longer matches reviewed manifest");
   const path = workItemDocumentPath(snapshot.manifest.workItems.root, item.id, "R2");
   const edited = p.role === "R2" ? p.content : p.assessment?.edits.find((e) => e.owner === "R2")?.content;
-  if (r || (edited !== undefined && isDeliverySchema(item.schemaId))) {
+  if (r || ((edited !== undefined || preview) && isDeliverySchema(item.schemaId))) {
     const sources = new Map<string, { content: string; sha256: string }>();
     const read = (source: RepositoryPath) => {
       const bytes =
@@ -68,12 +67,24 @@ export const checkRegistration = (
           : readWorkingTreeFile(item.repositoryRoot, source);
       return { content: new TextDecoder("utf-8", { fatal: true }).decode(bytes), sha256: sha256(bytes) };
     };
-    for (const source of new Set([...(r?.additions.map((a) => a.source) ?? []), path])) {
+    const additions = preview?.registrationRequest ?? requested ?? r?.additions ?? [];
+    const candidates = preview
+      ? authority.layers.flatMap((l) => (l.layer === "p3" ? l.sources.filter((s) => s.endsWith(".md")) : []))
+      : [];
+    for (const source of new Set([...additions.map((a) => a.source), path, ...candidates])) {
       if (source !== path && !authority.layers.some((l) => l.layer === "p3" && l.sources.includes(source)))
         throw new TypeError("unselected registration source");
       sources.set(source, read(source));
     }
-    requireEligibleRegistration(authority, r?.additions ?? [], sources, sources.get(path)!.content, path);
+    const missing = requireEligibleRegistration(
+      authority,
+      additions,
+      sources,
+      sources.get(path)!.content,
+      path,
+      !!preview,
+    );
+    preview?.gaps.push(...missing);
   }
   return r ? parseProjectManifestText(r.content) : snapshot.manifest;
 };

@@ -22,6 +22,7 @@ import {
   type Sha256,
   type WorkItem,
   type ReadinessEdit,
+  type ReadinessGap,
   type WorkItemDecision,
   WorkItemDecisionSchema,
 } from "../core/contracts.ts";
@@ -198,7 +199,7 @@ export const admittedProposalTuples = async (
     }),
   );
 };
-const exactBaseHash = (repositoryRoot: string, path: RepositoryPath): Sha256 | null => {
+export const exactBaseHash = (repositoryRoot: string, path: RepositoryPath): Sha256 | null => {
   const bytes = readWorkingTreeFileIfPresent(repositoryRoot, path);
   return bytes === null ? null : sha256(bytes);
 };
@@ -217,6 +218,8 @@ export const verifyStageProposalApplicability = async (
   project: Awaited<ReturnType<typeof loadValidatedProjectManifest>>,
   proposal: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>,
   tuples: readonly AdmittedProposalTuple[],
+  gaps?: ReadinessGap[],
+  requested?: Extract<RunEventPayload, { tag: "ARTIFACT_PROPOSAL_CREATED" }>["registrationRequest"],
 ): Promise<ProposalPatchVerification> => {
   if (!proposalTupleIsAdmitted(tuples, proposal)) {
     throw new TypeError("artifact proposal is not an admitted correlated role/layer/path/base tuple");
@@ -242,8 +245,9 @@ export const verifyStageProposalApplicability = async (
   }
 
   try {
-    if (proposal.registration || proposal.registrationRequest) {
-      const selected = checkRegistration(workItem, proposal, authority);
+    // R3 preview checks the combined package in validateReadinessEdits.
+    if (!(proposal.role === "R3" && gaps) && (requested || proposal.registration || proposal.registrationRequest)) {
+      const selected = checkRegistration(workItem, proposal, authority, undefined, requested);
       if (proposal.role === "R2")
         requireCurrentR2Material(
           workItem.schemaId,
@@ -260,13 +264,16 @@ export const verifyStageProposalApplicability = async (
         throw new TypeError("Readiness assessment and Findings disagree");
       for (const edit of proposal.assessment.edits) {
         validateStageDocumentStructure(workItem.schemaId, edit.owner, edit.content);
+        const unchanged =
+          gaps && !edit.revalidate && sha256(new TextEncoder().encode(edit.content)) === edit.baseSha256;
         verifyProposalContentAdoption(
           workItem.repositoryRoot,
           edit.targetPath,
           edit.baseSha256,
           edit.content,
-          edit.revalidate,
+          unchanged || edit.revalidate,
         );
+        if (unchanged) gaps.push({ owner: edit.owner, code: "REPLACEMENT_REQUIRED" });
       }
     }
     return verifyProposalContentAdoption(

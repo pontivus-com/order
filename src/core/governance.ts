@@ -15,6 +15,7 @@ import {
   type GateId,
   type GovernanceRule,
   type ProjectManifest,
+  type ReadinessGap,
   type Registration,
   type RepositoryPath,
   type Run,
@@ -384,6 +385,37 @@ const isRequirementSource = (source: string) =>
   source.endsWith("/requirements.md") && WorkItemIdSchema.safeParse(source.split("/").at(-2)).success;
 const isRegistrationKey = (key: string) => key.length > 0 && !/\s/.test(key) && !key.startsWith("WF-FR-");
 
+const declarationCounts = (content: string, source: RepositoryPath, requirementsPath: RepositoryPath) => {
+  const counts = new Map<AuthorityRef, number>();
+  try {
+    for (const key of declaredRequirementKeys(content, source === requirementsPath || isRequirementSource(source))) {
+      if (isRegistrationKey(key)) counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return { counts, error: error.message };
+  }
+  return { counts, error: null };
+};
+
+// The publishing ledger already holds its declaration. A consuming ledger
+// must explicitly name the owner even when the project binding exists.
+const requirementComparison = (
+  key: AuthorityRef,
+  source: RepositoryPath,
+  requirementsPath: RepositoryPath,
+  owners: ReadonlySet<AuthorityRef>,
+  bindings: ReadonlyMap<AuthorityRef, RepositoryPath>,
+) => {
+  const bound = bindings.get(key);
+  return {
+    key,
+    missingRow: source !== requirementsPath && !owners.has(key),
+    missingBinding: bound === undefined,
+    ...(bound !== undefined && bound !== source ? { boundElsewhere: bound } : {}),
+  };
+};
+
 // Candidates for review only. The reviewer establishes applicability, including
 // whether a local declaration is intended for reuse by this WorkItem.
 export const requirementGaps = (
@@ -406,36 +438,47 @@ export const requirementGaps = (
   }
   const gaps = [];
   const sourceErrors = [];
+  const bindings = new Map(Object.entries(refs));
   for (const [source, { content, sha256 }] of sources) {
     if (!source.endsWith(".md")) continue;
-    let declarations: readonly string[];
-    try {
-      declarations = declaredRequirementKeys(content, isRequirementSource(source));
-    } catch (error) {
-      if (!(error instanceof TypeError)) throw error;
-      sourceErrors.push({ source, sourceSha256: sha256, error: error.message });
+    const { counts, error } = declarationCounts(content, source, requirementsPath);
+    if (error !== null) {
+      sourceErrors.push({ source, sourceSha256: sha256, error });
       continue;
     }
-    const keys = new Map<string, number>();
-    for (const key of declarations) if (isRegistrationKey(key)) keys.set(key, (keys.get(key) ?? 0) + 1);
     const candidates = [];
-    for (const [key, count] of keys) {
-      const owner = Object.hasOwn(refs, key) ? refs[key] : undefined;
-      // A publishing ledger already contains the declaration. Only a
-      // consuming ledger needs a separate REFERENCE or DELTA for that key.
-      const missingRow = source !== requirementsPath && !owners.has(key);
-      if (owner === source && !missingRow && count === 1) continue;
-      candidates.push({
-        key,
-        missingRow,
-        missingBinding: owner === undefined,
-        ...(owner && owner !== source ? { boundElsewhere: owner } : {}),
-        ...(count > 1 ? { duplicate: true } : {}),
-      });
+    for (const [key, count] of counts) {
+      const facts = requirementComparison(key, source, requirementsPath, owners, bindings);
+      if (facts.missingRow || facts.missingBinding || facts.boundElsewhere || count > 1)
+        candidates.push({ ...facts, ...(count > 1 ? { duplicate: true } : {}) });
     }
     if (candidates.length) gaps.push({ source, sourceSha256: sha256, candidates });
   }
   return { gaps, sourceErrors };
+};
+
+// Missing bindings are correctable only when one selected declaration can
+// supply the key. Never guess among conflicting or malformed candidates.
+const missingOwnerBindings = (
+  owners: ReadonlySet<AuthorityRef>,
+  bindings: ReadonlyMap<AuthorityRef, RepositoryPath>,
+  selected: ReadonlySet<RepositoryPath>,
+  declarations?: (source: RepositoryPath) => ReturnType<typeof declarationCounts>,
+) => {
+  const missing = new Map([...owners].filter((key) => !bindings.has(key)).map((key) => [key, 0]));
+  if (!missing.size) return [];
+  if (!declarations) throw new TypeError("Unbound R2 owners: " + [...missing.keys()].join(", "));
+  for (const source of selected) {
+    if (!source.endsWith(".md")) continue;
+    for (const [key, count] of declarations(source).counts) {
+      const prior = missing.get(key);
+      if (prior !== undefined) missing.set(key, prior + count);
+    }
+  }
+  return Array.from(missing, ([key, count]): ReadinessGap => {
+    if (count !== 1) throw new TypeError("No unique selected P3 declaration for " + key);
+    return { owner: "R2", code: "BINDING_REQUIRED", key };
+  });
 };
 
 /** Validate reviewed bindings against the selected authority before adding
@@ -446,24 +489,34 @@ export const requireEligibleRegistration = (
   sources: ReadonlyMap<RepositoryPath, { content: string; sha256: Sha256 }>,
   requirements: string,
   requirementsPath: RepositoryPath,
-): void => {
+  collectGaps = false,
+): readonly ReadinessGap[] => {
   const selected = new Set(resolvedAuthoritySourcePaths(authority, "p3"));
   const existing = new Map(authority.authorityRefs);
   const owners = new Set(projectRequirementOwners(requirements));
-  const declarations = new Map<RepositoryPath, readonly string[]>();
+  requireProjectP3AuthorityRefs(
+    authority,
+    [...owners].filter((key) => existing.has(key)),
+  );
+  const declarations = new Map<RepositoryPath, ReturnType<typeof declarationCounts>>();
+  const missing: ReadinessGap[] = [];
+  const inspect = (source: RepositoryPath) => {
+    const cached = declarations.get(source);
+    if (cached) return cached;
+    const material = sources.get(source);
+    if (!material) throw new TypeError("Missing selected P3 material: " + source);
+    const result = declarationCounts(material.content, source, requirementsPath);
+    declarations.set(source, result);
+    return result;
+  };
   const requireDeclaration = (key: string, source: RepositoryPath) => {
     const material = sources.get(source);
     if (!selected.has(source) || !material) throw new TypeError(`Unselected P3 source for ${key}: ${source}`);
     if (source === requirementsPath && material.content !== requirements)
       throw new TypeError(`P3 declaration differs from proposed R2 for ${key}`);
-    let keys = declarations.get(source);
-    if (!keys) {
-      const ledger = source === requirementsPath || isRequirementSource(source);
-      keys = declaredRequirementKeys(material.content, ledger);
-      declarations.set(source, keys);
-    }
-    if (keys.filter((id) => id === key).length !== 1)
-      throw new TypeError(`Expected one exact declaration of ${key} in ${source}`);
+    const { counts, error } = inspect(source);
+    if (error !== null) throw new TypeError(error);
+    if (counts.get(key) !== 1) throw new TypeError(`Expected one exact declaration of ${key} in ${source}`);
     return material;
   };
   // A publishing R2 may not drop or duplicate a previously registered key.
@@ -473,11 +526,16 @@ export const requireEligibleRegistration = (
   for (const { key, source, sourceSha256 } of additions) {
     if (seen.has(key) || !isRegistrationKey(key)) throw new TypeError("Invalid or duplicate registration key: " + key);
     seen.add(key);
-    if (existing.has(key) && existing.get(key) !== source) throw new TypeError("Registration would remap " + key);
-    if (source !== requirementsPath && !owners.has(key)) throw new TypeError("R2 does not reference " + key);
+    const facts = requirementComparison(key, source, requirementsPath, owners, existing);
+    if (facts.boundElsewhere) throw new TypeError("Registration would remap " + key);
     if (requireDeclaration(key, source).sha256 !== sourceSha256)
       throw new TypeError(`Registration source changed for ${key}: ${source}`);
+    if (facts.missingRow) missing.push({ owner: "R2", code: "ROW_REQUIRED", key });
+    existing.set(key, source);
   }
+  missing.push(...missingOwnerBindings(owners, existing, selected, collectGaps ? inspect : undefined));
+  if (!collectGaps && missing.length) throw new TypeError(missing.map(({ code, key }) => code + ": " + key).join(", "));
+  return missing;
 };
 
 const manifestLayerForAuthorityLayer = (

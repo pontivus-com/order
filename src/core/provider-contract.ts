@@ -23,6 +23,7 @@ const evidenceRefMatches = (left: EvidenceRef, right: EvidenceRef): boolean =>
   left.relativePath === right.relativePath && left.sha256 === right.sha256 && left.mediaType === right.mediaType;
 
 export type RunEventPayloadJsonSchemaOptions = Readonly<{
+  r3Correction?: true;
   scopeSourceSha256?: Sha256;
   stageBlockedOwningStage?: WorkStage;
   requireReviewerMinimumChange?: boolean;
@@ -83,7 +84,20 @@ const roleProviderTags: Readonly<Record<RunRole, readonly RunEventPayloadTag[]>>
   REMEDIATOR: ["AGENT_MESSAGE_FINAL", "OPERATION_REQUESTED", "STAGE_BLOCKED", "OBSERVATION_RECORDED"],
 };
 
-export const providerTagsForRole = (role: RunRole): readonly RunEventPayloadTag[] => roleProviderTags[role];
+export const providerTagsForRole = (
+  role: RunRole,
+  context: RunEventPayloadJsonSchemaOptions = {},
+): readonly RunEventPayloadTag[] => {
+  if (!context.r3Correction) return roleProviderTags[role];
+  if (
+    role !== "STAGE" ||
+    context.stageCompletion?.stage !== "R3" ||
+    context.draftHeadEventId === undefined ||
+    !context.admittedProposalTuples?.some((tuple) => tuple.role === "R3")
+  )
+    throw new TypeError("Readiness correction requires an admitted R3 turn");
+  return ["ARTIFACT_PROPOSAL_CREATED", "AGENT_MESSAGE_FINAL"];
+};
 
 type AdmittedOperationTuple = Readonly<{
   operationId: OperationId;
@@ -127,8 +141,11 @@ const providerEventSchemaOptionsForRole = (
   role === "STAGE"
     ? {
         stageCompletion: context.stageCompletion,
+        r3Correction: context.r3Correction,
         scopeSourceSha256: context.scopeSourceSha256,
-        admittedProposalTuples: context.admittedProposalTuples,
+        admittedProposalTuples: context.r3Correction
+          ? context.admittedProposalTuples?.filter((tuple) => tuple.role === "R3")
+          : context.admittedProposalTuples,
         draftHeadEventId: context.draftHeadEventId,
         admittedEvidenceRefs: context.admittedEvidenceRefs ?? [],
       }
@@ -156,13 +173,17 @@ export const providerEventJsonSchemaTextForRole = (
   context: RunEventPayloadJsonSchemaOptions = {},
 ): string =>
   runEventPayloadJsonSchemaTextForTags(
-    providerTagsForRole(role),
+    providerTagsForRole(role, context),
     providerEventSchemaOptionsForRole(role, context),
     role,
   );
 
 export const providerEventSchemaForRole = (role: RunRole, context: RunEventPayloadJsonSchemaOptions = {}) =>
-  runEventPayloadSchemaForTags(providerTagsForRole(role), providerEventSchemaOptionsForRole(role, context), role);
+  runEventPayloadSchemaForTags(
+    providerTagsForRole(role, context),
+    providerEventSchemaOptionsForRole(role, context),
+    role,
+  );
 
 export const providerEventIsAdmitted = (
   role: RunRole,
@@ -256,6 +277,9 @@ const projectRunEventPayloadJsonSchema = (
       ...schema,
       properties: {
         ...schema.properties,
+        ...(options.r3Correction
+          ? { result: constField(schema.properties?.result, "FINDINGS", "assessment.result") }
+          : {}),
         edits: choices?.length ? { ...edits, items: { anyOf: choices } } : { ...edits, maxItems: 0 },
       },
     };
@@ -618,6 +642,8 @@ export const runEventPayloadSchemaForTags = (
   role?: RunRole,
 ) =>
   RunEventPayloadSchema.superRefine((value, ctx) => {
+    if (options.r3Correction && value.tag === "ARTIFACT_PROPOSAL_CREATED" && value.assessment?.result !== "FINDINGS")
+      ctx.addIssue({ code: "custom", message: "Readiness correction requires complete FINDINGS" });
     if (value.tag === "ARTIFACT_PROPOSAL_CREATED" || value.tag === "HUMAN_INPUT_REQUESTED") {
       const input = value.tag === "HUMAN_INPUT_REQUESTED";
       const scoped =

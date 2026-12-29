@@ -7,6 +7,7 @@ import {
   type EvidenceRef,
   OpenCodeModelRefSchema,
   ProviderDiagnosticRecordSchema,
+  type ProviderPreparedRequest,
   ProviderPreparedRequestSchema,
   ProviderSubmissionSchema,
   type Run,
@@ -22,6 +23,7 @@ import {
   type ProviderInvocationCapture,
   type ProviderOutputProjection,
   productiveRequestText,
+  r3CorrectionPromptId,
 } from "../shell/opencode-turn.ts";
 import { withTransaction } from "../shell/sqlite.ts";
 import { assertCapturedModel, assertProviderProjectModel, type RetainedModelSelection } from "./instruction-binding.ts";
@@ -37,6 +39,51 @@ import {
 import { admittedProviderTurnTrigger } from "./run-history.ts";
 import type { CoordinatorRuntime } from "./runtime.ts";
 
+export const r3MaterialRejectionPath = (promptId: string) => `provider/${promptId}/material-rejection.json`;
+
+const currentInvocation = (runtime: CoordinatorRuntime, run: Run, triggerId: RunEventId) => {
+  const current = getRun(runtime, run.id);
+  const trigger = getRunEvent(runtime, triggerId);
+  admittedProviderTurnTrigger(runtime, current, trigger);
+  if (
+    current.contextHash !== run.contextHash ||
+    current.workItemId !== run.workItemId ||
+    current.executionTaskId !== run.executionTaskId ||
+    current.baselineCommit !== run.baselineCommit ||
+    current.role !== run.role ||
+    current.stage !== run.stage ||
+    current.providerSessionId === null
+  )
+    throw new TypeError("provider turn has no exact Run, trigger or admitted session");
+  return { current, trigger, sessionId: current.providerSessionId };
+};
+
+const hasProviderCapture = (history: readonly RunEvent[], ...ids: string[]) =>
+  history.some(
+    ({ event }) =>
+      event.tag === "PROVIDER_DIAGNOSTICS_RECORDED" &&
+      event.evidence.some(({ relativePath }) => ids.some((id) => relativePath.startsWith(`provider/${id}/`))),
+  );
+
+const verifiedMaterialCapture = (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  history: readonly RunEvent[],
+  productiveId: string,
+  expected?: EvidenceRef,
+) => {
+  if (run.role !== "STAGE" || run.stage !== "R3") throw new TypeError("correction requires an R3 stage");
+  const rejection = providerCaptureAtPath(runtime, run, history, r3MaterialRejectionPath(productiveId), true);
+  const original = providerCaptureAtPath(runtime, run, history, `provider/${productiveId}/diagnostic.json`, true);
+  if (
+    rejection.event.sequence <= original.event.sequence ||
+    (expected && canonicalJson(expected) !== canonicalJson(rejection.ref))
+  )
+    throw new TypeError("correction requires the original material rejection after transport");
+  readRequiredTextEvidence(runtime, run.id, rejection.ref);
+  return rejection;
+};
+
 /**
  * Capture the exact Order-submitted bytes at the transport boundary and link
  * prepared/confirmed/unconfirmed evidence before any controlling mutation.
@@ -48,38 +95,30 @@ export const createInvocationEvidenceSink = (
   triggeringRunEventId: RunEventId,
   binding: Readonly<{ ref: EvidenceRef; rootRunId: RunId }>,
   selectedModel: RetainedModelSelection | null = null,
+  correctionEvidence?: EvidenceRef,
 ): ProviderInvocationCapture => {
   const preparedRefs = new Map<string, EvidenceRef>();
   const submittedPrompts = new Map<string, "CONFIRMED" | "UNCONFIRMED">();
   // The retained Project-qualified selection is the only admissible source;
   // there is no global or foreign-Project fallback at the transport boundary.
   assertProviderProjectModel(runtime, run, approvalId, binding, selectedModel);
-  const current = getRun(runtime, run.id);
-  const trigger = getRunEvent(runtime, triggeringRunEventId);
-  admittedProviderTurnTrigger(runtime, current, trigger);
-  if (
-    current.contextHash !== run.contextHash ||
-    current.workItemId !== run.workItemId ||
-    current.executionTaskId !== run.executionTaskId ||
-    current.baselineCommit !== run.baselineCommit ||
-    current.role !== run.role ||
-    current.stage !== run.stage
-  ) {
-    throw new TypeError("provider evidence trigger or context is not owned by the Run");
-  }
-  const expectedProviderSessionId = current.providerSessionId;
-  if (expectedProviderSessionId === null) {
-    throw new TypeError("provider evidence requires an admitted Run session");
-  }
+  const {
+    current,
+    trigger,
+    sessionId: expectedProviderSessionId,
+  } = currentInvocation(runtime, run, triggeringRunEventId);
   const productivePromptId = openCodePromptId(run, triggeringRunEventId);
   const repairPromptId = formatRepairPromptId(productivePromptId);
+  const correctionId = r3CorrectionPromptId(productivePromptId);
+  const admittedIds: Partial<Record<ProviderPreparedRequest["kind"], string>> = correctionEvidence
+    ? { R3_CORRECTION: correctionId }
+    : { PRODUCTIVE: productivePromptId, FORMAT_REPAIR: repairPromptId };
   const assertCaptureBinding = (event: Parameters<ProviderInvocationCapture>[0]): void => {
     if (event.phase === "PREPARED" && event.providerSessionId !== expectedProviderSessionId) {
       throw new TypeError("provider evidence session is not owned by the Run");
     }
     if (event.phase === "PREPARED") {
-      const expectedPromptId = event.kind === "PRODUCTIVE" ? productivePromptId : repairPromptId;
-      if (event.promptId !== expectedPromptId) {
+      if (event.promptId !== admittedIds[event.kind]) {
         throw new TypeError("provider evidence prompt does not identify the exact Run turn");
       }
       if (event.kind === "FORMAT_REPAIR" && submittedPrompts.get(productivePromptId) !== "CONFIRMED") {
@@ -111,6 +150,23 @@ export const createInvocationEvidenceSink = (
         )
           throw new TypeError("provider PREPARED owner changed before acknowledgment");
         admittedProviderTurnTrigger(runtime, latest, trigger);
+        if (event.kind !== "PRODUCTIVE") {
+          const history = listRunEvents(runtime, run.id);
+          if (hasProviderCapture(history, repairPromptId, correctionId))
+            throw new TypeError("follow-up already prepared for this trigger");
+          if (correctionEvidence) {
+            verifiedMaterialCapture(runtime, run, history, productivePromptId, correctionEvidence);
+            readConfirmedProviderTurnEvidence(
+              runtime,
+              run,
+              approvalId,
+              triggeringRunEventId,
+              binding,
+              selectedModel,
+              null,
+            );
+          }
+        }
       };
       requireCurrentPreparation();
       if (preparedRefs.has(event.promptId)) {
@@ -208,13 +264,7 @@ export const stageTurnWasUninvoked = (runtime: CoordinatorRuntime, run: Run, tri
   const path = `provider/${id}/prepared.json`;
   const ref = evidenceRefAtPath(runtime, run.id, path);
   if (ref === null) {
-    if (
-      history.some(
-        (event) =>
-          event.event.tag === "PROVIDER_DIAGNOSTICS_RECORDED" &&
-          event.event.evidence.some((value) => value.relativePath.startsWith(`provider/${id}/`)),
-      )
-    )
+    if (hasProviderCapture(history, id, formatRepairPromptId(id), r3CorrectionPromptId(id)))
       throw new TypeError("provider capture without its mandatory PREPARED");
     return true;
   }
@@ -242,7 +292,27 @@ export const stageTurnWasUninvoked = (runtime: CoordinatorRuntime, run: Run, tri
   return false;
 };
 
-/** Verify the exact current productive turn and any confirmed format repair.
+const successfulDiagnostic = (
+  runtime: CoordinatorRuntime,
+  run: Run,
+  ref: EvidenceRef,
+  promptId: string,
+  sessionId: string,
+) => {
+  const diagnostic = parseStrictJson(readEvidenceRef(runtime, run.id, ref), ProviderDiagnosticRecordSchema);
+  if (
+    diagnostic.promptId !== promptId ||
+    diagnostic.providerSessionId !== sessionId ||
+    diagnostic.outcome !== "SUCCEEDED" ||
+    diagnostic.failurePhase !== null ||
+    diagnostic.exceptionMessage !== null ||
+    diagnostic.formatRepairSucceeded !== (diagnostic.formatRepairAttempted ? true : null)
+  )
+    throw new TypeError("provider diagnostic does not prove successful exact turn");
+  return diagnostic;
+};
+
+/** Verify the exact current productive turn and any confirmed follow-up.
  * Only capture-owned references linked after the triggering event can prove
  * submission; later controlling events may cite them but cannot create proof.
  */
@@ -255,6 +325,7 @@ export const readConfirmedProviderTurnEvidence = (
   selectedModel: RetainedModelSelection | null,
   prompt: string | null,
   projection?: ProviderOutputProjection,
+  correction?: Readonly<{ prompt: string; projection: ProviderOutputProjection; evidence: EvidenceRef }>,
 ): readonly EvidenceRef[] => {
   // A newly prepared turn must be confirmed against the exact contextual
   // projection that produced its captured request. A role-only contract is
@@ -266,21 +337,7 @@ export const readConfirmedProviderTurnEvidence = (
   }
   const currentProjection = projection ?? null;
   assertProviderProjectModel(runtime, run, approvalId, binding, selectedModel);
-  const current = getRun(runtime, run.id);
-  const trigger = getRunEvent(runtime, triggeringRunEventId);
-  admittedProviderTurnTrigger(runtime, current, trigger);
-  if (
-    current.contextHash !== run.contextHash ||
-    current.workItemId !== run.workItemId ||
-    current.executionTaskId !== run.executionTaskId ||
-    current.baselineCommit !== run.baselineCommit ||
-    current.role !== run.role ||
-    current.stage !== run.stage ||
-    current.providerSessionId === null
-  ) {
-    throw new TypeError("provider turn has no exact Run, trigger or admitted session");
-  }
-  const sessionId = current.providerSessionId;
+  const { trigger, sessionId } = currentInvocation(runtime, run, triggeringRunEventId);
   const history = listRunEvents(runtime, run.id);
   const captured = (path: string) => {
     const match = providerCaptureAtPath(runtime, run, history, path, currentProjection !== null);
@@ -292,20 +349,7 @@ export const readConfirmedProviderTurnEvidence = (
   const productiveId = openCodePromptId(run, triggeringRunEventId);
   const repairId = formatRepairPromptId(productiveId);
   const diagnosticCapture = captured(`provider/${productiveId}/diagnostic.json`);
-  const diagnostic = parseStrictJson(
-    readEvidenceRef(runtime, run.id, diagnosticCapture.ref),
-    ProviderDiagnosticRecordSchema,
-  );
-  if (
-    diagnostic.promptId !== productiveId ||
-    diagnostic.providerSessionId !== sessionId ||
-    diagnostic.outcome !== "SUCCEEDED" ||
-    diagnostic.failurePhase !== null ||
-    diagnostic.exceptionMessage !== null ||
-    diagnostic.formatRepairSucceeded !== (diagnostic.formatRepairAttempted ? true : null)
-  ) {
-    throw new TypeError("provider diagnostic does not prove successful exact turn");
-  }
+  const diagnostic = successfulDiagnostic(runtime, run, diagnosticCapture.ref, productiveId, sessionId);
   const admittedModel = OpenCodeModelRefSchema.parse({
     providerID: diagnostic.providerId,
     id: diagnostic.modelId,
@@ -315,9 +359,10 @@ export const readConfirmedProviderTurnEvidence = (
   }
   const confirmed = (
     promptId: string,
-    kind: "PRODUCTIVE" | "FORMAT_REPAIR",
+    kind: ProviderPreparedRequest["kind"],
     text: string | null,
     afterSequence: number,
+    beforeSequence = diagnosticCapture.event.sequence,
   ) => {
     const root = `provider/${promptId}`;
     const preparedCapture = captured(`${root}/prepared.json`);
@@ -328,7 +373,7 @@ export const readConfirmedProviderTurnEvidence = (
       preparedCapture.event.id !== requestCapture.event.id ||
       preparedCapture.event.sequence <= afterSequence ||
       submittedCapture.event.sequence <= preparedCapture.event.sequence ||
-      submittedCapture.event.sequence >= diagnosticCapture.event.sequence
+      submittedCapture.event.sequence >= beforeSequence
     ) {
       throw new TypeError("provider capture has invalid submission order or competing marker");
     }
@@ -394,7 +439,29 @@ export const readConfirmedProviderTurnEvidence = (
   ) {
     throw new TypeError("unreported provider format repair capture");
   }
-  return [...productive.refs, ...(repair?.refs ?? []), diagnosticCapture.ref];
+  const refs = [...productive.refs, ...(repair?.refs ?? []), diagnosticCapture.ref];
+  const correctionId = r3CorrectionPromptId(productiveId);
+  const correctionRoot = `provider/${correctionId}/`;
+  if (!correction && !hasProviderCapture(history, correctionId)) return refs;
+  if (repair || (correction ? !correction.projection.context.r3Correction : currentProjection !== null))
+    throw new TypeError("unexpected or chained correction");
+  const rejected = verifiedMaterialCapture(runtime, run, history, productiveId, correction?.evidence);
+  const outcome = captured(correctionRoot + "diagnostic.json");
+  const record = successfulDiagnostic(runtime, run, outcome.ref, correctionId, sessionId);
+  if (
+    record.modelId !== diagnostic.modelId ||
+    record.providerId !== diagnostic.providerId ||
+    record.formatRepairAttempted
+  )
+    throw new TypeError("invalid R3 correction diagnostic");
+  const followUp = confirmed(
+    correctionId,
+    "R3_CORRECTION",
+    correction ? productiveRequestText(correction.projection, correction.prompt) : null,
+    rejected.event.sequence,
+    outcome.event.sequence,
+  );
+  return [...refs, rejected.ref, ...followUp.refs, outcome.ref];
 };
 
 /** §25/§40.3: whether the exact confirmed productive turn used its one

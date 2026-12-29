@@ -978,6 +978,11 @@ const readinessEdit = z.strictObject({
   content: ProposalContentSchema,
 });
 export type ReadinessEdit = z.infer<typeof readinessEdit>;
+export type ReadinessGap = Readonly<{
+  owner: ReadinessEdit["owner"];
+  code: "REPLACEMENT_REQUIRED" | "ROW_REQUIRED" | "BINDING_REQUIRED" | "COVERAGE_REQUIRED";
+  key?: string;
+}>;
 const scopeEvidence = z.strictObject({
   sourceSha256: Sha256Schema,
   deviations: z
@@ -2856,7 +2861,7 @@ export const InstructionMethodSchema = z
   );
 export type InstructionMethod = Readonly<z.infer<typeof InstructionMethodSchema>>;
 
-export const ProviderRequestKindSchema = z.enum(["PRODUCTIVE", "FORMAT_REPAIR"]);
+export const ProviderRequestKindSchema = z.enum(["PRODUCTIVE", "FORMAT_REPAIR", "R3_CORRECTION"]);
 
 const ProviderPreparedRequestV2Schema = z
   .strictObject({
